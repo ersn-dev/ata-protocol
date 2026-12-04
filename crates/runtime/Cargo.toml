@@ -1,0 +1,17 @@
+[package]
+name = "ata-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ata-compare = { path = "../compare" }
+ata-kernel = { path = "../kernel" }
+ata-plugin-host = { path = "../plugin-host" }
+ata-store-fs = { path = "../store-fs" }
+ata-types = { path = "../types" }
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
