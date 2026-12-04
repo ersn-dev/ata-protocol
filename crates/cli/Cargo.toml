@@ -9,5 +9,15 @@ publish.workspace = true
 name = "ata"
 path = "src/main.rs"
 
+[dependencies]
+ata-orchestrator = { path = "../orchestrator" }
+ata-runtime = { path = "../runtime" }
+ata-types = { path = "../types" }
+clap = { version = "4.5", features = ["derive"] }
+
+[dev-dependencies]
+ata-testkit = { path = "../testkit" }
+tempfile = "3"
+
 [lints]
 workspace = true
