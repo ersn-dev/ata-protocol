@@ -1,6 +1,6 @@
 # ADR-015: Canonical value encoding in JSON
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-04
 
 ## Context

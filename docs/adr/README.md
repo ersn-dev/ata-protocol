@@ -20,4 +20,4 @@ never deleted.
 | [012](012-microkernel.md) | Microkernel; blocks behind interfaces, extracted when needed | Accepted |
 | [013](013-rust-kernel-spec-first.md) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted |
 | [014](014-hint-packs.md) | Pair-specific knowledge lives in optional hint packs | Accepted |
-| [015](015-value-encoding.md) | Canonical value encoding in JSON | Proposed |
+| [015](015-value-encoding.md) | Canonical value encoding in JSON | Accepted |
