@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rustup on the runner installs the toolchain pinned in rust-toolchain.toml.
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo fmt --all --check
+      - run: cargo lint
+      - run: cargo test --workspace
+
+  commits:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: scripts/check-commits.sh "$RANGE"
+      - name: Every commit passes the checks on its own
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          for c in $(git rev-list --reverse --no-merges "$RANGE"); do
+            git checkout -q "$c"
+            cargo fmt --all --check && cargo lint && cargo test --workspace \
+              || { echo "::error::$(git log -1 --format='%h %s')"; exit 1; }
+          done

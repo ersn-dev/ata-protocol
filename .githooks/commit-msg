@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Adds the committer's DCO sign-off (CONTRIBUTING.md#trailers). Enable once per clone:
+#   git config core.hooksPath .githooks
+set -euo pipefail
+ident=$(git var GIT_COMMITTER_IDENT | sed 's/> .*/>/')
+git interpret-trailers --in-place --if-exists addIfDifferent --trailer "Signed-off-by: $ident" "$1"
