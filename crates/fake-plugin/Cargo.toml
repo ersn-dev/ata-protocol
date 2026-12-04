@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "ata-fake-agent"
+path = "src/bin/ata-fake-agent.rs"
+
 [dependencies]
 ata-types = { path = "../types" }
 
