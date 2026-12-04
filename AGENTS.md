@@ -46,8 +46,9 @@ worth not repeating.
 | Crate | May depend on |
 | --- | --- |
 | `types` | nothing in the workspace |
-| `kernel`, `compare`, `store-fs`, `plugin-host`, `orchestrator` | `types` only |
-| `cli`, `mcp` (front-ends) | any crate; they are the only wiring points |
+| `kernel`, `compare`, `store-fs`, `plugin-host`, `orchestrator`, `fake-plugin` | `types` only |
+| `runtime`, `cli`, `mcp` (front-ends) | any crate; they are the only wiring points |
+| `testkit` (dev-only) | any crate; builds the fake plugin and agent for end-to-end tests |
 
 Add a dependency when code first uses it (Cargo warns on unused ones), and only along this table.
 

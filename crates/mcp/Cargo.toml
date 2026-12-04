@@ -9,5 +9,15 @@ publish.workspace = true
 name = "ata-mcp"
 path = "src/main.rs"
 
+[dependencies]
+ata-runtime = { path = "../runtime" }
+ata-types = { path = "../types" }
+serde = "1"
+serde_json = "1"
+
+[dev-dependencies]
+ata-testkit = { path = "../testkit" }
+tempfile = "3"
+
 [lints]
 workspace = true
