@@ -1,0 +1,130 @@
+{
+  "$comment": "Comparison fixtures for ADR-020. Traces are JSONL text. Observed entries are wire observations with a case id. Accepted entries are already-authorized case-id and observation-digest pairs. Diff details are canonical JSON text when present.",
+  "cases": [
+    {
+      "name": "strict values and opaque payloads",
+      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":[null,false,true,2,\"s\",{\"$float\":\"NaN\"},{\"$float\":\"inf\"},{\"$float\":\"-inf\"},{\"$float\":1.5},{\"$bytes\":\"AQI=\"},{\"$int\":\"9007199254740993\"},{\"$x-data\":{\"z\":2,\"a\":1}}]}}\n{\"args\":[2],\"result\":{\"ok\":[1,[0,{\"$bytes\":\"AQI=\"}],{\"$float\":\"-0\"},{\"$x-data\":{\"native\":\"data\"}},{\"$x-one\":null},\"é\"]}}\n{\"args\":[3],\"result\":{\"error\":{\"kind\":\"error\",\"message\":\"before\",\"native\":\"X\"}}}\n",
+      "observed": [
+        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":[{"$null":null,"native":"runtime"},{"$bool":false,"native":"runtime"},true,{"$int":"2","native":"runtime"},{"$string":"s","native":"runtime"},{"$float":"NaN","native":"runtime"},{"$float":"inf"},{"$float":"-inf"},{"$float":1.5},{"$bytes":"AQI=","native":"runtime"},{"$int":"9007199254740993"},{"$x-data":{"a":1,"z":2},"native":"annotation"}]}},
+        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"ok":[{"$float":1},[0,{"$bytes":"AQM="},false],{"$float":0},{"$x-data":{"native":"changed"}},{"$x-two":null},"é"]}},
+        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"error":{"kind":"error","message":"after","native":"Y"}}}
+      ],
+      "accepted": [],
+      "expected": {
+        "cases": [
+          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]},
+          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.result.ok[0]","kind":"type","expected":"1","actual":"{\"$float\":1}"},{"path":"$.result.ok[1]","kind":"length","expected":"2","actual":"3"},{"path":"$.result.ok[1][1]","kind":"value","expected":"{\"$bytes\":\"AQI=\"}","actual":"{\"$bytes\":\"AQM=\"}"},{"path":"$.result.ok[2]","kind":"value","expected":"{\"$float\":\"-0\"}","actual":"{\"$float\":0}"},{"path":"$.result.ok[3]","kind":"value","expected":"{\"$x-data\":{\"native\":\"data\"}}","actual":"{\"$x-data\":{\"native\":\"changed\"}}"},{"path":"$.result.ok[4]","kind":"type","expected":"{\"$x-one\":null}","actual":"{\"$x-two\":null}"},{"path":"$.result.ok[5]","kind":"value","expected":"\"é\"","actual":"\"é\""}]},
+          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"match","diffs":[]}
+        ],
+        "unexpected": [],
+        "stale_accepts": []
+      }
+    },
+    {
+      "name": "unordered maps use recursive canonical key identity",
+      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":{\"$map\":[[\"a\",1],[\"b\",2]]}}}\n{\"args\":[2],\"result\":{\"ok\":{\"$map\":[[{\"$list\":[{\"$map\":[[{\"$string\":\"inside\",\"native\":\"runtime\"},{\"$int\":\"1\",\"native\":\"runtime\"}]],\"native\":\"runtime\"}],\"native\":\"runtime\"},[{\"$bool\":true,\"native\":\"runtime\"}]],[1,\"int\"],[\"old\",null]]}}}\n{\"args\":[3],\"result\":{\"ok\":{\"$map\":[[{\"$string\":\"a\",\"native\":\"first\"},1],[{\"$string\":\"a\",\"native\":\"second\"},2]]}}}\n",
+      "observed": [
+        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":{"$map":[["b",2],["a",1]]}}},
+        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"ok":{"$map":[[{"$float":1},"float"],[[{"$map":[["inside",1]]}],[false]],["new",true]]}}},
+        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":{"$map":[[{"$string":"a","native":"third"},1]]}}}
+      ],
+      "accepted": [],
+      "expected": {
+        "cases": [
+          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]},
+          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.result.ok{[{\"$map\":[[\"inside\",1]]}]}[0]","kind":"value","expected":"true","actual":"false"},{"path":"$.result.ok{1}","kind":"missing","expected":"\"int\""},{"path":"$.result.ok{\"old\"}","kind":"missing","expected":"null"},{"path":"$.result.ok{{\"$float\":1}}","kind":"extra","actual":"\"float\""},{"path":"$.result.ok{\"new\"}","kind":"extra","actual":"true"}]},
+          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"mismatch","diffs":[{"path":"$.result.ok{\"a\"}","kind":"missing","expected":"2"}]}
+        ],
+        "unexpected": [],
+        "stale_accepts": []
+      }
+    },
+    {
+      "name": "ordered maps compare their entry sequence",
+      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":true,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":{\"$map\":[[\"a\",1],[\"b\",2]]}}}\n{\"args\":[2],\"result\":{\"ok\":{\"$map\":[[\"a\",1],[{\"$list\":[{\"$map\":[[{\"$string\":\"inside\",\"native\":\"runtime\"},{\"$int\":\"1\",\"native\":\"runtime\"}]],\"native\":\"runtime\"}],\"native\":\"runtime\"},true]]}}}\n{\"args\":[3],\"result\":{\"ok\":{\"$map\":[[\"absent\",null],[\"shared\",1]]}}}\n",
+      "observed": [
+        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":{"$map":[["b",2],["a",1]]}}},
+        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"ok":{"$map":[[{"$string":"a","native":"runtime"},1],[[{"$map":[["inside",1]]}],true]]}}},
+        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":{"$map":[["shared",2],["extra",false]]}}}
+      ],
+      "accepted": [],
+      "expected": {
+        "cases": [
+          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"mismatch","diffs":[{"path":"$.result.ok","kind":"value","expected":"{\"$map\":[[\"a\",1],[\"b\",2]]}","actual":"{\"$map\":[[\"b\",2],[\"a\",1]]}"}]},
+          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"match","diffs":[]},
+          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"mismatch","diffs":[{"path":"$.result.ok{\"absent\"}","kind":"missing","expected":"null"},{"path":"$.result.ok{\"shared\"}","kind":"value","expected":"1","actual":"2"},{"path":"$.result.ok{\"extra\"}","kind":"extra","actual":"false"}]}
+        ],
+        "unexpected": [],
+        "stale_accepts": []
+      }
+    },
+    {
+      "name": "error kinds, messages and result alternatives",
+      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[]}\n{\"args\":[1],\"result\":{\"error\":{\"kind\":\"error\",\"native\":\"Old\"}}}\n{\"args\":[2],\"result\":{\"error\":{\"kind\":\"error\"}}}\n{\"args\":[3],\"result\":{\"error\":{\"kind\":\"error\",\"message\":\"same\"}}}\n{\"args\":[4],\"result\":{\"ok\":null}}\n",
+      "observed": [
+        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"error":{"kind":"error","native":"New"}}},
+        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"error":{"kind":"x-timeout","message":""}}},
+        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"error":{"kind":"error"}}},
+        {"case_id":"sha256:8c66c6c017eaf1af96dbb8656f24a505a6d4b8039ba9836abb48f34e4dfca50f","result":{"error":{"kind":"error"}}}
+      ],
+      "accepted": [],
+      "expected": {
+        "cases": [
+          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]},
+          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.result.error.kind","kind":"error_kind","expected":"\"error\"","actual":"\"x-timeout\""},{"path":"$.result.error.message","kind":"message","actual":"\"\""}]},
+          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"mismatch","diffs":[{"path":"$.result.error.message","kind":"message","expected":"\"same\""}]},
+          {"case_id":"sha256:8c66c6c017eaf1af96dbb8656f24a505a6d4b8039ba9836abb48f34e4dfca50f","status":"mismatch","diffs":[{"path":"$.result","kind":"error_kind","expected":"\"ok\"","actual":"\"error\""}]}
+        ],
+        "unexpected": [],
+        "stale_accepts": []
+      }
+    },
+    {
+      "name": "post-call arguments and stdout",
+      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[\"args_after\",\"stdout\"]}\n{\"args\":[1],\"result\":{\"ok\":0},\"after\":{\"args\":[{\"$int\":\"1\",\"native\":\"runtime\"}]},\"channels\":{\"stdout\":{\"$bytes\":\"\",\"native\":\"runtime\"}}}\n{\"args\":[2],\"result\":{\"error\":{\"kind\":\"error\"}},\"after\":{\"args\":[[0]]},\"channels\":{\"stdout\":{\"$bytes\":\"AA==\"}}}\n",
+      "observed": [
+        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":0},"after":{"args":[1]},"channels":{"stdout":{"$bytes":""}}},
+        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"error":{"kind":"error"}},"after":{"args":[[1]]},"channels":{"stdout":{"$bytes":"AQ=="}}}
+      ],
+      "accepted": [],
+      "expected": {
+        "cases": [
+          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]},
+          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.after.args[0][0]","kind":"value","expected":"0","actual":"1"},{"path":"$.channels.stdout","kind":"value","expected":"{\"$bytes\":\"AA==\"}","actual":"{\"$bytes\":\"AQ==\"}"}]}
+        ],
+        "unexpected": [],
+        "stale_accepts": []
+      }
+    },
+    {
+      "name": "exact approval, stale approval and observation accounting",
+      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":1}}\n{\"args\":[2],\"result\":{\"ok\":2}}\n{\"args\":[3],\"result\":{\"ok\":3}}\n{\"args\":[4],\"result\":{\"ok\":4}}\n",
+      "observed": [
+        {"case_id":"sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","result":{"ok":null}},
+        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":3}},
+        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"ok":{"$int":"8","native":"other"}}},
+        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":{"$int":"8","native":"runner"}}},
+        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":false}},
+        {"case_id":"sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","result":{"ok":true}},
+        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":true}}
+      ],
+      "accepted": [
+        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","observation_digest":"sha256:f32b57253ead50f5f48e96fdf28a01c9d3e4083aa433be0694599ef2cd97ebb4"},
+        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","observation_digest":"sha256:f32b57253ead50f5f48e96fdf28a01c9d3e4083aa433be0694599ef2cd97ebb4"},
+        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","observation_digest":"sha256:7e43f835a5a307429710c28d1719e60d0d0cc655f944f8229f9cd72c85e8ee26"},
+        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","observation_digest":"sha256:bfed506e70e8e2f92e57989f050581ac5cb45e1e6d09b235467a6b72a7c22086"},
+        {"case_id":"sha256:8c66c6c017eaf1af96dbb8656f24a505a6d4b8039ba9836abb48f34e4dfca50f","observation_digest":"sha256:b4c8ae9483843fc3f69743a73d14e00ec1984f9fc5fbc1b46eca95cc7394cf25"}
+      ],
+      "expected": {
+        "cases": [
+          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"accepted","diffs":[{"path":"$.result.ok","kind":"value","expected":"1","actual":"8"}]},
+          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.result.ok","kind":"value","expected":"2","actual":"8"}]},
+          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"match","diffs":[]},
+          {"case_id":"sha256:8c66c6c017eaf1af96dbb8656f24a505a6d4b8039ba9836abb48f34e4dfca50f","status":"mismatch","diffs":[{"path":"$","kind":"missing"}]}
+        ],
+        "unexpected": ["sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5"],
+        "stale_accepts": ["sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5"]
+      }
+    }
+  ]
+}
