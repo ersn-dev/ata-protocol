@@ -1,7 +1,8 @@
 # Architecture decision records
 
-One file per decision.
-A new decision gets the next number; a reversed decision is marked `Superseded by NNN`, never deleted.
+One file per decision. A new decision gets the next number and starts as `Proposed`; it becomes
+`Accepted` when its pull request is approved. A reversed decision is marked `Superseded by NNN`,
+never deleted.
 
 | No | Decision | Status |
 | --- | --- | --- |
@@ -19,3 +20,4 @@ A new decision gets the next number; a reversed decision is marked `Superseded b
 | [012](012-microkernel.md) | Microkernel; blocks behind interfaces, extracted when needed | Accepted |
 | [013](013-rust-kernel-spec-first.md) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted |
 | [014](014-hint-packs.md) | Pair-specific knowledge lives in optional hint packs | Accepted |
+| [015](015-value-encoding.md) | Canonical value encoding in JSON | Proposed |
