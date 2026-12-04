@@ -1,0 +1,391 @@
+{
+  "$comment": "Kernel API exchanges (ADR-022) checked against schemas/api.schema.json.",
+  "exchanges": [
+    {
+      "name": "init",
+      "valid": true,
+      "exchange": {
+        "operation": "init",
+        "request": {
+          "source": {
+            "plugin": "fake",
+            "role": "fake-src"
+          },
+          "target": {
+            "plugin": "fake",
+            "role": "fake-dst"
+          },
+          "out": "port"
+        },
+        "response": {
+          "session": {
+            "out": "port",
+            "repo_id": "0123456789abcdef0123456789abcdef",
+            "schema": "urn:ata-protocol:schema:session:0",
+            "source": {
+              "plugin": "fake",
+              "role": "fake-src"
+            },
+            "target": {
+              "plugin": "fake",
+              "role": "fake-dst"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "discover",
+      "valid": true,
+      "exchange": {
+        "operation": "discover",
+        "request": {},
+        "response": {
+          "idl": {
+            "schema": "urn:ata-protocol:schema:idl:0",
+            "units": [
+              {
+                "id": "a/λ",
+                "kind": "function",
+                "params": [
+                  {
+                    "name": "x",
+                    "type": {
+                      "type": "int",
+                      "bits": 32,
+                      "signed": true
+                    }
+                  }
+                ],
+                "returns": {
+                  "type": "string"
+                },
+                "x-note": "kept"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "record of an empty selection",
+      "valid": true,
+      "exchange": {
+        "operation": "record",
+        "request": {
+          "units": []
+        },
+        "response": {
+          "recorded": []
+        }
+      }
+    },
+    {
+      "name": "record with a duplicate selection",
+      "valid": false,
+      "exchange": {
+        "operation": "record",
+        "request": {
+          "units": [
+            "a",
+            "a"
+          ]
+        }
+      }
+    },
+    {
+      "name": "baseline",
+      "valid": true,
+      "exchange": {
+        "operation": "baseline",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\"}\n"
+        }
+      }
+    },
+    {
+      "name": "verify",
+      "valid": true,
+      "exchange": {
+        "operation": "verify",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "target_revision": "r2",
+          "baseline_authenticated": false,
+          "report": {
+            "cases": [
+              {
+                "case_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "status": "mismatch",
+                "diffs": [
+                  {
+                    "path": "$.result.ok",
+                    "kind": "value",
+                    "expected": "1",
+                    "actual": "2"
+                  }
+                ]
+              }
+            ],
+            "unexpected": [],
+            "stale_accepts": []
+          }
+        }
+      }
+    },
+    {
+      "name": "propose accept without a case",
+      "valid": false,
+      "exchange": {
+        "operation": "propose",
+        "request": {
+          "unit": "a",
+          "action": "accept",
+          "reason": "r"
+        }
+      }
+    },
+    {
+      "name": "propose",
+      "valid": true,
+      "exchange": {
+        "operation": "propose",
+        "request": {
+          "unit": "a/λ",
+          "action": "accept",
+          "case_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "reason": "Reviewed difference"
+        },
+        "response": {
+          "proposal": {
+            "id": "d-1",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a/λ",
+            "trace_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "action": "accept",
+            "case_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "observation_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "reason": "Reviewed difference"
+          }
+        }
+      }
+    },
+    {
+      "name": "proposal",
+      "valid": true,
+      "exchange": {
+        "operation": "proposal",
+        "request": {
+          "proposal": "d-1"
+        },
+        "response": {
+          "proposal": {
+            "id": "d-1",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a/λ",
+            "trace_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "action": "accept",
+            "case_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "observation_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "reason": "Reviewed difference"
+          },
+          "proposal_digest": "sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5"
+        }
+      }
+    },
+    {
+      "name": "decide",
+      "valid": true,
+      "exchange": {
+        "operation": "decide",
+        "request": {
+          "proposal": "d-1",
+          "proposal_digest": "sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5",
+          "approve": true
+        },
+        "response": {
+          "decision": {
+            "proposal": "d-1",
+            "proposal_digest": "sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5",
+            "at": "2026-12-04T10:11:12Z"
+          }
+        }
+      }
+    },
+    {
+      "name": "decide without the reviewed digest",
+      "valid": false,
+      "exchange": {
+        "operation": "decide",
+        "request": {
+          "proposal": "d-1",
+          "approve": true
+        }
+      }
+    },
+    {
+      "name": "passing gate",
+      "valid": true,
+      "exchange": {
+        "operation": "gate",
+        "request": {
+          "unit": "a/λ"
+        },
+        "response": {
+          "event": {
+            "unit": "a/λ",
+            "at": "2026-12-04T10:11:12Z",
+            "passed": true,
+            "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "trace_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "source_revision": "r1",
+            "target_revision": "r2",
+            "approvals_digest": "sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4",
+            "approvals_used": [
+              "d-1"
+            ],
+            "stale_accepts": [],
+            "counts": {
+              "cases": 2,
+              "matched": 1,
+              "accepted": 1
+            },
+            "reasons": []
+          }
+        }
+      }
+    },
+    {
+      "name": "failed gate",
+      "valid": true,
+      "exchange": {
+        "operation": "gate",
+        "request": {
+          "unit": "a/λ"
+        },
+        "response": {
+          "event": {
+            "unit": "a/λ",
+            "at": "2026-12-04T10:11:12Z",
+            "passed": false,
+            "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "approvals_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+            "approvals_used": [],
+            "stale_accepts": [
+              "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            ],
+            "counts": {
+              "cases": 0,
+              "matched": 0,
+              "accepted": 0
+            },
+            "reasons": [
+              "no committed baseline"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "gate response with a signature",
+      "valid": false,
+      "exchange": {
+        "operation": "gate",
+        "request": {
+          "unit": "a/λ"
+        },
+        "response": {
+          "event": {
+            "unit": "a/λ",
+            "at": "2026-12-04T10:11:12Z",
+            "passed": true,
+            "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "trace_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "source_revision": "r1",
+            "target_revision": "r2",
+            "approvals_digest": "sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4",
+            "approvals_used": [
+              "d-1"
+            ],
+            "stale_accepts": [],
+            "counts": {
+              "cases": 2,
+              "matched": 1,
+              "accepted": 1
+            },
+            "reasons": [],
+            "sig": "hmac-sha256:3ed39bc7152855558a9d6c763a5e1f38f152ab9de599c7b59d01e4e57e13a916"
+          }
+        }
+      }
+    },
+    {
+      "name": "status",
+      "valid": true,
+      "exchange": {
+        "operation": "status",
+        "request": {},
+        "response": {
+          "units": [
+            {
+              "unit": "a/λ",
+              "status": "recorded",
+              "reasons": [
+                "unverifiable history: log rolled back before the pinned head"
+              ],
+              "unverifiable_decisions": [
+                "d-1"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "error",
+      "valid": true,
+      "exchange": {
+        "operation": "record",
+        "request": {},
+        "error": {
+          "code": "unverifiable_history",
+          "message": "a passing recovery gate is required for this evidence"
+        }
+      }
+    },
+    {
+      "name": "unknown error code",
+      "valid": false,
+      "exchange": {
+        "operation": "gate",
+        "request": {
+          "unit": "a"
+        },
+        "error": {
+          "code": "mismatch",
+          "message": "m"
+        }
+      }
+    },
+    {
+      "name": "response and error together",
+      "valid": false,
+      "exchange": {
+        "operation": "status",
+        "request": {},
+        "response": {
+          "units": []
+        },
+        "error": {
+          "code": "locked",
+          "message": "held"
+        }
+      }
+    }
+  ]
+}

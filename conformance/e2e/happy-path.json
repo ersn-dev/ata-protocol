@@ -1,0 +1,71 @@
+{
+  "$comment": "Transcript format: write source as fake/units.json; execute steps in order in an isolated repo with the fake plugin and local key directory. A CLI step checks exit and the entire JSON response (stdout, or stderr on exit 2). A decision step performs the same reviewed decision via an interactive user channel or the test harness equivalent; never put it on an agent path. In expected JSON, $repo_id matches 32 lowercase hex digits, $digest matches sha256: plus 64 lowercase hex digits, $timestamp matches an RFC 3339 UTC timestamp, and $message matches a nonempty string; $messages in place of an array matches a nonempty array of nonempty strings (wording and count of reasons are implementation-defined). capture maps names to JSON Pointers to string fields; ${name} inserts a captured string in argv, paths, or expected strings and ${name:hex} removes the sha256: prefix. A file step writes a canonical JSON document without LF (write), appends literal text (append), saves/restores bytes by name (save/restore), or removes the final complete LF-terminated line (drop_last_line).",
+  "source": {
+    "units": [{
+      "id": "inc",
+      "params": [{"name":"n","type":{"type":"int","bits":32,"signed":true}}],
+      "returns": {"type":"int","bits":32,"signed":true},
+      "cases": [
+        {"args":[1],"result":{"ok":2}},
+        {"args":[2],"result":{"ok":3}},
+        {"args":[-1],"result":{"error":{"kind":"x-negative","message":"negative input"}}}
+      ]
+    }]
+  },
+  "steps": [
+    {
+      "argv": ["init","--source","fake:fake-src","--target","fake:fake-dst","--out","port","--json"],
+      "exit": 0,
+      "json": {"session":{"schema":"urn:ata-protocol:schema:session:0","repo_id":"$repo_id","source":{"plugin":"fake","role":"fake-src"},"target":{"plugin":"fake","role":"fake-dst"},"out":"port"}}
+    },
+    {
+      "argv": ["discover","--json"], "exit": 0,
+      "json": {"idl":{"schema":"urn:ata-protocol:schema:idl:0","units":[{"id":"inc","kind":"function","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true}}]}}
+    },
+    {
+      "argv": ["record","inc","--json"], "exit": 0,
+      "json": {"recorded":[{"unit":"inc","trace_hash":"$digest"}]},
+      "capture": {"baseline":"/recorded/0/trace_hash"}
+    },
+    {
+      "argv": ["scaffold","inc","--json"], "exit": 0,
+      "json": {"files":["fa9383a4bc9106e8f9d975a803a6f700.json"]},
+      "capture": {"port":"/files/0"}
+    },
+    {"file":{"path":"port/${port}","write":{"unit":"inc","table":[
+      {"args":[1],"observation":{"result":{"ok":2}}},
+      {"args":[2],"observation":{"result":{"ok":3}}},
+      {"args":[-1],"observation":{"result":{"error":{"kind":"x-negative","message":"negative input"}}}}
+    ]}}},
+    {"file":{"path":"port/${port}","save":"correct_port"}},
+    {
+      "argv": ["verify","inc","--json"], "exit": 0,
+      "json": {"baseline_authenticated":true,"target_revision":"$digest","report":{"cases":[
+        {"case_id":"$digest","status":"match","diffs":[]},
+        {"case_id":"$digest","status":"match","diffs":[]},
+        {"case_id":"$digest","status":"match","diffs":[]}
+      ],"unexpected":[],"stale_accepts":[]}},
+      "capture": {"target_revision":"/target_revision"}
+    },
+    {
+      "argv": ["gate","inc","--json"], "exit": 0,
+      "json": {"event":{"at":"$timestamp","unit":"inc","passed":true,"trace_hash":"${baseline}","source_revision":"$digest","target_revision":"${target_revision}","context":"$digest","approvals_digest":"$digest","approvals_used":[],"stale_accepts":[],"counts":{"cases":3,"matched":3,"accepted":0},"reasons":[]}},
+      "capture": {"context":"/event/context"}
+    },
+    {
+      "argv": ["status","--json"], "exit": 0,
+      "json": {"units":[{"unit":"inc","status":"verified","reasons":[],"unverifiable_decisions":[]}]}
+    },
+    {"file":{"path":"port/${port}","write":{"unit":"inc","table":[]}}},
+    {
+      "argv": ["status","inc","--json"], "exit": 0,
+      "json": {"units":[{"unit":"inc","status":"recorded","reasons":["target revision changed since gate"],"unverifiable_decisions":[]}]}
+    },
+    {"file":{"path":"port/${port}","restore":"correct_port"}},
+    {"file":{"path":".ata/objects/${baseline:hex}","append":"{\"args\":[9],\"result\":{\"ok\":10}}\n"}},
+    {
+      "argv": ["gate","inc","--json"], "exit": 1,
+      "json": {"event":{"at":"$timestamp","unit":"inc","passed":false,"trace_hash":"${baseline}","context":"${context}","approvals_digest":"$digest","approvals_used":[],"stale_accepts":[],"counts":{"cases":0,"matched":0,"accepted":0},"reasons":"$messages"}}
+    }
+  ]
+}

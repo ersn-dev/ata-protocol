@@ -14,7 +14,7 @@ use ata_plugin_host::{Manifest, Plugin};
 use ata_types::{
     idl::Unit,
     json::{parse_strict, serde_json},
-    protocol::{RunCase, SourceRole, TargetRole},
+    protocol::{RoleIdentity, RunCase, SourceRole, TargetRole},
     trace::{Outcome, Trace},
     value::{MAX_DEPTH, Value},
 };
@@ -34,16 +34,31 @@ fn repository() -> tempfile::TempDir {
     repo
 }
 
-fn plugin(root: &Path) -> Plugin {
+fn plugin_manifest() -> Json {
     // The distributed manifest resolves the installed binary on PATH. In tests, replace its
     // command with Cargo's absolute target path, independent of the developer's PATH.
     let mut manifest = parse_strict(include_str!("../plugin/ata-plugin.json")).unwrap();
     manifest["command"] = json!([BIN]);
-    let manifest: Manifest = manifest.to_string().parse().unwrap();
+    manifest
+}
+
+fn plugin(root: &Path) -> Plugin {
+    let manifest: Manifest = plugin_manifest().to_string().parse().unwrap();
     Plugin::spawn_with_timeout(manifest, root.to_owned(), WAIT).unwrap()
 }
 
 fn source_contract(source: &mut impl SourceRole, root: &Path) -> (Unit, Trace) {
+    assert_eq!(
+        source.identity(),
+        RoleIdentity {
+            plugin: "fake".into(),
+            version: "0.1.0".into(),
+            role: "fake-src".into(),
+            lang: "fake".into(),
+            checks: vec![],
+            observes: vec![],
+        }
+    );
     let mut idl = source.discover().unwrap();
     assert_eq!(idl.units.len(), 1);
     let unit = idl.units.pop().unwrap();
@@ -73,6 +88,17 @@ fn source_contract(source: &mut impl SourceRole, root: &Path) -> (Unit, Trace) {
 }
 
 fn target_contract(target: &mut impl TargetRole, out: &Path, unit: Unit, trace: &Trace) {
+    assert_eq!(
+        target.identity(),
+        RoleIdentity {
+            plugin: "fake".into(),
+            version: "0.1.0".into(),
+            role: "fake-dst".into(),
+            lang: "fake".into(),
+            checks: vec!["format".into()],
+            observes: vec!["args_after".into(), "stdout".into()],
+        }
+    );
     assert_eq!(target.required_checks(), ["format"]);
     let files = target.scaffold(unit.clone()).unwrap();
     assert_eq!(files, ["fa9383a4bc9106e8f9d975a803a6f700.json"]);
@@ -129,6 +155,39 @@ fn target_contract(target: &mut impl TargetRole, out: &Path, unit: Unit, trace: 
     assert_eq!(checks[0].id, "format");
     assert!(!checks[0].passed);
     assert!(checks[0].detail.as_deref().unwrap().contains("duplicate"));
+}
+
+#[test]
+fn negotiated_observations_must_match_the_manifest() {
+    let repo = repository();
+    let mut manifest = plugin_manifest();
+    manifest["roles"][1]["observes"] = json!(["stdout"]);
+    let manifest: Manifest = manifest.to_string().parse().unwrap();
+    let err = Plugin::spawn_with_timeout(manifest, repo.path().to_owned(), WAIT)
+        .err()
+        .unwrap();
+    assert!(err.message.contains("differ from the manifest"), "{err:?}");
+}
+
+#[test]
+fn scaffold_rejects_an_unknown_nested_type_without_writing() {
+    let repo = repository();
+    let plugin = plugin(repo.path());
+    let out = repo.path().join("port");
+    let mut target = plugin
+        .target("fake-dst".into(), repo.path().to_owned(), out.clone())
+        .unwrap();
+    let unit = Unit::from_json(&json!({
+        "id":"inc", "kind":"function", "params":[],
+        "returns":{"type":"list", "items":{"type":"unknown"}}
+    }))
+    .unwrap();
+    let err = target.scaffold(unit).unwrap_err();
+    assert!(
+        err.message.contains("unsupported_interface") && err.message.contains("\"unknown\""),
+        "{err:?}"
+    );
+    assert!(!out.exists());
 }
 
 #[test]

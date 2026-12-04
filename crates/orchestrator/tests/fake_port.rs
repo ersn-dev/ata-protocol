@@ -1,6 +1,6 @@
 //! The automatic loop using an installed fake plugin and the fake agent subprocess.
 
-use std::{env, path::PathBuf, process::Command, time::Duration};
+use std::{env, fs, path::PathBuf, process::Command, time::Duration};
 
 use ata_orchestrator::{CommandAgent, Orchestrator};
 use ata_testkit::{fake_agent_bin, fake_repo, install_fake_plugin};
@@ -8,7 +8,7 @@ use ata_types::{
     api::{InitRequest, StatusRequest, UnitStatus},
     compare::Status,
     json::{parse_strict, serde_json::json},
-    state::RoleBinding,
+    state::{Event, LogEvent, RoleBinding},
 };
 
 const CHILD_AGENT: &str = "ATA_ORCHESTRATOR_E2E_AGENT";
@@ -82,7 +82,6 @@ fn exercise_runtime(agent: PathBuf) {
     );
     let failed = wrong.port_unit("inc".into(), 1).unwrap();
     assert!(!failed.gate.passed);
-    assert!(failed.gate.sig.is_some());
     let [wrong_case, correct_case] = failed.comparison.cases.as_slice() else {
         panic!("expected both baseline cases")
     };
@@ -119,6 +118,17 @@ fn exercise_runtime(agent: PathBuf) {
     assert_eq!(passed.gate.counts.matched, 2);
     assert_eq!(passed.gate.trace_hash, failed.gate.trace_hash);
     drop(correct);
+
+    let log = fs::read_to_string(root.join(".ata/log.jsonl")).unwrap();
+    let mut gates = log
+        .lines()
+        .map(|line| line.parse::<LogEvent>().unwrap())
+        .filter_map(|line| match line.event {
+            Event::Gate(gate) => Some(gate),
+            _ => None,
+        });
+    assert_eq!(gates.next(), Some(failed.gate));
+    assert_eq!(gates.next().as_ref(), Some(&passed.gate));
 
     let status = ata_runtime::open(root)
         .unwrap()

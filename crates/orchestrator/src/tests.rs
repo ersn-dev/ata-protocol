@@ -105,6 +105,7 @@ impl KernelApi for MemoryKernel {
         };
         Ok(VerifyResponse {
             target_revision: actual.to_string(),
+            baseline_authenticated: true,
             report: CompareReport {
                 cases: vec![CaseReport {
                     case_id: trace(&request.unit).cases[0].case_id(),
@@ -140,9 +141,12 @@ impl KernelApi for MemoryKernel {
                 unit: request.unit,
                 at: "2026-01-01T00:00:00Z".into(),
                 passed,
+                context: ata_types::json::digest("memory kernel context"),
                 source_revision: Some("r1".into()),
                 target_revision: Some(actual.to_string()),
                 approvals_digest: GateEvent::approvals_digest(Default::default()),
+                approvals_used: vec![],
+                stale_accepts: vec![],
                 counts: GateCounts {
                     cases: 1,
                     matched: usize::from(passed),
@@ -153,7 +157,6 @@ impl KernelApi for MemoryKernel {
                 } else {
                     vec!["unresolved mismatch".into()]
                 },
-                sig: None,
             },
         })
     }

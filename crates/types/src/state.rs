@@ -10,6 +10,10 @@ use sha2::Sha256;
 
 use crate::api::{ApiError, ErrorCode};
 use crate::json::{canonical_json, digest, parse_strict};
+use crate::protocol::is_selector;
+
+mod log;
+pub use log::*;
 
 /// Session document schema id.
 pub const SESSION_SCHEMA: &str = "urn:ata-protocol:schema:session:0";
@@ -55,11 +59,15 @@ impl FromStr for Session {
         require(value.schema == SESSION_SCHEMA, "unknown session schema")?;
         require(hex(&value.repo_id, 32), "invalid repository id")?;
         require(
-            !value.source.plugin.is_empty()
-                && !value.source.role.is_empty()
-                && !value.target.plugin.is_empty()
-                && !value.target.role.is_empty(),
-            "empty plugin or role",
+            [
+                &value.source.plugin,
+                &value.source.role,
+                &value.target.plugin,
+                &value.target.role,
+            ]
+            .into_iter()
+            .all(|name| is_selector(name)),
+            "invalid plugin or role selector",
         )?;
         require(
             !value.out.contains(['\\', ':', '\0'])
@@ -80,7 +88,7 @@ pub enum Action {
     ReRecord,
 }
 
-/// An unsigned proposal; it confers no authority on its own.
+/// A proposal; it confers no authority without a subsequent authentic approval.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proposal {
@@ -115,7 +123,7 @@ pub struct Proposal {
 impl Proposal {
     /// Digest of the complete canonical proposal event.
     pub fn digest(&self) -> String {
-        digest(DecisionEvent::Propose(self.clone()).to_canonical())
+        digest(Event::Propose(self.clone()).to_canonical())
     }
 
     fn validate(&self) -> Result<(), ApiError> {
@@ -135,7 +143,7 @@ impl Proposal {
     }
 }
 
-/// One user approval or rejection, whose signature is checked independently of parsing.
+/// The body of a user approval or rejection.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decision {
@@ -145,79 +153,6 @@ pub struct Decision {
     pub proposal_digest: String,
     /// RFC 3339 UTC time.
     pub at: String,
-    /// HMAC-SHA256 signature; absence cannot confer authority.
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        default,
-        deserialize_with = "present"
-    )]
-    pub sig: Option<String>,
-}
-
-/// Decision log line.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "event", rename_all = "kebab-case")]
-pub enum DecisionEvent {
-    /// Proposal.
-    Propose(Proposal),
-    /// User approval.
-    Approve(Decision),
-    /// User rejection.
-    Reject(Decision),
-}
-
-impl DecisionEvent {
-    /// Encode as canonical JSON, without a line terminator.
-    pub fn to_canonical(&self) -> String {
-        canonical(self)
-    }
-
-    /// Sign an approval or a rejection. A proposal remains unsigned.
-    pub fn sign(self, key: &SigningKey) -> Self {
-        let signature = key.sign(&unsigned(&self));
-        match self {
-            Self::Approve(mut decision) => {
-                decision.sig = Some(signature);
-                Self::Approve(decision)
-            }
-            Self::Reject(mut decision) => {
-                decision.sig = Some(signature);
-                Self::Reject(decision)
-            }
-            proposal => proposal,
-        }
-    }
-
-    /// Check a decision's signature and binding to the exact proposal.
-    pub fn authenticates(&self, key: &SigningKey, proposal: &Proposal) -> bool {
-        match self {
-            Self::Approve(d) | Self::Reject(d) => {
-                d.proposal == proposal.id
-                    && d.proposal_digest == proposal.digest()
-                    && d.sig
-                        .as_deref()
-                        .is_some_and(|sig| key.verifies(&unsigned(self), sig))
-            }
-            Self::Propose(_) => false,
-        }
-    }
-}
-
-impl FromStr for DecisionEvent {
-    type Err = ApiError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let value: Self = read(text)?;
-        match &value {
-            Self::Propose(p) => p.validate()?,
-            Self::Approve(d) | Self::Reject(d) => {
-                require(proposal_id(&d.proposal), "invalid proposal id")?;
-                require(is_digest(&d.proposal_digest), "invalid proposal digest")?;
-                require(utc(&d.at), "invalid UTC time")?;
-            }
-        }
-        Ok(value)
-    }
 }
 
 /// Evidence for one committed baseline.
@@ -228,6 +163,13 @@ pub struct RecordEntry {
     pub unit: String,
     /// Canonical trace digest.
     pub trace_hash: String,
+    /// Single-use approval consumed to replace the previous baseline, when required.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub approval: Option<String>,
 }
 
 /// One atomic recording commit, possibly containing multiple baselines.
@@ -262,7 +204,7 @@ pub struct GateCounts {
     pub accepted: usize,
 }
 
-/// Signed evidence of a gate attempt.
+/// Evidence carried by a signed gate log line.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GateEvent {
@@ -272,6 +214,8 @@ pub struct GateEvent {
     pub at: String,
     /// Whether all gate steps passed.
     pub passed: bool,
+    /// Digest of the current IDL unit, session, and role identities.
+    pub context: String,
     /// Committed baseline digest, if there was one.
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -295,33 +239,17 @@ pub struct GateEvent {
     pub target_revision: Option<String>,
     /// Digest of the canonical sorted array of distinct proposal digests used by the gate.
     pub approvals_digest: String,
+    /// Proposal ids of the distinct accepts used, sorted lexically.
+    pub approvals_used: Vec<String>,
+    /// Stale accept case ids in trace order; advisory only.
+    pub stale_accepts: Vec<String>,
     /// Cases recorded, matched, and accepted.
     pub counts: GateCounts,
     /// Failures, empty on a pass.
     pub reasons: Vec<String>,
-    /// HMAC-SHA256 signature; absence cannot confer authority.
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        default,
-        deserialize_with = "present"
-    )]
-    pub sig: Option<String>,
 }
 
 impl GateEvent {
-    /// Sign this gate event, replacing any previous signature.
-    pub fn sign(mut self, key: &SigningKey) -> Self {
-        self.sig = Some(key.sign(&unsigned(&AuditEvent::Gate(self.clone()))));
-        self
-    }
-
-    /// Check this gate's signature.
-    pub fn authenticates(&self, key: &SigningKey) -> bool {
-        self.sig
-            .as_deref()
-            .is_some_and(|sig| key.verifies(&unsigned(&AuditEvent::Gate(self.clone())), sig))
-    }
-
     /// Digest the canonical sorted array of distinct proposal digests actually used.
     pub fn approvals_digest(digests: BTreeSet<String>) -> String {
         digest(canonical(&digests))
@@ -330,13 +258,24 @@ impl GateEvent {
     fn validate(&self) -> Result<(), ApiError> {
         require(utc(&self.at), "invalid UTC time")?;
         require(
-            self.trace_hash.as_deref().is_none_or(is_digest) && is_digest(&self.approvals_digest),
+            self.trace_hash.as_deref().is_none_or(is_digest)
+                && is_digest(&self.context)
+                && is_digest(&self.approvals_digest),
             "invalid gate digest",
         )?;
         let checked = self.counts.matched.checked_add(self.counts.accepted);
         require(
             checked.is_some_and(|n| n <= self.counts.cases),
             "invalid gate counts",
+        )?;
+        require(
+            self.approvals_used.len() == self.counts.accepted
+                && self.approvals_used.iter().all(|id| proposal_id(id))
+                && self.approvals_used.windows(2).all(|ids| ids[0] < ids[1])
+                && self.stale_accepts.iter().all(|id| is_digest(id))
+                && self.stale_accepts.iter().collect::<BTreeSet<_>>().len()
+                    == self.stale_accepts.len(),
+            "invalid gate approvals or stale accepts",
         )?;
         require(
             if self.passed {
@@ -352,90 +291,6 @@ impl GateEvent {
             "invalid fields for gate outcome",
         )
     }
-}
-
-/// Audit log line, including artifact commit events.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(tag = "event", rename_all = "kebab-case")]
-pub enum AuditEvent {
-    /// IDL publication.
-    Discover(DiscoverEvent),
-    /// Trace publication.
-    Record(RecordEvent),
-    /// Gate result.
-    Gate(GateEvent),
-}
-
-impl AuditEvent {
-    /// Encode as canonical JSON, without a line terminator.
-    pub fn to_canonical(&self) -> String {
-        canonical(self)
-    }
-
-    /// Extract artifacts this event commits and their expected canonical digests.
-    pub fn into_artifact_commits(self) -> Vec<ArtifactCommit> {
-        match self {
-            Self::Discover(event) => vec![ArtifactCommit {
-                artifact: Artifact::Idl,
-                digest: event.idl_hash,
-            }],
-            Self::Record(event) => event
-                .traces
-                .into_iter()
-                .map(|entry| ArtifactCommit {
-                    artifact: Artifact::Trace(entry.unit),
-                    digest: entry.trace_hash,
-                })
-                .collect(),
-            Self::Gate(_) => Vec::new(),
-        }
-    }
-}
-
-impl FromStr for AuditEvent {
-    type Err = ApiError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let value: Self = read(text)?;
-        match &value {
-            Self::Discover(event) => {
-                require(utc(&event.at), "invalid UTC time")?;
-                require(is_digest(&event.idl_hash), "invalid IDL digest")?;
-            }
-            Self::Record(event) => {
-                require(utc(&event.at), "invalid UTC time")?;
-                let mut units = BTreeSet::new();
-                require(
-                    !event.traces.is_empty()
-                        && event
-                            .traces
-                            .iter()
-                            .all(|entry| is_digest(&entry.trace_hash) && units.insert(&entry.unit)),
-                    "invalid or duplicate trace commit",
-                )?;
-            }
-            Self::Gate(event) => event.validate()?,
-        }
-        Ok(value)
-    }
-}
-
-/// Artifact identity, independent of the storage layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Artifact {
-    /// Discovered IDL.
-    Idl,
-    /// Baseline of the named unit.
-    Trace(String),
-}
-
-/// Identity and expected canonical digest of a committed artifact.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactCommit {
-    /// Artifact to publish.
-    pub artifact: Artifact,
-    /// Digest named by its audit event.
-    pub digest: String,
 }
 
 /// A private repository-local HMAC key, intentionally not printable.
@@ -494,21 +349,14 @@ pub trait StoreTransaction {
         target: RoleBinding,
         out: String,
     ) -> Result<Session, ApiError>;
-    /// Read an artifact's content. The kernel independently checks its commit and digest.
-    fn artifact(&self, artifact: Artifact) -> Result<Option<String>, ApiError>;
-    /// Read decision events in append order, including unauthenticated events.
-    fn decisions(&self) -> Result<Vec<DecisionEvent>, ApiError>;
-    /// Read audit events in append order, including unauthenticated gate events.
-    fn audit(&self) -> Result<Vec<AuditEvent>, ApiError>;
-    /// Append a decision event.
-    fn append_decision(&mut self, event: DecisionEvent) -> Result<(), ApiError>;
-    /// Write all named artifacts in event order, then append the commit event. A failed commit
-    /// must not expose partial replacements to the next transaction.
-    fn commit(&mut self, event: AuditEvent, contents: Vec<String>) -> Result<(), ApiError>;
-    /// Read the local repository key; a repository copied from elsewhere may not have one.
-    fn verification_key(&self, repo_id: String) -> Result<Option<SigningKey>, ApiError>;
-    /// Get or create a local key to sign new evidence, without trusting earlier foreign evidence.
-    fn signing_key(&mut self, repo_id: String) -> Result<SigningKey, ApiError>;
+    /// Read an immutable object by its expected `sha256:` digest.
+    fn object(&self, digest: String) -> Result<Option<String>, ApiError>;
+    /// Load the complete log and verify the chain against the local pin.
+    fn history(&mut self) -> Result<History, ApiError>;
+    /// Begin a locally authenticated suffix if authentication was lost.
+    fn recover(&mut self, at: String) -> Result<(), ApiError>;
+    /// Install objects durably, append the signed event, then advance the local pin.
+    fn commit(&mut self, event: Event, contents: Vec<String>) -> Result<LogEvent, ApiError>;
 }
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {
@@ -617,128 +465,4 @@ fn utc(s: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::Value as Json;
-
-    fn fixture() -> Json {
-        parse_strict(include_str!("../../../conformance/state/cases.json")).unwrap()
-    }
-
-    fn schema(text: &str) -> jsonschema::Validator {
-        jsonschema::validator_for(&parse_strict(text).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn state_files_conform_to_the_readers_and_schemas() {
-        let session = schema(include_str!("../../../schemas/session.schema.json"));
-        let decision = schema(include_str!("../../../schemas/decision.schema.json"));
-        let audit = schema(include_str!("../../../schemas/audit.schema.json"));
-
-        for case in fixture()["cases"].as_array().unwrap() {
-            let input = case["input"].as_str().unwrap();
-            let name = case["name"].as_str().unwrap();
-            let (schema, canonical) = match case["format"].as_str().unwrap() {
-                "session" => (&session, input.parse::<Session>().map(|v| v.to_canonical())),
-                "decision" => (
-                    &decision,
-                    input.parse::<DecisionEvent>().map(|v| v.to_canonical()),
-                ),
-                "audit" => (
-                    &audit,
-                    input.parse::<AuditEvent>().map(|v| v.to_canonical()),
-                ),
-                other => panic!("unknown state format {other}"),
-            };
-            // Unlike the reader, a schema cannot see duplicate members of its input.
-            let json: Json = serde_json::from_str(input).unwrap();
-            match case["rejected_by"].as_str() {
-                Some("schema") => {
-                    assert!(!schema.is_valid(&json), "schema accepted {name}");
-                    assert_eq!(
-                        canonical.unwrap_err().code,
-                        ErrorCode::InvalidStateFile,
-                        "{name}"
-                    );
-                }
-                Some("reader") => {
-                    assert!(schema.is_valid(&json), "schema rejected {name}");
-                    assert_eq!(
-                        canonical.unwrap_err().code,
-                        ErrorCode::InvalidStateFile,
-                        "{name}"
-                    );
-                }
-                None if case["valid"] == true => {
-                    schema
-                        .validate(&json)
-                        .unwrap_or_else(|err| panic!("{name}: {err}"));
-                    assert_eq!(
-                        canonical.unwrap(),
-                        case["canonical"].as_str().unwrap(),
-                        "{name}"
-                    );
-                }
-                _ => panic!("invalid fixture {name}"),
-            }
-        }
-    }
-
-    #[test]
-    fn independent_signing_vectors_bind_the_entire_event() {
-        let fixture = fixture();
-        let mut key = [0; 32];
-        for (byte, text) in key.iter_mut().zip(
-            fixture["key_hex"]
-                .as_str()
-                .unwrap()
-                .as_bytes()
-                .as_chunks::<2>()
-                .0,
-        ) {
-            *byte = u8::from_str_radix(std::str::from_utf8(text).unwrap(), 16).unwrap();
-        }
-        let key = SigningKey::new(key);
-        let other_key = SigningKey::new([255; 32]);
-        for vector in fixture["hmac"].as_array().unwrap() {
-            let input = vector["signing_input"].as_str().unwrap();
-            let expected = vector["signed_event"].as_str().unwrap();
-            assert_eq!(key.sign(input), vector["signature"].as_str().unwrap());
-            if vector["format"] == "decision" {
-                let DecisionEvent::Propose(mut proposal) =
-                    vector["proposal"].as_str().unwrap().parse().unwrap()
-                else {
-                    panic!("expected proposal")
-                };
-                assert_eq!(
-                    proposal.digest(),
-                    vector["proposal_digest"].as_str().unwrap()
-                );
-                let unsigned: DecisionEvent = input.parse().unwrap();
-                assert!(!unsigned.authenticates(&key, &proposal));
-                assert_eq!(unsigned.sign(&key).to_canonical(), expected);
-                let signed: DecisionEvent = expected.parse().unwrap();
-                assert!(signed.authenticates(&key, &proposal));
-                assert!(!signed.authenticates(&other_key, &proposal));
-                proposal.reason.push('!');
-                assert!(!signed.authenticates(&key, &proposal));
-            } else {
-                let AuditEvent::Gate(unsigned) = input.parse().unwrap() else {
-                    panic!("expected gate")
-                };
-                assert!(!unsigned.authenticates(&key));
-                assert_eq!(
-                    AuditEvent::Gate(unsigned.sign(&key)).to_canonical(),
-                    expected
-                );
-                let AuditEvent::Gate(mut signed) = expected.parse().unwrap() else {
-                    panic!("expected gate")
-                };
-                assert!(signed.authenticates(&key));
-                assert!(!signed.authenticates(&other_key));
-                signed.unit.push('!');
-                assert!(!signed.authenticates(&key));
-            }
-        }
-    }
-}
+mod tests;

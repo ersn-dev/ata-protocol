@@ -32,7 +32,7 @@ pub struct PortReport {
     pub attempts: Vec<AgentOutcome>,
     /// The final verification, including unresolved case diffs and unexpected observations.
     pub comparison: CompareReport,
-    /// The signed gate result. Only the gate determines whether the port passed.
+    /// The result committed to the signed log. Only the gate determines whether the port passed.
     pub gate: GateEvent,
 }
 

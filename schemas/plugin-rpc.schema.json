@@ -71,7 +71,7 @@
       },
       "additionalProperties": false
     },
-    "role": {"$ref": "urn:ata-protocol:schema:plugin:0#/$defs/identifier"},
+    "role": {"$ref": "urn:ata-protocol:schema:plugin:0#/$defs/name"},
     "absolutePath": {"type": "string", "pattern": "^(?:/|[A-Za-z]:[/\\\\]|\\\\\\\\)[^\\u0000]*$"},
     "relativePath": {"type": "string", "pattern": "^(?![/\\\\]|[A-Za-z]:|(?:.*[/\\\\])?\\.\\.(?:[/\\\\]|$))[^\\u0000]+$"},
     "unitId": {"type": "string"},
@@ -79,10 +79,6 @@
     "revision": {"type": "string"},
     "caseId": {"type": "string"},
     "args": {"type": "array", "items": {"$ref": "urn:ata-protocol:schema:value:0"}},
-    "observes": {
-      "type": "array", "uniqueItems": true,
-      "items": {"anyOf": [{"enum": ["args_after", "stdout"]}, {"type": "string", "pattern": "^x-[a-z0-9][a-z0-9._/-]*$"}]}
-    },
     "initializeRequest": {
       "properties": {
         "method": {"const": "initialize"},
@@ -197,7 +193,8 @@
           "properties": {
             "role": {"$ref": "#/$defs/role"}, "root": {"$ref": "#/$defs/absolutePath"},
             "out": {"$ref": "#/$defs/absolutePath"}, "unit": {"$ref": "#/$defs/unit"},
-            "revision": {"$ref": "#/$defs/revision"}, "observes": {"$ref": "#/$defs/observes"},
+            "revision": {"$ref": "#/$defs/revision"},
+            "observes": {"$ref": "urn:ata-protocol:schema:common:0#/$defs/observes"},
             "cases": {"type": "array", "items": {
               "type": "object", "required": ["case_id", "args"], "additionalProperties": false,
               "properties": {"case_id": {"$ref": "#/$defs/caseId"}, "args": {"$ref": "#/$defs/args"}}
@@ -244,7 +241,7 @@
         "type": "object", "required": ["checks"], "additionalProperties": false,
         "properties": {"checks": {"type": "array", "items": {
           "type": "object", "required": ["id", "passed"], "additionalProperties": false,
-          "properties": {"id": {"$ref": "#/$defs/role"}, "passed": {"type": "boolean"}, "detail": {"type": "string"}}
+          "properties": {"id": {"$ref": "urn:ata-protocol:schema:plugin:0#/$defs/identifier"}, "passed": {"type": "boolean"}, "detail": {"type": "string"}}
         }}}
       }}
     },

@@ -302,7 +302,8 @@ fn read_tagged<'a>(
                     format!("`{tag}`: extension names match [a-z0-9][a-z0-9._/-]*"),
                 ));
             }
-            let payload = canonical_json(payload).map_err(|reason| error(&at, reason))?;
+            let payload =
+                canonical_json_with(payload, true).map_err(|reason| error(&at, reason))?;
             Data::Extension {
                 tag: tag.to_string(),
                 payload,
@@ -369,7 +370,7 @@ fn finite_number(token: &str) -> Result<f64, String> {
     }
 }
 
-fn is_extension_name(name: &str) -> bool {
+pub(crate) fn is_extension_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()
@@ -588,6 +589,10 @@ fn ecmascript_number(f: f64) -> String {
 
 /// Serializes JSON as RFC 8785 text, refusing numbers that overflow binary64.
 pub fn canonical_json(root: &Json) -> Result<String, String> {
+    canonical_json_with(root, false)
+}
+
+fn canonical_json_with(root: &Json, extension_payload: bool) -> Result<String, String> {
     let mut out = String::new();
     let mut pending = vec![Out::Node(root)];
     while let Some(piece) = pending.pop() {
@@ -605,7 +610,17 @@ pub fn canonical_json(root: &Json) -> Result<String, String> {
         match json {
             Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Json::Number(n) => out.push_str(&ecmascript_number(finite_number(&n.to_string())?)),
+            Json::Number(n) => {
+                let number = finite_number(n.as_str())?;
+                // Binary64 has no fractional values above the safe-integer range. Check
+                // the value that would be written so canonical output remains valid.
+                if extension_payload && number.abs() > MAX_SAFE_INT as f64 {
+                    return Err(
+                        "extension payload integers outside the safe range must be strings".into(),
+                    );
+                }
+                out.push_str(&ecmascript_number(number));
+            }
             Json::String(s) => write_string(&mut out, s),
             Json::Array(items) => {
                 out.push('[');

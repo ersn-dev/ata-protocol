@@ -24,8 +24,12 @@ pub enum ErrorCode {
     NoMismatch,
     /// The plugin failed or returned invalid data.
     RoleFailure,
+    /// Target role does not support an observation required by the trace.
+    UnsupportedObservation,
     /// Repository state is malformed or disagrees with its commit event.
     InvalidStateFile,
+    /// Local history or the requested baseline has not been authenticated.
+    UnverifiableHistory,
     /// Another operation holds the repository lock.
     Locked,
     /// Request fields are inconsistent or invalid.
@@ -51,7 +55,9 @@ impl ErrorCode {
             Self::BaselineExists => "baseline_exists",
             Self::NoMismatch => "no_mismatch",
             Self::RoleFailure => "role_failure",
+            Self::UnsupportedObservation => "unsupported_observation",
             Self::InvalidStateFile => "invalid_state_file",
+            Self::UnverifiableHistory => "unverifiable_history",
             Self::Locked => "locked",
             Self::InvalidRequest => "invalid_request",
             Self::UnknownProposal => "unknown_proposal",
@@ -148,6 +154,8 @@ pub struct VerifyResponse {
     pub target_revision: String,
     /// Comparison results.
     pub report: CompareReport,
+    /// Whether the baseline came from locally authenticated history or a successful recovery gate.
+    pub baseline_authenticated: bool,
 }
 
 /// Ask the user to accept a mismatch or allow replacing a baseline.
@@ -207,7 +215,7 @@ pub struct DecideResponse {
 /// Result of running and attesting the gate.
 #[derive(Debug, Clone)]
 pub struct GateResponse {
-    /// The committed signed event, including outcome and reasons.
+    /// The committed gate body, including outcome and reasons.
     pub event: GateEvent,
 }
 
@@ -263,7 +271,7 @@ pub trait KernelApi {
     fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError>;
     /// Build, run and compare without writing migration state.
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError>;
-    /// Append an unsigned proposal.
+    /// Append a proposal; the log signature is not user approval.
     fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError>;
     /// Read a proposal and its digest for review, without writing evidence.
     fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError>;

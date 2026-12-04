@@ -18,8 +18,8 @@
       "name": "canonical values and observed channels, in recorded order",
       "input": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"span/𝄞\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\",\"x-source\":[false]},\"compare\":{\"key_order\":false,\"messages\":true,\"x-compare\":true},\"observes\":[\"stdout\",\"args_after\",\"x-clock\"],\"x-note\":{\"ignored\":1}}\n{\"args\":[{\"$list\":[{\"$int\":\"4\"},{\"$string\":\"hi\"}]},{\"$int\":\"9007199254740993\"},{\"$float\":\"-0\"},{\"$bytes\":\"QQ==\",\"native\":\"buf\"}],\"result\":{\"ok\":{\"$bool\":true},\"x-ignored\":true},\"after\":{\"args\":[[4,\"hi\"],{\"$int\":\"9007199254740993\"},{\"$float\":\"NaN\"},{\"$bytes\":\"\",\"native\":\"buf\"}],\"x-ignored\":true},\"channels\":{\"stdout\":{\"$bytes\":\"\"},\"x-ignored\":null},\"x-ignored\":true}\n{\"args\":[false],\"result\":{\"error\":{\"kind\":\"x-failure\",\"message\":\"\",\"native\":\"ExampleError\",\"x-ignored\":1}},\"after\":{\"args\":[true]},\"channels\":{\"stdout\":{\"$bytes\":\"aGk=\"}}}\n{\"args\":[true],\"result\":{\"error\":{\"kind\":\"error\"}},\"after\":{\"args\":[true]},\"channels\":{\"stdout\":{\"$bytes\":\"aGk=\"}}}\n",
       "valid": true,
-      "canonical": "{\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[\"stdout\",\"args_after\",\"x-clock\"],\"schema\":\"urn:ata-protocol:schema:trace:0\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"unit\":\"span/𝄞\"}\n{\"after\":{\"args\":[[4,\"hi\"],{\"$int\":\"9007199254740993\"},{\"$float\":\"NaN\"},{\"$bytes\":\"\",\"native\":\"buf\"}]},\"args\":[[4,\"hi\"],{\"$int\":\"9007199254740993\"},{\"$float\":\"-0\"},{\"$bytes\":\"QQ==\",\"native\":\"buf\"}],\"channels\":{\"stdout\":{\"$bytes\":\"\"}},\"result\":{\"ok\":true}}\n{\"after\":{\"args\":[true]},\"args\":[false],\"channels\":{\"stdout\":{\"$bytes\":\"aGk=\"}},\"result\":{\"error\":{\"kind\":\"x-failure\",\"message\":\"\",\"native\":\"ExampleError\"}}}\n{\"after\":{\"args\":[true]},\"args\":[true],\"channels\":{\"stdout\":{\"$bytes\":\"aGk=\"}},\"result\":{\"error\":{\"kind\":\"error\"}}}\n",
-      "trace_hash": "sha256:1d19d1618668ff93cada37cf78feb382a2bcf6a31af45fe0cc87b5e5ea5cf5c2",
+      "canonical": "{\"compare\":{\"key_order\":false,\"messages\":true,\"x-compare\":true},\"observes\":[\"stdout\",\"args_after\",\"x-clock\"],\"schema\":\"urn:ata-protocol:schema:trace:0\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\",\"x-source\":[false]},\"unit\":\"span/𝄞\",\"x-note\":{\"ignored\":1}}\n{\"after\":{\"args\":[[4,\"hi\"],{\"$int\":\"9007199254740993\"},{\"$float\":\"NaN\"},{\"$bytes\":\"\",\"native\":\"buf\"}],\"x-ignored\":true},\"args\":[[4,\"hi\"],{\"$int\":\"9007199254740993\"},{\"$float\":\"-0\"},{\"$bytes\":\"QQ==\",\"native\":\"buf\"}],\"channels\":{\"stdout\":{\"$bytes\":\"\"},\"x-ignored\":null},\"result\":{\"ok\":true,\"x-ignored\":true},\"x-ignored\":true}\n{\"after\":{\"args\":[true]},\"args\":[false],\"channels\":{\"stdout\":{\"$bytes\":\"aGk=\"}},\"result\":{\"error\":{\"kind\":\"x-failure\",\"message\":\"\",\"native\":\"ExampleError\",\"x-ignored\":1}}}\n{\"after\":{\"args\":[true]},\"args\":[true],\"channels\":{\"stdout\":{\"$bytes\":\"aGk=\"}},\"result\":{\"error\":{\"kind\":\"error\"}}}\n",
+      "trace_hash": "sha256:0897630c468477f198570ccd763346aa9e0821f2b21d183f512c1c22f8673dcc",
       "case_ids": [
         "sha256:8cf58fa005ea1a129e5f59d74bb01c5a99a527af20bcddd9d7559115c379dd0f",
         "sha256:ecc8bb93c9859c3ae5836fc6335b02606bdc64574bd2b56a2cc359339e6c4635",
@@ -33,10 +33,10 @@
     },
     {
       "name": "extension observation with no core observation",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"span/𝄞\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[\"x-clock\"]}\n{\"args\":[],\"result\":{\"ok\":null},\"x-clock\":42}\n",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"span/𝄞\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[\"x-1.clock_s/v2-fast\"]}\n{\"args\":[],\"result\":{\"ok\":null},\"x-1.clock_s/v2-fast\":42}\n",
       "valid": true,
-      "canonical": "{\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[\"x-clock\"],\"schema\":\"urn:ata-protocol:schema:trace:0\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"unit\":\"span/𝄞\"}\n{\"args\":[],\"result\":{\"ok\":null}}\n",
-      "trace_hash": "sha256:78362ecdcfb477e3f6691d59a2d7d239d51e543b54ccfb60963bed6dae4a2a25",
+      "canonical": "{\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[\"x-1.clock_s/v2-fast\"],\"schema\":\"urn:ata-protocol:schema:trace:0\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"unit\":\"span/𝄞\"}\n{\"args\":[],\"result\":{\"ok\":null},\"x-1.clock_s/v2-fast\":42}\n",
+      "trace_hash": "sha256:635fd3fce04efa58f5053a5bf0e0fc1b370d6b398eb6e0211af33e6140b6e1d4",
       "case_ids": [
         "sha256:3c5c082d43d0bdf951ee238c7220bdd84e90ca1a2bd4af148f12f57e724ff592"
       ],
@@ -45,11 +45,11 @@
       ]
     },
     {
-      "name": "whitespace and a deeply nested ignored member",
+      "name": "whitespace and deeply nested opaque metadata",
       "input": " \t{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"span/𝄞\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[]} \r\n{\"args\":[],\"result\":{\"ok\":null},\"x-depth\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}\n",
       "valid": true,
-      "canonical": "{\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[],\"schema\":\"urn:ata-protocol:schema:trace:0\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"unit\":\"span/𝄞\"}\n{\"args\":[],\"result\":{\"ok\":null}}\n",
-      "trace_hash": "sha256:6f8b0e89cc0e8523a07d2ecb976fa0de6a68e67a96ec094f2151cbf6336b698f",
+      "canonical": "{\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[],\"schema\":\"urn:ata-protocol:schema:trace:0\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"unit\":\"span/𝄞\"}\n{\"args\":[],\"result\":{\"ok\":null},\"x-depth\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}\n",
+      "trace_hash": "sha256:1b9a9aa25685c13023141bc7ddfcfa3846a4f98bfe83929f86d4fa5d792e9677",
       "case_ids": [
         "sha256:3c5c082d43d0bdf951ee238c7220bdd84e90ca1a2bd4af148f12f57e724ff592"
       ],
@@ -267,6 +267,24 @@
     {
       "name": "empty extension observation name",
       "input": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"span/𝄞\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[\"x-\"]}\n{\"args\":[],\"result\":{\"ok\":null}}\n",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "uppercase extension observation name",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"span/𝄞\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[\"x-A\"]}\n{\"args\":[],\"result\":{\"ok\":null}}\n",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "non-alphanumeric start in extension observation name",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"span/𝄞\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[\"x-/clock\"]}\n{\"args\":[],\"result\":{\"ok\":null}}\n",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "whitespace in extension observation name",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"span/𝄞\",\"source\":{\"lang\":\"example\",\"revision\":\"rev:1\"},\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[\"x-clock\\n\"]}\n{\"args\":[],\"result\":{\"ok\":null}}\n",
       "valid": false,
       "rejected_by": "schema"
     },

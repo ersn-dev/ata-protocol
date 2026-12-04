@@ -1,8 +1,4 @@
-use std::{
-    ffi::OsString,
-    path::{self, PathBuf},
-    time::Duration,
-};
+use std::{ffi::OsString, path::PathBuf, time::Duration};
 
 use ata_orchestrator::{CommandAgent, Orchestrator, PortError, PortReport};
 use ata_runtime::wire;
@@ -11,7 +7,7 @@ use ata_types::{
     json::serde_json::{Value, json},
 };
 
-use super::{Output, canonical, io_failure, show_comparison, show_gate};
+use super::{Output, canonical, show_comparison, show_gate};
 
 pub(super) fn run(
     repo: PathBuf,
@@ -20,10 +16,9 @@ pub(super) fn run(
     agent: Vec<OsString>,
     output: &Output,
 ) -> Result<bool, ApiError> {
-    let root = path::absolute(&repo).map_err(io_failure)?;
     let runtime = ata_runtime::open(repo)?;
-    let workspace = root.join(&runtime.session().out);
-    let agent = CommandAgent::new(root, agent, Duration::from_secs(300));
+    let workspace = runtime.workspace().to_owned();
+    let agent = CommandAgent::new(runtime.root().to_owned(), agent, Duration::from_secs(300));
     let mut orchestrator = Orchestrator::new(runtime.into_api(), Box::new(agent), workspace);
     let reports = match unit {
         Some(unit) => orchestrator

@@ -1,20 +1,20 @@
-//! File-based state store: migration state lives as files inside the repo.
+//! Durable immutable objects, signed history, and local enrollment for repository state.
 
 use std::env;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::{self, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use ata_types::api::{ApiError, ErrorCode};
 use ata_types::json::digest;
 use ata_types::state::{
-    Artifact, AuditEvent, DecisionEvent, RoleBinding, SESSION_SCHEMA, Session, SigningKey, Store,
-    StoreTransaction,
+    Event, Head, History, LogEvent, RecoveryEvent, RecoveryReason, RoleBinding, SESSION_SCHEMA,
+    Session, SigningKey, Store, StoreTransaction,
 };
 
-/// Repository-local filesystem implementation of the state store.
+/// Filesystem implementation of the state store for one repository root.
 pub struct FsStore {
     root: PathBuf,
     key_dir: Option<PathBuf>,
@@ -29,53 +29,80 @@ impl FsStore {
         }
     }
 
-    /// Override the private key directory, for isolated tests or embedders.
+    /// Override the private key directory. Pins live under `.heads` in that directory.
     pub fn with_key_dir(root: PathBuf, key_dir: PathBuf) -> Self {
         Self {
             root,
             key_dir: Some(key_dir),
         }
     }
-}
 
-impl Store for FsStore {
-    fn lock(&self) -> Result<Box<dyn StoreTransaction>, ApiError> {
-        let dir = self.root.join(".ata");
-        check_path_type(&dir, true)?;
-        fs::create_dir_all(&dir).map_err(|e| io_error(&dir, e))?;
+    fn transaction(&self) -> Result<Transaction, ApiError> {
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|err| io_error(&self.root, err))?;
+        let dir = root.join(".ata");
+        ensure_directory(&dir, false)?;
         let path = dir.join("lock");
-        check_path_type(&path, false)?;
+        state_path(&path, false)?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(&path)
-            .map_err(|e| io_error(&path, e))?;
+            .map_err(|err| io_error(&path, err))?;
         file.try_lock().map_err(|err| match err {
-            TryLockError::WouldBlock => error(ErrorCode::Locked, "repository is locked".into()),
+            TryLockError::WouldBlock => error(ErrorCode::Locked, "repository is locked"),
             TryLockError::Error(err) => io_error(&path, err),
         })?;
-        let transaction = Transaction {
+        Ok(Transaction {
             dir,
+            canonical_root: root,
             key_dir: self.key_dir.clone(),
+            snapshot: None,
             _lock: file,
-        };
-        transaction.recover()?;
-        Ok(Box::new(transaction))
+            #[cfg(test)]
+            crash: None,
+        })
+    }
+}
+
+impl Store for FsStore {
+    fn lock(&self) -> Result<Box<dyn StoreTransaction>, ApiError> {
+        Ok(Box::new(self.transaction()?))
     }
 }
 
 struct Transaction {
     dir: PathBuf,
+    canonical_root: PathBuf,
     key_dir: Option<PathBuf>,
+    snapshot: Option<Snapshot>,
     _lock: File,
+    #[cfg(test)]
+    crash: Option<Boundary>,
+}
+
+struct Snapshot {
+    local: LocalPaths,
+    head: Option<Head>,
+    pin: Option<Head>,
+    trusted: bool,
+    recovery: Option<RecoveryReason>,
+    complete_len: u64,
+}
+
+struct LocalPaths {
+    key: PathBuf,
+    head: PathBuf,
 }
 
 impl StoreTransaction for Transaction {
     fn session(&self) -> Result<Option<Session>, ApiError> {
         let path = self.dir.join("session.json");
-        read_optional(&path)?
+        read_string(&path)?
             .map(|text| parse_at(&path, &text))
             .transpose()
     }
@@ -89,12 +116,12 @@ impl StoreTransaction for Transaction {
         if self.session()?.is_some() {
             return Err(error(
                 ErrorCode::AlreadyInitialized,
-                "session already exists".into(),
+                "session already exists",
             ));
         }
         let session = Session {
             schema: SESSION_SCHEMA.into(),
-            repo_id: random_id()?,
+            repo_id: random_hex::<16>()?,
             source,
             target,
             out,
@@ -102,321 +129,309 @@ impl StoreTransaction for Transaction {
         let text = session.to_canonical();
         text.parse::<Session>()
             .map_err(|err| error(ErrorCode::InvalidRequest, err.message))?;
-        self.signing_key(session.repo_id.clone())?;
-        self.atomic_write(
+        if read_bytes(&self.dir.join("log.jsonl"))?.is_some_and(|bytes| !bytes.is_empty()) {
+            return Err(error(
+                ErrorCode::InvalidStateFile,
+                "history exists without a session",
+            ));
+        }
+        enroll(&self.local_paths(&session)?.key)?;
+        atomic_write(
             &self.dir.join(".gitignore"),
-            b"/lock\n/.pending\n/.pending.tmp\n/.write\n",
+            b"/lock\n/.write-*\n/objects/.write-*\n",
+            false,
         )?;
-        self.atomic_write(&self.dir.join("session.json"), text.as_bytes())?;
+        atomic_write(&self.dir.join("session.json"), text.as_bytes(), false)?;
         Ok(session)
     }
 
-    fn artifact(&self, artifact: Artifact) -> Result<Option<String>, ApiError> {
-        read_optional(&self.artifact_path(artifact))
+    fn object(&self, expected: String) -> Result<Option<String>, ApiError> {
+        let path = self.object_path(&expected)?;
+        let contents = read_string(&path)?;
+        if contents
+            .as_ref()
+            .is_some_and(|text| digest(text) != expected)
+        {
+            return Err(invalid_at(
+                &path,
+                "immutable object digest does not match its name",
+            ));
+        }
+        Ok(contents)
     }
 
-    fn decisions(&self) -> Result<Vec<DecisionEvent>, ApiError> {
-        read_log(&self.dir.join("decisions.jsonl"))
+    fn history(&mut self) -> Result<History, ApiError> {
+        let session = self
+            .session()?
+            .ok_or_else(|| error(ErrorCode::NoSession, "initialize a session first"))?;
+        let local = self.local_paths(&session)?;
+        let original_pin: Option<Head> = read_string(&local.head)?
+            .map(|text| parse_at(&local.head, &text))
+            .transpose()?;
+        let key = read_key(&local.key)?;
+        let (events, complete_len) = read_log(&self.dir.join("log.jsonl"))?;
+        let history = History::verify(events, key.as_ref(), original_pin.clone())?;
+        let head = history.head();
+        let mut pin = original_pin;
+        if history.trusted_from.is_some() && head != pin {
+            let latest = head
+                .as_ref()
+                .expect("an authenticated empty log never replaces a pin");
+            pin_head(&local.head, latest)?;
+            pin.clone_from(&head);
+        }
+        self.snapshot = Some(Snapshot {
+            local,
+            head,
+            pin,
+            trusted: history.trusted_from.is_some(),
+            recovery: history.recovery,
+            complete_len,
+        });
+        Ok(history)
     }
 
-    fn audit(&self) -> Result<Vec<AuditEvent>, ApiError> {
-        read_log(&self.dir.join("audit.jsonl"))
+    fn recover(&mut self, at: String) -> Result<(), ApiError> {
+        let snapshot = self.take_snapshot()?;
+        if snapshot.trusted {
+            self.snapshot = Some(snapshot);
+            return Ok(());
+        }
+        let reason = snapshot
+            .recovery
+            .expect("untrusted histories have a reason");
+        let key = enroll(&snapshot.local.key)?;
+        let event = Event::Recover(RecoveryEvent {
+            at,
+            reason,
+            replaces: snapshot.pin.clone(),
+        });
+        self.append(event, snapshot, &key)?;
+        Ok(())
     }
 
-    fn append_decision(&mut self, event: DecisionEvent) -> Result<(), ApiError> {
-        let mut line = event.to_canonical();
-        line.parse::<DecisionEvent>()?;
-        line.push('\n');
-        append(&self.dir.join("decisions.jsonl"), line.as_bytes())
-    }
-
-    fn commit(&mut self, event: AuditEvent, contents: Vec<String>) -> Result<(), ApiError> {
-        self.recover()?;
-        let mut line = event.to_canonical();
-        line.parse::<AuditEvent>()?;
-        line.push('\n');
-        let artifacts = event.into_artifact_commits();
-        if contents.len() != artifacts.len()
-            || artifacts
+    fn commit(&mut self, event: Event, contents: Vec<String>) -> Result<LogEvent, ApiError> {
+        let snapshot = self.take_snapshot()?;
+        if !snapshot.trusted {
+            return Err(error(
+                ErrorCode::UnverifiableHistory,
+                "a gate must recover local history first",
+            ));
+        }
+        if matches!(event, Event::Recover(_)) {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "recovery must use the enrolled checkpoint",
+            ));
+        }
+        let digests = event.artifact_digests();
+        if contents.len() != digests.len()
+            || digests
                 .iter()
                 .zip(&contents)
-                .any(|(entry, text)| digest(text) != entry.digest)
+                .any(|(expected, text)| digest(text) != *expected)
         {
             return Err(error(
                 ErrorCode::InvalidRequest,
-                "artifact digest or count differs from commit".into(),
+                "object digests or count differ from commit",
             ));
         }
-        let audit = self.dir.join("audit.jsonl");
-        if artifacts.is_empty() {
-            return append(&audit, line.as_bytes());
+        let key = read_key(&snapshot.local.key)?.ok_or_else(|| {
+            error(
+                ErrorCode::UnverifiableHistory,
+                "local signing key disappeared",
+            )
+        })?;
+        for (expected, text) in digests.into_iter().zip(contents) {
+            self.publish_object(expected, text)?;
         }
-
-        // Publish the rollback journal before replacing anything. Its audit offset identifies
-        // this attempt even if a previous commit has exactly the same contents and time.
-        let stage = self.dir.join(".pending.tmp");
-        let pending = self.dir.join(".pending");
-        fs::create_dir(&stage).map_err(|e| io_error(&stage, e))?;
-        let offset = match fs::metadata(&audit) {
-            Ok(meta) => meta.len(),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => 0,
-            Err(err) => return Err(io_error(&audit, err)),
-        };
-        let journal = format!("{offset}\n{line}");
-        write_file(&stage.join("commit"), journal.as_bytes())?;
-        for (i, entry) in artifacts.iter().enumerate() {
-            if let Some(old) = read_bytes(&self.artifact_path(entry.artifact.clone()))? {
-                write_file(&stage.join(i.to_string()), &old)?;
-            }
-        }
-        sync_dir(&stage)?;
-        fs::rename(&stage, &pending).map_err(|e| io_error(&pending, e))?;
-        sync_dir(&self.dir)?;
-
-        for (entry, text) in artifacts.into_iter().zip(contents) {
-            self.atomic_write(&self.artifact_path(entry.artifact), text.as_bytes())?;
-        }
-        append(&audit, line.as_bytes())?;
-        self.clear_journal()
-    }
-
-    fn verification_key(&self, repo_id: String) -> Result<Option<SigningKey>, ApiError> {
-        read_key(&self.key_path(&repo_id)?)
-    }
-
-    fn signing_key(&mut self, repo_id: String) -> Result<SigningKey, ApiError> {
-        let path = self.key_path(&repo_id)?;
-        if let Some(key) = read_key(&path)? {
-            return Ok(key);
-        }
-        let directory = path.parent().expect("key is in a directory");
-        private_directory(directory)?;
-        let mut key = [0; 32];
-        fill_random(&mut key)?;
-        let temporary = directory.join(format!(".key-{}", random_id()?));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&temporary)
-            .map_err(|e| io_error(&temporary, e))?;
-        let result = (|| {
-            file.write_all(&key)
-                .and_then(|()| file.sync_all())
-                .map_err(|e| io_error(&temporary, e))?;
-            drop(file);
-            match fs::hard_link(&temporary, &path) {
-                Ok(()) => {
-                    sync_dir(directory)?;
-                    Ok(SigningKey::new(key))
-                }
-                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => read_key(&path)?
-                    .ok_or_else(|| {
-                        error(
-                            ErrorCode::StorageFailure,
-                            "repository key disappeared".into(),
-                        )
-                    }),
-                Err(err) => Err(io_error(&path, err)),
-            }
-        })();
-        fs::remove_file(&temporary).map_err(|e| io_error(&temporary, e))?;
-        result
+        self.append(event, snapshot, &key)
     }
 }
 
 impl Transaction {
-    fn artifact_path(&self, artifact: Artifact) -> PathBuf {
-        match artifact {
-            Artifact::Idl => self.dir.join("idl.json"),
-            Artifact::Trace(unit) => {
-                let hashed = digest(unit);
-                self.dir
-                    .join("traces")
-                    .join(format!("{}.jsonl", &hashed[7..39]))
-            }
+    fn take_snapshot(&mut self) -> Result<Snapshot, ApiError> {
+        if self.snapshot.is_none() {
+            self.history()?;
         }
+        Ok(self
+            .snapshot
+            .take()
+            .expect("loaded history establishes a snapshot"))
     }
 
-    fn atomic_write(&self, path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
-        let parent = path.parent().expect("artifact has a parent directory");
-        check_path_type(parent, true)?;
-        fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
-        let temporary = self.dir.join(".write");
-        remove_file(&temporary)?;
-        write_file(&temporary, bytes)?;
-        fs::rename(&temporary, path).map_err(|e| io_error(path, e))?;
-        sync_dir(parent)?;
-        if parent != self.dir {
-            sync_dir(&self.dir)?;
+    fn local_paths(&self, session: &Session) -> Result<LocalPaths, ApiError> {
+        let (keys, heads) = if let Some(keys) = &self.key_dir {
+            (keys.clone(), keys.join(".heads"))
+        } else {
+            let data = env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .or_else(|| env::home_dir().map(|path| path.join(".local/share")))
+                .ok_or_else(|| {
+                    error(
+                        ErrorCode::StorageFailure,
+                        "no user data directory for signing authority",
+                    )
+                })?
+                .join("ata");
+            (data.join("keys"), data.join("heads"))
+        };
+        let path_hash = digest(self.canonical_root.as_os_str().as_encoded_bytes());
+        let scope = &path_hash[7..];
+        Ok(LocalPaths {
+            key: keys.join(&session.repo_id).join(scope),
+            head: heads.join(&session.repo_id).join(scope),
+        })
+    }
+
+    fn object_path(&self, expected: &str) -> Result<PathBuf, ApiError> {
+        let name = expected
+            .strip_prefix("sha256:")
+            .filter(|hex| {
+                hex.len() == 64
+                    && hex
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+            .ok_or_else(|| error(ErrorCode::InvalidStateFile, "invalid object digest"))?;
+        Ok(self.dir.join("objects").join(name))
+    }
+
+    fn publish_object(&mut self, expected: String, text: String) -> Result<(), ApiError> {
+        let path = self.object_path(&expected)?;
+        if self.object(expected)?.is_some() {
+            return Ok(());
         }
+        let dir = path.parent().expect("object directory");
+        ensure_directory(dir, false)?;
+        let temporary = temporary_file(dir, text.as_bytes(), false)?;
+        #[cfg(test)]
+        self.checkpoint(Boundary::ObjectTempSynced)?;
+        fs::rename(&temporary, &path).map_err(|err| io_error(&path, err))?;
+        #[cfg(test)]
+        self.checkpoint(Boundary::ObjectRenamed)?;
+        sync_dir(dir)?;
+        #[cfg(test)]
+        self.checkpoint(Boundary::ObjectDirectorySynced)?;
         Ok(())
     }
 
-    fn key_path(&self, repo_id: &str) -> Result<PathBuf, ApiError> {
-        if repo_id.len() != 32
-            || !repo_id
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(error(
-                ErrorCode::InvalidStateFile,
-                "invalid repository id".into(),
-            ));
-        }
-        let directory = self
-            .key_dir
-            .clone()
-            .or_else(|| {
-                let data_home = env::var_os("XDG_DATA_HOME")
-                    .map(PathBuf::from)
-                    .filter(|path| path.is_absolute())
-                    .or_else(|| env::home_dir().map(|home| home.join(".local/share")))?;
-                Some(data_home.join("ata/keys"))
-            })
-            .ok_or_else(|| {
-                error(
-                    ErrorCode::StorageFailure,
-                    "no user data directory for the repository key".into(),
-                )
-            })?;
-        Ok(directory.join(repo_id))
-    }
-
-    fn recover(&self) -> Result<(), ApiError> {
-        let stage = self.dir.join(".pending.tmp");
-        remove_dir(&stage)?;
-        let pending = self.dir.join(".pending");
-        let journal = pending.join("commit");
-        let Some(text) = read_optional(&journal)? else {
-            if pending.exists() {
-                return Err(invalid_at(&journal, "missing transaction journal"));
-            }
-            return Ok(());
-        };
-        let (offset, line) = text
-            .split_once('\n')
-            .ok_or_else(|| invalid_at(&journal, "missing audit offset"))?;
-        let offset = offset
-            .parse::<u64>()
-            .map_err(|_| invalid_at(&journal, "invalid audit offset"))?;
-        let event: AuditEvent = parse_at(
-            &journal,
-            line.strip_suffix('\n')
-                .ok_or_else(|| invalid_at(&journal, "unterminated commit event"))?,
-        )?;
-        let path = self.dir.join("audit.jsonl");
-        check_path_type(&path, false)?;
-        let mut audit = OpenOptions::new()
+    fn append(
+        &mut self,
+        event: Event,
+        mut snapshot: Snapshot,
+        key: &SigningKey,
+    ) -> Result<LogEvent, ApiError> {
+        let line = LogEvent::new(event, snapshot.head.take(), key)?;
+        let mut text = line.to_canonical();
+        text.push('\n');
+        let path = self.dir.join("log.jsonl");
+        state_path(&path, false)?;
+        let mut file = OpenOptions::new()
             .read(true)
             .write(true)
+            .create(true)
+            .truncate(false)
             .open(&path)
-            .map_or_else(
-                |err| {
-                    if err.kind() == io::ErrorKind::NotFound && offset == 0 {
-                        Ok(None)
-                    } else {
-                        Err(io_error(&path, err))
-                    }
-                },
-                |file| Ok(Some(file)),
-            )?;
-        let mut tail = Vec::new();
-        if let Some(file) = &mut audit {
-            let length = file.metadata().map_err(|err| io_error(&path, err))?.len();
-            if length < offset {
-                return Err(invalid_at(
-                    &path,
-                    "audit log shortened during a transaction",
-                ));
-            }
-            file.seek(SeekFrom::Start(offset))
-                .and_then(|_| file.take(line.len() as u64 + 1).read_to_end(&mut tail))
+            .map_err(|err| io_error(&path, err))?;
+        let end = file.metadata().map_err(|err| io_error(&path, err))?.len();
+        if end < snapshot.complete_len {
+            return Err(invalid_at(&path, "log shortened while locked"));
+        }
+        if end > snapshot.complete_len {
+            file.set_len(snapshot.complete_len)
                 .map_err(|err| io_error(&path, err))?;
         }
-        if tail == line.as_bytes() {
-            return self.clear_journal();
-        }
-        if !line.as_bytes().starts_with(&tail) {
-            return Err(invalid_at(&path, "audit log changed during a transaction"));
-        }
-        if !tail.is_empty() {
-            let file = audit.expect("an existing log had a partial tail");
-            file.set_len(offset)
+        file.seek(SeekFrom::Start(snapshot.complete_len))
+            .map_err(|err| io_error(&path, err))?;
+        #[cfg(test)]
+        if self.crash == Some(Boundary::LogTorn) {
+            file.write_all(&text.as_bytes()[..text.len() / 2])
                 .and_then(|()| file.sync_all())
-                .map_err(|e| io_error(&path, e))?;
+                .map_err(|err| io_error(&path, err))?;
+            self.checkpoint(Boundary::LogTorn)?;
         }
-        for (i, entry) in event.into_artifact_commits().into_iter().enumerate() {
-            let path = self.artifact_path(entry.artifact);
-            if read_bytes(&path)?.is_some_and(|bytes| digest(bytes) == entry.digest) {
-                match read_bytes(&pending.join(i.to_string()))? {
-                    Some(old) => self.atomic_write(&path, &old)?,
-                    None => {
-                        fs::remove_file(&path).map_err(|e| io_error(&path, e))?;
-                        sync_dir(path.parent().expect("artifact directory"))?;
-                    }
-                }
-            }
-        }
-        self.clear_journal()
-    }
-
-    fn clear_journal(&self) -> Result<(), ApiError> {
-        let stage = self.dir.join(".pending.tmp");
-        let pending = self.dir.join(".pending");
-        fs::rename(&pending, &stage).map_err(|e| io_error(&pending, e))?;
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|err| io_error(&path, err))?;
         sync_dir(&self.dir)?;
-        remove_dir(&stage)
+        #[cfg(test)]
+        self.checkpoint(Boundary::LogSynced)?;
+        let head = line.head();
+        pin_head(&snapshot.local.head, &head)?;
+        #[cfg(test)]
+        self.checkpoint(Boundary::HeadPinned)?;
+        snapshot.complete_len += text.len() as u64;
+        snapshot.pin = Some(head.clone());
+        snapshot.head = Some(head);
+        snapshot.trusted = true;
+        self.snapshot = Some(snapshot);
+        Ok(line)
+    }
+
+    #[cfg(test)]
+    fn checkpoint(&self, boundary: Boundary) -> Result<(), ApiError> {
+        if self.crash == Some(boundary) {
+            Err(error(
+                ErrorCode::StorageFailure,
+                format!("interrupted after {boundary:?}"),
+            ))
+        } else {
+            Ok(())
+        }
     }
 }
 
-fn error(code: ErrorCode, message: String) -> ApiError {
-    ApiError { code, message }
+fn error(code: ErrorCode, message: impl Into<String>) -> ApiError {
+    ApiError {
+        code,
+        message: message.into(),
+    }
 }
-
 fn io_error(path: &Path, err: io::Error) -> ApiError {
     error(
         ErrorCode::StorageFailure,
         format!("{}: {err}", path.display()),
     )
 }
-
-fn invalid_at(path: &Path, description: &str) -> ApiError {
+fn invalid_at(path: &Path, what: &str) -> ApiError {
     error(
         ErrorCode::InvalidStateFile,
-        format!("{}: {description}", path.display()),
+        format!("{}: {what}", path.display()),
     )
 }
 
 fn parse_at<T: FromStr<Err = ApiError>>(path: &Path, text: &str) -> Result<T, ApiError> {
     text.parse()
-        .map_err(|e: ApiError| invalid_at(path, &e.message))
+        .map_err(|err: ApiError| invalid_at(path, &err.message))
 }
 
-fn read_log<T: FromStr<Err = ApiError>>(path: &Path) -> Result<Vec<T>, ApiError> {
-    let Some(text) = read_optional(path)? else {
-        return Ok(Vec::new());
+fn read_log(path: &Path) -> Result<(Vec<LogEvent>, u64), ApiError> {
+    let Some(bytes) = read_bytes(path)? else {
+        return Ok((Vec::new(), 0));
     };
-    if !text.is_empty() && !text.ends_with('\n') {
-        return Err(invalid_at(path, "unterminated log line"));
-    }
-    text.split_terminator('\n')
+    let end = bytes
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |pos| pos + 1);
+    let text =
+        std::str::from_utf8(&bytes[..end]).map_err(|err| invalid_at(path, &err.to_string()))?;
+    let events = text
+        .split_terminator('\n')
         .enumerate()
         .map(|(index, line)| {
-            line.parse().map_err(|e: ApiError| {
-                invalid_at(path, &format!("line {}: {}", index + 1, e.message))
+            line.parse().map_err(|err: ApiError| {
+                invalid_at(path, &format!("line {}: {}", index + 1, err.message))
             })
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((events, end as u64))
 }
 
 fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, ApiError> {
-    check_path_type(path.parent().expect("state file directory"), true)?;
-    check_path_type(path, false)?;
+    state_path(path.parent().expect("state file directory"), true)?;
+    state_path(path, false)?;
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -424,106 +439,53 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, ApiError> {
     }
 }
 
-fn read_optional(path: &Path) -> Result<Option<String>, ApiError> {
+fn read_string(path: &Path) -> Result<Option<String>, ApiError> {
     read_bytes(path)?
-        .map(|bytes| String::from_utf8(bytes).map_err(|e| invalid_at(path, &e.to_string())))
+        .map(|bytes| String::from_utf8(bytes).map_err(|err| invalid_at(path, &err.to_string())))
         .transpose()
 }
 
 fn read_key(path: &Path) -> Result<Option<SigningKey>, ApiError> {
     read_bytes(path)?
         .map(|bytes| {
-            bytes.try_into().map(SigningKey::new).map_err(|_| {
-                error(
-                    ErrorCode::StorageFailure,
-                    "expected a 32-octet repository key".into(),
-                )
-            })
+            bytes
+                .try_into()
+                .map(SigningKey::new)
+                .map_err(|_| invalid_at(path, "expected a 32-octet local key"))
         })
         .transpose()
 }
 
-fn fill_random(bytes: &mut [u8]) -> Result<(), ApiError> {
+fn enroll(path: &Path) -> Result<SigningKey, ApiError> {
+    if let Some(key) = read_key(path)? {
+        return Ok(key);
+    }
+    let mut bytes = [0; 32];
+    entropy(&mut bytes)?;
+    atomic_write(path, &bytes, true)?;
+    Ok(SigningKey::new(bytes))
+}
+
+fn pin_head(path: &Path, head: &Head) -> Result<(), ApiError> {
+    atomic_write(path, head.to_canonical().as_bytes(), true)
+}
+
+fn entropy(bytes: &mut [u8]) -> Result<(), ApiError> {
     getrandom::fill(bytes)
-        .map_err(|e| error(ErrorCode::StorageFailure, format!("OS randomness: {e}")))
+        .map_err(|err| error(ErrorCode::StorageFailure, format!("OS randomness: {err}")))
 }
 
-fn random_id() -> Result<String, ApiError> {
-    let mut bytes = [0; 16];
-    fill_random(&mut bytes)?;
-    let mut id = String::with_capacity(32);
+fn random_hex<const N: usize>() -> Result<String, ApiError> {
+    let mut bytes = [0; N];
+    entropy(&mut bytes)?;
+    let mut text = String::with_capacity(N * 2);
     for byte in bytes {
-        write!(id, "{byte:02x}").expect("writing to a string");
+        write!(text, "{byte:02x}").expect("writing to a string");
     }
-    Ok(id)
+    Ok(text)
 }
 
-fn private_directory(path: &Path) -> Result<(), ApiError> {
-    let mut options = fs::DirBuilder::new();
-    options.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        options.mode(0o700);
-    }
-    options.create(path).map_err(|e| io_error(path, e))
-}
-
-fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| io_error(path, e))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|e| io_error(path, e))
-}
-
-fn append(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
-    check_path_type(path, false)?;
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|e| io_error(path, e))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|e| io_error(path, e))?;
-    sync_dir(path.parent().expect("log directory"))
-}
-
-fn sync_dir(path: &Path) -> Result<(), ApiError> {
-    #[cfg(unix)]
-    {
-        File::open(path)
-            .and_then(|file| file.sync_all())
-            .map_err(|e| io_error(path, e))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
-fn remove_dir(path: &Path) -> Result<(), ApiError> {
-    match fs::remove_dir_all(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(io_error(path, err)),
-    }
-}
-
-fn remove_file(path: &Path) -> Result<(), ApiError> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(io_error(path, err)),
-    }
-}
-
-fn check_path_type(path: &Path, directory: bool) -> Result<(), ApiError> {
+fn state_path(path: &Path, directory: bool) -> Result<bool, ApiError> {
     match fs::symlink_metadata(path) {
         Ok(meta)
             if if directory {
@@ -532,15 +494,94 @@ fn check_path_type(path: &Path, directory: bool) -> Result<(), ApiError> {
                 meta.is_file()
             } =>
         {
-            Ok(())
+            Ok(true)
         }
         Ok(_) => Err(invalid_at(
             path,
             "expected an ordinary state file or directory",
         )),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(err) => Err(io_error(path, err)),
     }
+}
+
+fn ensure_directory(path: &Path, private: bool) -> Result<(), ApiError> {
+    if path.as_os_str().is_empty() || state_path(path, true)? {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        ensure_directory(parent, private)?;
+    }
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(path) {
+        Ok(()) => {
+            if let Some(parent) = path.parent() {
+                sync_dir(parent)?;
+            }
+            Ok(())
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists && state_path(path, true)? => Ok(()),
+        Err(err) => Err(io_error(path, err)),
+    }
+}
+
+fn temporary_file(dir: &Path, contents: &[u8], private: bool) -> Result<PathBuf, ApiError> {
+    let path = dir.join(format!(".write-{}", random_hex::<16>()?));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path).map_err(|err| io_error(&path, err))?;
+    file.write_all(contents)
+        .and_then(|()| file.sync_all())
+        .map_err(|err| io_error(&path, err))?;
+    Ok(path)
+}
+
+fn atomic_write(path: &Path, contents: &[u8], private: bool) -> Result<(), ApiError> {
+    let parent = path.parent().expect("state file directory");
+    ensure_directory(parent, private)?;
+    let temporary = temporary_file(parent, contents, private)?;
+    fs::rename(&temporary, path).map_err(|err| io_error(path, err))?;
+    sync_dir(parent)
+}
+
+fn sync_dir(path: &Path) -> Result<(), ApiError> {
+    #[cfg(unix)]
+    {
+        let path = if path.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            path
+        };
+        File::open(path)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|err| io_error(path, err))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Boundary {
+    ObjectTempSynced,
+    ObjectRenamed,
+    ObjectDirectorySynced,
+    LogTorn,
+    LogSynced,
+    HeadPinned,
 }
 
 #[cfg(test)]

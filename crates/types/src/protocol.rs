@@ -13,6 +13,28 @@ pub struct RoleError {
     pub message: String,
 }
 
+/// A role's negotiated identity and declared verification capabilities.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleIdentity {
+    /// The installed plugin name.
+    pub plugin: String,
+    /// The negotiated plugin version.
+    pub version: String,
+    /// The selected role id.
+    pub role: String,
+    /// The role's language.
+    pub lang: String,
+    /// Required check ids; empty for a source role.
+    pub checks: Vec<String>,
+    /// Supported observation names; empty for a source role.
+    pub observes: Vec<String>,
+}
+
+/// Whether a plugin name or role id is a valid selector.
+pub fn is_selector(name: &str) -> bool {
+    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
+}
+
 /// One case sent to a runner: inputs only, never expected results.
 #[derive(Debug, Clone)]
 pub struct RunCase {
@@ -35,6 +57,9 @@ pub struct Check {
 
 /// A source role bound to a repository.
 pub trait SourceRole {
+    /// The selected source role's identity.
+    fn identity(&self) -> RoleIdentity;
+
     /// `source.discover`.
     fn discover(&mut self) -> Result<Idl, RoleError>;
     /// `source.revision` of one unit.
@@ -45,6 +70,9 @@ pub trait SourceRole {
 
 /// A target role bound to a repository and a target workspace.
 pub trait TargetRole {
+    /// The selected target role's identity and required capabilities.
+    fn identity(&self) -> RoleIdentity;
+
     /// Check ids the manifest declares required.
     fn required_checks(&self) -> Vec<String>;
     /// `target.scaffold`: create only missing files and list the unit's files relative to `out`.

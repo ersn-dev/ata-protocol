@@ -84,7 +84,8 @@ pub struct CompareReport {
     /// Observed ids not used to compare a case: unknown ids and repeats after the first,
     /// in runner order.
     pub unexpected: Vec<String>,
-    /// Distinct case ids with an accept whose case now matches, in trace order.
+    /// Distinct case ids with an accept whose case now matches, in trace order. Informational
+    /// only; these accepts neither cover mismatches nor block a gate.
     pub stale_accepts: Vec<String>,
 }
 

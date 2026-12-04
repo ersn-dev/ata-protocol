@@ -34,16 +34,17 @@
       "type": "object",
       "required": ["id", "role", "lang"],
       "properties": {
-        "id": {"$ref": "#/$defs/identifier"},
+        "id": {"$ref": "#/$defs/name"},
         "role": {"enum": ["source", "target"]},
         "lang": {"type": "string", "minLength": 1},
-        "checks": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/identifier"}}
+        "checks": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/identifier"}},
+        "observes": {"$ref": "urn:ata-protocol:schema:common:0#/$defs/observes"}
       },
       "patternProperties": {"^x-[a-z0-9][a-z0-9._/-]*$": true},
       "additionalProperties": false,
       "if": {"properties": {"role": {"const": "target"}}},
-      "then": {"required": ["checks"]},
-      "else": {"not": {"required": ["checks"]}}
+      "then": {"required": ["checks", "observes"]},
+      "else": {"not": {"anyOf": [{"required": ["checks"]}, {"required": ["observes"]}]}}
     }
   }
 }

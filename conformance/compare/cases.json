@@ -125,6 +125,23 @@
         "unexpected": ["sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5"],
         "stale_accepts": ["sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5"]
       }
+    },
+    {
+      "name": "canonical opaque payload equality leaves an old accept informational",
+      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":{\"$x-data\":{\"bounds\":[9007199254740991.0,-9007199254740991e0],\"large\":\"9007199254740993\",\"native\":\"data\"}}}}\n",
+      "observed": [
+        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":{"$x-data":{"native":"data","large":"9007199254740993","bounds":[9007199254740991,-9007199254740991]},"native":"representation"}}}
+      ],
+      "accepted": [
+        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","observation_digest":"sha256:f32b57253ead50f5f48e96fdf28a01c9d3e4083aa433be0694599ef2cd97ebb4"}
+      ],
+      "expected": {
+        "cases": [
+          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]}
+        ],
+        "unexpected": [],
+        "stale_accepts": ["sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d"]
+      }
     }
   ]
 }

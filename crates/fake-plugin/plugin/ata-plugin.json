@@ -5,6 +5,6 @@
   "command": ["ata-fake-plugin"],
   "roles": [
     {"id": "fake-src", "role": "source", "lang": "fake"},
-    {"id": "fake-dst", "role": "target", "lang": "fake", "checks": ["format"]}
+    {"id": "fake-dst", "role": "target", "lang": "fake", "checks": ["format"], "observes": ["args_after", "stdout"]}
   ]
 }

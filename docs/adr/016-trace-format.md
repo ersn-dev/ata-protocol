@@ -21,7 +21,9 @@ The header contains `schema` (`urn:ata-protocol:schema:trace:0`), `unit` (the ID
 and `observes` (an array of distinct names, possibly empty). `source.revision` is the source
 role's opaque revision of the unit, its dependencies and recording configuration; it equals
 the revision returned by `source.revision` for that unit. Observation names are `args_after`,
-`stdout`, or `x-` followed by a nonempty name.
+`stdout`, or `x-` followed by a name matching `[a-z0-9][a-z0-9._/-]*`. Trace and plugin
+schemas use this same name definition. A trace can be recorded for a session only if its
+target role declares support for every name in `observes` (ADR-018).
 
 A case contains an `args` array of positional ADR-015 values and a `result` with exactly one
 of `ok` (an ADR-015 value) or `error`. An error contains a string `kind` (`error` or an `x-`
@@ -32,8 +34,9 @@ argument arrays must have the same length. Empty bytes are valid. Keyword argume
 sequences of steps are not supported.
 
 At every trace object outside ADR-015 values, additional members are allowed only with `x-`
-followed by a nonempty name. Readers ignore those members and writers omit them. Extension
-observation names in the header are retained but impose no stage-1 case fields.
+followed by a nonempty name. These members are opaque metadata, retained at their original
+locations in canonical traces but ignored for replay and comparison. Extension observation
+names in the header impose no stage-1 case fields.
 
 The observation of a case is the object containing its `result`, optional `after`, and optional
 `channels`. Canonical output uses RFC 8785 for each object, with ADR-015 canonical forms for
@@ -41,8 +44,9 @@ values. All digests are `sha256:` followed by the lowercase hexadecimal SHA-256 
 bytes:
 
 - `case_id`: just the canonical object containing `args`. Duplicate case ids are invalid.
-- `observation_digest`: just the canonical observation.
-- `trace_hash`: the canonical header and case lines, in recorded order, each followed by LF.
+- `observation_digest`: just the canonical observation, without `x-` metadata in its envelope.
+- `trace_hash`: the canonical header and case lines, including `x-` metadata, in recorded order,
+  each followed by LF.
 
 The line schema accepts either the header or a case. A conforming reader also checks framing,
 line order, case identity, observation consistency and ADR-015 rules the schema cannot express.

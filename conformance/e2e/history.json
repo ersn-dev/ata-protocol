@@ -1,0 +1,72 @@
+{
+  "$comment": "A torn uncommitted tail may be ignored. Losing a complete pinned event must invalidate evidence even if an older, authentic gate still matches. Recovery requires a fresh gate, and restoring an older snapshot cannot restore its authority.",
+  "source": {"units":[{"id":"inc","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true},"cases":[{"args":[1],"result":{"ok":2}}]}]},
+  "steps": [
+    {
+      "argv": ["init","--source","fake:fake-src","--target","fake:fake-dst","--out","port","--json"], "exit": 0,
+      "json": {"session":{"schema":"urn:ata-protocol:schema:session:0","repo_id":"$repo_id","source":{"plugin":"fake","role":"fake-src"},"target":{"plugin":"fake","role":"fake-dst"},"out":"port"}}
+    },
+    {
+      "argv": ["discover","--json"], "exit": 0,
+      "json": {"idl":{"schema":"urn:ata-protocol:schema:idl:0","units":[{"id":"inc","kind":"function","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true}}]}}
+    },
+    {
+      "argv": ["record","inc","--json"], "exit": 0,
+      "json": {"recorded":[{"unit":"inc","trace_hash":"$digest"}]},
+      "capture": {"baseline":"/recorded/0/trace_hash"}
+    },
+    {
+      "argv": ["scaffold","inc","--json"], "exit": 0,
+      "json": {"files":["fa9383a4bc9106e8f9d975a803a6f700.json"]},
+      "capture": {"port":"/files/0"}
+    },
+    {"file":{"path":"port/${port}","write":{"unit":"inc","table":[{"args":[1],"observation":{"result":{"ok":2}}}]}}},
+    {
+      "argv": ["gate","inc","--json"], "exit": 0,
+      "json": {"event":{"at":"$timestamp","unit":"inc","passed":true,"context":"$digest","trace_hash":"${baseline}","source_revision":"$digest","target_revision":"$digest","approvals_digest":"$digest","approvals_used":[],"stale_accepts":[],"counts":{"cases":1,"matched":1,"accepted":0},"reasons":[]}},
+      "capture": {"context":"/event/context","source_revision":"/event/source_revision","target_revision":"/event/target_revision"}
+    },
+    {"file":{"path":".ata/log.jsonl","save":"older"}},
+    {
+      "argv": ["gate","inc","--json"], "exit": 0,
+      "json": {"event":{"at":"$timestamp","unit":"inc","passed":true,"context":"${context}","trace_hash":"${baseline}","source_revision":"${source_revision}","target_revision":"${target_revision}","approvals_digest":"$digest","approvals_used":[],"stale_accepts":[],"counts":{"cases":1,"matched":1,"accepted":0},"reasons":[]}}
+    },
+    {"file":{"path":".ata/log.jsonl","save":"complete"}},
+    {"file":{"path":".ata/log.jsonl","append":"{\"event\":\"gate\",\"seq\":"}},
+    {
+      "argv": ["status","inc","--json"], "exit": 0,
+      "json": {"units":[{"unit":"inc","status":"verified","reasons":[],"unverifiable_decisions":[]}]}
+    },
+    {"file":{"path":".ata/log.jsonl","restore":"complete"}},
+    {"file":{"path":".ata/log.jsonl","drop_last_line":true}},
+    {
+      "argv": ["status","inc","--json"], "exit": 0,
+      "json": {"units":[{"unit":"inc","status":"recorded","reasons":"$messages","unverifiable_decisions":[]}]}
+    },
+    {
+      "argv": ["verify","inc","--json"], "exit": 0,
+      "json": {"baseline_authenticated":false,"target_revision":"${target_revision}","report":{"cases":[{"case_id":"$digest","status":"match","diffs":[]}],"unexpected":[],"stale_accepts":[]}}
+    },
+    {
+      "argv": ["gate","inc","--json"], "exit": 0,
+      "json": {"event":{"at":"$timestamp","unit":"inc","passed":true,"context":"${context}","trace_hash":"${baseline}","source_revision":"${source_revision}","target_revision":"${target_revision}","approvals_digest":"$digest","approvals_used":[],"stale_accepts":[],"counts":{"cases":1,"matched":1,"accepted":0},"reasons":[]}}
+    },
+    {
+      "argv": ["status","inc","--json"], "exit": 0,
+      "json": {"units":[{"unit":"inc","status":"verified","reasons":[],"unverifiable_decisions":[]}]}
+    },
+    {"file":{"path":".ata/log.jsonl","restore":"older"}},
+    {
+      "argv": ["status","inc","--json"], "exit": 0,
+      "json": {"units":[{"unit":"inc","status":"recorded","reasons":"$messages","unverifiable_decisions":[]}]}
+    },
+    {
+      "argv": ["gate","inc","--json"], "exit": 0,
+      "json": {"event":{"at":"$timestamp","unit":"inc","passed":true,"context":"${context}","trace_hash":"${baseline}","source_revision":"${source_revision}","target_revision":"${target_revision}","approvals_digest":"$digest","approvals_used":[],"stale_accepts":[],"counts":{"cases":1,"matched":1,"accepted":0},"reasons":[]}}
+    },
+    {
+      "argv": ["status","inc","--json"], "exit": 0,
+      "json": {"units":[{"unit":"inc","status":"verified","reasons":[],"unverifiable_decisions":[]}]}
+    }
+  ]
+}

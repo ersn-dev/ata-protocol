@@ -114,11 +114,13 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || wire::verify(&response),
                 || {
                     println!("Target revision {:?}", response.target_revision);
+                    if !response.baseline_authenticated {
+                        println!("Baseline is not authenticated; verification alone does not establish trust.");
+                    }
                     show_comparison(&response.report);
                 },
             );
             return Ok(response.report.unexpected.is_empty()
-                && response.report.stale_accepts.is_empty()
                 && response
                     .report
                     .cases
@@ -214,6 +216,9 @@ fn show_gate(gate: &GateEvent) {
     );
     for reason in &gate.reasons {
         println!("  {}", reason.escape_debug());
+    }
+    for case in &gate.stale_accepts {
+        println!("  Stale acceptance: {}", case.escape_debug());
     }
 }
 

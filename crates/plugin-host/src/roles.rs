@@ -8,7 +8,7 @@ use std::{
 use ata_types::{
     idl::{Idl, Unit},
     json::parse_strict,
-    protocol::{Check, RoleError, RunCase, SourceRole, TargetRole},
+    protocol::{Check, RoleError, RoleIdentity, RunCase, SourceRole, TargetRole},
     trace::{Observation, Observed, Trace},
 };
 use serde_json::{Value as Json, json};
@@ -18,17 +18,16 @@ use crate::{Transport, failure, wire};
 /// A negotiated plugin source role bound to a repository.
 pub struct PluginSource {
     transport: Rc<RefCell<Transport>>,
-    role: String,
+    identity: RoleIdentity,
     root: String,
 }
 
 /// A negotiated plugin target role bound to a repository and output workspace.
 pub struct PluginTarget {
     transport: Rc<RefCell<Transport>>,
-    role: String,
+    identity: RoleIdentity,
     root: String,
     out: String,
-    checks: Vec<String>,
 }
 
 fn absolute_text(path: PathBuf) -> Result<String, RoleError> {
@@ -59,22 +58,26 @@ fn take_string(json: &mut Json) -> Result<String, String> {
 impl PluginSource {
     pub(crate) fn new(
         transport: Rc<RefCell<Transport>>,
-        role: String,
+        identity: RoleIdentity,
         root: PathBuf,
     ) -> Result<Self, RoleError> {
         Ok(Self {
             transport,
-            role,
+            identity,
             root: absolute_text(root)?,
         })
     }
 }
 
 impl SourceRole for PluginSource {
+    fn identity(&self) -> RoleIdentity {
+        self.identity.clone()
+    }
+
     fn discover(&mut self) -> Result<Idl, RoleError> {
         self.transport.borrow_mut().call(
             "source.discover",
-            json!({"role": self.role, "root": self.root}),
+            json!({"role": self.identity.role, "root": self.root}),
             |reply| {
                 let fields = wire::fields(&reply, &["idl"])?;
                 Idl::from_json(&fields["idl"]).map_err(|err| err.to_string())
@@ -85,13 +88,13 @@ impl SourceRole for PluginSource {
     fn revision(&mut self, unit: String) -> Result<String, RoleError> {
         self.transport.borrow_mut().call(
             "source.revision",
-            json!({"role": self.role, "root": self.root, "unit": unit}),
+            json!({"role": self.identity.role, "root": self.root, "unit": unit}),
             revision,
         )
     }
 
     fn record(&mut self, units: Vec<String>) -> Result<Vec<String>, RoleError> {
-        let params = json!({"role": self.role, "root": self.root, "units": units});
+        let params = json!({"role": self.identity.role, "root": self.root, "units": units});
         self.transport
             .borrow_mut()
             .call("source.record", params, |mut reply| {
@@ -126,39 +129,41 @@ impl SourceRole for PluginSource {
 impl PluginTarget {
     pub(crate) fn new(
         transport: Rc<RefCell<Transport>>,
-        role: String,
+        identity: RoleIdentity,
         root: PathBuf,
         out: PathBuf,
-        checks: Vec<String>,
     ) -> Result<Self, RoleError> {
         Ok(Self {
             transport,
-            role,
+            identity,
             root: absolute_text(root)?,
             out: absolute_text(out)?,
-            checks,
         })
     }
 
     fn build_revision(&self, method: &str, unit: String) -> Result<String, RoleError> {
         self.transport.borrow_mut().call(
             method,
-            json!({"role": self.role, "root": self.root, "out": self.out, "unit": unit}),
+            json!({"role": self.identity.role, "root": self.root, "out": self.out, "unit": unit}),
             revision,
         )
     }
 }
 
 impl TargetRole for PluginTarget {
+    fn identity(&self) -> RoleIdentity {
+        self.identity.clone()
+    }
+
     fn required_checks(&self) -> Vec<String> {
-        self.checks.clone()
+        self.identity.checks.clone()
     }
 
     fn scaffold(&mut self, unit: Unit) -> Result<Vec<String>, RoleError> {
         let unit = parse_strict(&unit.canonical).map_err(|err| failure(err.to_string()))?;
         self.transport.borrow_mut().call(
             "target.scaffold",
-            json!({"role": self.role, "root": self.root, "out": self.out, "unit": unit}),
+            json!({"role": self.identity.role, "root": self.root, "out": self.out, "unit": unit}),
             |reply| {
                 let files = wire::strings(&wire::fields(&reply, &["files"])?["files"])?;
                 if files.iter().any(|file| {
@@ -207,7 +212,7 @@ impl TargetRole for PluginTarget {
                 input
             })
             .collect();
-        let mut params = json!({"role": self.role, "root": self.root, "out": self.out, "revision": revision, "observes": observes});
+        let mut params = json!({"role": self.identity.role, "root": self.root, "out": self.out, "revision": revision, "observes": observes});
         params["unit"] = unit;
         params["cases"] = Json::Array(cases);
         self.transport
@@ -250,7 +255,7 @@ impl TargetRole for PluginTarget {
     }
 
     fn check(&mut self, unit: String, revision: String) -> Result<Vec<Check>, RoleError> {
-        self.transport.borrow_mut().call("target.check", json!({"role": self.role, "root": self.root, "out": self.out, "unit": unit, "revision": revision}), |reply| {
+        self.transport.borrow_mut().call("target.check", json!({"role": self.identity.role, "root": self.root, "out": self.out, "unit": unit, "revision": revision}), |reply| {
             let fields = wire::fields(&reply, &["checks"])?;
             wire::array(&fields["checks"])?.iter().map(|check| {
                 let fields = wire::object(check, &["id", "passed"], |key| key == "detail")?;

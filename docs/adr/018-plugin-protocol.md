@@ -18,10 +18,19 @@ containing `<name>/ata-plugin.json` or the directory of the named manifest itsel
 
 A manifest declares the schema `urn:ata-protocol:schema:plugin:0`, plugin `name` and `version`,
 `command` (an argument vector), and `roles`. Each role has a unique `id`, `role` (`source` or
-`target`) and `lang`. Target roles also declare their required `checks` by unique id. Plugin
-names are single path components. The kernel starts `command` without a shell; an executable
-containing `/` is resolved against the manifest directory, otherwise it is resolved on `PATH`.
-Other arguments are passed as written.
+`target`) and `lang`. Plugin names and role ids are nonempty single path components: neither
+`.` nor `..`, and no slash, backslash, colon or NUL. The kernel validates both selectors before
+looking up a plugin. It starts `command` without a shell; an executable containing `/` is resolved
+against the manifest directory, otherwise it is resolved on `PATH`. Other arguments are passed
+as written.
+
+Target roles declare their required `checks` by unique id and their supported `observes` by
+unique name. A name is `args_after`, `stdout`, or `x-<name>`, where `<name>` matches
+`[a-z0-9][a-z0-9._/-]*`. An extension observation is a capability, not ignorable metadata.
+The kernel refuses to record a trace requiring observations the selected target does not
+declare. For verification, a role's identity comprises the negotiated plugin name and version,
+role id, language, and declared checks and observations, if applicable. Checks and observations
+are sets; declaration order does not change the identity.
 
 Transport is JSON-RPC 2.0 over UTF-8 NDJSON (one LF-terminated message per line) on stdin and
 stdout. Stderr is a log. The kernel is the only client, with one request in flight; one process
@@ -52,6 +61,8 @@ and `target.run`, where it is an IDL unit.
 `target.scaffold` is idempotent: it creates only missing files and never overwrites or deletes
 existing files. It succeeds when the unit's files already exist and returns the unit's file
 paths, whether each file was newly created or already present.
+If a target cannot represent an IDL type (including an explicit `unknown`), it must return a
+role failure identifying the unsupported type rather than guess its representation.
 
 `target.run` receives cases with `case_id` and `args` only; expected results are never sent.
 Each observation carries `case_id` and the ADR-016 observation fields. The reply revision is the

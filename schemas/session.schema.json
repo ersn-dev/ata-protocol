@@ -20,10 +20,15 @@
       "type": "object",
       "required": ["plugin", "role"],
       "properties": {
-        "plugin": { "type": "string", "minLength": 1 },
-        "role": { "type": "string", "minLength": 1 }
+        "plugin": { "$ref": "#/$defs/selector" },
+        "role": { "$ref": "#/$defs/selector" }
       },
       "additionalProperties": false
+    },
+    "selector": {
+      "type": "string",
+      "pattern": "^[^/\\\\:\u0000]+$",
+      "not": { "enum": [".", ".."] }
     }
   }
 }

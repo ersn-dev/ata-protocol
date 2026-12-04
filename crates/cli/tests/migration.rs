@@ -125,73 +125,102 @@ fn read_json(output: &[u8]) -> Value {
 }
 
 #[test]
-fn migrate_and_invalidate_evidence() {
+fn rejects_invalid_selectors_and_workspaces() {
     let fixture = Fixture::new();
     assert_eq!(fixture.json(&["status"], 2)["code"], "no_session");
+    for (source, target, out, detail) in [
+        ("../fake:fake-src", "fake:fake-dst", "port", "source plugin"),
+        (
+            "not-installed:fake-src",
+            "fake:../fake-dst",
+            "port",
+            "target role",
+        ),
+        (
+            "fake:fake-src",
+            "fake:fake-dst",
+            "port/../other",
+            "repository-relative",
+        ),
+        ("fake:fake-src", "fake:fake-dst", ".", "outside .ata"),
+        (
+            "fake:fake-src",
+            "fake:fake-dst",
+            ".ata/attestations",
+            "outside .ata",
+        ),
+        (
+            "fake:fake-src",
+            "fake:fake-dst",
+            "fake/units.json",
+            "not a directory",
+        ),
+    ] {
+        let error = fixture.json(
+            &["init", "--source", source, "--target", target, "--out", out],
+            2,
+        );
+        assert_eq!(error["code"], "invalid_request");
+        assert!(
+            error["message"].as_str().unwrap().contains(detail),
+            "{error}"
+        );
+    }
+    assert!(!fixture.root().join(".ata/session.json").exists());
+
     fixture.init();
-    let port = fixture.scaffold();
+    let path = fixture.root().join(".ata/session.json");
+    let mut session = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
+    session["target"]["role"] = Value::from("../fake-dst");
+    fs::write(path, canonical_json(&session).unwrap()).unwrap();
+    assert_eq!(fixture.json(&["status"], 2)["code"], "invalid_state_file");
+}
+
+#[cfg(unix)]
+#[test]
+fn resolves_symlinks_at_init_and_reopen() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let outside = tempfile::tempdir().unwrap();
+    let init = |path, code| {
+        fixture.json(
+            &[
+                "init",
+                "--source",
+                "fake:fake-src",
+                "--target",
+                "fake:fake-dst",
+                "--out",
+                path,
+            ],
+            code,
+        )
+    };
+    assert_eq!(init(".ata/work", 2)["code"], "invalid_request");
+    symlink(outside.path(), root.join("outside")).unwrap();
+    symlink(outside.path().join("missing"), root.join("dangling")).unwrap();
+    symlink(root.join(".ata"), root.join("state")).unwrap();
+    for out in ["outside/nested", "dangling/nested", "state/nested"] {
+        assert_eq!(init(out, 2)["code"], "invalid_request");
+    }
+    fs::create_dir(root.join("inside")).unwrap();
+    symlink(root.join("inside"), root.join("port")).unwrap();
+    init("port/new/work", 0);
+    fixture.json(&["discover"], 0);
+    let scaffold = fixture.json(&["scaffold", "inc"], 0);
+    let file = scaffold["files"][0].as_str().unwrap();
+    assert!(root.join("inside/new/work").join(file).is_file());
+
+    // A saved session may become invalid without changing session.json itself.
+    fs::remove_file(root.join("port")).unwrap();
+    symlink(outside.path(), root.join("port")).unwrap();
     assert_eq!(
-        fixture.json(&["verify", "unknown"], 2)["code"],
-        "unknown_unit"
+        fixture.json(&["scaffold", "inc"], 2)["code"],
+        "invalid_state_file"
     );
-
-    let mismatch = fixture.json(&["verify", "inc"], 1);
-    let cases = mismatch["report"]["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 3);
-    assert!(cases.iter().all(|case| case["status"] == "mismatch"));
-    assert_eq!(cases[2]["diffs"][0]["kind"], "error_kind");
-
-    fs::write(&port, PORT).unwrap();
-    let comparison = fixture.json(&["verify", "inc"], 0);
-    assert!(
-        comparison["report"]["cases"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|case| case["status"] == "match")
-    );
-    let gate = fixture.json(&["gate", "inc"], 0);
-    assert_eq!(gate["event"]["passed"], true);
-    assert_eq!(gate["event"]["counts"]["matched"], 3);
-
-    let status = fixture.ata().arg("status").output().unwrap();
-    check_exit(&status, 0);
-    assert!(
-        String::from_utf8(status.stdout)
-            .unwrap()
-            .contains("verified")
-    );
-    fs::write(&port, PORT.replacen(r#""ok":2"#, r#""ok":8"#, 1)).unwrap();
-    let status = fixture.json(&["status", "inc"], 0);
-    assert_eq!(status["units"][0]["status"], "recorded");
-    assert!(
-        status["units"][0]["reasons"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|reason| reason.as_str().unwrap().contains("target"))
-    );
-
-    // Isolate baseline tampering from the target change.
-    fs::write(&port, PORT).unwrap();
-    let trace_path = fs::read_dir(fixture.root().join(".ata/traces"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let trace = fs::read_to_string(&trace_path).unwrap();
-    let edited = trace.replacen(r#""ok":2"#, r#""ok":8"#, 1);
-    assert_ne!(trace, edited);
-    fs::write(trace_path, edited).unwrap();
-    let gate = fixture.json(&["gate", "inc"], 1);
-    assert_eq!(gate["event"]["passed"], false);
-    assert!(
-        gate["event"]["reasons"][0]
-            .as_str()
-            .unwrap()
-            .contains("does not match its audit event")
-    );
+    assert!(!outside.path().join("new").exists());
 }
 
 #[test]

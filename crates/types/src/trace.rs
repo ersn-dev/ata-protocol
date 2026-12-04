@@ -6,10 +6,16 @@ use std::str::FromStr;
 use serde_json::{Map, Value as Json, json};
 
 use crate::json::{self, array, fields, is_extension, object, string, string_value};
-use crate::value::{Data, DecodeError, Value, error};
+use crate::value::{Data, DecodeError, Value, error, is_extension_name};
 
 /// Schema id in a trace header.
 pub const SCHEMA: &str = "urn:ata-protocol:schema:trace:0";
+
+/// Whether a name is a core observation or a well-formed extension observation.
+pub fn is_observation_name(name: &str) -> bool {
+    matches!(name, "args_after" | "stdout")
+        || name.strip_prefix("x-").is_some_and(is_extension_name)
+}
 
 /// A whole trace: header plus at least one case.
 #[derive(Debug, Clone)]
@@ -33,6 +39,8 @@ pub struct Header {
     pub compare: CompareSettings,
     /// What besides the result each case holds: `args_after`, `stdout`, or `x-<name>`.
     pub observes: Vec<String>,
+    /// Canonical `x-` metadata; nested `source` and `compare` entries hold metadata-only objects.
+    pub extensions: BTreeMap<String, String>,
 }
 
 /// Comparison settings of a trace (ADR-020).
@@ -51,6 +59,8 @@ pub struct Case {
     pub args: Vec<Value>,
     /// What the call produced.
     pub observation: Observation,
+    /// Canonical `x-` metadata; nested standard entries hold metadata-only objects.
+    pub extensions: BTreeMap<String, String>,
 }
 
 /// One observation returned by the target runner, identified by its case id.
@@ -130,20 +140,81 @@ impl FromStr for Trace {
 fn read_line<T>(
     line: &str,
     number: usize,
-    decode: impl FnOnce(&Json) -> Result<T, DecodeError>,
+    decode: impl FnOnce(Json) -> Result<T, DecodeError>,
 ) -> Result<T, DecodeError> {
     json::parse_strict(line)
-        .and_then(|json| decode(&json))
+        .and_then(decode)
         .map_err(|err| error(&err.path, format!("trace line {number}: {}", err.reason)))
+}
+
+/// Only standard trace envelope objects can themselves contain extension members. In
+/// particular, do not descend into ADR-015 values or interpret opaque extension payloads.
+fn extension_members(value: Json) -> Map<String, Json> {
+    let Json::Object(members) = value else {
+        return Map::new();
+    };
+    members
+        .into_iter()
+        .filter_map(|(name, value)| {
+            if is_extension(&name) {
+                Some((name, value))
+            } else if matches!(
+                name.as_str(),
+                "source" | "compare" | "result" | "error" | "after" | "channels"
+            ) {
+                let nested = extension_members(value);
+                (!nested.is_empty()).then_some((name, Json::Object(nested)))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn read_extensions(value: Json) -> Result<BTreeMap<String, String>, DecodeError> {
+    extension_members(value)
+        .into_iter()
+        .map(|(name, value)| {
+            let canonical = json::canonical_json(&value)
+                .map_err(|reason| error(&format!("$.{name}"), reason))?;
+            Ok((name, canonical))
+        })
+        .collect()
+}
+
+fn merge_extension(target: &mut Json, name: String, value: Json) {
+    if is_extension(&name) {
+        target[name] = value;
+    } else if let Some(parent) = target.get_mut(&name)
+        && let Json::Object(members) = value
+    {
+        for (name, value) in members {
+            merge_extension(parent, name, value);
+        }
+    }
+}
+
+fn canonical_line(mut line: Json, extensions: &BTreeMap<String, String>) -> String {
+    for (name, text) in extensions {
+        let value = json::parse(text).expect("trace extensions contain canonical JSON");
+        merge_extension(&mut line, name.clone(), value);
+    }
+    json::canonical_json(&line).expect("trace line is canonicalizable")
 }
 
 impl Trace {
     /// Canonical JSONL, with a final LF and cases in recorded order.
     pub fn to_canonical(&self) -> String {
-        let mut out = json::canonical_json(&self.header.to_json()).expect("header has no numbers");
+        let mut out = canonical_line(self.header.to_json(), &self.header.extensions);
         out.push('\n');
         for case in &self.cases {
+            let start = out.len();
             case.observation.write_canonical(&mut out, Some(&case.args));
+            if !case.extensions.is_empty() {
+                let line = json::parse(&out[start..]).expect("a case always writes valid JSON");
+                out.truncate(start);
+                out.push_str(&canonical_line(line, &case.extensions));
+            }
             out.push('\n');
         }
         out
@@ -156,9 +227,9 @@ impl Trace {
 }
 
 impl Header {
-    fn from_json(json: &Json) -> Result<Self, DecodeError> {
+    fn from_json(json: Json) -> Result<Self, DecodeError> {
         fields(
-            object(json)?,
+            object(&json)?,
             &["schema", "unit", "source", "compare", "observes"],
             true,
         )?;
@@ -177,7 +248,7 @@ impl Header {
         let mut observes = Vec::new();
         for entry in array(&json["observes"])? {
             let name = string_value(entry, "observation name")?;
-            if !(matches!(name, "args_after" | "stdout") || is_extension(name)) {
+            if !is_observation_name(name) {
                 return Err(error("$.observes", format!("unknown observation {name:?}")));
             }
             if !seen.insert(name) {
@@ -197,6 +268,7 @@ impl Header {
                 messages: setting("messages")?,
             },
             observes,
+            extensions: read_extensions(json)?,
         })
     }
 
@@ -227,14 +299,14 @@ fn write_args(out: &mut String, args: &[Value]) {
 }
 
 impl Case {
-    fn from_json(json: &Json, observes: &[String]) -> Result<Self, DecodeError> {
+    fn from_json(json: Json, observes: &[String]) -> Result<Self, DecodeError> {
         fields(
-            object(json)?,
+            object(&json)?,
             &["args", "result", "after", "channels"],
             true,
         )?;
         let args = read_args(&json["args"])?;
-        let observation = Observation::from_members(json, observes)?;
+        let observation = Observation::from_members(&json, observes)?;
         if let Some(after) = &observation.after_args
             && after.len() != args.len()
         {
@@ -243,7 +315,12 @@ impl Case {
                 "expected as many arguments as before the call",
             ));
         }
-        Ok(Self { args, observation })
+        let extensions = read_extensions(json)?;
+        Ok(Self {
+            args,
+            observation,
+            extensions,
+        })
     }
 
     /// Digest of the canonical object containing only the positional arguments.

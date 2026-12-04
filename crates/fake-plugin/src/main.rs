@@ -1,7 +1,7 @@
 //! ATA's stage-1 test language, served over the plugin protocol.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, BufRead, Write},
     path::Path,
@@ -10,7 +10,7 @@ use std::{
 use ata_types::{
     idl::{self, Idl, Type, TypeKind, Unit},
     json::{canonical_json, digest, parse_strict, serde_json},
-    trace::{self, Observation, Trace},
+    trace::{self, Observation, Trace, is_observation_name},
     value::Value,
 };
 use serde_json::{Map, Value as Json, json};
@@ -141,26 +141,29 @@ fn filename(unit: &str) -> String {
     format!("{}.json", &hash["sha256:".len().."sha256:".len() + 32])
 }
 
-fn supports_types(unit: &Unit) -> bool {
+fn require_supported_types(unit: &Unit) -> Result<(), RpcError> {
     let mut types: Vec<&Type> = unit.params.iter().map(|param| &param.ty).collect();
     types.push(&unit.returns);
     while let Some(ty) = types.pop() {
         match &ty.kind {
-            TypeKind::Unknown | TypeKind::Extension { .. } => return false,
+            TypeKind::Unknown => return Err(unsupported_type("unknown")),
+            TypeKind::Extension { name, .. } => return Err(unsupported_type(name)),
             TypeKind::List { items, .. } => types.push(items),
             TypeKind::Map { key, value } => types.extend([key.as_ref(), value.as_ref()]),
             _ => {}
         }
     }
-    true
+    Ok(())
+}
+
+fn unsupported_type(name: &str) -> RpcError {
+    failed(format!(
+        "unsupported_interface: fake target cannot represent IDL type {name:?}"
+    ))
 }
 
 fn scaffold(out: &Path, unit: &Unit) -> RpcResult {
-    if !supports_types(unit) {
-        return Err(failed(
-            "fake target cannot represent an unknown or extension type",
-        ));
-    }
+    require_supported_types(unit)?;
     let name = filename(&unit.id);
     let path = out.join(&name);
     fs::create_dir_all(out).map_err(failed)?;
@@ -234,11 +237,17 @@ fn read_revision(out: &Path, unit: &str, revision: &str) -> Result<Vec<u8>, RpcE
 }
 
 fn run(out: &Path, unit: &Unit, revision: &str, observes: &[Json], cases: &[Json]) -> RpcResult {
-    let observes = observes
-        .iter()
-        .map(|value| string(value).map(str::to_owned))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(bad)?;
+    require_supported_types(unit)?;
+    let mut names = HashSet::with_capacity(observes.len());
+    for name in observes {
+        let name = string(name).map_err(bad)?;
+        if !is_observation_name(name) || !names.insert(name) {
+            return Err(bad("observation names must be valid and unique"));
+        }
+        if !matches!(name, "args_after" | "stdout") {
+            return Err(failed(format!("unsupported_observation: {name:?}")));
+        }
+    }
     let cases = cases
         .iter()
         .map(|case| {
@@ -250,8 +259,8 @@ fn run(out: &Path, unit: &Unit, revision: &str, observes: &[Json], cases: &[Json
         })
         .collect::<Result<Vec<_>, RpcError>>()?;
     let table = table(&read_revision(out, &unit.id, revision)?, &unit.id)?;
-    let after = observes.iter().any(|name| name == "args_after");
-    let stdout = observes.iter().any(|name| name == "stdout");
+    let after = names.contains("args_after");
+    let stdout = names.contains("stdout");
     let mut observed = Vec::with_capacity(cases.len());
     for (id, args) in cases {
         let mut output = if let Some(found) = table.get(&args_key(&args)) {

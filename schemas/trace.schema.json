@@ -34,16 +34,7 @@
           "patternProperties": {"^x-[\\s\\S]+$": true},
           "additionalProperties": false
         },
-        "observes": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "anyOf": [
-              {"enum": ["args_after", "stdout"]},
-              {"$ref": "#/$defs/extensionName"}
-            ]
-          }
-        }
+        "observes": {"$ref": "urn:ata-protocol:schema:common:0#/$defs/observes"}
       },
       "patternProperties": {"^x-[\\s\\S]+$": true},
       "additionalProperties": false

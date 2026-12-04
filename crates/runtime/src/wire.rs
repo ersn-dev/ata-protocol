@@ -2,12 +2,14 @@
 
 use ata_types::{
     api::{
-        ApiError, DecideResponse, DiscoverResponse, GateResponse, ProposeResponse, RecordResponse,
-        ScaffoldResponse, StatusResponse, UnitStatus, VerifyResponse,
+        ApiError, DecideResponse, DiscoverResponse, GateResponse, ProposalResponse,
+        ProposeResponse, RecordResponse, ScaffoldResponse, StatusResponse, UnitStatus,
+        VerifyResponse,
     },
     compare::{CompareReport, DiffKind, Status},
     json::{parse_strict, serde_json},
     state::Session,
+    trace::Trace,
 };
 use serde_json::{Value, json};
 
@@ -38,7 +40,21 @@ pub fn scaffold(response: &ScaffoldResponse) -> Value {
 
 /// Encode the target build revision and its comparison report.
 pub fn verify(response: &VerifyResponse) -> Value {
-    json!({ "target_revision": response.target_revision, "report": comparison(&response.report) })
+    json!({
+        "target_revision": response.target_revision,
+        "baseline_authenticated": response.baseline_authenticated,
+        "report": comparison(&response.report),
+    })
+}
+
+/// Encode a committed baseline as its canonical JSONL text.
+pub fn baseline(trace: &Trace) -> Value {
+    json!({ "trace": trace.to_canonical() })
+}
+
+/// Encode a recorded proposal with the digest a user decision must bind to.
+pub fn proposal(response: &ProposalResponse) -> Value {
+    json!({ "proposal": response.proposal, "proposal_digest": response.proposal_digest })
 }
 
 /// Encode the recorded proposal.

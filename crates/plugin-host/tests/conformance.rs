@@ -6,12 +6,17 @@ use serde_json::{Value as Json, json};
 
 const MANIFEST: &str = include_str!("../../../schemas/plugin.schema.json");
 const RPC: &str = include_str!("../../../schemas/plugin-rpc.schema.json");
+const COMMON: &str = include_str!("../../../schemas/common.schema.json");
 const REQUESTS: &str = include_str!("../../../conformance/protocol/session.requests.ndjson");
 const RESPONSES: &str = include_str!("../../../conformance/protocol/session.responses.ndjson");
 
 #[test]
 fn manifest_cases() {
-    let schema = jsonschema::validator_for(&parse_strict(MANIFEST).unwrap()).unwrap();
+    let registry = registry([COMMON]);
+    let schema = jsonschema::options()
+        .with_registry(&registry)
+        .build(&parse_strict(MANIFEST).unwrap())
+        .unwrap();
     let cases = parse_strict(include_str!(
         "../../../conformance/protocol/manifest-cases.json"
     ))
@@ -42,24 +47,29 @@ fn manifest_cases() {
     }
 }
 
+fn registry<const N: usize>(texts: [&str; N]) -> jsonschema::Registry<'static> {
+    texts
+        .into_iter()
+        .fold(jsonschema::Registry::new(), |registry, text| {
+            let schema = parse_strict(text).unwrap();
+            let id = schema["$id"].as_str().unwrap().to_owned();
+            registry.add(id, schema).unwrap()
+        })
+        .prepare()
+        .unwrap()
+}
+
 #[test]
 fn transcript_messages_match_envelopes_and_method_shapes() {
     let rpc = parse_strict(RPC).unwrap();
-    let registry = [
+    let registry = registry([
+        COMMON,
         RPC,
         MANIFEST,
         include_str!("../../../schemas/idl.schema.json"),
         include_str!("../../../schemas/trace.schema.json"),
         include_str!("../../../schemas/value.schema.json"),
-    ]
-    .into_iter()
-    .fold(jsonschema::Registry::new(), |registry, text| {
-        let schema = parse_strict(text).unwrap();
-        let id = schema["$id"].as_str().unwrap().to_owned();
-        registry.add(id, schema).unwrap()
-    })
-    .prepare()
-    .unwrap();
+    ]);
     let options = jsonschema::options().with_registry(&registry);
     let schema = options.build(&rpc).unwrap();
     assert!(REQUESTS.ends_with('\n') && RESPONSES.ends_with('\n'));

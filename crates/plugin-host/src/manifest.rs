@@ -5,7 +5,11 @@ use std::{
     str::FromStr,
 };
 
-use ata_types::{json::parse_strict, protocol::RoleError};
+use ata_types::{
+    json::parse_strict,
+    protocol::{RoleError, RoleIdentity, is_selector},
+    trace::is_observation_name,
+};
 use serde_json::Value as Json;
 
 use crate::{failure, wire};
@@ -32,11 +36,10 @@ pub(crate) struct Role {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
     Source,
-    Target(Vec<String>),
-}
-
-fn valid_name(name: &str) -> bool {
-    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
+    Target {
+        checks: Vec<String>,
+        observes: Vec<String>,
+    },
 }
 
 fn extension(name: &str) -> bool {
@@ -68,7 +71,7 @@ impl Manifest {
             return Err("unsupported plugin manifest schema".into());
         }
         let name = wire::string(&object["name"])?;
-        if !valid_name(name) {
+        if !is_selector(name) {
             return Err("plugin name must be one path component".into());
         }
         let command = wire::strings(&object["command"])?;
@@ -85,10 +88,25 @@ impl Manifest {
         })
     }
 
+    pub(crate) fn identity(&self, role: &Role) -> RoleIdentity {
+        let (checks, observes) = match &role.kind {
+            Kind::Source => (Vec::new(), Vec::new()),
+            Kind::Target { checks, observes } => (checks.clone(), observes.clone()),
+        };
+        RoleIdentity {
+            plugin: self.name.clone(),
+            version: self.version.clone(),
+            role: role.id.clone(),
+            lang: role.lang.clone(),
+            checks,
+            observes,
+        }
+    }
+
     /// Find and read a named manifest from the configured user plugin directories.
     /// Returns the parsed manifest and the absolute directory that contains it.
     pub fn discover(name: String) -> Result<(Self, PathBuf), RoleError> {
-        if !valid_name(&name) {
+        if !is_selector(&name) {
             return Err(failure("plugin name must be one path component"));
         }
         if let Some(paths) = env::var_os("ATA_PLUGIN_PATH") {
@@ -179,7 +197,11 @@ pub(crate) fn roles(json: &Json) -> Result<Vec<Role>, String> {
                     Kind::Source
                 }
                 Some("target") => {
-                    wire::object(role, &["id", "role", "lang", "checks"], extension)?;
+                    wire::object(
+                        role,
+                        &["id", "role", "lang", "checks", "observes"],
+                        extension,
+                    )?;
                     let mut checks = wire::strings(&role["checks"])?;
                     checks.sort_unstable();
                     if checks.first().is_some_and(String::is_empty)
@@ -187,11 +209,21 @@ pub(crate) fn roles(json: &Json) -> Result<Vec<Role>, String> {
                     {
                         return Err("target check ids must be nonempty and unique".into());
                     }
-                    Kind::Target(checks)
+                    let mut observes = wire::strings(&role["observes"])?;
+                    observes.sort_unstable();
+                    if observes.iter().any(|name| !is_observation_name(name))
+                        || observes.windows(2).any(|w| w[0] == w[1])
+                    {
+                        return Err("target observation names must be valid and unique".into());
+                    }
+                    Kind::Target { checks, observes }
                 }
                 _ => return Err("role must be source or target".into()),
             };
-            let id = wire::nonempty(&role["id"])?;
+            let id = wire::string(&role["id"])?;
+            if !is_selector(id) {
+                return Err("role id must be one path component".into());
+            }
             if !ids.insert(id) {
                 return Err(format!("duplicate role id {id:?}"));
             }

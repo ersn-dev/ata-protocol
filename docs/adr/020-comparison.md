@@ -18,9 +18,12 @@ that identifies differences for review.
 2. **Compare values by their ADR-015 types**, without coercion. Ignore `native` notes at every
    depth, including in map keys. Booleans, integers and strings compare exactly; bytes compare
    bytewise. Binary64 floats compare by value, except that all NaNs compare equal and negative
-   zero differs from positive zero. Lists compare by length and position. Extensions compare by
-   their tag and RFC 8785 canonical payload; the payload is opaque, so an ordinary JSON member
-   named `native` inside it is data, not a note.
+   zero differs from positive zero. Lists compare by length and position. Values with the same
+   extension tag compare solely by their RFC 8785 canonical payloads; custom comparators are
+   deferred. A JSON member named `native` inside a payload is data, not a note. This amends
+   ADR-015: readers must reject a payload containing a number whose canonical numeric value is
+   an integer outside ±(2^53 − 1), regardless of decimal or exponent spelling or nesting.
+   Larger integers in opaque payloads must be written as strings.
 3. **Identify map keys by their canonical value text with all `native` notes removed.** With
    `key_order` false, compare by key; with `key_order` true, compare the entry sequence too.
    Distinct keys that differ only in their notes can share a comparison identity; pair those
@@ -34,7 +37,8 @@ that identifies differences for review.
    hash, this case id and the actual observation's digest (ADR-016, ADR-019). The digest is of
    the original observation, not the comparison with notes ignored. An absent observation
    cannot be accepted. Report each matching case with an approved accept for the current
-   baseline as stale once, in trace order, even if its observation digest has changed.
+   baseline as stale once, in trace order, even if its observation digest has changed. Stale
+   accepts are informational: they do not change a case's status or block the gate.
 6. **Report differences** as `path`, `kind` and optional `expected` and `actual` canonical JSON
    texts. The kinds are `type`, `value`, `missing`, `extra`, `length`, `error_kind` and
    `message`. Report result differences first, then the observed components in header order.
@@ -69,5 +73,5 @@ silently approve a new observation.
 ## Consequences
 
 - Plugins report observations; the kernel alone decides equality and applies approved accepts.
-- Changing any compared behavior is a mismatch unless explicitly accepted. Stale accepts and
-  unexpected observations still block the gate (ADR-021).
+- Changing any compared behavior is a mismatch unless explicitly accepted. Unexpected
+  observations block the gate; stale accepts do not (ADR-021).

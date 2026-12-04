@@ -345,6 +345,13 @@
       "canonical": "{\"$map\":[[1,\"int\"],[{\"$float\":1},\"float\"]]}"
     },
     {
+      "name": "native notes distinguish otherwise equal map keys",
+      "input": "{\"$map\":[[{\"$int\":\"1\",\"native\":\"i32\"},\"typed\"],[1,\"plain\"]]}",
+      "valid": true,
+      "type": "map",
+      "canonical": "{\"$map\":[[{\"$int\":\"1\",\"native\":\"i32\"},\"typed\"],[1,\"plain\"]]}"
+    },
+    {
       "name": "map entries are canonicalized",
       "input": "{\"$map\":[[{\"$int\":\"2\"},{\"$string\":\"x\"}]]}",
       "valid": true,
@@ -371,6 +378,13 @@
       "valid": true,
       "type": "extension",
       "canonical": "{\"$x-cobol/packed-decimal\":\"12C\",\"native\":\"PIC S9(3) COMP-3\"}"
+    },
+    {
+      "name": "extension payload preserves safe integer bounds and large integer strings",
+      "input": "{\"$x-point\":{\"large\":\"9007199254740993\",\"bounds\":[9007199254740991.0,-9007199254740991e0]}}",
+      "valid": true,
+      "type": "extension",
+      "canonical": "{\"$x-point\":{\"bounds\":[9007199254740991,-9007199254740991],\"large\":\"9007199254740993\"}}"
     },
     {
       "name": "1024 levels of nesting",
@@ -562,6 +576,24 @@
     {
       "name": "duplicate map keys in different forms",
       "input": "{\"$map\":[[5,\"a\"],[{\"$int\":\"5\"},\"b\"]]}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "extension payload unsafe positive integer",
+      "input": "{\"$x-point\":9007199254740992}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "extension payload unsafe negative integer in nested exponent notation",
+      "input": "{\"$x-point\":{\"coordinates\":[-9.007199254740992e15]}}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "extension payload rounds to an unsafe integer",
+      "input": "{\"$x-point\":9007199254740992.1}",
       "valid": false,
       "rejected_by": "reader"
     },

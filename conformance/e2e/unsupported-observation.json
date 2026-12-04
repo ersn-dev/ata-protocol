@@ -1,0 +1,22 @@
+{
+  "$comment": "An observation advertised by the trace but not by the target must prevent publishing a baseline.",
+  "source": {"units":[{"id":"inc","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true},"observes":["x-private"],"cases":[{"args":[1],"result":{"ok":2}}]}]},
+  "steps": [
+    {
+      "argv": ["init","--source","fake:fake-src","--target","fake:fake-dst","--out","port","--json"], "exit": 0,
+      "json": {"session":{"schema":"urn:ata-protocol:schema:session:0","repo_id":"$repo_id","source":{"plugin":"fake","role":"fake-src"},"target":{"plugin":"fake","role":"fake-dst"},"out":"port"}}
+    },
+    {
+      "argv": ["discover","--json"], "exit": 0,
+      "json": {"idl":{"schema":"urn:ata-protocol:schema:idl:0","units":[{"id":"inc","kind":"function","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true}}]}}
+    },
+    {
+      "argv": ["record","inc","--json"], "exit": 2,
+      "json": {"code":"unsupported_observation","message":"$message"}
+    },
+    {
+      "argv": ["status","inc","--json"], "exit": 0,
+      "json": {"units":[{"unit":"inc","status":"discovered","reasons":"$messages","unverifiable_decisions":[]}]}
+    }
+  ]
+}

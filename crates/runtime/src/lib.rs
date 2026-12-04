@@ -1,6 +1,9 @@
 //! Shared construction of the embedded kernel for local front ends.
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use ata_compare::BuiltinComparator;
 use ata_kernel::Kernel;
@@ -13,11 +16,14 @@ use ata_types::{
 };
 
 pub mod wire;
+mod workspace;
 
 /// An embedded kernel bound to a repository and its installed plugin roles.
 pub struct Runtime {
     kernel: Kernel,
     session: Session,
+    root: PathBuf,
+    workspace: PathBuf,
 }
 
 impl Runtime {
@@ -35,6 +41,16 @@ impl Runtime {
     pub fn session(&self) -> &Session {
         &self.session
     }
+
+    /// The canonical repository root used to bind the roles.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The resolved workspace used by the target role.
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
+    }
 }
 
 /// Bind the requested roles and initialize a session through the kernel.
@@ -47,9 +63,21 @@ pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
             message: "session already exists".into(),
         });
     }
-    let mut kernel = bind(store, root, &request.source, &request.target, &request.out)?;
+    let workspace = workspace::resolve(
+        &root,
+        &request.source,
+        &request.target,
+        &request.out,
+        ErrorCode::InvalidRequest,
+    )?;
+    let mut kernel = bind(store, &root, &request.source, &request.target, &workspace)?;
     let session = kernel.init(request)?.session;
-    Ok(Runtime { kernel, session })
+    Ok(Runtime {
+        kernel,
+        session,
+        root,
+        workspace,
+    })
 }
 
 /// Open the repository's saved session and bind its installed plugin roles.
@@ -60,8 +88,20 @@ pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
         code: ErrorCode::NoSession,
         message: "initialize a session first".into(),
     })?;
-    let kernel = bind(store, root, &session.source, &session.target, &session.out)?;
-    Ok(Runtime { kernel, session })
+    let workspace = workspace::resolve(
+        &root,
+        &session.source,
+        &session.target,
+        &session.out,
+        ErrorCode::InvalidStateFile,
+    )?;
+    let kernel = bind(store, &root, &session.source, &session.target, &workspace)?;
+    Ok(Runtime {
+        kernel,
+        session,
+        root,
+        workspace,
+    })
 }
 
 fn repository(repo: PathBuf) -> Result<PathBuf, ApiError> {
@@ -73,15 +113,14 @@ fn repository(repo: PathBuf) -> Result<PathBuf, ApiError> {
 
 fn bind(
     store: FsStore,
-    root: PathBuf,
+    root: &Path,
     source: &RoleBinding,
     target: &RoleBinding,
-    out: &str,
+    out: &Path,
 ) -> Result<Kernel, ApiError> {
     let source_plugin = load(&source.plugin)?;
-    let out = root.join(out);
     let source_role = source_plugin
-        .source(source.role.clone(), root.clone())
+        .source(source.role.clone(), root.to_owned())
         .map_err(|err| role_error(source, err))?;
     let target_plugin;
     let plugin = if target.plugin == source.plugin {
@@ -91,7 +130,7 @@ fn bind(
         &target_plugin
     };
     let target_role = plugin
-        .target(target.role.clone(), root, out)
+        .target(target.role.clone(), root.to_owned(), out.to_owned())
         .map_err(|err| role_error(target, err))?;
     Ok(Kernel::new(
         Box::new(source_role),

@@ -9,6 +9,7 @@ use serde_json::Value as Json;
 const CASES: &str = include_str!("../../../conformance/trace/cases.json");
 const TRACE_SCHEMA: &str = include_str!("../../../schemas/trace.schema.json");
 const VALUE_SCHEMA: &str = include_str!("../../../schemas/value.schema.json");
+const COMMON_SCHEMA: &str = include_str!("../../../schemas/common.schema.json");
 
 fn schema_json(text: &str) -> Json {
     // Validation gets only the parsed shape. It cannot see duplicate names or line framing.
@@ -24,6 +25,11 @@ fn trace_cases() {
     let registry = jsonschema::Registry::new()
         .add("urn:ata-protocol:schema:value:0", schema_json(VALUE_SCHEMA))
         .expect("value schema has a valid resource URI")
+        .add(
+            "urn:ata-protocol:schema:common:0",
+            schema_json(COMMON_SCHEMA),
+        )
+        .expect("common schema has a valid resource URI")
         .prepare()
         .expect("value schema resource resolves");
     let schema = jsonschema::options()

@@ -1,0 +1,749 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ata-protocol:schema:api:0",
+  "title": "ATA kernel API exchange",
+  "$comment": "One exchange: the operation, its request, and either its response or an error (ADR-022). Front ends emit `response` or `error` alone; the envelope names which shape applies.",
+  "type": "object",
+  "required": [
+    "operation",
+    "request"
+  ],
+  "properties": {
+    "operation": {
+      "enum": [
+        "init",
+        "discover",
+        "record",
+        "baseline",
+        "scaffold",
+        "verify",
+        "propose",
+        "proposal",
+        "decide",
+        "gate",
+        "status"
+      ]
+    },
+    "request": {
+      "type": "object"
+    },
+    "response": {
+      "type": "object"
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    }
+  },
+  "not": {
+    "required": [
+      "response",
+      "error"
+    ]
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "$ref": "#/$defs/initExchange"
+    },
+    {
+      "$ref": "#/$defs/discoverExchange"
+    },
+    {
+      "$ref": "#/$defs/recordExchange"
+    },
+    {
+      "$ref": "#/$defs/baselineExchange"
+    },
+    {
+      "$ref": "#/$defs/scaffoldExchange"
+    },
+    {
+      "$ref": "#/$defs/verifyExchange"
+    },
+    {
+      "$ref": "#/$defs/proposeExchange"
+    },
+    {
+      "$ref": "#/$defs/proposalExchange"
+    },
+    {
+      "$ref": "#/$defs/decideExchange"
+    },
+    {
+      "$ref": "#/$defs/gateExchange"
+    },
+    {
+      "$ref": "#/$defs/statusExchange"
+    }
+  ],
+  "$defs": {
+    "initExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "init"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/initRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/initResponse"
+          }
+        }
+      }
+    },
+    "discoverExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "discover"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/empty"
+          },
+          "response": {
+            "$ref": "#/$defs/discoverResponse"
+          }
+        }
+      }
+    },
+    "recordExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "record"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/recordRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/recordResponse"
+          }
+        }
+      }
+    },
+    "baselineExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "baseline"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/unitRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/baselineResponse"
+          }
+        }
+      }
+    },
+    "scaffoldExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "scaffold"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/unitRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/scaffoldResponse"
+          }
+        }
+      }
+    },
+    "verifyExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "verify"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/unitRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/verifyResponse"
+          }
+        }
+      }
+    },
+    "proposeExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "propose"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/proposeRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/proposeResponse"
+          }
+        }
+      }
+    },
+    "proposalExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "proposal"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/proposalRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/proposalResponse"
+          }
+        }
+      }
+    },
+    "decideExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "decide"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/decideRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/decideResponse"
+          }
+        }
+      }
+    },
+    "gateExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "gate"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/unitRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/gateResponse"
+          }
+        }
+      }
+    },
+    "statusExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "status"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/statusRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/statusResponse"
+          }
+        }
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "empty": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "unitRequest": {
+      "type": "object",
+      "required": [
+        "unit"
+      ],
+      "properties": {
+        "unit": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "no_session",
+            "already_initialized",
+            "unknown_unit",
+            "not_recorded",
+            "baseline_exists",
+            "no_mismatch",
+            "role_failure",
+            "unsupported_observation",
+            "invalid_state_file",
+            "unverifiable_history",
+            "locked",
+            "invalid_request",
+            "unknown_proposal",
+            "proposal_changed",
+            "already_decided",
+            "storage_failure"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "initRequest": {
+      "type": "object",
+      "required": [
+        "source",
+        "target",
+        "out"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "urn:ata-protocol:schema:session:0#/$defs/role"
+        },
+        "target": {
+          "$ref": "urn:ata-protocol:schema:session:0#/$defs/role"
+        },
+        "out": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "initResponse": {
+      "type": "object",
+      "required": [
+        "session"
+      ],
+      "properties": {
+        "session": {
+          "$ref": "urn:ata-protocol:schema:session:0"
+        }
+      },
+      "additionalProperties": false
+    },
+    "discoverResponse": {
+      "type": "object",
+      "required": [
+        "idl"
+      ],
+      "properties": {
+        "idl": {
+          "$ref": "urn:ata-protocol:schema:idl:0"
+        }
+      },
+      "additionalProperties": false
+    },
+    "recordRequest": {
+      "type": "object",
+      "properties": {
+        "units": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "recordResponse": {
+      "type": "object",
+      "required": [
+        "recorded"
+      ],
+      "properties": {
+        "recorded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "unit",
+              "trace_hash"
+            ],
+            "properties": {
+              "unit": {
+                "type": "string"
+              },
+              "trace_hash": {
+                "$ref": "#/$defs/digest"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "baselineResponse": {
+      "type": "object",
+      "required": [
+        "trace"
+      ],
+      "properties": {
+        "trace": {
+          "type": "string",
+          "$comment": "Canonical trace JSONL text."
+        }
+      },
+      "additionalProperties": false
+    },
+    "scaffoldResponse": {
+      "type": "object",
+      "required": [
+        "files"
+      ],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "verifyResponse": {
+      "type": "object",
+      "required": [
+        "target_revision",
+        "baseline_authenticated",
+        "report"
+      ],
+      "properties": {
+        "target_revision": {
+          "type": "string"
+        },
+        "baseline_authenticated": {
+          "type": "boolean"
+        },
+        "report": {
+          "$ref": "#/$defs/report"
+        }
+      },
+      "additionalProperties": false
+    },
+    "report": {
+      "type": "object",
+      "required": [
+        "cases",
+        "unexpected",
+        "stale_accepts"
+      ],
+      "properties": {
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "case_id",
+              "status",
+              "diffs"
+            ],
+            "properties": {
+              "case_id": {
+                "$ref": "#/$defs/digest"
+              },
+              "status": {
+                "enum": [
+                  "match",
+                  "mismatch",
+                  "accepted"
+                ]
+              },
+              "diffs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "kind"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "type",
+                        "value",
+                        "missing",
+                        "extra",
+                        "length",
+                        "error_kind",
+                        "message"
+                      ]
+                    },
+                    "expected": {
+                      "type": "string"
+                    },
+                    "actual": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "unexpected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "stale_accepts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/digest"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "proposeRequest": {
+      "type": "object",
+      "required": [
+        "unit",
+        "action",
+        "reason"
+      ],
+      "properties": {
+        "unit": {
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "accept",
+            "re-record"
+          ]
+        },
+        "case_id": {
+          "$ref": "#/$defs/digest"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "if": {
+        "properties": {
+          "action": {
+            "const": "accept"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "case_id"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "case_id"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "proposalBody": {
+      "type": "object",
+      "$ref": "urn:ata-protocol:schema:log:0#/$defs/propose",
+      "unevaluatedProperties": false
+    },
+    "proposeResponse": {
+      "type": "object",
+      "required": [
+        "proposal"
+      ],
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/proposalBody"
+        }
+      },
+      "additionalProperties": false
+    },
+    "proposalRequest": {
+      "type": "object",
+      "required": [
+        "proposal"
+      ],
+      "properties": {
+        "proposal": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "proposalResponse": {
+      "type": "object",
+      "required": [
+        "proposal",
+        "proposal_digest"
+      ],
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/proposalBody"
+        },
+        "proposal_digest": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "additionalProperties": false
+    },
+    "decideRequest": {
+      "type": "object",
+      "required": [
+        "proposal",
+        "proposal_digest",
+        "approve"
+      ],
+      "properties": {
+        "proposal": {
+          "type": "string"
+        },
+        "proposal_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "approve": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "decideResponse": {
+      "type": "object",
+      "required": [
+        "decision"
+      ],
+      "properties": {
+        "decision": {
+          "type": "object",
+          "$ref": "urn:ata-protocol:schema:log:0#/$defs/decision",
+          "unevaluatedProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "gateResponse": {
+      "type": "object",
+      "required": [
+        "event"
+      ],
+      "properties": {
+        "event": {
+          "type": "object",
+          "$ref": "urn:ata-protocol:schema:log:0#/$defs/gate",
+          "unevaluatedProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "statusRequest": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "statusResponse": {
+      "type": "object",
+      "required": [
+        "units"
+      ],
+      "properties": {
+        "units": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "unit",
+              "status",
+              "reasons",
+              "unverifiable_decisions"
+            ],
+            "properties": {
+              "unit": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "discovered",
+                  "recorded",
+                  "verified"
+                ]
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "unverifiable_decisions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
