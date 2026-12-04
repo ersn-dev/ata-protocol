@@ -1,0 +1,7 @@
+{
+  "$comment": "ADR-018 full fake plugin session. Install the source fixture under the repository before starting. Replace the scaffolded file with the port fixture after the reply to request 6, before sending request 7. `/repo` and `/out` stand for absolute paths; only request params.root and params.out use these placeholders. Each line in the reply transcript is the expected JSON response to the corresponding request line (object member order is immaterial).",
+  "requests": "session.requests.ndjson",
+  "responses": "session.responses.ndjson",
+  "source": {"file": "units.json", "path": "fake/units.json"},
+  "port": {"file": "port.json", "path": "fa9383a4bc9106e8f9d975a803a6f700.json", "after_reply": 6}
+}

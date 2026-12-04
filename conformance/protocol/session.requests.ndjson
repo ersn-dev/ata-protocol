@@ -1,0 +1,11 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-plugin/0"]}}
+{"jsonrpc":"2.0","id":2,"method":"source.discover","params":{"role":"fake-src","root":"/repo"}}
+{"jsonrpc":"2.0","id":3,"method":"source.revision","params":{"role":"fake-src","root":"/repo","unit":"inc"}}
+{"jsonrpc":"2.0","id":4,"method":"source.record","params":{"role":"fake-src","root":"/repo","units":["inc"]}}
+{"jsonrpc":"2.0","id":5,"method":"target.scaffold","params":{"role":"fake-dst","root":"/repo","out":"/out","unit":{"id":"inc","kind":"function","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true}}}}
+{"jsonrpc":"2.0","id":6,"method":"target.revision","params":{"role":"fake-dst","root":"/repo","out":"/out","unit":"inc"}}
+{"jsonrpc":"2.0","id":7,"method":"target.prepare","params":{"role":"fake-dst","root":"/repo","out":"/out","unit":"inc"}}
+{"jsonrpc":"2.0","id":8,"method":"target.run","params":{"role":"fake-dst","root":"/repo","out":"/out","unit":{"id":"inc","kind":"function","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true}},"revision":"sha256:4339142414d006b762fecbb5bc0503b2d2c1889f5d7c80788d335907ec1e4169","observes":["args_after","stdout"],"cases":[{"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","args":[1]}]}}
+{"jsonrpc":"2.0","id":9,"method":"target.run","params":{"role":"fake-dst","root":"/repo","out":"/out","unit":{"id":"inc","kind":"function","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true}},"revision":"sha256:df329a746eaca945c4167f40e83a90e7cdcf86df96acc0a6188eea6debb28639","observes":["args_after","stdout"],"cases":[{"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","args":[1]},{"case_id":"sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","args":[9]}]}}
+{"jsonrpc":"2.0","id":10,"method":"target.check","params":{"role":"fake-dst","root":"/repo","out":"/out","unit":"inc","revision":"sha256:df329a746eaca945c4167f40e83a90e7cdcf86df96acc0a6188eea6debb28639"}}
+{"jsonrpc":"2.0","id":11,"method":"shutdown","params":{}}

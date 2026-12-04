@@ -1,0 +1,11 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocol":"ata-plugin/0","name":"fake","version":"0.1.0","roles":[{"id":"fake-src","role":"source","lang":"fake"},{"id":"fake-dst","role":"target","lang":"fake","checks":["format"]}]}}
+{"jsonrpc":"2.0","id":2,"result":{"idl":{"schema":"urn:ata-protocol:schema:idl:0","units":[{"id":"inc","kind":"function","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true}}]}}}
+{"jsonrpc":"2.0","id":3,"result":{"revision":"sha256:152f9504f66c210e341905b7c2a6be6bb00b1a341c449a12385ae99fcf32b2e1"}}
+{"jsonrpc":"2.0","id":4,"result":{"traces":["{\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[\"args_after\",\"stdout\"],\"schema\":\"urn:ata-protocol:schema:trace:0\",\"source\":{\"lang\":\"fake\",\"revision\":\"sha256:152f9504f66c210e341905b7c2a6be6bb00b1a341c449a12385ae99fcf32b2e1\"},\"unit\":\"inc\"}\n{\"after\":{\"args\":[1]},\"args\":[1],\"channels\":{\"stdout\":{\"$bytes\":\"\"}},\"result\":{\"ok\":2}}\n"]}}
+{"jsonrpc":"2.0","id":5,"result":{"files":["fa9383a4bc9106e8f9d975a803a6f700.json"]}}
+{"jsonrpc":"2.0","id":6,"result":{"revision":"sha256:4339142414d006b762fecbb5bc0503b2d2c1889f5d7c80788d335907ec1e4169"}}
+{"jsonrpc":"2.0","id":7,"result":{"revision":"sha256:df329a746eaca945c4167f40e83a90e7cdcf86df96acc0a6188eea6debb28639"}}
+{"jsonrpc":"2.0","id":8,"error":{"code":1,"message":"stale target revision"}}
+{"jsonrpc":"2.0","id":9,"result":{"revision":"sha256:df329a746eaca945c4167f40e83a90e7cdcf86df96acc0a6188eea6debb28639","observed":[{"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":2},"after":{"args":[1]},"channels":{"stdout":{"$bytes":""}}},{"case_id":"sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","result":{"error":{"kind":"error","message":"not ported"}},"after":{"args":[9]},"channels":{"stdout":{"$bytes":""}}}]}}
+{"jsonrpc":"2.0","id":10,"result":{"checks":[{"id":"format","passed":true}]}}
+{"jsonrpc":"2.0","id":11,"result":null}

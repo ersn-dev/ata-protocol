@@ -1,0 +1,10 @@
+{
+  "schema": "urn:ata-protocol:schema:plugin:0",
+  "name": "fake",
+  "version": "0.1.0",
+  "command": ["ata-fake-plugin"],
+  "roles": [
+    {"id": "fake-src", "role": "source", "lang": "fake"},
+    {"id": "fake-dst", "role": "target", "lang": "fake", "checks": ["format"]}
+  ]
+}
