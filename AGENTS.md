@@ -7,6 +7,11 @@ implementation of it. Nothing Rust-specific may leak into schemas, fixtures or w
 Decide on the merits of a universal standard. rust-anything, where the idea came from, is the
 first plugin to be adapted to it (roadmap stage 2), not a model for this project's design.
 
+Keep the kernel minimal and fixed (ADR-012). Build every other part as the smallest thing that
+works today, with room to grow: a minimum rather than an exact limit, a versioned schema, an
+`x-` extension point, a block behind an interface. Later needs then extend a part instead of
+replacing it.
+
 ## Read first
 
 1. [`docs/adr/`](docs/adr/): decisions and their reasons. Do not contradict one; propose a new ADR.
