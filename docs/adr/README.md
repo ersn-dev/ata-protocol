@@ -21,3 +21,10 @@ never deleted.
 | [013](013-rust-kernel-spec-first.md) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted |
 | [014](014-hint-packs.md) | Pair-specific knowledge lives in optional hint packs | Accepted |
 | [015](015-value-encoding.md) | Canonical value encoding in JSON | Accepted |
+| [016](016-trace-format.md) | Trace format | Proposed |
+| [017](017-interface-description.md) | Neutral interface description | Proposed |
+| [018](018-plugin-protocol.md) | Local plugin protocol | Proposed |
+| [019](019-state-and-trust.md) | Repository state and decision trust | Proposed |
+| [020](020-comparison.md) | Compare baseline and replay observations | Proposed |
+| [021](021-gate.md) | Verification gate | Proposed |
+| [022](022-kernel-api.md) | One kernel API | Proposed |
