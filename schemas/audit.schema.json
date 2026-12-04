@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ata-protocol:schema:audit:0",
+  "title": "ATA audit log event",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["event", "at", "idl_hash"],
+      "properties": {
+        "event": { "const": "discover" },
+        "at": { "$ref": "#/$defs/time" },
+        "idl_hash": { "$ref": "#/$defs/digest" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["event", "at", "traces"],
+      "properties": {
+        "event": { "const": "record" },
+        "at": { "$ref": "#/$defs/time" },
+        "traces": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "required": ["unit", "trace_hash"],
+            "properties": { "unit": { "type": "string" }, "trace_hash": { "$ref": "#/$defs/digest" } },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["event", "unit", "at", "passed", "approvals_digest", "counts", "reasons", "sig"],
+      "properties": {
+        "event": { "const": "gate" },
+        "unit": { "type": "string" },
+        "at": { "$ref": "#/$defs/time" },
+        "passed": { "type": "boolean" },
+        "trace_hash": { "$ref": "#/$defs/digest" },
+        "source_revision": { "type": "string" },
+        "target_revision": { "type": "string" },
+        "approvals_digest": { "$ref": "#/$defs/digest" },
+        "counts": {
+          "type": "object",
+          "required": ["cases", "matched", "accepted"],
+          "properties": {
+            "cases": { "type": "integer", "minimum": 0 },
+            "matched": { "type": "integer", "minimum": 0 },
+            "accepted": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "sig": { "$ref": "#/$defs/signature" }
+      },
+      "additionalProperties": false,
+      "if": { "properties": { "passed": { "const": true } } },
+      "then": {
+        "required": ["trace_hash", "source_revision", "target_revision"],
+        "properties": {
+          "counts": { "properties": { "cases": { "minimum": 1 } } },
+          "reasons": { "maxItems": 0 }
+        }
+      },
+      "else": { "properties": { "reasons": { "minItems": 1 } } }
+    }
+  ],
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "signature": { "type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}$" },
+    "time": { "type": "string", "format": "date-time", "pattern": "(?:[Zz]|[+]00:00)$" }
+  }
+}

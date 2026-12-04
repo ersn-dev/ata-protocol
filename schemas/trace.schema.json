@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ata-protocol:schema:trace:0",
+  "title": "ATA trace line",
+  "description": "One JSONL line: the first is a header, subsequent lines are cases. The reader enforces framing, line order, unique case ids, and consistency with the header.",
+  "oneOf": [
+    {"$ref": "#/$defs/header"},
+    {"$ref": "#/$defs/case"}
+  ],
+  "$defs": {
+    "header": {
+      "type": "object",
+      "required": ["schema", "unit", "source", "compare", "observes"],
+      "properties": {
+        "schema": {"const": "urn:ata-protocol:schema:trace:0"},
+        "unit": {"type": "string"},
+        "source": {
+          "type": "object",
+          "required": ["lang", "revision"],
+          "properties": {
+            "lang": {"type": "string"},
+            "revision": {"type": "string"}
+          },
+          "patternProperties": {"^x-[\\s\\S]+$": true},
+          "additionalProperties": false
+        },
+        "compare": {
+          "type": "object",
+          "required": ["key_order", "messages"],
+          "properties": {
+            "key_order": {"type": "boolean"},
+            "messages": {"type": "boolean"}
+          },
+          "patternProperties": {"^x-[\\s\\S]+$": true},
+          "additionalProperties": false
+        },
+        "observes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "anyOf": [
+              {"enum": ["args_after", "stdout"]},
+              {"$ref": "#/$defs/extensionName"}
+            ]
+          }
+        }
+      },
+      "patternProperties": {"^x-[\\s\\S]+$": true},
+      "additionalProperties": false
+    },
+    "case": {
+      "type": "object",
+      "required": ["args", "result"],
+      "properties": {
+        "args": {"$ref": "#/$defs/args"},
+        "result": {"$ref": "#/$defs/result"},
+        "after": {"$ref": "#/$defs/after"},
+        "channels": {"$ref": "#/$defs/channels"}
+      },
+      "patternProperties": {"^x-[\\s\\S]+$": true},
+      "additionalProperties": false
+    },
+    "args": {
+      "type": "array",
+      "items": {"$ref": "urn:ata-protocol:schema:value:0"}
+    },
+    "result": {
+      "type": "object",
+      "oneOf": [{"required": ["ok"]}, {"required": ["error"]}],
+      "properties": {
+        "ok": {"$ref": "urn:ata-protocol:schema:value:0"},
+        "error": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": {"anyOf": [{"const": "error"}, {"$ref": "#/$defs/extensionName"}]},
+            "message": {"type": "string"},
+            "native": {"type": "string"}
+          },
+          "patternProperties": {"^x-[\\s\\S]+$": true},
+          "additionalProperties": false
+        }
+      },
+      "patternProperties": {"^x-[\\s\\S]+$": true},
+      "additionalProperties": false
+    },
+    "after": {
+      "type": "object",
+      "required": ["args"],
+      "properties": {"args": {"$ref": "#/$defs/args"}},
+      "patternProperties": {"^x-[\\s\\S]+$": true},
+      "additionalProperties": false
+    },
+    "channels": {
+      "type": "object",
+      "required": ["stdout"],
+      "properties": {
+        "stdout": {
+          "$ref": "urn:ata-protocol:schema:value:0",
+          "type": "object",
+          "required": ["$bytes"]
+        }
+      },
+      "patternProperties": {"^x-[\\s\\S]+$": true},
+      "additionalProperties": false
+    },
+    "extensionName": {"type": "string", "pattern": "^x-[\\s\\S]+$"}
+  }
+}

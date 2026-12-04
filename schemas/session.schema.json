@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ata-protocol:schema:session:0",
+  "title": "ATA migration session",
+  "type": "object",
+  "required": ["schema", "repo_id", "source", "target", "out"],
+  "properties": {
+    "schema": { "const": "urn:ata-protocol:schema:session:0" },
+    "repo_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "source": { "$ref": "#/$defs/role" },
+    "target": { "$ref": "#/$defs/role" },
+    "out": {
+      "type": "string",
+      "pattern": "^(?:(?![.][.](?:/|$))[^/\\\\:\u0000]+/)*(?![.][.]$)[^/\\\\:\u0000]+$"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "role": {
+      "type": "object",
+      "required": ["plugin", "role"],
+      "properties": {
+        "plugin": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

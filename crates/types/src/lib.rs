@@ -4,4 +4,11 @@
 //! (front-ends excepted). Only owned, serializable data crosses these
 //! interfaces: no references, lifetimes, closures or kernel internals.
 
+pub mod api;
+pub mod compare;
+pub mod idl;
+pub mod json;
+pub mod protocol;
+pub mod state;
+pub mod trace;
 pub mod value;

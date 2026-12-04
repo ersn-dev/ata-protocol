@@ -1,0 +1,165 @@
+{
+  "cases": [
+    {
+      "name": "session",
+      "format": "session",
+      "input": "{\"schema\": \"urn:ata-protocol:schema:session:0\", \"repo_id\": \"0123456789abcdef0123456789abcdef\", \"source\": {\"role\": \"src\", \"plugin\": \"test\"}, \"target\": {\"role\": \"dst\", \"plugin\": \"test\"}, \"out\": \"build/port\"}",
+      "valid": true,
+      "canonical": "{\"out\":\"build/port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:0\",\"source\":{\"plugin\":\"test\",\"role\":\"src\"},\"target\":{\"plugin\":\"test\",\"role\":\"dst\"}}"
+    },
+    {
+      "name": "path traversal",
+      "format": "session",
+      "input": "{\"out\":\"build/../outside\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:0\",\"source\":{\"plugin\":\"test\",\"role\":\"src\"},\"target\":{\"plugin\":\"test\",\"role\":\"dst\"}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "duplicate repo id",
+      "format": "session",
+      "input": "{\"out\":\"build/port\",\"repo_id\":\"00000000000000000000000000000000\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:0\",\"source\":{\"plugin\":\"test\",\"role\":\"src\"},\"target\":{\"plugin\":\"test\",\"role\":\"dst\"}}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "accept proposal",
+      "format": "decision",
+      "input": "{\"event\": \"propose\", \"id\": \"d-1\", \"at\": \"2026-12-04T10:11:12Z\", \"unit\": \"a/λ\", \"trace_hash\": \"sha256:1111111111111111111111111111111111111111111111111111111111111111\", \"action\": \"accept\", \"case_id\": \"sha256:2222222222222222222222222222222222222222222222222222222222222222\", \"observation_digest\": \"sha256:3333333333333333333333333333333333333333333333333333333333333333\", \"reason\": \"Reviewed difference\"}",
+      "valid": true,
+      "canonical": "{\"action\":\"accept\",\"at\":\"2026-12-04T10:11:12Z\",\"case_id\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"event\":\"propose\",\"id\":\"d-1\",\"observation_digest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"reason\":\"Reviewed difference\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}"
+    },
+    {
+      "name": "re-record proposal",
+      "format": "decision",
+      "input": "{\"event\": \"propose\", \"id\": \"d-2\", \"at\": \"2026-12-04T10:11:12Z\", \"unit\": \"a/λ\", \"trace_hash\": \"sha256:1111111111111111111111111111111111111111111111111111111111111111\", \"action\": \"re-record\", \"reason\": \"New source revision\"}",
+      "valid": true,
+      "canonical": "{\"action\":\"re-record\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"d-2\",\"reason\":\"New source revision\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}"
+    },
+    {
+      "name": "accept without observed digest",
+      "format": "decision",
+      "input": "{\"action\":\"accept\",\"at\":\"2026-12-04T10:11:12Z\",\"case_id\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"event\":\"propose\",\"id\":\"d-1\",\"reason\":\"Reviewed difference\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "re-record with case",
+      "format": "decision",
+      "input": "{\"action\":\"re-record\",\"at\":\"2026-12-04T10:11:12Z\",\"case_id\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"event\":\"propose\",\"id\":\"d-2\",\"reason\":\"New source revision\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "UTC offset required",
+      "format": "decision",
+      "input": "{\"action\":\"re-record\",\"at\":\"2026-12-04T10:11:12+01:00\",\"event\":\"propose\",\"id\":\"d-2\",\"reason\":\"New source revision\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "impossible UTC date",
+      "format": "decision",
+      "input": "{\"action\":\"re-record\",\"at\":\"2026-02-31T10:11:12Z\",\"event\":\"propose\",\"id\":\"d-2\",\"reason\":\"New source revision\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "approval",
+      "format": "decision",
+      "input": "{\"event\": \"approve\", \"proposal\": \"d-1\", \"proposal_digest\": \"sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5\", \"at\": \"2026-12-04T10:11:12Z\", \"sig\": \"hmac-sha256:3bccf82717e876e9b85eeeae35ebb9c847eb553708b44811d5880098dadfc597\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"approve\",\"proposal\":\"d-1\",\"proposal_digest\":\"sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5\",\"sig\":\"hmac-sha256:3bccf82717e876e9b85eeeae35ebb9c847eb553708b44811d5880098dadfc597\"}"
+    },
+    {
+      "name": "rejection",
+      "format": "decision",
+      "input": "{\"event\": \"reject\", \"proposal\": \"d-2\", \"proposal_digest\": \"sha256:9ba336fcc2a5a814ca0d4a6629ff9082ffec45e964e375539dac25893eafd126\", \"at\": \"2026-12-04T10:11:12Z\", \"sig\": \"hmac-sha256:724864cda5263908ebf8ddc170411d1cd35ab271409025e75b20b45e8cccd0f9\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"reject\",\"proposal\":\"d-2\",\"proposal_digest\":\"sha256:9ba336fcc2a5a814ca0d4a6629ff9082ffec45e964e375539dac25893eafd126\",\"sig\":\"hmac-sha256:724864cda5263908ebf8ddc170411d1cd35ab271409025e75b20b45e8cccd0f9\"}"
+    },
+    {
+      "name": "committed discovery",
+      "format": "audit",
+      "input": "{\"event\": \"discover\", \"at\": \"2026-12-04T10:11:12Z\", \"idl_hash\": \"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"idl_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}"
+    },
+    {
+      "name": "committed recordings",
+      "format": "audit",
+      "input": "{\"event\": \"record\", \"at\": \"2026-12-04T10:11:12Z\", \"traces\": [{\"unit\": \"a/λ\", \"trace_hash\": \"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}, {\"unit\": \"b\", \"trace_hash\": \"sha256:2222222222222222222222222222222222222222222222222222222222222222\"}]}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"record\",\"traces\":[{\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"},{\"trace_hash\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"unit\":\"b\"}]}"
+    },
+    {
+      "name": "duplicate unit with different trace",
+      "format": "audit",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"record\",\"traces\":[{\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"},{\"trace_hash\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"unit\":\"a/λ\"}]}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "passing gate",
+      "format": "audit",
+      "input": "{\"event\": \"gate\", \"unit\": \"a/λ\", \"at\": \"2026-12-04T10:11:12Z\", \"passed\": true, \"trace_hash\": \"sha256:1111111111111111111111111111111111111111111111111111111111111111\", \"source_revision\": \"r1\", \"target_revision\": \"r2\", \"approvals_digest\": \"sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4\", \"counts\": {\"cases\": 2, \"matched\": 1, \"accepted\": 1}, \"reasons\": [], \"sig\": \"hmac-sha256:405eea036d71c04e1f1eff90ebf8e32fecdf70a38e0c345f3d5e217df1f9ecc9\"}",
+      "valid": true,
+      "canonical": "{\"approvals_digest\":\"sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4\",\"at\":\"2026-12-04T10:11:12Z\",\"counts\":{\"accepted\":1,\"cases\":2,\"matched\":1},\"event\":\"gate\",\"passed\":true,\"reasons\":[],\"sig\":\"hmac-sha256:405eea036d71c04e1f1eff90ebf8e32fecdf70a38e0c345f3d5e217df1f9ecc9\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}"
+    },
+    {
+      "name": "failed gate before replay",
+      "format": "audit",
+      "input": "{\"event\": \"gate\", \"unit\": \"a/λ\", \"at\": \"2026-12-04T10:11:12Z\", \"passed\": false, \"approvals_digest\": \"sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\", \"counts\": {\"cases\": 0, \"matched\": 0, \"accepted\": 0}, \"reasons\": [\"no committed baseline\"], \"sig\": \"hmac-sha256:12b0e1f70b370726f7e95dc14e57e1bedc729839fd948776d1120b870d882b2d\"}",
+      "valid": true,
+      "canonical": "{\"approvals_digest\":\"sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"at\":\"2026-12-04T10:11:12Z\",\"counts\":{\"accepted\":0,\"cases\":0,\"matched\":0},\"event\":\"gate\",\"passed\":false,\"reasons\":[\"no committed baseline\"],\"sig\":\"hmac-sha256:12b0e1f70b370726f7e95dc14e57e1bedc729839fd948776d1120b870d882b2d\",\"unit\":\"a/λ\"}"
+    },
+    {
+      "name": "passing gate without built revision",
+      "format": "audit",
+      "input": "{\"approvals_digest\":\"sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4\",\"at\":\"2026-12-04T10:11:12Z\",\"counts\":{\"accepted\":1,\"cases\":2,\"matched\":1},\"event\":\"gate\",\"passed\":true,\"reasons\":[],\"sig\":\"hmac-sha256:547709d83515e7be517472fc1d79a804530c8ac65b3bb58b10c1ed345c0df42d\",\"source_revision\":\"r1\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "gate counts contradict pass",
+      "format": "audit",
+      "input": "{\"approvals_digest\":\"sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4\",\"at\":\"2026-12-04T10:11:12Z\",\"counts\":{\"accepted\":1,\"cases\":3,\"matched\":1},\"event\":\"gate\",\"passed\":true,\"reasons\":[],\"sig\":\"hmac-sha256:abf8b5d65912e7f4c4d1a2e066749314b928ae379cedc225748fbedd84f91217\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}",
+      "valid": false,
+      "rejected_by": "reader"
+    }
+  ],
+  "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "hmac": [
+    {
+      "name": "approval",
+      "format": "decision",
+      "signing_input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"approve\",\"proposal\":\"d-1\",\"proposal_digest\":\"sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5\"}",
+      "signature": "hmac-sha256:3bccf82717e876e9b85eeeae35ebb9c847eb553708b44811d5880098dadfc597",
+      "signed_event": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"approve\",\"proposal\":\"d-1\",\"proposal_digest\":\"sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5\",\"sig\":\"hmac-sha256:3bccf82717e876e9b85eeeae35ebb9c847eb553708b44811d5880098dadfc597\"}",
+      "proposal": "{\"action\":\"accept\",\"at\":\"2026-12-04T10:11:12Z\",\"case_id\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"event\":\"propose\",\"id\":\"d-1\",\"observation_digest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"reason\":\"Reviewed difference\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}",
+      "proposal_digest": "sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5"
+    },
+    {
+      "name": "rejection",
+      "format": "decision",
+      "signing_input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"reject\",\"proposal\":\"d-2\",\"proposal_digest\":\"sha256:9ba336fcc2a5a814ca0d4a6629ff9082ffec45e964e375539dac25893eafd126\"}",
+      "signature": "hmac-sha256:724864cda5263908ebf8ddc170411d1cd35ab271409025e75b20b45e8cccd0f9",
+      "signed_event": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"reject\",\"proposal\":\"d-2\",\"proposal_digest\":\"sha256:9ba336fcc2a5a814ca0d4a6629ff9082ffec45e964e375539dac25893eafd126\",\"sig\":\"hmac-sha256:724864cda5263908ebf8ddc170411d1cd35ab271409025e75b20b45e8cccd0f9\"}",
+      "proposal": "{\"action\":\"re-record\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"d-2\",\"reason\":\"New source revision\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}",
+      "proposal_digest": "sha256:9ba336fcc2a5a814ca0d4a6629ff9082ffec45e964e375539dac25893eafd126"
+    },
+    {
+      "name": "pass",
+      "format": "audit",
+      "signing_input": "{\"approvals_digest\":\"sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4\",\"at\":\"2026-12-04T10:11:12Z\",\"counts\":{\"accepted\":1,\"cases\":2,\"matched\":1},\"event\":\"gate\",\"passed\":true,\"reasons\":[],\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}",
+      "signature": "hmac-sha256:405eea036d71c04e1f1eff90ebf8e32fecdf70a38e0c345f3d5e217df1f9ecc9",
+      "signed_event": "{\"approvals_digest\":\"sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4\",\"at\":\"2026-12-04T10:11:12Z\",\"counts\":{\"accepted\":1,\"cases\":2,\"matched\":1},\"event\":\"gate\",\"passed\":true,\"reasons\":[],\"sig\":\"hmac-sha256:405eea036d71c04e1f1eff90ebf8e32fecdf70a38e0c345f3d5e217df1f9ecc9\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"trace_hash\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"}"
+    },
+    {
+      "name": "fail",
+      "format": "audit",
+      "signing_input": "{\"approvals_digest\":\"sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"at\":\"2026-12-04T10:11:12Z\",\"counts\":{\"accepted\":0,\"cases\":0,\"matched\":0},\"event\":\"gate\",\"passed\":false,\"reasons\":[\"no committed baseline\"],\"unit\":\"a/λ\"}",
+      "signature": "hmac-sha256:12b0e1f70b370726f7e95dc14e57e1bedc729839fd948776d1120b870d882b2d",
+      "signed_event": "{\"approvals_digest\":\"sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\",\"at\":\"2026-12-04T10:11:12Z\",\"counts\":{\"accepted\":0,\"cases\":0,\"matched\":0},\"event\":\"gate\",\"passed\":false,\"reasons\":[\"no committed baseline\"],\"sig\":\"hmac-sha256:12b0e1f70b370726f7e95dc14e57e1bedc729839fd948776d1120b870d882b2d\",\"unit\":\"a/λ\"}"
+    }
+  ]
+}

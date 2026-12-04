@@ -11,14 +11,15 @@ use std::str::FromStr;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use serde::Deserialize as _;
+
 use serde_json::Value as Json;
 
-/// Largest magnitude every binary64 JSON reader holds exactly: 2^53 - 1.
-const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
+use crate::json::{parse, parse_at_depth};
 
-/// JSON nesting this reader accepts. ADR-015 requires at least 1024; deeper input is refused
-/// with an error before parsing.
+/// Largest magnitude every binary64 JSON reader holds exactly: 2^53 - 1.
+pub(crate) const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
+
+/// Standalone value nesting this reader accepts. ADR-015 requires at least 1024 levels.
 pub const MAX_DEPTH: usize = 1024;
 
 /// A value of the core model with its optional native note.
@@ -93,7 +94,7 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-fn error(path: &str, reason: impl Into<String>) -> DecodeError {
+pub(crate) fn error(path: &str, reason: impl Into<String>) -> DecodeError {
     DecodeError {
         path: path.to_string(),
         reason: reason.into(),
@@ -104,24 +105,12 @@ impl FromStr for Value {
     type Err = DecodeError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let depth = nesting_depth(text);
-        if depth > MAX_DEPTH {
-            return Err(error(
-                "$",
-                format!("nested {depth} levels deep; at most {MAX_DEPTH}"),
-            ));
-        }
-        let mut de = serde_json::Deserializer::from_str(text);
-        de.disable_recursion_limit();
-        let json = Json::deserialize(&mut de)
-            .and_then(|json| de.end().map(|()| json))
-            .map_err(|e| error("$", format!("not JSON: {e}")))?;
-        decode(&json)
+        Self::from_json(&parse_at_depth(text, MAX_DEPTH)?)
     }
 }
 
 /// Deepest nesting of arrays and objects in `text`, strings skipped.
-fn nesting_depth(text: &str) -> usize {
+pub(crate) fn nesting_depth(text: &str) -> usize {
     let (mut depth, mut max, mut in_string, mut escaped) = (0usize, 0usize, false, false);
     for b in text.bytes() {
         if in_string {
@@ -396,23 +385,57 @@ enum Out<'a, T> {
 }
 
 impl Value {
+    /// Decodes an ADR-015 value from strict JSON without changing number tokens.
+    pub fn from_json(json: &Json) -> Result<Self, DecodeError> {
+        decode(json)
+    }
+
+    /// Encodes this value in its canonical ADR-015 JSON representation.
+    pub fn to_json(&self) -> Json {
+        parse(&self.to_canonical()).expect("a value always writes valid JSON")
+    }
+
     /// The value's one canonical text: short forms where allowed, RFC 8785 serialization.
     pub fn to_canonical(&self) -> String {
+        self.canonical(true)
+    }
+
+    /// Canonical text with all native notes removed, including from nested values.
+    /// Opaque extension payloads are untouched.
+    pub fn to_canonical_without_native(&self) -> String {
+        self.canonical(false)
+    }
+
+    fn canonical(&self, include_native: bool) -> String {
         let mut out = String::new();
+        self.write_canonical(&mut out, include_native);
+        out
+    }
+
+    pub(crate) fn write_canonical(&self, out: &mut String, include_native: bool) {
         let mut pending = vec![Out::Node(self)];
         while let Some(piece) = pending.pop() {
             match piece {
                 Out::Text(t) => out.push_str(t),
                 Out::Owned(s) => out.push_str(&s),
-                Out::Node(value) => value.write_shallow(&mut out, &mut pending),
+                Out::Node(value) => value.write_shallow(out, &mut pending, include_native),
             }
         }
-        out
     }
 
     /// Writes this value's own text and queues its children, last first.
-    fn write_shallow<'a>(&'a self, out: &mut String, pending: &mut Vec<Out<'a, Value>>) {
-        let short = self.native.is_none();
+    fn write_shallow<'a>(
+        &'a self,
+        out: &mut String,
+        pending: &mut Vec<Out<'a, Value>>,
+        include_native: bool,
+    ) {
+        let native = if include_native {
+            self.native.as_deref()
+        } else {
+            None
+        };
+        let short = native.is_none();
         match &self.data {
             Data::Null if short => out.push_str("null"),
             Data::Bool(b) if short => out.push_str(if *b { "true" } else { "false" }),
@@ -426,14 +449,14 @@ impl Value {
             Data::List(items) => {
                 self.open_tag(out, "$list");
                 out.push('[');
-                pending.push(self.close_tag());
+                pending.push(Self::close_tag(native));
                 pending.push(Out::Text("]"));
                 queue_separated(pending, items.iter().map(Out::Node));
             }
             Data::Map(entries) => {
                 self.open_tag(out, "$map");
                 out.push('[');
-                pending.push(self.close_tag());
+                pending.push(Self::close_tag(native));
                 pending.push(Out::Text("]"));
                 let pairs = entries.iter().map(|(key, value)| {
                     [
@@ -465,7 +488,7 @@ impl Value {
                 };
                 self.open_tag(out, tag);
                 out.push_str(&payload);
-                if let Out::Owned(close) = self.close_tag() {
+                if let Out::Owned(close) = Self::close_tag(native) {
                     out.push_str(&close);
                 }
             }
@@ -480,8 +503,8 @@ impl Value {
     }
 
     /// `,"native":"…"}`, or `}` without a note.
-    fn close_tag(&self) -> Out<'static, Value> {
-        Out::Owned(match &self.native {
+    fn close_tag(native: Option<&str>) -> Out<'static, Value> {
+        Out::Owned(match native {
             Some(note) => format!(",\"native\":{}}}", json_string(note)),
             None => "}".to_string(),
         })
@@ -521,7 +544,7 @@ fn json_string(s: &str) -> String {
     serde_json::to_string(s).expect("a string always serializes")
 }
 
-fn write_string(out: &mut String, s: &str) {
+pub(crate) fn write_string(out: &mut String, s: &str) {
     out.push_str(&json_string(s));
 }
 
@@ -563,8 +586,8 @@ fn ecmascript_number(f: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// RFC 8785 text of any JSON value: extension payloads, which need not be core values.
-fn canonical_json(root: &Json) -> Result<String, String> {
+/// Serializes JSON as RFC 8785 text, refusing numbers that overflow binary64.
+pub fn canonical_json(root: &Json) -> Result<String, String> {
     let mut out = String::new();
     let mut pending = vec![Out::Node(root)];
     while let Some(piece) = pending.pop() {
