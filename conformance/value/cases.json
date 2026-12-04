@@ -1,0 +1,587 @@
+{
+  "$comment": "Conformance cases for ADR-015. `input` is JSON text: parsing it would erase the lexical differences under test. Valid cases give the core `type` and the RFC 8785 `canonical` text; invalid cases say whether the schema alone rejects them (`schema`) or only a conforming reader does (`reader`).",
+  "cases": [
+    {
+      "name": "null",
+      "input": "null",
+      "valid": true,
+      "type": "null",
+      "canonical": "null"
+    },
+    {
+      "name": "null tagged with native note",
+      "input": "{\"$null\":null,\"native\":\"undefined\"}",
+      "valid": true,
+      "type": "null",
+      "canonical": "{\"$null\":null,\"native\":\"undefined\"}"
+    },
+    {
+      "name": "true",
+      "input": "true",
+      "valid": true,
+      "type": "bool",
+      "canonical": "true"
+    },
+    {
+      "name": "bool tagged without note is written short",
+      "input": "{\"$bool\":false}",
+      "valid": true,
+      "type": "bool",
+      "canonical": "false"
+    },
+    {
+      "name": "zero",
+      "input": "0",
+      "valid": true,
+      "type": "int",
+      "canonical": "0"
+    },
+    {
+      "name": "negative int",
+      "input": "-7",
+      "valid": true,
+      "type": "int",
+      "canonical": "-7"
+    },
+    {
+      "name": "largest safe int",
+      "input": "9007199254740991",
+      "valid": true,
+      "type": "int",
+      "canonical": "9007199254740991"
+    },
+    {
+      "name": "smallest safe int",
+      "input": "-9007199254740991",
+      "valid": true,
+      "type": "int",
+      "canonical": "-9007199254740991"
+    },
+    {
+      "name": "int beyond 2^53 is tagged",
+      "input": "{\"$int\":\"9007199254740992\"}",
+      "valid": true,
+      "type": "int",
+      "canonical": "{\"$int\":\"9007199254740992\"}"
+    },
+    {
+      "name": "huge negative int",
+      "input": "{\"$int\":\"-123456789012345678901234567890\"}",
+      "valid": true,
+      "type": "int",
+      "canonical": "{\"$int\":\"-123456789012345678901234567890\"}"
+    },
+    {
+      "name": "small tagged int is written short",
+      "input": "{\"$int\":\"5\"}",
+      "valid": true,
+      "type": "int",
+      "canonical": "5"
+    },
+    {
+      "name": "int with native note keeps tag",
+      "input": "{\"$int\":\"5\",\"native\":\"i32\"}",
+      "valid": true,
+      "type": "int",
+      "canonical": "{\"$int\":\"5\",\"native\":\"i32\"}"
+    },
+    {
+      "name": "float",
+      "input": "{\"$float\":0.82}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":0.82}"
+    },
+    {
+      "name": "integral float",
+      "input": "{\"$float\":3}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":3}"
+    },
+    {
+      "name": "integral float with fraction token",
+      "input": "{\"$float\":3.0}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":3}"
+    },
+    {
+      "name": "float zero",
+      "input": "{\"$float\":0}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":0}"
+    },
+    {
+      "name": "negative zero",
+      "input": "{\"$float\":\"-0\"}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":\"-0\"}"
+    },
+    {
+      "name": "NaN",
+      "input": "{\"$float\":\"NaN\"}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":\"NaN\"}"
+    },
+    {
+      "name": "infinity",
+      "input": "{\"$float\":\"inf\"}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":\"inf\"}"
+    },
+    {
+      "name": "negative infinity",
+      "input": "{\"$float\":\"-inf\"}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":\"-inf\"}"
+    },
+    {
+      "name": "large float uses ECMAScript exponent form",
+      "input": "{\"$float\":1e21}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":1e+21}"
+    },
+    {
+      "name": "float below 1e21 is written in full",
+      "input": "{\"$float\":1e16}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":10000000000000000}"
+    },
+    {
+      "name": "small float",
+      "input": "{\"$float\":0.000001}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":0.000001}"
+    },
+    {
+      "name": "smaller float uses exponent form",
+      "input": "{\"$float\":1E-7}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":1e-7}"
+    },
+    {
+      "name": "float shortest round-trip digits",
+      "input": "{\"$float\":0.30000000000000004}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":0.30000000000000004}"
+    },
+    {
+      "name": "float beyond safe int range",
+      "input": "{\"$float\":9007199254740993}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":9007199254740992}"
+    },
+    {
+      "name": "largest finite float",
+      "input": "{\"$float\":1.7976931348623157e308}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":1.7976931348623157e+308}"
+    },
+    {
+      "name": "float with native note",
+      "input": "{\"$float\":0.5,\"native\":\"f32\"}",
+      "valid": true,
+      "type": "float",
+      "canonical": "{\"$float\":0.5,\"native\":\"f32\"}"
+    },
+    {
+      "name": "string",
+      "input": "\"héllo\"",
+      "valid": true,
+      "type": "string",
+      "canonical": "\"héllo\""
+    },
+    {
+      "name": "emoji outside the BMP",
+      "input": "\"😀\"",
+      "valid": true,
+      "type": "string",
+      "canonical": "\"😀\""
+    },
+    {
+      "name": "escaped non-ASCII is written literally",
+      "input": "\"\\u00e9\\ud83d\\ude00\"",
+      "valid": true,
+      "type": "string",
+      "canonical": "\"é😀\""
+    },
+    {
+      "name": "control characters are escaped",
+      "input": "\"a\\u0001\\n\\\"\\\\/\"",
+      "valid": true,
+      "type": "string",
+      "canonical": "\"a\\u0001\\n\\\"\\\\/\""
+    },
+    {
+      "name": "Turkish dotted and dotless i",
+      "input": "\"İıIi\"",
+      "valid": true,
+      "type": "string",
+      "canonical": "\"İıIi\""
+    },
+    {
+      "name": "string tagged without note is written short",
+      "input": "{\"$string\":\"a\"}",
+      "valid": true,
+      "type": "string",
+      "canonical": "\"a\""
+    },
+    {
+      "name": "string with native note",
+      "input": "{\"$string\":\"a\",\"native\":\"char\"}",
+      "valid": true,
+      "type": "string",
+      "canonical": "{\"$string\":\"a\",\"native\":\"char\"}"
+    },
+    {
+      "name": "bytes",
+      "input": "{\"$bytes\":\"AP8=\"}",
+      "valid": true,
+      "type": "bytes",
+      "canonical": "{\"$bytes\":\"AP8=\"}"
+    },
+    {
+      "name": "empty bytes",
+      "input": "{\"$bytes\":\"\"}",
+      "valid": true,
+      "type": "bytes",
+      "canonical": "{\"$bytes\":\"\"}"
+    },
+    {
+      "name": "list",
+      "input": "[1,{\"$float\":1},\"a\",null]",
+      "valid": true,
+      "type": "list",
+      "canonical": "[1,{\"$float\":1},\"a\",null]"
+    },
+    {
+      "name": "empty list",
+      "input": "[]",
+      "valid": true,
+      "type": "list",
+      "canonical": "[]"
+    },
+    {
+      "name": "nested lists",
+      "input": "[[[]]]",
+      "valid": true,
+      "type": "list",
+      "canonical": "[[[]]]"
+    },
+    {
+      "name": "list with native note",
+      "input": "{\"$list\":[1,2],\"native\":\"tuple\"}",
+      "valid": true,
+      "type": "list",
+      "canonical": "{\"$list\":[1,2],\"native\":\"tuple\"}"
+    },
+    {
+      "name": "tagged list without note is written short",
+      "input": "{\"$list\":[1]}",
+      "valid": true,
+      "type": "list",
+      "canonical": "[1]"
+    },
+    {
+      "name": "members are sorted in canonical form",
+      "input": "{\"native\":\"tuple\",\"$list\":[]}",
+      "valid": true,
+      "type": "list",
+      "canonical": "{\"$list\":[],\"native\":\"tuple\"}"
+    },
+    {
+      "name": "whitespace is dropped",
+      "input": " [ 1 , 2 ] ",
+      "valid": true,
+      "type": "list",
+      "canonical": "[1,2]"
+    },
+    {
+      "name": "map with mixed keys",
+      "input": "{\"$map\":[[1,\"a\"],[\"k\",null],[{\"$float\":1},true]]}",
+      "valid": true,
+      "type": "map",
+      "canonical": "{\"$map\":[[1,\"a\"],[\"k\",null],[{\"$float\":1},true]]}"
+    },
+    {
+      "name": "map keeps entry order",
+      "input": "{\"$map\":[[\"b\",1],[\"a\",2]]}",
+      "valid": true,
+      "type": "map",
+      "canonical": "{\"$map\":[[\"b\",1],[\"a\",2]]}"
+    },
+    {
+      "name": "empty map",
+      "input": "{\"$map\":[]}",
+      "valid": true,
+      "type": "map",
+      "canonical": "{\"$map\":[]}"
+    },
+    {
+      "name": "map with list keys",
+      "input": "{\"$map\":[[[1,2],\"pair\"]]}",
+      "valid": true,
+      "type": "map",
+      "canonical": "{\"$map\":[[[1,2],\"pair\"]]}"
+    },
+    {
+      "name": "int and float keys are different",
+      "input": "{\"$map\":[[1,\"int\"],[{\"$float\":1},\"float\"]]}",
+      "valid": true,
+      "type": "map",
+      "canonical": "{\"$map\":[[1,\"int\"],[{\"$float\":1},\"float\"]]}"
+    },
+    {
+      "name": "map entries are canonicalized",
+      "input": "{\"$map\":[[{\"$int\":\"2\"},{\"$string\":\"x\"}]]}",
+      "valid": true,
+      "type": "map",
+      "canonical": "{\"$map\":[[2,\"x\"]]}"
+    },
+    {
+      "name": "extension value",
+      "input": "{\"$x-js/utf16\":[55357]}",
+      "valid": true,
+      "type": "extension",
+      "canonical": "{\"$x-js/utf16\":[55357]}"
+    },
+    {
+      "name": "extension payload is canonicalized",
+      "input": "{\"$x-acme/point\":{\"y\":2,\"x\":1.0}}",
+      "valid": true,
+      "type": "extension",
+      "canonical": "{\"$x-acme/point\":{\"x\":1,\"y\":2}}"
+    },
+    {
+      "name": "extension with native note",
+      "input": "{\"$x-cobol/packed-decimal\":\"12C\",\"native\":\"PIC S9(3) COMP-3\"}",
+      "valid": true,
+      "type": "extension",
+      "canonical": "{\"$x-cobol/packed-decimal\":\"12C\",\"native\":\"PIC S9(3) COMP-3\"}"
+    },
+    {
+      "name": "1024 levels of nesting",
+      "input": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+      "valid": true,
+      "type": "list",
+      "canonical": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+    },
+    {
+      "name": "plain integer with fraction",
+      "input": "3.0",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "plain integer with exponent",
+      "input": "1e3",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "plain negative zero",
+      "input": "-0",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "plain non-integral number",
+      "input": "3.5",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "plain integer beyond 2^53",
+      "input": "9007199254740992",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "empty object",
+      "input": "{}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "plain object as data",
+      "input": "{\"a\":1}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "native note alone",
+      "input": "{\"native\":\"x\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "two tags",
+      "input": "{\"$list\":[],\"$map\":[]}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "extra member",
+      "input": "{\"$list\":[],\"extra\":1}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "native note not a string",
+      "input": "{\"$list\":[],\"native\":3}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "unknown official tag",
+      "input": "{\"$decimal\":\"1.5\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "extension name in upper case",
+      "input": "{\"$x-Acme\":1}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "int tag holding a number",
+      "input": "{\"$int\":12}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "int tag with leading zero",
+      "input": "{\"$int\":\"007\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "int tag with negative zero",
+      "input": "{\"$int\":\"-0\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "int tag with plus sign",
+      "input": "{\"$int\":\"+1\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "float tag with lower-case nan",
+      "input": "{\"$float\":\"nan\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "float tag with Infinity spelled out",
+      "input": "{\"$float\":\"Infinity\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "float tag with negative zero number",
+      "input": "{\"$float\":-0}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "float tag with negative zero fraction",
+      "input": "{\"$float\":-0.0}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "float tag overflowing binary64",
+      "input": "{\"$float\":1e400}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "bytes without padding",
+      "input": "{\"$bytes\":\"AP8\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "bytes in URL-safe alphabet",
+      "input": "{\"$bytes\":\"AP-_\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "bytes with non-zero trailing bits",
+      "input": "{\"$bytes\":\"AP9=\"}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "null tag holding a value",
+      "input": "{\"$null\":0}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "map entry that is not a pair",
+      "input": "{\"$map\":[[1]]}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "map entry with three items",
+      "input": "{\"$map\":[[1,2,3]]}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "map as a plain object",
+      "input": "{\"$map\":{\"a\":1}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "duplicate map keys",
+      "input": "{\"$map\":[[1,\"a\"],[1,\"b\"]]}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "duplicate map keys in different forms",
+      "input": "{\"$map\":[[5,\"a\"],[{\"$int\":\"5\"},\"b\"]]}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "unpaired surrogate",
+      "input": "\"\\ud800\"",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "invalid nested value",
+      "input": "[1,{\"a\":1}]",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "not JSON",
+      "input": "[1,",
+      "valid": false,
+      "rejected_by": "reader"
+    }
+  ]
+}
