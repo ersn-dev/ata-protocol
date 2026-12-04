@@ -19,10 +19,12 @@ operations against the repository store.
 | `init {source:{plugin,role},target:{plugin,role},out}` | Created session. |
 | `discover` | Discovered and committed IDL. |
 | `record {units?}` | Baselines committed in request order. Omission selects all discovered units. |
+| `baseline {unit}` | Committed baseline trace, without invoking either role or writing evidence. |
 | `scaffold {unit}` | Paths written by the target, relative to its workspace. |
 | `verify {unit}` | Target revision and comparison report, without writing evidence. |
 | `propose {unit,action,case_id?,reason}` | Logged proposal bound to the current baseline. |
-| `decide {proposal,approve}` | Signed decision; restricted to the confirmed user channel. |
+| `proposal {proposal}` | Recorded proposal and its digest, without writing evidence. |
+| `decide {proposal,proposal_digest,approve}` | Signed decision; restricted to the confirmed user channel. The digest must match the exact proposal shown to the user. |
 | `gate {unit}` | Signed pass or fail with evidence and failure reasons (ADR-021). |
 | `status {unit?}` | Computed progress and reasons, including unverifiable decisions. Omission selects all discovered units. |
 
@@ -37,8 +39,9 @@ MCP and the orchestrator must not expose or invoke `decide`.
 Errors have a stable code and a human-readable explanation. Codes include `no_session`,
 `already_initialized`, `unknown_unit`, `not_recorded`, `baseline_exists`, `no_mismatch`,
 `role_failure`, `invalid_state_file`, `locked`, `invalid_request`, `unknown_proposal`,
-`already_decided`, and `storage_failure`. A gate for a known unit records a signed failure when
-its evidence or checks fail; a failure to commit the gate itself is an operation error.
+`proposal_changed`, `already_decided`, and `storage_failure`. A gate for a known unit records a
+signed failure when its evidence or checks fail; a failure to commit the gate itself is an
+operation error.
 
 ## Why
 

@@ -375,6 +375,7 @@ impl Harness {
         self.kernel
             .decide(DecideRequest {
                 proposal: p.id.clone(),
+                proposal_digest: p.digest(),
                 approve: true,
             })
             .unwrap();
@@ -512,6 +513,69 @@ fn an_interrupted_record_is_invisible_and_an_edited_baseline_fails_gate() {
             .any(|r| r.contains("invalid_state_file"))
     );
     assert_ne!(h.status().status, UnitStatus::Verified);
+}
+
+#[test]
+fn baseline_returns_only_the_committed_trace_without_writing_evidence() {
+    let mut h = Harness::new();
+    h.init();
+    h.store.0.borrow_mut().baseline = Some(trace("1", 1));
+    assert_eq!(
+        h.kernel.baseline(request()).unwrap_err().code,
+        ErrorCode::NotRecorded
+    );
+    let recorded = h.record().unwrap().recorded.remove(0);
+    let audit = h.store.0.borrow().audit.clone();
+    h.source_revision.set(2);
+    let baseline = h.kernel.baseline(request()).unwrap();
+    assert_eq!(baseline.header.revision, "1");
+    assert_eq!(baseline.trace_hash(), recorded.trace_hash);
+    assert_eq!(h.store.0.borrow().audit, audit);
+    h.store.0.borrow_mut().baseline = Some(trace("1", 2));
+    assert_eq!(
+        h.kernel.baseline(request()).unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
+}
+
+#[test]
+fn decide_requires_the_exact_proposal_the_user_reviewed() {
+    let mut h = Harness::new();
+    h.init();
+    h.record().unwrap();
+    let proposal = h.propose(Action::ReRecord, None).unwrap().proposal;
+    let request = ProposalRequest {
+        proposal: proposal.id,
+    };
+    let reviewed = h.kernel.proposal(request.clone()).unwrap();
+    assert_eq!(reviewed.proposal.reason, "reviewed");
+    {
+        let mut data = h.store.0.borrow_mut();
+        let DecisionEvent::Propose(proposal) = &mut data.decisions[0] else {
+            panic!("expected proposal");
+        };
+        proposal.reason = "changed after confirmation".into();
+    }
+    let result = h.kernel.decide(DecideRequest {
+        proposal: request.proposal.clone(),
+        proposal_digest: reviewed.proposal_digest,
+        approve: true,
+    });
+    assert_eq!(result.unwrap_err().code, ErrorCode::ProposalChanged);
+    assert_eq!(h.store.0.borrow().decisions.len(), 1);
+    let reviewed_again = h.kernel.proposal(request).unwrap();
+    let accepted = h
+        .kernel
+        .decide(DecideRequest {
+            proposal: reviewed_again.proposal.id,
+            proposal_digest: reviewed_again.proposal_digest.clone(),
+            approve: true,
+        })
+        .unwrap();
+    assert_eq!(
+        accepted.decision.proposal_digest,
+        reviewed_again.proposal_digest
+    );
 }
 
 #[test]

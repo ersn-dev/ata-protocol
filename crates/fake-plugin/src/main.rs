@@ -164,9 +164,14 @@ fn scaffold(out: &Path, unit: &Unit) -> RpcResult {
     let name = filename(&unit.id);
     let path = out.join(&name);
     fs::create_dir_all(out).map_err(failed)?;
-    let mut file =
-        fs::File::create_new(&path).map_err(|err| failed(format!("{}: {err}", path.display())))?;
-    serde_json::to_writer(&mut file, &json!({"unit":unit.id, "table":[]})).map_err(failed)?;
+    match fs::File::create_new(&path) {
+        Ok(mut file) => {
+            serde_json::to_writer(&mut file, &json!({"unit":unit.id, "table":[]}))
+                .map_err(failed)?;
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists && path.is_file() => {}
+        Err(err) => return Err(failed(format!("{}: {err}", path.display()))),
+    }
     Ok(json!({"files":[name]}))
 }
 

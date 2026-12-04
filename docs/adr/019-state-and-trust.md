@@ -42,7 +42,9 @@ data home when unset). It creates the key on initialization. A copied repository
 key can establish its own when next signing. A missing, malformed, foreign-key or otherwise
 unverifiable signature conveys no authority; readers may retain such lines to report them. The
 user must re-approve on the new machine. Only the user command `ata decide`, after interactive
-confirmation, may approve or reject; neither MCP nor the orchestrator may decide.
+confirmation, may approve or reject; neither MCP nor the orchestrator may decide. Confirmation
+binds the user to the digest of the proposal shown for review. The kernel checks it against the
+stored proposal under the repository lock before signing; a changed proposal requires new review.
 
 ## Why
 

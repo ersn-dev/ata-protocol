@@ -49,6 +49,10 @@ and `target.run`, where it is an IDL unit.
 | `target.check` | `role`, `root`, `out`, `unit`, `revision` | `checks` (each `id`, `passed`, optional `detail`) |
 | `shutdown` | empty object | `null`, then exit |
 
+`target.scaffold` is idempotent: it creates only missing files and never overwrites or deletes
+existing files. It succeeds when the unit's files already exist and returns the unit's file
+paths, whether each file was newly created or already present.
+
 `target.run` receives cases with `case_id` and `args` only; expected results are never sent.
 Each observation carries `case_id` and the ADR-016 observation fields. The reply revision is the
 requested revision; if it differs from the current revision, the call fails as a role error.

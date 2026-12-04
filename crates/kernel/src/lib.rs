@@ -57,11 +57,16 @@ impl Kernel {
         }
     }
 
-    fn open(&self) -> Result<Context, ApiError> {
+    fn open_session(&self) -> Result<(Box<dyn StoreTransaction>, Session), ApiError> {
         let tx = self.store.lock()?;
         let session = tx
             .session()?
             .ok_or_else(|| error(ErrorCode::NoSession, "initialize a session first"))?;
+        Ok((tx, session))
+    }
+
+    fn open(&self) -> Result<Context, ApiError> {
+        let (tx, session) = self.open_session()?;
         let audit = tx.audit()?;
         Ok(Context { tx, session, audit })
     }
@@ -474,6 +479,12 @@ impl KernelApi for Kernel {
         Ok(RecordResponse { recorded })
     }
 
+    fn baseline(&mut self, request: UnitRequest) -> Result<Trace, ApiError> {
+        let ctx = self.open()?;
+        let unit = ctx.unit(&request.unit)?;
+        ctx.baseline(&unit.id)
+    }
+
     fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
         let ctx = self.open()?;
         let files = self
@@ -555,19 +566,27 @@ impl KernelApi for Kernel {
         Ok(ProposeResponse { proposal })
     }
 
+    fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError> {
+        let (tx, _) = self.open_session()?;
+        let ledger = Ledger::read(tx.decisions()?, None)?;
+        let proposal = ledger.proposal(&request.proposal)?.proposal.clone();
+        Ok(ProposalResponse {
+            proposal_digest: proposal.digest(),
+            proposal,
+        })
+    }
+
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError> {
         let mut ctx = self.open()?;
         let ledger = ctx.ledger()?;
-        let proposal = ledger
-            .proposals
-            .iter()
-            .find(|p| p.proposal.id == request.proposal)
-            .ok_or_else(|| {
-                error(
-                    ErrorCode::UnknownProposal,
-                    format!("unknown proposal {:?}", request.proposal),
-                )
-            })?;
+        let proposal = ledger.proposal(&request.proposal)?;
+        let proposal_digest = proposal.proposal.digest();
+        if request.proposal_digest != proposal_digest {
+            return Err(error(
+                ErrorCode::ProposalChanged,
+                format!("proposal {:?} changed; review it again", request.proposal),
+            ));
+        }
         if proposal.approved.is_some() {
             return Err(error(
                 ErrorCode::AlreadyDecided,
@@ -576,7 +595,7 @@ impl KernelApi for Kernel {
         }
         let key = ctx.tx.signing_key(ctx.session.repo_id)?;
         let decision = Decision {
-            proposal_digest: proposal.proposal.digest(),
+            proposal_digest,
             proposal: request.proposal,
             at: self.clock.now(),
             sig: None,
@@ -763,6 +782,18 @@ impl Ledger {
             }
         }
         Ok(Self { proposals })
+    }
+
+    fn proposal(&self, id: &str) -> Result<&ProposalState, ApiError> {
+        self.proposals
+            .iter()
+            .find(|p| p.proposal.id == id)
+            .ok_or_else(|| {
+                error(
+                    ErrorCode::UnknownProposal,
+                    format!("unknown proposal {id:?}"),
+                )
+            })
     }
 
     fn accepts(&self, unit: &str, trace_hash: &str) -> Approvals<'_> {

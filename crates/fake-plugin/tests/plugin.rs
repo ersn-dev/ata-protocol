@@ -99,6 +99,8 @@ fn target_contract(target: &mut impl TargetRole, out: &Path, unit: Unit, trace: 
     assert_eq!(err.message.as_deref(), Some("not ported"));
 
     fs::write(&path, PORT).unwrap();
+    assert_eq!(target.scaffold(unit.clone()).unwrap(), files);
+    assert_eq!(fs::read(&path).unwrap(), PORT.as_bytes());
     let stale = target
         .run(unit.clone(), stub.clone(), observes.clone(), cases())
         .unwrap_err();

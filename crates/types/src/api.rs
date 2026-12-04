@@ -5,6 +5,7 @@ use std::fmt;
 use crate::compare::CompareReport;
 use crate::idl::Idl;
 use crate::state::{Action, Decision, GateEvent, Proposal, RoleBinding, Session};
+use crate::trace::Trace;
 
 /// Stable error identifiers for all clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,8 @@ pub enum ErrorCode {
     InvalidRequest,
     /// The named proposal does not exist.
     UnknownProposal,
+    /// The stored proposal does not match the digest reviewed by the user.
+    ProposalChanged,
     /// A signature-valid decision already exists for the proposal.
     AlreadyDecided,
     /// State or the local key could not be read or written.
@@ -52,6 +55,7 @@ impl ErrorCode {
             Self::Locked => "locked",
             Self::InvalidRequest => "invalid_request",
             Self::UnknownProposal => "unknown_proposal",
+            Self::ProposalChanged => "proposal_changed",
             Self::AlreadyDecided => "already_decided",
             Self::StorageFailure => "storage_failure",
         }
@@ -166,11 +170,29 @@ pub struct ProposeResponse {
     pub proposal: Proposal,
 }
 
+/// Read a recorded proposal by id.
+#[derive(Debug, Clone)]
+pub struct ProposalRequest {
+    /// Proposal id.
+    pub proposal: String,
+}
+
+/// The exact proposal and digest to present for user review.
+#[derive(Debug, Clone)]
+pub struct ProposalResponse {
+    /// The recorded proposal.
+    pub proposal: Proposal,
+    /// The reviewed digest to supply when deciding.
+    pub proposal_digest: String,
+}
+
 /// Decide on a proposal through the user channel.
 #[derive(Debug, Clone)]
 pub struct DecideRequest {
     /// Proposal id.
     pub proposal: String,
+    /// Digest of the exact proposal reviewed by the user.
+    pub proposal_digest: String,
     /// Approve if true; reject otherwise.
     pub approve: bool,
 }
@@ -235,12 +257,16 @@ pub trait KernelApi {
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError>;
     /// Record baselines, requiring approved re-records before replacing existing ones.
     fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError>;
+    /// Read the committed baseline trace without running a role or writing evidence.
+    fn baseline(&mut self, request: UnitRequest) -> Result<Trace, ApiError>;
     /// Scaffold a unit in the target workspace.
     fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError>;
     /// Build, run and compare without writing migration state.
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError>;
     /// Append an unsigned proposal.
     fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError>;
+    /// Read a proposal and its digest for review, without writing evidence.
+    fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError>;
     /// Append a signed decision. Only the user channel may call this, after interactive
     /// confirmation; MCP and the orchestrator must never expose or call it.
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError>;

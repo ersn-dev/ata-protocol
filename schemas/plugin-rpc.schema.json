@@ -162,7 +162,10 @@
       "$ref": "#/$defs/successEnvelope",
       "properties": {"result": {
         "type": "object", "required": ["files"], "additionalProperties": false,
-        "properties": {"files": {"type": "array", "items": {"$ref": "#/$defs/relativePath"}}}
+        "properties": {"files": {
+          "description": "Paths of the unit's files, including files that already existed.",
+          "type": "array", "items": {"$ref": "#/$defs/relativePath"}
+        }}
       }}
     },
     "targetRevisionRequest": {

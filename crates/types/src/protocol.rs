@@ -47,7 +47,7 @@ pub trait SourceRole {
 pub trait TargetRole {
     /// Check ids the manifest declares required.
     fn required_checks(&self) -> Vec<String>;
-    /// `target.scaffold`: files written, relative to the workspace.
+    /// `target.scaffold`: create only missing files and list the unit's files relative to `out`.
     fn scaffold(&mut self, unit: Unit) -> Result<Vec<String>, RoleError>;
     /// `target.revision` of one unit.
     fn revision(&mut self, unit: String) -> Result<String, RoleError>;
