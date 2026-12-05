@@ -102,6 +102,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ata-engine"
+version = "0.0.0"
+dependencies = [
+ "ata-types",
+ "tempfile",
+]
+
+[[package]]
 name = "ata-fake-plugin"
 version = "0.0.0"
 dependencies = [
@@ -154,11 +162,13 @@ name = "ata-runtime"
 version = "0.0.0"
 dependencies = [
  "ata-compare",
+ "ata-engine",
  "ata-kernel",
  "ata-plugin-host",
  "ata-store-fs",
  "ata-types",
  "jiff",
+ "tempfile",
 ]
 
 [[package]]

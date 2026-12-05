@@ -1,22 +1,27 @@
 //! Shared construction of the embedded kernel for local front ends.
 
 use std::{
-    fs,
+    env, fs, io,
     path::{Path, PathBuf},
 };
 
 use ata_compare::BuiltinComparator;
+use ata_engine::{MANIFEST_FILE, Tool, ToolSession};
 use ata_kernel::Kernel;
-use ata_plugin_host::Plugin;
+use ata_plugin_host::{Manifest as PluginManifest, Plugin};
 use ata_store_fs::FsStore;
 use ata_types::{
     api::{ApiError, ErrorCode, InitRequest, KernelApi},
-    protocol::RoleError,
+    json::parse_strict,
+    protocol::{RoleError, SourceRole, TargetRole},
     state::{RoleBinding, Session, Store},
 };
 
 pub mod wire;
 mod workspace;
+
+#[cfg(test)]
+mod tool_tests;
 
 /// An embedded kernel bound to a repository and its installed plugin roles.
 pub struct Runtime {
@@ -118,34 +123,180 @@ fn bind(
     target: &RoleBinding,
     out: &Path,
 ) -> Result<Kernel, ApiError> {
-    let source_plugin = load(&source.plugin)?;
-    let source_role = source_plugin
-        .source(source.role.clone(), root.to_owned())
-        .map_err(|err| role_error(source, err))?;
-    let target_plugin;
-    let plugin = if target.plugin == source.plugin {
-        &source_plugin
+    let (roots, allow_direct) = plugin_roots();
+    bind_in(store, root, source, target, out, &roots, allow_direct)
+}
+
+fn bind_in(
+    store: FsStore,
+    root: &Path,
+    source: &RoleBinding,
+    target: &RoleBinding,
+    out: &Path,
+    roots: &[PathBuf],
+    allow_direct: bool,
+) -> Result<Kernel, ApiError> {
+    let original = load(source, roots, allow_direct)?;
+    let port;
+    let installed_target = if target.plugin == source.plugin {
+        &original
     } else {
-        target_plugin = load(&target.plugin)?;
-        &target_plugin
+        port = load(target, roots, allow_direct)?;
+        &port
     };
-    let target_role = plugin
-        .target(target.role.clone(), root.to_owned(), out.to_owned())
-        .map_err(|err| role_error(target, err))?;
+    let session = || ToolSession {
+        root: root.to_owned(),
+        out: out.to_owned(),
+        original: source.role.clone(),
+        target: target.role.clone(),
+    };
+    let source_role: Box<dyn SourceRole> = match &original {
+        Installed::Tool(tool) => Box::new(
+            tool.source(session())
+                .map_err(|err| role_error(source, err))?,
+        ),
+        Installed::Legacy(plugin) => Box::new(
+            plugin
+                .source(source.role.clone(), root.to_owned())
+                .map_err(|err| role_error(source, err))?,
+        ),
+    };
+    let target_role: Box<dyn TargetRole> = match installed_target {
+        Installed::Tool(tool) => Box::new(tool.target(session())),
+        Installed::Legacy(plugin) => Box::new(
+            plugin
+                .target(target.role.clone(), root.to_owned(), out.to_owned())
+                .map_err(|err| role_error(target, err))?,
+        ),
+    };
     Ok(Kernel::new(
-        Box::new(source_role),
-        Box::new(target_role),
+        source_role,
+        target_role,
         Box::new(BuiltinComparator),
         Box::new(store),
         Box::new(|| jiff::Timestamp::now().to_string()),
     ))
 }
 
-fn load(plugin: &str) -> Result<Plugin, ApiError> {
-    Plugin::load(plugin.to_owned()).map_err(|err| ApiError {
-        code: ErrorCode::RoleFailure,
-        message: format!("plugin {plugin:?}: {}", err.message),
-    })
+fn plugin_roots() -> (Vec<PathBuf>, bool) {
+    if let Some(paths) = env::var_os("ATA_PLUGIN_PATH") {
+        let roots = env::split_paths(&paths)
+            .filter(|path| !path.as_os_str().is_empty())
+            .collect();
+        return (roots, true);
+    }
+    let xdg = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    let config = xdg.or_else(|| {
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .map(|home| home.join(".config"))
+    });
+    (
+        config
+            .into_iter()
+            .map(|path| path.join("ata/plugins"))
+            .collect(),
+        false,
+    )
+}
+
+const LEGACY_MANIFEST_FILE: &str = "ata-plugin.json";
+
+fn find_manifest(
+    name: &str,
+    roots: &[PathBuf],
+    allow_direct: bool,
+) -> Result<Option<PathBuf>, RoleError> {
+    for root in roots {
+        let named = root.join(name);
+        for (directory, direct) in
+            std::iter::once((&named, false)).chain(allow_direct.then_some((root, true)))
+        {
+            // Named subdirectories win over direct entries within a root. If
+            // both formats are in one directory, prefer its tool manifest.
+            for file in [MANIFEST_FILE, LEGACY_MANIFEST_FILE] {
+                let path = directory.join(file);
+                match fs::symlink_metadata(&path) {
+                    Ok(_) => {
+                        if !direct || matches_name(&path, &read_manifest(&path)?, name)? {
+                            return Ok(Some(path));
+                        }
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+                    Err(err) => return Err(manifest_error(&path, err)),
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn read_manifest(path: &Path) -> Result<String, RoleError> {
+    fs::read_to_string(path).map_err(|err| manifest_error(path, err))
+}
+
+fn matches_name(path: &Path, text: &str, name: &str) -> Result<bool, RoleError> {
+    let json = parse_strict(text).map_err(|err| manifest_error(path, err))?;
+    let actual = json["name"]
+        .as_str()
+        .ok_or_else(|| manifest_error(path, "missing or invalid manifest name"))?;
+    Ok(actual == name)
+}
+
+fn manifest_error(path: &Path, err: impl std::fmt::Display) -> RoleError {
+    RoleError {
+        message: format!("{}: {err}", path.display()),
+    }
+}
+
+enum Installed {
+    Tool(Tool),
+    Legacy(Plugin),
+}
+
+fn load(
+    binding: &RoleBinding,
+    roots: &[PathBuf],
+    allow_direct: bool,
+) -> Result<Installed, ApiError> {
+    let name = &binding.plugin;
+    let path = find_manifest(name, roots, allow_direct)
+        .map_err(|err| role_error(binding, err))?
+        .ok_or_else(|| {
+            role_error(
+                binding,
+                RoleError {
+                    message: format!("plugin {name:?} is not installed"),
+                },
+            )
+        })?;
+    if path.ends_with(MANIFEST_FILE) {
+        return Tool::load(path, name.clone())
+            .map(Installed::Tool)
+            .map_err(|err| role_error(binding, err));
+    }
+    load_legacy(&path, name)
+        .map(Installed::Legacy)
+        .map_err(|err| role_error(binding, err))
+}
+
+fn load_legacy(path: &Path, name: &str) -> Result<Plugin, RoleError> {
+    let text = read_manifest(path)?;
+    let manifest: PluginManifest = text
+        .parse()
+        .map_err(|err: RoleError| manifest_error(path, err.message))?;
+    if !matches_name(path, &text, name)? {
+        return Err(manifest_error(
+            path,
+            format!("manifest name must match the installed name {name:?}"),
+        ));
+    }
+    let directory = std::path::absolute(path.parent().expect("manifest path has a parent"))
+        .map_err(|err| manifest_error(path, err))?;
+    Plugin::spawn(manifest, directory)
 }
 
 fn role_error(binding: &RoleBinding, err: RoleError) -> ApiError {
