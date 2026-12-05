@@ -1,0 +1,72 @@
+Corpus B (effects) - provenance
+================================
+
+What this is
+  A small Python package, src/effects/ (written for ATA prototype P0, corpus B of the P0
+  pre-registration), and its recording made by rust-anything's own `bridge` + `record`.
+  cases.jsonl, recorded-from.json and rust-anything.json are copied byte for byte from the
+  crate rust-anything generated; nothing in them was edited.
+
+Tool
+  rust-anything 5.1.1, source commit 47d5302d73c93391483101efcb39f47876e97264
+  binary ~/.cache/ata-r0/ra-target/release/rust-anything
+  binary sha256 1f2c2e6ea0220ddc30a28314b1f7771d93e4c07273d6a12e54597e9142769b69
+  Python 3.14.10 (python3 on PATH), Linux x86_64
+  Date 2026-12-05 (UTC)
+
+Commands (scratch repository ~/.cache/ata-r0/p0-effects/repo, holding only src/effects/)
+  export RUSTUP_TOOLCHAIN=stable
+  export PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
+  B=~/.cache/ata-r0/ra-target/release/rust-anything
+  cd ~/.cache/ata-r0/p0-effects/repo
+  git init -q .
+  $B analyze .                     # 1 unit, src/effects/, ready, bridge PyO3
+  $B bridge . src/effects/         # -> rust/effects-rs (all 7 functions bridged, none kept)
+  $B record rust/effects-rs        # default settings: --count 200, no other flags
+
+  record output:
+    Recorded 1286 cases (149 threw) in .../rust/effects-rs/cases.jsonl
+    Coverage: the recorded cases ran 26 of the original's 26 lines (100%)
+  recorded-from.json: generated 1286, dropped 0, inapplicable 0,
+    cases_hash 217b348a0ef51890, messages false, ignore_key_order false.
+
+  Determinism check: the same `record` run again in a fresh copy (repo2) produced a
+  byte-identical cases.jsonl.
+
+Files
+  src/effects/__init__.py  sha256 e066ce0ae91bb941c881ebdf22a27961f4d1f0b786da4b915f6b16439aedf02c
+  src/effects/ops.py       sha256 76d2f0df65548f35f107cdf09c391c847c3eff0198ca45a2f084d20160a35e71
+  cases.jsonl              sha256 32e9f9380e91a16a0b91d5bb1624e890673fb1fb492df08930d675e82dc4c59f
+  recorded-from.json       sha256 ca1a03041fd9257986be79eb504163a071e77a8e67f2c8e1b9533e875a98186e
+  rust-anything.json       bridge manifest (export signatures; tag_meta's `meta` is
+                           "keyword_only": true). Its "root": "../.." is relative to the original
+                           crate folder rust/effects-rs, not to this folder.
+
+Behaviors (prereg corpus B) -> function
+  append to a list, return the length          append_count(items: list[int], value: int) -> int
+  update a dict in place, return None          set_flag(table: dict[str, int], key: str) -> None
+  change a keyword-only dict parameter         tag_meta(name: str, *, meta: dict[str, str]) -> str
+  print ASCII and non-ASCII text               echo_text(text: str) -> int
+  sys.stdout.write without trailing newline    write_no_newline(text: str) -> int
+  print, then raise ValueError                 print_then_raise(count: int) -> int
+  change an argument, then raise               mutate_then_raise(items: list[str], limit: int) -> int
+
+Counts per function (rows; every row has "post": true)
+  function            rows  args_after  kwargs_after  stdout  error
+  append_count         208         208             0       0      0
+  set_flag             217         195             0       0     22
+  tag_meta             213           0           188       0     25
+  echo_text            211           0             0     211      0
+  write_no_newline     211           0             0     211      0
+  print_then_raise      17           0             0      17      6
+  mutate_then_raise    209         209             0       0     96
+  total               1286         612           188     439    149
+
+  Error rows with post-call state: all 6 print_then_raise errors carry stdout (ValueError after
+  printing); all 96 mutate_then_raise errors carry args_after (ValueError after appending). The
+  other error rows are TypeErrors from generated arguments of the wrong type (e.g. None or 0
+  for a dict). print_then_raise has 17 rows because, with the default count, rust-anything
+  generated only 17 inputs for its single int parameter.
+
+Behaviors rust-anything could not record
+  None. All seven listed behaviors were recorded; nothing is excluded from corpus B.
