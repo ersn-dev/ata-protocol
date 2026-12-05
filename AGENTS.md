@@ -70,7 +70,7 @@ worth not repeating.
 | --- | --- |
 | `types` | nothing in the workspace |
 | `kernel`, `compare`, `store-fs`, `plugin-host`, `orchestrator`, `fake-plugin` | `types` only |
-| `engine` (where present) | `types` only |
+| `engine` | `types` only |
 | `runtime`, `cli`, `mcp` (front-ends) | any crate; they are the only wiring points |
 | `testkit` (dev-only) | any crate; builds the fake plugin and agent for end-to-end tests |
 
