@@ -8,8 +8,10 @@ mechanical ones and CI runs it on every pull request.
 
 ### One logical change per commit, green on its own
 
-Each commit builds and passes `cargo fmt --all --check`, `cargo lint` and
-`cargo test --workspace` by itself; CI checks every commit of a pull request, not only the last.
+Each commit builds and passes the applicable local checks in [`AGENTS.md`](AGENTS.md).
+CI checks formatting, lint and workspace tests per commit. Branches with the Python
+function driver also run its tests per commit; where configured, the ADR index check
+runs at the PR head.
 Pull requests are merged with their commits kept, so `git bisect` works on `main`. Split
 unrelated changes; fold fix-ups into the commit they fix before review ends.
 
@@ -52,5 +54,5 @@ commit, its sign-off included, publishes the address.
 
 ## Pull requests
 
-Fill in the template: what was verified and what was not. A spec change needs its ADR to be
-accepted before it is merged.
+Fill in the template: what was verified and what was not. A spec change needs an accepted
+decision before it is merged, including approval of any revision it relies on.

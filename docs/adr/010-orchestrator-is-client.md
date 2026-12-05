@@ -5,7 +5,8 @@
 
 ## Decision
 
-The orchestrator uses only the public kernel API.
+The orchestrator accesses the kernel only through its public API. This applies equally to
+the shipped workflow and its replacements (ADR-024).
 
 ## Why
 

@@ -1,11 +1,12 @@
 # ADR-015: Canonical value encoding in JSON
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
 - Date: 2026-12-04
 
 ## Context
 
-ADR-004 fixes eight core types. Traces travel as JSON, and every plugin, runner and kernel reads
+ADR-004 fixes eight core types. Recordings travel as JSON, and each implementation reads
 them with its own language's JSON parser. Parsers disagree where JSON is ambiguous: JavaScript
 and Go's `interface{}` read every number as a binary64, so `9007199254740993` silently becomes
 `9007199254740992` and `3` and `3.0` become the same value; JavaScript writes `-0` as `0`;
@@ -19,8 +20,8 @@ The test: a value written by one implementation is read back without loss by the
 parser of any mainstream language, with no knowledge of the writer.
 
 1. **A plain JSON object is never data.** It is a *tagged value*: exactly one member whose name
-   starts with `$` (the tag), plus an optional `native` member holding a string (ADR-004's
-   native note). Any other shape is invalid.
+   starts with `$` (the tag), plus an optional `native` member holding a string note.
+   Any other shape is invalid.
 2. **Tags are named after the type they encode.** Core tags: `$null`, `$bool`, `$int`, `$float`,
    `$string`, `$bytes`, `$list`, `$map`. Extension tags match `$x-<name>`, where `<name>` matches
    `[a-z0-9][a-z0-9._/-]*`; their payload is any JSON value, compared byte for byte in canonical
@@ -39,11 +40,11 @@ parser of any mainstream language, with no knowledge of the writer.
    | `list` | a JSON array | `{"$list": […]}` |
    | `map` | none | `{"$map": [[key, value], …]}`, keys any value, no two keys equal |
 
-4. **`float` is IEEE 754 binary64.** Narrower formats are representation and live in the IDL
-   (ADR-005). All NaNs are one value; payload bits are not kept.
+4. **`float` is IEEE 754 binary64.** Narrower formats are native representation details
+   (ADR-005), not different canonical types. All NaNs are one value; payload bits are not kept.
 5. **`string` is a sequence of Unicode scalar values.** A source value that is not (an unpaired
-   UTF-16 surrogate in JavaScript, Python's surrogate escapes) is not a `string`: its source
-   plugin records it as an extension value.
+   UTF-16 surrogate in JavaScript, Python's surrogate escapes) is not a `string`: record it
+   as an extension value.
 6. **Map entries keep the order the source observed.** Whether that order is significant is a
    comparison setting, not part of the value.
 7. **Readers accept both forms; writers emit the canonical form.** Canonical form: the short
@@ -82,5 +83,9 @@ text makes recordings diffable in review and hashable for tamper checks.
 ## Consequences
 
 - Float-heavy traces are larger: each float carries `{"$float": …}`.
-- Every source plugin needs a translator from its native values to this encoding.
+- Native-to-canonical conversion is needed wherever values are captured. Reuse an existing
+  conversion when it covers the native types; the encoding does not require a custom codec.
 - Canonical writers must implement RFC 8785 number formatting; most languages have a library.
+- The optional comparator mentioned above is an open compatibility question for the proposed
+  gate: ADR-020 specifies canonical payload equality without custom comparators in that gate.
+  P2/H12 informs whether any further comparison mechanism is warranted.

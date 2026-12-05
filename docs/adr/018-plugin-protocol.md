@@ -5,35 +5,32 @@
 
 ## Context
 
-ADR-025 replaces source and target plugins with a single manifest-defined tool. Discovery
-can depend on the target, while the same driver can serve unrelated tools. Tool authors need
-to reuse or replace migration infrastructure without implementing a server or changing the
-verification authority (ADR-024).
+ADR-025 makes the manifest the tool's integration point. Start with shipped capabilities
+and choose other implementations only as needed. This ADR specifies the exchanges, not
+architectural layers or a checklist of extensions.
 
 ## Decision
 
 ### Tool manifest
 
-The host composes a tool from a manifest selected through trusted user configuration, not
-by automatically executing manifests found in a checkout. A tool is not a process. Its
-commands can be supplied by the runtime, the tool, or another explicitly referenced provider.
+The host uses a manifest chosen through trusted user configuration. It does not
+automatically run manifests found in a checkout and executes only explicitly referenced commands.
 
 | Member | Meaning |
 | --- | --- |
 | `schema`, `name`, `version` | Schema `urn:ata-protocol:schema:manifest:0`, tool name and opaque nonempty version. The canonical manifest digest pins the composition. |
 | `operations` | Required `discover` and `prepare`; optional `context`, `diagnose`, `plan`, `switch`. Each entry declares its mode and how it runs. |
-| `components.drivers` | At most one driver each for `original` and `port`. Entries use the component fields below plus `name` and `execution`: `batch`, `sequence` or an `x-` shape negotiated by a compatible engine and driver. Only the host outside the kernel reads this field; the kernel never receives it. |
-| `components.generators`, `components.verifiers` | Named components with `version`, `command`, `files`, optional `slots` and optional `inputs`. They offer inputs or additional evidence, not selections, approvals or verdicts. |
-| `components.engines`, `components.engine` | Named engine components in the same form, with the key of the selected engine. When supplied, the two members occur together. Selection replaces execution infrastructure for this session, not a kernel check. |
+| `components.drivers` | How to execute scenarios on `original` and `port`: at most one entry per side, with `name` and `execution` (`batch`, `sequence` or an `x-` shape supported by the engine and driver) in addition to the shared entry fields. |
+| `components.generators`, `components.verifiers` | Named entries for scenario inputs or additional checks. Neither can select scenarios, approve decisions or issue verdicts. |
+| `components.engines`, `components.engine` | Named execution implementations and the key of the selected one; specify both or neither. See the engine request below. |
 | `files`, `lock_files` | Maps from binding names to paths. Name execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem locks. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring one final LF or CRLF. Use the same resolved executable for the check and subsequent calls. |
 
-Component `files` lists implementation keys from the manifest's file map. For other inputs,
-the component's `inputs` object lists the keys it needs in each of `files`, `lock_files` and
-prepared `artifacts`. Omitted lists are empty. The host resolves these references without
-interpreting component-local slots. `bindings` includes the component's implementation files
-and declared inputs, in separate `files`, `lock_files` and `artifacts` maps from local keys
-to resolved absolute paths. Absent `slots` are passed as `{}`.
+Entries under `components` have `version`, `command`, `files`, optional `inputs` and
+optional `slots`. `files` lists implementation keys. `inputs` lists keys from `files`,
+`lock_files` and prepared `artifacts`, defaulting each list to empty. The host passes
+the implementation files and declared inputs as `bindings`: separate `files`, `lock_files`
+and `artifacts` maps from local keys to absolute paths. It passes `slots` (or `{}`) unchanged.
 
 Tool, component, slot and binding names match the whole pattern `[a-z0-9][a-z0-9._-]*`.
 Versioned object envelopes permit `x-` members using the same name pattern after `x-`;
@@ -44,27 +41,22 @@ members and support the ADR-015 nesting floor inside envelopes.
 Launch an argument vector directly, with no shell or interpolation. Run manifest commands
 from the manifest directory. Paths in the manifest, including an executable given as a
 relative path, resolve there; a bare executable name resolves on the session's `PATH`.
-Other arguments pass verbatim. File paths in commands or slots refer to bound files.
-The tool manages its own environment and package locks; ATA installs nothing and performs
-no dependency resolution. A prerequisite identity check is not a file-integrity check.
+Other arguments pass verbatim. File paths in commands or `slots` refer to bound files.
+The tool manages its own dependencies (ADR-025). Prerequisite checks do not verify file integrity.
 
 ### Tool operations
 
 Write one UTF-8 JSON object to stdin and close it; read one UTF-8 JSON object on stdout.
 Stderr is diagnostic. The manifest schema version fixes the request and reply format.
-The request carries `operation`, `session`, and `unit` when selected (`prepare` requires it).
-`session` contains the absolute repository path `root`, the opaque side identifiers
-`original` and `target`, and the absolute target workspace path `out`, all pinned at
-enrollment (ADR-019). The session pins the identifiers' mapping to its selected sides.
-`discover` gets `session.target` before unit selection; it can make a target-specific
-discovery or explicitly refuse that target. Identifiers are not inferred from driver names
-or languages.
+Requests carry `operation`, `session`, and the selected `unit` if any (`prepare` requires
+it). The `session` has absolute paths `root` (repository) and `out` (target workspace), and
+opaque side IDs `original` and `target`, with meanings pinned at enrollment (ADR-019).
+`discover` receives the target before unit selection and may explicitly refuse it; never
+infer side IDs from driver names or languages.
 
-On successful exit the reply is either `{"ok": ...}` or
-`{"error":{"code":"unsupported-target","message":"This tool does not support the selected target."}}`
-(the latter illustrates an explicit refusal). Validate the payload for the requested operation.
-A timeout, nonzero exit, malformed reply or invalid payload fails the operation; none triggers
-a fallback.
+Successful exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}`
+(for example, code `unsupported-target`). Timeout, nonzero exit, malformed replies and
+invalid payloads fail the operation without fallback.
 
 | Mode | Composition |
 | --- | --- |
@@ -81,40 +73,30 @@ a fallback.
 | `diagnose`, `plan` | Structured findings or proposal contributions to the same envelope. There is no standard strategy or plan language. |
 | `switch` | `{}`, acknowledging a tool-side action, not approval or any change to verification status. |
 
-Unspecified optional operations are unavailable, not implicit defaults. In particular, the
-agent still gets ATA context when a tool offers no `context` operation. Refuse before the
-requested work when a needed operation, component, file, capability, execution shape or
-prerequisite is missing or incompatible. Name what is unsupported. Do not launch unselected
-engines or require drivers merely to discover units. Do not silently discard configured
-evidence components from work that calls for them. Validate prepared outputs before launching
-consumers, and refuse ambiguous resolution of an executable artifact rather than binding one
-file and running another.
+Omitted optional operations are unavailable; ATA context does not depend on a tool `context`
+operation. Before requested work, refuse missing or incompatible requirements and name
+what is unsupported. Discovery does not require drivers. Run only the selected engine,
+and do not skip configured inputs or checks the work calls for. Before use, validate
+prepared outputs and reject ambiguous artifact resolution; bind what actually runs.
 
 ### Scenario Engine and drivers
 
-The runtime host outside the kernel composes every engine request from the manifest. For
-each side and selection the kernel supplies only the frozen ordered `{scenario_id, body}`
-list and receives the reply; it never receives or parses `driver` or `execution`. The host
-invokes the selected engine once per side and selection, by its manifest command using the
-same one-object stdin/stdout framing and exit/error rules as tool operations. The request
-has `schema` (`urn:ata-protocol:schema:engine-request:0`), `side` (`original` or `port`),
-`scenarios` (that list), the engine's own `slots` and `bindings`, and `driver`. The `driver`
-object contains `name`, `version`, `execution`, the resolved `command` argv (absolute
-executable path), absolute working directory `cwd`, and the `root`, `slots` and `bindings`
-passed to driver initialization below. The engine launches that command directly in the
-given directory in its session environment.
+The host invokes the selected engine once per side and selection, using the operation
+command framing and failure rules. The kernel supplies the frozen ordered
+`{scenario_id, body}` list and receives the reply, not execution configuration. The
+request has `schema` (`urn:ata-protocol:schema:engine-request:0`), `side` (`original`
+or `port`), `scenarios`, the engine's `slots` and `bindings`, and `driver`. The
+`driver` object has `name`, `version`, `execution`, resolved `command` argv (absolute
+executable), absolute `cwd`, and the `root`, `slots` and `bindings` for initialization.
+The engine runs that command directly in the given directory and session environment.
 
-The engine replies `{"ok":{"observations":[...],"failures":[...]}}`, using ADR-016
-observation records and `{scenario_id, reason}` failure records, or the command `error`
-reply if it cannot perform the exchange. An `ok` reply is not a completeness claim or verdict.
-Reject a failure for an unassigned scenario id, a repeated failure for
-the same id, or any reply containing both observations and a failure for the same id.
-A failure record is scenario-level: every planned point of that scenario is `missing`
-(ADR-020), with the failure reason. If the invocation fails, its scenarios' points are
-`not-run`. The kernel checks the observed point keys and components against its own
-selection; no engine can change that selection or bypass baseline reproduction or comparison.
-The host does not supply baselines, expectations, held-out labels, pool provenance or
-comparison policy in execution requests.
+The reply is `{"ok":{"observations":[...],"failures":[...]}}` or the command error.
+Observations use ADR-016; a failure is `{scenario_id, reason}` with no observations for
+that scenario. Reject unassigned or repeated failure IDs, or a failure accompanied by
+observations for the same scenario. A scenario failure leaves every planned point of that
+scenario `missing` with that failure reason. A failed invocation leaves its points `not-run` (ADR-020). An
+`ok` reply is not a completeness claim. The request excludes baselines, expectations,
+held-out labels, pool provenance and comparison policy (ADR-021).
 
 The engine starts a driver for one side of one session. Drivers use JSON-RPC 2.0 over UTF-8
 NDJSON on stdin/stdout (one LF-terminated message per line). Stderr is diagnostic. One request
@@ -139,46 +121,36 @@ completes; on failure discard its captures and return a failure entry with its i
 Steps out of order or outside an active scenario are protocol errors, not requests to retry
 or reset. Only the engine and driver interpret steps or negotiated shape names.
 
-A program exception can produce `result.error`; a driver or infrastructure failure cannot.
-A call-wide driver failure is an RPC error and the engine must fail the invocation rather
-than present it as completed. Failure entries are diagnostics, not observations. The kernel
-pairs observation records by their declared scenario and point keys, not arrival order.
+A program exception may be `result.error` (ADR-016). A call-wide driver failure is an RPC
+error and fails the engine invocation, not a successful reply with scenario failures.
 
 ### Configured external checks
 
-For each required check configured in the gate policy (ADR-021 defines its id, kind,
-verifier, scenario scope and required bindings), invoke that verifier's pinned command
-once with the same command framing. The request carries `schema`
-(`urn:ata-protocol:schema:verifier-request:0`), the `check` id and `kind`, the `verifier`
-identity, the check's resolved `scenario_ids` in canonical set order, the `bound` digest
-map for its required binding roles, and the verifier's `slots` and `bindings`. The
-verifier receives the scope and inputs authorized for this check, not a held-out partition
-assignment.
+Invoke each check required by policy once with its pinned command (ADR-021). Use the
+operation command framing. Send `schema` (`urn:ata-protocol:schema:verifier-request:0`),
+`check` ID, `kind`, `verifier` identity, authorized `scenario_ids` in canonical set order,
+the required `bound` digest map, and the program's `slots` and `bindings`. Do not send
+partition membership.
 
-A successful reply is one `{"ok":{"claim":"…","status":"pass"}}` (or status `fail`).
-Other outcomes follow command failure rules and cannot satisfy the check. The claim is
-descriptive. The host associates the reply with this invocation and supplies the configured
-`check`, kind, identity, scenario-set digest and input bindings in the evidence item.
-A verifier cannot relabel its reply or supply multiple results for this invocation.
+The reply is `{"ok":{"claim":"…","status":"pass"}}` or status `fail`. The host binds one
+reply to this invocation's check ID, kind, identity, scope digest and input bindings
+(ADR-021). The program cannot relabel its result; command errors do not satisfy the check.
 
-### Slots, scope and evidence binding
+### Configuration and evidence binding
 
-A component documents and interprets its own slots, such as translators, observers or
-environments. Only two driver slots have shared meaning:
+`slots` is the wire field for local configuration, not a universal extension mechanism.
+Only these driver settings have shared meaning:
 
-- `value_codec` selects a binding key listed in the driver's `files` and resolved through
-  `bindings.files` for native ↔ ADR-015 value conversion. The driver defines the codec ABI
-  and documents its default when no codec is selected. A codec that cannot load or
-  represent a required value does not fall
-  back to another codec. Tools can add native types and extension values without changing ATA.
-- `observations` declares supported component names: `result`, `args_after`, `stdout` or
-  `x-` extensions as in ADR-016. Absence declares none. Extension observations are data,
-  not ignorable metadata. Drivers may implement new observations without changing the kernel.
+- `value_codec` selects a binding key in the driver's `files`, resolved through
+  `bindings.files`, for native ↔ ADR-015 conversion. The driver documents its ABI and
+  the default when no codec is configured. If the selected codec, default or configured,
+  fails to load or cannot represent a required value, do not fall back to another codec.
+- `observations` declares supported names (`result`, `args_after`, `stdout` or `x-`
+  extensions; ADR-016). Omission declares none.
 
-Resolve composition per tool and per session. A launched instance receives only its own
-configuration and bindings. The same driver implementation reused by concurrent sessions
-does not share a process or mutable codec state between them. Scope separates behavior, not
-privilege; installed tools and ports may still be able to read repository files.
+Resolve composition per tool and session. Each instance receives only its own configuration
+and bindings. A driver reused by concurrent sessions does not share a process or mutable
+codec state between them. This is not privilege isolation (ADR-025).
 
 Use `sha256:` with lowercase hex; hash JSON artifacts over RFC 8785 canonical text with
 canonical ADR-015 values, and files over their bytes. A component's `{name, version, digest}`
@@ -197,9 +169,8 @@ approved contract's canonical digest. Refuse collisions and unresolved reference
 launch or, for prepared artifacts, before use. A changed binding during collection invalidates
 that run; a changed binding later invalidates the evidence that depended on it.
 
-The gate binds the session, target and approved contract in addition to its other inputs
-(ADR-021). Baseline identity is source-only (ADR-019, ADR-026). Bindings identify which inputs
-were required; they are not proof of execution.
+ADR-019 defines source-only baseline identity; ADR-021 defines the target-bound gate.
+Bindings identify required inputs; they do not prove execution.
 
 ### Agent context
 
@@ -229,35 +200,17 @@ categories and data, and adds the contribution without altering ATA fields or it
 A failed, malformed or oversized contribution is an explicit error, not silent truncation
 or omission. Contributions are suggestions, not evidence or approvals.
 
-Identical logical inputs produce the same canonical envelope bytes for all harnesses.
+Identical logical inputs produce the same canonical envelope bytes across harnesses.
 Harness identity, timestamps, process ids and invocation details are not inputs.
-`notes/draft-agent-context.md` documents the H10 delivery experiment; its preliminary
-operation and location examples do not define this wire format.
 
 ## Why
 
-Commands keep ordinary operations small and language-neutral. Drivers alone need a persistent
-connection to retain execution state and amortize setup. Binding components and composing
-them in the session lets tools share code without sharing extensions or controlling verdicts.
-
-## Rejected alternatives
-
-- Source and target RPC roles: impose target-blind analysis without adding a trust boundary.
-- Repository-driven executable selection, shell strings or a required SDK: hide the program
-  being executed or impose a platform or language on tool authors.
-- A global extension registry, generic hook API or silent fallback: leaks tool-specific
-  behavior across sessions or pretends unsupported work succeeded.
-- An engine-owned verdict: cannot independently account for omitted scenarios or judge its
-  own observations.
+One-shot commands need no server or SDK. The persistent driver connection supports state
+across calls. Scoped configuration permits reuse without sharing state or verdict authority.
 
 ## Consequences
 
-ADR-025's command boundary replaces tool-operation JSON-RPC; driver JSON-RPC remains.
-The same tool can supply context to different harnesses without changing its files, and
-two tools can select different codecs for the same driver in simultaneous sessions.
-P2 can select an alternative planner and either of two engines from one manifest while
-leaving other sessions unchanged. Kernel completeness, comparison and applicable held-out
-checks can catch omissions and wrong fabrications, even with passing external evidence.
-Correct fabrications and hidden retries can look identical to honest execution in final
-observations. Actual calls, loaded artifacts and retries require independent host or driver
-boundary evidence; an engine's own report is not that evidence.
+P2 must exercise planner and engine replacement and simultaneous use of the same driver
+with different codecs. Comparison and completeness can catch missing or wrong observations
+but cannot establish actual calls, loaded artifacts or retries. Those require evidence
+independent of the selected engine.

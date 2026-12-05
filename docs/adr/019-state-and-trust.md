@@ -125,13 +125,13 @@ covering every scenario at a point, whole-point exclusions, permissions or exclu
 whole component or result branch, and selectors widened to an ancestor. For initial adoption,
 show the full document and its exceptions and disabled comparisons in the authorized local
 review. Public projections do not reveal held-out IDs or give access to private artifacts.
-Only the user can confirm approval or rejection through the local decision channel, never a
-plugin, MCP or orchestrator. Under
-the lock, recheck the reviewed digest and that the prior state is still current. The first
-trusted decision on a proposal is final; a stale proposal must be made again. A decision
-that does not name the exact trusted proposal is invalid. Only trusted approval activates
-the exact candidate. The authenticated approval binding the contract digest is the signature
-on the document (ADR-027); there is no trusted flag, detached signature or portable approval.
+Only the user can approve or reject through the local decision channel; tools and other
+clients cannot decide. Under the lock, recheck the reviewed digest and that the prior
+state is still current. The first trusted decision on a proposal is final; submit a new
+proposal if it is stale. A decision must name the exact trusted proposal, and only a trusted
+approval activates that candidate. The authenticated approval binding the contract digest is
+the signature on the document (ADR-027); there is no trusted flag, detached signature or
+portable approval.
 After a move, clone or recovery, the same contract bytes may be proposed for
 initial adoption; the user must approve them locally and gate again. Contract changes
 invalidate prior verdicts, even for metadata-only edits, without changing any baseline.
@@ -166,9 +166,8 @@ without treating loss of trust as permission to redefine the original.
 
 ## Consequences
 
-The user, kernel and installed plugins are trusted. An agent with unrestricted access as the
-same user can read the key, edit the pin or impersonate the user; keep that agent away from
-those capabilities when the guarantee matters. Plugin scope is not execution isolation
-(ADR-025). A stored report proves what the kernel evaluated, not that an unconfined engine
-executed each input honestly. Review captured values before committing: they can contain
-sensitive data.
+The user, kernel and installed tool code are trusted. An agent with unrestricted access as
+the same user can read the key, edit the pin or impersonate the user; keep it away from
+those capabilities when the guarantee matters. Session scope is not isolation (ADR-025).
+A report proves what the kernel evaluated, not that an unconfined engine ran every input
+honestly. Review captured values before committing: they can contain sensitive data.

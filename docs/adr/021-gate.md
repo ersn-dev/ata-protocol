@@ -38,7 +38,7 @@ points of a scenario belong to the same arm. Freeze the point and component plan
 attempt and commit the digest of the canonical array of sorted distinct held-out ids before
 port replay. Producer seeds are provenance, not partition seeds. Engines and drivers receive
 scenario inputs and capture declarations only, not arm labels, baseline observations,
-expectations or provenance links.
+expectations or pool provenance links (ADR-018).
 
 Report the independence layers actually used, separately from those required by policy
 (ADR-026): whether the committed held-out arm was used or not run; whether cases used were
@@ -55,12 +55,12 @@ verifier. The claim is descriptive, not executable policy.
 Resolve that scope, the verifier's pinned `{name, version, digest}` identity (ADR-018)
 and every applicable input binding. A stale or invalid item cannot satisfy a check.
 
-The gate policy configures required checks in `checks`, a map from check id (shared name
-syntax) to `kind`, `verifier` (a key of `components.verifiers`), `scenarios` and `bound`
-(the binding roles of ADR-018 the item must bind). `scenarios` is `selection`, the whole
-frozen selection, or an explicit id set pinned in the policy before partition; it is never
-derived from arm membership, so the ids sent to the verifier do not reveal the held-out
-complement. The host invokes each check once (ADR-018), stamps the item's `check` with its
+The gate policy's `checks` map uses check ids (shared name syntax) as keys. Each check
+has `kind`, `verifier` (a key under `components.verifiers`), `scenarios`, and `bound`
+(binding roles from ADR-018). `scenarios` is `selection`, the whole frozen selection,
+or an explicit id set pinned in the policy before partition. It is not derived from arm
+membership, so the ids sent to the verifier do not reveal the held-out complement. The
+host invokes each check once (ADR-018), stamps the item's `check` with its
 id and records the result for that invocation. Only such an item can satisfy a required
 check: its one valid `pass` item matching that id, kind, verifier, scope and bindings.
 A result from a different check or conflicting results cannot satisfy it; submitted items

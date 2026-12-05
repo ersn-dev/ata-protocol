@@ -5,7 +5,10 @@
 
 ## Decision
 
-Values are `null`, `bool`, `int`, `float`, `string`, `bytes`, `list`, `map`. Anything else is a `$`-tagged extension; plugin types live under `$x-<name>`. The kernel carries unknown tags through unchanged.
+Values are `null`, `bool`, `int`, `float`, `string`, `bytes`, `list`, `map`. Tools can encode
+other native types as `$x-<name>` values; the kernel preserves valid extension tags and
+payloads without knowing their native meaning. ADR-015 defines their encoding and validity
+rules, including the optional `native` note.
 
 ## Why
 

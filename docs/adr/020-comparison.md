@@ -41,13 +41,12 @@ matters. The setting does not change map-key identity.
 
 An extension value compares equal only to one with the same ADR-015 tag and identical
 RFC 8785 canonical payload text. The payload is opaque: a member named `native` inside it is
-data, not a note. A plugin adds native types through its scoped codec (ADR-018, ADR-025):
-the sides encode the same type semantics in a shared canonical representation before evidence
-reaches the kernel. A codec acts on a native value, not on an expected/actual pair, and does not
-return an equality decision. No custom comparator participates in this gate. P2/H12 must
-exercise equality and inequality of plugin-defined values with the same driver and independently
-scoped codecs; if encoding alone cannot express the needed equivalence, whether and how to
-support the optional comparator mentioned in ADR-015 remains open.
+data, not a note. A tool can reuse or configure native conversion so both sides encode
+shared semantics before evidence reaches the kernel (ADR-018). Conversion takes a native
+value, not an expected/actual pair, and does not decide equality. This gate uses no custom
+comparator. P2/H12 must exercise equality and inequality of tool-defined extension values
+with the same driver and independently configured codecs. The optional comparator in
+ADR-015 remains open if encoding alone cannot express the needed equivalence.
 
 Compare a return with a return and an error with an error. Error `kind` compares exactly;
 ignore error `native` notes. With the approved contract's `messages` setting enabled, also

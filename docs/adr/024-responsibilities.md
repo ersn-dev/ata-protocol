@@ -1,6 +1,7 @@
-# ADR-024: Kernel, Scenario Engine and Workflow
+# ADR-024: Common migration infrastructure and closed verification kernel
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
 - Date: 2026-12-05
 
 ## Context
@@ -11,25 +12,26 @@ migration; keeping too little there leaves no verification authority.
 
 ## Decision
 
-Three responsibilities. They are responsibilities, not a fixed set of physical modules: a part
-may become an independent component when a concrete need appears (planning today is a step of
-the workflow).
+ATA has two responsibilities, not two prescribed modules:
 
-1. **Kernel: the verification authority.** Evaluates evidence, owns baselines, decisions,
-   contracts (ADR-027), scenario selection and held-out partitioning (ADR-026), the gate and
-   status. Internally modular; closed to plugins and agents, which cannot override its rules. It
-   knows no domain (functions, HTTP, UI, chains) and no execution shape (batch, sequence,
-   actors): it sees scenario ids, observation-point ids, observations as canonical values,
-   evidence items and the identities of whoever produced them.
-2. **Scenario Engine.** Recording and replay are the same engine run against two drivers: the
-   original's and the port's. Execution shape lives in the engine-driver contract.
-3. **Workflow.** Planning, the agent loop and migration phases, shipped as a default recipe that
-   uses only public APIs and can be replaced.
+1. **Common migration infrastructure.** Provide language- and domain-neutral capabilities
+   such as recording, replay, scenario management, planning and orchestration. They work
+   together in the shipped workflow, which uses public interfaces. A user can instead use
+   individual capabilities through language-neutral interfaces in a workflow of their own.
+   Recording and replay use the same Scenario Engine with the original and port drivers
+   respectively. The engine–driver contract handles execution shape. Neither the engine
+   nor the workflow is a separate architectural responsibility.
+2. **Minimal, closed verification kernel.** Evaluate evidence and own migration state,
+   baseline acceptance, contract revisions (ADR-027), enforcement of selection policy
+   and held-out partitioning (ADR-026), the gate and status. The kernel records user
+   decisions; it does not make them. It knows neither domains nor execution shapes, only
+   scenario and observation-point IDs, canonical observations and bound evidence.
 
-Gate input is a list of **evidence items**: `{kind, claim, scenarios, verifier identity, bound
-inputs, status}`. Differential comparison against a baseline is one kind. The kernel's own
-checks (baseline reproduction, completeness, its built-in comparison) are never optional where
-they apply; external verifiers add evidence and cannot clear a mismatch the kernel found.
+Gate input consists of evidence items, each with a kind, claim, scenario scope, verifier
+identity, bound inputs and status (wire details in proposed ADR-021). Baseline reproduction,
+completeness and built-in comparison are mandatory where applicable. External checks add
+evidence; they cannot overrule a kernel mismatch. Replacing the workflow or execution
+capability does not replace user approval or any applicable kernel check.
 
 "Immutable kernel" means plugins and agents cannot change the authority or its invariants, not
 that the source never evolves. New verification semantics (a new evidence kind) arrive as
@@ -50,7 +52,6 @@ technology lives outside it, so the kernel stays stable as ATA grows to new kind
 
 ## Consequences
 
-- ADR-020, ADR-021 and ADR-022 gain evidence items, observation points and contract categories.
-- Internal boundaries follow the block interface rules (owned data in and out, no shared state),
-  so promoting a part to a public contract later is cheap; it is promoted only when a second
-  implementation or an independent author appears.
+- Use owned data and no shared state at internal boundaries. Reuse does not require making
+  every internal interface a standard: promote a boundary when a second implementation
+  or an independent author needs it. Do not prescribe physical modules or categories.

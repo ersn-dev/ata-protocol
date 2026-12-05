@@ -1,16 +1,20 @@
-# ADR-006: Comparison in the kernel, runner in the target
+# ADR-006: Authoritative comparison in the kernel, execution outside it
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
 - Date: 2026-12-04
 
 ## Decision
 
-Targets produce a runner that replays a trace and emits canonical results. Only the kernel compares and normalizes.
+When recording or replay is applicable, it runs outside the kernel on either side
+(ADR-024/026) and emits canonical observations. Conversion from native values is not
+comparison. The kernel alone applies the authoritative comparison and its comparison-time
+normalization. Diagnostic results and additional evidence do not replace it.
 
 ## Why
 
-Normalization lives in one place and is consistent across every language pair.
+One authoritative comparison rule is consistent across technologies and execution shapes.
 
 ## Rejected alternative
 
-Each target doing its own comparison.
+Letting either side decide for itself whether observations match.

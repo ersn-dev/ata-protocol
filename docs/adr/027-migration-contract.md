@@ -26,7 +26,7 @@ categories, kept distinct in every evidence report:
   and port observation are kept as separate evidence sources. `must-change` passes only when the
   port meets the expectation; differing from the source is not enough. The kernel warns when an
   expectation equals the source baseline.
-- Plugins may propose contract templates and agents may propose changes; only the user
+- Tools may propose contract templates and agents may propose changes; only the user
   approves, through the decision channel. The gate binds the contract digest; changing it
   invalidates verdicts; loosening is shown as a diff and broad rules warn.
 - No contract language beyond these mechanisms until a prototype needs one.

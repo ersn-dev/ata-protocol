@@ -1,6 +1,7 @@
 # ADR-023: Product scope: verification authority plus reusable migration infrastructure
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
 - Date: 2026-12-05
 
 ## Context
@@ -13,19 +14,23 @@ management, comparison, state and the agent loop.
 
 ## Decision
 
-ATA is two things at once:
+ATA is a comprehensive, ready-to-use migration product, not just a standard or a kernel
+around which users assemble extensions. Its common infrastructure and verification
+boundary are defined in ADR-024.
 
-1. **An open standard** (schemas, operation semantics, behavior guarantees, conformance kits)
-   that independent migration tools and independent agents or harnesses implement.
-2. **A reference runtime** of that standard that carries a fixed verification authority, ready
-   and replaceable migration engines, and a default composition so that a tool author writes
-   mainly the code specific to their migration.
+```text
+Independent migration tools ↔ Open standard ↔ ATA ↔ Open standard ↔ Independent agents/harnesses
+```
 
-The shape stays two-sided: independent migration tools, the standard, the ATA infrastructure,
-the standard, independent agents and harnesses. Neither end depends on the other.
+ATA ships reusable capabilities and an integrated workflow. For most common needs, tools
+and users should be able to configure what ships rather than write extensions. Tool
+authors own language-, technology- and migration-specific logic; the runtime solves common
+migration problems as fully as it can. Developers can reuse individual capabilities or
+the workflow without adopting an SDK or binding their code to one implementation language.
 
-The standard never depends on conveniences of the reference runtime: another runtime that
-passes the conformance kits is equally valid.
+The standard (schemas, operation semantics, behavior guarantees and conformance fixtures)
+is independent of the reference runtime's implementation choices. Another runtime that
+passes the conformance fixtures is equally valid.
 
 ## Why
 
@@ -38,12 +43,15 @@ Together they give a reason to use ATA rather than wiring a tool to agents direc
 - Protocol only: little gain over direct MCP integration.
 - Verification and evidence only: correct but too narrow; tool authors still write all
   recording and replay infrastructure.
-- An integrated, hook-driven migration framework: every new domain would need kernel or
-  framework changes, it couples tools to one implementation, and one developer cannot sustain
-  it.
+- A hook-driven framework: makes extensibility the normal path and ties tools to one
+  implementation. This is distinct from shipping a complete, optional-to-adopt workflow.
 
 ## Consequences
 
-- Success is measured by the code a tool author does *not* have to write, not by flexibility.
+- Measure the ordinary work ATA handles out of the box, the code and configuration users
+  need to supply, and the concepts they have to learn—not how many pieces can be replaced.
+- When existing capabilities do not fit, developers can extend them, reuse independent
+  implementations, contribute improvements upstream or fork. New domains do not require
+  kernel changes.
 - Whether ATA is needed is stated honestly: a single-pair tool that needs no independent verdict
   and no reusable recording can integrate with agents directly.

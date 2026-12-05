@@ -17,15 +17,13 @@ identifiers (ADR-018), not signatures. The kernel neither receives IDL as a veri
 input nor infers or materializes an IDL from scenarios. Observations and the approved
 migration contract, not an IDL, define what the gate checks.
 
-A tool may generate an IDL from source declarations or supply one explicitly, and use it
-in its own operations or components: for example, `prepare` can choose a target
-representation and generate a binding, and a scenario generator can choose inputs from
-declared widths. The tool resolves the relevant interface by its opaque `id` and supplies
-the artifact to the component that uses it. If that component cannot represent a required
-type, including an unresolved `unknown`, it refuses the requested work explicitly rather
-than guessing. A tool that does not use an IDL can work directly from native interfaces or
-driver configuration. Bind IDL files used by the tool under ADR-018's ordinary artifact
-rules; there is no special IDL exchange for drivers or the gate.
+A tool can supply a description or generate one from native declarations, for example to
+choose a target representation, create bindings or generate inputs. Resolve the interface
+by its opaque `id` and pass it to the part that uses it. If that part cannot represent a
+required type, including an unresolved `unknown`, refuse the requested work explicitly.
+Tools without an IDL can work directly from native interfaces or driver configuration.
+Bind any IDL used as an ordinary artifact (ADR-018); there is no special exchange for
+execution or verification.
 
 Tools that exchange neutral function descriptions can use the following format or agree
 on a representation in their own scope. The standard IDL is a UTF-8 JSON object with
@@ -68,7 +66,6 @@ have no signatures and keeps representation choices outside the verification aut
 ## Consequences
 
 - The neutral function vocabulary does not limit supported native types, domains or
-  migrations. A tool may use its own interface metadata or component extensions without
-  expanding the ATA core.
-- The kernel verifies the declared observations, not signature conformance. A tool can
-  supply a separate verifier for a signature-related claim (ADR-024).
+  migrations. Tools can use their own interface metadata without expanding the ATA core.
+- The kernel verifies observations, not signature conformance. An external check can add
+  evidence about a signature (ADR-024/021).

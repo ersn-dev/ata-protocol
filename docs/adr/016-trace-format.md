@@ -5,10 +5,9 @@
 
 ## Context
 
-Tools, users, generators and archives can all contribute scenarios (ADR-026). The same
-scenario may describe one call or a stateful interaction. The engine and drivers need
-instructions to execute it; the kernel needs stable identities and observation declarations
-to check the evidence without knowing the language, domain or execution shape.
+Scenarios come from many sources (ADR-026) and can describe a single call or a stateful
+interaction. Execution consumes instructions; the kernel pairs observations by stable
+identities and observation declarations (ADR-024).
 
 ## Decision
 
@@ -35,8 +34,8 @@ All components carry ADR-015 values except `result`, which has exactly one of `o
 ADR-015 value) or `error`. An error has `kind` (`error` or an extension name) and may have
 string `message` and `native` fields; absent is distinct from empty. `args_after` records
 post-step arguments and `stdout` records program output, not driver transport. An empty
-capture is a value; a missing capture is not. A program error can be observed; a failure
-of the driver, codec or infrastructure is not a program result.
+capture is a value; a missing capture is not. A program error can be observed; a capture
+or execution infrastructure failure is not a program result.
 
 Digests are `sha256:` plus the lowercase hexadecimal SHA-256 of the bytes. For JSON, use
 RFC 8785 canonical UTF-8 with ADR-015 canonical forms for embedded values; for files, hash
@@ -48,21 +47,18 @@ discarding origin records; archive links may be attached to provenance without c
 the scenario ID.
 
 The producer's `version` is an opaque nonempty string. A manifest component uses its
-component identity from ADR-018. For a non-component contribution, identify the origin by
-name and source or submission revision, and digest the source artifact: hash the original
-file bytes for an archive or input file, or the canonical submitted body for an inline
-submission. No executable or manifest entry is required. `seed` is a nonnegative JSON safe
-integer (at most 2^53 − 1), or `null` when unseeded or unknown. Provenance is neither
-execution proof nor a partition assignment; only the kernel partitions the pool
+component identity from ADR-018. Otherwise use the origin's name and source or submission
+revision, and hash the original file bytes for an archive or input file, or the canonical
+submitted body for inline input. No executable or manifest entry is required. `seed` is a
+nonnegative JSON safe integer (at most 2^53 − 1), or `null` when unseeded or unknown.
+Provenance is neither execution proof nor a partition assignment; only the kernel partitions the pool
 (ADR-026, ADR-021).
 
 Readers reject duplicate JSON object members, enforce ADR-015 lexical and map-key rules
 and honor its nesting floor within embedded values, in addition to validating shape and
 recomputing the body digest. The engine checks `after_step` is in range and captures each
 declared point after its step and before the next. Only post-step anchors are defined.
-Actions, input interpretation, translation and scheduling belong to the engine and drivers
-(ADR-018, ADR-024, ADR-026). Replay supplies only the selected IDs and bodies, not
-provenance, baseline values, expectations, comparison policy or partition labels.
+See ADR-018 for the execution request.
 
 For each applicable original or port capture stream, the kernel requires exactly one
 usable record per expected `(scenario_id, point)` and exactly the declared components.
@@ -78,8 +74,7 @@ Original observations, port observations and user expectations remain distinct
 
 Content identity lets producers share inputs without claiming the same origin. Point names
 let a one-step scenario and a multi-step scenario use the same verification rules. ADR-015
-values and tool-scoped codecs let new native types cross the boundary without a new kernel
-type or execution rule.
+values let new native types cross the boundary without kernel changes.
 
 ## Rejected alternatives
 
@@ -90,8 +85,8 @@ type or execution rule.
 
 ## Consequences
 
-- A scenario does not require an IDL. Tools can add action semantics, capture components
-  and native codecs in their own scope without changing ATA.
+- A scenario does not require an IDL. Action semantics, capture and native conversion can
+  be supplied outside the kernel (ADR-018).
 - An observed baseline can link existing captures to declared points without claiming
   original-side replay. No special execution mode or pre-step or zero-step anchor is
   introduced for passive capture.

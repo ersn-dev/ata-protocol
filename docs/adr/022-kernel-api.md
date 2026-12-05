@@ -5,10 +5,9 @@
 
 ## Context
 
-The CLI, orchestrator and MCP need the same verification operations without implementing
-their own acceptance or state transitions. The Stage-1 API assumes one trace per unit and
-case-level waivers. P4 needs named observation points and a reviewed migration contract but
-does not need the complete replacement API settled first.
+The shipped workflow and independent clients need the same verification operations
+(ADR-010/024). The Stage-1 API assumes one trace per unit and case-level waivers. P4
+needs named observation points and a reviewed migration contract, not a complete API.
 
 ## Decision
 
@@ -49,6 +48,7 @@ workflows it does not test.
 
 ## Consequences
 
-Clients handle presentation, tool wiring and user confirmation, not verification policy.
+Clients own presentation, orchestration and requests for confirmation, not verification
+policy or approval authority.
 P4 must show one comparison path for one- and multi-point scenarios, with the intended
 change and exclusion shown separately. Later prototype evidence will inform the full API.

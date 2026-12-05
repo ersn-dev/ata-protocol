@@ -11,7 +11,7 @@ source of hard cases.
 
 ## Decision
 
-Six responsibilities, separated:
+Who controls each part of scenario handling:
 
 | Responsibility | Who |
 | --- | --- |
@@ -22,9 +22,8 @@ Six responsibilities, separated:
 | Execution | Scenario Engine and drivers |
 | Baseline acceptance and verification | The kernel, with user-approved exceptions |
 
-- A scenario is steps (opaque actions interpreted by drivers) and observation points; a function
-  call is a one-step scenario. An interface description (IDL) is optional, used where the tool
-  has one.
+- A scenario has steps (opaque actions interpreted by drivers) and observation points;
+  a function call is a one-step scenario. An interface description (IDL) is optional.
 - Where platforms realize one behavior with different steps, scenarios are written at behavior
   level and each side's driver expands them through a translator in its slot. Translators are
   evidence-affecting code: their identity is bound to the verdict.

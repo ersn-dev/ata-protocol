@@ -1,16 +1,20 @@
-# ADR-012: Microkernel; blocks behind interfaces, extracted when needed
+# ADR-012: Keep the kernel small and extract interfaces when needed
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
 - Date: 2026-12-04
 
 ## Decision
 
-The kernel stays small. Every other block sits behind an interface; most run embedded in v0 and can move out behind a `Remote…` adapter.
+Follow the verification boundary in ADR-024. Keep shared capabilities reusable rather than
+requiring every internal boundary to be a public interface or separately deployed program.
+Whether an implementation runs embedded or remotely is not part of the architecture.
 
 ## Why
 
-Lego-like extension with low initial complexity.
+Implementations can start simply without making developers learn a module or extension system
+to use ordinary capabilities.
 
 ## Rejected alternative
 
-Making everything a separate plugin from day one.
+Making every internal part a separately deployed extension from day one.
