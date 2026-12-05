@@ -1,13 +1,13 @@
 # Status
 
-What works, and how it was last checked. Updated 2026-12-04.
+What works, and how it was last checked. Updated 2026-12-05.
 
 **Verified**: run end to end on code someone else wrote. **Tested**: covered by this repository's
 tests on its own fixtures. Anything else is not claimed.
 
 | Part | State | Evidence |
 | --- | --- | --- |
-| Workspace skeleton (9 crates, lints, layering) | Builds | `cargo fmt --check`, `cargo lint`, `cargo test` clean |
+| Workspace skeleton (crates, lints, layering) | Builds | `cargo fmt --check`, `cargo lint`, `cargo test` clean |
 | `ata` CLI, `ata-mcp` | Tested | End-to-end tests drive the real binaries with the fake plugin: manual loop, evidence invalidation after a port or baseline edit, `decide` refused without a terminal, automatic `ata run` with retry; MCP negotiation, tool list without any decide tool, unapproved mismatch fails the gate |
 | Value encoding (ADR-015): `schemas/value.schema.json`, reader and canonical writer in `ata-types` | Tested | `conformance/value/cases.json` (88 cases) against reader, writer and schema; 1024-deep nesting on a default 2 MiB test thread |
 | Trace and IDL formats (ADR-016, ADR-017, proposed) | Tested | `conformance/{trace,idl}` against readers, canonical writers and schemas |

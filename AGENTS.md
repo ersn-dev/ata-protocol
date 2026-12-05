@@ -35,6 +35,10 @@ success by the code a tool author does not have to write.
 `scripts/fetch-reference.sh` checks out rust-anything, the first tool to integrate, into
 `.reference/rust-anything`.
 
+Outside the Cargo workspace, `drivers/` holds language drivers (one directory each, speaking the
+engine–driver protocol) and `tools/` holds tools (an `ata-tool.json` manifest plus its operation
+commands). The runtime reaches both only through manifests and that protocol, never as crates.
+
 ## Checks (all green before any commit)
 
 ```sh
@@ -67,6 +71,8 @@ worth not repeating.
 | `testkit` (dev-only) | any crate; builds the fake plugin and agent for end-to-end tests |
 
 Add a dependency when code first uses it (Cargo warns on unused ones), and only along this table.
+Dev-dependencies may also use `testkit` and the crate a test exercises (`fake-plugin` tests
+against `plugin-host`, `orchestrator` tests against `runtime`).
 
 Block interface rules:
 

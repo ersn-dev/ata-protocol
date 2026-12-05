@@ -5,7 +5,7 @@ set -euo pipefail
 
 range=${1:?usage: scripts/check-commits.sh <rev-range>}
 subject_re='^(feat|fix|docs|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: ([^ .]|[^ ].*[^.])$'
-spec_re='^(docs/spec/|schemas/|conformance/)'
+spec_re='^(schemas/|conformance/)'
 fail=0
 
 for c in $(git rev-list --reverse --no-merges "$range"); do

@@ -29,9 +29,9 @@ Signed-off-by: Full Name <email>
   72 characters, imperative mood, no trailing period. `!` after the scope marks a breaking change
   to a schema, wire format or public API, explained in the body.
 - **Types:** `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
-- **Scopes:** a crate (`types`, `kernel`, `compare`, `store-fs`, `plugin-host`, `orchestrator`,
-  `cli`, `mcp`), a component outside the workspace (`python-driver`) or an area (`spec`, `schema`,
-  `conformance`, `adr`, `pdk`, `deps`). Omit the scope only when a change has none of these.
+- **Scopes:** a crate's directory name under `crates/` (`kernel`, `engine`, …), a component
+  outside the workspace (`python-driver`, a tool's directory name) or an area (`spec`, `schema`,
+  `conformance`, `adr`, `deps`). Omit the scope only when a change has none of these.
 - **Body:** why the change is needed and what it trades off. Wrap at 72 characters.
 
 ### Trailers
@@ -39,7 +39,7 @@ Signed-off-by: Full Name <email>
 | Trailer | When | Enforced |
 | --- | --- | --- |
 | `Signed-off-by: Full Name <email>` | Every commit, matching the author. Certifies the [Developer Certificate of Origin](https://developercertificate.org/) | Yes |
-| `Refs: ADR-NNN` | Every commit that touches `docs/spec/`, `schemas/` or `conformance/`. The ADR must exist at that commit: add it in the same or an earlier commit | Yes |
+| `Refs: ADR-NNN` | Every commit that touches `schemas/` or `conformance/`. The ADR must exist at that commit: add it in the same or an earlier commit | Yes |
 
 The sign-off is the contributor's statement; only a person gives it. Enable it once per clone
 with `git config core.hooksPath .githooks`: the `commit-msg` hook then adds your sign-off to
