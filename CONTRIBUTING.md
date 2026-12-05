@@ -32,8 +32,8 @@ Signed-off-by: Full Name <email>
   to a schema, wire format or public API, explained in the body.
 - **Types:** `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
 - **Scopes:** a crate (`types`, `kernel`, `compare`, `store-fs`, `plugin-host`, `orchestrator`,
-  `cli`, `mcp`) or an area (`spec`, `schema`, `conformance`, `adr`, `pdk`, `deps`). Omit the scope
-  only when a change has none of these.
+  `cli`, `mcp`), a component outside the workspace (`python-driver`) or an area (`spec`, `schema`,
+  `conformance`, `adr`, `pdk`, `deps`). Omit the scope only when a change has none of these.
 - **Body:** why the change is needed and what it trades off. Wrap at 72 characters.
 
 ### Trailers

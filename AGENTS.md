@@ -42,6 +42,7 @@ language-specific implementations can be developed, shared and reused independen
 cargo fmt --all --check
 cargo lint            # alias: clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'
 ```
 
 On branches containing the Python function driver or ADR index checker, also run the
