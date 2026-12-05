@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """ATA Python function driver: `ata-driver/0` over NDJSON JSON-RPC 2.0 on stdin/stdout.
 
-Protocol and slots: notes/formats/driver.md; usage: README.md. Standard library only.
+Protocol: ADR-018 (`docs/adr/018-plugin-protocol.md`); scenario and observation records: ADR-016;
+usage and slots: README.md. Standard library only.
 """
 
 import base64
@@ -20,7 +21,8 @@ VERSION = "0.1.0"
 SCHEMA = "urn:ata-protocol:schema:scenario:draft-0"
 COMPONENTS = ("result", "args_after", "x-kwargs-after", "stdout")
 SIDES = ("original", "port")
-SLOTS = ("module", "import_root", "value_codec")
+SLOTS = ("module", "import_root", "value_codec", "observations")
+BINDING_MAPS = ("files", "lock_files", "artifacts")
 CODEC_FUNCTIONS = ("to_value", "from_value", "error_kind")
 
 PARSE_ERROR = -32700
@@ -160,8 +162,10 @@ class Driver:
     def initialize(self, rid, params):
         if self.module is not None:
             raise RpcError(SESSION_STATE, "already initialized")
-        _check_members(params, ("protocols", "side", "root", "slots"), "initialize", _params_error)
-        protocols, side, root, slots = (params.get(k) for k in ("protocols", "side", "root", "slots"))
+        _check_members(params, ("protocols", "side", "root", "slots", "bindings"), "initialize", _params_error)
+        protocols, side, root, slots, bindings = (
+            params.get(k) for k in ("protocols", "side", "root", "slots", "bindings")
+        )
         if not isinstance(protocols, list) or PROTOCOL not in protocols:
             raise _params_error(f"protocols must include {PROTOCOL}")
         if side not in SIDES:
@@ -171,15 +175,29 @@ class Driver:
         if not isinstance(slots, dict):
             raise _params_error("slots must be an object")
         _check_members(slots, SLOTS, "slot", _params_error)
+        files = _bindings(bindings)
         if not _is_nonempty(slots.get("module")):
             raise _params_error("slot module must be a non-empty string")
-        for slot in ("import_root", "value_codec"):
-            if slot in slots and not _is_nonempty(slots[slot]):
-                raise _params_error(f"slot {slot} must be a non-empty string")
+        if "import_root" in slots and not _is_nonempty(slots["import_root"]):
+            raise _params_error("slot import_root must be a non-empty string")
+        codec_key = slots.get("value_codec")
+        if "value_codec" in slots and not (isinstance(codec_key, str) and codec_key in files):
+            raise _params_error("slot value_codec must name a key of bindings.files")
+        if "observations" in slots:
+            observations = slots["observations"]
+            if (
+                not isinstance(observations, list)
+                or not all(isinstance(name, str) for name in observations)
+                or len(set(observations)) != len(observations)
+            ):
+                raise _params_error("slot observations must be an array of distinct names")
+            unsupported = [name for name in observations if name not in COMPONENTS]
+            if unsupported:
+                raise _params_error(f"unsupported observations {', '.join(map(repr, unsupported))}")
         try:
             codec = _DEFAULT_CODEC
             if "value_codec" in slots:
-                codec = _load_file(os.path.join(root, slots["value_codec"]), "ata_python_function_value_codec")
+                codec = _load_file(files[slots["value_codec"]], "ata_python_function_value_codec")
             missing = [f for f in CODEC_FUNCTIONS if not callable(getattr(codec, f, None))]
             if missing:
                 raise ImportError(f"value codec lacks {', '.join(missing)}")
@@ -316,6 +334,20 @@ class Driver:
             raise
         except Exception as exc:  # noqa: BLE001 - to_value raising means unrepresentable
             raise Unrunnable(f"{name} not representable: {_plain_message(exc)}") from None
+
+
+def _bindings(bindings):
+    """Validate `bindings` and return its `files` map (key -> absolute path)."""
+    if not isinstance(bindings, dict) or set(bindings) != set(BINDING_MAPS):
+        raise _params_error("bindings must be exactly {files, lock_files, artifacts}")
+    for what in BINDING_MAPS:
+        entries = bindings[what]
+        if not isinstance(entries, dict):
+            raise _params_error(f"bindings.{what} must be an object")
+        for key, path in entries.items():
+            if not _is_name(key) or not isinstance(path, str) or not os.path.isabs(path):
+                raise _params_error(f"bindings.{what} maps binding names to absolute paths")
+    return bindings["files"]
 
 
 def _is_nonempty(value):

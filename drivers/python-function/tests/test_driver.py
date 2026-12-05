@@ -246,9 +246,18 @@ class DriverTest(unittest.TestCase):
 
     def init_params(self):
         slots = {"module": "sample", "import_root": os.path.relpath(self.tmp.name, DRIVER_DIR)}
+        files = {"python-function": DRIVER}
         if self.codec:
-            slots["value_codec"] = self.codec
-        return {"protocols": ["ata-driver/0"], "side": "original", "root": DRIVER_DIR, "slots": slots}
+            slots["value_codec"] = "value-codec"
+            files["value-codec"] = self.codec
+        bindings = {"files": files, "lock_files": {}, "artifacts": {}}
+        return {
+            "protocols": ["ata-driver/0"],
+            "side": "original",
+            "root": DRIVER_DIR,
+            "slots": slots,
+            "bindings": bindings,
+        }
 
     def initialize(self):
         reply = self.session.request("initialize", self.init_params())
@@ -327,6 +336,32 @@ class ProtocolTest(DriverTest):
         params = self.init_params()
         params["slots"]["module"] = "no_such_module_here"
         self.assertEqual(self.session.request("initialize", params)["error"]["code"], -32001)
+
+    def test_bindings_are_validated(self):
+        cases = []
+        params = self.init_params()
+        del params["bindings"]
+        cases.append(params)
+        params = self.init_params()
+        params["bindings"]["files"]["relative"] = "codecs/default.py"
+        cases.append(params)
+        params = self.init_params()
+        del params["bindings"]["artifacts"]
+        cases.append(params)
+        params = self.init_params()
+        params["slots"]["value_codec"] = "unbound"
+        cases.append(params)
+        params = self.init_params()
+        params["slots"]["value_codec"] = "codecs/default.py"
+        cases.append(params)
+        params = self.init_params()
+        params["slots"]["observations"] = ["result", "x-unknown"]
+        cases.append(params)
+        for params in cases:
+            self.assertEqual(self.session.request("initialize", params)["error"]["code"], -32602, params)
+        params = self.init_params()
+        params["slots"]["observations"] = ["result", "stdout"]
+        self.assertIn("result", self.session.request("initialize", params))
 
     def test_noise_outside_calls_stays_off_the_channel(self):
         self.initialize()
@@ -557,7 +592,7 @@ class CanonicalWriterTest(unittest.TestCase):
 
 
 class RustAnythingCodecTest(DriverTest):
-    codec = "codecs/rust_anything.py"
+    codec = os.path.join(DRIVER_DIR, "codecs", "rust_anything.py")
     UNDEFINED = {"$x-rust-anything-undefined": True}
 
     def setUp(self):

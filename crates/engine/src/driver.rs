@@ -61,13 +61,14 @@ impl Client {
         side: &str,
         root: &Path,
         slots: Json,
+        bindings: Json,
         name: &str,
         version: &str,
     ) -> Result<(), String> {
         let root = root.to_str().ok_or("driver root must be UTF-8")?;
         self.call(
             "initialize",
-            json!({"protocols":[PROTOCOL], "side":side, "root":root, "slots":slots}),
+            json!({"protocols":[PROTOCOL], "side":side, "root":root, "slots":slots, "bindings":bindings}),
             |result| {
                 let members = wire::fields(
                     &result,

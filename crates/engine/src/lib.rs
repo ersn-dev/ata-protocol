@@ -19,9 +19,11 @@
 //!
 //! Tool manifests use `x-scenario-pools` (unit to input JSONL file binding),
 //! `x-original-files` (file bindings relative to the session root) and `x-env`
-//! (driver environment additions). The host consumes the common `observations`
-//! slot for capability checks and resolves `value_codec` from a file binding to
-//! the path expected by the Python driver; other slots are passed unchanged.
+//! (driver environment additions). The host checks the common `observations`
+//! slot and that `value_codec` names one of the driver's file bindings, then
+//! passes the slots unchanged. Driver `initialize` carries `bindings`: the
+//! driver's own `files` resolved to absolute paths, with empty `lock_files` and
+//! `artifacts`; a driver `inputs` member is refused.
 //! The original driver resolves its imports against the repository root; the
 //! port driver resolves them against `out`. Prepare is for prebuilt artefacts,
 //! not builds. Their bytes are bound in the target revision. A prepared path
@@ -347,6 +349,7 @@ fn run(
         side,
         root,
         driver.slots.clone(),
+        driver.bindings.clone(),
         &driver.name,
         &driver.version,
     )?;

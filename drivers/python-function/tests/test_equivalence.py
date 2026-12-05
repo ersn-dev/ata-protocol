@@ -18,7 +18,7 @@ import run_equivalence  # noqa: E402
 FIXTURES = os.path.join(HERE, "fixtures")
 CORPUS_A = os.path.join(FIXTURES, "textkit")
 EFFECTS = os.path.join(FIXTURES, "effects")
-# The frozen archive lives in the (unversioned) notes tree; checks needing it skip without it.
+# The frozen archive is not part of the repository; checks needing it skip when it is absent.
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 NOTES = os.path.join(REPO, "notes")
 CASES_1053 = os.path.join(NOTES, "r0", "b-ref", "cases-1053.jsonl")
@@ -68,7 +68,7 @@ class Import(unittest.TestCase):
     @unittest.skipUnless(os.path.exists(CASES_1053), "frozen archive not present")
     def test_corpus_a_fixture_is_current(self):
         with tempfile.TemporaryDirectory() as tmp:
-            ira.write_corpus(CASES_1053, tmp, "textkit.words", "src", "notes/r0/b-ref/cases-1053.jsonl")
+            ira.write_corpus(CASES_1053, tmp, "textkit.words", "src", os.path.relpath(CASES_1053, REPO))
             for name in ("scenarios.jsonl", "expected.jsonl", "corpus.json"):
                 with open(os.path.join(tmp, name), "rb") as a, open(os.path.join(CORPUS_A, name), "rb") as b:
                     self.assertEqual(a.read(), b.read(), name)

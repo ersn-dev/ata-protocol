@@ -22,7 +22,15 @@ fn real_driver_executes_a_batch_after_an_rpc_error() {
             "original",
             &root,
             json!({
-                "module":"textkit.words", "import_root":"tests/fixtures/textkit/src"
+                "module":"textkit.words", "import_root":"tests/fixtures/textkit/src",
+                "value_codec":"default-codec"
+            }),
+            json!({
+                "files": {
+                    "python-function": root.join("driver.py"),
+                    "default-codec": root.join("codecs/default.py")
+                },
+                "lock_files": {}, "artifacts": {}
             }),
             "python-function",
             "0.1.0",
