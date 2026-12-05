@@ -21,13 +21,13 @@ never deleted.
 | [013](013-rust-kernel-spec-first.md) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted |
 | [014](014-hint-packs.md) | Pair-specific knowledge lives in optional hint packs | Superseded by 025 |
 | [015](015-value-encoding.md) | Canonical value encoding in JSON | Accepted |
-| [016](016-trace-format.md) | Trace format | Proposed; to be revised per ADR-026 |
-| [017](017-interface-description.md) | Neutral interface description | Proposed; to be revised per ADR-026 |
-| [018](018-plugin-protocol.md) | Local plugin protocol | Proposed; to be revised per ADR-025 |
+| [016](016-trace-format.md) | Scenarios, observations and pool provenance | Proposed |
+| [017](017-interface-description.md) | Optional neutral interface description | Proposed |
+| [018](018-plugin-protocol.md) | Tool manifests, operations and driver protocol | Proposed |
 | [019](019-state-and-trust.md) | Repository state and decision trust | Proposed |
-| [020](020-comparison.md) | Compare baseline and replay observations | Proposed; to be revised per ADR-024 |
-| [021](021-gate.md) | Verification gate | Proposed; to be revised per ADR-024 |
-| [022](022-kernel-api.md) | One kernel API | Proposed; to be revised per ADR-024 |
+| [020](020-comparison.md) | Compare observations under a migration contract | Proposed |
+| [021](021-gate.md) | Verification gate over bound evidence | Proposed |
+| [022](022-kernel-api.md) | One kernel API | Proposed |
 | [023](023-product-scope.md) | Product scope: verification authority plus reusable migration infrastructure | Accepted |
 | [024](024-responsibilities.md) | Kernel, Scenario Engine and Workflow | Accepted |
 | [025](025-tool-protocol-and-composition.md) | Tool protocol, default composition and plugin scope | Accepted |

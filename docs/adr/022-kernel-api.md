@@ -1,90 +1,54 @@
 # ADR-022: One kernel API
 
-- Status: Proposed; to be revised per ADR-024
-- Date: 2026-12-04
+- Status: Proposed
+- Date: 2026-12-05
 
 ## Context
 
-The orchestrator, CLI and MCP need the same migration operations. Implementing validation or
-state transitions in each front end would make the invariants depend on the caller. A second
-implementation needs exact shapes, transitions and error rules.
+The CLI, orchestrator and MCP need the same verification operations without implementing
+their own acceptance or state transitions. The Stage-1 API assumes one trace per unit and
+case-level waivers. P4 needs named observation points and a reviewed migration contract but
+does not need the complete replacement API settled first.
 
 ## Decision
 
-`schemas/api.schema.json` (`urn:ata-protocol:schema:api:0`) defines, for each operation, the
-request, the response and the error object `{code, message}`. Every operation takes the
-repository lock for its whole duration. Every operation except `init` requires a session.
+One kernel API owns migration state, comparisons and the gate, regardless of caller. Operations
+use the same validation and publication rules (ADR-019); only the local user decision channel
+has decision authority. Settle only the following operation semantics before P4:
 
-| Operation | Request | Writes | Result |
-| --- | --- | --- | --- |
-| `init` | `{source, target, out}` | session, key | session |
-| `discover` | `{}` | object + `discover` | IDL |
-| `record` | `{units?}` | objects + one `record` | `{unit, trace_hash}` per unit, in request order |
-| `baseline` | `{unit}` | nothing | authenticated baseline trace text |
-| `scaffold` | `{unit}` | target workspace only | paths relative to `out` |
-| `verify` | `{unit}` | nothing | target revision, report, `baseline_authenticated` |
-| `propose` | `{unit, action, case_id?, reason}` | `propose` | proposal |
-| `proposal` | `{proposal}` | nothing | proposal and its digest |
-| `decide` | `{proposal, proposal_digest, approve}` | `approve`/`reject` | decision |
-| `gate` | `{unit}` | `recover`? + `gate` | gate event (ADR-021) |
-| `status` | `{unit?}` | nothing | per unit: status, reasons, unverifiable decisions |
+| Operation | P4 contract |
+| --- | --- |
+| `record`, `baseline` | Publish or read the original evidence as a baseline set with observations keyed by `(scenario_id, point)` (ADR-016/019), not a trace or positional cases. A baseline reference identifies the immutable set, not its approval status. |
+| `propose` | Submit a candidate contract and review reason for a scope with `set-contract`. The kernel validates the candidate and binds the current prior contract digest and exact candidate digest to the stored proposal (ADR-019). |
+| `proposal`, `decide` | Retrieve the proposal and its digest for review; approve or reject that exact proposal through the local decision channel. Only a trusted, current approval activates the candidate. MCP and the orchestrator may propose, but cannot decide. |
+| `verify`, `gate` | Return or address a point-keyed report broken down by contract category: `preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement` (ADR-020/021/027). The gate evaluates the scoped evidence items and built-in checks; only it publishes the trusted verdict. A diagnostic comparison is not a gate. |
+| `status` | Return the derived status and reasons from ADR-019, not an independent client verdict. |
 
-Transitions per unit: absent → `discovered` (in the committed IDL) → `recorded` (a `record` line
-names it) → `verified` (computed, ADR-021). A new `record` or any change to the context,
-revisions or approvals returns it to `recorded`. Rediscovery may drop a unit; its evidence stays
-in the log.
+One-point and multi-point scenarios use the same observation keys and report shape. A report
+keeps baseline, expectation and port observations separate. Missing or unrun observations and
+execution failures are not behavior mismatches; an exclusion is not a verified match. No
+case-level waiver is needed: approved exceptions belong to the migration contract. Return
+only artifact references and projections allowed by held-out publication policy (ADR-019/021).
 
-Rules:
-
-- `record`: an empty selection, or an omitted selection on an empty IDL, is a no-op with an
-  empty result and no log line. A unit named twice is `invalid_request`. The source must
-  return one trace per requested unit, in order. Each trace must:
-  - be valid;
-  - carry the requested unit, the current `source.revision` and the source role's `lang`;
-  - give every case as many arguments as the unit has parameters (otherwise `role_failure`);
-  - observe only what the target role supports (otherwise `unsupported_observation`).
-
-  Replacing an authenticated baseline needs an unused approved `re-record` for that baseline
-  (otherwise `baseline_exists`).
-- `propose`: `case_id` is required for `accept` and forbidden for `re-record`. The baseline must
-  be authenticated. An `accept` runs a fresh verify; the case must be a current, unaccepted
-  mismatch with an actual observation (otherwise `no_mismatch`). The kernel binds the proposal to
-  that observation's digest.
-- `decide`: user channel only, after interactive confirmation of the exact proposal returned by
-  `proposal`. MCP and the orchestrator must not expose or invoke it.
-- Role errors are reported as `role_failure` (or, in a gate, as a signed failure reason). They are
-  never mismatches. A gate for a known unit always appends a signed outcome; failing to append
-  it is an operation error.
-
-Error codes: `no_session`, `already_initialized`, `unknown_unit`, `not_recorded`,
-`baseline_exists`, `no_mismatch`, `role_failure`, `unsupported_observation`,
-`invalid_state_file`, `unverifiable_history`, `locked`, `invalid_request`, `unknown_proposal`,
-`proposal_changed`, `already_decided`, `storage_failure`. When several apply, the first in this
-order wins:
-
-1. `locked`
-2. `no_session` / `already_initialized`
-3. `invalid_state_file`
-4. `invalid_request`
-5. `unknown_unit` / `unknown_proposal`
-6. `not_recorded`
-7. `proposal_changed`
-8. `unverifiable_history`
-9. `already_decided` / `baseline_exists`
-10. `role_failure` / `unsupported_observation` / `no_mismatch`
-11. `storage_failure`
+This is not the complete API schema. Exact request and response envelopes, error precedence,
+initialization, discovery, scaffolding, recovery and other operations outside the P4 slice
+will be settled after the later prototypes, including P2. This ADR does not standardize
+engine-driver execution, tool commands or the P2 agent context envelope.
 
 ## Why
 
-A single surface with a published schema keeps untrusted proposals, stale evidence and commit
-points identical across clients and implementations, while roles and storage stay replaceable.
+One authority makes the publication and authorization rules independent of the client. P4
+can exercise the observation and decision semantics without freezing a wire contract for
+workflows it does not test.
 
 ## Rejected alternatives
 
 - Direct state writes from the clients: bypasses serialization and authorization.
 - Gate as client-side steps: permits an attestation separated from its evidence.
+- Freeze the entire replacement API before P4: standardizes boundaries not yet exercised.
 
 ## Consequences
 
-Clients handle presentation, role wiring, `out` containment and user confirmation, not
-migration state logic. Making `decide` available to an agent breaks the trust model.
+Clients handle presentation, tool wiring and user confirmation, not verification policy.
+P4 must show one comparison path for one- and multi-point scenarios, with the intended
+change and exclusion shown separately. Later prototype evidence will inform the full API.

@@ -1,20 +1,38 @@
-# ADR-017: Neutral interface description
+# ADR-017: Optional neutral interface description
 
-- Status: Proposed; to be revised per ADR-026
-- Date: 2026-12-04
+- Status: Proposed
+- Date: 2026-12-05
 
 ## Context
 
-A target role needs enough information to scaffold a unit and decode its recorded arguments.
-The kernel must not depend on either language's syntax or type system.
+An explicit signature is useful for generating bindings, scaffolding and choosing inputs.
+Not every migration has a function signature. A scenario supplies inputs and declares what
+to observe, independently of how either side represents or executes it (ADR-016, ADR-026).
 
 ## Decision
 
-An IDL document is a UTF-8 JSON object with `schema` (`urn:ata-protocol:schema:idl:0`) and a
-`units` array, possibly empty. Readers reject duplicate object members and accept the ADR-015
-JSON nesting floor. Each unit has an opaque, unique string `id`, `kind` equal to `function`,
-an ordered `params` array and a `returns` type. Each parameter has a string `name`, unique
-within its unit, and a `type`. Parameters are positional; `params` is required even if empty.
+An interface description (IDL) is an optional tool artifact, not a prerequisite for
+discovery, preparation, recording, replay or verification. Discovery returns opaque unit
+identifiers (ADR-018), not signatures. The kernel neither receives IDL as a verification
+input nor infers or materializes an IDL from scenarios. Observations and the approved
+migration contract, not an IDL, define what the gate checks.
+
+A tool may generate an IDL from source declarations or supply one explicitly, and use it
+in its own operations or components: for example, `prepare` can choose a target
+representation and generate a binding, and a scenario generator can choose inputs from
+declared widths. The tool resolves the relevant interface by its opaque `id` and supplies
+the artifact to the component that uses it. If that component cannot represent a required
+type, including an unresolved `unknown`, it refuses the requested work explicitly rather
+than guessing. A tool that does not use an IDL can work directly from native interfaces or
+driver configuration. Bind IDL files used by the tool under ADR-018's ordinary artifact
+rules; there is no special IDL exchange for drivers or the gate.
+
+Tools that exchange neutral function descriptions can use the following format or agree
+on a representation in their own scope. The standard IDL is a UTF-8 JSON object with
+`schema` (`urn:ata-protocol:schema:idl:0`) and `units`, an array that may be empty. Each
+unit has an opaque, unique string `id`, `kind` equal to `function`, `params` (an ordered,
+possibly empty array) and `returns` (a type). Each positional parameter has a string
+`name`, unique within the unit, and a `type`.
 
 A type is an object with a string `type` member:
 
@@ -23,31 +41,34 @@ A type is an object with a string `type` member:
 | `null`, `bool`, `string`, `bytes`, `unknown` | None |
 | `int` | `bits`: integer from 1 to 4294967295 or `unbounded`; `signed`: boolean. Both required. |
 | `float` | `bits`: 32 or 64, required. |
-| `list` | `items`: a type, required; `len`: optional integer from 0 to 9007199254740991. |
+| `list` | `items`: a type, required; `len`: optional nonnegative JSON safe integer. |
 | `map` | `key` and `value`: types, both required. |
-| `x-` followed by a nonempty name | Defined by the extension. |
+| Extension type | Members defined by the extension. |
 
-Any type may add `nullable: true`. False is expressed by omission. `unknown` is explicit;
-a target must refuse to scaffold an interface it cannot represent, not guess a representation.
-
-Units, parameters and types permit additional `x-` members with a nonempty name; extension
-types may carry other members defined by that extension. Unspecified members are otherwise
-invalid. Writers use RFC 8785, including extension data. The canonical JSON of a unit is
-what the target receives. In addition to schema validation, readers enforce unique ids and
-parameter names and refuse numbers in extension data that overflow binary64.
+Any type may add `nullable: true`; false is expressed by omission. Units, parameters and
+types allow extension members; names of these members and of extension types use `x-`
+followed by the whole-string name pattern in ADR-016. Other unspecified members are
+invalid. Readers reject duplicate members and nonfinite binary64 numbers in extension
+data, check uniqueness of IDs and parameter names and accept the ADR-015 JSON nesting
+floor. Writers use RFC 8785 canonical JSON. The IDL describes representations, not program
+data: step inputs and observations still use ADR-015.
 
 ## Why
 
-A small explicit vocabulary describes what a call takes and returns without treating any
-language as the default. Width, signedness and fixed length preserve useful representation
-constraints; the length bound is the exact safe-integer bound for common JSON readers.
+Widths, signedness and lengths can guide a binding without making any language the default.
+Keeping this information outside scenarios makes their observations usable by tools that
+have no signatures and keeps representation choices outside the verification authority.
 
 ## Rejected alternatives
 
-- Source-language signatures: a target would need parsers and type knowledge for each source.
-- Inferring signatures from recordings: examples do not describe unobserved inputs or outputs.
+- Mandatory IDL for every unit: imposes a function model on unrelated domains.
+- Infer signatures from recordings: examples cannot describe unobserved inputs or outputs.
+- Encode representation constraints in scenario values: makes evidence depend on a binding.
 
 ## Consequences
 
-A source can report incomplete knowledge explicitly. A target may understand extensions but
-cannot silently substitute semantics for types it does not understand.
+- The neutral function vocabulary does not limit supported native types, domains or
+  migrations. A tool may use its own interface metadata or component extensions without
+  expanding the ATA core.
+- The kernel verifies the declared observations, not signature conformance. A tool can
+  supply a separate verifier for a signature-related claim (ADR-024).
