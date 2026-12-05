@@ -15,6 +15,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo lint
       - run: cargo test --workspace
+      - run: python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'
 
   commits:
     if: github.event_name == 'pull_request'
@@ -32,5 +33,7 @@ jobs:
           for c in $(git rev-list --reverse --no-merges "$RANGE"); do
             git checkout -q "$c"
             cargo fmt --all --check && cargo lint && cargo test --workspace \
+              && { [ ! -d drivers/python-function/tests ] \
+                || python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'; } \
               || { echo "::error::$(git log -1 --format='%h %s')"; exit 1; }
           done
