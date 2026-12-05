@@ -32,7 +32,8 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           for c in $(git rev-list --reverse --no-merges "$RANGE"); do
-            git checkout -q "$c"
+            # A build may rewrite tracked files (Cargo.lock); discard that before the next commit.
+            git checkout -q --force "$c"
             cargo fmt --all --check && cargo lint && cargo test --workspace \
               && { [ ! -d drivers/python-function/tests ] \
                 || python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'; } \
