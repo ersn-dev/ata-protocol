@@ -43,6 +43,7 @@ cargo fmt --all --check
 cargo lint            # alias: clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'
+scripts/check-adr-index.sh
 ```
 
 On branches containing the Python function driver or ADR index checker, also run the

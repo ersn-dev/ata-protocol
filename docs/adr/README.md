@@ -1,7 +1,7 @@
 # Architecture decision records
 
 One file per decision. A new decision gets the next number and starts as `Proposed`; it becomes
-`Accepted` when its pull request is approved. A reversed decision is marked `Superseded by NNN`,
+`Accepted` when its pull request is approved. A reversed decision is marked `Superseded by ADR-NNN`,
 never deleted. A revision marked `Accepted; revision proposed` does not take effect until
 approved.
 
