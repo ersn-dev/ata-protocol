@@ -1,6 +1,6 @@
 # ADR-017: Neutral interface description
 
-- Status: Proposed
+- Status: Proposed; to be revised per ADR-026
 - Date: 2026-12-04
 
 ## Context

@@ -15,4 +15,5 @@ tests on its own fixtures. Anything else is not claimed.
 | Plugin protocol (ADR-018, proposed): `ata-plugin-host`, test plugin `ata-fake-plugin` | Tested | Manifest cases, a replayed full-session transcript, role contract tests against the real fake-plugin process; timeout, EOF, wrong reply id, duplicate members, stale revision |
 | State, gate and kernel API (ADR-019, ADR-021, ADR-022, proposed): `ata-store-fs`, `ata-kernel` | Tested | `conformance/state` incl. HMAC vectors; kernel tests with in-memory roles: forged approval, unsigned or foreign gate, revision drift, edited baseline, interrupted record, lock contention |
 | Orchestrator (`ata-orchestrator`), agent invocation, fake agent | Tested | In-memory kernel tests (retry, attempts exhausted, never decides) and an end-to-end port with `ata-fake-agent` reaching `verified` |
-| Real source or target plugins | Not started | Stage 2 adapts rust-anything |
+| Real source or target plugins | Not started | Stage 2 integrates rust-anything |
+| Architecture revision (ADR-023 to ADR-027): tool protocol, default composition, scenarios with observation points, evidence items, migration contract | Decided, not implemented | The code above still uses source/target roles, function-only cases chosen by the source, and a comparison report as gate input; ADR-016 to ADR-022 are to be revised. Prototypes come first |

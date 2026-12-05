@@ -1,6 +1,6 @@
 # ADR-021: Verification gate
 
-- Status: Proposed
+- Status: Proposed; to be revised per ADR-024
 - Date: 2026-12-04
 
 ## Context

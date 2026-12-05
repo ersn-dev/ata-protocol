@@ -1,6 +1,6 @@
 # ADR-018: Local plugin protocol
 
-- Status: Proposed
+- Status: Proposed; to be revised per ADR-025
 - Date: 2026-12-04
 
 ## Context

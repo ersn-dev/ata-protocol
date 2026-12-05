@@ -1,16 +1,29 @@
 # AGENTS.md
 
-This repository builds a language-neutral standard for migrating code between languages with
-proven behavior: the **spec** is the product; this Rust workspace is one replaceable
-implementation of it. Nothing Rust-specific may leak into schemas, fixtures or wire formats.
+This repository builds ATA (Anything To Anything): an open standard for migrating code between
+languages and frameworks with proven behavior, and its reference runtime (ADR-023). The standard
+(ADRs, hand-written JSON Schemas, language-independent conformance fixtures) is the product;
+this Rust workspace is one replaceable implementation of it. Nothing Rust-specific may leak into
+schemas, fixtures or wire formats, and the standard never depends on conveniences of this runtime.
 
 Decide on the merits of a universal standard. rust-anything, where the idea came from, is the
-first plugin to be adapted to it (roadmap stage 2), not a model for this project's design.
+first tool to be integrated, not a model for this project's design.
 
-Keep the kernel minimal and fixed (ADR-012). Build every other part as the smallest thing that
-works today, with room to grow: a minimum rather than an exact limit, a versioned schema, an
-`x-` extension point, a block behind an interface. Later needs then extend a part instead of
-replacing it.
+Architecture in one paragraph (ADR-024 to ADR-027): the **kernel** is the closed verification
+authority and knows no domain and no execution shape; the **Scenario Engine** records and
+replays through drivers; the **workflow** is a replaceable default recipe. A **tool** is a
+manifest-defined unit offering operations (`discover`, `prepare`, optional `context`,
+`diagnose`, `plan`, `switch`) and evidence components (drivers, generators, verifiers); each
+operation is `default`, `refine` or `own`, and is a command reading JSON on stdin. Extensions
+stay in the tool's scope; ATA installs nothing. Scenarios come from many producers; only the
+kernel partitions held-out cases. A user-approved migration contract states what is preserved,
+may differ, must change, is new or out of scope.
+
+Keep the kernel minimal and closed. Build every other part as the smallest thing that works
+today, with room to grow: a minimum rather than an exact limit, a versioned schema, an `x-`
+extension point, a boundary that takes and returns owned data. Promote an internal boundary to a
+public contract only when a second implementation or an independent author needs it. Measure
+success by the code a tool author does not have to write.
 
 ## Read first
 
@@ -19,7 +32,7 @@ replacing it.
 3. [`docs/pitfalls.md`](docs/pitfalls.md): mistakes already made here, each with its rule.
 4. [`docs/STATUS.md`](docs/STATUS.md): what works and how it was checked.
 
-`scripts/fetch-reference.sh` checks out rust-anything, the first plugin to adapt, into
+`scripts/fetch-reference.sh` checks out rust-anything, the first tool to integrate, into
 `.reference/rust-anything`.
 
 ## Checks (all green before any commit)
@@ -63,8 +76,11 @@ Block interface rules:
 
 - Only the kernel writes migration state.
 - A unit becomes `verified` only through the gate event.
-- Agents may propose `accept` / `re-record` / `add-rule`; only the user approves them.
-- The kernel knows no source or target language; language knowledge lives in plugins.
+- Agents and tools may propose decisions and contract changes; only the user approves them.
+- The kernel knows no language, domain or execution shape; that knowledge lives in tools and
+  their components.
+- Only the kernel partitions scenarios into visible and held-out; external verifiers add
+  evidence but never clear a mismatch the kernel found.
 
 ## Spec work
 

@@ -1,6 +1,6 @@
 # ADR-003: Roles are separate; packaging is free
 
-- Status: Accepted
+- Status: Superseded by ADR-025
 - Date: 2026-12-04
 
 ## Decision

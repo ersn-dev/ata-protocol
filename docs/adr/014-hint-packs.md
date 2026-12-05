@@ -1,6 +1,6 @@
 # ADR-014: Pair-specific knowledge lives in optional hint packs
 
-- Status: Accepted
+- Status: Superseded by ADR-025
 - Date: 2026-12-04
 
 ## Decision
