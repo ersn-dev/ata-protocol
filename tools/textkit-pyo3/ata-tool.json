@@ -1,0 +1,59 @@
+{
+  "schema": "urn:ata-protocol:schema:manifest:draft-0",
+  "name": "textkit-pyo3",
+  "version": "0.1.0",
+  "operations": {
+    "discover": {"mode": "own", "command": ["python3", "discover.py"]},
+    "prepare": {"mode": "own", "command": ["python3", "prepare.py"]}
+  },
+  "components": {
+    "drivers": {
+      "original": {
+        "name": "python-function",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": ["python3", "../../drivers/python-function/driver.py"],
+        "files": ["python-function", "default-codec", "rust-anything-codec"],
+        "slots": {
+          "module": "textkit.words",
+          "import_root": "src",
+          "value_codec": "rust-anything-codec",
+          "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+        },
+        "x-env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+      },
+      "port": {
+        "name": "python-function",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": ["python3", "../../drivers/python-function/driver.py"],
+        "files": ["python-function", "default-codec", "rust-anything-codec"],
+        "slots": {
+          "module": "textkit_rs",
+          "import_root": "python",
+          "value_codec": "rust-anything-codec",
+          "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+        },
+        "x-env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+      }
+    }
+  },
+  "files": {
+    "discover": "discover.py",
+    "prepare": "prepare.py",
+    "python-function": "../../drivers/python-function/driver.py",
+    "default-codec": "../../drivers/python-function/codecs/default.py",
+    "rust-anything-codec": "../../drivers/python-function/codecs/rust_anything.py",
+    "textkit-pool": "pools/textkit.jsonl",
+    "textkit-heldout-pool": "pools/textkit-heldout.jsonl"
+  },
+  "x-original-files": {
+    "textkit-init": "src/textkit/__init__.py",
+    "textkit-words": "src/textkit/words.py",
+    "textkit-stack": "src/textkit/stack.py"
+  },
+  "x-scenario-pools": {
+    "textkit": "textkit-pool",
+    "textkit-heldout": "textkit-heldout-pool"
+  }
+}
