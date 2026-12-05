@@ -7,11 +7,15 @@ publish.workspace = true
 
 [dependencies]
 ata-compare = { path = "../compare" }
+ata-engine = { path = "../engine" }
 ata-kernel = { path = "../kernel" }
 ata-plugin-host = { path = "../plugin-host" }
 ata-store-fs = { path = "../store-fs" }
 ata-types = { path = "../types" }
 jiff = { version = "0.2", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true
