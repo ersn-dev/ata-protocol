@@ -67,5 +67,7 @@ an extension stack. Reuse and replace capabilities through the same boundaries w
 
 - ADR-003 is superseded; `context` replaces ADR-014's hint packs. ADR-018 specifies the
   shared interfaces without prescribing an internal layout.
-- Ship the Python function driver and process driver first: working shared capabilities
-  matter more to the initial workload than additional ways to compose or replace them.
+- Prioritize common capabilities that do not depend on a language or technology. The Python
+  function driver and its codecs are reusable reference implementations, not a commitment
+  for ATA to write or maintain equivalents for every language. Language-specific
+  implementations can be developed, shared and reused independently.

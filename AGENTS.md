@@ -16,6 +16,9 @@ SDK. Keep language-, technology- and migration-specific logic with the tools, ne
 kernel. Measure success by the work ATA handles out of the box and how little code,
 configuration and new vocabulary users need.
 
+Reuse existing code and contracts. Keep local changes local; add a crate, abstraction or
+public contract only when a concrete use requires it.
+
 ## Read first
 
 1. [`docs/adr/`](docs/adr/): decisions and their reasons. Do not contradict an accepted decision;
@@ -27,10 +30,11 @@ configuration and new vocabulary users need.
 `scripts/fetch-reference.sh` checks out rust-anything, the first tool to integrate, into
 `.reference/rust-anything`.
 
-Where present, `drivers/` holds language drivers speaking the engine–driver protocol and
-`tools/` holds tool manifests (`ata-tool.json`) and operation commands. The runtime accesses
-them through configuration and protocols, not as Cargo crates. These directories describe
-this checkout's implementation, not architectural layers.
+Where present, `drivers/` holds implementations of the engine–driver protocol, including
+the reusable Python function driver and its reference codecs. `tools/` holds tool manifests
+(`ata-tool.json`) and operation commands. The runtime accesses them through configuration
+and protocols, not as Cargo crates. These directories are not architectural layers;
+language-specific implementations can be developed, shared and reused independently.
 
 ## Checks (all green before any commit)
 
@@ -56,10 +60,10 @@ worth not repeating.
 - `clippy -D warnings` clean. `unsafe` is forbidden (workspace lints).
 - No lifetimes in public APIs; public signatures take and return owned data.
 - No async without an ADR.
-- Every interface has an implementation-independent contract test, run against its
-  embedded implementation and any remote implementation that exists.
+- Test behavior through existing interfaces. Run the same implementation-independent
+  contract tests against interchangeable implementations; do not add an interface for testing.
 
-## Layering
+## Existing workspace dependencies
 
 | Crate | May depend on |
 | --- | --- |
@@ -73,12 +77,11 @@ Add a dependency when code first uses it (Cargo warns on unused ones), and only 
 Dev-dependencies may also use `testkit` and the crate a test exercises (`fake-plugin` tests
 against `plugin-host`, `orchestrator` tests against `runtime`).
 
-Block interface rules:
+Rules at existing block boundaries:
 
 1. Only serializable, owned data crosses an interface: no references, closures or kernel internals.
 2. Calls are coarse-grained: a whole case list, not a single value.
 3. Blocks share no state; the kernel is the sole owner of state.
-4. Dependencies point one way: blocks depend on `types` only.
 
 ## Invariants (never bypass, in any mode or block)
 
@@ -95,4 +98,4 @@ Block interface rules:
 - Schemas are hand-written JSON Schema; Rust types follow them, never the reverse.
 - Conformance tests are language-independent JSON fixtures.
 - The founding draft is input, not the spec; the spec changes only through ADRs.
-- New ideas start in the `x-` namespace.
+- Use `x-` for experimental extensions to an existing format.

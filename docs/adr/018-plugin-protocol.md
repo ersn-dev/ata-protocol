@@ -5,9 +5,10 @@
 
 ## Context
 
-ADR-025 makes the manifest the tool's integration point. Start with shipped capabilities
-and choose other implementations only as needed. This ADR specifies the exchanges, not
-architectural layers or a checklist of extensions.
+ADR-025 makes the manifest the tool's integration point. Start with shipped common
+capabilities; language-specific implementations can be developed, shared and reused
+independently. This ADR specifies exchanges, not architectural layers or a checklist
+of extensions.
 
 ## Decision
 
