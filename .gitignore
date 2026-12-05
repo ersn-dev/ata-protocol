@@ -2,3 +2,4 @@
 /.reference
 /notes
 /.omp
+__pycache__/

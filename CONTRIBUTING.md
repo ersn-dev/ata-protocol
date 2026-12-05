@@ -8,8 +8,8 @@ mechanical ones and CI runs it on every pull request.
 
 ### One logical change per commit, green on its own
 
-Each commit builds and passes `cargo fmt --all --check`, `cargo lint` and
-`cargo test --workspace` by itself; CI checks every commit of a pull request, not only the last.
+Each commit builds and passes the checks listed in [`AGENTS.md`](AGENTS.md#checks-all-green-before-any-commit)
+by itself; CI checks every commit of a pull request, not only the last.
 Pull requests are merged with their commits kept, so `git bisect` works on `main`. Split
 unrelated changes; fold fix-ups into the commit they fix before review ends.
 
@@ -30,8 +30,8 @@ Signed-off-by: Full Name <email>
   to a schema, wire format or public API, explained in the body.
 - **Types:** `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
 - **Scopes:** a crate (`types`, `kernel`, `compare`, `store-fs`, `plugin-host`, `orchestrator`,
-  `cli`, `mcp`) or an area (`spec`, `schema`, `conformance`, `adr`, `pdk`, `deps`). Omit the scope
-  only when a change has none of these.
+  `cli`, `mcp`), a component outside the workspace (`python-driver`) or an area (`spec`, `schema`,
+  `conformance`, `adr`, `pdk`, `deps`). Omit the scope only when a change has none of these.
 - **Body:** why the change is needed and what it trades off. Wrap at 72 characters.
 
 ### Trailers

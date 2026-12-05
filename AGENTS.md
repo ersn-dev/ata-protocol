@@ -41,6 +41,7 @@ success by the code a tool author does not have to write.
 cargo fmt --all --check
 cargo lint            # alias: clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'
 ```
 
 Update `docs/STATUS.md` when what works changes, and `docs/pitfalls.md` when you fix a mistake
