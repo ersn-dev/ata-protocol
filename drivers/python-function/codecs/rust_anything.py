@@ -1,4 +1,4 @@
-"""rust-anything import profile codec (notes/formats/scenario.md, adapter rules 1-4).
+"""rust-anything import profile codec (profile rules: tests/import_rust_anything.py).
 
 The default codec plus the values rust-anything 47d5302's Python recorder distinguishes:
 

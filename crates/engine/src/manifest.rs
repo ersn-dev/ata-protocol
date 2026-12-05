@@ -7,7 +7,7 @@ use std::{
 
 use ata_types::json::{
     digest,
-    serde_json::{Value as Json, json},
+    serde_json::{Map, Value as Json, json},
 };
 
 use crate::{
@@ -41,6 +41,8 @@ pub(crate) struct Driver {
     command: Argv,
     files: BTreeSet<String>,
     pub(crate) slots: Json,
+    /// `initialize` bindings: this driver's files, resolved to absolute paths.
+    pub(crate) bindings: Json,
     env: BTreeMap<String, String>,
     config_digest: String,
 }
@@ -105,9 +107,9 @@ impl Manifest {
             );
         }
         let drivers = wire::fields(&components["drivers"], &["original", "port"], &[], true)?;
-        let original = Driver::read(&drivers["original"], &directory, &files, &locks)
+        let original = Driver::read(&drivers["original"], &directory, &files)
             .map_err(|err| format!("original driver: {err}"))?;
-        let port = Driver::read(&drivers["port"], &directory, &files, &locks)
+        let port = Driver::read(&drivers["port"], &directory, &files)
             .map_err(|err| format!("port driver: {err}"))?;
         let originals = fields
             .get("x-original-files")
@@ -239,13 +241,9 @@ impl Manifest {
         let mut original = BTreeMap::new();
         hash_bindings(&mut original, &self.originals, root, "original.")?;
         for key in &self.original.files {
-            let (role, path) = match self.files.get(key) {
-                Some(path) => ("file", path),
-                None => ("lock", &self.locks[key]),
-            };
             original.insert(
-                format!("{role}.{key}"),
-                byte_digest(&self.directory.join(path))?,
+                format!("file.{key}"),
+                byte_digest(&self.directory.join(&self.files[key]))?,
             );
         }
         wire::json_digest(
@@ -283,12 +281,7 @@ fn require_empty(value: Option<&Json>, field: &str) -> Result<(), String> {
 }
 
 impl Driver {
-    fn read(
-        json: &Json,
-        directory: &Path,
-        files: &Bindings,
-        locks: &Bindings,
-    ) -> Result<Self, String> {
+    fn read(json: &Json, directory: &Path, files: &Bindings) -> Result<Self, String> {
         let fields = wire::fields(
             json,
             &["name", "version", "execution", "command", "files", "slots"],
@@ -302,36 +295,32 @@ impl Driver {
         let version = wire::text(&fields["version"], "driver version")?.to_owned();
         let command = Argv::read(&fields["command"])?;
         let mut bound = BTreeSet::new();
+        let mut resolved = Map::new();
         for item in wire::list(&fields["files"], "driver files")? {
             let key = wire::text(item, "driver file binding")?;
-            match (files.contains_key(key), locks.contains_key(key)) {
-                (false, false) => return Err(format!("unknown driver file binding {key:?}")),
-                (true, true) => return Err(format!("ambiguous driver file binding {key:?}")),
-                _ if !bound.insert(key.to_owned()) => {
-                    return Err(format!("duplicate driver file binding {key:?}"));
-                }
-                _ => (),
+            let path = files
+                .get(key)
+                .ok_or_else(|| format!("unknown driver file binding {key:?}"))?;
+            if !bound.insert(key.to_owned()) {
+                return Err(format!("duplicate driver file binding {key:?}"));
             }
+            let path = directory.join(path);
+            let path = path
+                .to_str()
+                .ok_or_else(|| format!("driver file binding {key:?} path must be UTF-8"))?;
+            resolved.insert(key.to_owned(), json!(path));
         }
         if bound.is_empty() {
             return Err("driver files must not be empty".into());
         }
-        bound_command(
-            &command,
-            directory,
-            bound
-                .iter()
-                .filter_map(|key| files.get(key).or_else(|| locks.get(key))),
-        )?;
-        let mut slots = fields["slots"].clone();
-        let slots_map = slots
-            .as_object_mut()
-            .ok_or("driver slots must be an object")?;
+        bound_command(&command, directory, bound.iter().map(|key| &files[key]))?;
+        let slots = fields["slots"].clone();
+        let slots_map = slots.as_object().ok_or("driver slots must be an object")?;
         let supported = slots_map
-            .remove("observations")
+            .get("observations")
             .ok_or("driver must declare its observations")?;
         let mut observations = BTreeSet::new();
-        for item in wire::list(&supported, "declared observations")? {
+        for item in wire::list(supported, "declared observations")? {
             let item = wire::text(item, "observation")?;
             if !(item == "result" || ata_types::trace::is_observation_name(item))
                 || !observations.insert(item)
@@ -344,23 +333,13 @@ impl Driver {
                 "driver is missing declared observation {missing:?}"
             ));
         }
-        if let Some(codec) = slots_map.get_mut("value_codec") {
+        if let Some(codec) = slots_map.get("value_codec") {
             let binding = wire::text(codec, "value_codec binding")?;
             if !bound.contains(binding) {
                 return Err(format!(
                     "value_codec refers to unbound driver file {binding:?}"
                 ));
             }
-            let path = files
-                .get(binding)
-                .or_else(|| locks.get(binding))
-                .expect("validated binding");
-            *codec = json!(
-                directory
-                    .join(path)
-                    .to_str()
-                    .ok_or("value_codec path must be UTF-8")?
-            );
         }
         let mut env = BTreeMap::new();
         if let Some(vars) = fields.get("x-env") {
@@ -378,6 +357,7 @@ impl Driver {
             command,
             files: bound,
             slots,
+            bindings: json!({"files": resolved, "lock_files": {}, "artifacts": {}}),
             env,
             config_digest: wire::json_digest(json)?,
         })

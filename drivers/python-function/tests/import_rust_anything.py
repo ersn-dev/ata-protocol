@@ -1,8 +1,16 @@
 """Import rust-anything function recordings (cases.jsonl rows) as ATA scenarios.
 
-Implements the rust-anything adapter profile of notes/formats/scenario.md (rules 1-4) and the
-import-profile change of notes/formats/driver.md: an omitted `args_after` / `kwargs_after` is
-reconstructed from the row's own encoded arguments and an absent `stdout` is empty bytes.
+Implements the rust-anything import profile. Scenario and observation records follow ADR-016.
+
+1. A function row (`fn`, `args`, optional `kwargs`, exactly one of `ok` / `error`) becomes one
+   scenario: a single `call` step whose input is the `fn` / `args` / `kwargs` map, observed at
+   point `after-call` after step 0 (`result` only, or all four components for a `post` row).
+2. Archive values map to ADR-015 values; `$undefined`, `$tuple` and `$set` become the
+   `$x-rust-anything-*` extension values (see codecs/rust_anything.py).
+3. In a `post` row, an omitted `args_after` / `kwargs_after` is reconstructed from the row's own
+   encoded arguments and an absent `stdout` is empty bytes.
+4. An error row's kind comes from its class (`error_type`, else the text before the first `:`
+   in `error`); the message is diagnostic.
 
 A corpus directory written by `write_corpus` holds:
 
@@ -252,7 +260,7 @@ def _core(tag, p):
     raise AssertionError(tag)
 
 
-# --- rust-anything archive values (scenario.md adapter rule 2) ------------------------------------
+# --- rust-anything archive values (profile rule 2) ------------------------------------------------
 
 
 class Unsupported(ValueError):
@@ -304,7 +312,7 @@ def _archive_tag(key, inner):
 
 
 def error_parts(row):
-    """(class, message) of an error row (adapter rule 4)."""
+    """(class, message) of an error row (profile rule 4)."""
     text = row["error"]
     if "error_type" in row:
         return row["error_type"], text
@@ -364,7 +372,7 @@ def import_file(path):
     dict of scenario_id -> body (first occurrence), expected one observation record per imported
     row with its row link, unsupported a list of (line, reason), effect_rows the number of rows
     where rust-anything recorded `args_after`, `kwargs_after` or `stdout` (the other rows' effect
-    expectations are reconstructed from their inputs under adapter rule 3)."""
+    expectations are reconstructed from their inputs under profile rule 3)."""
     with open(path, "rb") as f:
         data = f.read()
     digest = sha256_tag(data)

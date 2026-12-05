@@ -3,7 +3,7 @@
     run_equivalence.py CORPUS_DIR [--timeout SECONDS]
 
 CORPUS_DIR is written by import_rust_anything.py. The harness starts `driver.py` once (side
-`original`, slots `module` / `import_root` from corpus.json, `value_codec` =
+`original`, slots `module` / `import_root` from corpus.json, `value_codec` naming the bound
 codecs/rust_anything.py), sends every scenario of scenarios.jsonl in one `execute`, and compares
 each row of expected.jsonl with the observation returned for its scenario id: `result` (ok values
 by canonical ADR-015 text, errors by `kind` only), `args_after`, `x-kwargs-after` and `stdout`.
@@ -24,7 +24,16 @@ import import_rust_anything as ira  # noqa: E402
 
 DRIVER_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DRIVER = os.path.join(DRIVER_ROOT, "driver.py")
-CODEC = "codecs/rust_anything.py"
+CODEC = os.path.join(DRIVER_ROOT, "codecs", "rust_anything.py")
+BINDINGS = {
+    "files": {
+        "python-function": DRIVER,
+        "default-codec": os.path.join(DRIVER_ROOT, "codecs", "default.py"),
+        "rust-anything-codec": CODEC,
+    },
+    "lock_files": {},
+    "artifacts": {},
+}
 COMPARED = ("args_after", "x-kwargs-after", "stdout")
 
 
@@ -164,7 +173,7 @@ def run(corpus_dir, timeout=600.0):
     slots = {
         "module": corpus["slots"]["module"],
         "import_root": os.path.relpath(os.path.join(corpus_dir, corpus["slots"]["import_root"]), DRIVER_ROOT),
-        "value_codec": CODEC,
+        "value_codec": "rust-anything-codec",
     }
     report = {
         "corpus": corpus_dir,
@@ -185,7 +194,13 @@ def run(corpus_dir, timeout=600.0):
     try:
         init = driver.call(
             "initialize",
-            {"protocols": ["ata-driver/0"], "side": "original", "root": DRIVER_ROOT, "slots": slots},
+            {
+                "protocols": ["ata-driver/0"],
+                "side": "original",
+                "root": DRIVER_ROOT,
+                "slots": slots,
+                "bindings": BINDINGS,
+            },
         )
         report["initialize"] = init
         if init.get("x-pid") != driver.proc.pid:
@@ -294,7 +309,7 @@ def format_report(report):
     out.append(
         f"effect evidence: rust-anything recorded args_after/kwargs_after/stdout in "
         f"{report['effect_rows']} of {report['rows']} rows; the other rows' effect expectations are "
-        f"reconstructed from their inputs (adapter rule 3) and show only round-trip/no-mutation"
+        f"reconstructed from their inputs (import profile rule 3) and show only round-trip/no-mutation"
     )
     return "\n".join(out)
 

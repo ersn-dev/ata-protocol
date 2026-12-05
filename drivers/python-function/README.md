@@ -1,8 +1,9 @@
 # Python function driver
 
 Runs one Python callable per scenario for ATA's Scenario Engine. Protocol `ata-driver/0`
-(JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Specification:
-[`notes/formats/driver.md`](../../notes/formats/driver.md). Standard library only, Python ≥ 3.11.
+(JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Specification: ADR-018
+([`docs/adr/018-plugin-protocol.md`](../../docs/adr/018-plugin-protocol.md)); scenario and
+observation records: ADR-016. Standard library only, Python ≥ 3.11.
 
 ## Usage
 
@@ -13,14 +14,14 @@ PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 python3 drivers/python-function/drive
 The launcher sets both environment variables. One process serves one side of one session:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver/0"],"side":"original","root":"/abs/project","slots":{"module":"textkit.words","import_root":"src"}}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver/0"],"side":"original","root":"/abs/project","slots":{"module":"textkit.words","import_root":"src","value_codec":"rust-anything-codec"},"bindings":{"files":{"python-function":"/abs/drivers/python-function/driver.py","default-codec":"/abs/drivers/python-function/codecs/default.py","rust-anything-codec":"/abs/drivers/python-function/codecs/rust_anything.py"},"lock_files":{},"artifacts":{}}}}
 {"jsonrpc":"2.0","id":2,"method":"execute","params":{"scenarios":[{"scenario_id":"sha256:…","body":{"steps":[{"action":"call","input":{"$map":[["fn","slugify"],["args",["a b"]]]}}],"points":{"after-call":{"after_step":0,"components":["result","stdout"]}}}}]}}
 {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
 ```
 
-- `initialize` loads the codec and imports the module, and returns `protocol`, `name`,
-  `version`, `execution`, `observations` (`result`, `args_after`, `x-kwargs-after`, `stdout`)
-  and `x-pid`.
+- `initialize` validates `bindings`, loads the codec and imports the module, and returns
+  `protocol`, `name`, `version`, `execution`, `observations` (`result`, `args_after`,
+  `x-kwargs-after`, `stdout`) and `x-pid`.
 - `execute` returns `observations` (records with `schema`, `scenario_id`, `point`,
   `observation`; in request order, point order within a scenario) and `failures`
   (`{scenario_id, reason}`). `scenario_id` is echoed, never recomputed.
@@ -34,9 +35,16 @@ Every reply is one line of RFC 8785 canonical JSON with ADR-015 canonical values
 | --- | --- |
 | `module` | Import name of the module whose attributes are called. Required. |
 | `import_root` | Directory prepended to `sys.path`, relative to `root`. |
-| `value_codec` | Python file implementing the codec ABI, relative to `root`. Absent: `codecs/default.py`. |
+| `value_codec` | Key of `bindings.files` naming a Python file that implements the codec ABI. Absent: `codecs/default.py`. |
+| `observations` | Observation names the manifest declares; each must be one this driver supports. |
 
 Other slot names are refused unless they start with `x-`.
+
+## Bindings
+
+`bindings` is required and has exactly `files`, `lock_files` and `artifacts`, each a map from
+the manifest-local binding key to a resolved absolute path. The engine passes only this driver's
+bindings. The driver reads only the file that `value_codec` names.
 
 ## Calls
 
@@ -65,7 +73,7 @@ encode) becomes a `failures` entry and yields no record.
 | -32700 | Line is not UTF-8 or not strict JSON (duplicate member, `NaN`, …); `id` is `null`. |
 | -32600 | Not a JSON-RPC 2.0 request object (batches included). |
 | -32601 | Unknown method. |
-| -32602 | Invalid params (missing protocol, bad slot, malformed scenario envelope or id). |
+| -32602 | Invalid params (missing protocol, bad slot or binding, malformed scenario envelope or id). |
 | -32000 | Session state: `execute` before `initialize`, second `initialize`. |
 | -32001 | Infrastructure: the codec or the module cannot be loaded. |
 
@@ -78,7 +86,7 @@ A Python file defining:
 - `to_value(obj) -> JSON`: a valid ADR-015 value; raising means unrepresentable.
 - `from_value(json) -> obj`: the JSON as the strict reader yields it: `int` for integer tokens,
   `float` for tokens with a fraction or exponent and for `-0`. Raising means undecodable.
-- `error_kind(exc) -> str`: `error` or an `x-` name (CONTRACT.md rule 3).
+- `error_kind(exc) -> str`: `error` or an `x-` name (ADR-016).
 - optional `call_args(fn, args, kwargs) -> (list, dict)`: the objects actually passed to `fn`,
   given the decoded arguments. `args_after` / `x-kwargs-after` still report the decoded objects.
 
@@ -87,7 +95,8 @@ Codecs in this directory:
 - `codecs/default.py`: None, bool, int (short or `$int`), float (`$float`, incl. `NaN`, `inf`,
   `-inf`, `-0`), str, bytes, list, dict (`$map`, insertion order, keys any encodable value).
   Kinds are `x-python-` + hex of the qualified class name's UTF-8.
-- `codecs/rust_anything.py`: rust-anything 47d5302 import profile (scenario.md adapter rules).
+- `codecs/rust_anything.py`: rust-anything 47d5302 import profile (rules in
+  `tests/import_rust_anything.py`).
   Adds `$x-rust-anything-undefined` (an omitted argument), `$x-rust-anything-tuple`,
   `$x-rust-anything-set` (elements sorted by canonical text; a set whose elements encode equal,
   such as two distinct NaN objects, is unrepresentable), bytearray/memoryview as `$bytes`.
