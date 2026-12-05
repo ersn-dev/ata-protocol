@@ -1,0 +1,178 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "src/effects/",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "effects-rs",
+  "exports": [
+    {
+      "name": "append_count",
+      "file": "src/effects/ops.py",
+      "line": 11,
+      "params": [
+        {
+          "name": "items",
+          "ts_type": "int[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "value",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "int",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "mutates": [
+        "items"
+      ]
+    },
+    {
+      "name": "set_flag",
+      "file": "src/effects/ops.py",
+      "line": 17,
+      "params": [
+        {
+          "name": "table",
+          "ts_type": "Record<string, int>",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "key",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "undefined",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "mutates": [
+        "table"
+      ]
+    },
+    {
+      "name": "tag_meta",
+      "file": "src/effects/ops.py",
+      "line": 22,
+      "params": [
+        {
+          "name": "name",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "meta",
+          "ts_type": "Record<string, string>",
+          "optional": false,
+          "rest": false,
+          "keyword_only": true
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "mutates": [
+        "meta"
+      ]
+    },
+    {
+      "name": "echo_text",
+      "file": "src/effects/ops.py",
+      "line": 29,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "int",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "prints": true
+    },
+    {
+      "name": "write_no_newline",
+      "file": "src/effects/ops.py",
+      "line": 36,
+      "params": [
+        {
+          "name": "text",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "int",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "prints": true
+    },
+    {
+      "name": "print_then_raise",
+      "file": "src/effects/ops.py",
+      "line": 41,
+      "params": [
+        {
+          "name": "count",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "int",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "prints": true
+    },
+    {
+      "name": "mutate_then_raise",
+      "file": "src/effects/ops.py",
+      "line": 49,
+      "params": [
+        {
+          "name": "items",
+          "ts_type": "string[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "limit",
+          "ts_type": "int",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "int",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false,
+      "mutates": [
+        "items"
+      ]
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

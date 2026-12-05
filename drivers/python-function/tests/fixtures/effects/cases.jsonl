@@ -1,0 +1,1286 @@
+{"fn": "append_count", "args": [[42], 2147483647], "ok": 2, "post": true, "args_after": [[42, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[7, -2147483648, 2147483647], 9223372036854775807], "ok": 4, "post": true, "args_after": [[7, -2147483648, 2147483647, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[42, -1, 1], -100], "ok": 4, "post": true, "args_after": [[42, -1, 1, -100], -100]}
+{"fn": "append_count", "args": [[255, 9223372036854775807], 100], "ok": 3, "post": true, "args_after": [[255, {"$int": "9223372036854775807"}, 100], 100]}
+{"fn": "append_count", "args": [[], 100], "ok": 1, "post": true, "args_after": [[100], 100]}
+{"fn": "append_count", "args": [[], 9223372036854775807], "ok": 1, "post": true, "args_after": [[{"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[2, 2], -1], "ok": 3, "post": true, "args_after": [[2, 2, -1], -1]}
+{"fn": "append_count", "args": [[1, 42], -2147483648], "ok": 3, "post": true, "args_after": [[1, 42, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[42, -2147483648, -1], -100], "ok": 4, "post": true, "args_after": [[42, -2147483648, -1, -100], -100]}
+{"fn": "append_count", "args": [[42], -100], "ok": 2, "post": true, "args_after": [[42, -100], -100]}
+{"fn": "append_count", "args": [[2147483647], 2147483647], "ok": 2, "post": true, "args_after": [[2147483647, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[-100], 100], "ok": 2, "post": true, "args_after": [[-100, 100], 100]}
+{"fn": "append_count", "args": [[42], 9223372036854775807], "ok": 2, "post": true, "args_after": [[42, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[], 1], "ok": 1, "post": true, "args_after": [[1], 1]}
+{"fn": "append_count", "args": [[], 255], "ok": 1, "post": true, "args_after": [[255], 255]}
+{"fn": "append_count", "args": [[], 7], "ok": 1, "post": true, "args_after": [[7], 7]}
+{"fn": "append_count", "args": [[1], 2], "ok": 2, "post": true, "args_after": [[1, 2], 2]}
+{"fn": "append_count", "args": [[0, 2147483647, 2147483647], 9223372036854775807], "ok": 4, "post": true, "args_after": [[0, 2147483647, 2147483647, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[2, 9223372036854775807], 255], "ok": 3, "post": true, "args_after": [[2, {"$int": "9223372036854775807"}, 255], 255]}
+{"fn": "append_count", "args": [[7, -1], -2147483648], "ok": 3, "post": true, "args_after": [[7, -1, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[2147483647, 7, 100], 7], "ok": 4, "post": true, "args_after": [[2147483647, 7, 100, 7], 7]}
+{"fn": "append_count", "args": [[-100, -100, 255], 2147483647], "ok": 4, "post": true, "args_after": [[-100, -100, 255, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[7], 42], "ok": 2, "post": true, "args_after": [[7, 42], 42]}
+{"fn": "append_count", "args": [[2147483647, 42, 100], 0], "ok": 4, "post": true, "args_after": [[2147483647, 42, 100, 0], 0]}
+{"fn": "append_count", "args": [[], -2147483648], "ok": 1, "post": true, "args_after": [[-2147483648], -2147483648]}
+{"fn": "append_count", "args": [[-100], 9223372036854775807], "ok": 2, "post": true, "args_after": [[-100, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[], -100], "ok": 1, "post": true, "args_after": [[-100], -100]}
+{"fn": "append_count", "args": [[2, 9223372036854775807], 2147483647], "ok": 3, "post": true, "args_after": [[2, {"$int": "9223372036854775807"}, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[], -1], "ok": 1, "post": true, "args_after": [[-1], -1]}
+{"fn": "append_count", "args": [[100], -1], "ok": 2, "post": true, "args_after": [[100, -1], -1]}
+{"fn": "append_count", "args": [[2, -2147483648, 7], -2147483648], "ok": 4, "post": true, "args_after": [[2, -2147483648, 7, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[100], 2147483647], "ok": 2, "post": true, "args_after": [[100, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[42, 100], 2], "ok": 3, "post": true, "args_after": [[42, 100, 2], 2]}
+{"fn": "append_count", "args": [[7], 2], "ok": 2, "post": true, "args_after": [[7, 2], 2]}
+{"fn": "append_count", "args": [[2147483647, 9223372036854775807], 7], "ok": 3, "post": true, "args_after": [[2147483647, {"$int": "9223372036854775807"}, 7], 7]}
+{"fn": "append_count", "args": [[-1], 255], "ok": 2, "post": true, "args_after": [[-1, 255], 255]}
+{"fn": "append_count", "args": [[2147483647], 2], "ok": 2, "post": true, "args_after": [[2147483647, 2], 2]}
+{"fn": "append_count", "args": [[7, 9223372036854775807, 0], 2147483647], "ok": 4, "post": true, "args_after": [[7, {"$int": "9223372036854775807"}, 0, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[-100, 7, 1], 0], "ok": 4, "post": true, "args_after": [[-100, 7, 1, 0], 0]}
+{"fn": "append_count", "args": [[], 0], "ok": 1, "post": true, "args_after": [[0], 0]}
+{"fn": "append_count", "args": [[100, 100], -100], "ok": 3, "post": true, "args_after": [[100, 100, -100], -100]}
+{"fn": "append_count", "args": [[], 42], "ok": 1, "post": true, "args_after": [[42], 42]}
+{"fn": "append_count", "args": [[-100], -1], "ok": 2, "post": true, "args_after": [[-100, -1], -1]}
+{"fn": "append_count", "args": [[100, 9223372036854775807, 9223372036854775807], -2147483648], "ok": 4, "post": true, "args_after": [[100, {"$int": "9223372036854775807"}, {"$int": "9223372036854775807"}, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[0], 7], "ok": 2, "post": true, "args_after": [[0, 7], 7]}
+{"fn": "append_count", "args": [[-1, 255, 0], 7], "ok": 4, "post": true, "args_after": [[-1, 255, 0, 7], 7]}
+{"fn": "append_count", "args": [[0, 42], -1], "ok": 3, "post": true, "args_after": [[0, 42, -1], -1]}
+{"fn": "append_count", "args": [[-2147483648, 9223372036854775807], -2147483648], "ok": 3, "post": true, "args_after": [[-2147483648, {"$int": "9223372036854775807"}, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[9223372036854775807, 0], 42], "ok": 3, "post": true, "args_after": [[{"$int": "9223372036854775807"}, 0, 42], 42]}
+{"fn": "append_count", "args": [[-2147483648, 100], 100], "ok": 3, "post": true, "args_after": [[-2147483648, 100, 100], 100]}
+{"fn": "append_count", "args": [[-2147483648, 100], 0], "ok": 3, "post": true, "args_after": [[-2147483648, 100, 0], 0]}
+{"fn": "append_count", "args": [[-2147483648, -100, 255], 7], "ok": 4, "post": true, "args_after": [[-2147483648, -100, 255, 7], 7]}
+{"fn": "append_count", "args": [[2], 9223372036854775807], "ok": 2, "post": true, "args_after": [[2, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[1, 1, 255], 255], "ok": 4, "post": true, "args_after": [[1, 1, 255, 255], 255]}
+{"fn": "append_count", "args": [[1], 7], "ok": 2, "post": true, "args_after": [[1, 7], 7]}
+{"fn": "append_count", "args": [[9223372036854775807, -2147483648], 1], "ok": 3, "post": true, "args_after": [[{"$int": "9223372036854775807"}, -2147483648, 1], 1]}
+{"fn": "append_count", "args": [[-2147483648, -100], 1], "ok": 3, "post": true, "args_after": [[-2147483648, -100, 1], 1]}
+{"fn": "append_count", "args": [[7, 0, 1], 1], "ok": 4, "post": true, "args_after": [[7, 0, 1, 1], 1]}
+{"fn": "append_count", "args": [[9223372036854775807, 1], 100], "ok": 3, "post": true, "args_after": [[{"$int": "9223372036854775807"}, 1, 100], 100]}
+{"fn": "append_count", "args": [[0, 9223372036854775807, 42], 0], "ok": 4, "post": true, "args_after": [[0, {"$int": "9223372036854775807"}, 42, 0], 0]}
+{"fn": "append_count", "args": [[2, 1, 1], -100], "ok": 4, "post": true, "args_after": [[2, 1, 1, -100], -100]}
+{"fn": "append_count", "args": [[-100], -100], "ok": 2, "post": true, "args_after": [[-100, -100], -100]}
+{"fn": "append_count", "args": [[100], 2], "ok": 2, "post": true, "args_after": [[100, 2], 2]}
+{"fn": "append_count", "args": [[7], 7], "ok": 2, "post": true, "args_after": [[7, 7], 7]}
+{"fn": "append_count", "args": [[100, 255, 2147483647], -2147483648], "ok": 4, "post": true, "args_after": [[100, 255, 2147483647, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[2147483647, 255], 0], "ok": 3, "post": true, "args_after": [[2147483647, 255, 0], 0]}
+{"fn": "append_count", "args": [[100, 100, 9223372036854775807], -1], "ok": 4, "post": true, "args_after": [[100, 100, {"$int": "9223372036854775807"}, -1], -1]}
+{"fn": "append_count", "args": [[2147483647], -2147483648], "ok": 2, "post": true, "args_after": [[2147483647, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[100, 9223372036854775807], -1], "ok": 3, "post": true, "args_after": [[100, {"$int": "9223372036854775807"}, -1], -1]}
+{"fn": "append_count", "args": [[-100], 42], "ok": 2, "post": true, "args_after": [[-100, 42], 42]}
+{"fn": "append_count", "args": [[255], -1], "ok": 2, "post": true, "args_after": [[255, -1], -1]}
+{"fn": "append_count", "args": [[255, 0], 2], "ok": 3, "post": true, "args_after": [[255, 0, 2], 2]}
+{"fn": "append_count", "args": [[2147483647, -1], 1], "ok": 3, "post": true, "args_after": [[2147483647, -1, 1], 1]}
+{"fn": "append_count", "args": [[7, 2], 1], "ok": 3, "post": true, "args_after": [[7, 2, 1], 1]}
+{"fn": "append_count", "args": [[9223372036854775807], -2147483648], "ok": 2, "post": true, "args_after": [[{"$int": "9223372036854775807"}, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[42, -1], -2147483648], "ok": 3, "post": true, "args_after": [[42, -1, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[-2147483648, 42], -1], "ok": 3, "post": true, "args_after": [[-2147483648, 42, -1], -1]}
+{"fn": "append_count", "args": [[1, 1, 255], -1], "ok": 4, "post": true, "args_after": [[1, 1, 255, -1], -1]}
+{"fn": "append_count", "args": [[1, 255, -2147483648], 1], "ok": 4, "post": true, "args_after": [[1, 255, -2147483648, 1], 1]}
+{"fn": "append_count", "args": [[], 2], "ok": 1, "post": true, "args_after": [[2], 2]}
+{"fn": "append_count", "args": [[42, 1, 2], 2147483647], "ok": 4, "post": true, "args_after": [[42, 1, 2, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[100, 42, 255], 9223372036854775807], "ok": 4, "post": true, "args_after": [[100, 42, 255, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[2147483647], 42], "ok": 2, "post": true, "args_after": [[2147483647, 42], 42]}
+{"fn": "append_count", "args": [[0], -100], "ok": 2, "post": true, "args_after": [[0, -100], -100]}
+{"fn": "append_count", "args": [[255], 255], "ok": 2, "post": true, "args_after": [[255, 255], 255]}
+{"fn": "append_count", "args": [[], 2147483647], "ok": 1, "post": true, "args_after": [[2147483647], 2147483647]}
+{"fn": "append_count", "args": [[1], 255], "ok": 2, "post": true, "args_after": [[1, 255], 255]}
+{"fn": "append_count", "args": [[2147483647], -100], "ok": 2, "post": true, "args_after": [[2147483647, -100], -100]}
+{"fn": "append_count", "args": [[0, 42, 42], 9223372036854775807], "ok": 4, "post": true, "args_after": [[0, 42, 42, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[2147483647, 1, 9223372036854775807], -100], "ok": 4, "post": true, "args_after": [[2147483647, 1, {"$int": "9223372036854775807"}, -100], -100]}
+{"fn": "append_count", "args": [[9223372036854775807], 2147483647], "ok": 2, "post": true, "args_after": [[{"$int": "9223372036854775807"}, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[42, 7], 42], "ok": 3, "post": true, "args_after": [[42, 7, 42], 42]}
+{"fn": "append_count", "args": [[2], 42], "ok": 2, "post": true, "args_after": [[2, 42], 42]}
+{"fn": "append_count", "args": [[7], 1], "ok": 2, "post": true, "args_after": [[7, 1], 1]}
+{"fn": "append_count", "args": [[-1, 2], 0], "ok": 3, "post": true, "args_after": [[-1, 2, 0], 0]}
+{"fn": "append_count", "args": [[255], 100], "ok": 2, "post": true, "args_after": [[255, 100], 100]}
+{"fn": "append_count", "args": [[9223372036854775807, 100], 1], "ok": 3, "post": true, "args_after": [[{"$int": "9223372036854775807"}, 100, 1], 1]}
+{"fn": "append_count", "args": [[2147483647], 100], "ok": 2, "post": true, "args_after": [[2147483647, 100], 100]}
+{"fn": "append_count", "args": [[-100], -2147483648], "ok": 2, "post": true, "args_after": [[-100, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[-100], 2], "ok": 2, "post": true, "args_after": [[-100, 2], 2]}
+{"fn": "append_count", "args": [[-1, 7, 1], 42], "ok": 4, "post": true, "args_after": [[-1, 7, 1, 42], 42]}
+{"fn": "append_count", "args": [[100, -2147483648], 2147483647], "ok": 3, "post": true, "args_after": [[100, -2147483648, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[-100, 9223372036854775807], 100], "ok": 3, "post": true, "args_after": [[-100, {"$int": "9223372036854775807"}, 100], 100]}
+{"fn": "append_count", "args": [[-1, 0, 9223372036854775807], 9223372036854775807], "ok": 4, "post": true, "args_after": [[-1, 0, {"$int": "9223372036854775807"}, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[-100, 100], 255], "ok": 3, "post": true, "args_after": [[-100, 100, 255], 255]}
+{"fn": "append_count", "args": [[255, 2], 0], "ok": 3, "post": true, "args_after": [[255, 2, 0], 0]}
+{"fn": "append_count", "args": [[2147483647, 100], -2147483648], "ok": 3, "post": true, "args_after": [[2147483647, 100, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[-100], 7], "ok": 2, "post": true, "args_after": [[-100, 7], 7]}
+{"fn": "append_count", "args": [[42, 2147483647, 9223372036854775807], 7], "ok": 4, "post": true, "args_after": [[42, 2147483647, {"$int": "9223372036854775807"}, 7], 7]}
+{"fn": "append_count", "args": [[0, -100, 7], 0], "ok": 4, "post": true, "args_after": [[0, -100, 7, 0], 0]}
+{"fn": "append_count", "args": [[255], 2147483647], "ok": 2, "post": true, "args_after": [[255, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[-2147483648, -2147483648], 2], "ok": 3, "post": true, "args_after": [[-2147483648, -2147483648, 2], 2]}
+{"fn": "append_count", "args": [[-1], 2147483647], "ok": 2, "post": true, "args_after": [[-1, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[-100, 100], 100], "ok": 3, "post": true, "args_after": [[-100, 100, 100], 100]}
+{"fn": "append_count", "args": [[2], -2147483648], "ok": 2, "post": true, "args_after": [[2, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[9223372036854775807, -100], 9223372036854775807], "ok": 3, "post": true, "args_after": [[{"$int": "9223372036854775807"}, -100, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[255, 7], 2147483647], "ok": 3, "post": true, "args_after": [[255, 7, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[2147483647, 7], 2147483647], "ok": 3, "post": true, "args_after": [[2147483647, 7, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[1, 9223372036854775807, 9223372036854775807], 9223372036854775807], "ok": 4, "post": true, "args_after": [[1, {"$int": "9223372036854775807"}, {"$int": "9223372036854775807"}, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[-100, -2147483648, 255], 1], "ok": 4, "post": true, "args_after": [[-100, -2147483648, 255, 1], 1]}
+{"fn": "append_count", "args": [[255, -1], 0], "ok": 3, "post": true, "args_after": [[255, -1, 0], 0]}
+{"fn": "append_count", "args": [[7, -2147483648, 9223372036854775807], 9223372036854775807], "ok": 4, "post": true, "args_after": [[7, -2147483648, {"$int": "9223372036854775807"}, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[100], -100], "ok": 2, "post": true, "args_after": [[100, -100], -100]}
+{"fn": "append_count", "args": [[-100, 9223372036854775807, 7], 2], "ok": 4, "post": true, "args_after": [[-100, {"$int": "9223372036854775807"}, 7, 2], 2]}
+{"fn": "append_count", "args": [[-1, 0], -100], "ok": 3, "post": true, "args_after": [[-1, 0, -100], -100]}
+{"fn": "append_count", "args": [[1, 9223372036854775807], 1], "ok": 3, "post": true, "args_after": [[1, {"$int": "9223372036854775807"}, 1], 1]}
+{"fn": "append_count", "args": [[9223372036854775807, 1, 42], 0], "ok": 4, "post": true, "args_after": [[{"$int": "9223372036854775807"}, 1, 42, 0], 0]}
+{"fn": "append_count", "args": [[-1, 2147483647], 7], "ok": 3, "post": true, "args_after": [[-1, 2147483647, 7], 7]}
+{"fn": "append_count", "args": [[1, -100, 0], -100], "ok": 4, "post": true, "args_after": [[1, -100, 0, -100], -100]}
+{"fn": "append_count", "args": [[2, -100, 255], 2147483647], "ok": 4, "post": true, "args_after": [[2, -100, 255, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[255], 9223372036854775807], "ok": 2, "post": true, "args_after": [[255, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[1, 7], 0], "ok": 3, "post": true, "args_after": [[1, 7, 0], 0]}
+{"fn": "append_count", "args": [[-1, -100], 7], "ok": 3, "post": true, "args_after": [[-1, -100, 7], 7]}
+{"fn": "append_count", "args": [[255, 2], 2147483647], "ok": 3, "post": true, "args_after": [[255, 2, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[-100, 2, 42], 42], "ok": 4, "post": true, "args_after": [[-100, 2, 42, 42], 42]}
+{"fn": "append_count", "args": [[-2147483648], -2147483648], "ok": 2, "post": true, "args_after": [[-2147483648, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[42, 9223372036854775807], 0], "ok": 3, "post": true, "args_after": [[42, {"$int": "9223372036854775807"}, 0], 0]}
+{"fn": "append_count", "args": [[-1, -2147483648], 42], "ok": 3, "post": true, "args_after": [[-1, -2147483648, 42], 42]}
+{"fn": "append_count", "args": [[2, 9223372036854775807, -1], 1], "ok": 4, "post": true, "args_after": [[2, {"$int": "9223372036854775807"}, -1, 1], 1]}
+{"fn": "append_count", "args": [[255, 100, 9223372036854775807], -100], "ok": 4, "post": true, "args_after": [[255, 100, {"$int": "9223372036854775807"}, -100], -100]}
+{"fn": "append_count", "args": [[255, 0], 2147483647], "ok": 3, "post": true, "args_after": [[255, 0, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[100, -100, 9223372036854775807], 9223372036854775807], "ok": 4, "post": true, "args_after": [[100, -100, {"$int": "9223372036854775807"}, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[0, 255], 2], "ok": 3, "post": true, "args_after": [[0, 255, 2], 2]}
+{"fn": "append_count", "args": [[-100, 0, 42], 7], "ok": 4, "post": true, "args_after": [[-100, 0, 42, 7], 7]}
+{"fn": "append_count", "args": [[7, 255, -1], 9223372036854775807], "ok": 4, "post": true, "args_after": [[7, 255, -1, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[-100, 42, -100], 255], "ok": 4, "post": true, "args_after": [[-100, 42, -100, 255], 255]}
+{"fn": "append_count", "args": [[9223372036854775807, 0, -1], 255], "ok": 4, "post": true, "args_after": [[{"$int": "9223372036854775807"}, 0, -1, 255], 255]}
+{"fn": "append_count", "args": [[7], 100], "ok": 2, "post": true, "args_after": [[7, 100], 100]}
+{"fn": "append_count", "args": [[9223372036854775807, 0, -100], -1], "ok": 4, "post": true, "args_after": [[{"$int": "9223372036854775807"}, 0, -100, -1], -1]}
+{"fn": "append_count", "args": [[1, 42], -1], "ok": 3, "post": true, "args_after": [[1, 42, -1], -1]}
+{"fn": "append_count", "args": [[1], 100], "ok": 2, "post": true, "args_after": [[1, 100], 100]}
+{"fn": "append_count", "args": [[255, -1, 2147483647], -1], "ok": 4, "post": true, "args_after": [[255, -1, 2147483647, -1], -1]}
+{"fn": "append_count", "args": [[42, 100, 2], -100], "ok": 4, "post": true, "args_after": [[42, 100, 2, -100], -100]}
+{"fn": "append_count", "args": [[2147483647], 0], "ok": 2, "post": true, "args_after": [[2147483647, 0], 0]}
+{"fn": "append_count", "args": [[0, 1], 42], "ok": 3, "post": true, "args_after": [[0, 1, 42], 42]}
+{"fn": "append_count", "args": [[1, 1, -2147483648], 2147483647], "ok": 4, "post": true, "args_after": [[1, 1, -2147483648, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[255, -1], -1], "ok": 3, "post": true, "args_after": [[255, -1, -1], -1]}
+{"fn": "append_count", "args": [[42, 255], 2147483647], "ok": 3, "post": true, "args_after": [[42, 255, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[1, 1], 0], "ok": 3, "post": true, "args_after": [[1, 1, 0], 0]}
+{"fn": "append_count", "args": [[-1, 255, 0], 0], "ok": 4, "post": true, "args_after": [[-1, 255, 0, 0], 0]}
+{"fn": "append_count", "args": [[7, 7, 0], -100], "ok": 4, "post": true, "args_after": [[7, 7, 0, -100], -100]}
+{"fn": "append_count", "args": [[-2147483648, 0], -1], "ok": 3, "post": true, "args_after": [[-2147483648, 0, -1], -1]}
+{"fn": "append_count", "args": [[-1, 1], 2], "ok": 3, "post": true, "args_after": [[-1, 1, 2], 2]}
+{"fn": "append_count", "args": [[-100], 2147483647], "ok": 2, "post": true, "args_after": [[-100, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[-2147483648, 7], 2147483647], "ok": 3, "post": true, "args_after": [[-2147483648, 7, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[255, -1, 255], -2147483648], "ok": 4, "post": true, "args_after": [[255, -1, 255, -2147483648], -2147483648]}
+{"fn": "append_count", "args": [[-1, 100, 2], 100], "ok": 4, "post": true, "args_after": [[-1, 100, 2, 100], 100]}
+{"fn": "append_count", "args": [[-100, -100, 7], 2147483647], "ok": 4, "post": true, "args_after": [[-100, -100, 7, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[255, 2147483647], 42], "ok": 3, "post": true, "args_after": [[255, 2147483647, 42], 42]}
+{"fn": "append_count", "args": [[-100, -1], 100], "ok": 3, "post": true, "args_after": [[-100, -1, 100], 100]}
+{"fn": "append_count", "args": [[-1], -1], "ok": 2, "post": true, "args_after": [[-1, -1], -1]}
+{"fn": "append_count", "args": [[9223372036854775807], 2], "ok": 2, "post": true, "args_after": [[{"$int": "9223372036854775807"}, 2], 2]}
+{"fn": "append_count", "args": [[42, 0, -100], 2147483647], "ok": 4, "post": true, "args_after": [[42, 0, -100, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[-100], 0], "ok": 2, "post": true, "args_after": [[-100, 0], 0]}
+{"fn": "append_count", "args": [[2147483647, -1], 7], "ok": 3, "post": true, "args_after": [[2147483647, -1, 7], 7]}
+{"fn": "append_count", "args": [[-1, 0, 42], 42], "ok": 4, "post": true, "args_after": [[-1, 0, 42, 42], 42]}
+{"fn": "append_count", "args": [[0], 9223372036854775807], "ok": 2, "post": true, "args_after": [[0, {"$int": "9223372036854775807"}], {"$int": "9223372036854775807"}]}
+{"fn": "append_count", "args": [[2147483647], -1], "ok": 2, "post": true, "args_after": [[2147483647, -1], -1]}
+{"fn": "append_count", "args": [[2], 0], "ok": 2, "post": true, "args_after": [[2, 0], 0]}
+{"fn": "append_count", "args": [[7, 2], -1], "ok": 3, "post": true, "args_after": [[7, 2, -1], -1]}
+{"fn": "append_count", "args": [[2147483647, 42], 2], "ok": 3, "post": true, "args_after": [[2147483647, 42, 2], 2]}
+{"fn": "append_count", "args": [[-1, 100, 1], 42], "ok": 4, "post": true, "args_after": [[-1, 100, 1, 42], 42]}
+{"fn": "append_count", "args": [[1, -100, 1], 255], "ok": 4, "post": true, "args_after": [[1, -100, 1, 255], 255]}
+{"fn": "append_count", "args": [[-1], 100], "ok": 2, "post": true, "args_after": [[-1, 100], 100]}
+{"fn": "append_count", "args": [[42, 42], 100], "ok": 3, "post": true, "args_after": [[42, 42, 100], 100]}
+{"fn": "append_count", "args": [[-100, 42, 2147483647], 100], "ok": 4, "post": true, "args_after": [[-100, 42, 2147483647, 100], 100]}
+{"fn": "append_count", "args": [[100], 255], "ok": 2, "post": true, "args_after": [[100, 255], 255]}
+{"fn": "append_count", "args": [[-2147483648, -100, -2147483648], 0], "ok": 4, "post": true, "args_after": [[-2147483648, -100, -2147483648, 0], 0]}
+{"fn": "append_count", "args": [[9223372036854775807, 42, 100], 100], "ok": 4, "post": true, "args_after": [[{"$int": "9223372036854775807"}, 42, 100, 100], 100]}
+{"fn": "append_count", "args": [[42], 100], "ok": 2, "post": true, "args_after": [[42, 100], 100]}
+{"fn": "append_count", "args": [[2, -1, -100], -1], "ok": 4, "post": true, "args_after": [[2, -1, -100, -1], -1]}
+{"fn": "append_count", "args": [[100, 2147483647], 2], "ok": 3, "post": true, "args_after": [[100, 2147483647, 2], 2]}
+{"fn": "append_count", "args": [[1, 7, 255], -100], "ok": 4, "post": true, "args_after": [[1, 7, 255, -100], -100]}
+{"fn": "append_count", "args": [[-2147483648, 2, 100], 42], "ok": 4, "post": true, "args_after": [[-2147483648, 2, 100, 42], 42]}
+{"fn": "append_count", "args": [[-1, 2147483647, 2147483647], 7], "ok": 4, "post": true, "args_after": [[-1, 2147483647, 2147483647, 7], 7]}
+{"fn": "append_count", "args": [[0], -1], "ok": 2, "post": true, "args_after": [[0, -1], -1]}
+{"fn": "append_count", "args": [[-2147483648, -2147483648, 7], 2], "ok": 4, "post": true, "args_after": [[-2147483648, -2147483648, 7, 2], 2]}
+{"fn": "append_count", "args": [[1, 1, 7], 100], "ok": 4, "post": true, "args_after": [[1, 1, 7, 100], 100]}
+{"fn": "append_count", "args": [[-100, -2147483648, 1], 0], "ok": 4, "post": true, "args_after": [[-100, -2147483648, 1, 0], 0]}
+{"fn": "append_count", "args": [[1, 100, 2147483647], 2147483647], "ok": 4, "post": true, "args_after": [[1, 100, 2147483647, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[-7, 3, 0, 9223372036854775807, -1], 2147483647], "ok": 6, "post": true, "args_after": [[-7, 3, 0, {"$int": "9223372036854775807"}, -1, 2147483647], 2147483647]}
+{"fn": "append_count", "args": [[42], -7], "ok": 2, "post": true, "args_after": [[42, -7], -7]}
+{"fn": "append_count", "args": [[42], -1], "ok": 2, "post": true, "args_after": [[42, -1], -1]}
+{"fn": "append_count", "args": [[42], 0], "ok": 2, "post": true, "args_after": [[42, 0], 0]}
+{"fn": "append_count", "args": [[42], 2147483648], "ok": 2, "post": true, "args_after": [[42, 2147483648], 2147483648]}
+{"fn": "append_count", "args": [[42], -2147483649], "ok": 2, "post": true, "args_after": [[42, -2147483649], -2147483649]}
+{"fn": "append_count", "args": [[42], 9007199254740993], "ok": 2, "post": true, "args_after": [[42, {"$int": "9007199254740993"}], {"$int": "9007199254740993"}]}
+{"fn": "append_count", "args": [[42], -9223372036854775808], "ok": 2, "post": true, "args_after": [[42, {"$int": "-9223372036854775808"}], {"$int": "-9223372036854775808"}]}
+{"fn": "set_flag", "args": [{"😀": 2}, "key_name-1"], "ok": null, "post": true, "args_after": [{"😀": 2, "key_name-1": 1}, "key_name-1"]}
+{"fn": "set_flag", "args": [{"home": 9223372036854775807, "2": -1}, ":a:b:c"], "ok": null, "post": true, "args_after": [{"home": {"$int": "9223372036854775807"}, "2": -1, ":a:b:c": 2}, ":a:b:c"]}
+{"fn": "set_flag", "args": [{}, "HELLO"], "ok": null, "post": true, "args_after": [{"HELLO": 0}, "HELLO"]}
+{"fn": "set_flag", "args": [{"10": 2}, "Hello World"], "ok": null, "post": true, "args_after": [{"10": 2, "Hello World": 1}, "Hello World"]}
+{"fn": "set_flag", "args": [{"10": 2147483647}, "😀"], "ok": null, "post": true, "args_after": [{"10": 2147483647, "😀": 1}, "😀"]}
+{"fn": "set_flag", "args": [{"title": -2147483648}, "ab"], "ok": null, "post": true, "args_after": [{"title": -2147483648, "ab": 1}, "ab"]}
+{"fn": "set_flag", "args": [{"a": 100}, "İstanbul.leading"], "ok": null, "post": true, "args_after": [{"a": 100, "İstanbul.leading": 1}, "İstanbul.leading"]}
+{"fn": "set_flag", "args": [{"2": 42, "a.b": 2}, "tab\tseparated"], "ok": null, "post": true, "args_after": [{"2": 42, "a.b": 2, "tab\tseparated": 2}, "tab\tseparated"]}
+{"fn": "set_flag", "args": [{"a": {"b": "c"}}, "a"], "ok": null, "post": true, "args_after": [{"a": 1}, "a"]}
+{"fn": "set_flag", "args": [{"home": -2147483648, "2": -1}, "😀ünïcödé"], "ok": null, "post": true, "args_after": [{"home": -2147483648, "2": -1, "😀ünïcödé": 2}, "😀ünïcödé"]}
+{"fn": "set_flag", "args": [{}, "﻿bom"], "ok": null, "post": true, "args_after": [{"﻿bom": 0}, "﻿bom"]}
+{"fn": "set_flag", "args": [{"b": 255, "a.b": -2147483648}, "key_name-1"], "ok": null, "post": true, "args_after": [{"b": 255, "a.b": -2147483648, "key_name-1": 2}, "key_name-1"]}
+{"fn": "set_flag", "args": [{"home": 42}, "line1\nline2"], "ok": null, "post": true, "args_after": [{"home": 42, "line1\nline2": 1}, "line1\nline2"]}
+{"fn": "set_flag", "args": [{"😀": 1}, "a😀b😀ca"], "ok": null, "post": true, "args_after": [{"😀": 1, "a😀b😀ca": 1}, "a😀b😀ca"]}
+{"fn": "set_flag", "args": [{"a": -100, "home": -1}, "😀"], "ok": null, "post": true, "args_after": [{"a": -100, "home": -1, "😀": 2}, "😀"]}
+{"fn": "set_flag", "args": [{"title": 2147483647, "a": -2147483648}, "日本語のテキスト"], "ok": null, "post": true, "args_after": [{"title": 2147483647, "a": -2147483648, "日本語のテキスト": 2}, "日本語のテキスト"]}
+{"fn": "set_flag", "args": [{"ünï": 100, "nav": 7}, "Hello World"], "ok": null, "post": true, "args_after": [{"ünï": 100, "nav": 7, "Hello World": 2}, "Hello World"]}
+{"fn": "set_flag", "args": [{}, "İstanbul"], "ok": null, "post": true, "args_after": [{"İstanbul": 0}, "İstanbul"]}
+{"fn": "set_flag", "args": [null, "tab\tseparated"], "error": "TypeError: object of type 'NoneType' has no len()", "post": true}
+{"fn": "set_flag", "args": [{"nav": -1}, "😀"], "ok": null, "post": true, "args_after": [{"nav": -1, "😀": 1}, "😀"]}
+{"fn": "set_flag", "args": [{"a": 2147483647}, "a:b:c:"], "ok": null, "post": true, "args_after": [{"a": 2147483647, "a:b:c:": 1}, "a:b:c:"]}
+{"fn": "set_flag", "args": [["a", 1], "src/a/b.ts"], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "set_flag", "args": [{"2": 7, "😀": -1, "b": 42}, "hello./x/**/*.json"], "ok": null, "post": true, "args_after": [{"2": 7, "😀": -1, "b": 42, "hello./x/**/*.json": 3}, "hello./x/**/*.json"]}
+{"fn": "set_flag", "args": [{"b": -1, "home": -1}, "  padded  src/a/b.ts"], "ok": null, "post": true, "args_after": [{"b": -1, "home": -1, "  padded  src/a/b.ts": 2}, "  padded  src/a/b.ts"]}
+{"fn": "set_flag", "args": [{"a": -1, "😀": 9223372036854775807}, "ΣΊΣΥΦΟΣ"], "ok": null, "post": true, "args_after": [{"a": -1, "😀": {"$int": "9223372036854775807"}, "ΣΊΣΥΦΟΣ": 2}, "ΣΊΣΥΦΟΣ"]}
+{"fn": "set_flag", "args": [["a", 1], "a"], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "set_flag", "args": ["x", "a..b"], "error": "TypeError: 'str' object does not support item assignment", "post": true}
+{"fn": "set_flag", "args": [{"😀": 0, "a.b": -100}, "a:b:c"], "ok": null, "post": true, "args_after": [{"😀": 0, "a.b": -100, "a:b:c": 2}, "a:b:c"]}
+{"fn": "set_flag", "args": [{}, "hello world"], "ok": null, "post": true, "args_after": [{"hello world": 0}, "hello world"]}
+{"fn": "set_flag", "args": [{"10": 255, "home": 255}, "tab\tseparatedline1\nline2"], "ok": null, "post": true, "args_after": [{"10": 255, "home": 255, "tab\tseparatedline1\nline2": 2}, "tab\tseparatedline1\nline2"]}
+{"fn": "set_flag", "args": [{"10": -1}, "src/a/b.ts"], "ok": null, "post": true, "args_after": [{"10": -1, "src/a/b.ts": 1}, "src/a/b.ts"]}
+{"fn": "set_flag", "args": [["a", 1], "😀"], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "set_flag", "args": [{"b": 42, "2": 255}, "ns:key.path"], "ok": null, "post": true, "args_after": [{"b": 42, "2": 255, "ns:key.path": 2}, "ns:key.path"]}
+{"fn": "set_flag", "args": [{"a": 1}, "ab"], "ok": null, "post": true, "args_after": [{"a": 1, "ab": 1}, "ab"]}
+{"fn": "set_flag", "args": [{"title": 255, "nav": -2147483648}, "ns:key.path"], "ok": null, "post": true, "args_after": [{"title": 255, "nav": -2147483648, "ns:key.path": 2}, "ns:key.path"]}
+{"fn": "set_flag", "args": [{"b": -2147483648, "😀": 100}, ".leading"], "ok": null, "post": true, "args_after": [{"b": -2147483648, "😀": 100, ".leading": 2}, ".leading"]}
+{"fn": "set_flag", "args": [{"😀": -2147483648, "ünï": 7}, "key_name-1a"], "ok": null, "post": true, "args_after": [{"😀": -2147483648, "ünï": 7, "key_name-1a": 2}, "key_name-1a"]}
+{"fn": "set_flag", "args": [{}, "{name} has {count} items😀"], "ok": null, "post": true, "args_after": [{"{name} has {count} items😀": 0}, "{name} has {count} items😀"]}
+{"fn": "set_flag", "args": [{}, "key_name-1"], "ok": null, "post": true, "args_after": [{"key_name-1": 0}, "key_name-1"]}
+{"fn": "set_flag", "args": [{"title": -100, "😀": 0}, "hello worldünïcödé"], "ok": null, "post": true, "args_after": [{"title": -100, "😀": 0, "hello worldünïcödé": 2}, "hello worldünïcödé"]}
+{"fn": "set_flag", "args": [{"a": 7, "😀": 100}, "😀"], "ok": null, "post": true, "args_after": [{"a": 7, "😀": 2}, "😀"]}
+{"fn": "set_flag", "args": [{"10": 7, "ünï": 9223372036854775807, "😀": 2}, "a😀b😀c"], "ok": null, "post": true, "args_after": [{"10": 7, "ünï": {"$int": "9223372036854775807"}, "😀": 2, "a😀b😀c": 3}, "a😀b😀c"]}
+{"fn": "set_flag", "args": [{"2": 42}, "./x/**/*.jsonline1\nline2"], "ok": null, "post": true, "args_after": [{"2": 42, "./x/**/*.jsonline1\nline2": 1}, "./x/**/*.jsonline1\nline2"]}
+{"fn": "set_flag", "args": [{"a": -1, "ünï": 7}, "ab"], "ok": null, "post": true, "args_after": [{"a": -1, "ünï": 7, "ab": 2}, "ab"]}
+{"fn": "set_flag", "args": [{"nav": -2147483648, "a.b": -100}, "src/a/b.ts"], "ok": null, "post": true, "args_after": [{"nav": -2147483648, "a.b": -100, "src/a/b.ts": 2}, "src/a/b.ts"]}
+{"fn": "set_flag", "args": [{"title": 2, "a": 7, "home": 7}, "hello"], "ok": null, "post": true, "args_after": [{"title": 2, "a": 7, "home": 7, "hello": 3}, "hello"]}
+{"fn": "set_flag", "args": [["a", 1], "{name} has {count} items"], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "set_flag", "args": [{"10": 255}, ".leading"], "ok": null, "post": true, "args_after": [{"10": 255, ".leading": 1}, ".leading"]}
+{"fn": "set_flag", "args": [{"ünï": 100, "😀": 7}, "src/a/b.ts"], "ok": null, "post": true, "args_after": [{"ünï": 100, "😀": 7, "src/a/b.ts": 2}, "src/a/b.ts"]}
+{"fn": "set_flag", "args": [0, "é"], "error": "TypeError: object of type 'int' has no len()", "post": true}
+{"fn": "set_flag", "args": [{"title": 255}, "  padded  "], "ok": null, "post": true, "args_after": [{"title": 255, "  padded  ": 1}, "  padded  "]}
+{"fn": "set_flag", "args": [{"a": 1, "2": -1}, "trailing.abc"], "ok": null, "post": true, "args_after": [{"a": 1, "2": -1, "trailing.abc": 2}, "trailing.abc"]}
+{"fn": "set_flag", "args": [{}, "a:b:ctab\tseparated"], "ok": null, "post": true, "args_after": [{"a:b:ctab\tseparated": 0}, "a:b:ctab\tseparated"]}
+{"fn": "set_flag", "args": [{"a": 100, "home": -2147483648, "2": 9223372036854775807}, "./x/**/*.json"], "ok": null, "post": true, "args_after": [{"a": 100, "home": -2147483648, "2": {"$int": "9223372036854775807"}, "./x/**/*.json": 3}, "./x/**/*.json"]}
+{"fn": "set_flag", "args": [{"home": 1, "10": -1, "ünï": 42}, "ünïcödé"], "ok": null, "post": true, "args_after": [{"home": 1, "10": -1, "ünï": 42, "ünïcödé": 3}, "ünïcödé"]}
+{"fn": "set_flag", "args": [{}, "trailing."], "ok": null, "post": true, "args_after": [{"trailing.": 0}, "trailing."]}
+{"fn": "set_flag", "args": [{"b": 100, "10": 7}, "a"], "ok": null, "post": true, "args_after": [{"b": 100, "10": 7, "a": 2}, "a"]}
+{"fn": "set_flag", "args": [{"2": 1, "title": 255}, "  padded  "], "ok": null, "post": true, "args_after": [{"2": 1, "title": 255, "  padded  ": 2}, "  padded  "]}
+{"fn": "set_flag", "args": [{"title": 7, "ünï": 1}, "abcsrc/a/b.ts"], "ok": null, "post": true, "args_after": [{"title": 7, "ünï": 1, "abcsrc/a/b.ts": 2}, "abcsrc/a/b.ts"]}
+{"fn": "set_flag", "args": [{"b": -1, "title": -2147483648}, "a😀b😀c"], "ok": null, "post": true, "args_after": [{"b": -1, "title": -2147483648, "a😀b😀c": 2}, "a😀b😀c"]}
+{"fn": "set_flag", "args": [{"home": -2147483648}, "ΣΊΣΥΦΟΣ"], "ok": null, "post": true, "args_after": [{"home": -2147483648, "ΣΊΣΥΦΟΣ": 1}, "ΣΊΣΥΦΟΣ"]}
+{"fn": "set_flag", "args": [{}, "日本語のテキスト"], "ok": null, "post": true, "args_after": [{"日本語のテキスト": 0}, "日本語のテキスト"]}
+{"fn": "set_flag", "args": [{"title": 2, "a": 255, "home": 100}, "line1\nline2"], "ok": null, "post": true, "args_after": [{"title": 2, "a": 255, "home": 100, "line1\nline2": 3}, "line1\nline2"]}
+{"fn": "set_flag", "args": [{}, "straße"], "ok": null, "post": true, "args_after": [{"straße": 0}, "straße"]}
+{"fn": "set_flag", "args": [{"a.b": 0}, "😀"], "ok": null, "post": true, "args_after": [{"a.b": 0, "😀": 1}, "😀"]}
+{"fn": "set_flag", "args": [{"a.b": 2, "10": 1}, "abc"], "ok": null, "post": true, "args_after": [{"a.b": 2, "10": 1, "abc": 2}, "abc"]}
+{"fn": "set_flag", "args": [null, "trailing."], "error": "TypeError: object of type 'NoneType' has no len()", "post": true}
+{"fn": "set_flag", "args": [{"10": 0}, "abc"], "ok": null, "post": true, "args_after": [{"10": 0, "abc": 1}, "abc"]}
+{"fn": "set_flag", "args": [{"ünï": -100, "a.b": 9223372036854775807, "a": -2147483648}, "emoji 👍🏽 mix"], "ok": null, "post": true, "args_after": [{"ünï": -100, "a.b": {"$int": "9223372036854775807"}, "a": -2147483648, "emoji 👍🏽 mix": 3}, "emoji 👍🏽 mix"]}
+{"fn": "set_flag", "args": [{"a": 7}, "a:b:c"], "ok": null, "post": true, "args_after": [{"a": 7, "a:b:c": 1}, "a:b:c"]}
+{"fn": "set_flag", "args": [{"nav": 9223372036854775807}, "a:b:c"], "ok": null, "post": true, "args_after": [{"nav": {"$int": "9223372036854775807"}, "a:b:c": 1}, "a:b:c"]}
+{"fn": "set_flag", "args": [{"b": 2147483647, "2": 2}, "😀"], "ok": null, "post": true, "args_after": [{"b": 2147483647, "2": 2, "😀": 2}, "😀"]}
+{"fn": "set_flag", "args": [{"title": 9223372036854775807, "10": -1}, "a😀b😀c"], "ok": null, "post": true, "args_after": [{"title": {"$int": "9223372036854775807"}, "10": -1, "a😀b😀c": 2}, "a😀b😀c"]}
+{"fn": "set_flag", "args": [{"a": -1, "a.b": 2, "😀": 0}, "  padded  "], "ok": null, "post": true, "args_after": [{"a": -1, "a.b": 2, "😀": 0, "  padded  ": 3}, "  padded  "]}
+{"fn": "set_flag", "args": [{"nav": 255, "10": -1}, "a:b:c"], "ok": null, "post": true, "args_after": [{"nav": 255, "10": -1, "a:b:c": 2}, "a:b:c"]}
+{"fn": "set_flag", "args": [{"ünï": -100}, "hello world"], "ok": null, "post": true, "args_after": [{"ünï": -100, "hello world": 1}, "hello world"]}
+{"fn": "set_flag", "args": [{"nav": 2147483647}, "a.b.c"], "ok": null, "post": true, "args_after": [{"nav": 2147483647, "a.b.c": 1}, "a.b.c"]}
+{"fn": "set_flag", "args": [0, "HELLO"], "error": "TypeError: object of type 'int' has no len()", "post": true}
+{"fn": "set_flag", "args": [{"title": 1}, "a..b"], "ok": null, "post": true, "args_after": [{"title": 1, "a..b": 1}, "a..b"]}
+{"fn": "set_flag", "args": [{"a": 255, "a.b": 9223372036854775807}, ""], "ok": null, "post": true, "args_after": [{"a": 255, "a.b": {"$int": "9223372036854775807"}, "": 2}, ""]}
+{"fn": "set_flag", "args": [{"home": 1, "title": 9223372036854775807, "a.b": -2147483648}, "hello world"], "ok": null, "post": true, "args_after": [{"home": 1, "title": {"$int": "9223372036854775807"}, "a.b": -2147483648, "hello world": 3}, "hello world"]}
+{"fn": "set_flag", "args": [{"a": 255}, "日本語のテキスト"], "ok": null, "post": true, "args_after": [{"a": 255, "日本語のテキスト": 1}, "日本語のテキスト"]}
+{"fn": "set_flag", "args": [{"ünï": 2}, "a😀b😀c"], "ok": null, "post": true, "args_after": [{"ünï": 2, "a😀b😀c": 1}, "a😀b😀c"]}
+{"fn": "set_flag", "args": [{}, "😀"], "ok": null, "post": true, "args_after": [{"😀": 0}, "😀"]}
+{"fn": "set_flag", "args": [{"title": 2}, "straße"], "ok": null, "post": true, "args_after": [{"title": 2, "straße": 1}, "straße"]}
+{"fn": "set_flag", "args": [{"title": 7, "2": 1}, ":"], "ok": null, "post": true, "args_after": [{"title": 7, "2": 1, ":": 2}, ":"]}
+{"fn": "set_flag", "args": [{"title": 0}, "straße"], "ok": null, "post": true, "args_after": [{"title": 0, "straße": 1}, "straße"]}
+{"fn": "set_flag", "args": [{"a": {"b": "c"}}, "key_name-1"], "ok": null, "post": true, "args_after": [{"a": {"b": "c"}, "key_name-1": 1}, "key_name-1"]}
+{"fn": "set_flag", "args": [{"10": 42, "a.b": 0}, "./x/**/*.json"], "ok": null, "post": true, "args_after": [{"10": 42, "a.b": 0, "./x/**/*.json": 2}, "./x/**/*.json"]}
+{"fn": "set_flag", "args": [{"ünï": 255, "a": 2, "b": -2147483648}, "src/a/b.tsab"], "ok": null, "post": true, "args_after": [{"ünï": 255, "a": 2, "b": -2147483648, "src/a/b.tsab": 3}, "src/a/b.tsab"]}
+{"fn": "set_flag", "args": [{"a": -100, "2": 42, "😀": 2}, "emoji 👍🏽 mix"], "ok": null, "post": true, "args_after": [{"a": -100, "2": 42, "😀": 2, "emoji 👍🏽 mix": 3}, "emoji 👍🏽 mix"]}
+{"fn": "set_flag", "args": [{"10": 42, "a.b": 100}, "ab"], "ok": null, "post": true, "args_after": [{"10": 42, "a.b": 100, "ab": 2}, "ab"]}
+{"fn": "set_flag", "args": [{"a.b": 2}, "emoji 👍🏽 mix"], "ok": null, "post": true, "args_after": [{"a.b": 2, "emoji 👍🏽 mix": 1}, "emoji 👍🏽 mix"]}
+{"fn": "set_flag", "args": [{"home": 7, "a": 100, "10": 7}, "line1\nline2"], "ok": null, "post": true, "args_after": [{"home": 7, "a": 100, "10": 7, "line1\nline2": 3}, "line1\nline2"]}
+{"fn": "set_flag", "args": [{"a.b": 1, "home": 7}, "ns:key.pathHello World"], "ok": null, "post": true, "args_after": [{"a.b": 1, "home": 7, "ns:key.pathHello World": 2}, "ns:key.pathHello World"]}
+{"fn": "set_flag", "args": [{"😀": 0}, "key_name-1"], "ok": null, "post": true, "args_after": [{"😀": 0, "key_name-1": 1}, "key_name-1"]}
+{"fn": "set_flag", "args": [{"b": -100, "😀": 7, "10": 9223372036854775807}, "Hello World"], "ok": null, "post": true, "args_after": [{"b": -100, "😀": 7, "10": {"$int": "9223372036854775807"}, "Hello World": 3}, "Hello World"]}
+{"fn": "set_flag", "args": [{"b": -1}, "line1\nline2.leading"], "ok": null, "post": true, "args_after": [{"b": -1, "line1\nline2.leading": 1}, "line1\nline2.leading"]}
+{"fn": "set_flag", "args": [{"a.b": 42, "nav": 2147483647, "title": 9223372036854775807}, ":"], "ok": null, "post": true, "args_after": [{"a.b": 42, "nav": 2147483647, "title": {"$int": "9223372036854775807"}, ":": 3}, ":"]}
+{"fn": "set_flag", "args": ["x", "ab./x/**/*.json"], "error": "TypeError: 'str' object does not support item assignment", "post": true}
+{"fn": "set_flag", "args": [{"ünï": 100}, "key_name-1"], "ok": null, "post": true, "args_after": [{"ünï": 100, "key_name-1": 1}, "key_name-1"]}
+{"fn": "set_flag", "args": [{"title": 7, "ünï": 1}, "😀"], "ok": null, "post": true, "args_after": [{"title": 7, "ünï": 1, "😀": 2}, "😀"]}
+{"fn": "set_flag", "args": [{"a": 9223372036854775807, "nav": 1}, "ns:key.path"], "ok": null, "post": true, "args_after": [{"a": {"$int": "9223372036854775807"}, "nav": 1, "ns:key.path": 2}, "ns:key.path"]}
+{"fn": "set_flag", "args": [{"a": 100}, "trailing."], "ok": null, "post": true, "args_after": [{"a": 100, "trailing.": 1}, "trailing."]}
+{"fn": "set_flag", "args": [{"a": {"b": "c"}}, "a..b"], "ok": null, "post": true, "args_after": [{"a": {"b": "c"}, "a..b": 1}, "a..b"]}
+{"fn": "set_flag", "args": [{"b": 7, "10": -2147483648}, "a:b:cemoji 👍🏽 mix"], "ok": null, "post": true, "args_after": [{"b": 7, "10": -2147483648, "a:b:cemoji 👍🏽 mix": 2}, "a:b:cemoji 👍🏽 mix"]}
+{"fn": "set_flag", "args": [{"😀": -1}, "﻿bom"], "ok": null, "post": true, "args_after": [{"😀": -1, "﻿bom": 1}, "﻿bom"]}
+{"fn": "set_flag", "args": ["x", "HELLO"], "error": "TypeError: 'str' object does not support item assignment", "post": true}
+{"fn": "set_flag", "args": ["x", "😀"], "error": "TypeError: 'str' object does not support item assignment", "post": true}
+{"fn": "set_flag", "args": [{"ünï": 7, "b": 2}, "日本語のテキスト"], "ok": null, "post": true, "args_after": [{"ünï": 7, "b": 2, "日本語のテキスト": 2}, "日本語のテキスト"]}
+{"fn": "set_flag", "args": [{"a": 1, "😀": 0}, "key_name-1"], "ok": null, "post": true, "args_after": [{"a": 1, "😀": 0, "key_name-1": 2}, "key_name-1"]}
+{"fn": "set_flag", "args": [{"2": 1}, "a:b:c"], "ok": null, "post": true, "args_after": [{"2": 1, "a:b:c": 1}, "a:b:c"]}
+{"fn": "set_flag", "args": [{}, "  padded  "], "ok": null, "post": true, "args_after": [{"  padded  ": 0}, "  padded  "]}
+{"fn": "set_flag", "args": [{"a.b": 255, "a": 1}, "Hello World"], "ok": null, "post": true, "args_after": [{"a.b": 255, "a": 1, "Hello World": 2}, "Hello World"]}
+{"fn": "set_flag", "args": [{"ünï": 0}, "éHello World"], "ok": null, "post": true, "args_after": [{"ünï": 0, "éHello World": 1}, "éHello World"]}
+{"fn": "set_flag", "args": [{"title": -100}, "key_name-1"], "ok": null, "post": true, "args_after": [{"title": -100, "key_name-1": 1}, "key_name-1"]}
+{"fn": "set_flag", "args": [{"2": 2, "10": 100}, "hello"], "ok": null, "post": true, "args_after": [{"2": 2, "10": 100, "hello": 2}, "hello"]}
+{"fn": "set_flag", "args": [{"a": 1}, "hello"], "ok": null, "post": true, "args_after": [{"a": 1, "hello": 1}, "hello"]}
+{"fn": "set_flag", "args": [{"a": "b"}, "日本語のテキスト"], "ok": null, "post": true, "args_after": [{"a": "b", "日本語のテキスト": 1}, "日本語のテキスト"]}
+{"fn": "set_flag", "args": [["a", 1], "trailing."], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "set_flag", "args": ["x", "hello"], "error": "TypeError: 'str' object does not support item assignment", "post": true}
+{"fn": "set_flag", "args": [{"a.b": 100, "10": 0, "2": 7}, "a:b:c"], "ok": null, "post": true, "args_after": [{"a.b": 100, "10": 0, "2": 7, "a:b:c": 3}, "a:b:c"]}
+{"fn": "set_flag", "args": [{"a": {"b": "c"}}, "src/a/b.ts"], "ok": null, "post": true, "args_after": [{"a": {"b": "c"}, "src/a/b.ts": 1}, "src/a/b.ts"]}
+{"fn": "set_flag", "args": [{"a": {"b": "c"}}, "ns:key.path"], "ok": null, "post": true, "args_after": [{"a": {"b": "c"}, "ns:key.path": 1}, "ns:key.path"]}
+{"fn": "set_flag", "args": [{"10": 2147483647, "a.b": 255, "home": 1}, "abc"], "ok": null, "post": true, "args_after": [{"10": 2147483647, "a.b": 255, "home": 1, "abc": 3}, "abc"]}
+{"fn": "set_flag", "args": [{}, "a:b:c"], "ok": null, "post": true, "args_after": [{"a:b:c": 0}, "a:b:c"]}
+{"fn": "set_flag", "args": [{}, "line1\nline2"], "ok": null, "post": true, "args_after": [{"line1\nline2": 0}, "line1\nline2"]}
+{"fn": "set_flag", "args": [{"a.b": -100, "2": 0}, "line1\nline2"], "ok": null, "post": true, "args_after": [{"a.b": -100, "2": 0, "line1\nline2": 2}, "line1\nline2"]}
+{"fn": "set_flag", "args": [{"b": 2147483647}, "emoji 👍🏽 mixtab\tseparated"], "ok": null, "post": true, "args_after": [{"b": 2147483647, "emoji 👍🏽 mixtab\tseparated": 1}, "emoji 👍🏽 mixtab\tseparated"]}
+{"fn": "set_flag", "args": [[], "  padded  "], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "set_flag", "args": [{"2": 2147483647, "a.b": 42}, ".leading"], "ok": null, "post": true, "args_after": [{"2": 2147483647, "a.b": 42, ".leading": 2}, ".leading"]}
+{"fn": "set_flag", "args": [null, "line1\nline2a:b:c"], "error": "TypeError: object of type 'NoneType' has no len()", "post": true}
+{"fn": "set_flag", "args": [{}, "emoji 👍🏽 mixΣΊΣΥΦΟΣ"], "ok": null, "post": true, "args_after": [{"emoji 👍🏽 mixΣΊΣΥΦΟΣ": 0}, "emoji 👍🏽 mixΣΊΣΥΦΟΣ"]}
+{"fn": "set_flag", "args": [{"a": 2}, "İstanbul"], "ok": null, "post": true, "args_after": [{"a": 2, "İstanbul": 1}, "İstanbul"]}
+{"fn": "set_flag", "args": [{"a.b": 1, "nav": 100, "10": -100}, ":"], "ok": null, "post": true, "args_after": [{"a.b": 1, "nav": 100, "10": -100, ":": 3}, ":"]}
+{"fn": "set_flag", "args": [{"home": 9223372036854775807}, "straße"], "ok": null, "post": true, "args_after": [{"home": {"$int": "9223372036854775807"}, "straße": 1}, "straße"]}
+{"fn": "set_flag", "args": [{"10": -2147483648, "nav": 100}, "a😀b😀c"], "ok": null, "post": true, "args_after": [{"10": -2147483648, "nav": 100, "a😀b😀c": 2}, "a😀b😀c"]}
+{"fn": "set_flag", "args": [{"😀": 0}, ".leading"], "ok": null, "post": true, "args_after": [{"😀": 0, ".leading": 1}, ".leading"]}
+{"fn": "set_flag", "args": [{"b": 42}, "a😀b😀c"], "ok": null, "post": true, "args_after": [{"b": 42, "a😀b😀c": 1}, "a😀b😀c"]}
+{"fn": "set_flag", "args": [{"home": 2}, "trailing.src/a/b.ts"], "ok": null, "post": true, "args_after": [{"home": 2, "trailing.src/a/b.ts": 1}, "trailing.src/a/b.ts"]}
+{"fn": "set_flag", "args": [{"ünï": 100, "a": 2147483647}, "line1\nline2"], "ok": null, "post": true, "args_after": [{"ünï": 100, "a": 2147483647, "line1\nline2": 2}, "line1\nline2"]}
+{"fn": "set_flag", "args": [{"home": 2}, "{name} has {count} items"], "ok": null, "post": true, "args_after": [{"home": 2, "{name} has {count} items": 1}, "{name} has {count} items"]}
+{"fn": "set_flag", "args": [{"home": 2, "b": -2147483648, "title": 42}, "﻿bom"], "ok": null, "post": true, "args_after": [{"home": 2, "b": -2147483648, "title": 42, "﻿bom": 3}, "﻿bom"]}
+{"fn": "set_flag", "args": [{}, "a"], "ok": null, "post": true, "args_after": [{"a": 0}, "a"]}
+{"fn": "set_flag", "args": [{}, ":"], "ok": null, "post": true, "args_after": [{":": 0}, ":"]}
+{"fn": "set_flag", "args": [{"😀": 255, "nav": 0}, "﻿bom"], "ok": null, "post": true, "args_after": [{"😀": 255, "nav": 0, "﻿bom": 2}, "﻿bom"]}
+{"fn": "set_flag", "args": [{}, "a..b"], "ok": null, "post": true, "args_after": [{"a..b": 0}, "a..b"]}
+{"fn": "set_flag", "args": [{"a.b": 100, "😀": 2}, "src/a/b.ts"], "ok": null, "post": true, "args_after": [{"a.b": 100, "😀": 2, "src/a/b.ts": 2}, "src/a/b.ts"]}
+{"fn": "set_flag", "args": [{"b": 1}, "aba:b:c"], "ok": null, "post": true, "args_after": [{"b": 1, "aba:b:c": 1}, "aba:b:c"]}
+{"fn": "set_flag", "args": [{"😀": 255}, "  padded  ünïcödé"], "ok": null, "post": true, "args_after": [{"😀": 255, "  padded  ünïcödé": 1}, "  padded  ünïcödé"]}
+{"fn": "set_flag", "args": [{"a": 42}, "  padded  hello world"], "ok": null, "post": true, "args_after": [{"a": 42, "  padded  hello world": 1}, "  padded  hello world"]}
+{"fn": "set_flag", "args": [{"title": 9223372036854775807, "ünï": 2147483647, "nav": 2}, "﻿bom"], "ok": null, "post": true, "args_after": [{"title": {"$int": "9223372036854775807"}, "ünï": 2147483647, "nav": 2, "﻿bom": 3}, "﻿bom"]}
+{"fn": "set_flag", "args": [{}, "ünïcödé"], "ok": null, "post": true, "args_after": [{"ünïcödé": 0}, "ünïcödé"]}
+{"fn": "set_flag", "args": [{"a.b": 0}, "./x/**/*.json"], "ok": null, "post": true, "args_after": [{"a.b": 0, "./x/**/*.json": 1}, "./x/**/*.json"]}
+{"fn": "set_flag", "args": [{}, "ünïcödéab"], "ok": null, "post": true, "args_after": [{"ünïcödéab": 0}, "ünïcödéab"]}
+{"fn": "set_flag", "args": [["a", 1], "key_name-1"], "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "set_flag", "args": [{"ünï": 255, "😀": 9223372036854775807}, "ünïcödé"], "ok": null, "post": true, "args_after": [{"ünï": 255, "😀": {"$int": "9223372036854775807"}, "ünïcödé": 2}, "ünïcödé"]}
+{"fn": "set_flag", "args": [{"b": 42}, "a:b:c"], "ok": null, "post": true, "args_after": [{"b": 42, "a:b:c": 1}, "a:b:c"]}
+{"fn": "set_flag", "args": [{"title": 2147483647}, ":"], "ok": null, "post": true, "args_after": [{"title": 2147483647, ":": 1}, ":"]}
+{"fn": "set_flag", "args": [{"😀": 7, "a.b": 42}, "abHello World"], "ok": null, "post": true, "args_after": [{"😀": 7, "a.b": 42, "abHello World": 2}, "abHello World"]}
+{"fn": "set_flag", "args": [{"😀": 2147483647, "ünï": -100}, "line1\nline2"], "ok": null, "post": true, "args_after": [{"😀": 2147483647, "ünï": -100, "line1\nline2": 2}, "line1\nline2"]}
+{"fn": "set_flag", "args": [{"nav": 42, "2": 9223372036854775807, "home": -100}, "hello"], "ok": null, "post": true, "args_after": [{"nav": 42, "2": {"$int": "9223372036854775807"}, "home": -100, "hello": 3}, "hello"]}
+{"fn": "set_flag", "args": [{"a": 2}, ":日本語のテキスト"], "ok": null, "post": true, "args_after": [{"a": 2, ":日本語のテキスト": 1}, ":日本語のテキスト"]}
+{"fn": "set_flag", "args": [{"a.b": -100, "title": 2147483647}, "line1\nline2"], "ok": null, "post": true, "args_after": [{"a.b": -100, "title": 2147483647, "line1\nline2": 2}, "line1\nline2"]}
+{"fn": "set_flag", "args": [{"10": -100}, "straßeab"], "ok": null, "post": true, "args_after": [{"10": -100, "straßeab": 1}, "straßeab"]}
+{"fn": "set_flag", "args": [{"title": -100, "2": 42}, "é日本語のテキスト"], "ok": null, "post": true, "args_after": [{"title": -100, "2": 42, "é日本語のテキスト": 2}, "é日本語のテキスト"]}
+{"fn": "set_flag", "args": [{"😀": -100, "a.b": -2147483648, "title": -100}, "ΣΊΣΥΦΟΣ"], "ok": null, "post": true, "args_after": [{"😀": -100, "a.b": -2147483648, "title": -100, "ΣΊΣΥΦΟΣ": 3}, "ΣΊΣΥΦΟΣ"]}
+{"fn": "set_flag", "args": [{"home": -100, "2": 1}, "İstanbul"], "ok": null, "post": true, "args_after": [{"home": -100, "2": 1, "İstanbul": 2}, "İstanbul"]}
+{"fn": "set_flag", "args": [{"a.b": -1}, "{name} has {count} items"], "ok": null, "post": true, "args_after": [{"a.b": -1, "{name} has {count} items": 1}, "{name} has {count} items"]}
+{"fn": "set_flag", "args": [{"ünï": -1, "title": 7}, "  padded  "], "ok": null, "post": true, "args_after": [{"ünï": -1, "title": 7, "  padded  ": 2}, "  padded  "]}
+{"fn": "set_flag", "args": [null, "Hello World"], "error": "TypeError: object of type 'NoneType' has no len()", "post": true}
+{"fn": "set_flag", "args": [0, "a:b:c"], "error": "TypeError: object of type 'int' has no len()", "post": true}
+{"fn": "set_flag", "args": [{"title": 7, "a": 2147483647, "😀": 100}, "emoji 👍🏽 mixa:b:c"], "ok": null, "post": true, "args_after": [{"title": 7, "a": 2147483647, "😀": 100, "emoji 👍🏽 mixa:b:c": 3}, "emoji 👍🏽 mixa:b:c"]}
+{"fn": "set_flag", "args": [{}, "emoji 👍🏽 mix"], "ok": null, "post": true, "args_after": [{"emoji 👍🏽 mix": 0}, "emoji 👍🏽 mix"]}
+{"fn": "set_flag", "args": [true, "日本語のテキスト"], "error": "TypeError: object of type 'bool' has no len()", "post": true}
+{"fn": "set_flag", "args": [{"a": "b"}, "./x/**/*.json"], "ok": null, "post": true, "args_after": [{"a": "b", "./x/**/*.json": 1}, "./x/**/*.json"]}
+{"fn": "set_flag", "args": [{}, "ab"], "ok": null, "post": true, "args_after": [{"ab": 0}, "ab"]}
+{"fn": "set_flag", "args": [{"a": {"b": "c"}}, "emoji 👍🏽 mix"], "ok": null, "post": true, "args_after": [{"a": {"b": "c"}, "emoji 👍🏽 mix": 1}, "emoji 👍🏽 mix"]}
+{"fn": "set_flag", "args": [{"2": 42, "a.b": 100}, "hello world"], "ok": null, "post": true, "args_after": [{"2": 42, "a.b": 100, "hello world": 2}, "hello world"]}
+{"fn": "set_flag", "args": [{"ünï": 0}, ".leading"], "ok": null, "post": true, "args_after": [{"ünï": 0, ".leading": 1}, ".leading"]}
+{"fn": "set_flag", "args": [{"😀": 2, "10": 1, "a": 2}, "日本語のテキスト"], "ok": null, "post": true, "args_after": [{"😀": 2, "10": 1, "a": 2, "日本語のテキスト": 3}, "日本語のテキスト"]}
+{"fn": "set_flag", "args": [{"home": 42, "ünï": 9223372036854775807, "nav": -2147483648}, "  padded  "], "ok": null, "post": true, "args_after": [{"home": 42, "ünï": {"$int": "9223372036854775807"}, "nav": -2147483648, "  padded  ": 3}, "  padded  "]}
+{"fn": "set_flag", "args": [{"nav": -100, "a": 255, "ünï": -2147483648}, "日本語のテキスト"], "ok": null, "post": true, "args_after": [{"nav": -100, "a": 255, "ünï": -2147483648, "日本語のテキスト": 3}, "日本語のテキスト"]}
+{"fn": "set_flag", "args": [{"10": 1, "a.b": 255, "home": 9223372036854775807}, "./x/**/*.json"], "ok": null, "post": true, "args_after": [{"10": 1, "a.b": 255, "home": {"$int": "9223372036854775807"}, "./x/**/*.json": 3}, "./x/**/*.json"]}
+{"fn": "set_flag", "args": [{}, "é"], "ok": null, "post": true, "args_after": [{"é": 0}, "é"]}
+{"fn": "set_flag", "args": [{"home": -100, "a.b": -2147483648}, "trailing."], "ok": null, "post": true, "args_after": [{"home": -100, "a.b": -2147483648, "trailing.": 2}, "trailing."]}
+{"fn": "set_flag", "args": [{"ünï": 2147483647}, "ΣΊΣΥΦΟΣ"], "ok": null, "post": true, "args_after": [{"ünï": 2147483647, "ΣΊΣΥΦΟΣ": 1}, "ΣΊΣΥΦΟΣ"]}
+{"fn": "set_flag", "args": [true, ""], "error": "TypeError: object of type 'bool' has no len()", "post": true}
+{"fn": "set_flag", "args": [0, "ΣΊΣΥΦΟΣ"], "error": "TypeError: object of type 'int' has no len()", "post": true}
+{"fn": "set_flag", "args": [{"a": -2147483648, "home": 42}, "a..b"], "ok": null, "post": true, "args_after": [{"a": -2147483648, "home": 42, "a..b": 2}, "a..b"]}
+{"fn": "set_flag", "args": [{"b": 2}, "😀"], "ok": null, "post": true, "args_after": [{"b": 2, "😀": 1}, "😀"]}
+{"fn": "set_flag", "args": [{"b": -1}, ""], "ok": null, "post": true, "args_after": [{"b": -1, "": 1}, ""]}
+{"fn": "set_flag", "args": [{"2": 0, "nav": 2147483647, "home": 42}, "a"], "ok": null, "post": true, "args_after": [{"2": 0, "nav": 2147483647, "home": 42, "a": 3}, "a"]}
+{"fn": "set_flag", "args": [{}, "HELLO日本語のテキスト"], "ok": null, "post": true, "args_after": [{"HELLO日本語のテキスト": 0}, "HELLO日本語のテキスト"]}
+{"fn": "set_flag", "args": [{}, "emoji 👍🏽 mixünïcödé"], "ok": null, "post": true, "args_after": [{"emoji 👍🏽 mixünïcödé": 0}, "emoji 👍🏽 mixünïcödé"]}
+{"fn": "set_flag", "args": [{"home": 7, "b": 1}, "a😀b😀c"], "ok": null, "post": true, "args_after": [{"home": 7, "b": 1, "a😀b😀c": 2}, "a😀b😀c"]}
+{"fn": "set_flag", "args": [{}, ""], "ok": null, "post": true, "args_after": [{"": 0}, ""]}
+{"fn": "set_flag", "args": [{"nav": 255, "b": -100, "😀": 2147483647}, "a😀b😀ca"], "ok": null, "post": true, "args_after": [{"nav": 255, "b": -100, "😀": 2147483647, "a😀b😀ca": 3}, "a😀b😀ca"]}
+{"fn": "set_flag", "args": [{}, "a😀b😀ca😀b😀c"], "ok": null, "post": true, "args_after": [{"a😀b😀ca😀b😀c": 0}, "a😀b😀ca😀b😀c"]}
+{"fn": "set_flag", "args": [{"2": -1, "nav": 42}, "hello"], "ok": null, "post": true, "args_after": [{"2": -1, "nav": 42, "hello": 2}, "hello"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "héllo wörld"], "ok": null, "post": true, "args_after": [{"😀": 2, "héllo wörld": 1}, "héllo wörld"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "👍🏽 thumbs"], "ok": null, "post": true, "args_after": [{"😀": 2, "👍🏽 thumbs": 1}, "👍🏽 thumbs"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "日本語"], "ok": null, "post": true, "args_after": [{"😀": 2, "日本語": 1}, "日本語"]}
+{"fn": "set_flag", "args": [{"😀": 2}, ""], "ok": null, "post": true, "args_after": [{"😀": 2, "": 1}, ""]}
+{"fn": "set_flag", "args": [{"😀": 2}, "é"], "ok": null, "post": true, "args_after": [{"😀": 2, "é": 1}, "é"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "İstanbul"], "ok": null, "post": true, "args_after": [{"😀": 2, "İstanbul": 1}, "İstanbul"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "straße"], "ok": null, "post": true, "args_after": [{"😀": 2, "straße": 1}, "straße"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "ılık ırmak"], "ok": null, "post": true, "args_after": [{"😀": 2, "ılık ırmak": 1}, "ılık ırmak"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "👨‍👩‍👧 family"], "ok": null, "post": true, "args_after": [{"😀": 2, "👨‍👩‍👧 family": 1}, "👨‍👩‍👧 family"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "a b"], "ok": null, "post": true, "args_after": [{"😀": 2, "a b": 1}, "a b"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "ΣΊΣΥΦΟΣ"], "ok": null, "post": true, "args_after": [{"😀": 2, "ΣΊΣΥΦΟΣ": 1}, "ΣΊΣΥΦΟΣ"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "a😀b"], "ok": null, "post": true, "args_after": [{"😀": 2, "a😀b": 1}, "a😀b"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "﻿bom"], "ok": null, "post": true, "args_after": [{"😀": 2, "﻿bom": 1}, "﻿bom"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "a²b x½ y①"], "ok": null, "post": true, "args_after": [{"😀": 2, "a²b x½ y①": 1}, "a²b x½ y①"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "aⅠb Ⅻ"], "ok": null, "post": true, "args_after": [{"😀": 2, "aⅠb Ⅻ": 1}, "aⅠb Ⅻ"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "a𐐀b 𝐀bc"], "ok": null, "post": true, "args_after": [{"😀": 2, "a𐐀b 𝐀bc": 1}, "a𐐀b 𝐀bc"]}
+{"fn": "set_flag", "args": [{"😀": 2}, "कि ٣٤"], "ok": null, "post": true, "args_after": [{"😀": 2, "कि ٣٤": 1}, "कि ٣٤"]}
+{"fn": "tag_meta", "args": ["a😀b😀c"], "kwargs": {"meta": {}}, "ok": "a😀b😀c", "post": true, "kwargs_after": {"meta": {"tag": "a😀b😀c"}}}
+{"fn": "tag_meta", "args": ["ΣΊΣΥΦΟΣ"], "kwargs": {"meta": {"title": "aba.b.c"}}, "ok": "σίσυφος", "post": true, "kwargs_after": {"meta": {"title": "aba.b.c", "tag": "σίσυφος"}}}
+{"fn": "tag_meta", "args": ["HELLO"], "kwargs": {"meta": {"2": "key_name-1"}}, "ok": "hello", "post": true, "kwargs_after": {"meta": {"2": "key_name-1", "tag": "hello"}}}
+{"fn": "tag_meta", "args": ["ab"], "kwargs": {"meta": {"nav": "a😀b😀ca:b:c", "a": "hello"}}, "ok": "ab", "post": true, "kwargs_after": {"meta": {"nav": "a😀b😀ca:b:c", "a": "hello", "tag": "ab"}}}
+{"fn": "tag_meta", "args": ["ns:key.path"], "kwargs": {"meta": {}}, "ok": "ns:key.path", "post": true, "kwargs_after": {"meta": {"tag": "ns:key.path"}}}
+{"fn": "tag_meta", "args": ["./x/**/*.json"], "kwargs": {"meta": {"home": ".leadinga"}}, "ok": "./x/**/*.json", "post": true, "kwargs_after": {"meta": {"home": ".leadinga", "tag": "./x/**/*.json"}}}
+{"fn": "tag_meta", "args": ["key_name-1"], "kwargs": {"meta": {"2": "﻿bom", "home": ".leading", "10": "é"}}, "ok": "key_name-1", "post": true, "kwargs_after": {"meta": {"2": "﻿bom", "home": ".leading", "10": "é", "tag": "key_name-1"}}}
+{"fn": "tag_meta", "args": [":"], "kwargs": {"meta": {"😀": "abc"}}, "ok": ":", "post": true, "kwargs_after": {"meta": {"😀": "abc", "tag": ":"}}}
+{"fn": "tag_meta", "args": ["Hello World"], "kwargs": {"meta": {}}, "ok": "hello world", "post": true, "kwargs_after": {"meta": {"tag": "hello world"}}}
+{"fn": "tag_meta", "args": ["ΣΊΣΥΦΟΣ"], "kwargs": {"meta": {"home": "日本語のテキストa:b:c"}}, "ok": "σίσυφος", "post": true, "kwargs_after": {"meta": {"home": "日本語のテキストa:b:c", "tag": "σίσυφος"}}}
+{"fn": "tag_meta", "args": [""], "kwargs": {"meta": 0}, "error": "TypeError: 'int' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["straße"], "kwargs": {"meta": {"😀": ":", "a": "HELLO"}}, "ok": "straße", "post": true, "kwargs_after": {"meta": {"😀": ":", "a": "HELLO", "tag": "straße"}}}
+{"fn": "tag_meta", "args": ["日本語のテキスト"], "kwargs": {"meta": {}}, "ok": "日本語のテキスト", "post": true, "kwargs_after": {"meta": {"tag": "日本語のテキスト"}}}
+{"fn": "tag_meta", "args": ["{name} has {count} items"], "kwargs": {"meta": {"nav": ":", "10": "line1\nline2tab\tseparated"}}, "ok": "{name} has {count} items", "post": true, "kwargs_after": {"meta": {"nav": ":", "10": "line1\nline2tab\tseparated", "tag": "{name} has {count} items"}}}
+{"fn": "tag_meta", "args": ["./x/**/*.json"], "kwargs": {"meta": {"a.b": ":", "b": "ΣΊΣΥΦΟΣ"}}, "ok": "./x/**/*.json", "post": true, "kwargs_after": {"meta": {"a.b": ":", "b": "ΣΊΣΥΦΟΣ", "tag": "./x/**/*.json"}}}
+{"fn": "tag_meta", "args": ["a.b.cns:key.path"], "kwargs": {"meta": {"ünï": "日本語のテキストHello World", "b": "hello world"}}, "ok": "a.b.cns:key.path", "post": true, "kwargs_after": {"meta": {"ünï": "日本語のテキストHello World", "b": "hello world", "tag": "a.b.cns:key.path"}}}
+{"fn": "tag_meta", "args": ["Hello Worldns:key.path"], "kwargs": {"meta": {}}, "ok": "hello worldns:key.path", "post": true, "kwargs_after": {"meta": {"tag": "hello worldns:key.path"}}}
+{"fn": "tag_meta", "args": ["é"], "kwargs": {"meta": {"😀": "emoji 👍🏽 mix"}}, "ok": "é", "post": true, "kwargs_after": {"meta": {"😀": "emoji 👍🏽 mix", "tag": "é"}}}
+{"fn": "tag_meta", "args": [":"], "kwargs": {"meta": {}}, "ok": ":", "post": true, "kwargs_after": {"meta": {"tag": ":"}}}
+{"fn": "tag_meta", "args": ["src/a/b.ts"], "kwargs": {"meta": {"10": ":", "b": ":HELLO"}}, "ok": "src/a/b.ts", "post": true, "kwargs_after": {"meta": {"10": ":", "b": ":HELLO", "tag": "src/a/b.ts"}}}
+{"fn": "tag_meta", "args": [".leadinga😀b😀c"], "kwargs": {"meta": {"title": "ababc", "nav": ":"}}, "ok": ".leadinga😀b😀c", "post": true, "kwargs_after": {"meta": {"title": "ababc", "nav": ":", "tag": ".leadinga😀b😀c"}}}
+{"fn": "tag_meta", "args": ["abc"], "kwargs": {"meta": {"10": "ns:key.path", "b": "src/a/b.ts"}}, "ok": "abc", "post": true, "kwargs_after": {"meta": {"10": "ns:key.path", "b": "src/a/b.ts", "tag": "abc"}}}
+{"fn": "tag_meta", "args": ["ns:key.path"], "kwargs": {"meta": {"home": "a😀b😀cline1\nline2", "a.b": "日本語のテキストé"}}, "ok": "ns:key.path", "post": true, "kwargs_after": {"meta": {"home": "a😀b😀cline1\nline2", "a.b": "日本語のテキストé", "tag": "ns:key.path"}}}
+{"fn": "tag_meta", "args": [".leading"], "kwargs": {"meta": {"ünï": "helloΣΊΣΥΦΟΣ"}}, "ok": ".leading", "post": true, "kwargs_after": {"meta": {"ünï": "helloΣΊΣΥΦΟΣ", "tag": ".leading"}}}
+{"fn": "tag_meta", "args": ["HELLO"], "kwargs": {"meta": {"a": ".leading"}}, "ok": "hello", "post": true, "kwargs_after": {"meta": {"a": ".leading", "tag": "hello"}}}
+{"fn": "tag_meta", "args": ["😀"], "kwargs": {"meta": {}}, "ok": "😀", "post": true, "kwargs_after": {"meta": {"tag": "😀"}}}
+{"fn": "tag_meta", "args": ["a"], "kwargs": {"meta": {}}, "ok": "a", "post": true, "kwargs_after": {"meta": {"tag": "a"}}}
+{"fn": "tag_meta", "args": ["HELLO"], "kwargs": {"meta": true}, "error": "TypeError: 'bool' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["ünïcödé"], "kwargs": {"meta": {"😀": ":"}}, "ok": "ünïcödé", "post": true, "kwargs_after": {"meta": {"😀": ":", "tag": "ünïcödé"}}}
+{"fn": "tag_meta", "args": ["日本語のテキスト"], "kwargs": {"meta": {"b": "﻿bomtrailing.", "a": "emoji 👍🏽 mix"}}, "ok": "日本語のテキスト", "post": true, "kwargs_after": {"meta": {"b": "﻿bomtrailing.", "a": "emoji 👍🏽 mix", "tag": "日本語のテキスト"}}}
+{"fn": "tag_meta", "args": ["ΣΊΣΥΦΟΣ"], "kwargs": {"meta": {"home": "a.b.c", "2": "Hello World"}}, "ok": "σίσυφος", "post": true, "kwargs_after": {"meta": {"home": "a.b.c", "2": "Hello World", "tag": "σίσυφος"}}}
+{"fn": "tag_meta", "args": ["ab"], "kwargs": {"meta": {}}, "ok": "ab", "post": true, "kwargs_after": {"meta": {"tag": "ab"}}}
+{"fn": "tag_meta", "args": ["tab\tseparated"], "kwargs": {"meta": ["a", 1]}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["trailing."], "kwargs": {"meta": {}}, "ok": "trailing.", "post": true, "kwargs_after": {"meta": {"tag": "trailing."}}}
+{"fn": "tag_meta", "args": ["İstanbul"], "kwargs": {"meta": {"a": "ΣΊΣΥΦΟΣ"}}, "ok": "i̇stanbul", "post": true, "kwargs_after": {"meta": {"a": "ΣΊΣΥΦΟΣ", "tag": "i̇stanbul"}}}
+{"fn": "tag_meta", "args": ["line1\nline2"], "kwargs": {"meta": {"title": "straße", "a.b": "a.b.cline1\nline2", "ünï": "ΣΊΣΥΦΟΣ"}}, "ok": "line1\nline2", "post": true, "kwargs_after": {"meta": {"title": "straße", "a.b": "a.b.cline1\nline2", "ünï": "ΣΊΣΥΦΟΣ", "tag": "line1\nline2"}}}
+{"fn": "tag_meta", "args": ["trailing."], "kwargs": {"meta": {"10": "src/a/b.ts"}}, "ok": "trailing.", "post": true, "kwargs_after": {"meta": {"10": "src/a/b.ts", "tag": "trailing."}}}
+{"fn": "tag_meta", "args": ["İstanbul"], "kwargs": {"meta": {"10": "a:b:c", "2": "{name} has {count} items", "😀": "İstanbul"}}, "ok": "i̇stanbul", "post": true, "kwargs_after": {"meta": {"10": "a:b:c", "2": "{name} has {count} items", "😀": "İstanbul", "tag": "i̇stanbul"}}}
+{"fn": "tag_meta", "args": ["line1\nline2"], "kwargs": {"meta": null}, "error": "TypeError: 'NoneType' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["ab"], "kwargs": {"meta": {"nav": "HELLO", "2": "é"}}, "ok": "ab", "post": true, "kwargs_after": {"meta": {"nav": "HELLO", "2": "é", "tag": "ab"}}}
+{"fn": "tag_meta", "args": ["a😀b😀ckey_name-1"], "kwargs": {"meta": {"nav": "emoji 👍🏽 mix", "b": "a:b:cHello World", "10": ".leading"}}, "ok": "a😀b😀ckey_name-1", "post": true, "kwargs_after": {"meta": {"nav": "emoji 👍🏽 mix", "b": "a:b:cHello World", "10": ".leading", "tag": "a😀b😀ckey_name-1"}}}
+{"fn": "tag_meta", "args": ["ünïcödé"], "kwargs": {"meta": {"a": "{name} has {count} itemsΣΊΣΥΦΟΣ", "nav": "ns:key.path", "b": "tab\tseparated"}}, "ok": "ünïcödé", "post": true, "kwargs_after": {"meta": {"a": "{name} has {count} itemsΣΊΣΥΦΟΣ", "nav": "ns:key.path", "b": "tab\tseparated", "tag": "ünïcödé"}}}
+{"fn": "tag_meta", "args": ["hello world"], "kwargs": {"meta": {}}, "ok": "hello world", "post": true, "kwargs_after": {"meta": {"tag": "hello world"}}}
+{"fn": "tag_meta", "args": ["emoji 👍🏽 mix"], "kwargs": {"meta": {"a.b": "key_name-1{name} has {count} items"}}, "ok": "emoji 👍🏽 mix", "post": true, "kwargs_after": {"meta": {"a.b": "key_name-1{name} has {count} items", "tag": "emoji 👍🏽 mix"}}}
+{"fn": "tag_meta", "args": ["日本語のテキスト"], "kwargs": {"meta": {"2": "a.b.c"}}, "ok": "日本語のテキスト", "post": true, "kwargs_after": {"meta": {"2": "a.b.c", "tag": "日本語のテキスト"}}}
+{"fn": "tag_meta", "args": ["a"], "kwargs": {"meta": {"b": "﻿bom"}}, "ok": "a", "post": true, "kwargs_after": {"meta": {"b": "﻿bom", "tag": "a"}}}
+{"fn": "tag_meta", "args": ["日本語のテキスト"], "kwargs": {"meta": {"a": {"b": "c"}}}, "ok": "日本語のテキスト", "post": true, "kwargs_after": {"meta": {"a": {"b": "c"}, "tag": "日本語のテキスト"}}}
+{"fn": "tag_meta", "args": ["a.b.c"], "kwargs": {"meta": {}}, "ok": "a.b.c", "post": true, "kwargs_after": {"meta": {"tag": "a.b.c"}}}
+{"fn": "tag_meta", "args": ["  padded  "], "kwargs": {"meta": true}, "error": "TypeError: 'bool' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["HELLO"], "kwargs": {"meta": {"nav": "key_name-1", "10": "key_name-1", "b": "emoji 👍🏽 mix😀"}}, "ok": "hello", "post": true, "kwargs_after": {"meta": {"nav": "key_name-1", "10": "key_name-1", "b": "emoji 👍🏽 mix😀", "tag": "hello"}}}
+{"fn": "tag_meta", "args": [":"], "kwargs": {"meta": {"nav": "asrc/a/b.ts"}}, "ok": ":", "post": true, "kwargs_after": {"meta": {"nav": "asrc/a/b.ts", "tag": ":"}}}
+{"fn": "tag_meta", "args": ["﻿bom"], "kwargs": {"meta": {}}, "ok": "﻿bom", "post": true, "kwargs_after": {"meta": {"tag": "﻿bom"}}}
+{"fn": "tag_meta", "args": ["é"], "kwargs": {"meta": {"a": "b"}}, "ok": "é", "post": true, "kwargs_after": {"meta": {"a": "b", "tag": "é"}}}
+{"fn": "tag_meta", "args": ["{name} has {count} items"], "kwargs": {"meta": {"2": ":", "a.b": "src/a/b.ts", "b": "key_name-1"}}, "ok": "{name} has {count} items", "post": true, "kwargs_after": {"meta": {"2": ":", "a.b": "src/a/b.ts", "b": "key_name-1", "tag": "{name} has {count} items"}}}
+{"fn": "tag_meta", "args": [":"], "kwargs": {"meta": {"ünï": "ns:key.path{name} has {count} items", "title": ""}}, "ok": ":", "post": true, "kwargs_after": {"meta": {"ünï": "ns:key.path{name} has {count} items", "title": "", "tag": ":"}}}
+{"fn": "tag_meta", "args": ["abc"], "kwargs": {"meta": {"title": "ΣΊΣΥΦΟΣ"}}, "ok": "abc", "post": true, "kwargs_after": {"meta": {"title": "ΣΊΣΥΦΟΣ", "tag": "abc"}}}
+{"fn": "tag_meta", "args": ["abc"], "kwargs": {"meta": {}}, "ok": "abc", "post": true, "kwargs_after": {"meta": {"tag": "abc"}}}
+{"fn": "tag_meta", "args": ["./x/**/*.json"], "kwargs": {"meta": {"a.b": "﻿bom"}}, "ok": "./x/**/*.json", "post": true, "kwargs_after": {"meta": {"a.b": "﻿bom", "tag": "./x/**/*.json"}}}
+{"fn": "tag_meta", "args": ["İstanbul"], "kwargs": {"meta": {}}, "ok": "i̇stanbul", "post": true, "kwargs_after": {"meta": {"tag": "i̇stanbul"}}}
+{"fn": "tag_meta", "args": ["src/a/b.ts"], "kwargs": {"meta": {}}, "ok": "src/a/b.ts", "post": true, "kwargs_after": {"meta": {"tag": "src/a/b.ts"}}}
+{"fn": "tag_meta", "args": ["a😀b😀c"], "kwargs": {"meta": []}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["﻿bomİstanbul"], "kwargs": {"meta": {"ünï": "ünïcödé"}}, "ok": "﻿bomi̇stanbul", "post": true, "kwargs_after": {"meta": {"ünï": "ünïcödé", "tag": "﻿bomi̇stanbul"}}}
+{"fn": "tag_meta", "args": ["😀"], "kwargs": {"meta": {"ünï": "ab"}}, "ok": "😀", "post": true, "kwargs_after": {"meta": {"ünï": "ab", "tag": "😀"}}}
+{"fn": "tag_meta", "args": ["a﻿bom"], "kwargs": {"meta": {"a.b": ".leading", "a": "ünïcödé", "nav": "a:b:c"}}, "ok": "a﻿bom", "post": true, "kwargs_after": {"meta": {"a.b": ".leading", "a": "ünïcödé", "nav": "a:b:c", "tag": "a﻿bom"}}}
+{"fn": "tag_meta", "args": ["abc"], "kwargs": {"meta": {"home": "", "10": "  padded  ", "a.b": "Hello World"}}, "ok": "abc", "post": true, "kwargs_after": {"meta": {"home": "", "10": "  padded  ", "a.b": "Hello World", "tag": "abc"}}}
+{"fn": "tag_meta", "args": ["Hello Worldhello"], "kwargs": {"meta": ["a", 1]}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["a.b.c"], "kwargs": {"meta": {"10": "src/a/b.ts"}}, "ok": "a.b.c", "post": true, "kwargs_after": {"meta": {"10": "src/a/b.ts", "tag": "a.b.c"}}}
+{"fn": "tag_meta", "args": ["trailing."], "kwargs": {"meta": {"ünï": "hello"}}, "ok": "trailing.", "post": true, "kwargs_after": {"meta": {"ünï": "hello", "tag": "trailing."}}}
+{"fn": "tag_meta", "args": ["  padded  "], "kwargs": {"meta": {"b": "HELLO", "nav": "key_name-1"}}, "ok": "padded", "post": true, "kwargs_after": {"meta": {"b": "HELLO", "nav": "key_name-1", "tag": "padded"}}}
+{"fn": "tag_meta", "args": ["trailing."], "kwargs": {"meta": {"a.b": "key_name-1", "title": "src/a/b.ts", "10": "ΣΊΣΥΦΟΣ"}}, "ok": "trailing.", "post": true, "kwargs_after": {"meta": {"a.b": "key_name-1", "title": "src/a/b.ts", "10": "ΣΊΣΥΦΟΣ", "tag": "trailing."}}}
+{"fn": "tag_meta", "args": ["﻿bom"], "kwargs": {"meta": {"😀": "  padded  ", "home": "key_name-1", "10": "HELLO"}}, "ok": "﻿bom", "post": true, "kwargs_after": {"meta": {"😀": "  padded  ", "home": "key_name-1", "10": "HELLO", "tag": "﻿bom"}}}
+{"fn": "tag_meta", "args": ["a.b.c"], "kwargs": {"meta": {"a.b": "日本語のテキスト", "a": "a..b", "😀": "ab"}}, "ok": "a.b.c", "post": true, "kwargs_after": {"meta": {"a.b": "日本語のテキスト", "a": "a..b", "😀": "ab", "tag": "a.b.c"}}}
+{"fn": "tag_meta", "args": ["a"], "kwargs": {"meta": {"a.b": "İstanbula😀b😀c"}}, "ok": "a", "post": true, "kwargs_after": {"meta": {"a.b": "İstanbula😀b😀c", "tag": "a"}}}
+{"fn": "tag_meta", "args": ["emoji 👍🏽 mix"], "kwargs": {"meta": {}}, "ok": "emoji 👍🏽 mix", "post": true, "kwargs_after": {"meta": {"tag": "emoji 👍🏽 mix"}}}
+{"fn": "tag_meta", "args": ["a😀b😀ckey_name-1"], "kwargs": {"meta": {}}, "ok": "a😀b😀ckey_name-1", "post": true, "kwargs_after": {"meta": {"tag": "a😀b😀ckey_name-1"}}}
+{"fn": "tag_meta", "args": ["a:b:c"], "kwargs": {"meta": {"b": "  padded  ", "ünï": "a"}}, "ok": "a:b:c", "post": true, "kwargs_after": {"meta": {"b": "  padded  ", "ünï": "a", "tag": "a:b:c"}}}
+{"fn": "tag_meta", "args": ["a.b.c"], "kwargs": {"meta": []}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["key_name-1"], "kwargs": {"meta": {"😀": "a.b.c"}}, "ok": "key_name-1", "post": true, "kwargs_after": {"meta": {"😀": "a.b.c", "tag": "key_name-1"}}}
+{"fn": "tag_meta", "args": ["a"], "kwargs": {"meta": {"ünï": "{name} has {count} items", "title": "a.b.cHELLO"}}, "ok": "a", "post": true, "kwargs_after": {"meta": {"ünï": "{name} has {count} items", "title": "a.b.cHELLO", "tag": "a"}}}
+{"fn": "tag_meta", "args": ["ab"], "kwargs": {"meta": {"😀": "ΣΊΣΥΦΟΣ", "title": "HELLO./x/**/*.json", "b": "trailing."}}, "ok": "ab", "post": true, "kwargs_after": {"meta": {"😀": "ΣΊΣΥΦΟΣ", "title": "HELLO./x/**/*.json", "b": "trailing.", "tag": "ab"}}}
+{"fn": "tag_meta", "args": ["😀"], "kwargs": {"meta": {"2": "emoji 👍🏽 mix", "😀": "key_name-1"}}, "ok": "😀", "post": true, "kwargs_after": {"meta": {"2": "emoji 👍🏽 mix", "😀": "key_name-1", "tag": "😀"}}}
+{"fn": "tag_meta", "args": ["line1\nline2"], "kwargs": {"meta": []}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["a😀b😀cemoji 👍🏽 mix"], "kwargs": {"meta": {"2": "a..b"}}, "ok": "a😀b😀cemoji 👍🏽 mix", "post": true, "kwargs_after": {"meta": {"2": "a..b", "tag": "a😀b😀cemoji 👍🏽 mix"}}}
+{"fn": "tag_meta", "args": ["straße"], "kwargs": {"meta": {"title": "aba"}}, "ok": "straße", "post": true, "kwargs_after": {"meta": {"title": "aba", "tag": "straße"}}}
+{"fn": "tag_meta", "args": ["﻿bom"], "kwargs": {"meta": {"2": "HELLO", "b": "  padded  "}}, "ok": "﻿bom", "post": true, "kwargs_after": {"meta": {"2": "HELLO", "b": "  padded  ", "tag": "﻿bom"}}}
+{"fn": "tag_meta", "args": ["日本語のテキスト"], "kwargs": {"meta": {"b": "./x/**/*.json", "title": "hello", "10": "./x/**/*.json"}}, "ok": "日本語のテキスト", "post": true, "kwargs_after": {"meta": {"b": "./x/**/*.json", "title": "hello", "10": "./x/**/*.json", "tag": "日本語のテキスト"}}}
+{"fn": "tag_meta", "args": ["ns:key.path"], "kwargs": {"meta": {"home": ".leading"}}, "ok": "ns:key.path", "post": true, "kwargs_after": {"meta": {"home": ".leading", "tag": "ns:key.path"}}}
+{"fn": "tag_meta", "args": ["ΣΊΣΥΦΟΣ"], "kwargs": {"meta": {"a": "ünïcödé", "b": "a..ba😀b😀c", "home": "line1\nline2"}}, "ok": "σίσυφος", "post": true, "kwargs_after": {"meta": {"a": "ünïcödé", "b": "a..ba😀b😀c", "home": "line1\nline2", "tag": "σίσυφος"}}}
+{"fn": "tag_meta", "args": ["src/a/b.ts"], "kwargs": {"meta": {"title": "{name} has {count} items  padded  "}}, "ok": "src/a/b.ts", "post": true, "kwargs_after": {"meta": {"title": "{name} has {count} items  padded  ", "tag": "src/a/b.ts"}}}
+{"fn": "tag_meta", "args": ["日本語のテキストΣΊΣΥΦΟΣ"], "kwargs": {"meta": {"title": "HELLO", "a.b": ""}}, "ok": "日本語のテキストσίσυφος", "post": true, "kwargs_after": {"meta": {"title": "HELLO", "a.b": "", "tag": "日本語のテキストσίσυφος"}}}
+{"fn": "tag_meta", "args": ["abc"], "kwargs": {"meta": {"😀": "a😀b😀c", "b": "ΣΊΣΥΦΟΣ﻿bom"}}, "ok": "abc", "post": true, "kwargs_after": {"meta": {"😀": "a😀b😀c", "b": "ΣΊΣΥΦΟΣ﻿bom", "tag": "abc"}}}
+{"fn": "tag_meta", "args": ["日本語のテキスト"], "kwargs": {"meta": {"a.b": "src/a/b.ts", "b": "line1\nline2"}}, "ok": "日本語のテキスト", "post": true, "kwargs_after": {"meta": {"a.b": "src/a/b.ts", "b": "line1\nline2", "tag": "日本語のテキスト"}}}
+{"fn": "tag_meta", "args": ["é"], "kwargs": {"meta": {"a": ".leadingé", "nav": "{name} has {count} items"}}, "ok": "é", "post": true, "kwargs_after": {"meta": {"a": ".leadingé", "nav": "{name} has {count} items", "tag": "é"}}}
+{"fn": "tag_meta", "args": ["helloa😀b😀c"], "kwargs": {"meta": {}}, "ok": "helloa😀b😀c", "post": true, "kwargs_after": {"meta": {"tag": "helloa😀b😀c"}}}
+{"fn": "tag_meta", "args": ["line1\nline2"], "kwargs": {"meta": {"a.b": "😀tab\tseparated", "a": "HELLO"}}, "ok": "line1\nline2", "post": true, "kwargs_after": {"meta": {"a.b": "😀tab\tseparated", "a": "HELLO", "tag": "line1\nline2"}}}
+{"fn": "tag_meta", "args": ["ünïcödé"], "kwargs": {"meta": {"b": "é", "2": "日本語のテキスト"}}, "ok": "ünïcödé", "post": true, "kwargs_after": {"meta": {"b": "é", "2": "日本語のテキスト", "tag": "ünïcödé"}}}
+{"fn": "tag_meta", "args": ["trailing.日本語のテキスト"], "kwargs": {"meta": {"😀": "  padded  ", "10": "HELLO"}}, "ok": "trailing.日本語のテキスト", "post": true, "kwargs_after": {"meta": {"😀": "  padded  ", "10": "HELLO", "tag": "trailing.日本語のテキスト"}}}
+{"fn": "tag_meta", "args": ["ünïcödé"], "kwargs": {"meta": {}}, "ok": "ünïcödé", "post": true, "kwargs_after": {"meta": {"tag": "ünïcödé"}}}
+{"fn": "tag_meta", "args": ["ΣΊΣΥΦΟΣ"], "kwargs": {"meta": {}}, "ok": "σίσυφος", "post": true, "kwargs_after": {"meta": {"tag": "σίσυφος"}}}
+{"fn": "tag_meta", "args": ["😀"], "kwargs": {"meta": {"b": "{name} has {count} items"}}, "ok": "😀", "post": true, "kwargs_after": {"meta": {"b": "{name} has {count} items", "tag": "😀"}}}
+{"fn": "tag_meta", "args": ["İstanbultrailing."], "kwargs": {"meta": {"title": "a.b.c", "2": "abc"}}, "ok": "i̇stanbultrailing.", "post": true, "kwargs_after": {"meta": {"title": "a.b.c", "2": "abc", "tag": "i̇stanbultrailing."}}}
+{"fn": "tag_meta", "args": ["HELLO"], "kwargs": {"meta": {}}, "ok": "hello", "post": true, "kwargs_after": {"meta": {"tag": "hello"}}}
+{"fn": "tag_meta", "args": ["İstanbul"], "kwargs": {"meta": {"title": ".leading", "😀": "key_name-1", "a.b": "./x/**/*.json"}}, "ok": "i̇stanbul", "post": true, "kwargs_after": {"meta": {"title": ".leading", "😀": "key_name-1", "a.b": "./x/**/*.json", "tag": "i̇stanbul"}}}
+{"fn": "tag_meta", "args": ["HELLO"], "kwargs": {"meta": {"😀": "é"}}, "ok": "hello", "post": true, "kwargs_after": {"meta": {"😀": "é", "tag": "hello"}}}
+{"fn": "tag_meta", "args": ["key_name-1"], "kwargs": {"meta": {}}, "ok": "key_name-1", "post": true, "kwargs_after": {"meta": {"tag": "key_name-1"}}}
+{"fn": "tag_meta", "args": ["İstanbulhello"], "kwargs": {"meta": {"home": "Hello World", "nav": "a..b", "b": "a😀b😀c./x/**/*.json"}}, "ok": "i̇stanbulhello", "post": true, "kwargs_after": {"meta": {"home": "Hello World", "nav": "a..b", "b": "a😀b😀c./x/**/*.json", "tag": "i̇stanbulhello"}}}
+{"fn": "tag_meta", "args": ["hellosrc/a/b.ts"], "kwargs": {"meta": {}}, "ok": "hellosrc/a/b.ts", "post": true, "kwargs_after": {"meta": {"tag": "hellosrc/a/b.ts"}}}
+{"fn": "tag_meta", "args": ["./x/**/*.json"], "kwargs": {"meta": {}}, "ok": "./x/**/*.json", "post": true, "kwargs_after": {"meta": {"tag": "./x/**/*.json"}}}
+{"fn": "tag_meta", "args": ["﻿bom"], "kwargs": {"meta": {"a.b": "abc"}}, "ok": "﻿bom", "post": true, "kwargs_after": {"meta": {"a.b": "abc", "tag": "﻿bom"}}}
+{"fn": "tag_meta", "args": ["line1\nline2"], "kwargs": {"meta": {"a.b": "src/a/b.ts"}}, "ok": "line1\nline2", "post": true, "kwargs_after": {"meta": {"a.b": "src/a/b.ts", "tag": "line1\nline2"}}}
+{"fn": "tag_meta", "args": ["hello world"], "kwargs": {"meta": {"10": "./x/**/*.json{name} has {count} items", "ünï": "line1\nline2", "home": "a😀b😀c"}}, "ok": "hello world", "post": true, "kwargs_after": {"meta": {"10": "./x/**/*.json{name} has {count} items", "ünï": "line1\nline2", "home": "a😀b😀c", "tag": "hello world"}}}
+{"fn": "tag_meta", "args": ["HELLO"], "kwargs": {"meta": {"a": "ns:key.path", "b": "src/a/b.ts😀", "a.b": ":"}}, "ok": "hello", "post": true, "kwargs_after": {"meta": {"a": "ns:key.path", "b": "src/a/b.ts😀", "a.b": ":", "tag": "hello"}}}
+{"fn": "tag_meta", "args": [".leading"], "kwargs": {"meta": 0}, "error": "TypeError: 'int' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["ab"], "kwargs": {"meta": {"a": "b"}}, "ok": "ab", "post": true, "kwargs_after": {"meta": {"a": "b", "tag": "ab"}}}
+{"fn": "tag_meta", "args": ["{name} has {count} items"], "kwargs": {"meta": {"nav": "abc", "10": "{name} has {count} items"}}, "ok": "{name} has {count} items", "post": true, "kwargs_after": {"meta": {"nav": "abc", "10": "{name} has {count} items", "tag": "{name} has {count} items"}}}
+{"fn": "tag_meta", "args": [".leading"], "kwargs": {"meta": {"nav": "abc日本語のテキスト", "10": ".leading"}}, "ok": ".leading", "post": true, "kwargs_after": {"meta": {"nav": "abc日本語のテキスト", "10": ".leading", "tag": ".leading"}}}
+{"fn": "tag_meta", "args": ["src/a/b.ts"], "kwargs": {"meta": {"2": "straße", "😀": "  padded  "}}, "ok": "src/a/b.ts", "post": true, "kwargs_after": {"meta": {"2": "straße", "😀": "  padded  ", "tag": "src/a/b.ts"}}}
+{"fn": "tag_meta", "args": ["trailing."], "kwargs": {"meta": true}, "error": "TypeError: 'bool' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["İstanbul"], "kwargs": {"meta": {"a": "b"}}, "ok": "i̇stanbul", "post": true, "kwargs_after": {"meta": {"a": "b", "tag": "i̇stanbul"}}}
+{"fn": "tag_meta", "args": ["line1\nline2key_name-1"], "kwargs": {"meta": {"nav": "emoji 👍🏽 mix"}}, "ok": "line1\nline2key_name-1", "post": true, "kwargs_after": {"meta": {"nav": "emoji 👍🏽 mix", "tag": "line1\nline2key_name-1"}}}
+{"fn": "tag_meta", "args": ["{name} has {count} items"], "kwargs": {"meta": {}}, "ok": "{name} has {count} items", "post": true, "kwargs_after": {"meta": {"tag": "{name} has {count} items"}}}
+{"fn": "tag_meta", "args": ["hello"], "kwargs": {"meta": {}}, "ok": "hello", "post": true, "kwargs_after": {"meta": {"tag": "hello"}}}
+{"fn": "tag_meta", "args": ["Hello World"], "kwargs": {"meta": {"a": "é", "10": "ΣΊΣΥΦΟΣ"}}, "ok": "hello world", "post": true, "kwargs_after": {"meta": {"a": "é", "10": "ΣΊΣΥΦΟΣ", "tag": "hello world"}}}
+{"fn": "tag_meta", "args": ["./x/**/*.json"], "kwargs": {"meta": {"😀": "trailing.", "nav": "HELLO"}}, "ok": "./x/**/*.json", "post": true, "kwargs_after": {"meta": {"😀": "trailing.", "nav": "HELLO", "tag": "./x/**/*.json"}}}
+{"fn": "tag_meta", "args": ["aba..b"], "kwargs": {"meta": {"nav": "a", "title": "a..b"}}, "ok": "aba..b", "post": true, "kwargs_after": {"meta": {"nav": "a", "title": "a..b", "tag": "aba..b"}}}
+{"fn": "tag_meta", "args": ["trailing."], "kwargs": {"meta": {"a.b": "😀", "a": "{name} has {count} items"}}, "ok": "trailing.", "post": true, "kwargs_after": {"meta": {"a.b": "😀", "a": "{name} has {count} items", "tag": "trailing."}}}
+{"fn": "tag_meta", "args": ["./x/**/*.json"], "kwargs": {"meta": {"2": "İstanbul"}}, "ok": "./x/**/*.json", "post": true, "kwargs_after": {"meta": {"2": "İstanbul", "tag": "./x/**/*.json"}}}
+{"fn": "tag_meta", "args": ["hello"], "kwargs": {"meta": true}, "error": "TypeError: 'bool' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["İstanbul"], "kwargs": {"meta": {"2": "hello world"}}, "ok": "i̇stanbul", "post": true, "kwargs_after": {"meta": {"2": "hello world", "tag": "i̇stanbul"}}}
+{"fn": "tag_meta", "args": ["  padded  .leading"], "kwargs": {"meta": {"2": "tab\tseparated"}}, "ok": "padded  .leading", "post": true, "kwargs_after": {"meta": {"2": "tab\tseparated", "tag": "padded  .leading"}}}
+{"fn": "tag_meta", "args": ["ΣΊΣΥΦΟΣHello World"], "kwargs": {"meta": {}}, "ok": "σίσυφοσhello world", "post": true, "kwargs_after": {"meta": {"tag": "σίσυφοσhello world"}}}
+{"fn": "tag_meta", "args": ["ΣΊΣΥΦΟΣ"], "kwargs": {"meta": {"10": "﻿bom"}}, "ok": "σίσυφος", "post": true, "kwargs_after": {"meta": {"10": "﻿bom", "tag": "σίσυφος"}}}
+{"fn": "tag_meta", "args": ["ΣΊΣΥΦΟΣ"], "kwargs": {"meta": {"2": ""}}, "ok": "σίσυφος", "post": true, "kwargs_after": {"meta": {"2": "", "tag": "σίσυφος"}}}
+{"fn": "tag_meta", "args": [""], "kwargs": {"meta": {"home": "abcHELLO", "title": "abc", "a": "./x/**/*.json"}}, "ok": "", "post": true, "kwargs_after": {"meta": {"home": "abcHELLO", "title": "abc", "a": "./x/**/*.json", "tag": ""}}}
+{"fn": "tag_meta", "args": ["ab"], "kwargs": {"meta": {"a.b": "😀", "ünï": "abctrailing."}}, "ok": "ab", "post": true, "kwargs_after": {"meta": {"a.b": "😀", "ünï": "abctrailing.", "tag": "ab"}}}
+{"fn": "tag_meta", "args": [".leading"], "kwargs": {"meta": null}, "error": "TypeError: 'NoneType' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": [""], "kwargs": {"meta": {}}, "ok": "", "post": true, "kwargs_after": {"meta": {"tag": ""}}}
+{"fn": "tag_meta", "args": ["straßesrc/a/b.ts"], "kwargs": {"meta": []}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["HELLO"], "kwargs": {"meta": ["a", 1]}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["ab"], "kwargs": {"meta": {"2": ".leading"}}, "ok": "ab", "post": true, "kwargs_after": {"meta": {"2": ".leading", "tag": "ab"}}}
+{"fn": "tag_meta", "args": ["abca.b.c"], "kwargs": {"meta": {"title": "a..b", "b": "{name} has {count} items", "2": "😀"}}, "ok": "abca.b.c", "post": true, "kwargs_after": {"meta": {"title": "a..b", "b": "{name} has {count} items", "2": "😀", "tag": "abca.b.c"}}}
+{"fn": "tag_meta", "args": [":"], "kwargs": {"meta": {"b": "", "10": "straße"}}, "ok": ":", "post": true, "kwargs_after": {"meta": {"b": "", "10": "straße", "tag": ":"}}}
+{"fn": "tag_meta", "args": ["a..b"], "kwargs": {"meta": {"home": "İstanbul", "a": "a:b:c", "10": "ab"}}, "ok": "a..b", "post": true, "kwargs_after": {"meta": {"home": "İstanbul", "a": "a:b:c", "10": "ab", "tag": "a..b"}}}
+{"fn": "tag_meta", "args": ["emoji 👍🏽 mix﻿bom"], "kwargs": {"meta": []}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["tab\tseparated"], "kwargs": {"meta": {}}, "ok": "tab\tseparated", "post": true, "kwargs_after": {"meta": {"tag": "tab\tseparated"}}}
+{"fn": "tag_meta", "args": ["😀"], "kwargs": {"meta": {"nav": "key_name-1./x/**/*.json", "a.b": "key_name-1trailing."}}, "ok": "😀", "post": true, "kwargs_after": {"meta": {"nav": "key_name-1./x/**/*.json", "a.b": "key_name-1trailing.", "tag": "😀"}}}
+{"fn": "tag_meta", "args": ["HELLO"], "kwargs": {"meta": {"10": "{name} has {count} items"}}, "ok": "hello", "post": true, "kwargs_after": {"meta": {"10": "{name} has {count} items", "tag": "hello"}}}
+{"fn": "tag_meta", "args": ["a..b"], "kwargs": {"meta": {}}, "ok": "a..b", "post": true, "kwargs_after": {"meta": {"tag": "a..b"}}}
+{"fn": "tag_meta", "args": ["key_name-1"], "kwargs": {"meta": {"a": "﻿bomemoji 👍🏽 mix", "title": "src/a/b.ts"}}, "ok": "key_name-1", "post": true, "kwargs_after": {"meta": {"a": "﻿bomemoji 👍🏽 mix", "title": "src/a/b.ts", "tag": "key_name-1"}}}
+{"fn": "tag_meta", "args": ["ΣΊΣΥΦΟΣHELLO"], "kwargs": {"meta": {"a": "hello world", "😀": "./x/**/*.json"}}, "ok": "σίσυφοσhello", "post": true, "kwargs_after": {"meta": {"a": "hello world", "😀": "./x/**/*.json", "tag": "σίσυφοσhello"}}}
+{"fn": "tag_meta", "args": ["a..b"], "kwargs": {"meta": {"b": "hello", "a.b": "src/a/b.tsstraße"}}, "ok": "a..b", "post": true, "kwargs_after": {"meta": {"b": "hello", "a.b": "src/a/b.tsstraße", "tag": "a..b"}}}
+{"fn": "tag_meta", "args": ["  padded  "], "kwargs": {"meta": "x"}, "error": "TypeError: 'str' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["﻿bomé"], "kwargs": {"meta": {"a": "b"}}, "ok": "﻿bomé", "post": true, "kwargs_after": {"meta": {"a": "b", "tag": "﻿bomé"}}}
+{"fn": "tag_meta", "args": ["a..b"], "kwargs": {"meta": {"😀": "ns:key.path", "ünï": "trailing.hello world"}}, "ok": "a..b", "post": true, "kwargs_after": {"meta": {"😀": "ns:key.path", "ünï": "trailing.hello world", "tag": "a..b"}}}
+{"fn": "tag_meta", "args": ["trailing."], "kwargs": {"meta": {"a.b": "aΣΊΣΥΦΟΣ", "nav": "straße"}}, "ok": "trailing.", "post": true, "kwargs_after": {"meta": {"a.b": "aΣΊΣΥΦΟΣ", "nav": "straße", "tag": "trailing."}}}
+{"fn": "tag_meta", "args": ["Hello World"], "kwargs": {"meta": {"2": "{name} has {count} items﻿bom", "ünï": "abc", "nav": "src/a/b.ts"}}, "ok": "hello world", "post": true, "kwargs_after": {"meta": {"2": "{name} has {count} items﻿bom", "ünï": "abc", "nav": "src/a/b.ts", "tag": "hello world"}}}
+{"fn": "tag_meta", "args": [".leading"], "kwargs": {"meta": {}}, "ok": ".leading", "post": true, "kwargs_after": {"meta": {"tag": ".leading"}}}
+{"fn": "tag_meta", "args": ["abc"], "kwargs": {"meta": {"a": "ns:key.path", "2": ":"}}, "ok": "abc", "post": true, "kwargs_after": {"meta": {"a": "ns:key.path", "2": ":", "tag": "abc"}}}
+{"fn": "tag_meta", "args": ["ns:key.path"], "kwargs": {"meta": {"b": "é", "ünï": "hello world"}}, "ok": "ns:key.path", "post": true, "kwargs_after": {"meta": {"b": "é", "ünï": "hello world", "tag": "ns:key.path"}}}
+{"fn": "tag_meta", "args": ["hello world"], "kwargs": {"meta": {"10": "ab", "b": ".leading"}}, "ok": "hello world", "post": true, "kwargs_after": {"meta": {"10": "ab", "b": ".leading", "tag": "hello world"}}}
+{"fn": "tag_meta", "args": ["  padded  "], "kwargs": {"meta": {"nav": "", "10": "a😀b😀c"}}, "ok": "padded", "post": true, "kwargs_after": {"meta": {"nav": "", "10": "a😀b😀c", "tag": "padded"}}}
+{"fn": "tag_meta", "args": ["日本語のテキスト"], "kwargs": {"meta": true}, "error": "TypeError: 'bool' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["ünïcödé"], "kwargs": {"meta": true}, "error": "TypeError: 'bool' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["﻿bom.leading"], "kwargs": {"meta": {"title": "./x/**/*.jsonabc", "10": ":"}}, "ok": "﻿bom.leading", "post": true, "kwargs_after": {"meta": {"title": "./x/**/*.jsonabc", "10": ":", "tag": "﻿bom.leading"}}}
+{"fn": "tag_meta", "args": ["日本語のテキストa"], "kwargs": {"meta": {}}, "ok": "日本語のテキストa", "post": true, "kwargs_after": {"meta": {"tag": "日本語のテキストa"}}}
+{"fn": "tag_meta", "args": ["line1\nline2"], "kwargs": {"meta": {}}, "ok": "line1\nline2", "post": true, "kwargs_after": {"meta": {"tag": "line1\nline2"}}}
+{"fn": "tag_meta", "args": ["straße"], "kwargs": {"meta": {"a": "  padded  ", "10": "a😀b😀chello world"}}, "ok": "straße", "post": true, "kwargs_after": {"meta": {"a": "  padded  ", "10": "a😀b😀chello world", "tag": "straße"}}}
+{"fn": "tag_meta", "args": ["İstanbul"], "kwargs": {"meta": null}, "error": "TypeError: 'NoneType' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": [":"], "kwargs": {"meta": {"😀": "😀straße", "title": "a..b"}}, "ok": ":", "post": true, "kwargs_after": {"meta": {"😀": "😀straße", "title": "a..b", "tag": ":"}}}
+{"fn": "tag_meta", "args": ["日本語のテキスト"], "kwargs": {"meta": {"b": "{name} has {count} items", "😀": "ΣΊΣΥΦΟΣ", "nav": "straße{name} has {count} items"}}, "ok": "日本語のテキスト", "post": true, "kwargs_after": {"meta": {"b": "{name} has {count} items", "😀": "ΣΊΣΥΦΟΣ", "nav": "straße{name} has {count} items", "tag": "日本語のテキスト"}}}
+{"fn": "tag_meta", "args": ["src/a/b.tshello"], "kwargs": {"meta": {}}, "ok": "src/a/b.tshello", "post": true, "kwargs_after": {"meta": {"tag": "src/a/b.tshello"}}}
+{"fn": "tag_meta", "args": ["a:b:c"], "kwargs": {"meta": true}, "error": "TypeError: 'bool' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": [".leading"], "kwargs": {"meta": {"home": "hello world", "2": "hello world", "😀": "emoji 👍🏽 mix"}}, "ok": ".leading", "post": true, "kwargs_after": {"meta": {"home": "hello world", "2": "hello world", "😀": "emoji 👍🏽 mix", "tag": ".leading"}}}
+{"fn": "tag_meta", "args": ["a..b"], "kwargs": {"meta": {"ünï": "﻿bom"}}, "ok": "a..b", "post": true, "kwargs_after": {"meta": {"ünï": "﻿bom", "tag": "a..b"}}}
+{"fn": "tag_meta", "args": ["a"], "kwargs": {"meta": {"a": "﻿bom"}}, "ok": "a", "post": true, "kwargs_after": {"meta": {"a": "﻿bom", "tag": "a"}}}
+{"fn": "tag_meta", "args": [""], "kwargs": {"meta": {"a": "a..b", "nav": "ab", "b": "ns:key.path"}}, "ok": "", "post": true, "kwargs_after": {"meta": {"a": "a..b", "nav": "ab", "b": "ns:key.path", "tag": ""}}}
+{"fn": "tag_meta", "args": ["line1\nline2"], "kwargs": {"meta": {"a.b": "a.b.c"}}, "ok": "line1\nline2", "post": true, "kwargs_after": {"meta": {"a.b": "a.b.c", "tag": "line1\nline2"}}}
+{"fn": "tag_meta", "args": ["key_name-1"], "kwargs": {"meta": {"ünï": "tab\tseparatedstraße"}}, "ok": "key_name-1", "post": true, "kwargs_after": {"meta": {"ünï": "tab\tseparatedstraße", "tag": "key_name-1"}}}
+{"fn": "tag_meta", "args": ["a"], "kwargs": {"meta": []}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["tab\tseparated"], "kwargs": {"meta": {"a": {"b": "c"}}}, "ok": "tab\tseparated", "post": true, "kwargs_after": {"meta": {"a": {"b": "c"}, "tag": "tab\tseparated"}}}
+{"fn": "tag_meta", "args": ["hello world"], "kwargs": {"meta": {"2": "a:b:c  padded  ", "😀": "ΣΊΣΥΦΟΣ"}}, "ok": "hello world", "post": true, "kwargs_after": {"meta": {"2": "a:b:c  padded  ", "😀": "ΣΊΣΥΦΟΣ", "tag": "hello world"}}}
+{"fn": "tag_meta", "args": ["a..b"], "kwargs": {"meta": {"a.b": "﻿bom", "ünï": "src/a/b.ts"}}, "ok": "a..b", "post": true, "kwargs_after": {"meta": {"a.b": "﻿bom", "ünï": "src/a/b.ts", "tag": "a..b"}}}
+{"fn": "tag_meta", "args": ["line1\nline2"], "kwargs": {"meta": "LIN"}, "error": "TypeError: 'str' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": ["aİstanbul"], "kwargs": {"meta": "x"}, "error": "TypeError: 'str' object does not support item assignment", "post": true}
+{"fn": "tag_meta", "args": [":"], "kwargs": {"meta": {"a": {"b": "c"}}}, "ok": ":", "post": true, "kwargs_after": {"meta": {"a": {"b": "c"}, "tag": ":"}}}
+{"fn": "tag_meta", "args": ["emoji 👍🏽 mix"], "kwargs": {"meta": {"10": "日本語のテキスト", "ünï": "src/a/b.ts", "b": "a"}}, "ok": "emoji 👍🏽 mix", "post": true, "kwargs_after": {"meta": {"10": "日本語のテキスト", "ünï": "src/a/b.ts", "b": "a", "tag": "emoji 👍🏽 mix"}}}
+{"fn": "tag_meta", "args": ["a..b"], "kwargs": {"meta": {"ünï": "line1\nline2hello world", "a.b": "hello worldtab\tseparated"}}, "ok": "a..b", "post": true, "kwargs_after": {"meta": {"ünï": "line1\nline2hello world", "a.b": "hello worldtab\tseparated", "tag": "a..b"}}}
+{"fn": "tag_meta", "args": ["Hello Worldemoji 👍🏽 mix"], "kwargs": {"meta": {"home": "é", "a": "src/a/b.ts"}}, "ok": "hello worldemoji 👍🏽 mix", "post": true, "kwargs_after": {"meta": {"home": "é", "a": "src/a/b.ts", "tag": "hello worldemoji 👍🏽 mix"}}}
+{"fn": "tag_meta", "args": ["tab\tseparated"], "kwargs": {"meta": {"title": "abc"}}, "ok": "tab\tseparated", "post": true, "kwargs_after": {"meta": {"title": "abc", "tag": "tab\tseparated"}}}
+{"fn": "tag_meta", "args": ["😀"], "kwargs": {"meta": {"b": "a.b.c"}}, "ok": "😀", "post": true, "kwargs_after": {"meta": {"b": "a.b.c", "tag": "😀"}}}
+{"fn": "tag_meta", "args": [""], "kwargs": {"meta": {"home": "a😀b😀c", "2": "hello world", "a.b": "ns:key.path"}}, "ok": "", "post": true, "kwargs_after": {"meta": {"home": "a😀b😀c", "2": "hello world", "a.b": "ns:key.path", "tag": ""}}}
+{"fn": "tag_meta", "args": ["﻿bomemoji 👍🏽 mix"], "kwargs": {"meta": {}}, "ok": "﻿bomemoji 👍🏽 mix", "post": true, "kwargs_after": {"meta": {"tag": "﻿bomemoji 👍🏽 mix"}}}
+{"fn": "tag_meta", "args": ["src/a/b.ts"], "kwargs": {"meta": {"😀": "a😀b😀c"}}, "ok": "src/a/b.ts", "post": true, "kwargs_after": {"meta": {"😀": "a😀b😀c", "tag": "src/a/b.ts"}}}
+{"fn": "tag_meta", "args": ["emoji 👍🏽 mix"], "kwargs": {"meta": {"a": {"b": "c"}}}, "ok": "emoji 👍🏽 mix", "post": true, "kwargs_after": {"meta": {"a": {"b": "c"}, "tag": "emoji 👍🏽 mix"}}}
+{"fn": "tag_meta", "args": ["İstanbul"], "kwargs": {"meta": {"title": "a:b:c"}}, "ok": "i̇stanbul", "post": true, "kwargs_after": {"meta": {"title": "a:b:c", "tag": "i̇stanbul"}}}
+{"fn": "tag_meta", "args": ["straße"], "kwargs": {"meta": {"a.b": "emoji 👍🏽 mix", "title": "{name} has {count} items"}}, "ok": "straße", "post": true, "kwargs_after": {"meta": {"a.b": "emoji 👍🏽 mix", "title": "{name} has {count} items", "tag": "straße"}}}
+{"fn": "tag_meta", "args": ["trailing."], "kwargs": {"meta": []}, "error": "TypeError: list indices must be integers or slices, not str", "post": true}
+{"fn": "tag_meta", "args": ["key_name-1"], "kwargs": {"meta": {"a": "a", "ünï": "İstanbul", "home": "trailing.src/a/b.ts"}}, "ok": "key_name-1", "post": true, "kwargs_after": {"meta": {"a": "a", "ünï": "İstanbul", "home": "trailing.src/a/b.ts", "tag": "key_name-1"}}}
+{"fn": "tag_meta", "args": ["./x/**/*.jsonstraße"], "kwargs": {"meta": {"b": "éHello World", "a": "trailing.", "home": "  padded  hello"}}, "ok": "./x/**/*.jsonstraße", "post": true, "kwargs_after": {"meta": {"b": "éHello World", "a": "trailing.", "home": "  padded  hello", "tag": "./x/**/*.jsonstraße"}}}
+{"fn": "tag_meta", "args": [".leading"], "kwargs": {"meta": {"10": "﻿bom"}}, "ok": ".leading", "post": true, "kwargs_after": {"meta": {"10": "﻿bom", "tag": ".leading"}}}
+{"fn": "tag_meta", "args": ["héllo wörld"], "kwargs": {"meta": {}}, "ok": "héllo wörld", "post": true, "kwargs_after": {"meta": {"tag": "héllo wörld"}}}
+{"fn": "tag_meta", "args": ["👍🏽 thumbs"], "kwargs": {"meta": {}}, "ok": "👍🏽 thumbs", "post": true, "kwargs_after": {"meta": {"tag": "👍🏽 thumbs"}}}
+{"fn": "tag_meta", "args": ["日本語"], "kwargs": {"meta": {}}, "ok": "日本語", "post": true, "kwargs_after": {"meta": {"tag": "日本語"}}}
+{"fn": "tag_meta", "args": ["é"], "kwargs": {"meta": {}}, "ok": "é", "post": true, "kwargs_after": {"meta": {"tag": "é"}}}
+{"fn": "tag_meta", "args": ["straße"], "kwargs": {"meta": {}}, "ok": "straße", "post": true, "kwargs_after": {"meta": {"tag": "straße"}}}
+{"fn": "tag_meta", "args": ["ılık ırmak"], "kwargs": {"meta": {}}, "ok": "ılık ırmak", "post": true, "kwargs_after": {"meta": {"tag": "ılık ırmak"}}}
+{"fn": "tag_meta", "args": ["👨‍👩‍👧 family"], "kwargs": {"meta": {}}, "ok": "👨‍👩‍👧 family", "post": true, "kwargs_after": {"meta": {"tag": "👨‍👩‍👧 family"}}}
+{"fn": "tag_meta", "args": ["a b"], "kwargs": {"meta": {}}, "ok": "a b", "post": true, "kwargs_after": {"meta": {"tag": "a b"}}}
+{"fn": "tag_meta", "args": ["a😀b"], "kwargs": {"meta": {}}, "ok": "a😀b", "post": true, "kwargs_after": {"meta": {"tag": "a😀b"}}}
+{"fn": "tag_meta", "args": ["a²b x½ y①"], "kwargs": {"meta": {}}, "ok": "a²b x½ y①", "post": true, "kwargs_after": {"meta": {"tag": "a²b x½ y①"}}}
+{"fn": "tag_meta", "args": ["aⅠb Ⅻ"], "kwargs": {"meta": {}}, "ok": "aⅰb ⅻ", "post": true, "kwargs_after": {"meta": {"tag": "aⅰb ⅻ"}}}
+{"fn": "tag_meta", "args": ["a𐐀b 𝐀bc"], "kwargs": {"meta": {}}, "ok": "a𐐨b 𝐀bc", "post": true, "kwargs_after": {"meta": {"tag": "a𐐨b 𝐀bc"}}}
+{"fn": "tag_meta", "args": ["कि ٣٤"], "kwargs": {"meta": {}}, "ok": "कि ٣٤", "post": true, "kwargs_after": {"meta": {"tag": "कि ٣٤"}}}
+{"fn": "echo_text", "args": ["straße"], "ok": 6, "post": true, "stdout": "straße\nSTRASSE\n"}
+{"fn": "echo_text", "args": ["İstanbul"], "ok": 8, "post": true, "stdout": "İstanbul\nİSTANBUL\n"}
+{"fn": "echo_text", "args": ["é"], "ok": 2, "post": true, "stdout": "é\nÉ\n"}
+{"fn": "echo_text", "args": ["ΣΊΣΥΦΟΣ"], "ok": 7, "post": true, "stdout": "ΣΊΣΥΦΟΣ\nΣΊΣΥΦΟΣ\n"}
+{"fn": "echo_text", "args": ["a.b.c:"], "ok": 6, "post": true, "stdout": "a.b.c:\nA.B.C:\n"}
+{"fn": "echo_text", "args": ["éa:b:c"], "ok": 7, "post": true, "stdout": "éa:b:c\nÉA:B:C\n"}
+{"fn": "echo_text", "args": ["a.b.c"], "ok": 5, "post": true, "stdout": "a.b.c\nA.B.C\n"}
+{"fn": "echo_text", "args": ["{name} has {count} items"], "ok": 24, "post": true, "stdout": "{name} has {count} items\n{NAME} HAS {COUNT} ITEMS\n"}
+{"fn": "echo_text", "args": ["a:b:c"], "ok": 5, "post": true, "stdout": "a:b:c\nA:B:C\n"}
+{"fn": "echo_text", "args": ["HELLO"], "ok": 5, "post": true, "stdout": "HELLO\nHELLO\n"}
+{"fn": "echo_text", "args": ["hello world"], "ok": 11, "post": true, "stdout": "hello world\nHELLO WORLD\n"}
+{"fn": "echo_text", "args": ["ünïcödé"], "ok": 7, "post": true, "stdout": "ünïcödé\nÜNÏCÖDÉ\n"}
+{"fn": "echo_text", "args": ["line1\nline2"], "ok": 11, "post": true, "stdout": "line1\nline2\nLINE1\nLINE2\n"}
+{"fn": "echo_text", "args": ["日本語のテキスト"], "ok": 8, "post": true, "stdout": "日本語のテキスト\n日本語のテキスト\n"}
+{"fn": "echo_text", "args": ["﻿bom"], "ok": 4, "post": true, "stdout": "﻿bom\n﻿BOM\n"}
+{"fn": "echo_text", "args": [""], "ok": 0, "post": true, "stdout": "\n\n"}
+{"fn": "echo_text", "args": ["tab\tseparated"], "ok": 13, "post": true, "stdout": "tab\tseparated\nTAB\tSEPARATED\n"}
+{"fn": "echo_text", "args": ["trailing.a😀b😀c"], "ok": 14, "post": true, "stdout": "trailing.a😀b😀c\nTRAILING.A😀B😀C\n"}
+{"fn": "echo_text", "args": ["trailing."], "ok": 9, "post": true, "stdout": "trailing.\nTRAILING.\n"}
+{"fn": "echo_text", "args": ["😀"], "ok": 1, "post": true, "stdout": "😀\n😀\n"}
+{"fn": "echo_text", "args": ["tab\tseparatedhello world"], "ok": 24, "post": true, "stdout": "tab\tseparatedhello world\nTAB\tSEPARATEDHELLO WORLD\n"}
+{"fn": "echo_text", "args": ["ns:key.path"], "ok": 11, "post": true, "stdout": "ns:key.path\nNS:KEY.PATH\n"}
+{"fn": "echo_text", "args": ["a..b"], "ok": 4, "post": true, "stdout": "a..b\nA..B\n"}
+{"fn": "echo_text", "args": [":"], "ok": 1, "post": true, "stdout": ":\n:\n"}
+{"fn": "echo_text", "args": ["a"], "ok": 1, "post": true, "stdout": "a\nA\n"}
+{"fn": "echo_text", "args": ["line1\nline2ünïcödé"], "ok": 18, "post": true, "stdout": "line1\nline2ünïcödé\nLINE1\nLINE2ÜNÏCÖDÉ\n"}
+{"fn": "echo_text", "args": ["key_name-1"], "ok": 10, "post": true, "stdout": "key_name-1\nKEY_NAME-1\n"}
+{"fn": "echo_text", "args": ["a😀b😀ctab\tseparated"], "ok": 18, "post": true, "stdout": "a😀b😀ctab\tseparated\nA😀B😀CTAB\tSEPARATED\n"}
+{"fn": "echo_text", "args": ["ΣΊΣΥΦΟΣns:key.path"], "ok": 18, "post": true, "stdout": "ΣΊΣΥΦΟΣns:key.path\nΣΊΣΥΦΟΣNS:KEY.PATH\n"}
+{"fn": "echo_text", "args": ["a:b:cünïcödé"], "ok": 12, "post": true, "stdout": "a:b:cünïcödé\nA:B:CÜNÏCÖDÉ\n"}
+{"fn": "echo_text", "args": ["./x/**/*.json"], "ok": 13, "post": true, "stdout": "./x/**/*.json\n./X/**/*.JSON\n"}
+{"fn": "echo_text", "args": ["a😀b😀c"], "ok": 5, "post": true, "stdout": "a😀b😀c\nA😀B😀C\n"}
+{"fn": "echo_text", "args": [".leading"], "ok": 8, "post": true, "stdout": ".leading\n.LEADING\n"}
+{"fn": "echo_text", "args": ["ab"], "ok": 2, "post": true, "stdout": "ab\nAB\n"}
+{"fn": "echo_text", "args": ["a..bemoji 👍🏽 mix"], "ok": 16, "post": true, "stdout": "a..bemoji 👍🏽 mix\nA..BEMOJI 👍🏽 MIX\n"}
+{"fn": "echo_text", "args": ["hello"], "ok": 5, "post": true, "stdout": "hello\nHELLO\n"}
+{"fn": "echo_text", "args": ["abcabc"], "ok": 6, "post": true, "stdout": "abcabc\nABCABC\n"}
+{"fn": "echo_text", "args": ["tab\tseparateda..b"], "ok": 17, "post": true, "stdout": "tab\tseparateda..b\nTAB\tSEPARATEDA..B\n"}
+{"fn": "echo_text", "args": ["éa.b.c"], "ok": 7, "post": true, "stdout": "éa.b.c\nÉA.B.C\n"}
+{"fn": "echo_text", "args": ["Hello Worldab"], "ok": 13, "post": true, "stdout": "Hello Worldab\nHELLO WORLDAB\n"}
+{"fn": "echo_text", "args": ["src/a/b.tsline1\nline2"], "ok": 21, "post": true, "stdout": "src/a/b.tsline1\nline2\nSRC/A/B.TSLINE1\nLINE2\n"}
+{"fn": "echo_text", "args": ["éHello World"], "ok": 13, "post": true, "stdout": "éHello World\nÉHELLO WORLD\n"}
+{"fn": "echo_text", "args": ["abc:"], "ok": 4, "post": true, "stdout": "abc:\nABC:\n"}
+{"fn": "echo_text", "args": ["abc"], "ok": 3, "post": true, "stdout": "abc\nABC\n"}
+{"fn": "echo_text", "args": ["src/a/b.ts"], "ok": 10, "post": true, "stdout": "src/a/b.ts\nSRC/A/B.TS\n"}
+{"fn": "echo_text", "args": ["./x/**/*.jsonHello World"], "ok": 24, "post": true, "stdout": "./x/**/*.jsonHello World\n./X/**/*.JSONHELLO WORLD\n"}
+{"fn": "echo_text", "args": [".leadingΣΊΣΥΦΟΣ"], "ok": 15, "post": true, "stdout": ".leadingΣΊΣΥΦΟΣ\n.LEADINGΣΊΣΥΦΟΣ\n"}
+{"fn": "echo_text", "args": ["trailing.İstanbul"], "ok": 17, "post": true, "stdout": "trailing.İstanbul\nTRAILING.İSTANBUL\n"}
+{"fn": "echo_text", "args": ["line1\nline2a😀b😀c"], "ok": 16, "post": true, "stdout": "line1\nline2a😀b😀c\nLINE1\nLINE2A😀B😀C\n"}
+{"fn": "echo_text", "args": ["abchello world"], "ok": 14, "post": true, "stdout": "abchello world\nABCHELLO WORLD\n"}
+{"fn": "echo_text", "args": ["src/a/b.tsHELLO"], "ok": 15, "post": true, "stdout": "src/a/b.tsHELLO\nSRC/A/B.TSHELLO\n"}
+{"fn": "echo_text", "args": ["  padded  abc"], "ok": 13, "post": true, "stdout": "  padded  abc\n  PADDED  ABC\n"}
+{"fn": "echo_text", "args": ["Hello World"], "ok": 11, "post": true, "stdout": "Hello World\nHELLO WORLD\n"}
+{"fn": "echo_text", "args": ["😀é"], "ok": 3, "post": true, "stdout": "😀é\n😀É\n"}
+{"fn": "echo_text", "args": ["line1\nline2:"], "ok": 12, "post": true, "stdout": "line1\nline2:\nLINE1\nLINE2:\n"}
+{"fn": "echo_text", "args": ["  padded  "], "ok": 10, "post": true, "stdout": "  padded  \n  PADDED  \n"}
+{"fn": "echo_text", "args": ["./x/**/*.json﻿bom"], "ok": 17, "post": true, "stdout": "./x/**/*.json﻿bom\n./X/**/*.JSON﻿BOM\n"}
+{"fn": "echo_text", "args": ["a:b:cns:key.path"], "ok": 16, "post": true, "stdout": "a:b:cns:key.path\nA:B:CNS:KEY.PATH\n"}
+{"fn": "echo_text", "args": [".leadinga.b.c"], "ok": 13, "post": true, "stdout": ".leadinga.b.c\n.LEADINGA.B.C\n"}
+{"fn": "echo_text", "args": ["ns:key.pathstraße"], "ok": 17, "post": true, "stdout": "ns:key.pathstraße\nNS:KEY.PATHSTRASSE\n"}
+{"fn": "echo_text", "args": ["key_name-1HELLO"], "ok": 15, "post": true, "stdout": "key_name-1HELLO\nKEY_NAME-1HELLO\n"}
+{"fn": "echo_text", "args": ["line1\nline2emoji 👍🏽 mix"], "ok": 23, "post": true, "stdout": "line1\nline2emoji 👍🏽 mix\nLINE1\nLINE2EMOJI 👍🏽 MIX\n"}
+{"fn": "echo_text", "args": ["tab\tseparated😀"], "ok": 14, "post": true, "stdout": "tab\tseparated😀\nTAB\tSEPARATED😀\n"}
+{"fn": "echo_text", "args": ["ünïcödésrc/a/b.ts"], "ok": 17, "post": true, "stdout": "ünïcödésrc/a/b.ts\nÜNÏCÖDÉSRC/A/B.TS\n"}
+{"fn": "echo_text", "args": ["a😀b😀ckey_name-1"], "ok": 15, "post": true, "stdout": "a😀b😀ckey_name-1\nA😀B😀CKEY_NAME-1\n"}
+{"fn": "echo_text", "args": ["{name} has {count} itemsa.b.c"], "ok": 29, "post": true, "stdout": "{name} has {count} itemsa.b.c\n{NAME} HAS {COUNT} ITEMSA.B.C\n"}
+{"fn": "echo_text", "args": ["tab\tseparateda.b.c"], "ok": 18, "post": true, "stdout": "tab\tseparateda.b.c\nTAB\tSEPARATEDA.B.C\n"}
+{"fn": "echo_text", "args": ["trailing.ab"], "ok": 11, "post": true, "stdout": "trailing.ab\nTRAILING.AB\n"}
+{"fn": "echo_text", "args": ["﻿boma😀b😀c"], "ok": 9, "post": true, "stdout": "﻿boma😀b😀c\n﻿BOMA😀B😀C\n"}
+{"fn": "echo_text", "args": ["emoji 👍🏽 mix"], "ok": 12, "post": true, "stdout": "emoji 👍🏽 mix\nEMOJI 👍🏽 MIX\n"}
+{"fn": "echo_text", "args": ["emoji 👍🏽 mix  padded  "], "ok": 22, "post": true, "stdout": "emoji 👍🏽 mix  padded  \nEMOJI 👍🏽 MIX  PADDED  \n"}
+{"fn": "echo_text", "args": ["line1\nline2./x/**/*.json"], "ok": 24, "post": true, "stdout": "line1\nline2./x/**/*.json\nLINE1\nLINE2./X/**/*.JSON\n"}
+{"fn": "echo_text", "args": ["src/a/b.tshello"], "ok": 15, "post": true, "stdout": "src/a/b.tshello\nSRC/A/B.TSHELLO\n"}
+{"fn": "echo_text", "args": ["hello{name} has {count} items"], "ok": 29, "post": true, "stdout": "hello{name} has {count} items\nHELLO{NAME} HAS {COUNT} ITEMS\n"}
+{"fn": "echo_text", "args": ["./x/**/*.jsonHELLO"], "ok": 18, "post": true, "stdout": "./x/**/*.jsonHELLO\n./X/**/*.JSONHELLO\n"}
+{"fn": "echo_text", "args": ["./x/**/*.jsona.b.c"], "ok": 18, "post": true, "stdout": "./x/**/*.jsona.b.c\n./X/**/*.JSONA.B.C\n"}
+{"fn": "echo_text", "args": ["  padded  ab"], "ok": 12, "post": true, "stdout": "  padded  ab\n  PADDED  AB\n"}
+{"fn": "echo_text", "args": ["éstraße"], "ok": 8, "post": true, "stdout": "éstraße\nÉSTRASSE\n"}
+{"fn": "echo_text", "args": ["éns:key.path"], "ok": 13, "post": true, "stdout": "éns:key.path\nÉNS:KEY.PATH\n"}
+{"fn": "echo_text", "args": ["a.b.c./x/**/*.json"], "ok": 18, "post": true, "stdout": "a.b.c./x/**/*.json\nA.B.C./X/**/*.JSON\n"}
+{"fn": "echo_text", "args": ["straßekey_name-1"], "ok": 16, "post": true, "stdout": "straßekey_name-1\nSTRASSEKEY_NAME-1\n"}
+{"fn": "echo_text", "args": ["  padded  a:b:c"], "ok": 15, "post": true, "stdout": "  padded  a:b:c\n  PADDED  A:B:C\n"}
+{"fn": "echo_text", "args": [":line1\nline2"], "ok": 12, "post": true, "stdout": ":line1\nline2\n:LINE1\nLINE2\n"}
+{"fn": "echo_text", "args": ["straßesrc/a/b.ts"], "ok": 16, "post": true, "stdout": "straßesrc/a/b.ts\nSTRASSESRC/A/B.TS\n"}
+{"fn": "echo_text", "args": ["😀a.b.c"], "ok": 6, "post": true, "stdout": "😀a.b.c\n😀A.B.C\n"}
+{"fn": "echo_text", "args": ["ab./x/**/*.json"], "ok": 15, "post": true, "stdout": "ab./x/**/*.json\nAB./X/**/*.JSON\n"}
+{"fn": "echo_text", "args": ["emoji 👍🏽 mixHello World"], "ok": 23, "post": true, "stdout": "emoji 👍🏽 mixHello World\nEMOJI 👍🏽 MIXHELLO WORLD\n"}
+{"fn": "echo_text", "args": ["src/a/b.tssrc/a/b.ts"], "ok": 20, "post": true, "stdout": "src/a/b.tssrc/a/b.ts\nSRC/A/B.TSSRC/A/B.TS\n"}
+{"fn": "echo_text", "args": ["a:b:cİstanbul"], "ok": 13, "post": true, "stdout": "a:b:cİstanbul\nA:B:CİSTANBUL\n"}
+{"fn": "echo_text", "args": ["﻿boma:b:c"], "ok": 9, "post": true, "stdout": "﻿boma:b:c\n﻿BOMA:B:C\n"}
+{"fn": "echo_text", "args": ["line1\nline2  padded  "], "ok": 21, "post": true, "stdout": "line1\nline2  padded  \nLINE1\nLINE2  PADDED  \n"}
+{"fn": "echo_text", "args": ["a😀b😀c./x/**/*.json"], "ok": 18, "post": true, "stdout": "a😀b😀c./x/**/*.json\nA😀B😀C./X/**/*.JSON\n"}
+{"fn": "echo_text", "args": ["é.leading"], "ok": 10, "post": true, "stdout": "é.leading\nÉ.LEADING\n"}
+{"fn": "echo_text", "args": ["﻿bomünïcödé"], "ok": 11, "post": true, "stdout": "﻿bomünïcödé\n﻿BOMÜNÏCÖDÉ\n"}
+{"fn": "echo_text", "args": ["src/a/b.tsa:b:c"], "ok": 15, "post": true, "stdout": "src/a/b.tsa:b:c\nSRC/A/B.TSA:B:C\n"}
+{"fn": "echo_text", "args": ["a.b.c.leading"], "ok": 13, "post": true, "stdout": "a.b.c.leading\nA.B.C.LEADING\n"}
+{"fn": "echo_text", "args": ["{name} has {count} itemsé"], "ok": 26, "post": true, "stdout": "{name} has {count} itemsé\n{NAME} HAS {COUNT} ITEMSÉ\n"}
+{"fn": "echo_text", "args": ["a.b.c😀"], "ok": 6, "post": true, "stdout": "a.b.c😀\nA.B.C😀\n"}
+{"fn": "echo_text", "args": ["étrailing."], "ok": 11, "post": true, "stdout": "étrailing.\nÉTRAILING.\n"}
+{"fn": "echo_text", "args": ["İstanbul😀"], "ok": 9, "post": true, "stdout": "İstanbul😀\nİSTANBUL😀\n"}
+{"fn": "echo_text", "args": ["ahello world"], "ok": 12, "post": true, "stdout": "ahello world\nAHELLO WORLD\n"}
+{"fn": "echo_text", "args": ["😀straße"], "ok": 7, "post": true, "stdout": "😀straße\n😀STRASSE\n"}
+{"fn": "echo_text", "args": ["😀İstanbul"], "ok": 9, "post": true, "stdout": "😀İstanbul\n😀İSTANBUL\n"}
+{"fn": "echo_text", "args": ["key_name-1a.b.c"], "ok": 15, "post": true, "stdout": "key_name-1a.b.c\nKEY_NAME-1A.B.C\n"}
+{"fn": "echo_text", "args": ["aHello World"], "ok": 12, "post": true, "stdout": "aHello World\nAHELLO WORLD\n"}
+{"fn": "echo_text", "args": ["key_name-1Hello World"], "ok": 21, "post": true, "stdout": "key_name-1Hello World\nKEY_NAME-1HELLO WORLD\n"}
+{"fn": "echo_text", "args": ["./x/**/*.jsonabc"], "ok": 16, "post": true, "stdout": "./x/**/*.jsonabc\n./X/**/*.JSONABC\n"}
+{"fn": "echo_text", "args": ["ΣΊΣΥΦΟΣ  padded  "], "ok": 17, "post": true, "stdout": "ΣΊΣΥΦΟΣ  padded  \nΣΊΣΥΦΟΣ  PADDED  \n"}
+{"fn": "echo_text", "args": ["trailing.a:b:c"], "ok": 14, "post": true, "stdout": "trailing.a:b:c\nTRAILING.A:B:C\n"}
+{"fn": "echo_text", "args": ["./x/**/*.jsona"], "ok": 14, "post": true, "stdout": "./x/**/*.jsona\n./X/**/*.JSONA\n"}
+{"fn": "echo_text", "args": ["Hello Worldtrailing."], "ok": 20, "post": true, "stdout": "Hello Worldtrailing.\nHELLO WORLDTRAILING.\n"}
+{"fn": "echo_text", "args": ["😀﻿bom"], "ok": 5, "post": true, "stdout": "😀﻿bom\n😀﻿BOM\n"}
+{"fn": "echo_text", "args": ["helloa"], "ok": 6, "post": true, "stdout": "helloa\nHELLOA\n"}
+{"fn": "echo_text", "args": ["hello😀"], "ok": 6, "post": true, "stdout": "hello😀\nHELLO😀\n"}
+{"fn": "echo_text", "args": ["{name} has {count} itemsstraße"], "ok": 30, "post": true, "stdout": "{name} has {count} itemsstraße\n{NAME} HAS {COUNT} ITEMSSTRASSE\n"}
+{"fn": "echo_text", "args": ["./x/**/*.jsonİstanbul"], "ok": 21, "post": true, "stdout": "./x/**/*.jsonİstanbul\n./X/**/*.JSONİSTANBUL\n"}
+{"fn": "echo_text", "args": ["straßens:key.path"], "ok": 17, "post": true, "stdout": "straßens:key.path\nSTRASSENS:KEY.PATH\n"}
+{"fn": "echo_text", "args": ["src/a/b.tsemoji 👍🏽 mix"], "ok": 22, "post": true, "stdout": "src/a/b.tsemoji 👍🏽 mix\nSRC/A/B.TSEMOJI 👍🏽 MIX\n"}
+{"fn": "echo_text", "args": ["a😀b😀cemoji 👍🏽 mix"], "ok": 17, "post": true, "stdout": "a😀b😀cemoji 👍🏽 mix\nA😀B😀CEMOJI 👍🏽 MIX\n"}
+{"fn": "echo_text", "args": ["a..b  padded  "], "ok": 14, "post": true, "stdout": "a..b  padded  \nA..B  PADDED  \n"}
+{"fn": "echo_text", "args": ["aa..b"], "ok": 5, "post": true, "stdout": "aa..b\nAA..B\n"}
+{"fn": "echo_text", "args": ["straße./x/**/*.json"], "ok": 19, "post": true, "stdout": "straße./x/**/*.json\nSTRASSE./X/**/*.JSON\n"}
+{"fn": "echo_text", "args": ["ünïcödé﻿bom"], "ok": 11, "post": true, "stdout": "ünïcödé﻿bom\nÜNÏCÖDÉ﻿BOM\n"}
+{"fn": "echo_text", "args": ["line1\nline2a"], "ok": 12, "post": true, "stdout": "line1\nline2a\nLINE1\nLINE2A\n"}
+{"fn": "echo_text", "args": ["tab\tseparatedünïcödé"], "ok": 20, "post": true, "stdout": "tab\tseparatedünïcödé\nTAB\tSEPARATEDÜNÏCÖDÉ\n"}
+{"fn": "echo_text", "args": ["ΣΊΣΥΦΟΣabc"], "ok": 10, "post": true, "stdout": "ΣΊΣΥΦΟΣabc\nΣΊΣΥΦΟΣABC\n"}
+{"fn": "echo_text", "args": ["tab\tseparateda😀b😀c"], "ok": 18, "post": true, "stdout": "tab\tseparateda😀b😀c\nTAB\tSEPARATEDA😀B😀C\n"}
+{"fn": "echo_text", "args": ["ünïcödé日本語のテキスト"], "ok": 15, "post": true, "stdout": "ünïcödé日本語のテキスト\nÜNÏCÖDÉ日本語のテキスト\n"}
+{"fn": "echo_text", "args": ["abca"], "ok": 4, "post": true, "stdout": "abca\nABCA\n"}
+{"fn": "echo_text", "args": ["abcΣΊΣΥΦΟΣ"], "ok": 10, "post": true, "stdout": "abcΣΊΣΥΦΟΣ\nABCΣΊΣΥΦΟΣ\n"}
+{"fn": "echo_text", "args": ["straßehello"], "ok": 11, "post": true, "stdout": "straßehello\nSTRASSEHELLO\n"}
+{"fn": "echo_text", "args": ["İstanbulabc"], "ok": 11, "post": true, "stdout": "İstanbulabc\nİSTANBULABC\n"}
+{"fn": "echo_text", "args": ["aé"], "ok": 3, "post": true, "stdout": "aé\nAÉ\n"}
+{"fn": "echo_text", "args": ["é./x/**/*.json"], "ok": 15, "post": true, "stdout": "é./x/**/*.json\nÉ./X/**/*.JSON\n"}
+{"fn": "echo_text", "args": ["ns:key.path  padded  "], "ok": 21, "post": true, "stdout": "ns:key.path  padded  \nNS:KEY.PATH  PADDED  \n"}
+{"fn": "echo_text", "args": ["abctrailing."], "ok": 12, "post": true, "stdout": "abctrailing.\nABCTRAILING.\n"}
+{"fn": "echo_text", "args": ["emoji 👍🏽 mix:"], "ok": 13, "post": true, "stdout": "emoji 👍🏽 mix:\nEMOJI 👍🏽 MIX:\n"}
+{"fn": "echo_text", "args": ["HELLOabc"], "ok": 8, "post": true, "stdout": "HELLOabc\nHELLOABC\n"}
+{"fn": "echo_text", "args": [".leadingİstanbul"], "ok": 16, "post": true, "stdout": ".leadingİstanbul\n.LEADINGİSTANBUL\n"}
+{"fn": "echo_text", "args": ["Hello Worldstraße"], "ok": 17, "post": true, "stdout": "Hello Worldstraße\nHELLO WORLDSTRASSE\n"}
+{"fn": "echo_text", "args": ["a.b.c﻿bom"], "ok": 9, "post": true, "stdout": "a.b.c﻿bom\nA.B.C﻿BOM\n"}
+{"fn": "echo_text", "args": ["key_name-1tab\tseparated"], "ok": 23, "post": true, "stdout": "key_name-1tab\tseparated\nKEY_NAME-1TAB\tSEPARATED\n"}
+{"fn": "echo_text", "args": ["emoji 👍🏽 mixstraße"], "ok": 18, "post": true, "stdout": "emoji 👍🏽 mixstraße\nEMOJI 👍🏽 MIXSTRASSE\n"}
+{"fn": "echo_text", "args": [".leadingstraße"], "ok": 14, "post": true, "stdout": ".leadingstraße\n.LEADINGSTRASSE\n"}
+{"fn": "echo_text", "args": ["hello world日本語のテキスト"], "ok": 19, "post": true, "stdout": "hello world日本語のテキスト\nHELLO WORLD日本語のテキスト\n"}
+{"fn": "echo_text", "args": ["日本語のテキストhello world"], "ok": 19, "post": true, "stdout": "日本語のテキストhello world\n日本語のテキストHELLO WORLD\n"}
+{"fn": "echo_text", "args": ["a..b﻿bom"], "ok": 8, "post": true, "stdout": "a..b﻿bom\nA..B﻿BOM\n"}
+{"fn": "echo_text", "args": ["a.leading"], "ok": 9, "post": true, "stdout": "a.leading\nA.LEADING\n"}
+{"fn": "echo_text", "args": ["key_name-1hello"], "ok": 15, "post": true, "stdout": "key_name-1hello\nKEY_NAME-1HELLO\n"}
+{"fn": "echo_text", "args": [".leading.leading"], "ok": 16, "post": true, "stdout": ".leading.leading\n.LEADING.LEADING\n"}
+{"fn": "echo_text", "args": ["İstanbulhello"], "ok": 13, "post": true, "stdout": "İstanbulhello\nİSTANBULHELLO\n"}
+{"fn": "echo_text", "args": ["hello worlda..b"], "ok": 15, "post": true, "stdout": "hello worlda..b\nHELLO WORLDA..B\n"}
+{"fn": "echo_text", "args": ["line1\nline2hello"], "ok": 16, "post": true, "stdout": "line1\nline2hello\nLINE1\nLINE2HELLO\n"}
+{"fn": "echo_text", "args": ["a:b:c﻿bom"], "ok": 9, "post": true, "stdout": "a:b:c﻿bom\nA:B:C﻿BOM\n"}
+{"fn": "echo_text", "args": [".leadingé"], "ok": 10, "post": true, "stdout": ".leadingé\n.LEADINGÉ\n"}
+{"fn": "echo_text", "args": [":a:b:c"], "ok": 6, "post": true, "stdout": ":a:b:c\n:A:B:C\n"}
+{"fn": "echo_text", "args": ["line1\nline2src/a/b.ts"], "ok": 21, "post": true, "stdout": "line1\nline2src/a/b.ts\nLINE1\nLINE2SRC/A/B.TS\n"}
+{"fn": "echo_text", "args": ["İstanbul./x/**/*.json"], "ok": 21, "post": true, "stdout": "İstanbul./x/**/*.json\nİSTANBUL./X/**/*.JSON\n"}
+{"fn": "echo_text", "args": ["İstanbul﻿bom"], "ok": 12, "post": true, "stdout": "İstanbul﻿bom\nİSTANBUL﻿BOM\n"}
+{"fn": "echo_text", "args": ["ünïcödéline1\nline2"], "ok": 18, "post": true, "stdout": "ünïcödéline1\nline2\nÜNÏCÖDÉLINE1\nLINE2\n"}
+{"fn": "echo_text", "args": ["tab\tseparatedemoji 👍🏽 mix"], "ok": 25, "post": true, "stdout": "tab\tseparatedemoji 👍🏽 mix\nTAB\tSEPARATEDEMOJI 👍🏽 MIX\n"}
+{"fn": "echo_text", "args": ["emoji 👍🏽 mixab"], "ok": 14, "post": true, "stdout": "emoji 👍🏽 mixab\nEMOJI 👍🏽 MIXAB\n"}
+{"fn": "echo_text", "args": ["a.b.ckey_name-1"], "ok": 15, "post": true, "stdout": "a.b.ckey_name-1\nA.B.CKEY_NAME-1\n"}
+{"fn": "echo_text", "args": [":./x/**/*.json"], "ok": 14, "post": true, "stdout": ":./x/**/*.json\n:./X/**/*.JSON\n"}
+{"fn": "echo_text", "args": ["日本語のテキストa..b"], "ok": 12, "post": true, "stdout": "日本語のテキストa..b\n日本語のテキストA..B\n"}
+{"fn": "echo_text", "args": ["Hello Worlda..b"], "ok": 15, "post": true, "stdout": "Hello Worlda..b\nHELLO WORLDA..B\n"}
+{"fn": "echo_text", "args": ["emoji 👍🏽 mixünïcödé"], "ok": 19, "post": true, "stdout": "emoji 👍🏽 mixünïcödé\nEMOJI 👍🏽 MIXÜNÏCÖDÉ\n"}
+{"fn": "echo_text", "args": ["hello worlda:b:c"], "ok": 16, "post": true, "stdout": "hello worlda:b:c\nHELLO WORLDA:B:C\n"}
+{"fn": "echo_text", "args": ["hello world  padded  "], "ok": 21, "post": true, "stdout": "hello world  padded  \nHELLO WORLD  PADDED  \n"}
+{"fn": "echo_text", "args": ["abhello"], "ok": 7, "post": true, "stdout": "abhello\nABHELLO\n"}
+{"fn": "echo_text", "args": [":  padded  "], "ok": 11, "post": true, "stdout": ":  padded  \n:  PADDED  \n"}
+{"fn": "echo_text", "args": [":hello world"], "ok": 12, "post": true, "stdout": ":hello world\n:HELLO WORLD\n"}
+{"fn": "echo_text", "args": ["ns:key.pathab"], "ok": 13, "post": true, "stdout": "ns:key.pathab\nNS:KEY.PATHAB\n"}
+{"fn": "echo_text", "args": ["ΣΊΣΥΦΟΣtrailing."], "ok": 16, "post": true, "stdout": "ΣΊΣΥΦΟΣtrailing.\nΣΊΣΥΦΟΣTRAILING.\n"}
+{"fn": "echo_text", "args": ["tab\tseparated{name} has {count} items"], "ok": 37, "post": true, "stdout": "tab\tseparated{name} has {count} items\nTAB\tSEPARATED{NAME} HAS {COUNT} ITEMS\n"}
+{"fn": "echo_text", "args": ["abcstraße"], "ok": 9, "post": true, "stdout": "abcstraße\nABCSTRASSE\n"}
+{"fn": "echo_text", "args": ["a.b.ca😀b😀c"], "ok": 10, "post": true, "stdout": "a.b.ca😀b😀c\nA.B.CA😀B😀C\n"}
+{"fn": "echo_text", "args": ["😀hello world"], "ok": 12, "post": true, "stdout": "😀hello world\n😀HELLO WORLD\n"}
+{"fn": "echo_text", "args": ["key_name-1hello world"], "ok": 21, "post": true, "stdout": "key_name-1hello world\nKEY_NAME-1HELLO WORLD\n"}
+{"fn": "echo_text", "args": ["HELLOstraße"], "ok": 11, "post": true, "stdout": "HELLOstraße\nHELLOSTRASSE\n"}
+{"fn": "echo_text", "args": ["ns:key.pathünïcödé"], "ok": 18, "post": true, "stdout": "ns:key.pathünïcödé\nNS:KEY.PATHÜNÏCÖDÉ\n"}
+{"fn": "echo_text", "args": ["ünïcödéünïcödé"], "ok": 14, "post": true, "stdout": "ünïcödéünïcödé\nÜNÏCÖDÉÜNÏCÖDÉ\n"}
+{"fn": "echo_text", "args": ["  padded  a😀b😀c"], "ok": 15, "post": true, "stdout": "  padded  a😀b😀c\n  PADDED  A😀B😀C\n"}
+{"fn": "echo_text", "args": ["ns:key.pathhello"], "ok": 16, "post": true, "stdout": "ns:key.pathhello\nNS:KEY.PATHHELLO\n"}
+{"fn": "echo_text", "args": ["a.b.cünïcödé"], "ok": 12, "post": true, "stdout": "a.b.cünïcödé\nA.B.CÜNÏCÖDÉ\n"}
+{"fn": "echo_text", "args": ["key_name-1﻿bom"], "ok": 14, "post": true, "stdout": "key_name-1﻿bom\nKEY_NAME-1﻿BOM\n"}
+{"fn": "echo_text", "args": ["{name} has {count} itemskey_name-1"], "ok": 34, "post": true, "stdout": "{name} has {count} itemskey_name-1\n{NAME} HAS {COUNT} ITEMSKEY_NAME-1\n"}
+{"fn": "echo_text", "args": ["Hello WorldΣΊΣΥΦΟΣ"], "ok": 18, "post": true, "stdout": "Hello WorldΣΊΣΥΦΟΣ\nHELLO WORLDΣΊΣΥΦΟΣ\n"}
+{"fn": "echo_text", "args": ["İstanbulkey_name-1"], "ok": 18, "post": true, "stdout": "İstanbulkey_name-1\nİSTANBULKEY_NAME-1\n"}
+{"fn": "echo_text", "args": ["ns:key.path😀"], "ok": 12, "post": true, "stdout": "ns:key.path😀\nNS:KEY.PATH😀\n"}
+{"fn": "echo_text", "args": ["abstraße"], "ok": 8, "post": true, "stdout": "abstraße\nABSTRASSE\n"}
+{"fn": "echo_text", "args": ["abcé"], "ok": 5, "post": true, "stdout": "abcé\nABCÉ\n"}
+{"fn": "echo_text", "args": ["tab\tseparatedHELLO"], "ok": 18, "post": true, "stdout": "tab\tseparatedHELLO\nTAB\tSEPARATEDHELLO\n"}
+{"fn": "echo_text", "args": ["😀Hello World"], "ok": 12, "post": true, "stdout": "😀Hello World\n😀HELLO WORLD\n"}
+{"fn": "echo_text", "args": ["ΣΊΣΥΦΟΣa😀b😀c"], "ok": 12, "post": true, "stdout": "ΣΊΣΥΦΟΣa😀b😀c\nΣΊΣΥΦΟΣA😀B😀C\n"}
+{"fn": "echo_text", "args": ["{name} has {count} itemsa:b:c"], "ok": 29, "post": true, "stdout": "{name} has {count} itemsa:b:c\n{NAME} HAS {COUNT} ITEMSA:B:C\n"}
+{"fn": "echo_text", "args": ["HELLO  padded  "], "ok": 15, "post": true, "stdout": "HELLO  padded  \nHELLO  PADDED  \n"}
+{"fn": "echo_text", "args": ["a😀b😀c﻿bom"], "ok": 9, "post": true, "stdout": "a😀b😀c﻿bom\nA😀B😀C﻿BOM\n"}
+{"fn": "echo_text", "args": [":straße"], "ok": 7, "post": true, "stdout": ":straße\n:STRASSE\n"}
+{"fn": "echo_text", "args": ["abcemoji 👍🏽 mix"], "ok": 15, "post": true, "stdout": "abcemoji 👍🏽 mix\nABCEMOJI 👍🏽 MIX\n"}
+{"fn": "echo_text", "args": ["héllo wörld"], "ok": 11, "post": true, "stdout": "héllo wörld\nHÉLLO WÖRLD\n"}
+{"fn": "echo_text", "args": ["👍🏽 thumbs"], "ok": 9, "post": true, "stdout": "👍🏽 thumbs\n👍🏽 THUMBS\n"}
+{"fn": "echo_text", "args": ["日本語"], "ok": 3, "post": true, "stdout": "日本語\n日本語\n"}
+{"fn": "echo_text", "args": ["ılık ırmak"], "ok": 10, "post": true, "stdout": "ılık ırmak\nILIK IRMAK\n"}
+{"fn": "echo_text", "args": ["👨‍👩‍👧 family"], "ok": 12, "post": true, "stdout": "👨‍👩‍👧 family\n👨‍👩‍👧 FAMILY\n"}
+{"fn": "echo_text", "args": ["a b"], "ok": 3, "post": true, "stdout": "a b\nA B\n"}
+{"fn": "echo_text", "args": ["a😀b"], "ok": 3, "post": true, "stdout": "a😀b\nA😀B\n"}
+{"fn": "echo_text", "args": ["a²b x½ y①"], "ok": 9, "post": true, "stdout": "a²b x½ y①\nA²B X½ Y①\n"}
+{"fn": "echo_text", "args": ["aⅠb Ⅻ"], "ok": 5, "post": true, "stdout": "aⅠb Ⅻ\nAⅠB Ⅻ\n"}
+{"fn": "echo_text", "args": ["a𐐀b 𝐀bc"], "ok": 7, "post": true, "stdout": "a𐐀b 𝐀bc\nA𐐀B 𝐀BC\n"}
+{"fn": "echo_text", "args": ["कि ٣٤"], "ok": 5, "post": true, "stdout": "कि ٣٤\nकि ٣٤\n"}
+{"fn": "write_no_newline", "args": ["a😀b😀cHello World"], "ok": 18, "post": true, "stdout": "[a😀b😀cHello World]"}
+{"fn": "write_no_newline", "args": ["HELLO"], "ok": 7, "post": true, "stdout": "[HELLO]"}
+{"fn": "write_no_newline", "args": ["a..b"], "ok": 6, "post": true, "stdout": "[a..b]"}
+{"fn": "write_no_newline", "args": [":trailing."], "ok": 12, "post": true, "stdout": "[:trailing.]"}
+{"fn": "write_no_newline", "args": ["﻿bom"], "ok": 6, "post": true, "stdout": "[﻿bom]"}
+{"fn": "write_no_newline", "args": ["😀"], "ok": 3, "post": true, "stdout": "[😀]"}
+{"fn": "write_no_newline", "args": ["abc"], "ok": 5, "post": true, "stdout": "[abc]"}
+{"fn": "write_no_newline", "args": ["src/a/b.ts"], "ok": 12, "post": true, "stdout": "[src/a/b.ts]"}
+{"fn": "write_no_newline", "args": ["key_name-1"], "ok": 12, "post": true, "stdout": "[key_name-1]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣ"], "ok": 9, "post": true, "stdout": "[ΣΊΣΥΦΟΣ]"}
+{"fn": "write_no_newline", "args": ["ab"], "ok": 4, "post": true, "stdout": "[ab]"}
+{"fn": "write_no_newline", "args": ["{name} has {count} items"], "ok": 26, "post": true, "stdout": "[{name} has {count} items]"}
+{"fn": "write_no_newline", "args": ["src/a/b.tshello world"], "ok": 23, "post": true, "stdout": "[src/a/b.tshello world]"}
+{"fn": "write_no_newline", "args": ["hello world"], "ok": 13, "post": true, "stdout": "[hello world]"}
+{"fn": "write_no_newline", "args": ["ns:key.path"], "ok": 13, "post": true, "stdout": "[ns:key.path]"}
+{"fn": "write_no_newline", "args": ["emoji 👍🏽 mix"], "ok": 14, "post": true, "stdout": "[emoji 👍🏽 mix]"}
+{"fn": "write_no_newline", "args": ["a:b:cemoji 👍🏽 mix"], "ok": 19, "post": true, "stdout": "[a:b:cemoji 👍🏽 mix]"}
+{"fn": "write_no_newline", "args": ["a😀b😀c"], "ok": 7, "post": true, "stdout": "[a😀b😀c]"}
+{"fn": "write_no_newline", "args": ["trailing."], "ok": 11, "post": true, "stdout": "[trailing.]"}
+{"fn": "write_no_newline", "args": ["😀a.b.c"], "ok": 8, "post": true, "stdout": "[😀a.b.c]"}
+{"fn": "write_no_newline", "args": ["é"], "ok": 4, "post": true, "stdout": "[é]"}
+{"fn": "write_no_newline", "args": ["Hello World"], "ok": 13, "post": true, "stdout": "[Hello World]"}
+{"fn": "write_no_newline", "args": ["a😀b😀c:"], "ok": 8, "post": true, "stdout": "[a😀b😀c:]"}
+{"fn": "write_no_newline", "args": ["key_name-1日本語のテキスト"], "ok": 20, "post": true, "stdout": "[key_name-1日本語のテキスト]"}
+{"fn": "write_no_newline", "args": ["a.b.c"], "ok": 7, "post": true, "stdout": "[a.b.c]"}
+{"fn": "write_no_newline", "args": ["line1\nline2"], "ok": 13, "post": true, "stdout": "[line1\nline2]"}
+{"fn": "write_no_newline", "args": ["a"], "ok": 3, "post": true, "stdout": "[a]"}
+{"fn": "write_no_newline", "args": ["日本語のテキスト"], "ok": 10, "post": true, "stdout": "[日本語のテキスト]"}
+{"fn": "write_no_newline", "args": [":"], "ok": 3, "post": true, "stdout": "[:]"}
+{"fn": "write_no_newline", "args": ["a😀b😀c😀"], "ok": 8, "post": true, "stdout": "[a😀b😀c😀]"}
+{"fn": "write_no_newline", "args": ["src/a/b.ts😀"], "ok": 13, "post": true, "stdout": "[src/a/b.ts😀]"}
+{"fn": "write_no_newline", "args": ["İstanbul"], "ok": 10, "post": true, "stdout": "[İstanbul]"}
+{"fn": "write_no_newline", "args": ["key_name-1a.b.c"], "ok": 17, "post": true, "stdout": "[key_name-1a.b.c]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣa😀b😀c"], "ok": 14, "post": true, "stdout": "[ΣΊΣΥΦΟΣa😀b😀c]"}
+{"fn": "write_no_newline", "args": ["éHELLO"], "ok": 9, "post": true, "stdout": "[éHELLO]"}
+{"fn": "write_no_newline", "args": [".leading"], "ok": 10, "post": true, "stdout": "[.leading]"}
+{"fn": "write_no_newline", "args": [""], "ok": 2, "post": true, "stdout": "[]"}
+{"fn": "write_no_newline", "args": ["ünïcödé"], "ok": 9, "post": true, "stdout": "[ünïcödé]"}
+{"fn": "write_no_newline", "args": ["trailing.ΣΊΣΥΦΟΣ"], "ok": 18, "post": true, "stdout": "[trailing.ΣΊΣΥΦΟΣ]"}
+{"fn": "write_no_newline", "args": ["tab\tseparated"], "ok": 15, "post": true, "stdout": "[tab\tseparated]"}
+{"fn": "write_no_newline", "args": ["src/a/b.tsa"], "ok": 13, "post": true, "stdout": "[src/a/b.tsa]"}
+{"fn": "write_no_newline", "args": ["hello"], "ok": 7, "post": true, "stdout": "[hello]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣa:b:c"], "ok": 14, "post": true, "stdout": "[ΣΊΣΥΦΟΣa:b:c]"}
+{"fn": "write_no_newline", "args": ["  padded  ﻿bom"], "ok": 16, "post": true, "stdout": "[  padded  ﻿bom]"}
+{"fn": "write_no_newline", "args": ["trailing../x/**/*.json"], "ok": 24, "post": true, "stdout": "[trailing../x/**/*.json]"}
+{"fn": "write_no_newline", "args": ["a:b:c"], "ok": 7, "post": true, "stdout": "[a:b:c]"}
+{"fn": "write_no_newline", "args": ["a..bsrc/a/b.ts"], "ok": 16, "post": true, "stdout": "[a..bsrc/a/b.ts]"}
+{"fn": "write_no_newline", "args": ["abchello world"], "ok": 16, "post": true, "stdout": "[abchello world]"}
+{"fn": "write_no_newline", "args": ["abcHello World"], "ok": 16, "post": true, "stdout": "[abcHello World]"}
+{"fn": "write_no_newline", "args": ["ünïcödé.leading"], "ok": 17, "post": true, "stdout": "[ünïcödé.leading]"}
+{"fn": "write_no_newline", "args": ["  padded  "], "ok": 12, "post": true, "stdout": "[  padded  ]"}
+{"fn": "write_no_newline", "args": ["a😀b😀cΣΊΣΥΦΟΣ"], "ok": 14, "post": true, "stdout": "[a😀b😀cΣΊΣΥΦΟΣ]"}
+{"fn": "write_no_newline", "args": ["./x/**/*.json"], "ok": 15, "post": true, "stdout": "[./x/**/*.json]"}
+{"fn": "write_no_newline", "args": ["é{name} has {count} items"], "ok": 28, "post": true, "stdout": "[é{name} has {count} items]"}
+{"fn": "write_no_newline", "args": ["abc{name} has {count} items"], "ok": 29, "post": true, "stdout": "[abc{name} has {count} items]"}
+{"fn": "write_no_newline", "args": ["﻿bomns:key.path"], "ok": 17, "post": true, "stdout": "[﻿bomns:key.path]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣİstanbul"], "ok": 17, "post": true, "stdout": "[ΣΊΣΥΦΟΣİstanbul]"}
+{"fn": "write_no_newline", "args": ["./x/**/*.json{name} has {count} items"], "ok": 39, "post": true, "stdout": "[./x/**/*.json{name} has {count} items]"}
+{"fn": "write_no_newline", "args": ["HELLO  padded  "], "ok": 17, "post": true, "stdout": "[HELLO  padded  ]"}
+{"fn": "write_no_newline", "args": ["src/a/b.tsstraße"], "ok": 18, "post": true, "stdout": "[src/a/b.tsstraße]"}
+{"fn": "write_no_newline", "args": [":  padded  "], "ok": 13, "post": true, "stdout": "[:  padded  ]"}
+{"fn": "write_no_newline", "args": ["emoji 👍🏽 mix😀"], "ok": 15, "post": true, "stdout": "[emoji 👍🏽 mix😀]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣa.b.c"], "ok": 14, "post": true, "stdout": "[ΣΊΣΥΦΟΣa.b.c]"}
+{"fn": "write_no_newline", "args": ["étrailing."], "ok": 13, "post": true, "stdout": "[étrailing.]"}
+{"fn": "write_no_newline", "args": ["straße"], "ok": 8, "post": true, "stdout": "[straße]"}
+{"fn": "write_no_newline", "args": ["HELLOabc"], "ok": 10, "post": true, "stdout": "[HELLOabc]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣHello World"], "ok": 20, "post": true, "stdout": "[ΣΊΣΥΦΟΣHello World]"}
+{"fn": "write_no_newline", "args": ["a:b:ca"], "ok": 8, "post": true, "stdout": "[a:b:ca]"}
+{"fn": "write_no_newline", "args": ["astraße"], "ok": 9, "post": true, "stdout": "[astraße]"}
+{"fn": "write_no_newline", "args": ["key_name-1ΣΊΣΥΦΟΣ"], "ok": 19, "post": true, "stdout": "[key_name-1ΣΊΣΥΦΟΣ]"}
+{"fn": "write_no_newline", "args": ["﻿bomstraße"], "ok": 12, "post": true, "stdout": "[﻿bomstraße]"}
+{"fn": "write_no_newline", "args": ["abc.leading"], "ok": 13, "post": true, "stdout": "[abc.leading]"}
+{"fn": "write_no_newline", "args": ["hello worldstraße"], "ok": 19, "post": true, "stdout": "[hello worldstraße]"}
+{"fn": "write_no_newline", "args": ["a:b:ca:b:c"], "ok": 12, "post": true, "stdout": "[a:b:ca:b:c]"}
+{"fn": "write_no_newline", "args": ["a.b.cHELLO"], "ok": 12, "post": true, "stdout": "[a.b.cHELLO]"}
+{"fn": "write_no_newline", "args": ["İstanbul  padded  "], "ok": 20, "post": true, "stdout": "[İstanbul  padded  ]"}
+{"fn": "write_no_newline", "args": ["a:b:cİstanbul"], "ok": 15, "post": true, "stdout": "[a:b:cİstanbul]"}
+{"fn": "write_no_newline", "args": ["hello worldline1\nline2"], "ok": 24, "post": true, "stdout": "[hello worldline1\nline2]"}
+{"fn": "write_no_newline", "args": ["tab\tseparatedünïcödé"], "ok": 22, "post": true, "stdout": "[tab\tseparatedünïcödé]"}
+{"fn": "write_no_newline", "args": ["helloİstanbul"], "ok": 15, "post": true, "stdout": "[helloİstanbul]"}
+{"fn": "write_no_newline", "args": ["a😀b😀cns:key.path"], "ok": 18, "post": true, "stdout": "[a😀b😀cns:key.path]"}
+{"fn": "write_no_newline", "args": [":tab\tseparated"], "ok": 16, "post": true, "stdout": "[:tab\tseparated]"}
+{"fn": "write_no_newline", "args": [".leadingtrailing."], "ok": 19, "post": true, "stdout": "[.leadingtrailing.]"}
+{"fn": "write_no_newline", "args": ["emoji 👍🏽 mixns:key.path"], "ok": 25, "post": true, "stdout": "[emoji 👍🏽 mixns:key.path]"}
+{"fn": "write_no_newline", "args": ["ns:key.pathΣΊΣΥΦΟΣ"], "ok": 20, "post": true, "stdout": "[ns:key.pathΣΊΣΥΦΟΣ]"}
+{"fn": "write_no_newline", "args": ["日本語のテキストkey_name-1"], "ok": 20, "post": true, "stdout": "[日本語のテキストkey_name-1]"}
+{"fn": "write_no_newline", "args": ["key_name-1İstanbul"], "ok": 20, "post": true, "stdout": "[key_name-1İstanbul]"}
+{"fn": "write_no_newline", "args": [".leading{name} has {count} items"], "ok": 34, "post": true, "stdout": "[.leading{name} has {count} items]"}
+{"fn": "write_no_newline", "args": ["ünïcödé  padded  "], "ok": 19, "post": true, "stdout": "[ünïcödé  padded  ]"}
+{"fn": "write_no_newline", "args": ["﻿bomé"], "ok": 8, "post": true, "stdout": "[﻿bomé]"}
+{"fn": "write_no_newline", "args": ["HELLOtab\tseparated"], "ok": 20, "post": true, "stdout": "[HELLOtab\tseparated]"}
+{"fn": "write_no_newline", "args": ["key_name-1straße"], "ok": 18, "post": true, "stdout": "[key_name-1straße]"}
+{"fn": "write_no_newline", "args": ["abc日本語のテキスト"], "ok": 13, "post": true, "stdout": "[abc日本語のテキスト]"}
+{"fn": "write_no_newline", "args": ["aa😀b😀c"], "ok": 8, "post": true, "stdout": "[aa😀b😀c]"}
+{"fn": "write_no_newline", "args": ["emoji 👍🏽 mixkey_name-1"], "ok": 24, "post": true, "stdout": "[emoji 👍🏽 mixkey_name-1]"}
+{"fn": "write_no_newline", "args": ["key_name-1hello world"], "ok": 23, "post": true, "stdout": "[key_name-1hello world]"}
+{"fn": "write_no_newline", "args": ["éa..b"], "ok": 8, "post": true, "stdout": "[éa..b]"}
+{"fn": "write_no_newline", "args": ["line1\nline2a.b.c"], "ok": 18, "post": true, "stdout": "[line1\nline2a.b.c]"}
+{"fn": "write_no_newline", "args": ["aba..b"], "ok": 8, "post": true, "stdout": "[aba..b]"}
+{"fn": "write_no_newline", "args": ["straßea..b"], "ok": 12, "post": true, "stdout": "[straßea..b]"}
+{"fn": "write_no_newline", "args": ["aa..b"], "ok": 7, "post": true, "stdout": "[aa..b]"}
+{"fn": "write_no_newline", "args": ["helloHELLO"], "ok": 12, "post": true, "stdout": "[helloHELLO]"}
+{"fn": "write_no_newline", "args": ["İstanbultrailing."], "ok": 19, "post": true, "stdout": "[İstanbultrailing.]"}
+{"fn": "write_no_newline", "args": ["ns:key.path  padded  "], "ok": 23, "post": true, "stdout": "[ns:key.path  padded  ]"}
+{"fn": "write_no_newline", "args": ["Hello Worldemoji 👍🏽 mix"], "ok": 25, "post": true, "stdout": "[Hello Worldemoji 👍🏽 mix]"}
+{"fn": "write_no_newline", "args": ["abctrailing."], "ok": 14, "post": true, "stdout": "[abctrailing.]"}
+{"fn": "write_no_newline", "args": ["./x/**/*.jsonstraße"], "ok": 21, "post": true, "stdout": "[./x/**/*.jsonstraße]"}
+{"fn": "write_no_newline", "args": ["﻿bom﻿bom"], "ok": 10, "post": true, "stdout": "[﻿bom﻿bom]"}
+{"fn": "write_no_newline", "args": ["HELLOhello"], "ok": 12, "post": true, "stdout": "[HELLOhello]"}
+{"fn": "write_no_newline", "args": ["日本語のテキストemoji 👍🏽 mix"], "ok": 22, "post": true, "stdout": "[日本語のテキストemoji 👍🏽 mix]"}
+{"fn": "write_no_newline", "args": ["﻿bomHELLO"], "ok": 11, "post": true, "stdout": "[﻿bomHELLO]"}
+{"fn": "write_no_newline", "args": ["aba:b:c"], "ok": 9, "post": true, "stdout": "[aba:b:c]"}
+{"fn": "write_no_newline", "args": ["aba"], "ok": 5, "post": true, "stdout": "[aba]"}
+{"fn": "write_no_newline", "args": ["ns:key.pathns:key.path"], "ok": 24, "post": true, "stdout": "[ns:key.pathns:key.path]"}
+{"fn": "write_no_newline", "args": ["abc./x/**/*.json"], "ok": 18, "post": true, "stdout": "[abc./x/**/*.json]"}
+{"fn": "write_no_newline", "args": ["a😀b😀chello world"], "ok": 18, "post": true, "stdout": "[a😀b😀chello world]"}
+{"fn": "write_no_newline", "args": ["emoji 👍🏽 mix:"], "ok": 15, "post": true, "stdout": "[emoji 👍🏽 mix:]"}
+{"fn": "write_no_newline", "args": ["straße﻿bom"], "ok": 12, "post": true, "stdout": "[straße﻿bom]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣline1\nline2"], "ok": 20, "post": true, "stdout": "[ΣΊΣΥΦΟΣline1\nline2]"}
+{"fn": "write_no_newline", "args": ["ns:key.pathstraße"], "ok": 19, "post": true, "stdout": "[ns:key.pathstraße]"}
+{"fn": "write_no_newline", "args": ["./x/**/*.jsonHELLO"], "ok": 20, "post": true, "stdout": "[./x/**/*.jsonHELLO]"}
+{"fn": "write_no_newline", "args": ["straßeHello World"], "ok": 19, "post": true, "stdout": "[straßeHello World]"}
+{"fn": "write_no_newline", "args": ["a:b:csrc/a/b.ts"], "ok": 17, "post": true, "stdout": "[a:b:csrc/a/b.ts]"}
+{"fn": "write_no_newline", "args": ["éé"], "ok": 6, "post": true, "stdout": "[éé]"}
+{"fn": "write_no_newline", "args": ["helloa..b"], "ok": 11, "post": true, "stdout": "[helloa..b]"}
+{"fn": "write_no_newline", "args": ["{name} has {count} items:"], "ok": 27, "post": true, "stdout": "[{name} has {count} items:]"}
+{"fn": "write_no_newline", "args": ["straßeİstanbul"], "ok": 16, "post": true, "stdout": "[straßeİstanbul]"}
+{"fn": "write_no_newline", "args": ["trailing.  padded  "], "ok": 21, "post": true, "stdout": "[trailing.  padded  ]"}
+{"fn": "write_no_newline", "args": ["éhello"], "ok": 9, "post": true, "stdout": "[éhello]"}
+{"fn": "write_no_newline", "args": ["a:b:ca😀b😀c"], "ok": 12, "post": true, "stdout": "[a:b:ca😀b😀c]"}
+{"fn": "write_no_newline", "args": ["﻿bomΣΊΣΥΦΟΣ"], "ok": 13, "post": true, "stdout": "[﻿bomΣΊΣΥΦΟΣ]"}
+{"fn": "write_no_newline", "args": ["Hello Worldé"], "ok": 15, "post": true, "stdout": "[Hello Worldé]"}
+{"fn": "write_no_newline", "args": ["HELLOünïcödé"], "ok": 14, "post": true, "stdout": "[HELLOünïcödé]"}
+{"fn": "write_no_newline", "args": ["ünïcödéns:key.path"], "ok": 20, "post": true, "stdout": "[ünïcödéns:key.path]"}
+{"fn": "write_no_newline", "args": ["straßea:b:c"], "ok": 13, "post": true, "stdout": "[straßea:b:c]"}
+{"fn": "write_no_newline", "args": ["tab\tseparated:"], "ok": 16, "post": true, "stdout": "[tab\tseparated:]"}
+{"fn": "write_no_newline", "args": ["aabc"], "ok": 6, "post": true, "stdout": "[aabc]"}
+{"fn": "write_no_newline", "args": ["{name} has {count} items.leading"], "ok": 34, "post": true, "stdout": "[{name} has {count} items.leading]"}
+{"fn": "write_no_newline", "args": ["ünïcödé﻿bom"], "ok": 13, "post": true, "stdout": "[ünïcödé﻿bom]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣa..b"], "ok": 13, "post": true, "stdout": "[ΣΊΣΥΦΟΣa..b]"}
+{"fn": "write_no_newline", "args": ["hello world﻿bom"], "ok": 17, "post": true, "stdout": "[hello world﻿bom]"}
+{"fn": "write_no_newline", "args": ["a😀b😀ca:b:c"], "ok": 12, "post": true, "stdout": "[a😀b😀ca:b:c]"}
+{"fn": "write_no_newline", "args": ["emoji 👍🏽 mixΣΊΣΥΦΟΣ"], "ok": 21, "post": true, "stdout": "[emoji 👍🏽 mixΣΊΣΥΦΟΣ]"}
+{"fn": "write_no_newline", "args": ["src/a/b.tsa😀b😀c"], "ok": 17, "post": true, "stdout": "[src/a/b.tsa😀b😀c]"}
+{"fn": "write_no_newline", "args": ["éab"], "ok": 6, "post": true, "stdout": "[éab]"}
+{"fn": "write_no_newline", "args": ["{name} has {count} items{name} has {count} items"], "ok": 50, "post": true, "stdout": "[{name} has {count} items{name} has {count} items]"}
+{"fn": "write_no_newline", "args": ["a..bünïcödé"], "ok": 13, "post": true, "stdout": "[a..bünïcödé]"}
+{"fn": "write_no_newline", "args": ["trailing.:"], "ok": 12, "post": true, "stdout": "[trailing.:]"}
+{"fn": "write_no_newline", "args": ["tab\tseparatedkey_name-1"], "ok": 25, "post": true, "stdout": "[tab\tseparatedkey_name-1]"}
+{"fn": "write_no_newline", "args": ["ns:key.pathemoji 👍🏽 mix"], "ok": 25, "post": true, "stdout": "[ns:key.pathemoji 👍🏽 mix]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣkey_name-1"], "ok": 19, "post": true, "stdout": "[ΣΊΣΥΦΟΣkey_name-1]"}
+{"fn": "write_no_newline", "args": ["hello worldtab\tseparated"], "ok": 26, "post": true, "stdout": "[hello worldtab\tseparated]"}
+{"fn": "write_no_newline", "args": [".leading  padded  "], "ok": 20, "post": true, "stdout": "[.leading  padded  ]"}
+{"fn": "write_no_newline", "args": ["line1\nline2tab\tseparated"], "ok": 26, "post": true, "stdout": "[line1\nline2tab\tseparated]"}
+{"fn": "write_no_newline", "args": ["tab\tseparatedé"], "ok": 17, "post": true, "stdout": "[tab\tseparatedé]"}
+{"fn": "write_no_newline", "args": ["ans:key.path"], "ok": 14, "post": true, "stdout": "[ans:key.path]"}
+{"fn": "write_no_newline", "args": ["straßeünïcödé"], "ok": 15, "post": true, "stdout": "[straßeünïcödé]"}
+{"fn": "write_no_newline", "args": ["a:b:ca..b"], "ok": 11, "post": true, "stdout": "[a:b:ca..b]"}
+{"fn": "write_no_newline", "args": ["  padded  ΣΊΣΥΦΟΣ"], "ok": 19, "post": true, "stdout": "[  padded  ΣΊΣΥΦΟΣ]"}
+{"fn": "write_no_newline", "args": ["tab\tseparated😀"], "ok": 16, "post": true, "stdout": "[tab\tseparated😀]"}
+{"fn": "write_no_newline", "args": ["İstanbul./x/**/*.json"], "ok": 23, "post": true, "stdout": "[İstanbul./x/**/*.json]"}
+{"fn": "write_no_newline", "args": ["日本語のテキストa:b:c"], "ok": 15, "post": true, "stdout": "[日本語のテキストa:b:c]"}
+{"fn": "write_no_newline", "args": [".leadingHello World"], "ok": 21, "post": true, "stdout": "[.leadingHello World]"}
+{"fn": "write_no_newline", "args": ["éline1\nline2"], "ok": 15, "post": true, "stdout": "[éline1\nline2]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣtab\tseparated"], "ok": 22, "post": true, "stdout": "[ΣΊΣΥΦΟΣtab\tseparated]"}
+{"fn": "write_no_newline", "args": ["tab\tseparatedemoji 👍🏽 mix"], "ok": 27, "post": true, "stdout": "[tab\tseparatedemoji 👍🏽 mix]"}
+{"fn": "write_no_newline", "args": ["trailing.é"], "ok": 13, "post": true, "stdout": "[trailing.é]"}
+{"fn": "write_no_newline", "args": ["abca"], "ok": 6, "post": true, "stdout": "[abca]"}
+{"fn": "write_no_newline", "args": ["﻿bomhello world"], "ok": 17, "post": true, "stdout": "[﻿bomhello world]"}
+{"fn": "write_no_newline", "args": ["line1\nline2key_name-1"], "ok": 23, "post": true, "stdout": "[line1\nline2key_name-1]"}
+{"fn": "write_no_newline", "args": ["src/a/b.tsa:b:c"], "ok": 17, "post": true, "stdout": "[src/a/b.tsa:b:c]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣ{name} has {count} items"], "ok": 33, "post": true, "stdout": "[ΣΊΣΥΦΟΣ{name} has {count} items]"}
+{"fn": "write_no_newline", "args": ["Hello Worldtab\tseparated"], "ok": 26, "post": true, "stdout": "[Hello Worldtab\tseparated]"}
+{"fn": "write_no_newline", "args": [".leadingHELLO"], "ok": 15, "post": true, "stdout": "[.leadingHELLO]"}
+{"fn": "write_no_newline", "args": ["{name} has {count} itemskey_name-1"], "ok": 36, "post": true, "stdout": "[{name} has {count} itemskey_name-1]"}
+{"fn": "write_no_newline", "args": ["ünïcödéa:b:c"], "ok": 14, "post": true, "stdout": "[ünïcödéa:b:c]"}
+{"fn": "write_no_newline", "args": ["a.b.c😀"], "ok": 8, "post": true, "stdout": "[a.b.c😀]"}
+{"fn": "write_no_newline", "args": ["{name} has {count} itemsé"], "ok": 28, "post": true, "stdout": "[{name} has {count} itemsé]"}
+{"fn": "write_no_newline", "args": ["src/a/b.tsHELLO"], "ok": 17, "post": true, "stdout": "[src/a/b.tsHELLO]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣns:key.path"], "ok": 20, "post": true, "stdout": "[ΣΊΣΥΦΟΣns:key.path]"}
+{"fn": "write_no_newline", "args": ["İstanbul{name} has {count} items"], "ok": 34, "post": true, "stdout": "[İstanbul{name} has {count} items]"}
+{"fn": "write_no_newline", "args": ["abhello world"], "ok": 15, "post": true, "stdout": "[abhello world]"}
+{"fn": "write_no_newline", "args": ["HELLOHello World"], "ok": 18, "post": true, "stdout": "[HELLOHello World]"}
+{"fn": "write_no_newline", "args": ["aline1\nline2"], "ok": 14, "post": true, "stdout": "[aline1\nline2]"}
+{"fn": "write_no_newline", "args": [":😀"], "ok": 4, "post": true, "stdout": "[:😀]"}
+{"fn": "write_no_newline", "args": ["Hello Worlda"], "ok": 14, "post": true, "stdout": "[Hello Worlda]"}
+{"fn": "write_no_newline", "args": ["😀ab"], "ok": 5, "post": true, "stdout": "[😀ab]"}
+{"fn": "write_no_newline", "args": ["😀日本語のテキスト"], "ok": 11, "post": true, "stdout": "[😀日本語のテキスト]"}
+{"fn": "write_no_newline", "args": ["HELLOİstanbul"], "ok": 15, "post": true, "stdout": "[HELLOİstanbul]"}
+{"fn": "write_no_newline", "args": ["a.b.cabc"], "ok": 10, "post": true, "stdout": "[a.b.cabc]"}
+{"fn": "write_no_newline", "args": ["emoji 👍🏽 mix{name} has {count} items"], "ok": 38, "post": true, "stdout": "[emoji 👍🏽 mix{name} has {count} items]"}
+{"fn": "write_no_newline", "args": ["tab\tseparated﻿bom"], "ok": 19, "post": true, "stdout": "[tab\tseparated﻿bom]"}
+{"fn": "write_no_newline", "args": ["﻿bom.leading"], "ok": 14, "post": true, "stdout": "[﻿bom.leading]"}
+{"fn": "write_no_newline", "args": ["emoji 👍🏽 mixünïcödé"], "ok": 21, "post": true, "stdout": "[emoji 👍🏽 mixünïcödé]"}
+{"fn": "write_no_newline", "args": ["ΣΊΣΥΦΟΣhello world"], "ok": 20, "post": true, "stdout": "[ΣΊΣΥΦΟΣhello world]"}
+{"fn": "write_no_newline", "args": ["ünïcödéabc"], "ok": 12, "post": true, "stdout": "[ünïcödéabc]"}
+{"fn": "write_no_newline", "args": [".leading﻿bom"], "ok": 14, "post": true, "stdout": "[.leading﻿bom]"}
+{"fn": "write_no_newline", "args": ["😀trailing."], "ok": 12, "post": true, "stdout": "[😀trailing.]"}
+{"fn": "write_no_newline", "args": ["ünïcödéab"], "ok": 11, "post": true, "stdout": "[ünïcödéab]"}
+{"fn": "write_no_newline", "args": ["trailing.trailing."], "ok": 20, "post": true, "stdout": "[trailing.trailing.]"}
+{"fn": "write_no_newline", "args": ["héllo wörld"], "ok": 13, "post": true, "stdout": "[héllo wörld]"}
+{"fn": "write_no_newline", "args": ["👍🏽 thumbs"], "ok": 11, "post": true, "stdout": "[👍🏽 thumbs]"}
+{"fn": "write_no_newline", "args": ["日本語"], "ok": 5, "post": true, "stdout": "[日本語]"}
+{"fn": "write_no_newline", "args": ["ılık ırmak"], "ok": 12, "post": true, "stdout": "[ılık ırmak]"}
+{"fn": "write_no_newline", "args": ["👨‍👩‍👧 family"], "ok": 14, "post": true, "stdout": "[👨‍👩‍👧 family]"}
+{"fn": "write_no_newline", "args": ["a b"], "ok": 5, "post": true, "stdout": "[a b]"}
+{"fn": "write_no_newline", "args": ["a😀b"], "ok": 5, "post": true, "stdout": "[a😀b]"}
+{"fn": "write_no_newline", "args": ["a²b x½ y①"], "ok": 11, "post": true, "stdout": "[a²b x½ y①]"}
+{"fn": "write_no_newline", "args": ["aⅠb Ⅻ"], "ok": 7, "post": true, "stdout": "[aⅠb Ⅻ]"}
+{"fn": "write_no_newline", "args": ["a𐐀b 𝐀bc"], "ok": 9, "post": true, "stdout": "[a𐐀b 𝐀bc]"}
+{"fn": "write_no_newline", "args": ["कि ٣٤"], "ok": 7, "post": true, "stdout": "[कि ٣٤]"}
+{"fn": "print_then_raise", "args": [-100], "error": "ValueError: count must not be negative", "post": true, "stdout": "count: -100\n"}
+{"fn": "print_then_raise", "args": [0], "ok": 0, "post": true, "stdout": "count: 0\n"}
+{"fn": "print_then_raise", "args": [42], "ok": 84, "post": true, "stdout": "count: 42\n"}
+{"fn": "print_then_raise", "args": [2], "ok": 4, "post": true, "stdout": "count: 2\n"}
+{"fn": "print_then_raise", "args": [-2147483648], "error": "ValueError: count must not be negative", "post": true, "stdout": "count: -2147483648\n"}
+{"fn": "print_then_raise", "args": [-1], "error": "ValueError: count must not be negative", "post": true, "stdout": "count: -1\n"}
+{"fn": "print_then_raise", "args": [255], "ok": 510, "post": true, "stdout": "count: 255\n"}
+{"fn": "print_then_raise", "args": [1], "ok": 2, "post": true, "stdout": "count: 1\n"}
+{"fn": "print_then_raise", "args": [7], "ok": 14, "post": true, "stdout": "count: 7\n"}
+{"fn": "print_then_raise", "args": [100], "ok": 200, "post": true, "stdout": "count: 100\n"}
+{"fn": "print_then_raise", "args": [2147483647], "ok": 4294967294, "post": true, "stdout": "count: 2147483647\n"}
+{"fn": "print_then_raise", "args": [9223372036854775807], "ok": {"$int": "18446744073709551614"}, "post": true, "stdout": "count: 9223372036854775807\n"}
+{"fn": "print_then_raise", "args": [-7], "error": "ValueError: count must not be negative", "post": true, "stdout": "count: -7\n"}
+{"fn": "print_then_raise", "args": [2147483648], "ok": 4294967296, "post": true, "stdout": "count: 2147483648\n"}
+{"fn": "print_then_raise", "args": [-2147483649], "error": "ValueError: count must not be negative", "post": true, "stdout": "count: -2147483649\n"}
+{"fn": "print_then_raise", "args": [9007199254740993], "ok": {"$int": "18014398509481986"}, "post": true, "stdout": "count: 9007199254740993\n"}
+{"fn": "print_then_raise", "args": [-9223372036854775808], "error": "ValueError: count must not be negative", "post": true, "stdout": "count: -9223372036854775808\n"}
+{"fn": "mutate_then_raise", "args": [["straße"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["straße", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [[], 7], "ok": 1, "post": true, "args_after": [["seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["straße", "ünïcödé"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["straße", "ünïcödé", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["é", "hello"], 9223372036854775807], "ok": 3, "post": true, "args_after": [["é", "hello", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [[], 42], "ok": 1, "post": true, "args_after": [["seen"], 42]}
+{"fn": "mutate_then_raise", "args": [[], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [[], 0], "error": "ValueError: too many items", "post": true, "args_after": [["seen"], 0]}
+{"fn": "mutate_then_raise", "args": [[], 9223372036854775807], "ok": 1, "post": true, "args_after": [["seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["﻿bom", "key_name-1", "日本語のテキスト"], 7], "ok": 4, "post": true, "args_after": [["﻿bom", "key_name-1", "日本語のテキスト", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["a😀b😀c", "abc"], 255], "ok": 3, "post": true, "args_after": [["a😀b😀c", "abc", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["src/a/b.ts", "key_name-1a.b.c"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["src/a/b.ts", "key_name-1a.b.c", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["a..b", "ΣΊΣΥΦΟΣ", "key_name-1"], 7], "ok": 4, "post": true, "args_after": [["a..b", "ΣΊΣΥΦΟΣ", "key_name-1", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparated", ":"], 100], "ok": 3, "post": true, "args_after": [["tab\tseparated", ":", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["ns:key.pathtrailing.", "ΣΊΣΥΦΟΣtrailing.", "a.b.c"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["ns:key.pathtrailing.", "ΣΊΣΥΦΟΣtrailing.", "a.b.c", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["a😀b😀c./x/**/*.json", "é"], 9223372036854775807], "ok": 3, "post": true, "args_after": [["a😀b😀c./x/**/*.json", "é", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [[], 2147483647], "ok": 1, "post": true, "args_after": [["seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [["{name} has {count} items"], 100], "ok": 2, "post": true, "args_after": [["{name} has {count} items", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [[], 100], "ok": 1, "post": true, "args_after": [["seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["./x/**/*.json"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["./x/**/*.json", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["日本語のテキスト", "a", "日本語のテキストé"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["日本語のテキスト", "a", "日本語のテキストé", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["emoji 👍🏽 mix", "straße", "HELLOsrc/a/b.ts"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["emoji 👍🏽 mix", "straße", "HELLOsrc/a/b.ts", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["abc", "a.b.c{name} has {count} items"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["abc", "a.b.c{name} has {count} items", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["Hello World./x/**/*.json"], 9223372036854775807], "ok": 2, "post": true, "args_after": [["Hello World./x/**/*.json", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["hello"], 2], "ok": 2, "post": true, "args_after": [["hello", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["{name} has {count} items", "abc"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["{name} has {count} items", "abc", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparateda:b:c", "a:b:c"], 42], "ok": 3, "post": true, "args_after": [["tab\tseparateda:b:c", "a:b:c", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [[], -1], "error": "ValueError: too many items", "post": true, "args_after": [["seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["key_name-1tab\tseparated", "a:b:c", "a😀b😀c"], 9223372036854775807], "ok": 4, "post": true, "args_after": [["key_name-1tab\tseparated", "a:b:c", "a😀b😀c", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["", "  padded  ", "emoji 👍🏽 mix"], 100], "ok": 4, "post": true, "args_after": [["", "  padded  ", "emoji 👍🏽 mix", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["emoji 👍🏽 mix"], 9223372036854775807], "ok": 2, "post": true, "args_after": [["emoji 👍🏽 mix", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["a😀b😀c", "a..bns:key.path"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["a😀b😀c", "a..bns:key.path", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["a😀b😀c"], 255], "ok": 2, "post": true, "args_after": [["a😀b😀c", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["a.b.c", "trailing.", ""], 42], "ok": 4, "post": true, "args_after": [["a.b.c", "trailing.", "", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["HELLO", ""], 100], "ok": 3, "post": true, "args_after": [["HELLO", "", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [[], 1], "ok": 1, "post": true, "args_after": [["seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["hellokey_name-1", "emoji 👍🏽 mix"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["hellokey_name-1", "emoji 👍🏽 mix", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["ΣΊΣΥΦΟΣabc", "ns:key.path", "emoji 👍🏽 mix"], 42], "ok": 4, "post": true, "args_after": [["ΣΊΣΥΦΟΣabc", "ns:key.path", "emoji 👍🏽 mix", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [[".leading", "{name} has {count} items"], 1], "error": "ValueError: too many items", "post": true, "args_after": [[".leading", "{name} has {count} items", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["a😀b😀c"], 2], "ok": 2, "post": true, "args_after": [["a😀b😀c", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["日本語のテキスト", "line1\nline2Hello World"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["日本語のテキスト", "line1\nline2Hello World", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["﻿bom", "src/a/b.ts", "line1\nline2"], 42], "ok": 4, "post": true, "args_after": [["﻿bom", "src/a/b.ts", "line1\nline2", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["a😀b😀c", "日本語のテキスト", "﻿bom"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["a😀b😀c", "日本語のテキスト", "﻿bom", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["HELLO{name} has {count} items"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["HELLO{name} has {count} items", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["HELLO"], 255], "ok": 2, "post": true, "args_after": [["HELLO", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparateda.b.c"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["tab\tseparateda.b.c", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["hello"], 7], "ok": 2, "post": true, "args_after": [["hello", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["ΣΊΣΥΦΟΣHello World", "  padded  ns:key.path"], 42], "ok": 3, "post": true, "args_after": [["ΣΊΣΥΦΟΣHello World", "  padded  ns:key.path", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["trailing.", "key_name-1日本語のテキスト", ".leadingabc"], 2147483647], "ok": 4, "post": true, "args_after": [["trailing.", "key_name-1日本語のテキスト", ".leadingabc", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [["a😀b😀c", "{name} has {count} items", "ΣΊΣΥΦΟΣ"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["a😀b😀c", "{name} has {count} items", "ΣΊΣΥΦΟΣ", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["src/a/b.ts", "ΣΊΣΥΦΟΣ"], 2147483647], "ok": 3, "post": true, "args_after": [["src/a/b.ts", "ΣΊΣΥΦΟΣ", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [[], 255], "ok": 1, "post": true, "args_after": [["seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["Hello Worldtrailing.", "emoji 👍🏽 mix", "src/a/b.ts"], 255], "ok": 4, "post": true, "args_after": [["Hello Worldtrailing.", "emoji 👍🏽 mix", "src/a/b.ts", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["a:b:c", "İstanbul", "ΣΊΣΥΦΟΣ"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["a:b:c", "İstanbul", "ΣΊΣΥΦΟΣ", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["straße"], 255], "ok": 2, "post": true, "args_after": [["straße", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["a:b:c"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["a:b:c", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["hello world"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["hello world", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["line1\nline2", "hello", "Hello World"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["line1\nline2", "hello", "Hello World", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["trailing."], 1], "error": "ValueError: too many items", "post": true, "args_after": [["trailing.", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["{name} has {count} items", "HELLO", "ab"], 9223372036854775807], "ok": 4, "post": true, "args_after": [["{name} has {count} items", "HELLO", "ab", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["./x/**/*.json", "Hello World", "éΣΊΣΥΦΟΣ"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["./x/**/*.json", "Hello World", "éΣΊΣΥΦΟΣ", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparatedünïcödé", "a😀b😀c"], 100], "ok": 3, "post": true, "args_after": [["tab\tseparatedünïcödé", "a😀b😀c", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["ns:key.path", "a", "a.b.c"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["ns:key.path", "a", "a.b.c", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparated", "src/a/b.ts", "😀"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["tab\tseparated", "src/a/b.ts", "😀", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["a.b.cemoji 👍🏽 mix", "emoji 👍🏽 mixHELLO"], 100], "ok": 3, "post": true, "args_after": [["a.b.cemoji 👍🏽 mix", "emoji 👍🏽 mixHELLO", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["trailing.﻿bom", "😀hello world"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["trailing.﻿bom", "😀hello world", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["abc", "a:b:c", "emoji 👍🏽 mix"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["abc", "a:b:c", "emoji 👍🏽 mix", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["a", "key_name-1"], 255], "ok": 3, "post": true, "args_after": [["a", "key_name-1", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["日本語のテキスト"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["日本語のテキスト", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["é"], 7], "ok": 2, "post": true, "args_after": [["é", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["Hello World﻿bom", ":"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["Hello World﻿bom", ":", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["a..b./x/**/*.json", "é", "  padded  "], 7], "ok": 4, "post": true, "args_after": [["a..b./x/**/*.json", "é", "  padded  ", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparated./x/**/*.json", "{name} has {count} items"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["tab\tseparated./x/**/*.json", "{name} has {count} items", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["src/a/b.ts"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["src/a/b.ts", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["key_name-1"], 2147483647], "ok": 2, "post": true, "args_after": [["key_name-1", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [[], 2], "ok": 1, "post": true, "args_after": [["seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["İstanbul", "straße"], 42], "ok": 3, "post": true, "args_after": [["İstanbul", "straße", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["", "line1\nline2"], 42], "ok": 3, "post": true, "args_after": [["", "line1\nline2", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["ns:key.path", "é"], 9223372036854775807], "ok": 3, "post": true, "args_after": [["ns:key.path", "é", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["line1\nline2", "hello world", "tab\tseparated"], 42], "ok": 4, "post": true, "args_after": [["line1\nline2", "hello world", "tab\tseparated", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparateda", "emoji 👍🏽 mix", "hello world"], 2147483647], "ok": 4, "post": true, "args_after": [["tab\tseparateda", "emoji 👍🏽 mix", "hello world", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [["hello world", "abc"], 2147483647], "ok": 3, "post": true, "args_after": [["hello world", "abc", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [["a..b", "tab\tseparated"], 2147483647], "ok": 3, "post": true, "args_after": [["a..b", "tab\tseparated", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparated", "key_name-1tab\tseparated", "hellokey_name-1"], 42], "ok": 4, "post": true, "args_after": [["tab\tseparated", "key_name-1tab\tseparated", "hellokey_name-1", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["key_name-1İstanbul"], 42], "ok": 2, "post": true, "args_after": [["key_name-1İstanbul", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["😀"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["😀", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [[".leading", "tab\tseparatedHELLO"], 255], "ok": 3, "post": true, "args_after": [[".leading", "tab\tseparatedHELLO", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["a:b:c", "😀", "a"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["a:b:c", "😀", "a", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["ünïcödé", ".leading"], 42], "ok": 3, "post": true, "args_after": [["ünïcödé", ".leading", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["a.b.c", "HELLO", ""], 42], "ok": 4, "post": true, "args_after": [["a.b.c", "HELLO", "", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [[""], 7], "ok": 2, "post": true, "args_after": [["", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["a", "tab\tseparated"], 100], "ok": 3, "post": true, "args_after": [["a", "tab\tseparated", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["ünïcödéns:key.path", "line1\nline2İstanbul"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["ünïcödéns:key.path", "line1\nline2İstanbul", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["./x/**/*.json", "tab\tseparated"], 42], "ok": 3, "post": true, "args_after": [["./x/**/*.json", "tab\tseparated", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [[":", "😀", "a..b"], 9223372036854775807], "ok": 4, "post": true, "args_after": [[":", "😀", "a..b", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["emoji 👍🏽 mix"], 2], "ok": 2, "post": true, "args_after": [["emoji 👍🏽 mix", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["emoji 👍🏽 mix"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["emoji 👍🏽 mix", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["é", "😀{name} has {count} items", "src/a/b.ts"], 7], "ok": 4, "post": true, "args_after": [["é", "😀{name} has {count} items", "src/a/b.ts", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["line1\nline2", "a..b"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["line1\nline2", "a..b", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["Hello World"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["Hello World", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["{name} has {count} items", "abc", ":"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["{name} has {count} items", "abc", ":", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["hello", "src/a/b.ts", "{name} has {count} items"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["hello", "src/a/b.ts", "{name} has {count} items", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparated", "  padded  "], 2], "error": "ValueError: too many items", "post": true, "args_after": [["tab\tseparated", "  padded  ", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["emoji 👍🏽 mix", "  padded  a", ".leading"], 7], "ok": 4, "post": true, "args_after": [["emoji 👍🏽 mix", "  padded  a", ".leading", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["", "line1\nline2"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["", "line1\nline2", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["src/a/b.ts", "日本語のテキスト日本語のテキスト"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["src/a/b.ts", "日本語のテキスト日本語のテキスト", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["a..b"], 7], "ok": 2, "post": true, "args_after": [["a..b", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["src/a/b.ts"], 100], "ok": 2, "post": true, "args_after": [["src/a/b.ts", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["hello world", "HELLO", "HELLO"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["hello world", "HELLO", "HELLO", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [[".leading"], 42], "ok": 2, "post": true, "args_after": [[".leading", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["", "İstanbul"], 7], "ok": 3, "post": true, "args_after": [["", "İstanbul", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [[":hello", "é", "trailing."], 42], "ok": 4, "post": true, "args_after": [[":hello", "é", "trailing.", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["hello", "Hello Worldns:key.path"], 7], "ok": 3, "post": true, "args_after": [["hello", "Hello Worldns:key.path", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["line1\nline2", "a😀b😀c"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["line1\nline2", "a😀b😀c", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["hello", "ns:key.path", "hello worldstraße"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["hello", "ns:key.path", "hello worldstraße", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["straße"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["straße", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["a"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["a", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [[":", "hello", "hello worldtab\tseparated"], 42], "ok": 4, "post": true, "args_after": [[":", "hello", "hello worldtab\tseparated", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [[".leading"], 0], "error": "ValueError: too many items", "post": true, "args_after": [[".leading", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["emoji 👍🏽 mix"], 100], "ok": 2, "post": true, "args_after": [["emoji 👍🏽 mix", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["straße{name} has {count} items", "tab\tseparated", "a😀b😀c"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["straße{name} has {count} items", "tab\tseparated", "a😀b😀c", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["HELLO"], 9223372036854775807], "ok": 2, "post": true, "args_after": [["HELLO", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["日本語のテキスト"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["日本語のテキスト", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["HELLO", "tab\tseparated"], 100], "ok": 3, "post": true, "args_after": [["HELLO", "tab\tseparated", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [[".leading", "é{name} has {count} items", "ab"], -1], "error": "ValueError: too many items", "post": true, "args_after": [[".leading", "é{name} has {count} items", "ab", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["HELLO.leading", "a:b:c"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["HELLO.leading", "a:b:c", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["trailing."], 2], "ok": 2, "post": true, "args_after": [["trailing.", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparated"], 255], "ok": 2, "post": true, "args_after": [["tab\tseparated", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["a..b", "ab", "ns:key.path"], 42], "ok": 4, "post": true, "args_after": [["a..b", "ab", "ns:key.path", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [[":", "emoji 👍🏽 mix", "Hello World"], 255], "ok": 4, "post": true, "args_after": [[":", "emoji 👍🏽 mix", "Hello World", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [[], -100], "error": "ValueError: too many items", "post": true, "args_after": [["seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["﻿bom日本語のテキスト", "{name} has {count} itemsa"], 2147483647], "ok": 3, "post": true, "args_after": [["﻿bom日本語のテキスト", "{name} has {count} itemsa", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [["abc"], 7], "ok": 2, "post": true, "args_after": [["abc", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["src/a/b.ts"], 9223372036854775807], "ok": 2, "post": true, "args_after": [["src/a/b.ts", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["straßeé", "a.b.c", "a.b.c"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["straßeé", "a.b.c", "a.b.c", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["emoji 👍🏽 mix", "HELLO", "ns:key.path"], 9223372036854775807], "ok": 4, "post": true, "args_after": [["emoji 👍🏽 mix", "HELLO", "ns:key.path", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["a", "é"], 255], "ok": 3, "post": true, "args_after": [["a", "é", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["﻿bom"], 9223372036854775807], "ok": 2, "post": true, "args_after": [["﻿bom", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["trailing.", "日本語のテキスト"], 9223372036854775807], "ok": 3, "post": true, "args_after": [["trailing.", "日本語のテキスト", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["ns:key.path"], 100], "ok": 2, "post": true, "args_after": [["ns:key.path", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [[""], 255], "ok": 2, "post": true, "args_after": [["", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["Hello World", "src/a/b.ts😀", ":"], 42], "ok": 4, "post": true, "args_after": [["Hello World", "src/a/b.ts😀", ":", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["İstanbula..b", "﻿bom", "ns:key.path"], 100], "ok": 4, "post": true, "args_after": [["İstanbula..b", "﻿bom", "ns:key.path", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparated"], 9223372036854775807], "ok": 2, "post": true, "args_after": [["tab\tseparated", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["﻿bom"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["﻿bom", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["hello", "İstanbul", "ab"], 7], "ok": 4, "post": true, "args_after": [["hello", "İstanbul", "ab", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["abcabc", ".leading"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["abcabc", ".leading", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["ΣΊΣΥΦΟΣ{name} has {count} items", ":", ""], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["ΣΊΣΥΦΟΣ{name} has {count} items", ":", "", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["HELLO", "hello"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["HELLO", "hello", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [[".leading", "a😀b😀cé"], 0], "error": "ValueError: too many items", "post": true, "args_after": [[".leading", "a😀b😀cé", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["é", "{name} has {count} items"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["é", "{name} has {count} items", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [[".leading", ":"], -100], "error": "ValueError: too many items", "post": true, "args_after": [[".leading", ":", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["a.b.c", ".leading"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["a.b.c", ".leading", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["😀src/a/b.ts", "a"], 100], "ok": 3, "post": true, "args_after": [["😀src/a/b.ts", "a", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["Hello World", "Hello World"], 7], "ok": 3, "post": true, "args_after": [["Hello World", "Hello World", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["abc", "﻿bom"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["abc", "﻿bom", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["a.b.c"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["a.b.c", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["ns:key.path😀", "ΣΊΣΥΦΟΣ", "abc"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["ns:key.path😀", "ΣΊΣΥΦΟΣ", "abc", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["ΣΊΣΥΦΟΣ", "ünïcödé"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["ΣΊΣΥΦΟΣ", "ünïcödé", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [[":ünïcödé"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [[":ünïcödé", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["a..b"], 42], "ok": 2, "post": true, "args_after": [["a..b", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["Hello World", "İstanbul", "hello"], 7], "ok": 4, "post": true, "args_after": [["Hello World", "İstanbul", "hello", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["{name} has {count} items", "Hello World", "éab"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["{name} has {count} items", "Hello World", "éab", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["{name} has {count} items", "a"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["{name} has {count} items", "a", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["ΣΊΣΥΦΟΣ"], 100], "ok": 2, "post": true, "args_after": [["ΣΊΣΥΦΟΣ", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["ns:key.path", "日本語のテキスト", "a..bline1\nline2"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["ns:key.path", "日本語のテキスト", "a..bline1\nline2", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["ΣΊΣΥΦΟΣ", "a:b:c"], 7], "ok": 3, "post": true, "args_after": [["ΣΊΣΥΦΟΣ", "a:b:c", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["é"], 100], "ok": 2, "post": true, "args_after": [["é", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [[":", "é"], 255], "ok": 3, "post": true, "args_after": [[":", "é", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["日本語のテキスト", "Hello World"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["日本語のテキスト", "Hello World", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["emoji 👍🏽 mix", "ünïcödéhello world"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["emoji 👍🏽 mix", "ünïcödéhello world", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["ünïcödé"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["ünïcödé", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["hello  padded  ", "trailing.", "a😀b😀c"], 7], "ok": 4, "post": true, "args_after": [["hello  padded  ", "trailing.", "a😀b😀c", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["İstanbulΣΊΣΥΦΟΣ"], 42], "ok": 2, "post": true, "args_after": [["İstanbulΣΊΣΥΦΟΣ", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["straßehello", "a.b.c"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["straßehello", "a.b.c", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["a..b"], 9223372036854775807], "ok": 2, "post": true, "args_after": [["a..b", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["./x/**/*.json", "ab"], -100], "error": "ValueError: too many items", "post": true, "args_after": [["./x/**/*.json", "ab", "seen"], -100]}
+{"fn": "mutate_then_raise", "args": [["straße", "a..b"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["straße", "a..b", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["a  padded  ", "ünïcödéns:key.path"], 9223372036854775807], "ok": 3, "post": true, "args_after": [["a  padded  ", "ünïcödéns:key.path", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["a..b"], 2147483647], "ok": 2, "post": true, "args_after": [["a..b", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [[".leading", "😀", "hello world"], 0], "error": "ValueError: too many items", "post": true, "args_after": [[".leading", "😀", "hello world", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [[".leading"], -1], "error": "ValueError: too many items", "post": true, "args_after": [[".leading", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["src/a/b.ts"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["src/a/b.ts", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["key_name-1"], 42], "ok": 2, "post": true, "args_after": [["key_name-1", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["src/a/b.ts"], 42], "ok": 2, "post": true, "args_after": [["src/a/b.ts", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["a.b.c  padded  "], 0], "error": "ValueError: too many items", "post": true, "args_after": [["a.b.c  padded  ", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["ünïcödé", "./x/**/*.json"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["ünïcödé", "./x/**/*.json", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["ΣΊΣΥΦΟΣa"], 2], "ok": 2, "post": true, "args_after": [["ΣΊΣΥΦΟΣa", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["{name} has {count} items", "ünïcödé", "ünïcödé"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["{name} has {count} items", "ünïcödé", "ünïcödé", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["HELLO", "{name} has {count} items{name} has {count} items"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["HELLO", "{name} has {count} items{name} has {count} items", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["a.b.cHELLO", "﻿bom", "tab\tseparated😀"], 1], "error": "ValueError: too many items", "post": true, "args_after": [["a.b.cHELLO", "﻿bom", "tab\tseparated😀", "seen"], 1]}
+{"fn": "mutate_then_raise", "args": [["tab\tseparated./x/**/*.json", "ΣΊΣΥΦΟΣ"], 42], "ok": 3, "post": true, "args_after": [["tab\tseparated./x/**/*.json", "ΣΊΣΥΦΟΣ", "seen"], 42]}
+{"fn": "mutate_then_raise", "args": [["a:b:cemoji 👍🏽 mix", "abcline1\nline2", "trailing."], -1], "error": "ValueError: too many items", "post": true, "args_after": [["a:b:cemoji 👍🏽 mix", "abcline1\nline2", "trailing.", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["abc", "abc﻿bom", "a:b:c{name} has {count} items"], 2147483647], "ok": 4, "post": true, "args_after": [["abc", "abc﻿bom", "a:b:c{name} has {count} items", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [["a😀b😀cabc", ".leading", "src/a/b.ts"], 255], "ok": 4, "post": true, "args_after": [["a😀b😀cabc", ".leading", "src/a/b.ts", "seen"], 255]}
+{"fn": "mutate_then_raise", "args": [["./x/**/*.jsona:b:c", "İstanbul"], 2], "error": "ValueError: too many items", "post": true, "args_after": [["./x/**/*.jsona:b:c", "İstanbul", "seen"], 2]}
+{"fn": "mutate_then_raise", "args": [["a😀b😀c", ":"], 7], "ok": 3, "post": true, "args_after": [["a😀b😀c", ":", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["key_name-1a:b:c", "trailing."], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["key_name-1a:b:c", "trailing.", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["Hello Worldsrc/a/b.ts", "{name} has {count} items", "straße"], 100], "ok": 4, "post": true, "args_after": [["Hello Worldsrc/a/b.ts", "{name} has {count} items", "straße", "seen"], 100]}
+{"fn": "mutate_then_raise", "args": [["  padded  ", "İstanbul"], 7], "ok": 3, "post": true, "args_after": [["  padded  ", "İstanbul", "seen"], 7]}
+{"fn": "mutate_then_raise", "args": [["", "hello", "emoji 👍🏽 mix"], 2147483647], "ok": 4, "post": true, "args_after": [["", "hello", "emoji 👍🏽 mix", "seen"], 2147483647]}
+{"fn": "mutate_then_raise", "args": [["b", "a", "B", "é", "10", "9", "a"], -2147483648], "error": "ValueError: too many items", "post": true, "args_after": [["b", "a", "B", "é", "10", "9", "a", "seen"], -2147483648]}
+{"fn": "mutate_then_raise", "args": [["straße"], -7], "error": "ValueError: too many items", "post": true, "args_after": [["straße", "seen"], -7]}
+{"fn": "mutate_then_raise", "args": [["straße"], -1], "error": "ValueError: too many items", "post": true, "args_after": [["straße", "seen"], -1]}
+{"fn": "mutate_then_raise", "args": [["straße"], 0], "error": "ValueError: too many items", "post": true, "args_after": [["straße", "seen"], 0]}
+{"fn": "mutate_then_raise", "args": [["straße"], 2147483648], "ok": 2, "post": true, "args_after": [["straße", "seen"], 2147483648]}
+{"fn": "mutate_then_raise", "args": [["straße"], -2147483649], "error": "ValueError: too many items", "post": true, "args_after": [["straße", "seen"], -2147483649]}
+{"fn": "mutate_then_raise", "args": [["straße"], 9007199254740993], "ok": 2, "post": true, "args_after": [["straße", "seen"], {"$int": "9007199254740993"}]}
+{"fn": "mutate_then_raise", "args": [["straße"], 9223372036854775807], "ok": 2, "post": true, "args_after": [["straße", "seen"], {"$int": "9223372036854775807"}]}
+{"fn": "mutate_then_raise", "args": [["straße"], -9223372036854775808], "error": "ValueError: too many items", "post": true, "args_after": [["straße", "seen"], {"$int": "-9223372036854775808"}]}

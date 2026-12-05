@@ -1,0 +1,14 @@
+{
+  "source": {
+    "label": "notes/r0/b-ref/cases-1053.jsonl",
+    "file": "sha256:92fbc0d17d54714f60ab06db739b651a8a418872d253b48263f02469c93da4e1"
+  },
+  "rows": 1053,
+  "scenarios": 1053,
+  "effect_rows": 0,
+  "unsupported": [],
+  "slots": {
+    "module": "textkit.words",
+    "import_root": "src"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "unit": "src/effects/",
+  "files": 2,
+  "fingerprint": "83040f6b0513992c",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 1286,
+  "cases_hash": "217b348a0ef51890",
+  "coverage": {
+    "lines": 26,
+    "reached": 26,
+    "files": [
+      {
+        "file": "src/effects/ops.py",
+        "lines": 26,
+        "reached": 26,
+        "missed": ""
+      }
+    ]
+  },
+  "generated": 1286,
+  "dropped": 0,
+  "inapplicable": 0
+}
