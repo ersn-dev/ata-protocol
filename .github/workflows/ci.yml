@@ -16,6 +16,7 @@ jobs:
       - run: cargo lint
       - run: cargo test --workspace
       - run: python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'
+      - run: scripts/check-adr-index.sh
 
   commits:
     if: github.event_name == 'pull_request'
