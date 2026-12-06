@@ -141,6 +141,8 @@ impl StoreTransaction for Transaction {
             b"/lock\n/.write-*\n/objects/.write-*\n",
             false,
         )?;
+        // Stored text is hashed as bytes: a checkout must never convert its line endings.
+        atomic_write(&self.dir.join(".gitattributes"), b"* -text\n", false)?;
         atomic_write(&self.dir.join("session.json"), text.as_bytes(), false)?;
         Ok(session)
     }
@@ -242,8 +244,17 @@ impl StoreTransaction for Transaction {
                 "local signing key disappeared",
             )
         })?;
+        let objects = !contents.is_empty();
         for (expected, text) in digests.into_iter().zip(contents) {
             self.publish_object(expected, text)?;
+        }
+        if objects {
+            // A prior attempt may have stopped after creating the objects directory or
+            // renaming an object, but before syncing the corresponding parent.
+            sync_dir(&self.dir.join("objects"))?;
+            sync_dir(&self.dir)?;
+            #[cfg(test)]
+            self.checkpoint(Boundary::ObjectDirectorySynced)?;
         }
         self.append(event, snapshot, &key)
     }
@@ -298,6 +309,7 @@ impl Transaction {
         Ok(self.dir.join("objects").join(name))
     }
 
+    /// Write an object under its digest name unless it exists; the caller syncs the directory.
     fn publish_object(&mut self, expected: String, text: String) -> Result<(), ApiError> {
         let path = self.object_path(&expected)?;
         if self.object(expected)?.is_some() {
@@ -311,9 +323,6 @@ impl Transaction {
         fs::rename(&temporary, &path).map_err(|err| io_error(&path, err))?;
         #[cfg(test)]
         self.checkpoint(Boundary::ObjectRenamed)?;
-        sync_dir(dir)?;
-        #[cfg(test)]
-        self.checkpoint(Boundary::ObjectDirectorySynced)?;
         Ok(())
     }
 
@@ -512,12 +521,20 @@ fn ensure_directory(path: &Path, private: bool) -> Result<(), ApiError> {
     if let Some(parent) = path.parent() {
         ensure_directory(parent, private)?;
     }
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
-    if private {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
+        let mut builder = fs::DirBuilder::new();
+        if private {
+            builder.mode(0o700);
+        }
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = {
+        let _ = private;
+        fs::DirBuilder::new()
+    };
     match builder.create(path) {
         Ok(()) => {
             if let Some(parent) = path.parent() {
@@ -539,6 +556,8 @@ fn temporary_file(dir: &Path, contents: &[u8], private: bool) -> Result<PathBuf,
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    #[cfg(not(unix))]
+    let _ = private;
     let mut file = options.open(&path).map_err(|err| io_error(&path, err))?;
     file.write_all(contents)
         .and_then(|()| file.sync_all())

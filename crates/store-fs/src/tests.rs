@@ -185,6 +185,40 @@ fn only_durable_log_append_publishes_a_whole_batch_at_every_crash_boundary() {
 }
 
 #[test]
+fn a_retry_reusing_an_unsynced_object_syncs_it_before_the_log_references_it() {
+    let ws = Workspace::new();
+    ws.init();
+    let event = publish("orphan");
+    let mut tx = ws.store().transaction().unwrap();
+    tx.crash = Some(Boundary::ObjectRenamed);
+    let err = tx.commit(event.clone(), vec!["orphan".into()]).unwrap_err();
+    assert_eq!(err.code, ErrorCode::StorageFailure);
+    drop(tx);
+
+    // The object exists now, so the retry reuses it; its directory entry may still be volatile.
+    let mut retry = ws.store().transaction().unwrap();
+    retry.crash = Some(Boundary::ObjectDirectorySynced);
+    let err = retry
+        .commit(event.clone(), vec!["orphan".into()])
+        .unwrap_err();
+    assert_eq!(err.message, "interrupted after ObjectDirectorySynced");
+    assert!(retry.history().unwrap().events.is_empty());
+    retry.crash = None;
+    retry.commit(event, vec!["orphan".into()]).unwrap();
+    assert_eq!(retry.history().unwrap().events.len(), 1);
+}
+
+#[test]
+fn initialization_keeps_checkouts_from_converting_state_line_endings() {
+    let ws = Workspace::new();
+    ws.init();
+    assert_eq!(
+        fs::read_to_string(ws.path(".gitattributes")).unwrap(),
+        "* -text\n"
+    );
+}
+
+#[test]
 fn interior_corruption_is_an_error_but_recovery_survives_an_unpinned_append() {
     let ws = Workspace::new();
     let session = ws.init();
