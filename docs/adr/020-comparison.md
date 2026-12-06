@@ -1,6 +1,7 @@
 # ADR-020: Compare observations under a migration contract
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (portable selector index); awaiting approval
 - Date: 2026-12-05
 
 ## Context
@@ -70,8 +71,9 @@ components, compare as values.
 with `<point>:$`; an optional `.name` selects a declared component. An `x-` component name
 is read whole, including dots, up to `[` or `{` or the end. For the standard `result`
 component `.ok` or `.error` selects a branch; `.kind` or `.message` can follow `.error`.
-Within an ADR-015 value only `[n]` (zero-based list index in canonical decimal) and
-`{canonical key}` (map entry) are allowed, e.g. `after-call:$.result.ok{"k"}`. Parse the
+Within an ADR-015 value only `[n]` (zero-based list index in canonical decimal, at most
+2^53 − 1; a larger index is a malformed selector) and `{canonical key}` (map entry) are
+allowed, e.g. `after-call:$.result.ok{"k"}`. Parse the
 canonical key as JSON, not by scanning to the first closing brace. Use one whole-string
 semantic parser for selectors and diagnostics; reject noncanonical keys, malformed
 segments and trailing junk. Selectors cannot address native notes or opaque payload members.

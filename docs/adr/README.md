@@ -26,7 +26,7 @@ approved.
 | [017](017-interface-description.md) | Optional neutral interface description | Accepted |
 | [018](018-plugin-protocol.md) | Tool manifests, operations and driver protocol | Accepted; revision proposed |
 | [019](019-state-and-trust.md) | Repository state and decision trust | Accepted; revision proposed |
-| [020](020-comparison.md) | Compare observations under a migration contract | Accepted |
+| [020](020-comparison.md) | Compare observations under a migration contract | Accepted; revision proposed |
 | [021](021-gate.md) | Verification gate over bound evidence | Accepted; revision proposed |
 | [022](022-kernel-api.md) | One kernel API | Accepted |
 | [023](023-product-scope.md) | Product scope: verification authority plus reusable migration infrastructure | Accepted |
