@@ -1,7 +1,7 @@
 # ADR-002: Transport: tool commands, driver JSON-RPC and MCP
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-06 (vision alignment)
 - Date: 2026-12-04
 
 ## Decision
