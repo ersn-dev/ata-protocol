@@ -7,7 +7,7 @@ use ata_types::{
     value::{Data, Value},
 };
 
-use crate::{driver::Client, wire};
+use crate::wire;
 
 const SCHEMA: &str = "urn:ata-protocol:schema:scenario:draft-0";
 const POINT: &str = "after-call";
@@ -144,7 +144,10 @@ pub(crate) fn pool(bytes: &[u8]) -> Result<Vec<Scenario>, String> {
 
 pub(crate) type Batch = Vec<Option<Result<Observation, String>>>;
 
-pub(crate) fn run(client: &mut Client, scenarios: &mut [Scenario]) -> Result<Batch, String> {
+pub(crate) fn run(
+    scenarios: &mut [Scenario],
+    execute: impl FnOnce(Json, &dyn Fn(Json) -> Result<Batch, String>) -> Result<Batch, String>,
+) -> Result<Batch, String> {
     let mut ids = BTreeMap::new();
     let mut requests = Vec::with_capacity(scenarios.len());
     let mut inputs = Vec::with_capacity(scenarios.len());
@@ -161,9 +164,7 @@ pub(crate) fn run(client: &mut Client, scenarios: &mut [Scenario]) -> Result<Bat
     }
     let mut params = json!({});
     params["scenarios"] = Json::Array(requests);
-    client.call("execute", params, |result| {
-        decode_batch(result, &inputs, &ids)
-    })
+    execute(params, &|result| decode_batch(result, &inputs, &ids))
 }
 
 fn decode_batch(

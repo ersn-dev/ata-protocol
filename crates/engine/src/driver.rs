@@ -69,36 +69,7 @@ impl Client {
         self.call(
             "initialize",
             json!({"protocols":[PROTOCOL], "side":side, "root":root, "slots":slots, "bindings":bindings}),
-            |result| {
-                let members = wire::fields(
-                    &result,
-                    &["protocol", "name", "version", "execution", "observations"],
-                    &[],
-                    true,
-                )?;
-                if members["protocol"] != PROTOCOL || members["execution"] != "batch" {
-                    return Err("driver must negotiate ata-driver/0 and batch execution".into());
-                }
-                if members["name"] != name || members["version"] != version {
-                    return Err(format!(
-                        "driver identity disagrees with manifest: expected {name} {version}"
-                    ));
-                }
-                let mut observations = std::collections::BTreeSet::new();
-                for item in wire::list(&members["observations"], "observations")? {
-                    let observation = wire::text(item, "observation name")?;
-                    if !wire::name(observation) || !observations.insert(observation) {
-                        return Err(format!(
-                            "invalid or repeated driver observation {observation:?}"
-                        ));
-                    }
-                }
-                if let Some(missing) = COMPONENTS.iter().find(|name| !observations.contains(*name))
-                {
-                    return Err(format!("driver does not support observation {missing:?}"));
-                }
-                Ok(())
-            },
+            |result| negotiation(&result, name, version),
         )
     }
 
@@ -171,6 +142,38 @@ impl Client {
             })??;
         decode_reply(reply, self.id)
     }
+}
+
+/// Check a driver's `initialize` result against the manifest's driver entry. The built-in
+/// exchange and the engine command boundary (on the result an engine forwards) share it.
+pub(crate) fn negotiation(result: &Json, name: &str, version: &str) -> Result<(), String> {
+    let members = wire::fields(
+        result,
+        &["protocol", "name", "version", "execution", "observations"],
+        &[],
+        true,
+    )?;
+    if members["protocol"] != PROTOCOL || members["execution"] != "batch" {
+        return Err("driver must negotiate ata-driver/0 and batch execution".into());
+    }
+    if members["name"] != name || members["version"] != version {
+        return Err(format!(
+            "driver identity disagrees with manifest: expected {name} {version}"
+        ));
+    }
+    let mut observations = std::collections::BTreeSet::new();
+    for item in wire::list(&members["observations"], "observations")? {
+        let observation = wire::text(item, "observation name")?;
+        if !wire::name(observation) || !observations.insert(observation) {
+            return Err(format!(
+                "invalid or repeated driver observation {observation:?}"
+            ));
+        }
+    }
+    if let Some(missing) = COMPONENTS.iter().find(|name| !observations.contains(*name)) {
+        return Err(format!("driver does not support observation {missing:?}"));
+    }
+    Ok(())
 }
 
 impl Drop for Client {

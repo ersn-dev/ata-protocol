@@ -28,9 +28,17 @@
 //! port driver resolves them against `out`. Prepare is for prebuilt artefacts,
 //! not builds. Their bytes are bound in the target revision. A prepared path
 //! may refer to a symlink in `out`; these processes are not a sandbox.
+//!
+//! A tool may select one of its `components.engines` with `components.engine`
+//! (see `engine_command`); both sides then run through that engine command
+//! instead of the built-in batch exchange, and the engine's identity enters the
+//! source revision. An `own` or `default` `plan` operation is available through
+//! [`Tool::plan`]; without one, planning is unavailable.
 
 mod adapter;
+mod contribution;
 mod driver;
+mod engine_command;
 mod manifest;
 mod operation;
 mod wire;
@@ -116,6 +124,14 @@ impl Tool {
             session,
             prepared: None,
         }
+    }
+
+    /// Run the tool's `plan` operation for a unit and return its stamped contribution
+    /// (`items`, `text`, `data`) to the agent-context envelope.
+    pub fn plan(&self, session: ToolSession, unit: String) -> Result<Json, RoleError> {
+        let input = session.operation_input().map_err(failure)?;
+        let payload = self.0.plan(&input, &unit).map_err(failure)?;
+        contribution::stamp(&self.0.name, "plan", &payload).map_err(failure)
     }
 }
 
@@ -344,6 +360,16 @@ fn run(
     root: &std::path::Path,
     scenarios: &mut [Scenario],
 ) -> Result<Batch, String> {
+    if let Some(engine) = &manifest.engine {
+        let invocation = engine_command::Invocation {
+            manifest,
+            engine,
+            driver,
+            side,
+            root,
+        };
+        return adapter::run(scenarios, |params, decode| invocation.run(params, decode));
+    }
     let mut client = Client::start(&mut manifest.command(driver))?;
     client.initialize(
         side,
@@ -353,7 +379,9 @@ fn run(
         &driver.name,
         &driver.version,
     )?;
-    let batch = adapter::run(&mut client, scenarios)?;
+    let batch = adapter::run(scenarios, |params, decode| {
+        client.call("execute", params, decode)
+    })?;
     client.finish()?;
     Ok(batch)
 }
