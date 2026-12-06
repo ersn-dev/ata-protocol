@@ -3,8 +3,7 @@
 One file per decision. A new decision gets the next number and starts as `Proposed`; it becomes
 `Accepted` when its pull request is approved. A reversed decision is marked `Superseded by NNN`,
 never deleted. A revision marked `Accepted; revision proposed` does not take effect until
-approved. For revisions in the 2026-12-06 vision alignment, read the binding version with
-`git show 1f8370dcac32:docs/adr/<file>`.
+approved.
 
 | No | Decision | Status |
 | --- | --- | --- |

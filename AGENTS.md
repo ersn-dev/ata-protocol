@@ -7,7 +7,7 @@ replaceable; its implementation choices must not leak into schemas, fixtures or 
 Decide on the merits of a universal standard. rust-anything, where the idea came from, is the
 first tool to be integrated, not a model for this project's design.
 
-Proposed architecture ([ADR-023](docs/adr/023-product-scope.md),
+Architecture ([ADR-023](docs/adr/023-product-scope.md),
 [ADR-024](docs/adr/024-responsibilities.md)): independent tools and agents or harnesses
 connect to ATA through the open standard. ATA combines shared migration infrastructure and
 a minimal, closed verification kernel. Prefer the shipped capabilities and configuration;
