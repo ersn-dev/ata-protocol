@@ -1,22 +1,24 @@
 //! State machine and invariants.
 //!
-//! The only writer of migration state; the only place a unit becomes
-//! `verified` (via the gate event). Knows no source or target language.
+//! The only writer of migration state; the only place a unit becomes `verified` (via the
+//! gate event). Evidence is keyed by `(scenario_id, point)`; the kernel never interprets the
+//! steps inside a scenario and knows no language, domain or execution shape.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::*;
-use ata_types::compare::{
-    Acceptance, Comparator, CompareReport, CompareRequest, Status as CaseStatus,
-};
-use ata_types::idl::{Idl, Unit};
-use ata_types::json::digest;
-use ata_types::protocol::{RoleError, RunCase, SourceRole, TargetRole};
+use ata_types::baseline::BaselineSet;
+use ata_types::compare::{Comparator, CompareReport, CompareRequest};
+use ata_types::contract::{Category, Contract, Segment};
+use ata_types::json::{canonical_json, digest, serde_json::Value as Json, serde_json::json};
+use ata_types::protocol::{Recording, RoleError, SourceRole, TargetRole};
 use ata_types::state::{
-    Action, Decision, DiscoverEvent, Event, GateCounts, GateEvent, History, Proposal, RecordEntry,
-    RecordEvent, Session, Store, StoreTransaction, verification_context,
+    Action, Decision, DiscoverEvent, Event, GateEvent, History, Proposal, RecordEntry, RecordEvent,
+    Session, Store, StoreTransaction, verification_context,
 };
-use ata_types::trace::{Observed, Trace};
+
+/// Schema id of the gate report and evidence items.
+pub const EVIDENCE_SCHEMA: &str = "urn:ata-protocol:schema:evidence:0";
 
 /// Supplies RFC 3339 UTC timestamps for logged events.
 pub trait Clock {
@@ -57,16 +59,11 @@ impl Kernel {
         }
     }
 
-    fn open_session(&self) -> Result<(Box<dyn StoreTransaction>, Session), ApiError> {
-        let tx = self.store.lock()?;
+    fn open(&self) -> Result<Context, ApiError> {
+        let mut tx = self.store.lock()?;
         let session = tx
             .session()?
             .ok_or_else(|| error(ErrorCode::NoSession, "initialize a session first"))?;
-        Ok((tx, session))
-    }
-
-    fn open(&self) -> Result<Context, ApiError> {
-        let (mut tx, session) = self.open_session()?;
         let history = tx.history()?;
         let ledger = Ledger::read(&history)?;
         Ok(Context {
@@ -77,75 +74,63 @@ impl Kernel {
         })
     }
 
-    fn record_from_source(&mut self, units: Vec<String>) -> Result<Vec<Trace>, ApiError> {
+    /// Run the original side and build candidate baseline sets, in request order.
+    fn record_original(&mut self, units: Vec<String>) -> Result<Vec<BaselineSet>, ApiError> {
         let expected = units.clone();
-        let returned = self
+        let recordings = self
             .source
             .record(units)
             .map_err(|err| role("source.record", err))?;
-        if returned.len() != expected.len() {
+        if recordings.len() != expected.len() {
             return Err(error(
                 ErrorCode::RoleFailure,
-                "source.record did not return one trace per unit",
+                "source.record did not return one recording per unit",
             ));
         }
-        returned
+        recordings
             .into_iter()
             .zip(expected)
-            .map(|(text, unit)| {
-                let trace: Trace = text.parse().map_err(|err| {
-                    error(
-                        ErrorCode::RoleFailure,
-                        format!("source.record returned an invalid trace: {err}"),
-                    )
-                })?;
-                if trace.header.unit != unit {
+            .map(|(recording, unit)| {
+                let Recording {
+                    unit: recorded,
+                    revision,
+                    scenarios,
+                    reply,
+                } = recording;
+                if recorded != unit {
                     return Err(error(
                         ErrorCode::RoleFailure,
-                        format!(
-                            "source.record returned trace for {:?}, expected {unit:?}",
-                            trace.header.unit
-                        ),
+                        format!("source.record returned {recorded:?}, expected {unit:?}"),
                     ));
                 }
-                Ok(trace)
+                self.check_observes(&scenarios)?;
+                BaselineSet::build(unit, revision, scenarios, reply)
+                    .map_err(|err| error(ErrorCode::RoleFailure, err))
             })
             .collect()
     }
 
-    fn check_trace(&self, unit: &Unit, trace: &Trace) -> Result<(), ApiError> {
-        if trace.header.lang != self.source.identity().lang {
-            return Err(error(
-                ErrorCode::RoleFailure,
-                "source.record trace language disagrees with source role",
-            ));
-        }
-        if trace
-            .cases
-            .iter()
-            .any(|case| case.args.len() != unit.params.len())
-        {
-            return Err(error(
-                ErrorCode::RoleFailure,
-                format!("trace case arity does not match IDL for {:?}", unit.id),
-            ));
-        }
+    fn check_observes(&self, scenarios: &[ata_types::scenario::Scenario]) -> Result<(), ApiError> {
         let supported = self.target.identity().observes;
-        if let Some(name) = trace
-            .header
-            .observes
+        for point in scenarios
             .iter()
-            .find(|name| !supported.contains(name))
+            .flat_map(ata_types::scenario::Scenario::points)
         {
-            return Err(error(
-                ErrorCode::UnsupportedObservation,
-                format!("target role does not support observation {name:?}"),
-            ));
+            if let Some(name) = point
+                .components
+                .iter()
+                .find(|name| *name != "result" && !supported.contains(name))
+            {
+                return Err(error(
+                    ErrorCode::UnsupportedObservation,
+                    format!("target does not support observation {name:?}"),
+                ));
+            }
         }
         Ok(())
     }
 
-    fn context_digest(&self, session: &Session, unit: &Unit) -> String {
+    fn context_digest(&self, session: &Session, unit: &str) -> String {
         verification_context(
             unit,
             session,
@@ -154,279 +139,233 @@ impl Kernel {
         )
     }
 
-    fn prepare(&mut self, unit: String) -> Result<String, ApiError> {
-        self.target
-            .prepare(unit)
-            .map_err(|err| role("target.prepare", err))
-    }
-
     fn replay(
         &mut self,
-        unit: Unit,
-        trace: Trace,
+        unit: &str,
         revision: String,
-        approvals: &Approvals<'_>,
-    ) -> Result<Replay, ApiError> {
-        let cases: Vec<_> = trace
-            .cases
-            .iter()
-            .map(|case| RunCase {
-                case_id: case.case_id(),
-                args: case.args.clone(),
-            })
-            .collect();
-        let expected: BTreeSet<_> = cases.iter().map(|case| case.case_id.clone()).collect();
-        let observed = self
+        baseline: &BaselineSet,
+        contract: Contract,
+    ) -> (Result<(), String>, Option<Vec<Json>>, CompareReport) {
+        let run = self
             .target
-            .run(unit, revision, trace.header.observes.clone(), cases)
-            .map_err(|err| role("target.run", err))?;
-        let mut actual = BTreeMap::new();
-        let mut exact = true;
-        for Observed {
-            case_id: id,
-            observation,
-        } in &observed
-        {
-            if actual
-                .insert(id.clone(), Some(observation.digest()))
-                .is_some()
-            {
-                actual.insert(id.clone(), None);
-                exact = false;
+            .run(unit.to_owned(), revision, baseline.scenarios.clone());
+        let (status, records, reply) = match run {
+            Ok(reply) => {
+                let records = reply
+                    .observations
+                    .iter()
+                    .map(|record| record.to_json(false))
+                    .collect();
+                (Ok(()), Some(records), Some(reply))
             }
-        }
-        exact &= actual.keys().eq(expected.iter());
+            Err(err) => (Err(format!("target.run: {}", err.message)), None, None),
+        };
         let report = self.comparator.compare(CompareRequest {
-            trace,
-            observed,
-            accepted: approvals
-                .valid
-                .iter()
-                .map(|(accept, _)| accept.clone())
-                .collect(),
+            plan: baseline.plan(),
+            contract,
+            reply,
         });
-        let mut used = BTreeMap::new();
-        let mut unverifiable_used = false;
-        for case in &report.cases {
-            let Some(Some(observed)) = actual.get(&case.case_id) else {
-                continue;
-            };
-            if let Some((_, proposal)) = approvals.valid.iter().find(|(accept, _)| {
-                accept.case_id == case.case_id && accept.observation_digest == *observed
-            }) {
-                if case.status == CaseStatus::Accepted {
-                    used.insert(proposal.id.clone(), proposal.digest());
-                }
-            } else if case.status == CaseStatus::Mismatch
-                && approvals.invalid.iter().any(|accept| {
-                    accept.case_id == case.case_id && accept.observation_digest == *observed
-                })
-            {
-                unverifiable_used = true;
-            }
-        }
-        Ok(Replay {
-            report,
-            actual,
-            exact,
-            used,
-            unverifiable_used,
-        })
+        (status, records, report)
     }
 
-    fn gate_steps(
-        &mut self,
-        unit: Unit,
-        ctx: &Context,
-        gate: &mut GateEvent,
-    ) -> Result<(), ApiError> {
-        let id = &unit.id;
-        gate.trace_hash = ctx.trace_digest(id).map(str::to_owned);
-        let baseline = ctx.baseline(id)?;
-        self.check_trace(&unit, &baseline)?;
-        gate.counts.cases = baseline.cases.len();
-        let source_revision = self
-            .source
-            .revision(id.clone())
-            .map_err(|err| role("source.revision", err))?;
-        gate.source_revision = Some(source_revision.clone());
-        if source_revision != baseline.header.revision {
-            gate.reasons.push("stale source revision".into());
-            return Ok(());
+    fn gate_checks(&mut self, unit: &str, ctx: &Context, attempt: &mut Attempt) {
+        let Some((_, baseline_digest)) = ctx.ledger.record(unit) else {
+            attempt.reason("no trusted baseline for this scope");
+            return;
+        };
+        let baseline = match ctx.baseline_set(baseline_digest) {
+            Ok(set) => set,
+            Err(err) => return attempt.reason(err.to_string()),
+        };
+        attempt.event.baseline = Some(baseline_digest.to_owned());
+        let contract = match ctx.active_contract(unit) {
+            Ok(contract) => contract,
+            Err(err) => return attempt.reason(err.to_string()),
+        };
+        attempt.event.contract = contract.digest();
+        if let Err(err) = self.check_observes(&baseline.scenarios) {
+            attempt.checks.bindings = "fail";
+            return attempt.reason(err.to_string());
         }
-
-        let original = self
-            .record_from_source(vec![id.clone()])?
-            .pop()
-            .expect("one trace was requested");
-        self.check_trace(&unit, &original)?;
-        if original.to_canonical() != baseline.to_canonical() {
-            gate.reasons
-                .push("source recording is not reproducible".into());
-            return Ok(());
+        let source_revision = match self.source.revision(unit.to_owned()) {
+            Ok(revision) => revision,
+            Err(err) => return attempt.reason(role("source.revision", err).to_string()),
+        };
+        attempt.event.source_revision = Some(source_revision.clone());
+        if source_revision != baseline.revision {
+            attempt.checks.bindings = "fail";
+            return attempt.reason("stale original revision");
         }
+        attempt.checks.bindings = "pass";
 
-        let approvals = ctx.ledger.accepts(
-            id,
-            gate.trace_hash.as_deref().expect("baseline is committed"),
-        );
-        let id = id.clone();
-        let revision = self.prepare(id.clone())?;
-        gate.target_revision = Some(revision.clone());
-        let replay = self.replay(unit, baseline, revision.clone(), &approvals)?;
-        gate.approvals_digest =
-            GateEvent::approvals_digest(replay.used.values().cloned().collect());
-        gate.counts.accepted = replay.used.len();
-        gate.approvals_used = replay.used.into_keys().collect();
-        gate.stale_accepts = replay.report.stale_accepts;
-        for case in &replay.report.cases {
-            match case.status {
-                CaseStatus::Match => gate.counts.matched += 1,
-                CaseStatus::Accepted | CaseStatus::Mismatch => {}
+        // Reproduce the baseline exactly, without contract exceptions (ADR-021 check 2).
+        match self.record_original(vec![unit.to_owned()]) {
+            Ok(sets) if sets[0].to_canonical() == baseline.to_canonical() => {
+                attempt.checks.baseline_reproduction = "pass";
+            }
+            Ok(_) => {
+                attempt.checks.baseline_reproduction = "fail";
+                return attempt.reason("original recording does not reproduce the baseline");
+            }
+            Err(err) => {
+                attempt.checks.baseline_reproduction = "fail";
+                return attempt.reason(err.to_string());
             }
         }
-        if !replay.exact || !replay.report.unexpected.is_empty() {
-            gate.reasons
-                .push("target did not return exactly one observation per baseline case".into());
+
+        let plan = json!({"arms": [{"kind": "visible", "points": baseline.plan().iter().map(|p| json!({
+            "scenario_id": p.scenario_id, "point": p.point, "components": p.components,
+        })).collect::<Vec<_>>()}]});
+        attempt.plan = Some(canonical_json(&plan).expect("plan is canonicalizable"));
+        let revision = match self.target.prepare(unit.to_owned()) {
+            Ok(revision) => revision,
+            Err(err) => {
+                // The plan is frozen: report every planned point as not-run.
+                attempt.report = Some(self.comparator.compare(CompareRequest {
+                    plan: baseline.plan(),
+                    contract,
+                    reply: None,
+                }));
+                return attempt.reason(role("target.prepare", err).to_string());
+            }
+        };
+        attempt.event.target_revision = Some(revision.clone());
+        let (run, records, report) = self.replay(unit, revision.clone(), &baseline, contract);
+        attempt.observations = Some(
+            canonical_json(&Json::Array(records.unwrap_or_default()))
+                .expect("records are canonicalizable"),
+        );
+        let reached = run.is_ok();
+        if let Err(err) = run {
+            attempt.reason(err);
         }
-        if replay.report.cases.len() != gate.counts.cases
-            || gate.counts.matched + gate.counts.accepted != gate.counts.cases
-        {
-            gate.reasons.push("unaccepted mismatches".into());
+        if report.complete() {
+            attempt.checks.completeness = "pass";
+        } else {
+            attempt.checks.completeness = "fail";
+            attempt.reason(
+                "port observations are incomplete: missing, unexpected or unusable records",
+            );
         }
-        if replay.unverifiable_used {
-            gate.reasons
-                .push("unverifiable approval for a mismatch".into());
+        attempt.checks.comparison = if !report.no_mismatch() {
+            "fail"
+        } else if reached {
+            "pass"
+        } else {
+            "not-run"
+        };
+        if !report.no_mismatch() {
+            attempt.reason("mismatches outside the approved contract");
         }
-        if !gate.reasons.is_empty() {
-            return Ok(());
+        if report.assertions() == 0 {
+            attempt.reason("the report evaluates no behavioral assertion");
+        }
+        attempt.report = Some(report);
+        if !attempt.reasons().is_empty() {
+            return;
         }
 
         let mut required = self.target.identity().checks;
-        let mut checks = self
-            .target
-            .check(id.clone(), revision.clone())
-            .map_err(|err| role("target.check", err))?;
-        required.sort_unstable();
-        checks.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-        if required.windows(2).any(|pair| pair[0] == pair[1])
-            || !checks.iter().map(|check| &check.id).eq(required.iter())
-        {
-            gate.reasons
-                .push("target checks did not match the required check ids".into());
-        } else {
-            for check in checks.into_iter().filter(|check| !check.passed) {
-                let detail = check
-                    .detail
-                    .as_deref()
-                    .map_or_else(String::new, |detail| format!(": {detail}"));
-                gate.reasons
-                    .push(format!("check {:?} failed{detail}", check.id));
+        match self.target.check(unit.to_owned(), revision.clone()) {
+            Err(err) => return attempt.reason(role("target.check", err).to_string()),
+            Ok(mut checks) => {
+                required.sort_unstable();
+                checks.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+                if required.windows(2).any(|pair| pair[0] == pair[1])
+                    || !checks.iter().map(|check| &check.id).eq(required.iter())
+                {
+                    attempt.reason("target checks did not match the required check ids");
+                } else {
+                    for check in checks.into_iter().filter(|check| !check.passed) {
+                        let detail = check
+                            .detail
+                            .as_deref()
+                            .map_or_else(String::new, |detail| format!(": {detail}"));
+                        attempt.reason(format!("check {:?} failed{detail}", check.id));
+                    }
+                }
             }
         }
-        if !gate.reasons.is_empty() {
-            return Ok(());
+        if !attempt.reasons().is_empty() {
+            return;
         }
-
-        let source_after = self
-            .source
-            .revision(id.clone())
-            .map_err(|err| role("source.revision", err))?;
-        let target_after = self
-            .target
-            .revision(id)
-            .map_err(|err| role("target.revision", err))?;
-        if source_after != source_revision {
-            gate.reasons
-                .push("source revision changed during gate".into());
+        match self.source.revision(unit.to_owned()) {
+            Ok(after) if after == source_revision => {}
+            Ok(_) => attempt.reason("original revision changed during gate"),
+            Err(err) => attempt.reason(role("source.revision", err).to_string()),
         }
-        if target_after != revision {
-            gate.reasons
-                .push("target revision changed during gate".into());
+        match self.target.revision(unit.to_owned()) {
+            Ok(after) if after == revision => {}
+            Ok(_) => attempt.reason("target revision changed during gate"),
+            Err(err) => attempt.reason(role("target.revision", err).to_string()),
         }
-        Ok(())
     }
 
-    fn status_entry(
-        &mut self,
-        ctx: &Context,
-        ledger: &Ledger,
-        unit: Unit,
-    ) -> Result<StatusEntry, ApiError> {
-        let id = &unit.id;
-        let unverifiable_decisions = ledger
-            .proposals
-            .iter()
-            .filter(|p| p.proposal.unit == *id && p.unverifiable)
-            .map(|p| p.proposal.id.clone())
-            .collect();
+    fn status_entry(&mut self, ctx: &Context, unit: String) -> StatusEntry {
         let mut result = StatusEntry {
-            unit: id.clone(),
+            unit: unit.clone(),
             status: UnitStatus::Discovered,
             reasons: Vec::new(),
-            unverifiable_decisions,
+            unverifiable_decisions: ctx.ledger.unverifiable(&unit),
+            contract: ctx.ledger.contract(&unit).map(|(digest, _)| digest.clone()),
         };
-        let latest = ctx
-            .history
-            .events
-            .iter()
-            .rev()
-            .find_map(|line| match &line.event {
-                Event::Gate(gate) if ctx.history.trusts(line.seq) && gate.unit == *id => {
-                    Some((line.seq, gate))
-                }
-                _ => None,
-            });
-        if !latest.is_some_and(|(_, gate)| gate.passed)
+        if ctx.history.trusted_from.is_none()
             && let Some(reason) = ctx.history.recovery
         {
             result.reasons.push(reason.description().into());
         }
-        let baseline = match ctx.baseline(id) {
-            Ok(baseline) => baseline,
-            Err(err) if err.code == ErrorCode::NotRecorded => {
-                result.reasons.push("no committed baseline".into());
-                return Ok(result);
+        let Some((record_seq, baseline_digest)) = ctx.ledger.record(&unit) else {
+            if ctx.ledger.untrusted_record(&unit) {
+                result
+                    .reasons
+                    .push("historical baseline is unauthenticated".into());
+            } else {
+                result.reasons.push("no trusted baseline".into());
             }
-            Err(err) if err.code == ErrorCode::InvalidStateFile => {
+            return result;
+        };
+        let baseline = match ctx.baseline_set(baseline_digest) {
+            Ok(set) => set,
+            Err(err) => {
                 result.reasons.push(err.to_string());
-                return Ok(result);
+                return result;
             }
-            Err(err) => return Err(err),
         };
         result.status = UnitStatus::Recorded;
-        match self.source.revision(id.clone()) {
-            Ok(revision) if revision == baseline.header.revision => {}
-            Ok(_) => result.reasons.push("stale source revision".into()),
+        match self.source.revision(unit.clone()) {
+            Ok(revision) if revision == baseline.revision => {}
+            Ok(_) => result.reasons.push("stale original revision".into()),
             Err(err) => result
                 .reasons
                 .push(role("source.revision", err).to_string()),
         }
-        match latest {
+        match ctx.ledger.gate(&unit) {
             None => result.reasons.push("no authenticated gate".into()),
             Some((_, gate)) if !gate.passed => result.reasons.extend(gate.reasons.iter().cloned()),
             Some((seq, gate)) => {
-                if ctx.trace_commit(id).is_none_or(|(record_seq, hash)| {
-                    record_seq >= seq || gate.trace_hash.as_deref() != Some(hash)
-                }) {
+                if record_seq >= seq || gate.baseline.as_deref() != Some(baseline_digest) {
                     result.reasons.push("baseline changed since gate".into());
                 }
-                if gate.source_revision.as_deref() != Some(&baseline.header.revision) {
+                let contract = ctx.ledger.contract(&unit);
+                if contract.is_some_and(|(_, approved)| *approved >= seq)
+                    || contract.map(|(digest, _)| digest) != gate.contract.as_ref()
+                {
+                    result.reasons.push("contract changed since gate".into());
+                }
+                if gate.source_revision.as_deref() != Some(&baseline.revision) {
                     result
                         .reasons
-                        .push("source revision changed since gate".into());
+                        .push("original revision changed since gate".into());
+                }
+                if let Err(reason) = ctx.gate_evidence(gate) {
+                    result.reasons.push(reason);
                 }
                 if gate.context != self.context_digest(&ctx.session, &unit) {
                     result
                         .reasons
                         .push("verification context changed since gate".into());
                 }
-                if !ledger.validates_gate(seq, gate) {
-                    result
-                        .reasons
-                        .push("gate approvals are no longer authenticated".into());
-                }
-                match self.target.revision(unit.id) {
+                match self.target.revision(unit.clone()) {
                     Ok(revision) if gate.target_revision.as_deref() == Some(&revision) => {}
                     Ok(_) => result
                         .reasons
@@ -440,7 +379,149 @@ impl Kernel {
                 }
             }
         }
-        Ok(result)
+        result
+    }
+
+    fn contract_review(&self, ctx: &Context, proposal: &Proposal) -> Result<Vec<String>, ApiError> {
+        let text = ctx.object(proposal.artifact())?;
+        let candidate = Contract::parse(&text).map_err(|err| invalid(err.to_string()))?;
+        let prior = match proposal.prior_contract_digest.clone().flatten() {
+            Some(digest) => Some(
+                Contract::parse(&ctx.object(&digest)?).map_err(|err| invalid(err.to_string()))?,
+            ),
+            None => None,
+        };
+        let mut review = vec![
+            format!("scope: {}", proposal.unit),
+            format!(
+                "old contract: {}",
+                proposal
+                    .prior_contract_digest
+                    .clone()
+                    .flatten()
+                    .unwrap_or_else(|| "none (initial adoption)".into())
+            ),
+            format!("new contract: {}", proposal.artifact()),
+            format!("proposal: {}", proposal.digest()),
+        ];
+        let settings = candidate.compare;
+        let old = prior
+            .as_ref()
+            .map_or(ata_types::contract::CompareSettings::default(), |p| {
+                p.compare
+            });
+        review.push(format!(
+            "compare settings: key_order {} -> {}, messages {} -> {}",
+            old.key_order, settings.key_order, old.messages, settings.messages
+        ));
+        if old.key_order && !settings.key_order {
+            review.push("relaxed: map key order is no longer compared".into());
+        }
+        if old.messages && !settings.messages {
+            review.push("relaxed: error messages are no longer compared".into());
+        }
+        let before: BTreeMap<&str, &ata_types::contract::Rule> = prior
+            .iter()
+            .flat_map(|p| p.rules.iter().map(|r| (r.id.as_str(), r)))
+            .collect();
+        let describe = |rule: &ata_types::contract::Rule| {
+            format!(
+                "{} {}{}{}",
+                rule.category.as_str(),
+                rule.path.render(),
+                rule.scenario.as_ref().map_or_else(
+                    || " (every scenario declaring this point)".into(),
+                    |s| format!(" in {s}")
+                ),
+                rule.expected_json
+                    .as_ref()
+                    .map_or_else(String::new, |e| format!(
+                        " expecting {}",
+                        canonical_json(e).expect("expectations are canonicalizable")
+                    ))
+            )
+        };
+        for rule in &candidate.rules {
+            let change = match before.get(rule.id.as_str()) {
+                None => "added",
+                Some(old)
+                    if old.path == rule.path
+                        && old.scenario == rule.scenario
+                        && old.category == rule.category
+                        && old.expected_json == rule.expected_json =>
+                {
+                    continue;
+                }
+                Some(_) => "changed",
+            };
+            match before.get(rule.id.as_str()) {
+                Some(old) => {
+                    review.push(format!("changed rule {:?}:", rule.id));
+                    review.push(format!("  old: {}", describe(old)));
+                    review.push(format!("  new: {}", describe(rule)));
+                    if old.category == Category::MustChange && rule.category == Category::OutOfScope
+                    {
+                        review.push(format!(
+                            "weakened: rule {:?} turns an assertion into an exclusion",
+                            rule.id
+                        ));
+                    }
+                    if rule.path.covers(&old.path) && rule.path != old.path {
+                        review.push(format!(
+                            "widened: rule {:?} now selects an ancestor",
+                            rule.id
+                        ));
+                    }
+                    if old.scenario.is_some() && rule.scenario.is_none() {
+                        review.push(format!(
+                            "widened: rule {:?} no longer names one scenario",
+                            rule.id
+                        ));
+                    }
+                }
+                None => review.push(format!("{change} rule {:?}: {}", rule.id, describe(rule))),
+            }
+            if rule.category == Category::OutOfScope {
+                match rule.path.segments.as_slice() {
+                    [] => review.push(format!(
+                        "warning: rule {:?} excludes a whole point",
+                        rule.id
+                    )),
+                    [Segment::Component(_)]
+                    | [Segment::Component(_), Segment::Ok | Segment::Error] => {
+                        review.push(format!(
+                            "warning: rule {:?} excludes a whole component or result branch",
+                            rule.id
+                        ))
+                    }
+                    _ => {}
+                }
+                if rule.scenario.is_none() {
+                    review.push(format!(
+                        "warning: rule {:?} covers every scenario at point {:?}",
+                        rule.id, rule.path.point
+                    ));
+                }
+            }
+        }
+        for (id, old) in before
+            .iter()
+            .filter(|(id, _)| !candidate.rules.iter().any(|r| r.id == **id))
+        {
+            review.push(format!(
+                "removed rule {id:?}: {}{}",
+                describe(old),
+                if old.category == Category::MustChange {
+                    " (weakened: the assertion is removed and the point returns to preserve)"
+                } else {
+                    ""
+                }
+            ));
+        }
+        if prior.is_none() {
+            review.push(format!("full document: {text}"));
+        }
+        Ok(review)
     }
 }
 
@@ -453,52 +534,34 @@ impl KernelApi for Kernel {
 
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
         let mut ctx = self.open()?;
-        if ctx.history.trusted_from.is_none() {
-            if ctx
-                .history
-                .events
-                .iter()
-                .any(|line| matches!(line.event, Event::Discover(_)))
-            {
-                return Err(unverifiable_history());
-            }
-            ctx.tx.recover(self.clock.now())?;
-        }
-        let idl = self
+        ctx.require_trusted()?;
+        let units = self
             .source
             .discover()
             .map_err(|err| role("source.discover", err))?;
-        let text = idl.to_canonical();
-        let idl = text.parse().map_err(|err| {
-            error(
+        let mut distinct = BTreeSet::new();
+        if let Some(repeated) = units
+            .iter()
+            .find(|unit| unit.is_empty() || !distinct.insert(*unit))
+        {
+            return Err(error(
                 ErrorCode::RoleFailure,
-                format!("source.discover returned an invalid IDL: {err}"),
-            )
-        })?;
+                format!("source.discover returned an empty or repeated unit {repeated:?}"),
+            ));
+        }
         let event = DiscoverEvent {
             at: self.clock.now(),
-            idl_hash: digest(&text),
+            units: units.clone(),
         };
-        ctx.tx.commit(Event::Discover(event), vec![text])?;
-        Ok(DiscoverResponse { idl })
+        ctx.tx.commit(Event::Discover(event), Vec::new())?;
+        Ok(DiscoverResponse { units })
     }
 
     fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
         let mut ctx = self.open()?;
-        if request.units.as_ref().is_some_and(Vec::is_empty) {
-            return Ok(RecordResponse {
-                recorded: Vec::new(),
-            });
-        }
-        let idl = ctx.idl()?;
-        let units = request
-            .units
-            .unwrap_or_else(|| idl.units.iter().map(|unit| unit.id.clone()).collect());
-        if units.is_empty() {
-            return Ok(RecordResponse {
-                recorded: Vec::new(),
-            });
-        }
+        ctx.require_trusted()?;
+        let known = ctx.units(true);
+        let units = request.units.unwrap_or_else(|| known.clone());
         let mut distinct = BTreeSet::new();
         if let Some(duplicate) = units.iter().find(|unit| !distinct.insert(*unit)) {
             return Err(error(
@@ -506,201 +569,322 @@ impl KernelApi for Kernel {
                 format!("duplicate requested unit {duplicate:?}"),
             ));
         }
-        let known: BTreeMap<_, _> = idl
-            .units
-            .into_iter()
-            .map(|unit| (unit.id.clone(), unit))
-            .collect();
-        for unit in &units {
-            if !known.contains_key(unit) {
-                return Err(unknown(unit));
-            }
+        if let Some(unit) = units.iter().find(|unit| !known.contains(unit)) {
+            return Err(unknown(unit));
         }
-        ctx.require_history()?;
-        let mut approvals = Vec::with_capacity(units.len());
+        let recovered = ctx.history.recovery.is_some();
+        // Approved candidates are published as reviewed; others are recorded afresh.
+        let mut approved = BTreeMap::new();
+        let mut run = Vec::new();
         for unit in &units {
-            let approval = if let Some((seq, hash)) = ctx
-                .trace_commit(unit)
-                .filter(|_| ctx.baseline_authenticated(unit))
+            let current = ctx.ledger.record(unit).map(|(seq, _)| seq);
+            if (current.is_some() || recovered)
+                && let Some(proposal) = ctx.ledger.rerecord(unit, current)
             {
-                ctx.baseline(unit)?;
-                let proposal = ctx.ledger.rerecord(unit, seq, hash).ok_or_else(|| error(
-                    ErrorCode::BaselineExists,
-                    format!("replacing the baseline for {unit:?} needs an unused authentic re-record approval"),
-                ))?;
-                Some(proposal.id.clone())
-            } else {
-                None
-            };
-            approvals.push(approval);
-        }
-        let traces = self.record_from_source(units)?;
-        let mut entries = Vec::with_capacity(traces.len());
-        let mut contents = Vec::with_capacity(traces.len());
-        let mut recorded = Vec::with_capacity(traces.len());
-        for (trace, approval) in traces.into_iter().zip(approvals) {
-            self.check_trace(&known[&trace.header.unit], &trace)?;
-            let revision = self
-                .source
-                .revision(trace.header.unit.clone())
-                .map_err(|err| role("source.revision", err))?;
-            if trace.header.revision != revision {
-                return Err(error(
-                    ErrorCode::RoleFailure,
-                    "source.record trace revision disagrees with source.revision",
-                ));
+                approved.insert(unit.clone(), proposal.clone());
+                continue;
             }
-            let text = trace.to_canonical();
-            let unit = trace.header.unit;
-            let trace_hash = digest(&text);
-            contents.push(text);
-            entries.push(RecordEntry {
-                unit: unit.clone(),
-                trace_hash: trace_hash.clone(),
-                approval,
-            });
-            recorded.push(RecordedUnit { unit, trace_hash });
+            run.push(unit.clone());
         }
-        let event = RecordEvent {
-            at: self.clock.now(),
-            traces: entries,
+        let candidates = if run.is_empty() {
+            Vec::new()
+        } else {
+            self.record_original(run.clone())?
         };
-        ctx.tx.commit(Event::Record(event), contents)?;
-        Ok(RecordResponse { recorded })
+        let mut fresh: BTreeMap<String, BaselineSet> = run.into_iter().zip(candidates).collect();
+        let mut entries = Vec::new();
+        let mut contents = Vec::new();
+        let mut recorded = Vec::new();
+        let mut pending = Vec::new();
+        for unit in units {
+            if let Some(proposal) = approved.remove(&unit) {
+                let candidate = proposal
+                    .candidate
+                    .clone()
+                    .expect("re-record has a candidate");
+                let text = ctx.object(&candidate)?;
+                text.parse::<BaselineSet>()
+                    .map_err(|err| invalid(format!("staged candidate: {err}")))?;
+                contents.push(text);
+                entries.push(RecordEntry {
+                    unit: unit.clone(),
+                    baseline: candidate.clone(),
+                    approval: Some(proposal.id.clone()),
+                });
+                recorded.push(RecordedUnit {
+                    unit,
+                    baseline: candidate,
+                });
+                continue;
+            }
+            let set = fresh.remove(&unit).expect("recorded unit");
+            let text = set.to_canonical();
+            let baseline = digest(&text);
+            let current = ctx.ledger.record(&unit).map(|(seq, _)| seq);
+            if current.is_none() && !recovered {
+                contents.push(text);
+                entries.push(RecordEntry {
+                    unit: unit.clone(),
+                    baseline: baseline.clone(),
+                    approval: None,
+                });
+                recorded.push(RecordedUnit { unit, baseline });
+                continue;
+            }
+            // Replacement, or first publication after recovery: stage for approval.
+            let proposal = match ctx.ledger.pending_rerecord(&unit, current, &baseline) {
+                Some(existing) => existing.id.clone(),
+                None => {
+                    let proposal = Proposal {
+                        id: ctx.ledger.next_id(),
+                        at: self.clock.now(),
+                        unit: unit.clone(),
+                        action: Action::ReRecord,
+                        candidate: Some(baseline.clone()),
+                        replaces: Some(current),
+                        contract_digest: None,
+                        prior_contract_digest: None,
+                        reason: if current.is_some() {
+                            "replace the trusted baseline".into()
+                        } else {
+                            "first baseline publication in this scope after recovery".into()
+                        },
+                    };
+                    let id = proposal.id.clone();
+                    ctx.tx.commit(Event::Propose(proposal), vec![text])?;
+                    ctx.history = ctx.tx.history()?;
+                    ctx.ledger = Ledger::read(&ctx.history)?;
+                    id
+                }
+            };
+            pending.push(PendingUnit {
+                unit,
+                proposal,
+                candidate: baseline,
+            });
+        }
+        if !entries.is_empty() {
+            let event = RecordEvent {
+                at: self.clock.now(),
+                baselines: entries,
+            };
+            ctx.tx.commit(Event::Record(event), contents)?;
+        }
+        Ok(RecordResponse { recorded, pending })
     }
 
-    fn baseline(&mut self, request: UnitRequest) -> Result<Trace, ApiError> {
+    fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError> {
         let ctx = self.open()?;
-        let unit = ctx.unit(&request.unit)?;
-        let trace = ctx.baseline(&unit.id)?;
-        if !ctx.baseline_authenticated(&unit.id) {
-            return Err(unverifiable_history());
-        }
-        Ok(trace)
+        ctx.unit(&request.unit)?;
+        ctx.trusted_baseline(&request.unit)
     }
 
     fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
         let ctx = self.open()?;
+        ctx.unit(&request.unit)?;
         let files = self
             .target
-            .scaffold(ctx.unit(&request.unit)?)
+            .scaffold(request.unit)
             .map_err(|err| role("target.scaffold", err))?;
         Ok(ScaffoldResponse { files })
     }
 
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError> {
         let ctx = self.open()?;
-        let unit = ctx.unit(&request.unit)?;
-        let trace = ctx.baseline(&unit.id)?;
-        self.check_trace(&unit, &trace)?;
-        let baseline_authenticated = ctx.baseline_authenticated(&unit.id);
-        let approvals = ctx.ledger.accepts(
-            &unit.id,
-            ctx.trace_digest(&unit.id).expect("baseline is committed"),
-        );
-        let target_revision = self.prepare(unit.id.clone())?;
-        let replay = self.replay(unit, trace, target_revision.clone(), &approvals)?;
+        let unit = request.unit;
+        ctx.unit(&unit)?;
+        let baseline = ctx.trusted_baseline(&unit)?;
+        self.check_observes(&baseline.scenarios)?;
+        let contract = ctx.active_contract(&unit)?;
+        let contract_digest = contract.digest();
+        let target_revision = self
+            .target
+            .prepare(unit.clone())
+            .map_err(|err| role("target.prepare", err))?;
+        let (run, _, report) = self.replay(&unit, target_revision.clone(), &baseline, contract);
+        run.map_err(|err| error(ErrorCode::RoleFailure, err))?;
         Ok(VerifyResponse {
             target_revision,
-            report: replay.report,
-            baseline_authenticated,
+            baseline: baseline.digest(),
+            contract: contract_digest,
+            report,
         })
     }
 
     fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError> {
         let mut ctx = self.open()?;
-        if (request.action == Action::Accept) != request.case_id.is_some() {
+        ctx.require_trusted()?;
+        ctx.unit(&request.unit)?;
+        let candidate = Contract::parse(&request.contract).map_err(|err| {
+            error(
+                ErrorCode::InvalidRequest,
+                format!("invalid contract: {err}"),
+            )
+        })?;
+        if candidate.scope != request.unit {
             return Err(error(
                 ErrorCode::InvalidRequest,
-                "case_id is required for accept and forbidden for re-record",
+                "contract scope must equal the proposal scope",
             ));
         }
-        let unit = ctx.unit(&request.unit)?;
-        let trace = ctx.baseline(&unit.id)?;
-        if !ctx.baseline_authenticated(&unit.id) {
-            return Err(unverifiable_history());
+        let baseline = ctx
+            .ledger
+            .record(&request.unit)
+            .map(|(_, digest)| digest.to_owned());
+        let baseline = baseline
+            .map(|digest| ctx.baseline_set(&digest))
+            .transpose()?;
+        candidate
+            .resolve_in(|scenario, point| {
+                baseline
+                    .as_ref()
+                    .is_some_and(|b| b.declares(scenario, point))
+            })
+            .map_err(|err| error(ErrorCode::InvalidRequest, err))?;
+        if let Some(baseline) = &baseline {
+            check_expectations(&candidate, baseline)?;
         }
-        let trace_hash = ctx
-            .trace_digest(&unit.id)
-            .expect("baseline is committed")
-            .to_owned();
-        let ledger = &ctx.ledger;
-        let observation_digest = match &request.case_id {
-            None => None,
-            Some(case_id) => {
-                self.check_trace(&unit, &trace)?;
-                let approvals = ledger.accepts(&unit.id, &trace_hash);
-                let revision = self.prepare(unit.id.clone())?;
-                let replay = self.replay(unit, trace, revision, &approvals)?;
-                let mismatch =
-                    replay.report.cases.iter().any(|case| {
-                        case.case_id == *case_id && case.status == CaseStatus::Mismatch
-                    });
-                let observed = replay
-                    .actual
-                    .get(case_id)
-                    .cloned()
-                    .flatten()
-                    .filter(|_| mismatch)
-                    .ok_or_else(|| {
-                        error(
-                            ErrorCode::NoMismatch,
-                            format!("no current mismatch with an observation for {case_id:?}"),
-                        )
-                    })?;
-                Some(observed)
+        let prior = ctx
+            .ledger
+            .contract(&request.unit)
+            .map(|(digest, _)| digest.clone());
+        if let Some(prior) = &prior {
+            let active =
+                Contract::parse(&ctx.object(prior)?).map_err(|err| invalid(err.to_string()))?;
+            if candidate.version != active.version + 1 {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!("a revision must have version {}", active.version + 1),
+                ));
             }
-        };
+        }
         let proposal = Proposal {
-            id: ledger.next_id(),
+            id: ctx.ledger.next_id(),
             at: self.clock.now(),
             unit: request.unit,
-            trace_hash,
-            action: request.action,
-            case_id: request.case_id,
-            observation_digest,
+            action: Action::SetContract,
+            candidate: None,
+            replaces: None,
+            contract_digest: candidate.digest(),
+            prior_contract_digest: Some(prior),
             reason: request.reason,
         };
-        ctx.tx
-            .commit(Event::Propose(proposal.clone()), Vec::new())?;
+        ctx.tx.commit(
+            Event::Propose(proposal.clone()),
+            vec![candidate.to_canonical().to_owned()],
+        )?;
         Ok(ProposeResponse { proposal })
     }
 
     fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError> {
         let ctx = self.open()?;
-        let proposal = ctx.ledger.proposal(&request.proposal)?.proposal.clone();
+        let state = ctx.ledger.proposal(&request.proposal)?;
+        let proposal = state.proposal.clone();
+        let mut review = Vec::new();
+        if !ctx.history.trusts(state.seq) {
+            review.push("UNAUTHENTICATED: this proposal is not in trusted history".into());
+        }
+        match proposal.action {
+            Action::SetContract => review.extend(self.contract_review(&ctx, &proposal)?),
+            Action::ReRecord => {
+                let candidate: BaselineSet = ctx
+                    .object(proposal.artifact())?
+                    .parse()
+                    .map_err(|err| invalid(format!("staged candidate: {err}")))?;
+                review.push(format!(
+                    "candidate {}: {} scenarios, {} points, original revision {}",
+                    proposal.artifact(),
+                    candidate.scenarios.len(),
+                    candidate.observations.len(),
+                    candidate.revision
+                ));
+                match ctx.ledger.record(&proposal.unit) {
+                    Some((_, former)) => {
+                        let former = ctx.baseline_set(former)?;
+                        let old: BTreeMap<_, _> = former
+                            .observations
+                            .iter()
+                            .map(|o| {
+                                (
+                                    (o.scenario_id.clone(), o.point.clone()),
+                                    o.observation.to_json(),
+                                )
+                            })
+                            .collect();
+                        let changed = candidate
+                            .observations
+                            .iter()
+                            .filter(|o| {
+                                old.get(&(o.scenario_id.clone(), o.point.clone()))
+                                    != Some(&o.observation.to_json())
+                            })
+                            .count();
+                        review.push(format!(
+                            "former baseline {}: {} points; {changed} candidate points differ or are new",
+                            former.digest(),
+                            former.observations.len()
+                        ));
+                    }
+                    None if ctx.ledger.untrusted_record(&proposal.unit) => review.push(
+                        "former baseline: present only in unauthenticated history (not trusted)"
+                            .into(),
+                    ),
+                    None => review.push("former baseline: unavailable".into()),
+                }
+            }
+        }
         Ok(ProposalResponse {
             proposal_digest: proposal.digest(),
             proposal,
+            review,
         })
     }
 
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError> {
         let mut ctx = self.open()?;
-        let proposal = ctx.ledger.proposal(&request.proposal)?;
-        let proposal_digest = proposal.proposal.digest();
+        ctx.require_trusted()?;
+        let state = ctx.ledger.proposal(&request.proposal)?;
+        let proposal_digest = state.proposal.digest();
         if request.proposal_digest != proposal_digest {
             return Err(error(
                 ErrorCode::ProposalChanged,
                 format!("proposal {:?} changed; review it again", request.proposal),
             ));
         }
-        if !ctx.history.trusts(proposal.seq) {
+        if !ctx.history.trusts(state.seq) {
             return Err(unverifiable_history());
         }
-        if proposal.approved.is_some() {
+        if state.decided.is_some() {
             return Err(error(
                 ErrorCode::AlreadyDecided,
                 format!("proposal {:?} already decided", request.proposal),
             ));
         }
-        let approve = request.approve;
+        let proposal = &state.proposal;
+        let current = match proposal.action {
+            Action::SetContract => {
+                ctx.ledger.contract(&proposal.unit).map(|(d, _)| d.clone())
+                    == proposal.prior_contract_digest.clone().flatten()
+            }
+            Action::ReRecord => {
+                ctx.ledger.record(&proposal.unit).map(|(seq, _)| seq) == proposal.replaces.flatten()
+            }
+        };
+        if request.approve && !current {
+            return Err(error(
+                ErrorCode::ProposalChanged,
+                format!(
+                    "proposal {:?} is stale: the state it replaces changed; propose again",
+                    request.proposal
+                ),
+            ));
+        }
         let decision = Decision {
             proposal_digest,
             proposal: request.proposal,
             at: self.clock.now(),
         };
-        let event = if approve {
+        let event = if request.approve {
             Event::Approve(decision.clone())
         } else {
             Event::Reject(decision.clone())
@@ -709,50 +893,170 @@ impl KernelApi for Kernel {
         Ok(DecideResponse { decision })
     }
 
+    fn recover(&mut self) -> Result<RecoverResponse, ApiError> {
+        let mut ctx = self.open()?;
+        let Some(reason) = ctx
+            .history
+            .recovery
+            .filter(|_| ctx.history.trusted_from.is_none())
+        else {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "local history is trusted; recovery is not needed",
+            ));
+        };
+        ctx.tx.recover(self.clock.now())?;
+        Ok(RecoverResponse { reason })
+    }
+
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError> {
         let mut ctx = self.open()?;
-        let unit = ctx.unit(&request.unit)?;
-        if ctx.history.trusted_from.is_none() {
-            ctx.tx.recover(self.clock.now())?;
-            ctx.history = ctx.tx.history()?;
-            ctx.ledger = Ledger::read(&ctx.history)?;
+        ctx.require_trusted()?;
+        let unit = request.unit;
+        if !ctx.units(true).contains(&unit) {
+            return Err(unknown(&unit));
         }
-        let context = self.context_digest(&ctx.session, &unit);
-        let mut gate = GateEvent {
-            unit: request.unit,
+        let mut attempt = Attempt::new(GateEvent {
+            unit: unit.clone(),
             at: String::new(),
             passed: false,
-            context,
-            trace_hash: None,
+            context: self.context_digest(&ctx.session, &unit),
+            baseline: None,
+            contract: None,
             source_revision: None,
             target_revision: None,
-            approvals_digest: GateEvent::approvals_digest(BTreeSet::new()),
-            approvals_used: Vec::new(),
-            stale_accepts: Vec::new(),
-            counts: GateCounts::default(),
+            plan: None,
+            observations: None,
+            report: None,
+            counts: BTreeMap::new(),
             reasons: Vec::new(),
-        };
-        if let Err(err) = self.gate_steps(unit, &ctx, &mut gate) {
-            gate.reasons.push(err.to_string());
-        }
-        gate.passed = gate.reasons.is_empty();
-        gate.at = self.clock.now();
-        ctx.tx.commit(Event::Gate(gate.clone()), Vec::new())?;
-        Ok(GateResponse { event: gate })
+        });
+        self.gate_checks(&unit, &ctx, &mut attempt);
+        let (event, objects, report) = attempt.finish(self.clock.now());
+        ctx.tx.commit(Event::Gate(event.clone()), objects)?;
+        Ok(GateResponse { event, report })
     }
 
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError> {
         let ctx = self.open()?;
         let units = match request.unit {
-            Some(id) => vec![ctx.unit(&id)?],
-            None => ctx.idl()?.units,
+            Some(id) => {
+                ctx.unit(&id)?;
+                vec![id]
+            }
+            None => ctx.units(false),
         };
         let units = units
             .into_iter()
-            .map(|unit| self.status_entry(&ctx, &ctx.ledger, unit))
-            .collect::<Result<_, _>>()?;
+            .map(|unit| self.status_entry(&ctx, unit))
+            .collect();
         Ok(StatusResponse { units })
     }
+}
+
+/// Kernel check statuses of one gate attempt.
+struct Checks {
+    bindings: &'static str,
+    baseline_reproduction: &'static str,
+    completeness: &'static str,
+    comparison: &'static str,
+}
+
+struct Attempt {
+    event: GateEvent,
+    checks: Checks,
+    plan: Option<String>,
+    observations: Option<String>,
+    report: Option<CompareReport>,
+}
+
+impl Attempt {
+    fn new(event: GateEvent) -> Self {
+        Self {
+            event,
+            checks: Checks {
+                bindings: "not-run",
+                baseline_reproduction: "not-run",
+                completeness: "not-run",
+                comparison: "not-run",
+            },
+            plan: None,
+            observations: None,
+            report: None,
+        }
+    }
+
+    fn reason(&mut self, reason: impl Into<String>) {
+        self.event.reasons.push(reason.into());
+    }
+
+    fn reasons(&self) -> &[String] {
+        &self.event.reasons
+    }
+
+    /// Seal the attempt: the evidence report addresses the plan and port records.
+    fn finish(mut self, at: String) -> (GateEvent, Vec<String>, Option<CompareReport>) {
+        let event = &mut self.event;
+        event.passed = event.reasons.is_empty();
+        event.at = at;
+        event.plan = self.plan.as_deref().map(digest);
+        event.observations = self.observations.as_deref().map(digest);
+        let mut bound = serde_json_map();
+        if let Some(baseline) = &event.baseline {
+            bound.insert("baseline-set".into(), json!(baseline));
+        }
+        if let Some(contract) = &event.contract {
+            bound.insert("contract".into(), json!(contract));
+        }
+        let checks = &self.checks;
+        let mut report = json!({
+            "schema": EVIDENCE_SCHEMA,
+            "context": event.context,
+            "passed": event.passed,
+            "bound": bound,
+            "kernel_checks": {
+                "bindings": checks.bindings,
+                "baseline_reproduction": checks.baseline_reproduction,
+                "completeness": checks.completeness,
+                "comparison": checks.comparison,
+            },
+            "independence": {"fresh": false, "independent_generators": [], "execution_isolation": false},
+            "items": [],
+            "arms": self.report.iter().map(CompareReport::to_json).collect::<Vec<_>>(),
+        });
+        if let Some(plan) = &event.plan {
+            report["arm_plan"] = json!(plan);
+        }
+        if let Some(observations) = &event.observations {
+            report["port_observations"] = json!(observations);
+        }
+        if !event.reasons.is_empty() {
+            report["reasons"] = json!(event.reasons);
+        }
+        if let Some(compare) = &self.report {
+            report["warnings"] = json!(compare.warnings);
+            event.counts = compare
+                .counts()
+                .into_iter()
+                .map(|(status, n)| (status.to_owned(), n as u64))
+                .collect();
+        }
+        if event.contract.is_none() && event.baseline.is_some() {
+            report["x-contract"] =
+                json!("implicit all-preserve contract: no approved contract for this scope");
+        }
+        let report = canonical_json(&report).expect("report is canonicalizable");
+        event.report = Some(digest(&report));
+        let objects = [self.plan, self.observations, Some(report)]
+            .into_iter()
+            .flatten()
+            .collect();
+        (self.event, objects, self.report)
+    }
+}
+
+fn serde_json_map() -> ata_types::json::serde_json::Map<String, Json> {
+    ata_types::json::serde_json::Map::new()
 }
 
 struct Context {
@@ -763,246 +1067,287 @@ struct Context {
 }
 
 impl Context {
-    fn idl(&self) -> Result<Idl, ApiError> {
-        let Some(event) = self
-            .history
-            .events
-            .iter()
-            .rev()
-            .find_map(|line| match &line.event {
-                Event::Discover(event) => Some(event),
-                _ => None,
-            })
-        else {
-            return Ok(Idl { units: Vec::new() });
-        };
-        let text = self
-            .tx
-            .object(event.idl_hash.clone())?
-            .ok_or_else(|| invalid("committed IDL is missing"))?;
-        let idl: Idl = text
-            .parse()
-            .map_err(|err| invalid(format!("invalid committed IDL: {err}")))?;
-        if digest(idl.to_canonical()) != event.idl_hash {
-            return Err(invalid("committed IDL digest does not match the artifact"));
-        }
-        Ok(idl)
-    }
-
-    fn unit(&self, id: &str) -> Result<Unit, ApiError> {
-        self.idl()?
-            .units
-            .into_iter()
-            .find(|unit| unit.id == id)
-            .ok_or_else(|| unknown(id))
-    }
-
-    fn trace_commit(&self, unit: &str) -> Option<(u64, &str)> {
-        self.history
-            .events
-            .iter()
-            .rev()
-            .find_map(|line| match &line.event {
-                Event::Record(event) => event
-                    .traces
-                    .iter()
-                    .find(|entry| entry.unit == unit)
-                    .map(|entry| (line.seq, entry.trace_hash.as_str())),
-                _ => None,
-            })
-    }
-
-    fn trace_digest(&self, unit: &str) -> Option<&str> {
-        self.trace_commit(unit).map(|(_, hash)| hash)
-    }
-
-    fn baseline_authenticated(&self, unit: &str) -> bool {
-        self.trace_commit(unit).is_some_and(|(seq, hash)| {
-            self.history.trusts(seq) || self.history.events.iter().rev().take_while(|line| line.seq > seq)
-                .any(|line| self.history.trusts(line.seq)
-                    && matches!(&line.event, Event::Gate(gate) if gate.passed && gate.unit == unit && gate.trace_hash.as_deref() == Some(hash)))
-        })
-    }
-    fn baseline(&self, unit: &str) -> Result<Trace, ApiError> {
-        let hash = self.trace_digest(unit).ok_or_else(|| {
-            error(
-                ErrorCode::NotRecorded,
-                format!("no committed baseline for {unit:?}"),
-            )
-        })?;
-        let text = self
-            .tx
-            .object(hash.into())?
-            .ok_or_else(|| invalid(format!("committed trace for {unit:?} is missing")))?;
-        let trace: Trace = text
-            .parse()
-            .map_err(|err| invalid(format!("invalid trace for {unit:?}: {err}")))?;
-        if trace.header.unit != unit || trace.trace_hash() != hash {
-            return Err(invalid(format!(
-                "committed trace for {unit:?} does not match its log event"
-            )));
-        }
-        Ok(trace)
-    }
-
-    fn require_history(&self) -> Result<(), ApiError> {
+    fn require_trusted(&self) -> Result<(), ApiError> {
         self.history
             .trusted_from
             .map(|_| ())
             .ok_or_else(unverifiable_history)
+    }
+
+    /// Units of the latest trusted discovery. Read-only callers may fall back to the latest
+    /// discovery in unauthenticated history (labelled through status reasons).
+    fn units(&self, trusted_only: bool) -> Vec<String> {
+        self.history
+            .events
+            .iter()
+            .rev()
+            .find_map(|line| match &line.event {
+                Event::Discover(event)
+                    if self.history.trusts(line.seq)
+                        || (!trusted_only && self.history.trusted_from.is_none()) =>
+                {
+                    Some(event.units.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    fn unit(&self, id: &str) -> Result<(), ApiError> {
+        if self.units(false).iter().any(|unit| unit == id) {
+            Ok(())
+        } else {
+            Err(unknown(id))
+        }
+    }
+
+    fn object(&self, address: &str) -> Result<String, ApiError> {
+        self.tx
+            .object(address.to_owned())?
+            .ok_or_else(|| invalid(format!("committed object {address} is missing")))
+    }
+
+    fn baseline_set(&self, address: &str) -> Result<BaselineSet, ApiError> {
+        let set: BaselineSet = self
+            .object(address)?
+            .parse()
+            .map_err(|err| invalid(format!("invalid baseline set {address}: {err}")))?;
+        Ok(set)
+    }
+
+    /// Resolve a passing gate's evidence by digest: report, plan, port records, baseline set
+    /// and the approved contract it used. Missing or corrupt evidence cannot stay verified.
+    fn gate_evidence(&self, gate: &GateEvent) -> Result<(), String> {
+        let addresses = [&gate.report, &gate.plan, &gate.observations, &gate.baseline]
+            .into_iter()
+            .chain(gate.contract.as_ref().map(|_| &gate.contract));
+        for address in addresses {
+            let address = address
+                .as_deref()
+                .ok_or("a passing gate does not address all of its evidence")?;
+            self.object(address)
+                .map_err(|err| format!("gate evidence {address} cannot be resolved: {err}"))?;
+        }
+        Ok(())
+    }
+
+    fn trusted_baseline(&self, unit: &str) -> Result<BaselineSet, ApiError> {
+        match self.ledger.record(unit) {
+            Some((_, digest)) => {
+                let set = self.baseline_set(digest)?;
+                if set.scope != unit {
+                    return Err(invalid(
+                        "baseline set scope disagrees with its record event",
+                    ));
+                }
+                Ok(set)
+            }
+            None if self.ledger.untrusted_record(unit) => Err(unverifiable_history()),
+            None => Err(error(
+                ErrorCode::NotRecorded,
+                format!("no trusted baseline for {unit:?}"),
+            )),
+        }
+    }
+
+    fn active_contract(&self, unit: &str) -> Result<Contract, ApiError> {
+        match self.ledger.contract(unit) {
+            None => Ok(Contract::implicit(unit)),
+            Some((address, _)) => {
+                let contract = Contract::parse(&self.object(address)?)
+                    .map_err(|err| invalid(format!("invalid approved contract: {err}")))?;
+                if contract.scope != unit {
+                    return Err(invalid(
+                        "approved contract scope disagrees with its proposal",
+                    ));
+                }
+                Ok(contract)
+            }
+        }
     }
 }
 
 struct ProposalState {
     proposal: Proposal,
     seq: u64,
-    decided_at: Option<u64>,
+    trusted: bool,
+    decided: Option<(bool, u64)>,
     consumed: bool,
-    approved: Option<bool>,
     unverifiable: bool,
-    unverifiable_approval: bool,
 }
 
-impl ProposalState {
-    fn allows_rerecord(&self, unit: &str, baseline_seq: u64, hash: &str) -> bool {
-        self.seq > baseline_seq
-            && self.approved == Some(true)
-            && !self.consumed
-            && self.proposal.action == Action::ReRecord
-            && self.proposal.unit == unit
-            && self.proposal.trace_hash == hash
-    }
-}
-
+/// Authority derived from the log: trusted records, approvals, active contracts, gates.
 struct Ledger {
     proposals: Vec<ProposalState>,
-}
-
-#[derive(Default)]
-struct Approvals<'a> {
-    valid: Vec<(Acceptance, &'a Proposal)>,
-    invalid: Vec<Acceptance>,
+    /// Latest trusted record per unit: (seq, baseline digest).
+    records: BTreeMap<String, (u64, String)>,
+    /// Units with a record anywhere in the log, trusted or not.
+    any_record: BTreeSet<String>,
+    /// Active approved contract per unit: (digest, approval seq).
+    contracts: BTreeMap<String, (String, u64)>,
+    /// Latest trusted gate per unit.
+    gates: BTreeMap<String, (u64, GateEvent)>,
 }
 
 impl Ledger {
     fn read(history: &History) -> Result<Self, ApiError> {
-        let mut proposals: Vec<ProposalState> = Vec::new();
+        let recovered = history.recovery.is_some();
+        let mut ledger = Self {
+            proposals: Vec::new(),
+            records: BTreeMap::new(),
+            any_record: BTreeSet::new(),
+            contracts: BTreeMap::new(),
+            gates: BTreeMap::new(),
+        };
         let mut index = BTreeMap::new();
-        let mut baselines = BTreeMap::new();
         for line in &history.events {
             let trusted = history.trusts(line.seq);
             match &line.event {
                 Event::Propose(proposal) => {
                     if index
-                        .insert(proposal.id.as_str(), proposals.len())
+                        .insert(proposal.id.clone(), ledger.proposals.len())
                         .is_some()
                     {
                         return Err(invalid(format!("duplicate proposal {:?}", proposal.id)));
                     }
-                    proposals.push(ProposalState {
+                    ledger.proposals.push(ProposalState {
                         proposal: proposal.clone(),
                         seq: line.seq,
-                        decided_at: None,
+                        trusted,
+                        decided: None,
                         consumed: false,
-                        approved: None,
                         unverifiable: false,
-                        unverifiable_approval: false,
                     });
                 }
                 Event::Approve(decision) | Event::Reject(decision) => {
-                    let Some(&idx) = index.get(decision.proposal.as_str()) else {
+                    let approve = matches!(line.event, Event::Approve(_));
+                    let Some(&idx) = index.get(&decision.proposal) else {
                         if trusted {
                             return Err(invalid("decision names an unknown proposal"));
                         }
                         continue;
                     };
-                    let entry = &mut proposals[idx];
-                    let approve = matches!(line.event, Event::Approve(_));
-                    if trusted {
-                        if !history.trusts(entry.seq)
-                            || decision.proposal_digest != entry.proposal.digest()
-                            || entry.approved.is_some()
-                        {
-                            return Err(invalid(
-                                "decision does not bind an undecided authenticated proposal",
-                            ));
-                        }
-                        entry.approved = Some(approve);
-                        entry.decided_at = Some(line.seq);
-                    } else {
+                    let entry = &mut ledger.proposals[idx];
+                    if !trusted {
                         entry.unverifiable = true;
-                        entry.unverifiable_approval |= approve;
+                        continue;
+                    }
+                    if !entry.trusted
+                        || decision.proposal_digest != entry.proposal.digest()
+                        || entry.decided.is_some()
+                    {
+                        return Err(invalid(
+                            "decision does not bind an undecided authenticated proposal",
+                        ));
+                    }
+                    entry.decided = Some((approve, line.seq));
+                    if approve && entry.proposal.action == Action::SetContract {
+                        let unit = &entry.proposal.unit;
+                        let prior = ledger.contracts.get(unit).map(|(d, _)| d.clone());
+                        // Only a current approval activates the exact candidate.
+                        if prior == entry.proposal.prior_contract_digest.clone().flatten() {
+                            ledger.contracts.insert(
+                                unit.clone(),
+                                (entry.proposal.artifact().to_owned(), line.seq),
+                            );
+                        }
                     }
                 }
                 Event::Record(event) => {
-                    for entry in &event.traces {
-                        if trusted {
-                            let previous = baselines.get(entry.unit.as_str()).copied();
-                            match (previous, &entry.approval) {
-                                (Some((seq, hash, true)), Some(id)) => {
-                                    let proposal = index
-                                        .get(id.as_str())
-                                        .and_then(|&idx| proposals.get_mut(idx))
-                                        .filter(|p| p.allows_rerecord(&entry.unit, seq, hash))
-                                        .ok_or_else(|| {
-                                            invalid("invalid or reused re-record approval")
-                                        })?;
-                                    proposal.consumed = true;
-                                }
-                                (Some((_, _, true)), None) | (_, Some(_)) => {
-                                    return Err(invalid(
-                                        "record has incorrect re-record authorization",
-                                    ));
-                                }
-                                (_, None) => {}
-                            }
+                    for entry in &event.baselines {
+                        ledger.any_record.insert(entry.unit.clone());
+                        if !trusted {
+                            continue;
                         }
-                        baselines.insert(
-                            entry.unit.as_str(),
-                            (line.seq, entry.trace_hash.as_str(), trusted),
-                        );
+                        let previous = ledger.records.get(&entry.unit).map(|(seq, _)| *seq);
+                        match &entry.approval {
+                            Some(id) => {
+                                let proposal = index
+                                    .get(id)
+                                    .and_then(|&idx| ledger.proposals.get_mut(idx))
+                                    .filter(|p| {
+                                        p.allows_rerecord(&entry.unit, previous)
+                                            && p.proposal.candidate.as_deref()
+                                                == Some(&entry.baseline)
+                                    })
+                                    .ok_or_else(|| {
+                                        invalid("invalid or reused re-record approval")
+                                    })?;
+                                proposal.consumed = true;
+                            }
+                            None if previous.is_some() || recovered => {
+                                return Err(invalid(
+                                    "baseline publication lacks the required approval",
+                                ));
+                            }
+                            None => {}
+                        }
+                        ledger
+                            .records
+                            .insert(entry.unit.clone(), (line.seq, entry.baseline.clone()));
                     }
                 }
-                Event::Gate(gate) if trusted && gate.passed => {
-                    if let Some((_, hash, authentic)) = baselines.get_mut(gate.unit.as_str())
-                        && gate.trace_hash.as_deref() == Some(*hash)
-                    {
-                        *authentic = true;
-                    }
+                Event::Gate(gate) if trusted => {
+                    ledger
+                        .gates
+                        .insert(gate.unit.clone(), (line.seq, gate.clone()));
                 }
                 _ => {}
             }
         }
-        Ok(Self { proposals })
+        Ok(ledger)
     }
 
-    fn rerecord(&self, unit: &str, seq: u64, hash: &str) -> Option<&Proposal> {
+    fn record(&self, unit: &str) -> Option<(u64, &str)> {
+        self.records
+            .get(unit)
+            .map(|(seq, digest)| (*seq, digest.as_str()))
+    }
+
+    fn untrusted_record(&self, unit: &str) -> bool {
+        self.any_record.contains(unit) && !self.records.contains_key(unit)
+    }
+
+    fn contract(&self, unit: &str) -> Option<(&String, &u64)> {
+        self.contracts.get(unit).map(|(d, s)| (d, s))
+    }
+
+    fn gate(&self, unit: &str) -> Option<(u64, &GateEvent)> {
+        self.gates.get(unit).map(|(seq, gate)| (*seq, gate))
+    }
+
+    fn unverifiable(&self, unit: &str) -> Vec<String> {
         self.proposals
             .iter()
-            .find(|p| p.allows_rerecord(unit, seq, hash))
+            .filter(|p| p.proposal.unit == unit && (p.unverifiable || !p.trusted))
+            .map(|p| p.proposal.id.clone())
+            .collect()
+    }
+
+    fn rerecord(&self, unit: &str, current: Option<u64>) -> Option<&Proposal> {
+        self.proposals
+            .iter()
+            .find(|p| p.allows_rerecord(unit, current))
             .map(|p| &p.proposal)
     }
 
-    fn validates_gate(&self, seq: u64, gate: &GateEvent) -> bool {
-        let mut digests = BTreeSet::new();
-        let mut cases = BTreeSet::new();
-        for id in &gate.approvals_used {
-            let Ok(entry) = self.proposal(id) else {
-                return false;
-            };
-            let proposal = &entry.proposal;
-            if entry.approved != Some(true)
-                || entry.decided_at.is_none_or(|at| at >= seq)
-                || proposal.action != Action::Accept
-                || proposal.unit != gate.unit
-                || gate.trace_hash.as_deref() != Some(&proposal.trace_hash)
-                || !cases.insert(proposal.case_id.as_deref())
-            {
-                return false;
-            }
-            digests.insert(proposal.digest());
-        }
-        GateEvent::approvals_digest(digests) == gate.approvals_digest
+    fn pending_rerecord(
+        &self,
+        unit: &str,
+        current: Option<u64>,
+        candidate: &str,
+    ) -> Option<&Proposal> {
+        self.proposals
+            .iter()
+            .find(|p| {
+                p.trusted
+                    && p.decided.is_none()
+                    && p.proposal.action == Action::ReRecord
+                    && p.proposal.unit == unit
+                    && p.proposal.replaces == Some(current)
+                    && p.proposal.candidate.as_deref() == Some(candidate)
+            })
+            .map(|p| &p.proposal)
     }
 
     fn proposal(&self, id: &str) -> Result<&ProposalState, ApiError> {
@@ -1017,52 +1362,29 @@ impl Ledger {
             })
     }
 
-    fn accepts(&self, unit: &str, trace_hash: &str) -> Approvals<'_> {
-        let mut approvals = Approvals::default();
-        for entry in &self.proposals {
-            let proposal = &entry.proposal;
-            if proposal.action != Action::Accept
-                || proposal.unit != unit
-                || proposal.trace_hash != trace_hash
-            {
-                continue;
-            }
-            let acceptance = || Acceptance {
-                case_id: proposal.case_id.clone().expect("accept has a case id"),
-                observation_digest: proposal
-                    .observation_digest
-                    .clone()
-                    .expect("accept has an observation digest"),
-            };
-            if entry.approved == Some(true) {
-                approvals.valid.push((acceptance(), proposal));
-            } else if entry.unverifiable_approval {
-                approvals.invalid.push(acceptance());
-            }
-        }
-        approvals
-    }
-
     fn next_id(&self) -> String {
         let existing: BTreeSet<_> = self
             .proposals
             .iter()
             .map(|p| p.proposal.id.as_str())
             .collect();
-        let next = self.proposals.len() + 1;
-        (next..)
+        (self.proposals.len() + 1..)
             .map(|n| format!("d-{n}"))
             .find(|id| !existing.contains(id.as_str()))
             .expect("finite log cannot exhaust proposal ids")
     }
 }
 
-struct Replay {
-    report: CompareReport,
-    actual: BTreeMap<String, Option<String>>,
-    exact: bool,
-    used: BTreeMap<String, String>,
-    unverifiable_used: bool,
+impl ProposalState {
+    fn allows_rerecord(&self, unit: &str, current: Option<u64>) -> bool {
+        self.trusted
+            && matches!(self.decided, Some((true, _)))
+            && !self.consumed
+            && self.proposal.action == Action::ReRecord
+            && self.proposal.unit == unit
+            && self.proposal.replaces == Some(current)
+            && current.is_none_or(|seq| self.seq > seq)
+    }
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> ApiError {
@@ -1083,9 +1405,48 @@ fn invalid(message: impl Into<String>) -> ApiError {
 fn unverifiable_history() -> ApiError {
     error(
         ErrorCode::UnverifiableHistory,
-        "a passing recovery gate is required for this evidence",
+        "local history cannot be authenticated; the user must authorize recovery",
     )
 }
+
 fn role(method: &str, err: RoleError) -> ApiError {
     error(ErrorCode::RoleFailure, format!("{method}: {}", err.message))
+}
+
+/// ADR-020: a root expectation asserts exactly the declared components, and a component
+/// selector must name a declared component, so an approved rule is satisfiable.
+fn check_expectations(candidate: &Contract, baseline: &BaselineSet) -> Result<(), ApiError> {
+    let plan = baseline.plan();
+    for rule in &candidate.rules {
+        let (Some(scenario), Some(expected)) = (&rule.scenario, &rule.expected) else {
+            continue;
+        };
+        let Some(point) = plan
+            .iter()
+            .find(|p| p.scenario_id == *scenario && p.point == rule.path.point)
+        else {
+            continue;
+        };
+        if rule.path.segments.is_empty() && !expected.has_exactly(&point.components) {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "rule {:?}: a root expectation must have exactly the declared components {:?}",
+                    rule.id, point.components
+                ),
+            ));
+        }
+        if let Some(Segment::Component(name)) = rule.path.segments.first()
+            && !point.components.contains(name)
+        {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "rule {:?}: component {name:?} is not declared at the point",
+                    rule.id
+                ),
+            ));
+        }
+    }
+    Ok(())
 }

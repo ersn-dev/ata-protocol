@@ -4,7 +4,7 @@ use ata_types::{
     api::{RecordRequest, UnitRequest},
     compare::Status,
     json::{canonical_json, parse_strict, serde_json::json},
-    trace::Outcome,
+    scenario::Outcome,
 };
 
 use super::*;
@@ -156,34 +156,31 @@ print(json.dumps({'ok': {'artifacts': {
 
     fn run(&self) -> String {
         let mut kernel = self.bind("rust-pyo3");
-        let idl = kernel.discover().unwrap().idl;
-        assert_eq!(
-            idl.units.iter().map(|u| u.id.as_str()).collect::<Vec<_>>(),
-            ["textkit", "textkit-heldout"]
-        );
+        let units = kernel.discover().unwrap().units;
+        assert_eq!(units, ["textkit", "textkit-heldout"]);
         kernel.record(RecordRequest { units: None }).unwrap();
         let baseline = kernel.baseline(unit("textkit")).unwrap();
-        assert_eq!(baseline.cases.len(), 3);
+        assert_eq!(baseline.observations.len(), 3);
         assert!(
-            matches!(&baseline.cases[0].observation.result, Outcome::Ok(value) if value.to_json() == "ae\u{301}b")
+            matches!(&baseline.observations[0].observation.result, Some(Outcome::Ok(value)) if value.to_json() == "ae\u{301}b")
         );
         assert!(
-            matches!(&baseline.cases[1].observation.result, Outcome::Error(info) if info.kind == "x-python-56616c75654572726f72")
+            matches!(&baseline.observations[1].observation.result, Some(Outcome::Error(info)) if info.kind == "x-python-56616c75654572726f72")
         );
         let verify = kernel.verify(unit("textkit")).unwrap();
         assert_eq!(
             verify
                 .report
-                .cases
+                .points
                 .iter()
-                .map(|case| case.status)
+                .map(|point| point.verdict())
                 .collect::<Vec<_>>(),
             [Status::Match; 3]
         );
         for id in ["textkit", "textkit-heldout"] {
             let event = kernel.gate(unit(id)).unwrap().event;
             assert!(event.passed, "{id}: {:?}", event.reasons);
-            assert_eq!(event.counts.matched, 3);
+            assert_eq!(event.counts["match"], 3);
             assert_eq!(
                 event.target_revision.as_deref(),
                 Some(verify.target_revision.as_str())
@@ -261,9 +258,9 @@ fn textkit_tool_refuses_go_and_gates_python_and_native_ports() {
     assert!(
         changed
             .report
-            .cases
+            .points
             .iter()
-            .all(|case| case.status == Status::Match)
+            .all(|point| point.verdict() == Status::Match)
     );
 }
 

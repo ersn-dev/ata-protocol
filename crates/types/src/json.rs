@@ -38,6 +38,13 @@ pub(crate) fn parse(text: &str) -> Result<Json, DecodeError> {
     Parser { rest: text }.parse()
 }
 
+/// Read one strict JSON value followed by non-JSON syntax, such as a map selector's `}`.
+pub(crate) fn parse_prefix(text: &str) -> Result<(Json, &str), DecodeError> {
+    let mut parser = Parser { rest: text };
+    let value = parser.value(MAX_DEPTH + ENVELOPE_HEADROOM)?;
+    Ok((value, parser.rest))
+}
+
 /// An open container. An object frame also holds the name of the next member's value.
 enum Frame {
     Array(Vec<Json>),
@@ -50,11 +57,21 @@ struct Parser<'a> {
 
 impl Parser<'_> {
     fn parse(mut self) -> Result<Json, DecodeError> {
+        let value = self.value(usize::MAX)?;
+        self.space();
+        if self.rest.is_empty() {
+            Ok(value)
+        } else {
+            Err(error("$", "extra text after JSON value"))
+        }
+    }
+
+    fn value(&mut self, limit: usize) -> Result<Json, DecodeError> {
         // Parse scalars with serde_json, but walk containers ourselves: duplicate keys are
         // visible, and no recursion or serde_json's pseudo-map for numbers is involved.
         let mut stack = Vec::new();
         'next: loop {
-            let mut value = self.start_value(&mut stack)?;
+            let mut value = self.start_value(&mut stack, limit)?;
             while let Some(frame) = stack.last_mut() {
                 match frame {
                     Frame::Array(items) => {
@@ -89,16 +106,11 @@ impl Parser<'_> {
                 }
                 stack.pop();
             }
-            self.space();
-            return if self.rest.is_empty() {
-                Ok(value)
-            } else {
-                Err(error("$", "extra text after JSON value"))
-            };
+            return Ok(value);
         }
     }
 
-    fn start_value(&mut self, stack: &mut Vec<Frame>) -> Result<Json, DecodeError> {
+    fn start_value(&mut self, stack: &mut Vec<Frame>, limit: usize) -> Result<Json, DecodeError> {
         loop {
             if self.eat('[') {
                 if self.eat(']') {
@@ -135,6 +147,9 @@ impl Parser<'_> {
                         }))
                     }
                 };
+            }
+            if stack.len() > limit {
+                return Err(error("$", format!("nested deeper than {limit} levels")));
             }
         }
     }

@@ -67,28 +67,27 @@ impl Tool {
                 )
             }
             Self::Discover => (
-                "Discover source units and commit their interfaces.",
+                "Discover units and commit their ids.",
                 object(json!({}), &[]),
             ),
             Self::Record => (
                 "Record the named units, or all discovered units if omitted.",
                 object(json!({"units":{"type":"array", "items":string()}}), &[]),
             ),
-            Self::Scaffold => ("Scaffold a target unit from its interface.", unit()),
+            Self::Scaffold => ("Scaffold a target unit.", unit()),
             Self::Verify => (
                 "Replay a unit's baseline and report any differences.",
                 unit(),
             ),
             Self::Propose => (
-                "Request user review of a mismatch or a baseline replacement.",
+                "Submit a candidate migration contract for user review (set-contract).",
                 object(
                     json!({
                         "unit":string(),
-                        "action":{"type":"string", "enum":["accept", "re-record"]},
-                        "case_id":{"type":"string", "description":"Required for accept; omit for re-record."},
+                        "contract":{"type":"string", "description":"The contract document as JSON text."},
                         "reason":string(),
                     }),
-                    &["unit", "action", "reason"],
+                    &["unit", "contract", "reason"],
                 ),
             ),
             Self::Gate => ("Run the verification gate and record its outcome.", unit()),
@@ -116,8 +115,7 @@ impl Tool {
             Self::Verify => Request::Verify(args.unit()?),
             Self::Propose => Request::Propose(ProposeRequest {
                 unit: args.required("unit")?,
-                action: args.required("action")?,
-                case_id: args.optional("case_id")?,
+                contract: args.required("contract")?,
                 reason: args.required("reason")?,
             }),
             Self::Gate => Request::Gate(args.unit()?),

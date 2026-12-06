@@ -1,6 +1,6 @@
 //! Repository state (ADR-019). Owned by the state slice.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::str::FromStr;
 
@@ -82,13 +82,13 @@ impl FromStr for Session {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Action {
-    /// Accept precisely one actual observation.
-    Accept,
-    /// Permit replacing the named baseline.
+    /// Publish a staged candidate baseline set, replacing the cited record (or none).
     ReRecord,
+    /// Activate a candidate migration contract.
+    SetContract,
 }
 
-/// A proposal; it confers no authority without a subsequent authentic approval.
+/// A proposal; it confers no authority without a subsequent trusted approval.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Proposal {
@@ -96,32 +96,44 @@ pub struct Proposal {
     pub id: String,
     /// RFC 3339 UTC time.
     pub at: String,
-    /// Unit id.
+    /// Scope (unit id).
     pub unit: String,
-    /// Baseline the proposal applies to.
-    pub trace_hash: String,
     /// What the proposal asks to permit.
     pub action: Action,
-    /// Required for `accept`, absent for `re-record`.
+    /// `re-record`: digest of the staged candidate baseline set.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
-    pub case_id: Option<String>,
-    /// Exact actual observation covered by an `accept`.
+    pub candidate: Option<String>,
+    /// `re-record`: sequence of the trusted record event replaced, or null if none.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
-    pub observation_digest: Option<String>,
+    pub replaces: Option<Option<u64>>,
+    /// `set-contract`: digest of the candidate contract.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub contract_digest: Option<String>,
+    /// `set-contract`: digest of the active contract when proposed, or null on first adoption.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub prior_contract_digest: Option<Option<String>>,
     /// Explanation presented to the user.
     pub reason: String,
 }
 
 impl Proposal {
-    /// Digest of the complete canonical proposal event.
+    /// Digest of the complete canonical proposal event body.
     pub fn digest(&self) -> String {
         digest(Event::Propose(self.clone()).to_canonical())
     }
@@ -129,17 +141,34 @@ impl Proposal {
     fn validate(&self) -> Result<(), ApiError> {
         require(proposal_id(&self.id), "invalid proposal id")?;
         require(utc(&self.at), "invalid UTC time")?;
-        require(is_digest(&self.trace_hash), "invalid trace digest")?;
         require(
             match self.action {
-                Action::Accept => {
-                    self.case_id.as_deref().is_some_and(is_digest)
-                        && self.observation_digest.as_deref().is_some_and(is_digest)
+                Action::ReRecord => {
+                    self.candidate.as_deref().is_some_and(is_digest)
+                        && self.replaces.is_some()
+                        && self.contract_digest.is_none()
+                        && self.prior_contract_digest.is_none()
                 }
-                Action::ReRecord => self.case_id.is_none() && self.observation_digest.is_none(),
+                Action::SetContract => {
+                    self.contract_digest.as_deref().is_some_and(is_digest)
+                        && self
+                            .prior_contract_digest
+                            .as_ref()
+                            .is_some_and(|prior| prior.as_deref().is_none_or(is_digest))
+                        && self.candidate.is_none()
+                        && self.replaces.is_none()
+                }
             },
             "invalid fields for proposal action",
         )
+    }
+
+    /// The object the proposal stages: the candidate baseline set or contract.
+    pub fn artifact(&self) -> &str {
+        self.candidate
+            .as_deref()
+            .or(self.contract_digest.as_deref())
+            .expect("validated proposal stages an artifact")
     }
 }
 
@@ -155,15 +184,15 @@ pub struct Decision {
     pub at: String,
 }
 
-/// Evidence for one committed baseline.
+/// One baseline publication.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordEntry {
-    /// Unit id.
+    /// Scope (unit id).
     pub unit: String,
-    /// Canonical trace digest.
-    pub trace_hash: String,
-    /// Single-use approval consumed to replace the previous baseline, when required.
+    /// Digest of the canonical baseline set.
+    pub baseline: String,
+    /// The approved `re-record` proposal consumed by this publication, when required.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
@@ -172,39 +201,27 @@ pub struct RecordEntry {
     pub approval: Option<String>,
 }
 
-/// One atomic recording commit, possibly containing multiple baselines.
+/// One atomic batch of baseline publications with distinct scopes.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordEvent {
     /// RFC 3339 UTC time.
     pub at: String,
-    /// Traces committed together, in request order.
-    pub traces: Vec<RecordEntry>,
+    /// Publications in request order.
+    pub baselines: Vec<RecordEntry>,
 }
 
-/// A discovery commit.
+/// A discovery commit: the complete set of distinct opaque unit ids.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiscoverEvent {
     /// RFC 3339 UTC time.
     pub at: String,
-    /// Canonical IDL digest.
-    pub idl_hash: String,
+    /// Unit ids in discovery order.
+    pub units: Vec<String>,
 }
 
-/// Gate comparison counts; unavailable results count as neither matched nor accepted.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct GateCounts {
-    /// Number of baseline cases.
-    pub cases: usize,
-    /// Cases whose observations matched.
-    pub matched: usize,
-    /// Mismatches covered by an approval.
-    pub accepted: usize,
-}
-
-/// Evidence carried by a signed gate log line.
+/// Evidence carried by a signed gate log line. The report object holds the details.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GateEvent {
@@ -212,79 +229,90 @@ pub struct GateEvent {
     pub unit: String,
     /// RFC 3339 UTC time.
     pub at: String,
-    /// Whether all gate steps passed.
+    /// The kernel verdict.
     pub passed: bool,
-    /// Digest of the current IDL unit, session, and role identities.
+    /// Digest of the scope, session and role identities.
     pub context: String,
-    /// Committed baseline digest, if there was one.
+    /// Trusted baseline set used, if resolved.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
-    pub trace_hash: Option<String>,
-    /// Source revision observed at the start of the gate, if available.
+    pub baseline: Option<String>,
+    /// Active approved contract used; absent for the implicit all-preserve contract.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub contract: Option<String>,
+    /// Original revision at the start of the gate, if available.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
     pub source_revision: Option<String>,
-    /// Target revision built by the gate, if available.
+    /// Target revision prepared by the gate, if available.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
     pub target_revision: Option<String>,
-    /// Digest of the canonical sorted array of distinct proposal digests used by the gate.
-    pub approvals_digest: String,
-    /// Proposal ids of the distinct accepts used, sorted lexically.
-    pub approvals_used: Vec<String>,
-    /// Stale accept case ids in trace order; advisory only.
-    pub stale_accepts: Vec<String>,
-    /// Cases recorded, matched, and accepted.
-    pub counts: GateCounts,
+    /// The frozen plan, if built.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub plan: Option<String>,
+    /// The full port observation records in receipt order, if replay was reached.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub observations: Option<String>,
+    /// The evidence report.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub report: Option<String>,
+    /// Outcome counts by status.
+    pub counts: BTreeMap<String, u64>,
     /// Failures, empty on a pass.
     pub reasons: Vec<String>,
 }
 
 impl GateEvent {
-    /// Digest the canonical sorted array of distinct proposal digests actually used.
-    pub fn approvals_digest(digests: BTreeSet<String>) -> String {
-        digest(canonical(&digests))
-    }
-
     fn validate(&self) -> Result<(), ApiError> {
         require(utc(&self.at), "invalid UTC time")?;
         require(
-            self.trace_hash.as_deref().is_none_or(is_digest)
-                && is_digest(&self.context)
-                && is_digest(&self.approvals_digest),
+            is_digest(&self.context)
+                && [
+                    &self.baseline,
+                    &self.contract,
+                    &self.plan,
+                    &self.observations,
+                    &self.report,
+                ]
+                .into_iter()
+                .all(|d| d.as_deref().is_none_or(is_digest)),
             "invalid gate digest",
-        )?;
-        let checked = self.counts.matched.checked_add(self.counts.accepted);
-        require(
-            checked.is_some_and(|n| n <= self.counts.cases),
-            "invalid gate counts",
-        )?;
-        require(
-            self.approvals_used.len() == self.counts.accepted
-                && self.approvals_used.iter().all(|id| proposal_id(id))
-                && self.approvals_used.windows(2).all(|ids| ids[0] < ids[1])
-                && self.stale_accepts.iter().all(|id| is_digest(id))
-                && self.stale_accepts.iter().collect::<BTreeSet<_>>().len()
-                    == self.stale_accepts.len(),
-            "invalid gate approvals or stale accepts",
         )?;
         require(
             if self.passed {
                 self.reasons.is_empty()
-                    && self.trace_hash.is_some()
+                    && self.baseline.is_some()
                     && self.source_revision.is_some()
                     && self.target_revision.is_some()
-                    && self.counts.cases > 0
-                    && checked == Some(self.counts.cases)
+                    && self.plan.is_some()
+                    && self.observations.is_some()
+                    && self.report.is_some()
             } else {
                 !self.reasons.is_empty()
             },

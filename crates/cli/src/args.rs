@@ -1,7 +1,7 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use ata_types::state::{Action, RoleBinding};
-use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
+use ata_types::state::RoleBinding;
+use clap::{ArgGroup, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "ata", version, about = "Migrate code with verified behavior")]
@@ -30,22 +30,21 @@ pub(crate) enum Command {
         #[arg(long)]
         out: String,
     },
-    /// Discover and commit the source interfaces.
+    /// Discover and commit the unit ids.
     Discover,
-    /// Record baselines, for all discovered units if none are specified.
+    /// Record baselines, for all discovered units if none are specified. Replacements and
+    /// first publications after recovery are staged as proposals for `decide`.
     Record { units: Vec<String> },
     /// Scaffold a port in the target workspace.
     Scaffold { unit: String },
     /// Build and compare the port against the recorded baseline.
     Verify { unit: String },
-    /// Propose accepting a difference or replacing a baseline.
+    /// Propose a migration contract (set-contract) for user review.
     Propose {
         unit: String,
-        #[arg(long, value_enum)]
-        action: ProposalAction,
-        /// Case to accept; absent for re-record.
+        /// Contract document file.
         #[arg(long)]
-        case_id: Option<String>,
+        contract: PathBuf,
         /// Explanation the user will review.
         #[arg(long)]
         reason: String,
@@ -59,6 +58,8 @@ pub(crate) enum Command {
         #[arg(long)]
         reject: bool,
     },
+    /// Interactively authorize a new trusted history suffix after authority was lost.
+    Recover,
     /// Reproduce the baseline and attest whether all verification checks pass.
     Gate { unit: String },
     /// Show verification status and its reasons for one or all units.
@@ -73,21 +74,6 @@ pub(crate) enum Command {
         #[arg(last = true, required = true, num_args = 1.., allow_hyphen_values = true)]
         agent: Vec<OsString>,
     },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum ProposalAction {
-    Accept,
-    ReRecord,
-}
-
-impl From<ProposalAction> for Action {
-    fn from(action: ProposalAction) -> Self {
-        match action {
-            ProposalAction::Accept => Self::Accept,
-            ProposalAction::ReRecord => Self::ReRecord,
-        }
-    }
 }
 
 fn role_binding(input: &str) -> Result<RoleBinding, &'static str> {

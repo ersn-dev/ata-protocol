@@ -1,67 +1,606 @@
 {
-  "$comment": "A pending proposal has no authority. User approval covers exactly the proposed observation, and a stale approval is advisory after the port matches.",
+  "$comment": "A pending contract proposal has no authority. Only a user-approved contract turns a must-change point into an assertion against its expectation; the baseline stays the original evidence and a port that keeps the old value then fails.",
   "source": {
-    "units": [{"id":"inc","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true},"cases":[{"args":[1],"result":{"ok":2}}]}]
+    "units": [
+      {
+        "id": "inc",
+        "params": [
+          {
+            "name": "n",
+            "type": {
+              "type": "int",
+              "bits": 32,
+              "signed": true
+            }
+          }
+        ],
+        "returns": {
+          "type": "int",
+          "bits": 32,
+          "signed": true
+        },
+        "cases": [
+          {
+            "args": [
+              1
+            ],
+            "result": {
+              "ok": 2
+            }
+          }
+        ]
+      }
+    ]
   },
   "steps": [
     {
-      "argv": ["init","--source","fake:fake-src","--target","fake:fake-dst","--out","port","--json"], "exit": 0,
-      "json": {"session":{"schema":"urn:ata-protocol:schema:session:0","repo_id":"$repo_id","source":{"plugin":"fake","role":"fake-src"},"target":{"plugin":"fake","role":"fake-dst"},"out":"port"}}
+      "argv": [
+        "init",
+        "--source",
+        "fake:fake-src",
+        "--target",
+        "fake:fake-dst",
+        "--out",
+        "port",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "session": {
+          "out": "port",
+          "repo_id": "$repo_id",
+          "schema": "urn:ata-protocol:schema:session:0",
+          "source": {
+            "plugin": "fake",
+            "role": "fake-src"
+          },
+          "target": {
+            "plugin": "fake",
+            "role": "fake-dst"
+          }
+        }
+      }
     },
     {
-      "argv": ["discover","--json"], "exit": 0,
-      "json": {"idl":{"schema":"urn:ata-protocol:schema:idl:0","units":[{"id":"inc","kind":"function","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true}}]}}
+      "argv": [
+        "discover",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "units": [
+          "inc"
+        ]
+      }
     },
     {
-      "argv": ["record","inc","--json"], "exit": 0,
-      "json": {"recorded":[{"unit":"inc","trace_hash":"$digest"}]},
-      "capture": {"baseline":"/recorded/0/trace_hash"}
+      "argv": [
+        "record",
+        "inc",
+        "--json"
+      ],
+      "capture": {
+        "baseline": "/recorded/0/baseline"
+      },
+      "exit": 0,
+      "json": {
+        "pending": [],
+        "recorded": [
+          {
+            "baseline": "$digest",
+            "unit": "inc"
+          }
+        ]
+      }
     },
     {
-      "argv": ["scaffold","inc","--json"], "exit": 0,
-      "json": {"files":["fa9383a4bc9106e8f9d975a803a6f700.json"]},
-      "capture": {"port":"/files/0"}
-    },
-    {"file":{"path":"port/${port}","write":{"unit":"inc","table":[{"args":[1],"observation":{"result":{"ok":8}}}]}}},
-    {
-      "argv": ["verify","inc","--json"], "exit": 1,
-      "json": {"baseline_authenticated":true,"target_revision":"$digest","report":{"cases":[{"case_id":"$digest","status":"mismatch","diffs":[{"path":"$.result.ok","kind":"value","expected":"2","actual":"8"}]}],"unexpected":[],"stale_accepts":[]}},
-      "capture": {"case":"/report/cases/0/case_id","revision":"/target_revision"}
-    },
-    {
-      "argv": ["propose","inc","--action","accept","--case-id","${case}","--reason","An intentional change","--json"], "exit": 0,
-      "json": {"proposal":{"id":"d-1","at":"$timestamp","unit":"inc","trace_hash":"${baseline}","action":"accept","case_id":"${case}","observation_digest":"$digest","reason":"An intentional change"}}
-    },
-    {
-      "argv": ["decide","d-1","--approve","--json"], "exit": 2,
-      "json": {"code":"invalid_request","message":"$message"}
+      "argv": [
+        "scaffold",
+        "inc",
+        "--json"
+      ],
+      "capture": {
+        "port": "/files/0"
+      },
+      "exit": 0,
+      "json": {
+        "files": [
+          "fa9383a4bc9106e8f9d975a803a6f700.json"
+        ]
+      }
     },
     {
-      "argv": ["gate","inc","--json"], "exit": 1,
-      "json": {"event":{"at":"$timestamp","unit":"inc","passed":false,"context":"$digest","trace_hash":"${baseline}","source_revision":"$digest","target_revision":"${revision}","approvals_digest":"$digest","approvals_used":[],"stale_accepts":[],"counts":{"cases":1,"matched":0,"accepted":0},"reasons":"$messages"}},
-      "capture": {"context":"/event/context","source_revision":"/event/source_revision"}
+      "file": {
+        "path": "port/${port}",
+        "write": {
+          "unit": "inc",
+          "table": [
+            {
+              "args": [
+                1
+              ],
+              "observation": {
+                "result": {
+                  "ok": 8
+                }
+              }
+            }
+          ]
+        }
+      }
     },
     {
-      "decision": {"proposal":"d-1","approve":true}, "exit": 0,
-      "json": {"decision":{"proposal":"d-1","proposal_digest":"$digest","at":"$timestamp"}}
+      "argv": [
+        "verify",
+        "inc",
+        "--json"
+      ],
+      "capture": {
+        "scenario": "/report/points/0/scenario_id",
+        "revision": "/target_revision"
+      },
+      "exit": 1,
+      "json": {
+        "baseline": "${baseline}",
+        "contract": null,
+        "report": {
+          "counts": {
+            "mismatch": 1
+          },
+          "kind": "visible",
+          "points": [
+            {
+              "baseline": {
+                "result": {
+                  "ok": 2
+                }
+              },
+              "baseline_kind": "reproduced",
+              "outcomes": [
+                {
+                  "category": "preserve",
+                  "differences": [
+                    {
+                      "actual": "8",
+                      "expected": "2",
+                      "kind": "value",
+                      "path": "after-call:$.result.ok"
+                    }
+                  ],
+                  "status": "mismatch"
+                }
+              ],
+              "point": "after-call",
+              "port": {
+                "result": {
+                  "ok": 8
+                }
+              },
+              "scenario_id": "$digest"
+            }
+          ],
+          "unexpected": [],
+          "warnings": []
+        },
+        "target_revision": "$digest"
+      }
     },
     {
-      "argv": ["gate","inc","--json"], "exit": 0,
-      "json": {"event":{"at":"$timestamp","unit":"inc","passed":true,"context":"${context}","trace_hash":"${baseline}","source_revision":"${source_revision}","target_revision":"${revision}","approvals_digest":"$digest","approvals_used":["d-1"],"stale_accepts":[],"counts":{"cases":1,"matched":0,"accepted":1},"reasons":[]}}
+      "file": {
+        "path": "contract.json",
+        "write": {
+          "schema": "urn:ata-protocol:schema:contract:0",
+          "scope": "inc",
+          "version": 1,
+          "compare": {
+            "key_order": true,
+            "messages": false
+          },
+          "rules": {
+            "new-value": {
+              "category": "must-change",
+              "selector": {
+                "scenario": "${scenario}",
+                "path": "after-call:$.result.ok"
+              },
+              "expected": {
+                "result": {
+                  "ok": 8
+                }
+              }
+            }
+          }
+        }
+      }
     },
-    {"file":{"path":"port/${port}","write":{"unit":"inc","table":[{"args":[1],"observation":{"result":{"ok":2}}}]}}},
     {
-      "argv": ["verify","inc","--json"], "exit": 0,
-      "json": {"baseline_authenticated":true,"target_revision":"$digest","report":{"cases":[{"case_id":"${case}","status":"match","diffs":[]}],"unexpected":[],"stale_accepts":["${case}"]}},
-      "capture": {"new_revision":"/target_revision"}
+      "argv": [
+        "propose",
+        "inc",
+        "--contract",
+        "contract.json",
+        "--reason",
+        "An intentional change",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "proposal": {
+          "action": "set-contract",
+          "at": "$timestamp",
+          "contract_digest": "$digest",
+          "id": "d-1",
+          "prior_contract_digest": null,
+          "reason": "An intentional change",
+          "unit": "inc"
+        }
+      }
     },
     {
-      "argv": ["gate","inc","--json"], "exit": 0,
-      "json": {"event":{"at":"$timestamp","unit":"inc","passed":true,"context":"${context}","trace_hash":"${baseline}","source_revision":"${source_revision}","target_revision":"${new_revision}","approvals_digest":"$digest","approvals_used":[],"stale_accepts":["${case}"],"counts":{"cases":1,"matched":1,"accepted":0},"reasons":[]}}
+      "argv": [
+        "decide",
+        "d-1",
+        "--approve",
+        "--json"
+      ],
+      "exit": 2,
+      "json": {
+        "code": "invalid_request",
+        "message": "$message"
+      }
     },
     {
-      "argv": ["status","inc","--json"], "exit": 0,
-      "json": {"units":[{"unit":"inc","status":"verified","reasons":[],"unverifiable_decisions":[]}]}
+      "argv": [
+        "gate",
+        "inc",
+        "--json"
+      ],
+      "capture": {
+        "context": "/event/context",
+        "source_revision": "/event/source_revision"
+      },
+      "exit": 1,
+      "json": {
+        "event": {
+          "at": "$timestamp",
+          "baseline": "${baseline}",
+          "context": "$digest",
+          "counts": {
+            "mismatch": 1
+          },
+          "observations": "$digest",
+          "passed": false,
+          "plan": "$digest",
+          "reasons": [
+            "mismatches outside the approved contract"
+          ],
+          "report": "$digest",
+          "source_revision": "$digest",
+          "target_revision": "${revision}",
+          "unit": "inc"
+        },
+        "report": {
+          "counts": {
+            "mismatch": 1
+          },
+          "kind": "visible",
+          "points": [
+            {
+              "baseline": {
+                "result": {
+                  "ok": 2
+                }
+              },
+              "baseline_kind": "reproduced",
+              "outcomes": [
+                {
+                  "category": "preserve",
+                  "differences": [
+                    {
+                      "actual": "8",
+                      "expected": "2",
+                      "kind": "value",
+                      "path": "after-call:$.result.ok"
+                    }
+                  ],
+                  "status": "mismatch"
+                }
+              ],
+              "point": "after-call",
+              "port": {
+                "result": {
+                  "ok": 8
+                }
+              },
+              "scenario_id": "${scenario}"
+            }
+          ],
+          "unexpected": [],
+          "warnings": []
+        }
+      }
+    },
+    {
+      "decision": {
+        "proposal": "d-1",
+        "approve": true
+      },
+      "exit": 0,
+      "json": {
+        "decision": {
+          "at": "$timestamp",
+          "proposal": "d-1",
+          "proposal_digest": "$digest"
+        }
+      }
+    },
+    {
+      "argv": [
+        "gate",
+        "inc",
+        "--json"
+      ],
+      "capture": {
+        "contract": "/event/contract"
+      },
+      "exit": 0,
+      "json": {
+        "event": {
+          "at": "$timestamp",
+          "baseline": "${baseline}",
+          "context": "${context}",
+          "contract": "$digest",
+          "counts": {
+            "match": 1,
+            "meets-new-expectation": 1
+          },
+          "observations": "$digest",
+          "passed": true,
+          "plan": "$digest",
+          "reasons": [],
+          "report": "$digest",
+          "source_revision": "${source_revision}",
+          "target_revision": "${revision}",
+          "unit": "inc"
+        },
+        "report": {
+          "counts": {
+            "match": 1,
+            "meets-new-expectation": 1
+          },
+          "kind": "visible",
+          "points": [
+            {
+              "baseline": {
+                "result": {
+                  "ok": 2
+                }
+              },
+              "baseline_kind": "reproduced",
+              "outcomes": [
+                {
+                  "category": "must-change",
+                  "expectation": {
+                    "result": {
+                      "ok": 8
+                    }
+                  },
+                  "path": "after-call:$.result.ok",
+                  "rule_id": "new-value",
+                  "status": "meets-new-expectation"
+                },
+                {
+                  "category": "preserve",
+                  "status": "match"
+                }
+              ],
+              "point": "after-call",
+              "port": {
+                "result": {
+                  "ok": 8
+                }
+              },
+              "scenario_id": "${scenario}"
+            }
+          ],
+          "unexpected": [],
+          "warnings": []
+        }
+      }
+    },
+    {
+      "file": {
+        "path": "port/${port}",
+        "write": {
+          "unit": "inc",
+          "table": [
+            {
+              "args": [
+                1
+              ],
+              "observation": {
+                "result": {
+                  "ok": 2
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "argv": [
+        "verify",
+        "inc",
+        "--json"
+      ],
+      "exit": 1,
+      "json": {
+        "baseline": "${baseline}",
+        "contract": "${contract}",
+        "report": {
+          "counts": {
+            "match": 1,
+            "mismatch": 1
+          },
+          "kind": "visible",
+          "points": [
+            {
+              "baseline": {
+                "result": {
+                  "ok": 2
+                }
+              },
+              "baseline_kind": "reproduced",
+              "outcomes": [
+                {
+                  "category": "must-change",
+                  "differences": [
+                    {
+                      "actual": "2",
+                      "expected": "8",
+                      "kind": "value",
+                      "path": "after-call:$.result.ok"
+                    }
+                  ],
+                  "expectation": {
+                    "result": {
+                      "ok": 8
+                    }
+                  },
+                  "path": "after-call:$.result.ok",
+                  "rule_id": "new-value",
+                  "status": "mismatch"
+                },
+                {
+                  "category": "preserve",
+                  "status": "match"
+                }
+              ],
+              "point": "after-call",
+              "port": {
+                "result": {
+                  "ok": 2
+                }
+              },
+              "scenario_id": "${scenario}"
+            }
+          ],
+          "unexpected": [],
+          "warnings": []
+        },
+        "target_revision": "$digest"
+      }
+    },
+    {
+      "file": {
+        "path": "port/${port}",
+        "write": {
+          "unit": "inc",
+          "table": [
+            {
+              "args": [
+                1
+              ],
+              "observation": {
+                "result": {
+                  "ok": 8
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "argv": [
+        "gate",
+        "inc",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "event": {
+          "at": "$timestamp",
+          "baseline": "${baseline}",
+          "context": "${context}",
+          "contract": "${contract}",
+          "counts": {
+            "match": 1,
+            "meets-new-expectation": 1
+          },
+          "observations": "$digest",
+          "passed": true,
+          "plan": "$digest",
+          "reasons": [],
+          "report": "$digest",
+          "source_revision": "${source_revision}",
+          "target_revision": "${revision}",
+          "unit": "inc"
+        },
+        "report": {
+          "counts": {
+            "match": 1,
+            "meets-new-expectation": 1
+          },
+          "kind": "visible",
+          "points": [
+            {
+              "baseline": {
+                "result": {
+                  "ok": 2
+                }
+              },
+              "baseline_kind": "reproduced",
+              "outcomes": [
+                {
+                  "category": "must-change",
+                  "expectation": {
+                    "result": {
+                      "ok": 8
+                    }
+                  },
+                  "path": "after-call:$.result.ok",
+                  "rule_id": "new-value",
+                  "status": "meets-new-expectation"
+                },
+                {
+                  "category": "preserve",
+                  "status": "match"
+                }
+              ],
+              "point": "after-call",
+              "port": {
+                "result": {
+                  "ok": 8
+                }
+              },
+              "scenario_id": "${scenario}"
+            }
+          ],
+          "unexpected": [],
+          "warnings": []
+        }
+      }
+    },
+    {
+      "argv": [
+        "status",
+        "inc",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "units": [
+          {
+            "contract": "${contract}",
+            "reasons": [],
+            "status": "verified",
+            "unit": "inc",
+            "unverifiable_decisions": []
+          }
+        ]
+      }
     }
   ]
 }

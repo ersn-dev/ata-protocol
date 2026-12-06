@@ -21,6 +21,7 @@ const TIMEOUT: Duration = Duration::from_secs(300);
 pub struct Plugin {
     manifest: Manifest,
     transport: Rc<RefCell<Transport>>,
+    units: roles::Units,
 }
 
 impl Plugin {
@@ -73,6 +74,7 @@ impl Plugin {
         Ok(Self {
             manifest,
             transport: Rc::new(RefCell::new(transport)),
+            units: Rc::default(),
         })
     }
 
@@ -84,7 +86,13 @@ impl Plugin {
             .iter()
             .find(|r| r.id == role && r.kind == manifest::Kind::Source)
             .ok_or_else(|| failure(format!("no source role {role:?} in the plugin manifest")))?;
-        PluginSource::new(self.transport.clone(), self.manifest.identity(entry), root)
+        PluginSource::new(
+            self.transport.clone(),
+            self.manifest.identity(entry),
+            entry.lang.clone(),
+            root,
+            self.units.clone(),
+        )
     }
 
     /// Bind a declared target role to absolute repository and output paths.
@@ -100,11 +108,19 @@ impl Plugin {
             .iter()
             .find(|r| r.id == role && matches!(r.kind, manifest::Kind::Target { .. }))
             .ok_or_else(|| failure(format!("no target role {role:?} in the plugin manifest")))?;
+        let source = self
+            .manifest
+            .roles
+            .iter()
+            .find(|r| r.kind == manifest::Kind::Source)
+            .map(|r| r.id.clone());
         PluginTarget::new(
             self.transport.clone(),
             self.manifest.identity(entry),
             root,
             out,
+            self.units.clone(),
+            source,
         )
     }
 }

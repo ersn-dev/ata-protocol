@@ -41,29 +41,9 @@
         "operation": "discover",
         "request": {},
         "response": {
-          "idl": {
-            "schema": "urn:ata-protocol:schema:idl:0",
-            "units": [
-              {
-                "id": "a/λ",
-                "kind": "function",
-                "params": [
-                  {
-                    "name": "x",
-                    "type": {
-                      "type": "int",
-                      "bits": 32,
-                      "signed": true
-                    }
-                  }
-                ],
-                "returns": {
-                  "type": "string"
-                },
-                "x-note": "kept"
-              }
-            ]
-          }
+          "units": [
+            "a/λ"
+          ]
         }
       }
     },
@@ -76,7 +56,8 @@
           "units": []
         },
         "response": {
-          "recorded": []
+          "recorded": [],
+          "pending": []
         }
       }
     },
@@ -102,7 +83,8 @@
           "unit": "a"
         },
         "response": {
-          "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\"}\n"
+          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "text": "{\"schema\":\"urn:ata-protocol:schema:baseline:0\"}"
         }
       }
     },
@@ -116,36 +98,97 @@
         },
         "response": {
           "target_revision": "r2",
-          "baseline_authenticated": false,
+          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
           "report": {
-            "cases": [
+            "kind": "visible",
+            "counts": {
+              "match": 1,
+              "meets-new-expectation": 1,
+              "out-of-scope": 1
+            },
+            "points": [
               {
-                "case_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-                "status": "mismatch",
-                "diffs": [
+                "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "point": "rejected",
+                "outcomes": [
                   {
-                    "path": "$.result.ok",
-                    "kind": "value",
-                    "expected": "1",
-                    "actual": "2"
+                    "category": "out-of-scope",
+                    "status": "out-of-scope",
+                    "rule_id": "request-id",
+                    "path": "rejected:$.result.ok{\"id\"}"
+                  },
+                  {
+                    "category": "must-change",
+                    "status": "meets-new-expectation",
+                    "rule_id": "status",
+                    "path": "rejected:$.result.ok{\"status\"}",
+                    "expectation": {
+                      "result": {
+                        "ok": {
+                          "$map": [
+                            [
+                              "status",
+                              422
+                            ]
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "category": "preserve",
+                    "status": "match"
                   }
-                ]
+                ],
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "status",
+                          500
+                        ],
+                        [
+                          "id",
+                          "req-2"
+                        ]
+                      ]
+                    }
+                  }
+                },
+                "port": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "status",
+                          422
+                        ],
+                        [
+                          "id",
+                          "p-2"
+                        ]
+                      ]
+                    }
+                  }
+                }
               }
             ],
             "unexpected": [],
-            "stale_accepts": []
+            "warnings": []
           }
         }
       }
     },
     {
-      "name": "propose accept without a case",
+      "name": "propose without a contract",
       "valid": false,
       "exchange": {
         "operation": "propose",
         "request": {
           "unit": "a",
-          "action": "accept",
           "reason": "r"
         }
       }
@@ -157,8 +200,7 @@
         "operation": "propose",
         "request": {
           "unit": "a/λ",
-          "action": "accept",
-          "case_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:0\"}",
           "reason": "Reviewed difference"
         },
         "response": {
@@ -166,10 +208,9 @@
             "id": "d-1",
             "at": "2026-12-04T10:11:12Z",
             "unit": "a/λ",
-            "trace_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "action": "accept",
-            "case_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-            "observation_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "action": "set-contract",
+            "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "prior_contract_digest": null,
             "reason": "Reviewed difference"
           }
         }
@@ -188,13 +229,15 @@
             "id": "d-1",
             "at": "2026-12-04T10:11:12Z",
             "unit": "a/λ",
-            "trace_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "action": "accept",
-            "case_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-            "observation_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "action": "set-contract",
+            "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "prior_contract_digest": null,
             "reason": "Reviewed difference"
           },
-          "proposal_digest": "sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5"
+          "proposal_digest": "sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5",
+          "review": [
+            "scope: a/λ"
+          ]
         }
       }
     },
@@ -229,6 +272,17 @@
       }
     },
     {
+      "name": "recover",
+      "valid": true,
+      "exchange": {
+        "operation": "recover",
+        "request": {},
+        "response": {
+          "recovered": "rollback"
+        }
+      }
+    },
+    {
       "name": "passing gate",
       "valid": true,
       "exchange": {
@@ -242,20 +296,98 @@
             "at": "2026-12-04T10:11:12Z",
             "passed": true,
             "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-            "trace_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
             "source_revision": "r1",
             "target_revision": "r2",
-            "approvals_digest": "sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4",
-            "approvals_used": [
-              "d-1"
-            ],
-            "stale_accepts": [],
+            "plan": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "observations": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "report": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "counts": {
-              "cases": 2,
-              "matched": 1,
-              "accepted": 1
+              "match": 1,
+              "meets-new-expectation": 1,
+              "out-of-scope": 1
             },
             "reasons": []
+          },
+          "report": {
+            "kind": "visible",
+            "counts": {
+              "match": 1,
+              "meets-new-expectation": 1,
+              "out-of-scope": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "point": "rejected",
+                "outcomes": [
+                  {
+                    "category": "out-of-scope",
+                    "status": "out-of-scope",
+                    "rule_id": "request-id",
+                    "path": "rejected:$.result.ok{\"id\"}"
+                  },
+                  {
+                    "category": "must-change",
+                    "status": "meets-new-expectation",
+                    "rule_id": "status",
+                    "path": "rejected:$.result.ok{\"status\"}",
+                    "expectation": {
+                      "result": {
+                        "ok": {
+                          "$map": [
+                            [
+                              "status",
+                              422
+                            ]
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "category": "preserve",
+                    "status": "match"
+                  }
+                ],
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "status",
+                          500
+                        ],
+                        [
+                          "id",
+                          "req-2"
+                        ]
+                      ]
+                    }
+                  }
+                },
+                "port": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "status",
+                          422
+                        ],
+                        [
+                          "id",
+                          "p-2"
+                        ]
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "unexpected": [],
+            "warnings": []
           }
         }
       }
@@ -274,20 +406,13 @@
             "at": "2026-12-04T10:11:12Z",
             "passed": false,
             "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-            "approvals_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-            "approvals_used": [],
-            "stale_accepts": [
-              "sha256:2222222222222222222222222222222222222222222222222222222222222222"
-            ],
-            "counts": {
-              "cases": 0,
-              "matched": 0,
-              "accepted": 0
-            },
+            "report": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "counts": {},
             "reasons": [
-              "no committed baseline"
+              "no trusted baseline for this scope"
             ]
-          }
+          },
+          "report": null
         }
       }
     },
@@ -305,22 +430,22 @@
             "at": "2026-12-04T10:11:12Z",
             "passed": true,
             "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-            "trace_hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
             "source_revision": "r1",
             "target_revision": "r2",
-            "approvals_digest": "sha256:9c27c4b226fbbb405ed4b327ca7bf1b8355ece36a8bb9d716e7c2d3c23adecb4",
-            "approvals_used": [
-              "d-1"
-            ],
-            "stale_accepts": [],
+            "plan": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "observations": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "report": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "counts": {
-              "cases": 2,
-              "matched": 1,
-              "accepted": 1
+              "match": 1,
+              "meets-new-expectation": 1,
+              "out-of-scope": 1
             },
             "reasons": [],
-            "sig": "hmac-sha256:3ed39bc7152855558a9d6c763a5e1f38f152ab9de599c7b59d01e4e57e13a916"
-          }
+            "sig": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "report": null
         }
       }
     },
@@ -340,7 +465,8 @@
               ],
               "unverifiable_decisions": [
                 "d-1"
-              ]
+              ],
+              "contract": null
             }
           ]
         }
@@ -354,7 +480,7 @@
         "request": {},
         "error": {
           "code": "unverifiable_history",
-          "message": "a passing recovery gate is required for this evidence"
+          "message": "local history cannot be authenticated; the user must authorize recovery"
         }
       }
     },

@@ -6,10 +6,9 @@ use std::{error::Error, fmt, path::PathBuf};
 
 use ata_types::{
     api::{ApiError, ErrorCode, KernelApi, RecordRequest, UnitRequest},
-    compare::{CompareReport, Status},
-    idl::Unit,
+    baseline::BaselineSet,
+    compare::CompareReport,
     state::GateEvent,
-    trace::Trace,
 };
 
 pub use agent::{AgentError, AgentInvoker, AgentOutcome, AgentTask, CommandAgent};
@@ -96,76 +95,70 @@ impl Orchestrator {
         max_attempts: usize,
     ) -> Result<PortReport, PortError> {
         validate_attempts(max_attempts)?;
-        let idl = self.kernel.discover()?.idl;
-        let unit = idl
-            .units
-            .into_iter()
-            .find(|candidate| candidate.id == unit)
-            .ok_or_else(|| ApiError {
+        if !self.kernel.discover()?.units.contains(&unit) {
+            return Err(ApiError {
                 code: ErrorCode::UnknownUnit,
                 message: format!("unknown unit {unit:?}"),
-            })?;
+            }
+            .into());
+        }
         self.port_discovered(unit, max_attempts)
     }
 
-    /// Discover and port every unit in IDL order. `max_attempts` applies to each unit.
+    /// Discover and port every unit in discovery order. `max_attempts` applies to each unit.
     pub fn port_all(&mut self, max_attempts: usize) -> Result<Vec<PortReport>, PortError> {
         validate_attempts(max_attempts)?;
         self.kernel
             .discover()?
-            .idl
             .units
             .into_iter()
             .map(|unit| self.port_discovered(unit, max_attempts))
             .collect()
     }
 
-    fn baseline(&mut self, unit: &str) -> Result<Trace, ApiError> {
+    fn baseline(&mut self, unit: &str) -> Result<BaselineSet, ApiError> {
         let request = || UnitRequest { unit: unit.into() };
         match self.kernel.baseline(request()) {
             Err(error) if error.code == ErrorCode::NotRecorded => {}
             result => return result,
         }
-        match self.kernel.record(RecordRequest {
+        // A candidate that needs user approval stays pending; the baseline read then fails.
+        self.kernel.record(RecordRequest {
             units: Some(vec![unit.into()]),
-        }) {
-            Err(error) if error.code != ErrorCode::BaselineExists => return Err(error),
-            _ => {}
-        }
+        })?;
         self.kernel.baseline(request())
     }
 
     fn port_discovered(
         &mut self,
-        unit: Unit,
+        unit: String,
         max_attempts: usize,
     ) -> Result<PortReport, PortError> {
-        let request = || UnitRequest {
-            unit: unit.id.clone(),
-        };
-        let examples: Vec<_> = self
-            .baseline(&unit.id)?
-            .cases
+        let request = || UnitRequest { unit: unit.clone() };
+        let baseline = self.baseline(&unit)?;
+        let scenarios: Vec<_> = baseline
+            .scenarios
             .into_iter()
             .take(BASELINE_EXAMPLES)
             .collect();
+        let examples = baseline
+            .observations
+            .into_iter()
+            .filter(|o| scenarios.iter().any(|s| s.scenario_id == o.scenario_id))
+            .collect::<Vec<_>>();
         self.kernel.scaffold(request())?;
         let mut attempts = Vec::new();
         let mut comparison = None;
         for _ in 0..max_attempts {
             attempts.push(self.agent.invoke(AgentTask {
-                unit: unit.id.clone(),
-                idl: unit.canonical.clone(),
+                unit: unit.clone(),
                 workspace: self.workspace.clone(),
-                baseline_cases: examples.clone(),
+                scenarios: scenarios.clone(),
+                baseline: examples.clone(),
                 previous_comparison: comparison,
             })?);
             let report = self.kernel.verify(request())?.report;
-            let matched = report.unexpected.is_empty()
-                && report
-                    .cases
-                    .iter()
-                    .all(|case| case.status != Status::Mismatch);
+            let matched = report.complete() && report.no_mismatch();
             comparison = Some(report);
             if matched {
                 break;
@@ -173,7 +166,7 @@ impl Orchestrator {
         }
         let gate = self.kernel.gate(request())?.event;
         Ok(PortReport {
-            unit: unit.id,
+            unit,
             attempts,
             comparison: comparison.expect("positive attempt limit"),
             gate,

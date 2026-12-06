@@ -82,13 +82,13 @@ fn exercise_runtime(agent: PathBuf) {
     );
     let failed = wrong.port_unit("inc".into(), 1).unwrap();
     assert!(!failed.gate.passed);
-    let [wrong_case, correct_case] = failed.comparison.cases.as_slice() else {
-        panic!("expected both baseline cases")
+    let [wrong_case, correct_case] = failed.comparison.points.as_slice() else {
+        panic!("expected both baseline points")
     };
-    assert_eq!(wrong_case.status, Status::Mismatch);
-    assert_eq!(correct_case.status, Status::Match);
-    let diff = &wrong_case.diffs[0];
-    assert_eq!(diff.path, "$.result.ok");
+    assert_eq!(wrong_case.verdict(), Status::Mismatch);
+    assert_eq!(correct_case.verdict(), Status::Match);
+    let diff = &wrong_case.outcomes[0].differences[0];
+    assert_eq!(diff.path, "after-call:$.result.ok");
     assert_eq!(diff.expected.as_deref(), Some("2"));
     assert_eq!(diff.actual.as_deref(), Some("null"));
     drop(wrong);
@@ -115,8 +115,8 @@ fn exercise_runtime(agent: PathBuf) {
         panic!("expected the inc port")
     };
     assert!(passed.gate.passed, "{:?}", passed.gate.reasons);
-    assert_eq!(passed.gate.counts.matched, 2);
-    assert_eq!(passed.gate.trace_hash, failed.gate.trace_hash);
+    assert_eq!(passed.gate.counts["match"], 2);
+    assert_eq!(passed.gate.baseline, failed.gate.baseline);
     drop(correct);
 
     let log = fs::read_to_string(root.join(".ata/log.jsonl")).unwrap();

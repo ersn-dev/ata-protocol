@@ -20,6 +20,7 @@
         "propose",
         "proposal",
         "decide",
+        "recover",
         "gate",
         "status"
       ]
@@ -68,6 +69,9 @@
     },
     {
       "$ref": "#/$defs/decideExchange"
+    },
+    {
+      "$ref": "#/$defs/recoverExchange"
     },
     {
       "$ref": "#/$defs/gateExchange"
@@ -319,8 +323,6 @@
             "already_initialized",
             "unknown_unit",
             "not_recorded",
-            "baseline_exists",
-            "no_mismatch",
             "role_failure",
             "unsupported_observation",
             "invalid_state_file",
@@ -374,11 +376,16 @@
     "discoverResponse": {
       "type": "object",
       "required": [
-        "idl"
+        "units"
       ],
       "properties": {
-        "idl": {
-          "$ref": "urn:ata-protocol:schema:idl:0"
+        "units": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "additionalProperties": false
@@ -399,7 +406,8 @@
     "recordResponse": {
       "type": "object",
       "required": [
-        "recorded"
+        "recorded",
+        "pending"
       ],
       "properties": {
         "recorded": {
@@ -408,13 +416,36 @@
             "type": "object",
             "required": [
               "unit",
-              "trace_hash"
+              "baseline"
             ],
             "properties": {
               "unit": {
                 "type": "string"
               },
-              "trace_hash": {
+              "baseline": {
+                "$ref": "#/$defs/digest"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "unit",
+              "proposal",
+              "candidate"
+            ],
+            "properties": {
+              "unit": {
+                "type": "string"
+              },
+              "proposal": {
+                "type": "string"
+              },
+              "candidate": {
                 "$ref": "#/$defs/digest"
               }
             },
@@ -427,12 +458,16 @@
     "baselineResponse": {
       "type": "object",
       "required": [
-        "trace"
+        "baseline",
+        "text"
       ],
       "properties": {
-        "trace": {
+        "baseline": {
+          "$ref": "#/$defs/digest"
+        },
+        "text": {
           "type": "string",
-          "$comment": "Canonical trace JSONL text."
+          "$comment": "Canonical baseline set text (urn:ata-protocol:schema:baseline:0)."
         }
       },
       "additionalProperties": false
@@ -456,15 +491,26 @@
       "type": "object",
       "required": [
         "target_revision",
-        "baseline_authenticated",
+        "baseline",
+        "contract",
         "report"
       ],
       "properties": {
         "target_revision": {
           "type": "string"
         },
-        "baseline_authenticated": {
-          "type": "boolean"
+        "baseline": {
+          "$ref": "#/$defs/digest"
+        },
+        "contract": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/digest"
+            }
+          ]
         },
         "report": {
           "$ref": "#/$defs/report"
@@ -473,126 +519,26 @@
       "additionalProperties": false
     },
     "report": {
-      "type": "object",
-      "required": [
-        "cases",
-        "unexpected",
-        "stale_accepts"
-      ],
-      "properties": {
-        "cases": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": [
-              "case_id",
-              "status",
-              "diffs"
-            ],
-            "properties": {
-              "case_id": {
-                "$ref": "#/$defs/digest"
-              },
-              "status": {
-                "enum": [
-                  "match",
-                  "mismatch",
-                  "accepted"
-                ]
-              },
-              "diffs": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "path",
-                    "kind"
-                  ],
-                  "properties": {
-                    "path": {
-                      "type": "string"
-                    },
-                    "kind": {
-                      "enum": [
-                        "type",
-                        "value",
-                        "missing",
-                        "extra",
-                        "length",
-                        "error_kind",
-                        "message"
-                      ]
-                    },
-                    "expected": {
-                      "type": "string"
-                    },
-                    "actual": {
-                      "type": "string"
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              }
-            },
-            "additionalProperties": false
-          }
-        },
-        "unexpected": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "stale_accepts": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/digest"
-          }
-        }
-      },
-      "additionalProperties": false
+      "$comment": "One evidence arm with diagnostic warnings; not a verdict.",
+      "$ref": "urn:ata-protocol:schema:evidence:0#/$defs/arm"
     },
     "proposeRequest": {
       "type": "object",
       "required": [
         "unit",
-        "action",
+        "contract",
         "reason"
       ],
       "properties": {
         "unit": {
           "type": "string"
         },
-        "action": {
-          "enum": [
-            "accept",
-            "re-record"
-          ]
-        },
-        "case_id": {
-          "$ref": "#/$defs/digest"
+        "contract": {
+          "type": "string",
+          "$comment": "Candidate contract document text (urn:ata-protocol:schema:contract:0)."
         },
         "reason": {
           "type": "string"
-        }
-      },
-      "if": {
-        "properties": {
-          "action": {
-            "const": "accept"
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "case_id"
-        ]
-      },
-      "else": {
-        "not": {
-          "required": [
-            "case_id"
-          ]
         }
       },
       "additionalProperties": false
@@ -630,7 +576,8 @@
       "type": "object",
       "required": [
         "proposal",
-        "proposal_digest"
+        "proposal_digest",
+        "review"
       ],
       "properties": {
         "proposal": {
@@ -638,6 +585,12 @@
         },
         "proposal_digest": {
           "$ref": "#/$defs/digest"
+        },
+        "review": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false
@@ -679,13 +632,24 @@
     "gateResponse": {
       "type": "object",
       "required": [
-        "event"
+        "event",
+        "report"
       ],
       "properties": {
         "event": {
           "type": "object",
           "$ref": "urn:ata-protocol:schema:log:0#/$defs/gate",
           "unevaluatedProperties": false
+        },
+        "report": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/report"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -713,7 +677,8 @@
               "unit",
               "status",
               "reasons",
-              "unverifiable_decisions"
+              "unverifiable_decisions",
+              "contract"
             ],
             "properties": {
               "unit": {
@@ -737,10 +702,55 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "contract": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/digest"
+                  }
+                ]
               }
             },
             "additionalProperties": false
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "recoverExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "recover"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/empty"
+          },
+          "response": {
+            "$ref": "#/$defs/recoverResponse"
+          }
+        }
+      }
+    },
+    "recoverResponse": {
+      "type": "object",
+      "required": [
+        "recovered"
+      ],
+      "properties": {
+        "recovered": {
+          "enum": [
+            "unknown_key",
+            "rollback",
+            "fork"
+          ]
         }
       },
       "additionalProperties": false

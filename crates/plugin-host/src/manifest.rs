@@ -29,7 +29,9 @@ pub struct Manifest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Role {
     pub(crate) id: String,
-    lang: String,
+    /// Compared with the plugin's `initialize` reply and with recorded trace headers inside the
+    /// Stage-1 adapter; never passed to the kernel.
+    pub(crate) lang: String,
     pub(crate) kind: Kind,
 }
 
@@ -97,7 +99,6 @@ impl Manifest {
             plugin: self.name.clone(),
             version: self.version.clone(),
             role: role.id.clone(),
-            lang: role.lang.clone(),
             checks,
             observes,
         }

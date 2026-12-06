@@ -34,6 +34,8 @@ fn real_driver_executes_a_batch_after_an_rpc_error() {
             }),
             "python-function",
             "0.1.0",
+            "batch",
+            &["result".to_owned()],
         )
         .unwrap();
     let err = client

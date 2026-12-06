@@ -1,12 +1,19 @@
-//! Built-in comparison of trace observations (ADR-020).
+//! Built-in point-keyed comparison under a migration contract (ADR-020).
+//!
+//! Pairs port records with the kernel's plan by `(scenario_id, point)` only; reports
+//! completeness problems separately from behavioral differences.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use ata_types::compare::{
-    CaseReport, Comparator, CompareReport, CompareRequest, Diff, DiffKind, Status,
+    Comparator, CompareReport, CompareRequest, Diff, DiffKind, Outcome, PlannedPoint, PointReport,
+    Status, Unexpected, UnexpectedKind,
 };
-use ata_types::trace::{CompareSettings, Header, Observation, Observed, Outcome};
+use ata_types::contract::{
+    Category, CompareSettings, Contract, Segment, Selected, push_segment, select,
+};
+use ata_types::scenario::{Observation, Outcome as Result_, PointObservation};
 use ata_types::value::{Data, Value};
 
 /// The language-neutral comparator defined by ADR-020.
@@ -16,203 +23,349 @@ pub struct BuiltinComparator;
 impl Comparator for BuiltinComparator {
     fn compare(&self, request: CompareRequest) -> CompareReport {
         let CompareRequest {
-            trace,
-            observed,
-            accepted,
+            plan,
+            contract,
+            reply,
         } = request;
-        let ids: Vec<_> = trace
-            .cases
-            .iter()
-            .map(ata_types::trace::Case::case_id)
-            .collect();
-        let index: HashMap<_, _> = ids.iter().map(String::as_str).zip(0..).collect();
-        let mut actual = Vec::with_capacity(ids.len());
-        actual.resize_with(ids.len(), || None);
         let mut unexpected = Vec::new();
-        for Observed {
-            case_id: id,
-            observation,
-        } in observed
-        {
-            if let Some(&i) = index.get(id.as_str())
-                && actual[i].is_none()
+        let mut failures = Vec::new();
+        // Pair records with the plan.
+        let planned: HashMap<(&str, &str), usize> = plan
+            .iter()
+            .enumerate()
+            .map(|(i, p)| ((p.scenario_id.as_str(), p.point.as_str()), i))
+            .collect();
+        let assigned: BTreeSet<&str> = plan.iter().map(|p| p.scenario_id.as_str()).collect();
+        let mut received: Vec<Option<Observation>> = vec![None; plan.len()];
+        let mut unusable = vec![false; plan.len()];
+        let mut failed: BTreeSet<String> = BTreeSet::new();
+        let replied = reply.is_some();
+        if let Some(reply) = reply {
+            for failure in reply.failures {
+                if !assigned.contains(failure.scenario_id.as_str())
+                    || !failed.insert(failure.scenario_id.clone())
+                {
+                    unexpected.push(Unexpected {
+                        scenario_id: failure.scenario_id,
+                        point: None,
+                        kind: UnexpectedKind::InvalidFailure,
+                    });
+                } else {
+                    failures.push((failure.scenario_id, failure.reason));
+                }
+            }
+            for PointObservation {
+                scenario_id,
+                point,
+                observation,
+            } in reply.observations
             {
-                actual[i] = Some(observation);
-            } else {
-                unexpected.push(id);
+                let kind = match planned.get(&(scenario_id.as_str(), point.as_str())) {
+                    None => Some(UnexpectedKind::Extra),
+                    Some(_) if failed.contains(&scenario_id) => Some(UnexpectedKind::Conflicting),
+                    Some(&i) if received[i].is_some() || unusable[i] => {
+                        received[i] = None;
+                        unusable[i] = true;
+                        Some(UnexpectedKind::Duplicate)
+                    }
+                    Some(&i) if !observation.has_exactly(&plan[i].components) => {
+                        unusable[i] = true;
+                        Some(UnexpectedKind::Unusable)
+                    }
+                    Some(&i) => {
+                        received[i] = Some(observation);
+                        None
+                    }
+                };
+                if let Some(kind) = kind {
+                    unexpected.push(Unexpected {
+                        scenario_id,
+                        point: Some(point),
+                        kind,
+                    });
+                }
             }
         }
-        drop(index);
-
-        let mut approvals: HashMap<_, HashSet<_>> = HashMap::new();
-        for acceptance in &accepted {
-            approvals
-                .entry(acceptance.case_id.as_str())
-                .or_default()
-                .insert(acceptance.observation_digest.as_str());
+        // A conflicting observation also voids the failed scenario's other records.
+        for (i, planned) in plan.iter().enumerate() {
+            if failed.contains(&planned.scenario_id) {
+                received[i] = None;
+            }
         }
-        let mut stale_accepts = Vec::new();
-        let cases = ids
+
+        let mut applied = vec![false; contract.rules.len()];
+        let mut warnings = Vec::new();
+        let points = plan
             .into_iter()
-            .zip(&trace.cases)
-            .zip(&actual)
-            .map(|((case_id, case), actual)| {
-                let approvals = approvals.get(case_id.as_str());
-                let (status, diffs) = if let Some(actual) = actual {
-                    let diffs = differences(&trace.header, &case.observation, actual);
-                    let status = if diffs.is_empty() {
-                        if approvals.is_some() {
-                            stale_accepts.push(case_id.clone());
-                        }
-                        Status::Match
-                    } else if approvals
-                        .is_some_and(|digests| digests.contains(actual.digest().as_str()))
-                    {
-                        Status::Accepted
-                    } else {
-                        Status::Mismatch
-                    };
-                    (status, diffs)
+            .zip(received)
+            .map(|(planned, port)| {
+                let absent = if replied {
+                    Status::Missing
                 } else {
-                    (
-                        Status::Mismatch,
-                        vec![Diff {
-                            path: "$".to_owned(),
-                            kind: DiffKind::Missing,
-                            expected: None,
-                            actual: None,
-                        }],
-                    )
+                    Status::NotRun
                 };
-                CaseReport {
-                    case_id,
-                    status,
-                    diffs,
-                }
+                point_report(
+                    &contract,
+                    &mut applied,
+                    &mut warnings,
+                    planned,
+                    port,
+                    absent,
+                )
             })
             .collect();
-
+        let unapplied = contract
+            .rules
+            .iter()
+            .zip(applied)
+            .filter(|(_, applied)| !applied)
+            .map(|(rule, _)| rule.id.clone())
+            .collect();
         CompareReport {
-            cases,
+            points,
             unexpected,
-            stale_accepts,
+            failures,
+            unapplied,
+            warnings,
         }
     }
 }
 
-fn differences(header: &Header, expected: &Observation, actual: &Observation) -> Vec<Diff> {
-    let mut comparison = Comparison {
-        settings: header.compare,
-        diffs: Vec::new(),
-        path: String::new(),
-        work: Vec::new(),
-    };
-
-    match (&expected.result, &actual.result) {
-        (Outcome::Ok(expected), Outcome::Ok(actual)) => {
-            comparison.at("$.result.ok");
-            comparison.value(Some(expected), Some(actual));
-            comparison.walk();
+fn point_report(
+    contract: &Contract,
+    applied: &mut [bool],
+    warnings: &mut Vec<String>,
+    planned: PlannedPoint,
+    port: Option<Observation>,
+    absent: Status,
+) -> PointReport {
+    let settings = contract.compare;
+    let prefix = format!("{}:$", planned.point);
+    let mut outcomes = Vec::new();
+    let mut covered = Vec::new();
+    for (index, rule) in contract.rules.iter().enumerate() {
+        if !rule.applies(&planned.scenario_id, &planned.point) {
+            continue;
         }
-        (Outcome::Error(expected), Outcome::Error(actual)) => {
-            if expected.kind != actual.kind {
-                comparison.at("$.result.error.kind");
-                comparison.strings(
-                    DiffKind::ErrorKind,
-                    Some(&expected.kind),
-                    Some(&actual.kind),
-                );
+        let segments = &rule.path.segments;
+        let rule_path = rule.path.render();
+        let in_baseline = select(&planned.baseline, segments);
+        let in_port = port.as_ref().map(|port| select(port, segments));
+        let in_expected = rule.expected.as_ref().map(|e| select(e, segments));
+        let mut outcome = Outcome {
+            category: rule.category,
+            rule_id: Some(rule.id.clone()),
+            path: Some(rule_path.clone()),
+            status: absent,
+            expectation: rule.expected_json.clone(),
+            differences: Vec::new(),
+        };
+        // Baseline equality depends only on the approved assertion and the baseline.
+        if let (Some(Ok(expected)), Ok(baseline)) = (&in_expected, &in_baseline)
+            && subtree_diffs(settings, expected.as_ref(), baseline.as_ref(), &rule_path).is_empty()
+        {
+            warnings.push(format!(
+                "rule {:?}: the expectation at {rule_path} equals the baseline",
+                rule.id
+            ));
+        }
+        // A selector must resolve uniquely in all three observations. If it doesn't, its
+        // subtree remains in preserve and the report must fail, even if preserve matches.
+        let ambiguity = in_baseline
+            .as_ref()
+            .err()
+            .into_iter()
+            .chain(in_port.as_ref().and_then(|result| result.as_ref().err()))
+            .chain(
+                in_expected
+                    .as_ref()
+                    .and_then(|result| result.as_ref().err()),
+            )
+            .map(|ambiguous| ambiguous.segment)
+            .min();
+        if let Some(segment) = ambiguity {
+            applied[index] = true;
+            if port.is_some() {
+                if rule.category == Category::OutOfScope {
+                    outcome.status = Status::NotRun;
+                } else {
+                    let mut path = prefix.clone();
+                    for part in &segments[..segment] {
+                        push_segment(&mut path, part);
+                    }
+                    outcome.status = Status::Mismatch;
+                    outcome.differences.push(Diff {
+                        path,
+                        kind: DiffKind::Value,
+                        expected: None,
+                        actual: None,
+                    });
+                }
             }
-            if header.compare.messages && expected.message != actual.message {
-                comparison.at("$.result.error.message");
-                comparison.strings(
-                    DiffKind::Message,
-                    expected.message.as_deref(),
-                    actual.message.as_deref(),
-                );
+            warnings.push(format!(
+                "rule {:?}: selector {rule_path} does not resolve uniquely",
+                rule.id
+            ));
+            outcomes.push(outcome);
+            continue;
+        }
+        let located = matches!(in_baseline, Ok(Some(_))) || matches!(in_port, Some(Ok(Some(_))));
+        if rule.category == Category::OutOfScope && !located {
+            continue;
+        }
+        applied[index] = true;
+        if let Some(Ok(actual)) = &in_port {
+            if let Some(Ok(expected)) = &in_expected {
+                outcome.differences =
+                    subtree_diffs(settings, expected.as_ref(), actual.as_ref(), &rule_path);
+                outcome.status = if outcome.differences.is_empty() {
+                    Status::MeetsNewExpectation
+                } else {
+                    Status::Mismatch
+                };
+            } else {
+                outcome.status = Status::OutOfScope;
             }
         }
-        (expected, actual) => {
-            let kind = |result: &Outcome| match result {
-                Outcome::Ok(_) => "ok",
-                Outcome::Error(_) => "error",
-            };
-            comparison.at("$.result");
-            comparison.strings(
-                DiffKind::ErrorKind,
-                Some(kind(expected)),
-                Some(kind(actual)),
-            );
-        }
+        covered.push(rule_path);
+        outcomes.push(outcome);
     }
-
-    for name in &header.observes {
-        if name == "args_after" {
-            comparison.at("$.after.args");
-            match (&expected.after_args, &actual.after_args) {
-                (Some(expected), Some(actual)) => {
-                    comparison.list(expected, actual);
-                    comparison.walk();
-                }
-                (expected, actual) if expected.is_some() || actual.is_some() => {
-                    comparison.diff(
-                        if expected.is_some() {
-                            DiffKind::Missing
-                        } else {
-                            DiffKind::Extra
-                        },
-                        expected.as_deref().map(canonical_args),
-                        actual.as_deref().map(canonical_args),
-                    );
-                }
-                _ => {}
-            }
-        } else {
-            comparison.at("$.channels.");
-            comparison.path.push_str(name);
-            comparison.value(expected.channels.get(name), actual.channels.get(name));
-            comparison.walk();
+    let root_covered = covered.contains(&prefix);
+    let remainder = !root_covered
+        && planned.components.iter().any(|component| {
+            let mut path = prefix.clone();
+            push_segment(&mut path, &Segment::Component(component.clone()));
+            !covered.contains(&path)
+        });
+    if remainder {
+        let mut outcome = Outcome {
+            category: Category::Preserve,
+            rule_id: None,
+            path: None,
+            status: absent,
+            expectation: None,
+            differences: Vec::new(),
+        };
+        if let Some(port) = &port {
+            let mut comparison = Comparison::new(settings, &covered);
+            comparison.observation(&prefix, &planned.components, &planned.baseline, port);
+            outcome.differences = comparison.diffs;
+            outcome.status = if outcome.differences.is_empty() {
+                Status::Match
+            } else {
+                Status::Mismatch
+            };
         }
+        outcomes.push(outcome);
+    }
+    let show = outcomes
+        .iter()
+        .any(|o| o.rule_id.is_some() || o.status != Status::Match);
+    PointReport {
+        scenario_id: planned.scenario_id,
+        point: planned.point,
+        outcomes,
+        baseline: show.then_some(planned.baseline),
+        port: if show { port } else { None },
+    }
+}
+
+/// Compare the subtree at `path` of an expectation (or baseline) with the same subtree
+/// of the port. An absent port subtree is a `missing` difference.
+fn subtree_diffs(
+    settings: CompareSettings,
+    expected: Option<&Selected>,
+    actual: Option<&Selected>,
+    path: &str,
+) -> Vec<Diff> {
+    let mut comparison = Comparison::new(settings, &[]);
+    comparison.at(path);
+    match (expected, actual) {
+        (Some(expected), Some(actual)) => comparison.nodes(expected, actual),
+        (Some(expected), None) => {
+            let text = node_text(expected);
+            comparison.diff(DiffKind::Missing, text, None);
+        }
+        (None, Some(actual)) => {
+            let text = node_text(actual);
+            comparison.diff(DiffKind::Extra, None, text);
+        }
+        (None, None) => {}
     }
     comparison.diffs
 }
 
-fn canonical_args(args: &[Value]) -> String {
-    let mut text = String::from("[");
-    for (index, value) in args.iter().enumerate() {
-        if index != 0 {
-            text.push(',');
+fn node_text(node: &Selected) -> Option<String> {
+    match node {
+        Selected::Root(observation) => Some(
+            ata_types::json::canonical_json(&observation.to_json()).expect("canonical observation"),
+        ),
+        Selected::Outcome(outcome) => {
+            Some(ata_types::json::canonical_json(&outcome.to_json()).expect("canonical outcome"))
         }
-        text.push_str(&value.to_canonical_without_native());
+        Selected::Value(value) => Some(value.to_canonical_without_native()),
+        Selected::Kind(kind) => Some(string(kind)),
+        Selected::Message(message) => message.as_deref().map(string),
     }
-    text.push(']');
-    text
 }
 
-enum Segment {
-    Index(usize),
-    Key(String),
+fn string(text: &str) -> String {
+    Value {
+        data: Data::String(text.to_owned()),
+        native: None,
+    }
+    .to_canonical()
 }
 
-enum Step<'a> {
-    Descend(Segment, Option<&'a Value>, Option<&'a Value>),
+enum Work<'a> {
+    Descend(Option<String>, Option<&'a Value>, Option<&'a Value>),
     Ascend(usize),
+    LeaveAmbiguousMap,
 }
 
-struct Comparison<'a> {
+struct Comparison<'a, 'c> {
     settings: CompareSettings,
+    covered: &'c [String],
     diffs: Vec<Diff>,
     path: String,
-    work: Vec<Step<'a>>,
+    work: Vec<Work<'a>>,
+    ambiguous_map: Option<usize>,
 }
 
-impl<'a> Comparison<'a> {
+impl<'a, 'c> Comparison<'a, 'c> {
+    fn new(settings: CompareSettings, covered: &'c [String]) -> Self {
+        Self {
+            settings,
+            covered,
+            diffs: Vec::new(),
+            path: String::new(),
+            work: Vec::new(),
+            ambiguous_map: None,
+        }
+    }
+
     fn at(&mut self, path: &str) {
         self.path.clear();
         self.path.push_str(path);
     }
 
+    fn skip(&self) -> bool {
+        self.ambiguous_map.is_none() && self.covered.contains(&self.path)
+    }
+
     fn diff(&mut self, kind: DiffKind, expected: Option<String>, actual: Option<String>) {
+        if let Some(len) = self.ambiguous_map {
+            let parent = &self.path[..len];
+            if !self.diffs.last().is_some_and(|diff| diff.path == parent) {
+                self.diffs.push(Diff {
+                    path: parent.to_owned(),
+                    kind: DiffKind::Value,
+                    expected: None,
+                    actual: None,
+                });
+            }
+            return;
+        }
         self.diffs.push(Diff {
             path: self.path.clone(),
             kind,
@@ -221,18 +374,158 @@ impl<'a> Comparison<'a> {
         });
     }
 
-    fn strings(&mut self, kind: DiffKind, expected: Option<&str>, actual: Option<&str>) {
-        let canonical = |text: &str| {
-            Value {
-                data: Data::String(text.to_owned()),
-                native: None,
+    /// The default preserve remainder: result first, then declared components in order.
+    fn observation(
+        &mut self,
+        prefix: &str,
+        components: &[String],
+        expected: &'a Observation,
+        actual: &'a Observation,
+    ) {
+        let order = components
+            .iter()
+            .filter(|c| *c == "result")
+            .chain(components.iter().filter(|c| *c != "result"));
+        for component in order {
+            self.at(prefix);
+            push_segment(&mut self.path, &Segment::Component(component.clone()));
+            if self.skip() {
+                continue;
             }
-            .to_canonical()
-        };
-        self.diff(kind, expected.map(canonical), actual.map(canonical));
+            if component == "result" {
+                match (&expected.result, &actual.result) {
+                    (Some(e), Some(a)) => self.outcome(e, a),
+                    _ => {
+                        unreachable!("planned and usable observations have the declared components")
+                    }
+                }
+            } else {
+                match (expected.values.get(component), actual.values.get(component)) {
+                    (Some(e), Some(a)) => {
+                        self.value(Some(e), Some(a));
+                        self.walk();
+                    }
+                    _ => {
+                        unreachable!("planned and usable observations have the declared components")
+                    }
+                }
+            }
+        }
+    }
+
+    fn nodes(&mut self, expected: &'a Selected, actual: &'a Selected) {
+        match (expected, actual) {
+            (Selected::Outcome(e), Selected::Outcome(a)) => self.outcome(e, a),
+            (Selected::Value(e), Selected::Value(a)) => {
+                self.value(Some(e), Some(a));
+                self.walk();
+            }
+            (Selected::Kind(e), Selected::Kind(a)) if e != a => {
+                self.diff(DiffKind::ErrorKind, Some(string(e)), Some(string(a)));
+            }
+            (Selected::Message(e), Selected::Message(a)) if e != a => {
+                self.diff(
+                    DiffKind::Message,
+                    e.as_deref().map(string),
+                    a.as_deref().map(string),
+                );
+            }
+            (Selected::Root(e), Selected::Root(a)) => {
+                // A root expectation asserts exactly its components (checked at proposal).
+                let prefix = self.path.clone();
+                match (&e.result, &a.result) {
+                    (Some(x), Some(y)) => {
+                        self.at(&prefix);
+                        self.path.push_str(".result");
+                        self.outcome(x, y);
+                    }
+                    (Some(x), None) => {
+                        self.at(&prefix);
+                        self.path.push_str(".result");
+                        let text = ata_types::json::canonical_json(&x.to_json()).ok();
+                        self.diff(DiffKind::Missing, text, None);
+                    }
+                    (None, Some(y)) => {
+                        self.at(&prefix);
+                        self.path.push_str(".result");
+                        let text = ata_types::json::canonical_json(&y.to_json()).ok();
+                        self.diff(DiffKind::Extra, None, text);
+                    }
+                    (None, None) => {}
+                }
+                for (name, x) in &e.values {
+                    self.at(&prefix);
+                    push_segment(&mut self.path, &Segment::Component(name.clone()));
+                    self.value(Some(x), a.values.get(name));
+                    self.walk();
+                }
+                for (name, y) in a.values.iter().filter(|(n, _)| !e.values.contains_key(*n)) {
+                    self.at(&prefix);
+                    push_segment(&mut self.path, &Segment::Component(name.clone()));
+                    self.value(None, Some(y));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn outcome(&mut self, expected: &'a Result_, actual: &'a Result_) {
+        let base = self.path.clone();
+        match (expected, actual) {
+            (Result_::Ok(expected), Result_::Ok(actual)) => {
+                self.path.push_str(".ok");
+                if !self.skip() {
+                    self.value(Some(expected), Some(actual));
+                    self.walk();
+                }
+            }
+            (Result_::Error(expected), Result_::Error(actual)) => {
+                self.path.push_str(".error");
+                if self.skip() {
+                    return;
+                }
+                let error = self.path.clone();
+                if expected.kind != actual.kind {
+                    self.path.push_str(".kind");
+                    if !self.skip() {
+                        self.diff(
+                            DiffKind::ErrorKind,
+                            Some(string(&expected.kind)),
+                            Some(string(&actual.kind)),
+                        );
+                    }
+                }
+                self.at(&error);
+                if self.settings.messages && expected.message != actual.message {
+                    self.path.push_str(".message");
+                    if !self.skip() {
+                        self.diff(
+                            DiffKind::Message,
+                            expected.message.as_deref().map(string),
+                            actual.message.as_deref().map(string),
+                        );
+                    }
+                }
+            }
+            (expected, actual) => {
+                let kind = |result: &Result_| match result {
+                    Result_::Ok(_) => "ok",
+                    Result_::Error(_) => "error",
+                };
+                self.diff(
+                    DiffKind::ErrorKind,
+                    Some(string(kind(expected))),
+                    Some(string(kind(actual))),
+                );
+            }
+        }
+        self.at(&base);
     }
 
     fn values(&mut self, kind: DiffKind, expected: Option<&Value>, actual: Option<&Value>) {
+        if self.ambiguous_map.is_some() {
+            return self.diff(kind, None, None);
+        }
         self.diff(
             kind,
             expected.map(Value::to_canonical_without_native),
@@ -241,23 +534,21 @@ impl<'a> Comparison<'a> {
     }
 
     fn walk(&mut self) {
-        while let Some(step) = self.work.pop() {
-            match step {
-                Step::Ascend(len) => self.path.truncate(len),
-                Step::Descend(segment, expected, actual) => {
-                    self.work.push(Step::Ascend(self.path.len()));
-                    match segment {
-                        Segment::Index(index) => {
-                            write!(self.path, "[{index}]")
-                                .expect("writing to a string cannot fail");
-                        }
-                        Segment::Key(key) => {
-                            self.path.push('{');
-                            self.path.push_str(&key);
-                            self.path.push('}');
-                        }
+        while let Some(item) = self.work.pop() {
+            match item {
+                Work::Ascend(len) => self.path.truncate(len),
+                Work::LeaveAmbiguousMap => self.ambiguous_map = None,
+                Work::Descend(segment, expected, actual) => {
+                    self.work.push(Work::Ascend(self.path.len()));
+                    if let Some(segment) = segment {
+                        self.path.push_str(&segment);
+                    } else if self.ambiguous_map.is_none() {
+                        self.ambiguous_map = Some(self.path.len());
+                        self.work.push(Work::LeaveAmbiguousMap);
                     }
-                    self.value(expected, actual);
+                    if !self.skip() {
+                        self.value(expected, actual);
+                    }
                 }
             }
         }
@@ -270,7 +561,6 @@ impl<'a> Comparison<'a> {
             (None, Some(actual)) => return self.values(DiffKind::Extra, None, Some(actual)),
             (None, None) => return,
         };
-
         let kind = match (&expected.data, &actual.data) {
             (Data::List(left), Data::List(right)) => return self.list(left, right),
             (Data::Map(left), Data::Map(right)) => {
@@ -318,47 +608,63 @@ impl<'a> Comparison<'a> {
         self.work
             .extend(expected.iter().zip(actual).enumerate().rev().map(
                 |(index, (expected, actual))| {
-                    Step::Descend(Segment::Index(index), Some(expected), Some(actual))
+                    let mut segment = String::new();
+                    write!(segment, "[{index}]").expect("writing to a string cannot fail");
+                    Work::Descend(Some(segment), Some(expected), Some(actual))
                 },
             ));
     }
 
     /// Queue paired values and one-sided entries; return whether the shared keys moved.
     fn map(&mut self, expected: &'a [(Value, Value)], actual: &'a [(Value, Value)]) -> bool {
-        let keys: Vec<_> = actual
+        #[derive(Default)]
+        struct Entries {
+            first: Option<usize>,
+            expected_seen: bool,
+            ambiguous: bool,
+        }
+
+        let expected_keys: Vec<_> = expected
             .iter()
             .map(|(key, _)| key.to_canonical_without_native())
             .collect();
-        let mut positions = HashMap::with_capacity(keys.len());
-        let mut next = vec![None; keys.len()];
-        for (i, key) in keys.iter().enumerate().rev() {
-            // Distinct annotated keys can collapse to the same identity. Pair their
-            // occurrences in entry order instead of silently discarding an entry.
-            next[i] = positions.insert(key.as_str(), Some(i)).flatten();
+        let actual_keys: Vec<_> = actual
+            .iter()
+            .map(|(key, _)| key.to_canonical_without_native())
+            .collect();
+        let mut positions: HashMap<&str, Entries> = HashMap::with_capacity(actual.len());
+        let mut next = vec![None; actual.len()];
+        for (i, key) in actual_keys.iter().enumerate().rev() {
+            let entries = positions.entry(key).or_default();
+            next[i] = entries.first.replace(i);
+            entries.ambiguous |= next[i].is_some();
+        }
+        for key in &expected_keys {
+            let entries = positions.entry(key).or_default();
+            entries.ambiguous |= std::mem::replace(&mut entries.expected_seen, true);
         }
         let before = self.work.len();
         let mut reordered = false;
         let mut previous = None;
-        for (key, expected) in expected {
-            let key = key.to_canonical_without_native();
-            let matched = positions.get_mut(key.as_str()).and_then(|slot| {
-                let i = slot.take()?;
-                *slot = next[i];
+        for (key, (_, expected)) in expected_keys.iter().zip(expected) {
+            let entries = positions.get_mut(key.as_str()).expect("indexed key");
+            let matched = entries.first.take().map(|i| {
+                entries.first = next[i];
                 next[i] = Some(i);
                 if self.settings.key_order {
                     reordered |= previous.is_some_and(|previous| previous > i);
                     previous = Some(i);
                 }
-                Some(&actual[i].1)
+                &actual[i].1
             });
+            let segment = (!entries.ambiguous).then(|| format!("{{{key}}}"));
             self.work
-                .push(Step::Descend(Segment::Key(key), Some(expected), matched));
+                .push(Work::Descend(segment, Some(expected), matched));
         }
-        drop(positions);
-        for (i, (key, (_, actual))) in keys.into_iter().zip(actual).enumerate() {
+        for (i, (key, (_, actual))) in actual_keys.iter().zip(actual).enumerate() {
             if next[i] != Some(i) {
-                self.work
-                    .push(Step::Descend(Segment::Key(key), None, Some(actual)));
+                let segment = (!positions[key.as_str()].ambiguous).then(|| format!("{{{key}}}"));
+                self.work.push(Work::Descend(segment, None, Some(actual)));
             }
         }
         self.work[before..].reverse();

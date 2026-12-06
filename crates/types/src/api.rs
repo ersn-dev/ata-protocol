@@ -2,10 +2,9 @@
 
 use std::fmt;
 
+use crate::baseline::BaselineSet;
 use crate::compare::CompareReport;
-use crate::idl::Idl;
-use crate::state::{Action, Decision, GateEvent, Proposal, RoleBinding, Session};
-use crate::trace::Trace;
+use crate::state::{Decision, GateEvent, Proposal, RecoveryReason, RoleBinding, Session};
 
 /// Stable error identifiers for all clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,17 +13,13 @@ pub enum ErrorCode {
     NoSession,
     /// A session already exists.
     AlreadyInitialized,
-    /// This unit is not in the committed IDL.
+    /// This unit is not in the latest trusted discovery.
     UnknownUnit,
     /// This unit has no committed recording.
     NotRecorded,
-    /// The existing baseline needs an approved re-record.
-    BaselineExists,
-    /// The case has no current, unaccepted mismatch with an actual observation.
-    NoMismatch,
     /// The plugin failed or returned invalid data.
     RoleFailure,
-    /// Target role does not support an observation required by the trace.
+    /// The target does not support an observation component the baseline declares.
     UnsupportedObservation,
     /// Repository state is malformed or disagrees with its commit event.
     InvalidStateFile,
@@ -52,8 +47,6 @@ impl ErrorCode {
             Self::AlreadyInitialized => "already_initialized",
             Self::UnknownUnit => "unknown_unit",
             Self::NotRecorded => "not_recorded",
-            Self::BaselineExists => "baseline_exists",
-            Self::NoMismatch => "no_mismatch",
             Self::RoleFailure => "role_failure",
             Self::UnsupportedObservation => "unsupported_observation",
             Self::InvalidStateFile => "invalid_state_file",
@@ -106,8 +99,8 @@ pub struct InitResponse {
 /// The committed result of discovery.
 #[derive(Debug, Clone)]
 pub struct DiscoverResponse {
-    /// Discovered interfaces.
-    pub idl: Idl,
+    /// Distinct opaque unit ids, as committed.
+    pub units: Vec<String>,
 }
 
 /// Select units to record.
@@ -117,20 +110,33 @@ pub struct RecordRequest {
     pub units: Option<Vec<String>>,
 }
 
-/// A newly committed recording.
+/// A newly committed baseline publication.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedUnit {
     /// Unit that was recorded.
     pub unit: String,
-    /// Digest of its committed trace.
-    pub trace_hash: String,
+    /// Digest of its baseline set.
+    pub baseline: String,
 }
 
-/// The recordings committed by one operation.
+/// A candidate staged for user approval instead of being published.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingUnit {
+    /// Unit the candidate belongs to.
+    pub unit: String,
+    /// The `re-record` proposal to review.
+    pub proposal: String,
+    /// Digest of the staged candidate baseline set.
+    pub candidate: String,
+}
+
+/// The publications and staged candidates of one record operation.
 #[derive(Debug, Clone)]
 pub struct RecordResponse {
-    /// Committed baselines in request order.
+    /// Baselines published by one record event, in request order.
     pub recorded: Vec<RecordedUnit>,
+    /// Candidates that need approval first, in request order.
+    pub pending: Vec<PendingUnit>,
 }
 
 /// Select one discovered unit.
@@ -147,27 +153,27 @@ pub struct ScaffoldResponse {
     pub files: Vec<String>,
 }
 
-/// Result of comparing one target build to a baseline, without attesting it.
+/// A diagnostic comparison of one target build; never a verdict.
 #[derive(Debug, Clone)]
 pub struct VerifyResponse {
     /// Revision prepared and run.
     pub target_revision: String,
-    /// Comparison results.
+    /// The baseline set compared against.
+    pub baseline: String,
+    /// The active approved contract, absent for the implicit all-preserve contract.
+    pub contract: Option<String>,
+    /// Point-keyed comparison.
     pub report: CompareReport,
-    /// Whether the baseline came from locally authenticated history or a successful recovery gate.
-    pub baseline_authenticated: bool,
 }
 
-/// Ask the user to accept a mismatch or allow replacing a baseline.
+/// Submit a candidate migration contract for a scope (`set-contract`).
 #[derive(Debug, Clone)]
 pub struct ProposeRequest {
-    /// Baseline unit id.
+    /// Scope (unit id).
     pub unit: String,
-    /// Requested action.
-    pub action: Action,
-    /// Required for `accept`; absent for `re-record`.
-    pub case_id: Option<String>,
-    /// Why the proposal is appropriate.
+    /// The candidate contract document (JSON text).
+    pub contract: String,
+    /// Why the change is appropriate.
     pub reason: String,
 }
 
@@ -185,13 +191,15 @@ pub struct ProposalRequest {
     pub proposal: String,
 }
 
-/// The exact proposal and digest to present for user review.
+/// The exact proposal and what the user must review.
 #[derive(Debug, Clone)]
 pub struct ProposalResponse {
     /// The recorded proposal.
     pub proposal: Proposal,
     /// The reviewed digest to supply when deciding.
     pub proposal_digest: String,
+    /// Review lines: diffs, flagged relaxations, untrusted or unavailable data.
+    pub review: Vec<String>,
 }
 
 /// Decide on a proposal through the user channel.
@@ -217,6 +225,15 @@ pub struct DecideResponse {
 pub struct GateResponse {
     /// The committed gate body, including outcome and reasons.
     pub event: GateEvent,
+    /// The comparison, when the gate reached it.
+    pub report: Option<CompareReport>,
+}
+
+/// Result of a user-authorized recovery.
+#[derive(Debug, Clone)]
+pub struct RecoverResponse {
+    /// Why authority was lost.
+    pub reason: RecoveryReason,
 }
 
 /// Select a unit or the entire session for status computation.
@@ -229,7 +246,7 @@ pub struct StatusRequest {
 /// Computed migration progress.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnitStatus {
-    /// Only a committed IDL exists.
+    /// The unit is known from discovery only.
     Discovered,
     /// A baseline is committed, but there is no current gate pass.
     Recorded,
@@ -248,12 +265,14 @@ pub struct StatusEntry {
     pub reasons: Vec<String>,
     /// Proposal ids with decisions that cannot be authenticated.
     pub unverifiable_decisions: Vec<String>,
+    /// Digest of the active approved contract, if any.
+    pub contract: Option<String>,
 }
 
 /// Current progress, never persisted as state.
 #[derive(Debug, Clone)]
 pub struct StatusResponse {
-    /// Unit status in IDL order.
+    /// Unit status in discovery order.
     pub units: Vec<StatusEntry>,
 }
 
@@ -261,23 +280,26 @@ pub struct StatusResponse {
 pub trait KernelApi {
     /// Start a new session.
     fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError>;
-    /// Discover units and commit the IDL.
+    /// Discover units and commit their ids.
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError>;
-    /// Record baselines, requiring approved re-records before replacing existing ones.
+    /// Record baselines; replacements and first publications after recovery are staged
+    /// for approval and published by a later record that cites the approval.
     fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError>;
-    /// Read the committed baseline trace without running a role or writing evidence.
-    fn baseline(&mut self, request: UnitRequest) -> Result<Trace, ApiError>;
+    /// Read the trusted baseline set without running a role or writing evidence.
+    fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError>;
     /// Scaffold a unit in the target workspace.
     fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError>;
     /// Build, run and compare without writing migration state.
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError>;
-    /// Append a proposal; the log signature is not user approval.
+    /// Submit a candidate contract; the log signature is not user approval.
     fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError>;
     /// Read a proposal and its digest for review, without writing evidence.
     fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError>;
     /// Append a signed decision. Only the user channel may call this, after interactive
     /// confirmation; MCP and the orchestrator must never expose or call it.
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError>;
+    /// Start a new trusted suffix after authority was lost. User channel only, like `decide`.
+    fn recover(&mut self) -> Result<RecoverResponse, ApiError>;
     /// Reproduce the baseline, verify the target, run checks and commit a signed result.
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError>;
     /// Compute status from committed evidence and current role revisions.

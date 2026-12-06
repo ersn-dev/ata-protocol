@@ -1,0 +1,588 @@
+//! Migration contracts (ADR-020, ADR-027) and the shared `<point>:<path>` selector syntax.
+//!
+//! This kernel implements `preserve` (implicit), `must-change` and `out-of-scope`. A document
+//! with `may-differ` or `new-requirement` rules is refused explicitly rather than half-applied.
+
+use std::fmt::Write as _;
+
+use serde_json::Value as Json;
+
+use crate::json::{self, object, string};
+use crate::scenario::fields;
+use crate::scenario::{Component, Observation, Outcome, is_component_name, is_digest, is_name};
+
+use crate::value::{Data, DecodeError, Value, error};
+
+/// Schema id of a migration contract document.
+pub const SCHEMA: &str = "urn:ata-protocol:schema:contract:0";
+
+/// Comparison settings fixed by the approved contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompareSettings {
+    /// Whether the relative order of paired map entries matters.
+    pub key_order: bool,
+    /// Whether error messages are compared.
+    pub messages: bool,
+}
+
+impl Default for CompareSettings {
+    /// The settings used when a scope has no approved contract: the strictest ones (entry
+    /// order and error messages compared). Only an approved contract can relax them.
+    fn default() -> Self {
+        Self {
+            key_order: true,
+            messages: true,
+        }
+    }
+}
+
+/// A contract category (ADR-027).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Category {
+    /// Compare against the baseline (implicit).
+    Preserve,
+    /// Permitted difference (not implemented here).
+    MayDiffer,
+    /// Excluded from comparison.
+    OutOfScope,
+    /// Compare against an approved expectation.
+    MustChange,
+    /// Baseline-free requirement (not implemented here).
+    NewRequirement,
+}
+
+impl Category {
+    /// The wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Preserve => "preserve",
+            Self::MayDiffer => "may-differ",
+            Self::OutOfScope => "out-of-scope",
+            Self::MustChange => "must-change",
+            Self::NewRequirement => "new-requirement",
+        }
+    }
+}
+
+/// One parsed path segment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Segment {
+    /// `.name`: a declared component.
+    Component(String),
+    /// `.ok` below `result`.
+    Ok,
+    /// `.error` below `result`.
+    Error,
+    /// `.kind` below `.error`.
+    Kind,
+    /// `.message` below `.error`.
+    Message,
+    /// `[n]`: a list index.
+    Index(usize),
+    /// `{key}`: a map entry by canonical, note-free key text.
+    Key(String),
+}
+
+/// A point-qualified path: `<point>:$` plus segments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Path {
+    /// The point name.
+    pub point: String,
+    /// Segments below the point root.
+    pub segments: Vec<Segment>,
+}
+
+impl Path {
+    /// Parse one whole string with the single semantic parser for selectors and diagnostics.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let (point, rest) = text
+            .split_once(":$")
+            .ok_or_else(|| format!("path {text:?} must start with <point>:$"))?;
+        if !is_name(point) {
+            return Err(format!("invalid point name in path {text:?}"));
+        }
+        let mut segments = Vec::new();
+        let mut rest = rest;
+        while !rest.is_empty() {
+            let (segment, tail) = next_segment(&segments, rest)
+                .map_err(|reason| format!("path {text:?}: {reason}"))?;
+            segments.push(segment);
+            rest = tail;
+        }
+        let path = Self {
+            point: point.to_owned(),
+            segments,
+        };
+        if path.render() != text {
+            return Err(format!("path {text:?} is not canonical"));
+        }
+        Ok(path)
+    }
+
+    /// The canonical text.
+    pub fn render(&self) -> String {
+        let mut out = format!("{}:$", self.point);
+        for segment in &self.segments {
+            push_segment(&mut out, segment);
+        }
+        out
+    }
+
+    /// Whether `self` is `other` or one of its ancestors.
+    pub fn covers(&self, other: &Self) -> bool {
+        self.point == other.point && other.segments.starts_with(&self.segments)
+    }
+}
+
+/// Append one segment's canonical text.
+pub fn push_segment(out: &mut String, segment: &Segment) {
+    match segment {
+        Segment::Component(name) => {
+            out.push('.');
+            out.push_str(name);
+        }
+        Segment::Ok => out.push_str(".ok"),
+        Segment::Error => out.push_str(".error"),
+        Segment::Kind => out.push_str(".kind"),
+        Segment::Message => out.push_str(".message"),
+        Segment::Index(index) => write!(out, "[{index}]").expect("writing to a string"),
+        Segment::Key(key) => {
+            out.push('{');
+            out.push_str(key);
+            out.push('}');
+        }
+    }
+}
+
+fn next_segment<'a>(before: &[Segment], rest: &'a str) -> Result<(Segment, &'a str), String> {
+    let in_value = matches!(
+        before.last(),
+        Some(Segment::Ok | Segment::Index(_) | Segment::Key(_))
+    ) || matches!(before, [Segment::Component(name)] if name != "result");
+    if let Some(tail) = rest.strip_prefix('.') {
+        return match before {
+            [] => {
+                let end = if tail.starts_with("x-") {
+                    tail.find(['[', '{']).unwrap_or(tail.len())
+                } else {
+                    tail.find(['.', '[', '{']).unwrap_or(tail.len())
+                };
+                let name = &tail[..end];
+                if !is_component_name(name) {
+                    return Err(format!("unknown component {name:?}"));
+                }
+                Ok((Segment::Component(name.to_owned()), &tail[end..]))
+            }
+            [Segment::Component(result)] if result == "result" => {
+                let end = tail.find(['.', '[', '{']).unwrap_or(tail.len());
+                match &tail[..end] {
+                    "ok" => Ok((Segment::Ok, &tail[end..])),
+                    "error" => Ok((Segment::Error, &tail[end..])),
+                    other => Err(format!("result has no branch {other:?}")),
+                }
+            }
+            [_, Segment::Error] => {
+                let end = tail.find(['.', '[', '{']).unwrap_or(tail.len());
+                match &tail[..end] {
+                    "kind" => Ok((Segment::Kind, &tail[end..])),
+                    "message" => Ok((Segment::Message, &tail[end..])),
+                    other => Err(format!("error has no member {other:?}")),
+                }
+            }
+            _ => Err("unexpected '.' segment".into()),
+        };
+    }
+    if !in_value {
+        return Err("value segments are only allowed inside a value".into());
+    }
+    if let Some(tail) = rest.strip_prefix('[') {
+        let end = tail.find(']').ok_or("unterminated index")?;
+        let digits = &tail[..end];
+        if digits.is_empty()
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+            || (digits.len() > 1 && digits.starts_with('0'))
+        {
+            return Err(format!("invalid list index {digits:?}"));
+        }
+        let index = digits.parse().map_err(|_| "list index too large")?;
+        return Ok((Segment::Index(index), &tail[end + 1..]));
+    }
+    if let Some(tail) = rest.strip_prefix('{') {
+        let (key, rest) =
+            json::parse_prefix(tail).map_err(|err| format!("invalid map key: {err}"))?;
+        let text = &tail[..tail.len() - rest.len()];
+        let value = Value::from_json(&key).map_err(|err| format!("invalid map key: {err}"))?;
+        // Any ADR-015 value can be a key; a path names it by its canonical, note-free text.
+        if value.to_canonical() != text || value.to_canonical_without_native() != text {
+            return Err(format!("map key {text:?} is not canonical and note-free"));
+        }
+        let after = rest.strip_prefix('}').ok_or("unterminated map key")?;
+        return Ok((Segment::Key(text.to_owned()), after));
+    }
+    Err(format!("unexpected text {rest:?}"))
+}
+
+/// A node an observation path resolves to (borrowed; internal).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Node<'a> {
+    /// The whole observation (point root).
+    Root(&'a Observation),
+    /// The `result` component.
+    Outcome(&'a Outcome),
+    /// A value (component, branch or subtree).
+    Value(&'a Value),
+    /// An error kind.
+    Kind(&'a str),
+    /// An error message, possibly absent on that error.
+    Message(Option<&'a str>),
+}
+
+/// An owned copy of the node a path selects in an observation.
+#[derive(Debug, Clone)]
+pub enum Selected {
+    /// The whole observation (point root).
+    Root(Observation),
+    /// The `result` component, or its error branch as the whole outcome.
+    Outcome(Outcome),
+    /// A value (component, branch or subtree).
+    Value(Value),
+    /// An error kind.
+    Kind(String),
+    /// An error message; `None` when that error has no message (absent, not empty).
+    Message(Option<String>),
+}
+
+/// Why a path cannot select a unique node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ambiguous {
+    /// Zero-based index of the ambiguous segment; the preceding path names its containing map.
+    pub segment: usize,
+}
+
+/// Select the node at `segments`: `Ok(None)` if the path does not exist, `Err` if a map
+/// key along it occurs more than once once native notes are removed (ADR-020 requires
+/// unique resolution; an ambiguous path is never treated as absent).
+pub fn select(
+    observation: &Observation,
+    segments: &[Segment],
+) -> Result<Option<Selected>, Ambiguous> {
+    check_unique(observation, segments)?;
+    Ok(resolve(observation, segments).map(|node| match node {
+        Node::Root(obs) => Selected::Root(obs.clone()),
+        Node::Outcome(outcome) => Selected::Outcome(outcome.clone()),
+        Node::Value(value) => Selected::Value(value.clone()),
+        Node::Kind(kind) => Selected::Kind(kind.to_owned()),
+        Node::Message(message) => Selected::Message(message.map(str::to_owned)),
+    }))
+}
+
+/// Whether every map key along the path matches at most one entry.
+fn check_unique(observation: &Observation, segments: &[Segment]) -> Result<(), Ambiguous> {
+    for end in 1..=segments.len() {
+        if let Segment::Key(key) = &segments[end - 1]
+            && let Some(Node::Value(value)) = resolve(observation, &segments[..end - 1])
+            && let Data::Map(entries) = &value.data
+            && entries
+                .iter()
+                .filter(|(k, _)| k.to_canonical_without_native() == *key)
+                .count()
+                > 1
+        {
+            return Err(Ambiguous { segment: end - 1 });
+        }
+    }
+    Ok(())
+}
+
+/// Resolve segments in an observation; `None` if the path does not exist there.
+/// `.result.error` resolves to the whole outcome; `.message` may resolve to an absent message.
+pub(crate) fn resolve<'a>(observation: &'a Observation, segments: &[Segment]) -> Option<Node<'a>> {
+    if let [Segment::Component(result), Segment::Error, rest @ ..] = segments
+        && result == "result"
+    {
+        let outcome = observation.result.as_ref()?;
+        let Outcome::Error(info) = outcome else {
+            return None;
+        };
+        return match rest {
+            [] => Some(Node::Outcome(outcome)),
+            [Segment::Kind] => Some(Node::Kind(&info.kind)),
+            [Segment::Message] => Some(Node::Message(info.message.as_deref())),
+            _ => None,
+        };
+    }
+    let mut node = Node::Root(observation);
+    for segment in segments {
+        node = match (node, segment) {
+            (Node::Root(obs), Segment::Component(name)) => match obs.get(name)? {
+                Component::Result(outcome) => Node::Outcome(outcome),
+                Component::Value(value) => Node::Value(value),
+            },
+            (Node::Outcome(Outcome::Ok(value)), Segment::Ok) => Node::Value(value),
+            (Node::Value(value), Segment::Index(index)) => match &value.data {
+                Data::List(items) => Node::Value(items.get(*index)?),
+                _ => return None,
+            },
+            (Node::Value(value), Segment::Key(key)) => match &value.data {
+                Data::Map(entries) => Node::Value(
+                    &entries
+                        .iter()
+                        .find(|(k, _)| k.to_canonical_without_native() == *key)?
+                        .1,
+                ),
+                _ => return None,
+            },
+            _ => return None,
+        };
+    }
+    Some(node)
+}
+
+/// One contract rule.
+#[derive(Debug, Clone)]
+pub struct Rule {
+    /// Stable rule id.
+    pub id: String,
+    /// `out-of-scope` or `must-change`.
+    pub category: Category,
+    /// Exact scenario, when selected.
+    pub scenario: Option<String>,
+    /// Parsed selector path.
+    pub path: Path,
+    /// The approved expectation for `must-change`.
+    pub expected: Option<Observation>,
+    /// The expectation as submitted, for reports.
+    pub expected_json: Option<Json>,
+}
+
+impl Rule {
+    /// Whether this rule applies to the point of a selected scenario.
+    pub fn applies(&self, scenario_id: &str, point: &str) -> bool {
+        self.path.point == point && self.scenario.as_deref().is_none_or(|id| id == scenario_id)
+    }
+}
+
+/// A validated contract document.
+#[derive(Debug, Clone)]
+pub struct Contract {
+    /// The opaque unit scope.
+    pub scope: String,
+    /// Positive revision number.
+    pub version: u64,
+    /// Comparison settings.
+    pub compare: CompareSettings,
+    /// Rules in id order.
+    pub rules: Vec<Rule>,
+    canonical: String,
+}
+
+impl Contract {
+    /// The implicit all-preserve contract used when a scope has no approved contract.
+    pub fn implicit(scope: &str) -> Self {
+        Self {
+            scope: scope.to_owned(),
+            version: 0,
+            compare: CompareSettings::default(),
+            rules: Vec::new(),
+            canonical: String::new(),
+        }
+    }
+
+    /// Whether this is the implicit contract rather than an approved document.
+    pub fn is_implicit(&self) -> bool {
+        self.canonical.is_empty()
+    }
+
+    /// Canonical document text (empty for the implicit contract).
+    pub fn to_canonical(&self) -> &str {
+        &self.canonical
+    }
+
+    /// Digest of the canonical document, metadata included.
+    pub fn digest(&self) -> Option<String> {
+        (!self.is_implicit()).then(|| json::digest(&self.canonical))
+    }
+
+    /// Parse and validate a document's shape and rule consistency.
+    pub fn parse(text: &str) -> Result<Self, DecodeError> {
+        let json = json::parse_strict(text)?;
+        Self::from_json(&json)
+    }
+
+    /// Validate a document.
+    pub fn from_json(json: &Json) -> Result<Self, DecodeError> {
+        let members = object(json)?;
+        fields(
+            members,
+            &["schema", "scope", "version", "compare", "rules"],
+            true,
+        )?;
+        if members.get("schema").and_then(Json::as_str) != Some(SCHEMA) {
+            return Err(error("$.schema", "not an ADR-020 contract"));
+        }
+        let scope = string(members, "scope")?;
+        if scope.is_empty() {
+            return Err(error("$.scope", "scope must not be empty"));
+        }
+        let version = members
+            .get("version")
+            .filter(|n| {
+                n.as_number()
+                    .is_some_and(|n| n.to_string().bytes().all(|b| b.is_ascii_digit()))
+            })
+            .and_then(Json::as_u64)
+            .filter(|n| (1..=crate::value::MAX_SAFE_INT).contains(n))
+            .ok_or_else(|| error("$.version", "version must be a positive safe integer"))?;
+        let compare = object(
+            members
+                .get("compare")
+                .ok_or_else(|| error("$", "missing compare"))?,
+        )?;
+        fields(compare, &["key_order", "messages"], true)?;
+        let flag = |name: &str| {
+            compare
+                .get(name)
+                .and_then(Json::as_bool)
+                .ok_or_else(|| error("$.compare", format!("{name} must be a boolean")))
+        };
+        let compare = CompareSettings {
+            key_order: flag("key_order")?,
+            messages: flag("messages")?,
+        };
+        let mut rules = Vec::new();
+        for (id, rule) in object(
+            members
+                .get("rules")
+                .ok_or_else(|| error("$", "missing rules"))?,
+        )? {
+            let at = format!("$.rules.{id}");
+            if !is_name(id) {
+                return Err(error("$.rules", format!("invalid rule id {id:?}")));
+            }
+            rules.push(read_rule(id, rule, compare).map_err(|reason| error(&at, reason))?);
+        }
+        for (i, left) in rules.iter().enumerate() {
+            for right in &rules[i + 1..] {
+                let scenarios_overlap = match (&left.scenario, &right.scenario) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                };
+                if scenarios_overlap
+                    && (left.path.covers(&right.path) || right.path.covers(&left.path))
+                {
+                    return Err(error(
+                        "$.rules",
+                        format!("rules {:?} and {:?} overlap", left.id, right.id),
+                    ));
+                }
+            }
+        }
+        Ok(Self {
+            scope: scope.to_owned(),
+            version,
+            compare,
+            rules,
+            canonical: json::canonical_json(json).map_err(|reason| error("$", reason))?,
+        })
+    }
+
+    /// Check every exact scenario selector against declared `(scenario, point)` pairs.
+    pub fn resolve_in(&self, declares: impl Fn(&str, &str) -> bool) -> Result<(), String> {
+        for rule in &self.rules {
+            if let Some(scenario) = &rule.scenario
+                && !declares(scenario, &rule.path.point)
+            {
+                return Err(format!(
+                    "rule {:?} selects scenario {scenario} at point {:?}, which is not in scope",
+                    rule.id, rule.path.point
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, String> {
+    let members = json.as_object().ok_or("a rule must be an object")?;
+    for name in members.keys() {
+        if !matches!(name.as_str(), "category" | "selector" | "expected")
+            && !is_extension_member(name)
+        {
+            return Err(format!("unexpected member {name:?}"));
+        }
+    }
+    let category = match members.get("category").and_then(Json::as_str) {
+        Some("out-of-scope") => Category::OutOfScope,
+        Some("must-change") => Category::MustChange,
+        Some(name @ ("may-differ" | "new-requirement")) => {
+            return Err(format!(
+                "category {name:?} is not implemented by this kernel (P4 supports preserve, must-change and out-of-scope)"
+            ));
+        }
+        Some("preserve") => return Err("preserve is implicit and cannot be a rule".into()),
+        _ => return Err("unknown or missing category".into()),
+    };
+    let selector = members
+        .get("selector")
+        .and_then(Json::as_object)
+        .ok_or("selector must be an object")?;
+    for name in selector.keys() {
+        if !matches!(name.as_str(), "scenario" | "path") && !is_extension_member(name) {
+            return Err(format!("unexpected selector member {name:?}"));
+        }
+    }
+    let scenario = match selector.get("scenario") {
+        None => None,
+        Some(Json::String(id)) if is_digest(id) => Some(id.clone()),
+        Some(_) => return Err("selector scenario must be a scenario id".into()),
+    };
+    let path = Path::parse(
+        selector
+            .get("path")
+            .and_then(Json::as_str)
+            .ok_or("selector path must be a string")?,
+    )?;
+    if path.segments.last() == Some(&Segment::Message) && !settings.messages {
+        return Err("a message selector is invalid while messages are not compared".into());
+    }
+    let (expected, expected_json) = match (category, members.get("expected")) {
+        (Category::MustChange, Some(expected)) => {
+            if scenario.is_none() {
+                return Err("must-change requires an exact scenario".into());
+            }
+            let observation = Observation::from_json(expected).map_err(|err| err.to_string())?;
+            match select(&observation, &path.segments) {
+                Ok(Some(Selected::Message(None))) | Ok(None) => {
+                    return Err("the asserted path does not resolve in expected".into());
+                }
+                Err(ambiguous) => {
+                    return Err(format!(
+                        "the asserted path is ambiguous in expected at key {}",
+                        match &path.segments[ambiguous.segment] {
+                            Segment::Key(key) => key,
+                            _ => unreachable!("only map-key segments can be ambiguous"),
+                        }
+                    ));
+                }
+                Ok(Some(_)) => {}
+            }
+            (Some(observation), Some(expected.clone()))
+        }
+        (Category::MustChange, None) => return Err("must-change requires expected".into()),
+        (_, Some(_)) => return Err("only must-change rules carry expected".into()),
+        (_, None) => (None, None),
+    };
+    Ok(Rule {
+        id: id.to_owned(),
+        category,
+        scenario,
+        path,
+        expected,
+        expected_json,
+    })
+}
+
+/// An `x-` metadata member name: `x-` followed by the shared name pattern.
+pub(crate) fn is_extension_member(name: &str) -> bool {
+    name.strip_prefix("x-").is_some_and(is_name)
+}

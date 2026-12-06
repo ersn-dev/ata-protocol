@@ -5,10 +5,13 @@
 //! interfaces: no references, lifetimes, closures or kernel internals.
 
 pub mod api;
+pub mod baseline;
 pub mod compare;
+pub mod contract;
 pub mod idl;
 pub mod json;
 pub mod protocol;
+pub mod scenario;
 pub mod state;
 pub mod trace;
 pub mod value;

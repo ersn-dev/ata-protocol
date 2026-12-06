@@ -29,27 +29,29 @@
     "proposalId": { "type": "string", "pattern": "^d-[1-9][0-9]*$" },
     "time": { "type": "string", "format": "date-time", "pattern": "(?:[Zz]|[+]00:00)$" },
     "discover": {
-      "required": ["at", "idl_hash"],
+      "required": ["at", "units"],
       "properties": {
         "event": { "const": "discover" },
         "at": { "$ref": "#/$defs/time" },
-        "idl_hash": { "$ref": "#/$defs/digest" }
+        "units": {
+          "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }
+        }
       }
     },
     "record": {
-      "required": ["at", "traces"],
+      "required": ["at", "baselines"],
       "properties": {
         "event": { "const": "record" },
         "at": { "$ref": "#/$defs/time" },
-        "traces": {
+        "baselines": {
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "object",
-            "required": ["unit", "trace_hash"],
+            "required": ["unit", "baseline"],
             "properties": {
               "unit": { "type": "string" },
-              "trace_hash": { "$ref": "#/$defs/digest" },
+              "baseline": { "$ref": "#/$defs/digest" },
               "approval": { "$ref": "#/$defs/proposalId" }
             },
             "additionalProperties": false
@@ -58,22 +60,31 @@
       }
     },
     "propose": {
-      "required": ["id", "at", "unit", "trace_hash", "action", "reason"],
+      "required": ["id", "at", "unit", "action", "reason"],
       "properties": {
         "event": { "const": "propose" },
         "id": { "$ref": "#/$defs/proposalId" },
         "at": { "$ref": "#/$defs/time" },
         "unit": { "type": "string" },
-        "trace_hash": { "$ref": "#/$defs/digest" },
-        "action": { "enum": ["accept", "re-record"] },
-        "case_id": { "$ref": "#/$defs/digest" },
-        "observation_digest": { "$ref": "#/$defs/digest" },
+        "action": { "enum": ["re-record", "set-contract"] },
+        "candidate": { "$ref": "#/$defs/digest" },
+        "replaces": {
+          "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }]
+        },
+        "contract_digest": { "$ref": "#/$defs/digest" },
+        "prior_contract_digest": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }]
+        },
         "reason": { "type": "string" }
       },
-      "if": { "properties": { "action": { "const": "accept" } } },
-      "then": { "required": ["case_id", "observation_digest"] },
+      "if": { "properties": { "action": { "const": "re-record" } } },
+      "then": {
+        "required": ["candidate", "replaces"],
+        "not": { "anyOf": [{ "required": ["contract_digest"] }, { "required": ["prior_contract_digest"] }] }
+      },
       "else": {
-        "not": { "anyOf": [{ "required": ["case_id"] }, { "required": ["observation_digest"] }] }
+        "required": ["contract_digest", "prior_contract_digest"],
+        "not": { "anyOf": [{ "required": ["candidate"] }, { "required": ["replaces"] }] }
       }
     },
     "decision": {
@@ -86,45 +97,33 @@
       }
     },
     "gate": {
-      "required": [
-        "unit", "at", "passed", "context", "approvals_digest", "approvals_used", "stale_accepts",
-        "counts", "reasons"
-      ],
+      "required": ["unit", "at", "passed", "context", "counts", "reasons"],
       "properties": {
         "event": { "const": "gate" },
         "unit": { "type": "string" },
         "at": { "$ref": "#/$defs/time" },
         "passed": { "type": "boolean" },
         "context": { "$ref": "#/$defs/digest" },
-        "trace_hash": { "$ref": "#/$defs/digest" },
+        "baseline": { "$ref": "#/$defs/digest" },
+        "contract": { "$ref": "#/$defs/digest" },
         "source_revision": { "type": "string" },
         "target_revision": { "type": "string" },
-        "approvals_digest": { "$ref": "#/$defs/digest" },
-        "approvals_used": {
-          "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/proposalId" }
-        },
-        "stale_accepts": {
-          "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/digest" }
-        },
+        "plan": { "$ref": "#/$defs/digest" },
+        "observations": { "$ref": "#/$defs/digest" },
+        "report": { "$ref": "#/$defs/digest" },
         "counts": {
           "type": "object",
-          "required": ["cases", "matched", "accepted"],
-          "properties": {
-            "cases": { "type": "integer", "minimum": 0 },
-            "matched": { "type": "integer", "minimum": 0 },
-            "accepted": { "type": "integer", "minimum": 0 }
+          "propertyNames": {
+            "enum": ["match", "out-of-scope", "meets-new-expectation", "mismatch", "missing", "not-run"]
           },
-          "additionalProperties": false
+          "additionalProperties": { "type": "integer", "minimum": 0 }
         },
         "reasons": { "type": "array", "items": { "type": "string" } }
       },
       "if": { "properties": { "passed": { "const": true } } },
       "then": {
-        "required": ["trace_hash", "source_revision", "target_revision"],
-        "properties": {
-          "counts": { "properties": { "cases": { "minimum": 1 } } },
-          "reasons": { "maxItems": 0 }
-        }
+        "required": ["baseline", "source_revision", "target_revision", "plan", "observations", "report"],
+        "properties": { "reasons": { "maxItems": 0 } }
       },
       "else": { "properties": { "reasons": { "minItems": 1 } } }
     },
