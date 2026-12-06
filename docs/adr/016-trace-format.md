@@ -1,6 +1,7 @@
 # ADR-016: Scenarios, observations and pool provenance
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (canonical identity); awaiting approval
 - Date: 2026-12-05
 
 ## Context
@@ -39,11 +40,12 @@ post-step arguments and `stdout` records program output, not driver transport. A
 capture is a value; a missing capture is not. A program error can be observed; a capture
 or execution infrastructure failure is not a program result.
 
-Digests are `sha256:` plus the lowercase hexadecimal SHA-256 of the bytes. For JSON, use
-RFC 8785 canonical UTF-8 with ADR-015 canonical forms for embedded values; for files, hash
-their bytes. `scenario_id` hashes only `body`, including its extensions, preserving array
-and ADR-015 map entry order. The schema, provenance, observations, partition and target are
-not part of that identity. The address of a stored scenario or pool entry hashes the entire
+Digests are `sha256:` plus the lowercase hexadecimal SHA-256 of the bytes. For JSON, hash
+the canonical text of ADR-015 item 9; for files, hash their bytes. `scenario_id` hashes only
+`body`, including its extensions, preserving array and ADR-015 map entry order, and the
+kernel sends that canonical body in every engine request. The schema, provenance,
+observations, partition and target are not part of that identity. The address of a stored
+scenario or pool entry hashes the entire
 record (ADR-019), not just its body. Merge contributions with the same scenario ID without
 discarding origin records; archive links may be attached to provenance without changing
 the scenario ID.

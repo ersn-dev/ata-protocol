@@ -1,6 +1,7 @@
 # ADR-021: Verification gate over bound evidence
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (canonical identity, whole evidence records); awaiting approval
 - Date: 2026-12-05
 
 ## Context
@@ -23,7 +24,8 @@ only in unauthenticated history as unauthenticated, not absent.
 The gate context is the digest of canonical data binding the enrolled scope and pinned
 session (including the selected target), original and port revisions, component identities,
 the user-pinned selection and gate policy (ADR-029), the immutable arm plan, and the following inputs.
-Use `sha256:` digests of RFC 8785 canonical JSON for JSON artifacts and of bytes for files.
+Use `sha256:` digests of the canonical text of ADR-015 item 9 for JSON artifacts and of bytes
+for files.
 Include the manifest, approved contract, baseline set and scenario pool digests as applicable,
 and every execution input bound under ADR-018, including all manifest-named files, lock files
 and prepared outputs. `port-artifact` binds the designated execution artifact, not the port
@@ -57,8 +59,9 @@ The following kernel checks are not optional:
    and no other contract category relaxes reproduction. The exception covers only the value
    comparison: the reproduction still needs exactly one usable record for each baseline
    `(scenario_id, point)` with exactly its declared components, and the baseline and
-   reproduced records are kept unchanged. Report each baseline's kind (`reproduced` or
-   `observed`) separately from the reproduction check. Reproduction does not apply to passive
+   reproduced records are kept unchanged: exclusions edit no record, and values stay in
+   canonical form. Report each baseline's kind (`reproduced` or `observed`) separately from
+   the reproduction check. Reproduction does not apply to passive
    captures; an observed baseline is not a substitute after reproduction fails.
 3. Require exactly one valid port observation for each planned `(scenario_id, point)` and
    exactly its declared components, including excluded points. No missing, duplicate,
@@ -78,9 +81,11 @@ Apply ADR-019's nonvacuity rule: a report that checks no behavioral assertion ca
 canonical report by digest. The report binds the context, policy and actual inputs
 and resolves the frozen plan, full port observation records in receipt order, the original
 replay records when collected, baseline and approved contract by digest; without an approved
-contract it records that absence and addresses no contract. Keep diagnostic projections
-separate from these evidence sources; never fill a missing replay record from the baseline
-or expectation. Report each
+contract it records that absence and addresses no contract. Keep both sides' records whole:
+every envelope member, including `schema` and `x-` metadata, is kept, and the record is
+serialized per ADR-015 item 9; neither side is projected for storage. Keep diagnostic
+projections separate from these evidence sources; never fill a missing replay record from
+the baseline or expectation. Report each
 kernel check as `pass`, `fail`, `not-run` or `not-applicable`, where `not-applicable` means
 the check did not apply, not that it was skipped. For each arm, report its point outcomes in
 plan order, including missing and not-run outcomes, with counts by contract category and

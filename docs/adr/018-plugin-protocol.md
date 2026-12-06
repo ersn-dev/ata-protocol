@@ -1,6 +1,7 @@
 # ADR-018: Tool manifests, operations and driver protocol
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (canonical identity); awaiting approval
 - Date: 2026-12-05
 
 ## Context
@@ -144,8 +145,8 @@ Resolve composition per tool and session. Each instance receives only its own co
 and bindings. A driver reused by concurrent sessions does not share a process or mutable
 codec state between them. This is not privilege isolation (ADR-025).
 
-Use `sha256:` with lowercase hex; hash JSON artifacts over RFC 8785 canonical text with
-canonical ADR-015 values, and files over their bytes. A component's `{name, version, digest}`
+Use `sha256:` with lowercase hex; hash JSON artifacts over the canonical text of ADR-015
+item 9, and files over their bytes. A component's `{name, version, digest}`
 uses the declared driver `name` or the named component's map key. Compute its digest over the
 canonical map from the component's listed file binding keys to file digests, even for one
 file. Include implementations and active extensions in that map.

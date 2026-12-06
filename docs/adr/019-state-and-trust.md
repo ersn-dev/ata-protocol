@@ -1,6 +1,7 @@
 # ADR-019: Repository state and decision trust
 
-- Status: Accepted
+- Status: Accepted; revision proposed
+- Proposed revision: 2026-12-06 (canonical identity, checkout line endings); awaiting approval
 - Date: 2026-12-05
 
 ## Context
@@ -21,10 +22,13 @@ repository lock `.ata/lock` for its duration, including validation and publicati
   values (ADR-018). `out` is repository-relative; after resolving symbolic links it must
   remain inside the repository and outside `.ata`. An IDL is optional (ADR-017).
 - `.ata/objects/<64 hex>` holds immutable, content-addressed JSON. Digests on the wire are
-  `sha256:` plus lowercase hexadecimal; the filename is the hex part. Hash RFC 8785 canonical
-  text with ADR-015 canonical values. Verify content against its address on read.
+  `sha256:` plus lowercase hexadecimal; the filename is the hex part. Store and hash the
+  canonical text of ADR-015 item 9. On read, an object whose bytes are not its canonical
+  text, or whose SHA-256 differs from its address, is `invalid_state_file`.
 - `.ata/log.jsonl` (`urn:ata-protocol:schema:log:0`) is the only authoritative history. Commit
   the session, log and public objects with the port, not lock files or temporary files.
+  Initialization writes `.ata/.gitattributes` with `* -text`, so checkouts on every platform
+  keep the state bytes unchanged.
   Data that reveals a withheld arm stays kernel-private, including artifacts reachable
   through baseline, contract, proposal or object reads. Public inputs can have withheld
   membership, but do not qualify for a policy that requires secret inputs (ADR-029).
@@ -47,8 +51,11 @@ a digest verifies content, not provenance, authorization or a verdict.
 
 **Log and enrollment.** Each LF-terminated line is a canonical event with `seq` (from 1),
 `prev` (`null` on the first line; otherwise the previous event's canonical digest, including
-its signature) and `sig` (`hmac-sha256:` plus 64 lowercase hex digits). Sign the canonical
-event without `sig` or LF using a 32-byte random local key. Store the key and durable head
+its signature) and `sig` (`hmac-sha256:` plus 64 lowercase hex digits). Writers emit
+canonical lines; `prev` and signatures cover the canonical serialization of the parsed event
+with every member it holds, and a reader does not reject a line only because its text is not
+canonical. Sign the canonical event without `sig` or LF using a 32-byte random local key.
+Store the key and durable head
 (`{seq, digest}`, `urn:ata-protocol:schema:head:0`) outside the repository. The local enrollment
 lookup is bound to the canonical checkout path, not chosen by the repository's current
 `repo_id`; the enrollment also pins the session digest. An altered session is invalid, and
@@ -66,8 +73,8 @@ record event with distinct scopes. The kernel allocates proposal IDs (`d-<n>`) u
 IDs are unique within the log. Decisions name the ID and canonical proposal-body digest,
 excluding `seq`, `prev` and `sig`.
 
-Durably publish new objects before appending the log line; never overwrite objects. Flush
-the objects, log and directory entries in that order of publication. The durable line is
+Durably publish new objects before appending the log line; never overwrite objects. Make the
+objects, log and directory entries durable in that order of publication. The durable line is
 the commit point for a batch. Ignore an unterminated final line and replace it on the next
 append; any other unreadable line, broken link or wrong sequence is `invalid_state_file`.
 Do not report a successful write until the local pin has advanced.
