@@ -16,8 +16,9 @@ contract if any and any baseline publications trusted under ADR-019. It does not
 or adopt a baseline by running a gate. Apply ADR-019's eligibility rules to baseline-free
 scenarios, including after recovery; no missing baseline can be silently reclassified.
 The baseline set's identity is source-only (ADR-019, ADR-026). The contract's `scope` must
-equal the gated scope (ADR-020). Without an approved contract the gate compares strictly
-(ADR-020) and records that no contract was approved.
+equal the gated scope (ADR-020). Without an active approved contract the gate compares
+strictly (ADR-020); the report states that no contract is active and marks a contract approved
+only in unauthenticated history as unauthenticated, not absent.
 
 The gate context is the digest of canonical data binding the enrolled scope and pinned
 session (including the selected target), original and port revisions, component identities,

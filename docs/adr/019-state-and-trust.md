@@ -145,9 +145,10 @@ contract, if any (ADR-021). Nonvacuity: a gate whose report evaluates no behavio
 (a `preserve` comparison against a baseline, `must-change` or `new-requirement` on a selected
 point) cannot pass. An eligible baseline-free scope can go directly from `discovered` to
 `verified` on a passing gate with a satisfied approved requirement. Permissions and
-exclusions alone do not qualify. Unverifiable history, an untrusted contract, a later failed
-gate, a replaced baseline or changed bindings cannot leave a scope `verified`. Report
-reasons, including when historical baselines are available but untrusted.
+exclusions alone do not qualify. Unverifiable history, loss of trust in the contract a gate
+bound, a later failed gate, a replaced baseline or changed bindings cannot leave a scope
+`verified`. Report reasons, including when historical baselines or contracts are available but
+untrusted.
 
 ## Why
 

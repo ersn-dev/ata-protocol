@@ -94,11 +94,11 @@ The engine runs that command directly in the given directory and session environ
 The reply is `{"ok":{"observations":[...],"failures":[...]}}` or the command error.
 Observations use ADR-016; a failure is `{scenario_id, reason}` with no observations for
 that scenario. Reject unassigned or repeated failure IDs, or a failure accompanied by
-observations for the same scenario. A scenario failure leaves every planned point of that
-scenario `missing` with that failure reason. A failed invocation leaves its points `not-run` (ADR-020). A
-valid reply covers every assigned scenario but is not a completeness claim: a point it neither
-observes nor reports as failed is `missing`. The request excludes baselines, expectations,
-held-out labels, pool provenance and comparison policy (ADR-021).
+observations for the same scenario. A failed invocation leaves its points `not-run` (ADR-020).
+A valid reply covers every assigned scenario but is not a completeness claim: each planned
+point of an assigned scenario without a usable record in that reply is `missing`, with the
+failure reason when the reply reports the scenario as failed. The request excludes
+baselines, expectations, held-out labels, pool provenance and comparison policy (ADR-021).
 
 The engine starts a driver for one side of one session. Drivers use JSON-RPC 2.0 over UTF-8
 NDJSON on stdin/stdout (one LF-terminated message per line). Stderr is diagnostic. One request

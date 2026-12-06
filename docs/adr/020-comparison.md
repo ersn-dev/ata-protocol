@@ -23,18 +23,23 @@ the document, settings, rule and selector are opaque metadata, not policy; entri
 including metadata. `scope` must equal the proposal scope (ADR-019) and, at comparison,
 the gated scope (ADR-021). Adoption, approval and revision sequencing are governed by ADR-019.
 
-**Without an approved contract.** A scope with no active approved contract is compared as
-under a contract with no rules, `key_order` true and `messages` true: every point is
-`preserve`, and nothing is permitted or excluded. Reports and the gate record that no
-contract was approved.
+**Without an approved contract.** When the trusted history has activated no contract for the
+scope, the kernel compares as under a contract with no rules, `key_order` true and `messages`
+true: every point is `preserve`, and nothing is permitted or excluded. The report states that
+no contract is active. This is not a fallback for a contract that cannot be trusted or read.
+A pending, rejected or stale proposal never takes effect. A contract approved only in history
+that is no longer authenticated (ADR-019) has no authority; the report marks it as
+unauthenticated, not absent. An active contract whose object is missing or fails
+verification is a state error, not an absent contract.
 
 **Pair by `(scenario_id, point)`.** The kernel's plan supplies the expected pairs and their
 declared components. Compare usable port observations at those pairs, not records paired by
 arrival order or by execution step. A point is `not-run` when no valid engine reply covered
-its scenario (not assigned, arm not reached or invocation failed). It is `missing` when a
-valid reply covered the scenario without a required usable record, including every point of
-a scenario reported as failed (ADR-018). Extra, duplicate and unusable records are
-completeness failures (ADR-021), not behavioral differences a contract can waive.
+its scenario (not assigned, arm not reached or invocation failed). It is `missing` when its
+scenario was assigned to an invocation that returned a valid reply but that reply contains no
+usable record for the point, including every point of a scenario omitted from the reply or
+reported as failed (ADR-018). Extra, duplicate and unusable records are completeness failures
+(ADR-021), not behavioral differences a contract can waive.
 
 **Compare by ADR-015 type, without coercion.** Ignore `native` notes at every value node,
 including map keys. Null, booleans, integers and strings compare exactly; bytes compare bytewise.
