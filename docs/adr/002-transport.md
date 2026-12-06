@@ -7,7 +7,7 @@
 ## Decision
 
 Tool operations exchange JSON over stdin/stdout; the engine uses JSON-RPC for its persistent
-driver connections (ADR-025; wire details in proposed ADR-018). Neither is kernel-to-plugin
+driver connections (ADR-025; wire details in ADR-018). Neither is kernel-to-plugin
 traffic. MCP is the agent-facing front-end; workflows can also use the public APIs (ADR-024).
 
 ## Why

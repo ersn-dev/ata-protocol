@@ -1,6 +1,6 @@
 # ADR-018: Tool manifests, operations and driver protocol
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-05
 
 ## Context

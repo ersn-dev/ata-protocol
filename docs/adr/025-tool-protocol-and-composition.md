@@ -27,7 +27,7 @@ leaves tool authors to learn and assemble everything themselves.
   Existing tools can use the same boundaries without adopting the shipped workflow.
 - **Operation as command:** a tool operation is a command reading JSON on stdin and writing JSON
   on stdout; no JSON-RPC server or SDK is required. Persistent driver connections still
-  use JSON-RPC (ADR-002; proposed ADR-018 specifies the manifest and wire details).
+  use JSON-RPC (ADR-002; ADR-018 specifies the manifest and wire details).
 - **Configure only what the migration needs.** A manifest can select what runs a scenario
   on each side, contributes scenarios or supplies additional checks. Drivers, generators,
   verifiers, codecs and observers describe what those implementations do, not architectural
