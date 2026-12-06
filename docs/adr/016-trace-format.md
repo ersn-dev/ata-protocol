@@ -1,7 +1,7 @@
 # ADR-016: Scenarios, observations and pool provenance
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (canonical identity); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-07 (canonical identity)
 - Date: 2026-12-05
 
 ## Context

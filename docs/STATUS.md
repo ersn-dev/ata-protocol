@@ -23,13 +23,17 @@ tests on its own fixtures. Anything else is not claimed.
 
 ## Implemented profile
 
-- Tool manifests and some driver records still use draft identifiers. The external engine
-  must forward `x-driver-initialize`; the accepted protocol does not require that member.
+These are gaps in the reference runtime, not changes to the accepted standard.
+
+- Tool manifests and some driver records still use draft identifiers. Nonempty
+  `required_commands` are not implemented. The external engine must forward
+  `x-driver-initialize`; the accepted protocol does not require that member.
   Draft configuration keys such as `x-env` affect execution in this implementation.
 - Gate verification implements preserve, must-change and out-of-scope with a baseline.
-  It does not yet implement may-differ or baseline-free new-requirement checks.
-- The store authenticates log history and checks the local durable head. Enrollment does
-  not yet independently pin the session digest and find the enrollment by checkout identity.
+  It does not yet implement may-differ, new-requirement or baseline-free verification.
+- The store authenticates log history and checks the locally pinned head. Enrollment does not
+  yet independently pin the session digest or look up the enrollment by checkout identity.
+  The runtime does not enforce that a configured local authority directory is outside the checkout.
 - The runtime is not a sandbox. A tool that can read the baseline can fabricate a matching
   observation. A timeout on a direct child is not a guarantee that its descendants stopped.
   ATA does not insert a shell; on Unix the native launcher can still interpret an executable
@@ -37,18 +41,25 @@ tests on its own fixtures. Anything else is not claimed.
 
 ## Platform verification and support
 
-The product targets Linux, Windows and macOS on x86_64 and ARM64. **No target is Tier 1
-(supported) yet.** Tier 1 requires native full checks, verified platform-specific guarantees
-and a tested release artifact. Tier 2 means full native checks have passed, with remaining
-guarantee or release gaps. Tier 3 means only native core checks have passed. A cross-build or
-a scheduled job alone does not qualify for either tested tier.
+The product targets full runtime support on Linux, Windows and macOS, each on x86_64 and
+ARM64. **No target is Tier 1 (supported) yet.** Tier 1 requires native full checks,
+verified platform-specific guarantees and a tested release artifact. Tier 2 means full
+native checks have passed, with remaining guarantee or release gaps. Tier 3 means only
+native core checks have passed. A cross-build or a scheduled job alone does not qualify
+for either tested tier.
 
 | Target | Native checks observed | Configured native CI set |
 | --- | --- | --- |
-| Linux x86_64 | Tier 2: full checks passed locally | Full |
+| Linux x86_64 | Tier 2: full checks passed locally and in hosted CI | Full |
 | Linux ARM64 | Not yet run natively | Full |
-| Windows x86_64 and ARM64 | Cross-check only | Core and store tests, plus independent JavaScript vectors |
-| macOS x86_64 and ARM64 | Cross-check only | Core and store tests, plus independent JavaScript vectors |
+| Windows x86_64 | Tier 3: native core checks passed in hosted CI | Core |
+| Windows ARM64 | Cross-check only | Core |
+| macOS x86_64 and ARM64 | Cross-check only | Core |
+
+PR #11 run `47708374988` at `e05b10f` passed the Linux and Windows x86_64 checks shown
+above, four Windows/macOS cross-Clippy targets, the Rust MSRV check and per-commit
+checks. `Core` runs the types, kernel, comparison and filesystem-store tests plus the
+independent JavaScript conformance checks; it does not run the full runtime suite.
 
 Private PRs run the Linux x86_64 and Windows x86_64 native sets. Pushes to `main` add
 Linux ARM64, macOS ARM64 and Windows ARM64; the schedule exercises all six. Public PRs

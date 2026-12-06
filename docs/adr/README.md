@@ -21,13 +21,13 @@ approved.
 | [012](012-microkernel.md) | Keep the kernel small and extract interfaces when needed | Accepted |
 | [013](013-rust-kernel-spec-first.md) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted |
 | [014](014-hint-packs.md) | Pair-specific knowledge lives in optional hint packs | Superseded by ADR-025 |
-| [015](015-value-encoding.md) | Canonical value encoding in JSON | Accepted; revision proposed |
-| [016](016-trace-format.md) | Scenarios, observations and pool provenance | Accepted; revision proposed |
+| [015](015-value-encoding.md) | Canonical value encoding in JSON | Accepted |
+| [016](016-trace-format.md) | Scenarios, observations and pool provenance | Accepted |
 | [017](017-interface-description.md) | Optional neutral interface description | Accepted |
-| [018](018-plugin-protocol.md) | Tool manifests, operations and driver protocol | Accepted; revision proposed |
-| [019](019-state-and-trust.md) | Repository state and decision trust | Accepted; revision proposed |
-| [020](020-comparison.md) | Compare observations under a migration contract | Accepted; revision proposed |
-| [021](021-gate.md) | Verification gate over bound evidence | Accepted; revision proposed |
+| [018](018-plugin-protocol.md) | Tool manifests, operations and driver protocol | Accepted |
+| [019](019-state-and-trust.md) | Repository state and decision trust | Accepted |
+| [020](020-comparison.md) | Compare observations under a migration contract | Accepted |
+| [021](021-gate.md) | Verification gate over bound evidence | Accepted |
 | [022](022-kernel-api.md) | One kernel API | Accepted |
 | [023](023-product-scope.md) | Product scope: verification authority plus reusable migration infrastructure | Accepted |
 | [024](024-responsibilities.md) | Common migration infrastructure and closed verification kernel | Accepted |

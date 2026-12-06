@@ -1,7 +1,7 @@
 # ADR-019: Repository state and decision trust
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (canonical identity, checkout line endings); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-07 (canonical identity, checkout line endings)
 - Date: 2026-12-05
 
 ## Context

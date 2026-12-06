@@ -1,7 +1,7 @@
 # ADR-018: Tool manifests, operations and driver protocol
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (canonical identity, portable paths); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-07 (canonical identity, portable paths)
 - Date: 2026-12-05
 
 ## Context

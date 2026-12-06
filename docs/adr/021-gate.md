@@ -1,7 +1,7 @@
 # ADR-021: Verification gate over bound evidence
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (canonical identity, whole evidence records); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-07 (canonical identity, whole evidence records)
 - Date: 2026-12-05
 
 ## Context

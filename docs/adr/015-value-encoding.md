@@ -1,8 +1,8 @@
 # ADR-015: Canonical value encoding in JSON
 
-- Status: Accepted; revision proposed
+- Status: Accepted
 - Revised: 2026-12-06 (vision alignment)
-- Proposed revision: 2026-12-06 (canonical identity); awaiting approval
+- Revised: 2026-12-07 (canonical identity)
 - Date: 2026-12-04
 
 ## Context

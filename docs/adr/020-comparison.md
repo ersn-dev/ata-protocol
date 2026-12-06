@@ -1,7 +1,7 @@
 # ADR-020: Compare observations under a migration contract
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (portable selector index); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-07 (portable selector index)
 - Date: 2026-12-05
 
 ## Context
