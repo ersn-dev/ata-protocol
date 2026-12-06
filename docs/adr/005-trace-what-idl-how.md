@@ -8,7 +8,7 @@
 
 Observations record values in the canonical model (ADR-004/015). Representation constraints
 (integer width and sign, float precision, array length, pointer/length pairs) stay with the
-tool. A tool may describe them in an IDL; they do not require one (ADR-026, proposed ADR-017).
+tool. A tool may describe them in an IDL; they do not require one (ADR-026, ADR-017).
 
 ## Why
 
