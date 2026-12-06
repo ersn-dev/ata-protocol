@@ -1,7 +1,7 @@
 # ADR-018: Tool manifests, operations and driver protocol
 
 - Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (canonical identity); awaiting approval
+- Proposed revision: 2026-12-06 (canonical identity, portable paths); awaiting approval
 - Date: 2026-12-05
 
 ## Context
@@ -41,10 +41,19 @@ Program data uses ADR-015, not plain configuration JSON. Readers reject duplicat
 members and support the ADR-015 nesting floor inside envelopes.
 
 Launch an argument vector directly, with no shell or interpolation. Run manifest commands
-from the manifest directory. Paths in the manifest, including an executable given as a
-relative path, resolve there; a bare executable name resolves on the session's `PATH`.
-Other arguments pass verbatim. File paths in commands or `slots` refer to bound files.
-The tool manages its own dependencies (ADR-025). Prerequisite checks do not verify file integrity.
+from the manifest directory. Paths in manifest `files` and `lock_files`, in command arguments
+that name bound files, and in `prepare` artifacts are relative; a tool that reads paths from
+`slots` applies the same rule. Their segments are nonempty, separated by a single `/`, and
+contain no `\`, `:` or NUL; no segment is `.`. `..` is allowed only in manifest paths and
+resolves lexically against the manifest directory; paths in tool replies contain no `..` and
+stay inside their base. Readers reject other spellings. A command's executable is a path
+exactly when it contains `/`; otherwise it is a bare name, searched only in the absolute
+entries of the session's `PATH` for a directly executable file (on Windows, `.exe` or
+`.com`). Batch files are not launched. Other arguments pass verbatim. File paths in commands
+or `slots` refer to bound files. Absolute paths the host sends (`root`, `out`, bindings) are
+native paths encoded as UTF-8; tools treat them as opaque, and a host refuses a path it
+cannot encode. The tool manages its own dependencies (ADR-025). Prerequisite checks do not
+verify file integrity.
 
 ### Tool operations
 
@@ -102,7 +111,8 @@ failure reason when the reply reports the scenario as failed. The request exclud
 baselines, expectations, held-out labels, pool provenance and comparison policy (ADR-021).
 
 The engine starts a driver for one side of one session. Drivers use JSON-RPC 2.0 over UTF-8
-NDJSON on stdin/stdout (one LF-terminated message per line). Stderr is diagnostic. One request
+NDJSON on stdin/stdout: writers end each message with LF, and readers split on LF only (a
+preceding CR is JSON whitespace). Stderr is diagnostic. One request
 is in flight at a time; its reply must match the id and have exactly one of result or error.
 A malformed reply, premature EOF or timeout fails the call and terminates the driver
 connection; a valid RPC error fails the call. The first call is `initialize`.
@@ -192,3 +202,8 @@ P2a exercised planner and engine replacement and simultaneous use of the same dr
 with different codecs. Comparison and completeness can catch missing or wrong observations
 but cannot establish actual calls, loaded artifacts or retries. Those require evidence
 independent of the selected engine.
+
+Manifests and wire messages carry no host-specific path or line-ending convention, so one
+manifest serves every platform. Bound files are hashed as bytes: a checkout that converts
+line endings binds a different revision, so repositories fix the line endings of bound files
+(for example with `.gitattributes`).
