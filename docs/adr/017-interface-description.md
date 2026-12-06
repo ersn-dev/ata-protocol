@@ -68,4 +68,4 @@ have no signatures and keeps representation choices outside the verification aut
 - The neutral function vocabulary does not limit supported native types, domains or
   migrations. Tools can use their own interface metadata without expanding the ATA core.
 - The kernel verifies observations, not signature conformance. An external check can add
-  evidence about a signature (ADR-024/021).
+  evidence about a signature (ADR-024/029).

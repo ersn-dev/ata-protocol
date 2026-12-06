@@ -27,7 +27,7 @@ repository lock `.ata/lock` for its duration, including validation and publicati
   the session, log and public objects with the port, not lock files or temporary files.
   Data that reveals a withheld arm stays kernel-private, including artifacts reachable
   through baseline, contract, proposal or object reads. Public inputs can have withheld
-  membership, but do not qualify for a policy that requires secret inputs (ADR-021).
+  membership, but do not qualify for a policy that requires secret inputs (ADR-029).
 
 **Evidence.** The kernel addresses scenario, baseline, contract, plan, port observation and
 report artifacts by digest. A stored scenario record's address hashes the full record;
@@ -41,7 +41,7 @@ expectations and port observations remain separate.
 The signed gate event addresses its report by canonical digest. The report in turn addresses
 the plan, full port observation records, baseline set and approved contract as applicable
 (ADR-021). Evidence items are stored in or addressed by that report; they are claims,
-not authority. ADR-018 defines their binding roles and ADR-021 defines how the kernel
+not authority. ADR-018 defines their binding roles and ADR-029 defines how the kernel
 evaluates the items. An object not reachable from a log event is not committed evidence;
 a digest verifies content, not provenance, authorization or a verdict.
 
@@ -122,7 +122,8 @@ The review shows the scope, old and new digests, proposal digest and field/rule 
 relaxed settings, added or widened permissions and exclusions, and removals or replacements
 that weaken assertions where detectable; show all assertion changes. Warn about selectors
 covering every scenario at a point, whole-point exclusions, permissions or exclusions of a
-whole component or result branch, and selectors widened to an ancestor. For initial adoption,
+whole component or result branch, and selectors widened to an ancestor. Show that an exclusion
+also exempts its locations from baseline reproduction (ADR-021). For initial adoption,
 show the full document and its exceptions and disabled comparisons in the authorized local
 review. Public projections do not reveal held-out IDs or give access to private artifacts.
 Only the user can approve or reject through the local decision channel; tools and other
@@ -139,8 +140,8 @@ invalidate prior verdicts, even for metadata-only edits, without changing any ba
 **Status.** Derive status from the log and current bindings, never from a stored status field.
 A known scope without an active baseline is `discovered`; with a trusted baseline it is
 `recorded`. Only the latest trusted gate for the scope can make it `verified`: it must pass
-and still bind the current inputs, selection, baseline publications and active approved
-contract (ADR-021). Nonvacuity: a gate whose report evaluates no behavioral assertion
+and still bind the current inputs, selection, baseline publications and the active approved
+contract, if any (ADR-021). Nonvacuity: a gate whose report evaluates no behavioral assertion
 (a `preserve` comparison against a baseline, `must-change` or `new-requirement` on a selected
 point) cannot pass. An eligible baseline-free scope can go directly from `discovered` to
 `verified` on a passing gate with a satisfied approved requirement. Permissions and

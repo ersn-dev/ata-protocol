@@ -23,6 +23,11 @@ the document, settings, rule and selector are opaque metadata, not policy; entri
 including metadata. `scope` must equal the proposal scope (ADR-019) and, at comparison,
 the gated scope (ADR-021). Adoption, approval and revision sequencing are governed by ADR-019.
 
+**Without an approved contract.** A scope with no active approved contract is compared as
+under a contract with no rules, `key_order` true and `messages` true: every point is
+`preserve`, and nothing is permitted or excluded. Reports and the gate record that no
+contract was approved.
+
 **Pair by `(scenario_id, point)`.** The kernel's plan supplies the expected pairs and their
 declared components. Compare usable port observations at those pairs, not records paired by
 arrival order or by execution step. A point is `not-run` when no valid engine reply covered
@@ -44,9 +49,11 @@ RFC 8785 canonical payload text. The payload is opaque: a member named `native` 
 data, not a note. A tool can reuse or configure native conversion so both sides encode
 shared semantics before evidence reaches the kernel (ADR-018). Conversion takes a native
 value, not an expected/actual pair, and does not decide equality. This gate uses no custom
-comparator. P2/H12 must exercise equality and inequality of tool-defined extension values
-with the same driver and independently configured codecs. The optional comparator in
-ADR-015 remains open if encoding alone cannot express the needed equivalence.
+comparator. P2a/H12 exercised equality and inequality of tool-defined extension values with
+one driver and independently configured codecs. It also showed that encoding alone cannot
+express a tolerance: any single-value encoding has boundaries where arbitrarily close values
+compare unequal. This decision provides no tolerant or domain-specific equivalence; the
+optional comparator in ADR-015 remains a separate, later decision.
 
 Compare a return with a return and an error with an error. Error `kind` compares exactly;
 ignore error `native` notes. With the approved contract's `messages` setting enabled, also
@@ -72,8 +79,9 @@ including held-out scenarios, but does not select scenarios itself. Match parsed
 not string prefixes.
 Reject overlapping rules and selectors that cannot resolve uniquely, including entry paths
 whose note-free key is not an ADR-015 key or occurs more than once in either observation
-or the expectation. A permission or exclusion with no applicable location grants nothing;
-report it as unapplied. A rule only covers differences at or below its path: ignoring an
+or the expectation. A permission or exclusion applies at a location that resolves in the
+baseline or the port observation; with no such location it grants nothing and is reported
+as unapplied. A rule only covers differences at or below its path: ignoring an
 element does not hide a length difference at its list, and changing a child's expectation
 does not hide a type or order difference at its parent.
 

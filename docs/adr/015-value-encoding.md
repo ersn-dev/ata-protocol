@@ -86,6 +86,6 @@ text makes recordings diffable in review and hashable for tamper checks.
 - Native-to-canonical conversion is needed wherever values are captured. Reuse an existing
   conversion when it covers the native types; the encoding does not require a custom codec.
 - Canonical writers must implement RFC 8785 number formatting; most languages have a library.
-- The optional comparator mentioned above is an open compatibility question for the proposed
-  gate: ADR-020 specifies canonical payload equality without custom comparators in that gate.
-  P2/H12 informs whether any further comparison mechanism is warranted.
+- The optional comparator mentioned above remains open. ADR-020 specifies canonical payload
+  equality without custom comparators; P2a/H12 showed that encoding alone cannot express a
+  tolerance, so tolerant comparison needs a later decision.

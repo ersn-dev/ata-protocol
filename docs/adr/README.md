@@ -35,3 +35,5 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 | [025](025-tool-protocol-and-composition.md) | Tool protocol, configuration and session scope | Accepted; revision proposed |
 | [026](026-cooperative-scenarios.md) | Cooperative scenario management | Accepted |
 | [027](027-migration-contract.md) | Migration contract | Accepted |
+| [028](028-agent-context.md) | Agent context envelope | Proposed |
+| [029](029-gate-policy-and-held-out.md) | Gate policy, evidence items and held-out partition | Proposed |

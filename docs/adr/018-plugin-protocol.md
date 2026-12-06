@@ -22,7 +22,7 @@ automatically run manifests found in a checkout and executes only explicitly ref
 | `schema`, `name`, `version` | Schema `urn:ata-protocol:schema:manifest:0`, tool name and opaque nonempty version. The canonical manifest digest pins the composition. |
 | `operations` | Required `discover` and `prepare`; optional `context`, `diagnose`, `plan`, `switch`. Each entry declares its mode and how it runs. |
 | `components.drivers` | How to execute scenarios on `original` and `port`: at most one entry per side, with `name` and `execution` (`batch`, `sequence` or an `x-` shape supported by the engine and driver) in addition to the shared entry fields. |
-| `components.generators`, `components.verifiers` | Named entries for scenario inputs or additional checks. Neither can select scenarios, approve decisions or issue verdicts. |
+| `components.generators`, `components.verifiers` | Named entries for scenario inputs or additional checks (ADR-029). Neither can select scenarios, approve decisions or issue verdicts. |
 | `components.engines`, `components.engine` | Named execution implementations and the key of the selected one; specify both or neither. See the engine request below. |
 | `files`, `lock_files` | Maps from binding names to paths. Name execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem locks. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring one final LF or CRLF. Use the same resolved executable for the check and subsequent calls. |
@@ -70,8 +70,8 @@ invalid payloads fail the operation without fallback.
 | --- | --- |
 | `discover` | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. An IDL is a separate optional tool artifact (ADR-017). |
 | `prepare` | `{"artifacts":{...}}` mapping binding names to paths relative to `session.out`. Name each prepared output used for execution or evidence. Optional `port_artifact` designates a key from `artifacts` for the port executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
-| `context` | A contribution to the independently assembled ATA envelope, as specified below. |
-| `diagnose`, `plan` | Structured findings or proposal contributions to the same envelope. There is no standard strategy or plan language. |
+| `context` | A contribution to the ATA agent context (ADR-028), in the contribution shape below. |
+| `diagnose`, `plan` | Structured findings or proposal contributions in the same contribution shape. There is no standard strategy or plan language. |
 | `switch` | `{}`, acknowledging a tool-side action, not approval or any change to verification status. |
 
 Omitted optional operations are unavailable; ATA context does not depend on a tool `context`
@@ -95,8 +95,9 @@ The reply is `{"ok":{"observations":[...],"failures":[...]}}` or the command err
 Observations use ADR-016; a failure is `{scenario_id, reason}` with no observations for
 that scenario. Reject unassigned or repeated failure IDs, or a failure accompanied by
 observations for the same scenario. A scenario failure leaves every planned point of that
-scenario `missing` with that failure reason. A failed invocation leaves its points `not-run` (ADR-020). An
-`ok` reply is not a completeness claim. The request excludes baselines, expectations,
+scenario `missing` with that failure reason. A failed invocation leaves its points `not-run` (ADR-020). A
+valid reply covers every assigned scenario but is not a completeness claim: a point it neither
+observes nor reports as failed is `missing`. The request excludes baselines, expectations,
 held-out labels, pool provenance and comparison policy (ADR-021).
 
 The engine starts a driver for one side of one session. Drivers use JSON-RPC 2.0 over UTF-8
@@ -120,22 +121,12 @@ the driver retains state between steps, captures before accepting the next step,
 scenario state on the last step or a scenario failure. Buffer captures until the scenario
 completes; on failure discard its captures and return a failure entry with its id.
 Steps out of order or outside an active scenario are protocol errors, not requests to retry
-or reset. Only the engine and driver interpret steps or negotiated shape names.
+or reset. An `observations` step result that omits a point anchored at that step or adds any
+other point is a protocol error; a `failure` result stays scenario-local. Only the engine and
+driver interpret steps or negotiated shape names.
 
 A program exception may be `result.error` (ADR-016). A call-wide driver failure is an RPC
 error and fails the engine invocation, not a successful reply with scenario failures.
-
-### Configured external checks
-
-Invoke each check required by policy once with its pinned command (ADR-021). Use the
-operation command framing. Send `schema` (`urn:ata-protocol:schema:verifier-request:0`),
-`check` ID, `kind`, `verifier` identity, authorized `scenario_ids` in canonical set order,
-the required `bound` digest map, and the program's `slots` and `bindings`. Do not send
-partition membership.
-
-The reply is `{"ok":{"claim":"…","status":"pass"}}` or status `fail`. The host binds one
-reply to this invocation's check ID, kind, identity, scope digest and input bindings
-(ADR-021). The program cannot relabel its result; command errors do not satisfy the check.
 
 ### Configuration and evidence binding
 
@@ -173,36 +164,21 @@ that run; a changed binding later invalidates the evidence that depended on it.
 ADR-019 defines source-only baseline identity; ADR-021 defines the target-bound gate.
 Bindings identify required inputs; they do not prove execution.
 
-### Agent context
+### Tool contributions
 
-The workflow supplies a versioned `ata.agent-context/0` envelope, independent of agent or
-harness. It includes `unit`, session `counterpart` identities, workflow `phase` and kernel
-`status`. Ordered `items` have `id`, `source`, `severity` (`error`, `warning` or `info`),
-`category` and `message`. They may carry a contract outcome, location, visible evidence
-values (distinguishing baseline, expectation and port), or safe artifact references.
-An observation location identifies the scenario and uses ADR-020's point-qualified path for
-a value location. File locations and references are relative to the repository root.
-`text` entries carry `source` and `body`; `data` is keyed by source namespace. Sources are
-`ata` and `tool:<name>`; item categories are namespaced to their source.
-
-Build the ATA portion from the kernel's read-only visible projection and the relevant target
-workspace state after partitioning. Do not expose unreleased held-out inputs, observations
-or references that resolve to them through context or other agent-facing results.
-
-Each `context` command receives the ordinary operation request with `unit` and `context`
-(the read-only ATA envelope). A refinement command additionally receives `default_output`,
-the base command's validated contribution. All modes return `{"ok":{...}}` with the same
-contribution shape: optional `items` (envelope items without `id` or `source`, with local
-category names), `text` (an array of strings), and `data` (an object in the tool's namespace).
-In `default` use the default contribution; in `own` use the tool's contribution; in `refine`
-use the replacement contribution, or the base contribution with the appended text. No mode
-can replace ATA's envelope. The host stamps sources and deterministic ids, namespaces
-categories and data, and adds the contribution without altering ATA fields or items.
-A failed, malformed or oversized contribution is an explicit error, not silent truncation
-or omission. Contributions are suggestions, not evidence or approvals.
-
-Identical logical inputs produce the same canonical envelope bytes across harnesses.
-Harness identity, timestamps, process ids and invocation details are not inputs.
+`context`, `diagnose` and `plan` commands receive the ordinary operation request; a `context`
+command also receives `unit` and `context`, the read-only ATA envelope (ADR-028). A
+refinement command additionally receives `default_output`, the base command's validated
+contribution. All modes return `{"ok":{...}}` with the same contribution shape: optional
+`items` (envelope items without `id` or `source`, with local category names; each has
+`severity` (`error`, `warning` or `info`), `category` and `message`); `text` (an array of strings);
+and `data` (an object in the tool's namespace). In `default` use the default contribution;
+in `own` use the tool's contribution; in `refine` use the replacement contribution, or the
+base contribution with the appended text. No mode can replace ATA's envelope. The host stamps
+sources (`tool:<name>`) and deterministic ids, namespaces categories and data, and adds the
+contribution without altering ATA fields or items. A failed, malformed or oversized
+contribution is an explicit error, not silent truncation or omission. Contributions are
+suggestions, not evidence or approvals.
 
 ## Why
 
@@ -211,7 +187,7 @@ across calls. Scoped configuration permits reuse without sharing state or verdic
 
 ## Consequences
 
-P2 must exercise planner and engine replacement and simultaneous use of the same driver
+P2a exercised planner and engine replacement and simultaneous use of the same driver
 with different codecs. Comparison and completeness can catch missing or wrong observations
 but cannot establish actual calls, loaded artifacts or retries. Those require evidence
 independent of the selected engine.

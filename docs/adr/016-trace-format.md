@@ -12,7 +12,9 @@ identities and observation declarations (ADR-024).
 ## Decision
 
 Scenarios, pool entries and point observations are UTF-8 JSON objects with `schema` set to
-`urn:ata-protocol:schema:scenario:0`. This format does not prescribe transport or file framing.
+`urn:ata-protocol:schema:scenario:0`. A stand-alone record carries `schema`; records inside a
+pool file or another versioned artifact may omit it and are read as this version. This
+format does not prescribe transport or file framing.
 
 | Record | Members |
 | --- | --- |
@@ -52,7 +54,7 @@ revision, and hash the original file bytes for an archive or input file, or the 
 submitted body for inline input. No executable or manifest entry is required. `seed` is a
 nonnegative JSON safe integer (at most 2^53 − 1), or `null` when unseeded or unknown.
 Provenance is neither execution proof nor a partition assignment; only the kernel partitions the pool
-(ADR-026, ADR-021).
+(ADR-026, ADR-029).
 
 Readers reject duplicate JSON object members, enforce ADR-015 lexical and map-key rules
 and honor its nesting floor within embedded values, in addition to validating shape and

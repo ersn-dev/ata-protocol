@@ -28,7 +28,7 @@ ATA has two responsibilities, not two prescribed modules:
    scenario and observation-point IDs, canonical observations and bound evidence.
 
 Gate input consists of evidence items, each with a kind, claim, scenario scope, verifier
-identity, bound inputs and status (wire details in proposed ADR-021). Baseline reproduction,
+identity, bound inputs and status (wire details in proposed ADR-029). Baseline reproduction,
 completeness and built-in comparison are mandatory where applicable. External checks add
 evidence; they cannot overrule a kernel mismatch. Replacing the workflow or execution
 capability does not replace user approval or any applicable kernel check.

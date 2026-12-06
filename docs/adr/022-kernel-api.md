@@ -20,19 +20,20 @@ has decision authority. Settle only the following operation semantics before P4:
 | `record`, `baseline` | Publish or read the original evidence as a baseline set with observations keyed by `(scenario_id, point)` (ADR-016/019), not a trace or positional cases. A baseline reference identifies the immutable set, not its approval status. |
 | `propose` | Submit a candidate contract and review reason for a scope with `set-contract`. The kernel validates the candidate and binds the current prior contract digest and exact candidate digest to the stored proposal (ADR-019). |
 | `proposal`, `decide` | Retrieve the proposal and its digest for review; approve or reject that exact proposal through the local decision channel. Only a trusted, current approval activates the candidate. MCP and the orchestrator may propose, but cannot decide. |
-| `verify`, `gate` | Return or address a point-keyed report broken down by contract category: `preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement` (ADR-020/021/027). The gate evaluates the scoped evidence items and built-in checks; only it publishes the trusted verdict. A diagnostic comparison is not a gate. |
+| `verify`, `gate` | Return or address a point-keyed report broken down by contract category: `preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement` (ADR-020/021/027). The gate evaluates the built-in checks and any scoped evidence items (ADR-029); only it publishes the trusted verdict. A diagnostic comparison is not a gate. |
 | `status` | Return the derived status and reasons from ADR-019, not an independent client verdict. |
+| `recover` | After authority was lost, start a new trusted history suffix through the local decision channel only (ADR-019). MCP and the orchestrator cannot recover. |
 
 One-point and multi-point scenarios use the same observation keys and report shape. A report
 keeps baseline, expectation and port observations separate. Missing or unrun observations and
 execution failures are not behavior mismatches; an exclusion is not a verified match. No
 case-level waiver is needed: approved exceptions belong to the migration contract. Return
-only artifact references and projections allowed by held-out publication policy (ADR-019/021).
+only artifact references and projections allowed by held-out publication policy (ADR-019/029).
 
 This is not the complete API schema. Exact request and response envelopes, error precedence,
-initialization, discovery, scaffolding, recovery and other operations outside the P4 slice
-will be settled after the later prototypes, including P2. This ADR does not standardize
-engine-driver execution, tool commands or the P2 agent context envelope.
+initialization, discovery, scaffolding and other operations outside the P4 slice
+will be settled after the later prototypes. This ADR does not standardize
+engine-driver execution, tool commands or the agent context envelope (ADR-028).
 
 ## Why
 
