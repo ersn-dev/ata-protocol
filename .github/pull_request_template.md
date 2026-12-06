@@ -12,7 +12,7 @@
 
 ## Checklist
 
-- [ ] `cargo fmt --all --check`, `cargo lint` and `cargo test --workspace` pass
+- [ ] `python scripts/check.py` passes
 - [ ] A test that fails without this change (behavior changes)
 - [ ] Commits follow `CONTRIBUTING.md` (`scripts/check-commits.sh` passes)
 - [ ] Spec changes come with an ADR; `docs/STATUS.md` and `docs/pitfalls.md` updated where relevant

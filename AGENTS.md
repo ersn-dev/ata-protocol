@@ -38,21 +38,17 @@ language-specific implementations can be developed, shared and reused independen
 
 ## Checks (all green before any commit)
 
-```sh
-cargo fmt --all --check
-cargo lint            # alias: clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'
-scripts/check-adr-index.sh
+Use the pinned Rust toolchain, Python 3.11 or newer, and a maintained Node.js release.
+Run from the checkout:
+
+```text
+python scripts/check.py
 ```
 
-On branches containing the Python function driver or ADR index checker, also run the
-corresponding checks:
-
-```sh
-python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'
-scripts/check-adr-index.sh
-```
+Use `python3` or `py -3` where that is how Python is installed. On a platform not yet
+validated with the full checks, run `python scripts/check.py core` for native core and
+store tests plus the independent conformance check. No Bash is required. CI also runs
+`python scripts/check.py cross` with the targets listed in the script installed.
 
 Update `docs/STATUS.md` when what works changes, and `docs/pitfalls.md` when you fix a mistake
 worth not repeating.

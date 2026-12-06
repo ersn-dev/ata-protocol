@@ -4,38 +4,165 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      full-everywhere:
+        description: Run every check on every platform (evidence for a tier change)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      platforms: ${{ steps.plan.outputs.platforms }}
     steps:
-      - uses: actions/checkout@v4
-      # rustup on the runner installs the toolchain pinned in rust-toolchain.toml.
+      - id: plan
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+          EVENT: ${{ github.event_name }}
+          FULL_EVERYWHERE: ${{ inputs.full-everywhere }}
+        run: |
+          # `full` and `core` name the checks, not the platform's support status.
+          all='[
+            {"name": "linux-x64", "runner": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu", "set": "full", "python": "3.11"},
+            {"name": "linux-x64-python-latest", "runner": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu", "set": "full", "python": "3.15"},
+            {"name": "linux-arm64", "runner": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu", "set": "full", "python": "3.11"},
+            {"name": "macos-arm64", "runner": "macos-26", "target": "aarch64-apple-darwin", "set": "core", "python": "3.11"},
+            {"name": "macos-x64", "runner": "macos-26-intel", "target": "x86_64-apple-darwin", "set": "core", "python": "3.11"},
+            {"name": "windows-x64", "runner": "windows-2025", "target": "x86_64-pc-windows-msvc", "set": "core", "python": "3.11"},
+            {"name": "windows-arm64", "runner": "windows-11-arm", "target": "aarch64-pc-windows-msvc", "set": "core", "python": "3.11"}
+          ]'
+          case "$PRIVATE/$EVENT" in
+            true/pull_request) keep='["linux-x64", "windows-x64"]' ;;
+            true/push) keep='["linux-x64", "linux-x64-python-latest", "linux-arm64", "macos-arm64", "windows-x64", "windows-arm64"]' ;;
+            false/pull_request) keep='["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64", "windows-arm64"]' ;;
+            *) keep=null ;;
+          esac
+          jq -c --argjson keep "$keep" --arg full "$FULL_EVERYWHERE" '
+            map(select($keep == null or (.name | IN($keep[]))))
+            | if $full == "true" then map(.set = "full") else . end' <<<"$all" \
+            | sed 's/^/platforms=/' >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: plan
+    name: test (${{ matrix.name }}, ${{ matrix.set }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: matrix.set == 'full'
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Select the native Rust toolchain
+        run: rustup set default-host ${{ matrix.target }}
+      - name: Run native checks
+        env:
+          ATA_CI_NATIVE_TARGET: ${{ matrix.target }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/check.py ${{ matrix.set }}
+
+  cross:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: cargo fmt --all --check
-      - run: cargo lint
-      - run: cargo test --workspace
-      - run: python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'
-      - run: scripts/check-adr-index.sh
+      - run: rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc x86_64-apple-darwin aarch64-apple-darwin
+      - run: python3 scripts/check.py cross
+
+  msrv:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the workspace with its declared rust-version
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --workspace --all-targets --locked
 
   commits:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     env:
       RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
       - run: scripts/check-commits.sh "$RANGE"
       - name: Every commit passes the checks on its own
         run: |
           rustup show active-toolchain || rustup toolchain install
           for c in $(git rev-list --reverse --no-merges "$RANGE"); do
-            # A build may rewrite tracked files (Cargo.lock); discard that before the next commit.
             git checkout -q --force "$c"
-            cargo fmt --all --check && cargo lint && cargo test --workspace \
-              && { [ ! -d drivers/python-function/tests ] \
-                || python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'; } \
-              || { echo "::error::$(git log -1 --format='%h %s')"; exit 1; }
+            if [ -f scripts/check.py ]; then
+              # Commits since the single check entry point pass it, `--locked` included.
+              python3 scripts/check.py full
+            else
+              # Earlier commits keep the checks of their time; some predate a consistent
+              # Cargo.lock, so they build without `--locked`.
+              cargo fmt --all --check && cargo lint && cargo test --workspace \
+                && { [ ! -d drivers/python-function/tests ] \
+                  || python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'; }
+            fi || { echo "::error::$(git log -1 --format='%h %s')"; exit 1; }
           done
+
+  weekly:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Advisories for the locked dependencies
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo install cargo-audit --locked
+          cargo audit
+      - name: Check lints on the next Rust release
+        run: |
+          rustup toolchain install beta --profile minimal --component clippy
+          cargo +beta clippy --workspace --all-targets --locked -- -D warnings
+
+  ci-ok:
+    if: always()
+    needs: [plan, test, cross, msrv, commits, weekly]
+    runs-on: ubuntu-24.04
+    env:
+      PLAN: ${{ needs.plan.result }}
+      TEST: ${{ needs.test.result }}
+      CROSS: ${{ needs.cross.result }}
+      MSRV: ${{ needs.msrv.result }}
+      COMMITS: ${{ needs.commits.result }}
+      WEEKLY: ${{ needs.weekly.result }}
+      EVENT: ${{ github.event_name }}
+    steps:
+      - name: Every required job succeeded
+        run: |
+          test "$PLAN $TEST $CROSS $MSRV" = "success success success success"
+          if [[ "$EVENT" == pull_request ]]; then test "$COMMITS" = success; fi
+          if [[ "$EVENT" == schedule ]]; then test "$WEEKLY" = success; fi

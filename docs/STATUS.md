@@ -1,15 +1,15 @@
 # Status
 
-What works, and how it was last checked. Updated 2026-12-06.
+What works, and what has been tested.
 
 **Verified**: run end to end on code someone else wrote. **Tested**: covered by this repository's
 tests on its own fixtures. Anything else is not claimed.
 
 | Part | State | Evidence |
 | --- | --- | --- |
-| Workspace skeleton (crates, lints, layering) | Builds | `cargo fmt --check`, `cargo lint`, `cargo test` clean |
+| Workspace skeleton (crates, lints, layering) | Tested | `python scripts/check.py` runs formatting, lint, Rust and Python tests, and fixture checks |
 | `ata` CLI, `ata-mcp` | Tested | End-to-end tests drive the real binaries with a test-only draft tool and the Python function driver: manual loop, evidence invalidation after a port or baseline edit, `decide` refused without a terminal, automatic `ata run` with retry; MCP negotiation, no decide tool, and an unapproved mismatch fails the gate |
-| Value encoding (ADR-015): `schemas/value.schema.json`, reader and canonical writer in `ata-types` | Tested | `conformance/value/cases.json` (88 cases) against reader, writer and schema; 1024-deep nesting on a default 2 MiB test thread |
+| Value encoding (ADR-015): `schemas/value.schema.json`, reader and canonical writer in `ata-types` | Tested | `conformance/value/cases.json` covers reader, writer, schema and 1024-deep input; `conformance/digest/` checks canonical identity independently of input spelling |
 | Optional neutral IDL (ADR-017) | Tested | `conformance/idl` exercises the reader, canonical writer and schema; the runtime does not require an IDL |
 | Comparison (ADR-020): `ata-compare` | Tested | `conformance/compare` fixtures and the `Comparator` contract test |
 | Tool discovery and engine–driver boundary (ADR-018): `ata-runtime`, `ata-engine` | Tested | Draft tool manifest discovery, batch and sequence drivers, malformed replies, timeout, EOF, mismatched reply IDs, duplicate members and stale prepared artifacts |
@@ -20,3 +20,39 @@ tests on its own fixtures. Anything else is not claimed.
 | Scenario Engine prototype (P1a, `ata-engine`) and draft tool manifests: the kernel drives a Python-driver-backed source and target through the existing role interfaces; tool `tools/textkit-pyo3` | Verified | rust-anything 47d5302's PyO3 port of five textkit functions (1053 recorded and 397 held-out rows) and 12 planted wrong ports: per-row verdicts equal rust-anything's own driver, the same 11 of 12 caught; warm verify 0.26 s and record 0.20 s for 1053 rows. Measured on the author's machine; the CI test uses a small pool and skips the native port when it is absent. One call and one observation point per case; held-out data is a separate unit, not a kernel partition |
 | Point-keyed verification and migration contracts (ADR-016 to ADR-022): scope each rule to a scenario and observation point; approve contracts through the user decision channel; recover and re-approve after untrusted history | Tested | Kernel tests exercise baseline reproduction with approved exclusions, non-vacuity, recovery, contract binding and evidence resolution. The P4 HTTP fixture (`tools/http-drafts`, `drivers/http-sequence`) covers multi-step and multi-point scenarios, wrong ports, permitted differences and incomplete evidence. |
 | Engine selection and `plan` (prototype P2a/H11, `ata-engine`): `components.engines`/`components.engine` run a tool's engine command per side under the draft engine request; the driver negotiation is checked on the forwarded `initialize` result; optional own `plan` operation; opt-in driver attempt log (`x-attempt-log`); tool `tools/h11-calc` | Tested | `crates/runtime/src/h11_tests.rs`: honest engine gates; a skipping engine fails completeness, a fabricating one fails comparison, a hidden retry fails only the attempt log; an engine copying baselines from `.ata/objects` passes a wrong port (a demonstrated limit). Single-step call scenarios only; no conformance fixture for the engine request/reply |
+
+## Implemented profile
+
+- Tool manifests and some driver records still use draft identifiers. The external engine
+  must forward `x-driver-initialize`; the accepted protocol does not require that member.
+  Draft configuration keys such as `x-env` affect execution in this implementation.
+- Gate verification implements preserve, must-change and out-of-scope with a baseline.
+  It does not yet implement may-differ or baseline-free new-requirement checks.
+- The store authenticates log history and checks the local durable head. Enrollment does
+  not yet independently pin the session digest and find the enrollment by checkout identity.
+- The runtime is not a sandbox. A tool that can read the baseline can fabricate a matching
+  observation. A timeout on a direct child is not a guarantee that its descendants stopped.
+  ATA does not insert a shell; on Unix the native launcher can still interpret an executable
+  file rejected by the kernel as an unrecognized executable format.
+
+## Platform verification and support
+
+The product targets Linux, Windows and macOS on x86_64 and ARM64. **No target is Tier 1
+(supported) yet.** Tier 1 requires native full checks, verified platform-specific guarantees
+and a tested release artifact. Tier 2 means full native checks have passed, with remaining
+guarantee or release gaps. Tier 3 means only native core checks have passed. A cross-build or
+a scheduled job alone does not qualify for either tested tier.
+
+| Target | Native checks observed | Configured native CI set |
+| --- | --- | --- |
+| Linux x86_64 | Tier 2: full checks passed locally | Full |
+| Linux ARM64 | Not yet run natively | Full |
+| Windows x86_64 and ARM64 | Cross-check only | Core and store tests, plus independent JavaScript vectors |
+| macOS x86_64 and ARM64 | Cross-check only | Core and store tests, plus independent JavaScript vectors |
+
+Private PRs run the Linux x86_64 and Windows x86_64 native sets. Pushes to `main` add
+Linux ARM64, macOS ARM64 and Windows ARM64; the schedule exercises all six. Public PRs
+exercise all six with the same runner definitions. The core jobs do not establish
+crash durability, key privacy or full runtime support: Windows still lacks durable
+directory publication and a verified private signing-key location. Linux and macOS
+also need process-tree termination evidence before a Tier 1 claim.

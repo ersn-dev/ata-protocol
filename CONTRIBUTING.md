@@ -9,9 +9,9 @@ mechanical ones and CI runs it on every pull request.
 ### One logical change per commit, green on its own
 
 Each commit builds and passes the applicable local checks in [`AGENTS.md`](AGENTS.md).
-CI checks formatting, lint and workspace tests per commit. Branches with the Python
-function driver also run its tests per commit; where configured, the ADR index check
-runs at the PR head.
+CI runs `python3 scripts/check.py` per commit on Linux for commits that have the check
+entry point. It uses the historical checks for older commits, without imposing Cargo's
+`--locked` retroactively (see [Pitfalls](docs/pitfalls.md)).
 Pull requests are merged with their commits kept, so `git bisect` works on `main`. Split
 unrelated changes; fold fix-ups into the commit they fix before review ends.
 
