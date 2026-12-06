@@ -19,7 +19,7 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 | [009](009-outer-orchestrator-inner-agent.md) | Outer loop: orchestrator; inner loop: agent; one API | Accepted |
 | [010](010-orchestrator-is-client.md) | The orchestrator is a client outside the kernel | Accepted |
 | [011](011-state-in-repo.md) | State lives as files in the repository | Accepted |
-| [012](012-microkernel.md) | Keep the kernel small and extract interfaces when needed | Accepted; revision proposed |
+| [012](012-microkernel.md) | Keep the kernel small and extract interfaces when needed | Accepted |
 | [013](013-rust-kernel-spec-first.md) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted |
 | [014](014-hint-packs.md) | Pair-specific knowledge lives in optional hint packs | Superseded by ADR-025 |
 | [015](015-value-encoding.md) | Canonical value encoding in JSON | Accepted; revision proposed |
