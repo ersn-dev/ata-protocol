@@ -16,7 +16,7 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 | [006](006-compare-in-kernel.md) | Authoritative comparison in the kernel, execution outside it | Accepted |
 | [007](007-kernel-sole-writer.md) | Only the kernel writes state | Accepted |
 | [008](008-verified-only-via-gate.md) | `verified` only through the gate | Accepted |
-| [009](009-outer-orchestrator-inner-agent.md) | Outer loop: orchestrator; inner loop: agent; one API | Accepted; revision proposed |
+| [009](009-outer-orchestrator-inner-agent.md) | Outer loop: orchestrator; inner loop: agent; one API | Accepted |
 | [010](010-orchestrator-is-client.md) | The orchestrator is a client outside the kernel | Accepted |
 | [011](011-state-in-repo.md) | State lives as files in the repository | Accepted |
 | [012](012-microkernel.md) | Keep the kernel small and extract interfaces when needed | Accepted; revision proposed |
