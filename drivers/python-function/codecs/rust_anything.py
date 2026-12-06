@@ -10,6 +10,10 @@ The default codec plus the values rust-anything 47d5302's Python recorder distin
 | bytearray, memoryview (archive `$bytes`) | `{"$bytes": base64}` |
 | dict, any keys (archive object or `$dict`) | `{"$map": [...]}` |
 
+In tuple/set payloads, a finite float above the plain JSON magnitude limit is represented as
+`{"$x-rust-anything-float": "<binary64 hex>"}`. In-range and special floats keep the original
+spelling. The old out-of-range numeric form is not valid ATA JSON.
+
 Error kinds hex `type(exc).__name__`, the class label rust-anything records. `call_args` applies
 rust-anything's trailing-argument convention: trailing omitted arguments beyond the callable's
 required positional parameters are dropped so Python defaults apply; any other omitted top-level
@@ -18,6 +22,7 @@ argument or keyword is passed as None (rust-anything's `call_args`/`dec`).
 
 import importlib.util
 import inspect
+import math
 import pathlib
 
 _spec = importlib.util.spec_from_file_location(
@@ -32,6 +37,24 @@ canonical_text = _default.canonical_text
 UNDEFINED_TAG = "$x-rust-anything-undefined"
 TUPLE_TAG = "$x-rust-anything-tuple"
 SET_TAG = "$x-rust-anything-set"
+_WIDE_FLOAT_TAG = "$x-rust-anything-float"
+
+
+def pack_extension_item(value):
+    """Pack wide floats in a freshly encoded tuple/set item, including lists and maps."""
+    if isinstance(value, list):
+        for item in value:
+            pack_extension_item(item)
+    elif isinstance(value, dict):
+        if "$map" in value:
+            for entry in value["$map"]:
+                pack_extension_item(entry)
+        elif "$float" in value:
+            number = value["$float"]
+            if isinstance(number, (int, float)) and abs(number) > _default.SAFE_INT:
+                value[_WIDE_FLOAT_TAG] = float(number).hex()
+                del value["$float"]
+    return value
 
 
 class _Undefined:
@@ -51,13 +74,13 @@ class Codec(_default.Codec):
         if obj is UNDEFINED:
             return {UNDEFINED_TAG: True}
         if isinstance(obj, tuple):
-            return {TUPLE_TAG: [self.encode(x, stack) for x in obj]}
+            return {TUPLE_TAG: [pack_extension_item(self.encode(x, stack)) for x in obj]}
         if isinstance(obj, (set, frozenset)):
             # ADR-015: all NaNs are one value, so distinct NaN objects would repeat an element,
             # which decode refuses. Refuse it here too, as the default codec does for map keys.
             texts = {}
             for x in obj:
-                value = self.encode(x, stack)
+                value = pack_extension_item(self.encode(x, stack))
                 text = canonical_text(value)
                 if text in texts:
                     raise Unrepresentable(f"two set elements encode as {text}")
@@ -70,6 +93,14 @@ class Codec(_default.Codec):
     def decode_extension(self, tag, payload):
         if tag == UNDEFINED_TAG and payload is True:
             return UNDEFINED
+        if tag == _WIDE_FLOAT_TAG and isinstance(payload, str):
+            try:
+                number = float.fromhex(payload)
+            except (ValueError, OverflowError):
+                raise Unrepresentable(f"invalid {tag} payload") from None
+            if math.isfinite(number) and abs(number) > _default.SAFE_INT and number.hex() == payload:
+                return number
+            raise Unrepresentable(f"invalid {tag} payload")
         if tag == TUPLE_TAG and isinstance(payload, list):
             return tuple(self.from_value(x) for x in payload)
         if tag == SET_TAG and isinstance(payload, list):

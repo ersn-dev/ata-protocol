@@ -1,8 +1,9 @@
 # http-sequence driver
 
 Stepwise HTTP driver speaking `ata-driver-sequence/0` (ADR-018) over NDJSON JSON-RPC 2.0 on
-stdin/stdout. Standard library only. Scenario and observation records follow ADR-016; values
-follow ADR-015.
+stdin/stdout. Standard library only, Python ≥ 3.11 for the driver. The app runs separately and
+can use a different language or runtime. Scenario and observation records follow ADR-016;
+values follow ADR-015.
 
 ```sh
 python3 -m unittest discover -s drivers/http-sequence/tests -p 'test_*.py'
@@ -28,10 +29,10 @@ the scenario; its earlier records were already returned per step, and the engine
 
 | Slot | Meaning |
 | --- | --- |
-| `app` | Path of the service's entry file, relative to `root`. Required. The app runs with its own directory as working directory. It must listen on loopback and print its port as the first stdout line. |
+| `app` | Path of the service's entry file, relative to `root`. Required. The app runs with its own directory as working directory. It must listen on loopback and print its decimal port as the first LF-terminated stdout line, at most 256 bytes including LF. Later stdout is sent to stderr. |
 | `launch` | Argument vector placed before the app path (e.g. `["python3"]`). Default `[]` (the app is executable). |
 | `headers` | Lowercase response header names to observe. Absent headers are omitted; repeated ones are joined with `, `. Default `[]`. |
-| `timeout_seconds` | Start and per-request timeout, `(0, 600]`. Default 10. |
+| `timeout_seconds` | Deadline for the port line and, separately, each complete HTTP request/response, `(0, 600]`. Default 10. |
 | `observations` | Declared components; only `result` is supported. |
 
 ## Step language

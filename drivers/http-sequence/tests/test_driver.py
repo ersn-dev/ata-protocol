@@ -3,13 +3,17 @@
 python3 -m unittest discover -s drivers/http-sequence/tests -p 'test_*.py'
 """
 
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 DRIVER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "driver.py")
 SID_A = "sha256:" + "a" * 64
@@ -21,6 +25,7 @@ APP = textwrap.dedent(
     """
     from http.server import BaseHTTPRequestHandler, HTTPServer
     import json
+    import time
 
     ITEMS = {}
 
@@ -54,6 +59,17 @@ APP = textwrap.dedent(
             if self.path == "/drop":
                 self.close_connection = True
                 return
+            if self.path == "/wide":
+                return self.send(200, b'{"n":1e300,"z":-0}')
+            if self.path == "/drip":
+                self.send_response(200)
+                self.send_header("content-length", "100")
+                self.end_headers()
+                for _ in range(100):
+                    self.wfile.write(b".")
+                    self.wfile.flush()
+                    time.sleep(0.02)
+                return
             item = ITEMS.get(int(self.path.rsplit("/", 1)[1]))
             self.send(200 if item else 404, item or {"error": "none"})
 
@@ -80,6 +96,67 @@ def result(observation):
     """`result.ok` of an observation as (status, headers dict, body value)."""
     entries = dict(observation["result"]["ok"]["$map"])
     return entries["status"], dict(entries["headers"]["$map"]), entries["body"]
+
+
+class AppStartupTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("test_http_app", DRIVER)
+        cls.driver = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.driver)
+
+    def assert_start_timeout(self, setup):
+        processes = []
+        popen = subprocess.Popen
+
+        def capture(*args, **kwargs):
+            child = popen(*args, **kwargs)
+            processes.append(child)
+            return child
+
+        with (
+            tempfile.TemporaryDirectory() as root,
+            tempfile.TemporaryFile() as log,
+            patch.object(subprocess, "Popen", side_effect=capture),
+            patch.object(self.driver, "sys", stderr_for(log)),
+        ):
+            started = time.monotonic()
+            try:
+                with self.assertRaisesRegex(self.driver.ScenarioFailure, "did not report its port within"):
+                    self.driver.App([sys.executable, "-c", setup + "\nimport time; time.sleep(4)"], root, 0.2)
+                self.assertLess(time.monotonic() - started, 3)
+                self.assertIsNotNone(processes[0].returncode)
+            finally:
+                for child in processes:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=1)
+
+    def test_silent_app_times_out_and_is_reaped(self):
+        self.assert_start_timeout("")
+
+    def test_partial_port_line_times_out_and_is_reaped(self):
+        self.assert_start_timeout("print(12345, end='', flush=True)")
+
+    def test_complete_port_line_and_post_ready_diagnostics(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryFile() as log:
+            with patch.object(self.driver, "sys", stderr_for(log)):
+                app = self.driver.App(
+                    [sys.executable, "-c", "print(12345); print('app diagnostic', end='', flush=True)"], root, 2
+                )
+                try:
+                    self.assertEqual(app.port, 12345)
+                    deadline = time.monotonic() + 2
+                    while os.fstat(log.fileno()).st_size < len(b"app diagnostic") and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    log.seek(0)
+                    self.assertEqual(log.read(), b"app diagnostic")
+                finally:
+                    app.stop()
+
+
+def stderr_for(log):
+    return SimpleNamespace(stderr=SimpleNamespace(buffer=log, flush=log.flush, fileno=log.fileno))
 
 
 class DriverTest(unittest.TestCase):
@@ -184,6 +261,25 @@ class DriverTest(unittest.TestCase):
         self.call("begin", {"scenario_id": SID_A, "step_count": 1})
         reply = self.step(SID_A, 0, request("GET", "/text"), {"p": ["result"]})
         self.assertEqual(result(reply["observations"][0]["observation"])[2], {"$bytes": "cGxhaW4="})
+
+    def test_float_in_step_metadata_is_not_a_value(self):
+        self.initialize()
+        step = request("GET", "/wide")
+        self.call("begin", {"scenario_id": SID_A, "step_count": 1})
+        bad = self.step(SID_A, 0, {**step, "x-test": {"nested": [{"$float": 1e300}]}})
+        self.assertIn("beyond 2^53-1", bad["failure"]["reason"])
+        self.call("begin", {"scenario_id": SID_A, "step_count": 1})
+        good = self.step(SID_A, 0, step, {"p": ["result"]})
+        self.assertEqual(result(good["observations"][0]["observation"])[2], {
+            "$map": [["n", {"$float": 1e300}], ["z", {"$float": "-0"}]],
+        })
+
+    def test_slow_drip_cannot_extend_request_deadline(self):
+        self.initialize(timeout_seconds=0.8)
+        self.call("begin", {"scenario_id": SID_A, "step_count": 2})
+        self.step(SID_A, 0, request("GET", "/wide"))
+        reply = self.step(SID_A, 1, request("GET", "/drip"), {"p": ["result"]})
+        self.assertIn("GET /drip: HTTP request deadline exceeded", reply["failure"]["reason"])
 
     def test_scenario_failures_end_the_scenario(self):
         self.initialize()

@@ -13,11 +13,13 @@ import http.client
 import json
 import math
 import os
+import queue
 import re
-import select
+import socket
 import subprocess
 import sys
 import threading
+import time
 
 PROTOCOL = "ata-driver-sequence/0"
 NAME = "http-sequence"
@@ -47,6 +49,8 @@ _HEADER = re.compile(r"[!#$%&'*+.^_`|~0-9a-z-]+")
 _METHOD = re.compile(r"[A-Z]+")
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 _FLOAT_SPECIAL = {"NaN": math.nan, "inf": math.inf, "-inf": -math.inf, "-0": -0.0}
+_SURROGATE = re.compile("[\ud800-\udfff]")
+_SURROGATE_ESCAPE = re.compile(r"\\u[dD][89a-fA-F]")
 
 
 # -- strict reader ---------------------------------------------------------------------------
@@ -83,10 +87,16 @@ _DECODER = json.JSONDecoder(
 
 
 def canonical_text(v):
-    """RFC 8785 text of a JSON value (members sorted by UTF-16 code units, ECMAScript numbers)."""
+    """RFC 8785 text of JSON, independent of the document's ATA value positions."""
     out = []
     _write(v, out)
     return "".join(out)
+
+
+def _string(text):
+    if _SURROGATE.search(text):
+        raise ValueError("JSON string holds a surrogate code point")
+    return json.dumps(text, ensure_ascii=False)
 
 
 def _write(v, out):
@@ -97,9 +107,9 @@ def _write(v, out):
     elif v is False:
         out.append("false")
     elif isinstance(v, str):
-        out.append(json.dumps(v, ensure_ascii=False))
+        out.append(_string(v))
     elif isinstance(v, int):
-        out.append(str(v))
+        out.append(str(v) if abs(v) <= SAFE_INT else _es_number(float(v)))
     elif isinstance(v, float):
         out.append(_es_number(v))
     elif isinstance(v, list):
@@ -114,7 +124,7 @@ def _write(v, out):
         for i, k in enumerate(sorted(v, key=lambda k: k.encode("utf-16-be", "surrogatepass"))):
             if i:
                 out.append(",")
-            out.append(json.dumps(k, ensure_ascii=False))
+            out.append(_string(k))
             out.append(":")
             _write(v[k], out)
         out.append("}")
@@ -171,12 +181,41 @@ def _is_name(text, pattern=_NAME):
 
 
 def _check_members(obj, allowed, what, exc):
-    for key in obj:
-        if key not in allowed and not _is_name(key, _EXTENSION):
+    for key, payload in obj.items():
+        if key in allowed:
+            continue
+        if not _is_name(key, _EXTENSION):
             raise exc(f"unknown {what} member {key!r}")
+        try:
+            _check_plain(payload)
+        except (ValueError, RecursionError) as err:
+            raise exc(f"invalid {what} member {key!r}: {err}") from None
+
+
+def _check_plain(v):
+    """Enforce ADR-015 item 10 in opaque metadata, without interpreting any tags."""
+    if isinstance(v, str):
+        _scalar(v)
+    elif isinstance(v, (int, float)):
+        if not -SAFE_INT <= v <= SAFE_INT:
+            raise ValueError("plain JSON number is non-finite or beyond 2^53-1")
+    elif isinstance(v, list):
+        for x in v:
+            _check_plain(x)
+    elif isinstance(v, dict):
+        for key, x in v.items():
+            _scalar(key)
+            _check_plain(x)
 
 
 # -- ADR-015 values ---------------------------------------------------------------------------
+
+
+def _scalar(text):
+    """ADR-015 rule 5: a string is a sequence of Unicode scalar values."""
+    if _SURROGATE.search(text):
+        raise _Invalid("string holds a surrogate code point")
+    return text
 
 
 class _Invalid(ValueError):
@@ -185,8 +224,10 @@ class _Invalid(ValueError):
 
 def from_value(v):
     """ADR-015 value -> plain JSON data for a request; bytes stay `bytes`."""
-    if v is None or isinstance(v, bool) or isinstance(v, str):
+    if v is None or isinstance(v, bool):
         return v
+    if isinstance(v, str):
+        return _scalar(v)
     if isinstance(v, int):
         if not -SAFE_INT <= v <= SAFE_INT:
             raise _Invalid(f"short-form integer {v} beyond 2^53-1")
@@ -195,19 +236,26 @@ def from_value(v):
         raise _Invalid("a JSON number with fraction, exponent or -0 is not a value; use $float")
     if isinstance(v, list):
         return [from_value(x) for x in v]
+    if not isinstance(v, dict):
+        raise _Invalid("expected a value")
     tags = [k for k in v if k.startswith("$")]
     if len(tags) != 1 or len(v) != 1 + ("native" in v) or not isinstance(v.get("native", ""), str):
         raise _Invalid("a JSON object must be one tag plus an optional native note")
+    _scalar(v.get("native", ""))
     tag, p = tags[0], v[tags[0]]
-    if tag == "$null" and p is None or tag == "$bool" and isinstance(p, bool) or tag == "$string" and isinstance(p, str):
+    if tag == "$null" and p is None or tag == "$bool" and isinstance(p, bool):
         return p
+    if tag == "$string" and isinstance(p, str):
+        return _scalar(p)
     if tag == "$int" and isinstance(p, str) and _INT_TEXT.fullmatch(p):
         return int(p)
     if tag == "$float":
         if isinstance(p, str) and p in _FLOAT_SPECIAL:
             return _FLOAT_SPECIAL[p]
-        if isinstance(p, (int, float)) and not isinstance(p, bool) and math.isfinite(float(p)):
-            return float(p)
+        if isinstance(p, (int, float)) and not isinstance(p, bool):
+            x = float(p)
+            if math.isfinite(x) and not (x == 0 and math.copysign(1.0, x) < 0):
+                return x
     if tag == "$bytes" and isinstance(p, str):
         raw = base64.b64decode(p, validate=True)
         if base64.b64encode(raw).decode("ascii") != p:
@@ -237,6 +285,8 @@ def to_value(data):
     if isinstance(data, int):
         return data if -SAFE_INT <= data <= SAFE_INT else {"$int": str(data)}
     if isinstance(data, float):
+        if math.isinf(data):
+            return {"$float": "inf" if data > 0 else "-inf"}
         if data == 0 and math.copysign(1.0, data) < 0:
             return {"$float": "-0"}
         return {"$float": data}
@@ -256,7 +306,9 @@ def _pairs(items):
     return _Pairs(items)
 
 
-_BODY_DECODER = json.JSONDecoder(object_pairs_hook=_pairs, parse_constant=_constant, strict=True)
+_BODY_DECODER = json.JSONDecoder(
+    object_pairs_hook=_pairs, parse_constant=_constant, parse_int=_integer, strict=True
+)
 
 
 def _lookup(data, path):
@@ -283,45 +335,98 @@ class App:
 
     def __init__(self, argv, cwd, timeout):
         self.timeout = timeout
+        self._stdout_thread = None
         try:
             self.process = subprocess.Popen(
                 argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=sys.stderr
             )
         except OSError as exc:
             raise ScenarioFailure(f"cannot start app: {exc}") from None
-        ready, _, _ = select.select([self.process.stdout], [], [], timeout)
-        line = self.process.stdout.readline() if ready else b""
-        text = line.decode("ascii", "replace").strip()
-        if not text.isdigit() or not 0 < int(text) < 65536:
+        try:
+            self.port = self._await_port()
+        except BaseException:
             self.stop()
-            raise ScenarioFailure(f"app did not report its port: {line!r}")
-        self.port = int(text)
-        threading.Thread(target=self._drain, daemon=True).start()
+            raise
 
-    def _drain(self):
-        for line in self.process.stdout:
-            sys.stderr.buffer.write(line)
-            sys.stderr.flush()
+    def _await_port(self):
+        """The port from the app's first stdout line, read on a thread so the deadline holds."""
+        first = queue.SimpleQueue()
+        reader = threading.Thread(target=self._read_stdout, args=(first, sys.stderr.buffer), daemon=True)
+        reader.start()
+        self._stdout_thread = reader
+        try:
+            line = first.get(timeout=self.timeout)
+        except queue.Empty:
+            raise ScenarioFailure(f"app did not report its port within {self.timeout:g} s") from None
+        port = line.strip()
+        if line.endswith(b"\n") and 1 <= len(port) <= 5 and port.isdigit() and 0 < int(port) < 65536:
+            return int(port)
+        raise ScenarioFailure(f"app did not report its port: {line!r}")
+
+    def _read_stdout(self, first, diagnostics):
+        """Deliver a bounded first line, then forward later stdout to the diagnostics stream."""
+        with self.process.stdout as stdout:
+            try:
+                line = stdout.readline(256)
+            except OSError:
+                first.put(b"")
+                return
+            first.put(line)
+            if line.endswith(b"\n"):
+                while chunk := stdout.read1(8192):
+                    diagnostics.write(chunk)
+                    diagnostics.flush()
 
     def request(self, method, path, headers, body):
+        deadline = time.monotonic() + self.timeout
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
+        timer = None
+        expired = False
         try:
+            connection.connect()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("HTTP request deadline exceeded")
+            sock = connection.sock
+
+            def expire():
+                nonlocal expired
+                expired = True
+                # Socket operation timeouts alone allow a slow stream to run indefinitely.
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            timer = threading.Timer(remaining, expire)
+            timer.daemon = True
+            timer.start()
             connection.request(method, path, body=body, headers=headers)
-            response = connection.getresponse()
-            return response.status, response.headers, response.read()
+            with connection.getresponse() as response:
+                raw = response.read()
+                if expired or time.monotonic() >= deadline:
+                    raise ScenarioFailure(f"{method} {path}: HTTP request deadline exceeded")
+                return response.status, response.headers, raw
         except (OSError, http.client.HTTPException) as exc:
+            if expired or time.monotonic() >= deadline:
+                raise ScenarioFailure(f"{method} {path}: HTTP request deadline exceeded") from None
             raise ScenarioFailure(f"{method} {path}: {type(exc).__name__}: {exc}") from None
         finally:
+            if timer is not None:
+                timer.cancel()
             connection.close()
 
     def stop(self):
         if self.process.poll() is None:
             self.process.terminate()
             try:
-                self.process.wait(self.timeout)
+                self.process.wait(min(self.timeout, 1))
             except subprocess.TimeoutExpired:
                 self.process.kill()
-                self.process.wait()
+                self.process.wait(timeout=1)
+        # Normally EOF lets the reader flush diagnostics; an inherited pipe may stay open.
+        if self._stdout_thread is not None:
+            self._stdout_thread.join(timeout=min(self.timeout, 0.1))
 
 
 # -- driver ----------------------------------------------------------------------------------
@@ -342,8 +447,8 @@ class Driver:
         if not isinstance(message, dict):
             return _error_text(None, INVALID_REQUEST, "a request is one JSON object")
         rid = message.get("id")
-        if not (rid is None or isinstance(rid, str) or isinstance(rid, int) and not isinstance(rid, bool)):
-            return _error_text(None, INVALID_REQUEST, "id must be a string, an integer or null")
+        if not _echoable_id(rid):
+            return _error_text(None, INVALID_REQUEST, "id must be a string, an integer within 2^53-1 or null")
         unknown = set(message) - {"jsonrpc", "method", "params", "id"}
         if message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str) or unknown:
             return _error_text(rid, INVALID_REQUEST, "not a JSON-RPC 2.0 request")
@@ -432,10 +537,11 @@ class Driver:
         sid, count = params.get("scenario_id"), params.get("step_count")
         if not isinstance(sid, str) or not _DIGEST.fullmatch(sid):
             raise _params_error("scenario_id must be sha256: plus 64 lowercase hex digits")
-        if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+        if (isinstance(count, bool) or not isinstance(count, (int, float))
+                or not 1 <= count <= SAFE_INT or count != int(count)):
             raise _params_error("step_count must be a positive integer")
         # The app starts lazily at step 0, so a start failure becomes that step's scenario failure.
-        self.active = [sid, count, 0, None, {}]
+        self.active = [sid, int(count), 0, None, {}]
         return None
 
     def step(self, params):
@@ -466,7 +572,7 @@ class Driver:
                 records.append(record)
         except ScenarioFailure as exc:
             self.end()
-            return {"failure": {"reason": str(exc)}}
+            return {"failure": {"reason": _SURROGATE.sub("\ufffd", str(exc))}}
         self.active[2] += 1
         if self.active[2] == count:
             self.end()
@@ -500,7 +606,7 @@ class Driver:
             raise ScenarioFailure("request step without input")
         try:
             request = from_value(step["input"])
-        except (_Invalid, ValueError, TypeError) as exc:
+        except (ValueError, TypeError, OverflowError, RecursionError) as exc:
             raise ScenarioFailure(f"invalid input: {exc}") from None
         method, path, headers, body, bind = _request_shape(request)
         variables = self.active[4]
@@ -564,9 +670,24 @@ def _decode_body(headers, raw):
     if not (media == "application/json" or media.endswith("+json")):
         return _MISSING
     try:
-        return _BODY_DECODER.decode(raw.decode("utf-8"))
+        text = raw.decode("utf-8")
+        data = _BODY_DECODER.decode(text)
     except (ValueError, RecursionError):
         return _MISSING
+    # A `\u` escape may spell a lone surrogate, which no ADR-015 string holds: keep the raw bytes.
+    if _SURROGATE_ESCAPE.search(text) and not _scalar_strings(data):
+        return _MISSING
+    return data
+
+
+def _scalar_strings(data):
+    if isinstance(data, str):
+        return not _SURROGATE.search(data)
+    if isinstance(data, _Pairs):
+        return all(_scalar_strings(k) and _scalar_strings(x) for k, x in data)
+    if isinstance(data, list):
+        return all(map(_scalar_strings, data))
+    return True
 
 
 def _check_bindings(bindings):
@@ -585,7 +706,15 @@ def _reply_text(rid, result):
     return canonical_text({"jsonrpc": "2.0", "id": rid, "result": result})
 
 
+def _echoable_id(rid):
+    """A JSON-RPC id a reply can echo within plain JSON limits (ADR-015 item 10)."""
+    if isinstance(rid, str):
+        return not _SURROGATE.search(rid)
+    return rid is None or isinstance(rid, int) and not isinstance(rid, bool) and -SAFE_INT <= rid <= SAFE_INT
+
+
 def _error_text(rid, code, message):
+    message = _SURROGATE.sub("\ufffd", message)
     return canonical_text({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}})
 
 

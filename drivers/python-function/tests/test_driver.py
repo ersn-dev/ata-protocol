@@ -96,6 +96,10 @@ SAMPLE = textwrap.dedent(
         return (1, "a")
 
 
+    def wide_extension_values():
+        return ({"wide": [-(2 ** 54), 1e300, -0.0, float("inf")]}, {float.fromhex("0x1.0000000000001p+53")})
+
+
     def int_keys():
         return {2: "b", 1: "a"}
 
@@ -128,6 +132,12 @@ BAD_CODEC = textwrap.dedent(
     def to_value(obj):
         if obj == "non-str key":
             return {1: 2}
+        if obj == "opaque-wide":
+            return {"$x-test": {"$list": [{"$float": 1e300}]}}
+        if obj == "opaque-safe":
+            return {"$x-test": {"$list": [{"$float": 1.5}, {"$int": "12"}, {"native": "kept"}]}}
+        if obj == "surrogate":
+            return {"$x-test": {"\\ud800": "bad key"}}
         if obj == "too deep":
             deep = 0
             for _ in range(100000):
@@ -293,9 +303,11 @@ def kind(label):
 
 class ProtocolTest(DriverTest):
     def test_batch_wire_transcript(self):
-        fixture = Path(__file__).resolve().parents[3] / "conformance" / "driver"
-        requests = (fixture / "session.requests.ndjson").read_bytes().splitlines(keepends=True)
-        replies = (fixture / "session.responses.ndjson").read_bytes().splitlines(keepends=True)
+        fixture = Path(__file__).resolve().parent / "fixtures" / "driver-session"
+        with (fixture / "session.requests.ndjson").open("rb") as stream:
+            requests = list(stream)
+        with (fixture / "session.responses.ndjson").open("rb") as stream:
+            replies = list(stream)
         self.assertEqual(len(requests), 3)
         with ThreadPoolExecutor(max_workers=1) as reader:
             for request, reply in zip(requests, replies, strict=True):
@@ -335,6 +347,20 @@ class ProtocolTest(DriverTest):
             self.assertIsNone(reply["id"])
             self.assertEqual(reply["error"]["code"], -32700)
         self.initialize()
+
+    def test_unechoable_request_ids_do_not_close_the_session(self):
+        for token in (b"9007199254740992", rb'"\ud800"'):
+            reply = self.session.raw(b'{"jsonrpc":"2.0","id":' + token + b',"method":"shutdown","params":{}}\n')
+            self.assertEqual((reply["id"], reply["error"]["code"]), (None, -32600))
+        self.initialize()
+
+    def test_float_tag_in_metadata_does_not_exempt_its_number(self):
+        self.initialize()
+        body = call("echo", [{"$float": 1e300}])
+        body["steps"][0]["x-test"] = {"nested": [{"$float": 1e300}]}
+        self.assertIn("beyond 2^53-1", self.fails(body))
+        del body["steps"][0]["x-test"]
+        self.assertEqual(self.observe(body)["result"]["ok"], {"$float": 1e300})
 
     def test_duplicate_members_rejected(self):
         dup_envelope = b'{"jsonrpc":"2.0","id":1,"id":2,"method":"shutdown","params":{}}\n'
@@ -558,6 +584,13 @@ class BrokenCodecTest(DriverTest):
         self.assertEqual([f["scenario_id"] for f in result["failures"]], [digest(0), digest(1)])
         self.assertEqual([o["observation"]["result"] for o in result["observations"]], [{"ok": 3}])
 
+    def test_opaque_codec_payloads_are_only_plain_json(self):
+        self.assertIn("beyond 2^53-1", self.fails(call("echo", ["opaque-wide"])))
+        self.assertIn("surrogate", self.fails(call("echo", ["surrogate"])))
+        self.assertEqual(self.observe(call("echo", ["opaque-safe"]))["result"]["ok"], {
+            "$x-test": {"$list": [{"$float": 1.5}, {"$int": "12"}, {"native": "kept"}]},
+        })
+
     def test_malformed_call_args_is_a_failure(self):
         reason = self.fails(call("touch", kwargs={"opts": {"$map": []}}))
         self.assertIn("call_args", reason)
@@ -660,6 +693,21 @@ class RustAnythingCodecTest(DriverTest):
             self.observe(call("echo", [tup]))["result"]["ok"],
             {"$x-rust-anything-tuple": [1, {"$x-rust-anything-set": ["a", "b"]}]},
         )
+
+    def test_wide_floats_in_tuple_and_set_payloads(self):
+        expected = {"$x-rust-anything-tuple": [
+            {"$map": [["wide", [
+                {"$int": "-18014398509481984"},
+                {"$x-rust-anything-float": "0x1.7e43c8800759cp+996"},
+                {"$float": "-0"},
+                {"$float": "inf"},
+            ]]]},
+            {"$x-rust-anything-set": [{"$x-rust-anything-float": "0x1.0000000000001p+53"}]},
+        ]}
+        self.assertEqual(self.observe(call("wide_extension_values"))["result"]["ok"], expected)
+        self.assertEqual(self.observe(call("echo", [expected]))["result"]["ok"], expected)
+        legacy = {"$x-rust-anything-tuple": [{"$float": 1e300}]}
+        self.assertIn("beyond 2^53-1", self.fails(call("echo", [legacy])))
 
     def test_error_kind_is_class_name(self):
         error = self.observe(call("custom"))["result"]["error"]

@@ -19,6 +19,7 @@ SAFE_INT = 2**53 - 1
 _INT_TEXT = re.compile(r"0|-?[1-9][0-9]*")
 _EXTENSION_TAG = re.compile(r"\$x-[a-z0-9][a-z0-9._/-]*")
 _FLOAT_SPECIAL = {"NaN": math.nan, "inf": math.inf, "-inf": -math.inf, "-0": -0.0}
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 class Unrepresentable(ValueError):
@@ -195,14 +196,49 @@ def _bytes(text):
     return raw
 
 
+def check_json(v, *, value=False):
+    """Enforce ADR-015 JSON limits; only core containers propagate value positions."""
+    if isinstance(v, str):
+        _scalar(v)
+    elif isinstance(v, (int, float)):
+        if not -SAFE_INT <= v <= SAFE_INT:
+            raise ValueError("plain JSON number is non-finite or beyond 2^53-1")
+    elif isinstance(v, list):
+        for x in v:
+            check_json(x, value=value)
+    elif isinstance(v, dict):
+        tagged = value and (len(v) == 1 or len(v) == 2 and isinstance(v.get("native"), str))
+        for key, x in v.items():
+            if not isinstance(key, str):
+                raise TypeError("JSON member names must be strings")
+            _scalar(key)
+            if tagged and key == "$float":
+                Codec._float(x)
+            elif tagged and key == "$list" and isinstance(x, list):
+                check_json(x, value=True)
+            elif tagged and key == "$map" and isinstance(x, list):
+                for entry in x:
+                    check_json(entry, value=isinstance(entry, list) and len(entry) == 2)
+            else:
+                check_json(x)
+    elif v is not None:
+        raise TypeError(f"not JSON: {type(v).__name__}")
+
+
 # -- RFC 8785 canonical text ----------------------------------------------------------------
 
 
 def canonical_text(v):
-    """RFC 8785 text of a JSON value (dict keys sorted by UTF-16 code units, ECMAScript numbers)."""
+    """RFC 8785 text of JSON, independent of the document's ATA value positions."""
     out = []
     _write(v, out)
     return "".join(out)
+
+
+def _string(text):
+    if _SURROGATE.search(text):
+        raise ValueError("JSON string holds a surrogate code point")
+    return json.dumps(text, ensure_ascii=False)
 
 
 def _write(v, out):
@@ -213,9 +249,9 @@ def _write(v, out):
     elif v is False:
         out.append("false")
     elif isinstance(v, str):
-        out.append(json.dumps(v, ensure_ascii=False))
+        out.append(_string(v))
     elif isinstance(v, int):
-        out.append(str(int(v)))
+        out.append(str(int(v)) if abs(v) <= SAFE_INT else es_number(float(v)))
     elif isinstance(v, float):
         out.append(es_number(v))
     elif isinstance(v, list):
@@ -232,7 +268,7 @@ def _write(v, out):
         for i, k in enumerate(sorted(v, key=lambda k: k.encode("utf-16-be", "surrogatepass"))):
             if i:
                 out.append(",")
-            out.append(json.dumps(k, ensure_ascii=False))
+            out.append(_string(k))
             out.append(":")
             _write(v[k], out)
         out.append("}")

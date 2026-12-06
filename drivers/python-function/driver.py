@@ -51,6 +51,9 @@ def _load_file(path, module_name):
 
 _DEFAULT_CODEC = _load_file(os.path.join(_HERE, "codecs", "default.py"), "ata_python_function_codec")
 canonical_text = _DEFAULT_CODEC.canonical_text
+_check_json = _DEFAULT_CODEC.check_json
+_SAFE_INT = _DEFAULT_CODEC.SAFE_INT
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 # -- strict reader ---------------------------------------------------------------------------
@@ -102,9 +105,15 @@ def _is_name(text, pattern=_NAME):
 
 
 def _check_members(obj, allowed, what, exc=Unrunnable):
-    for key in obj:
-        if key not in allowed and not _is_name(key, _EXTENSION):
+    for key, payload in obj.items():
+        if key in allowed:
+            continue
+        if not _is_name(key, _EXTENSION):
             raise exc(f"unknown {what} member {key!r}")
+        try:
+            _check_json(payload)
+        except (ValueError, RecursionError) as err:
+            raise exc(f"invalid {what} member {key!r}: {err}") from None
 
 
 def _params_error(message):
@@ -116,11 +125,7 @@ def _plain_message(exc):
         text = str(exc)
     except Exception:  # noqa: BLE001 - a broken __str__ only loses the optional message
         return None
-    try:
-        text.encode("utf-8")
-    except UnicodeEncodeError:
-        text = "".join("\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in text)
-    return text
+    return _SURROGATE.sub("\ufffd", text)
 
 
 # -- driver ----------------------------------------------------------------------------------
@@ -141,8 +146,8 @@ class Driver:
         if not isinstance(message, dict):
             return _error_text(None, INVALID_REQUEST, "a request is one JSON object")
         rid = message.get("id")
-        if not (rid is None or isinstance(rid, str) or isinstance(rid, int) and not isinstance(rid, bool)):
-            return _error_text(None, INVALID_REQUEST, "id must be a string, an integer or null")
+        if not _echoable_id(rid):
+            return _error_text(None, INVALID_REQUEST, "id must be a string, an integer within 2^53-1 or null")
         unknown = set(message) - {"jsonrpc", "method", "params", "id"}
         if message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str) or unknown:
             return _error_text(rid, INVALID_REQUEST, "not a JSON-RPC 2.0 request")
@@ -272,6 +277,7 @@ class Driver:
         """Canonical texts of the scenario's observation records, in point order."""
         call, points = _plan(body)
         try:
+            _check_json(call, value=True)
             request = self.codec.from_value(call)
         except Exception as exc:  # noqa: BLE001 - the codec cannot decode this input
             raise Unrunnable(f"cannot decode input: {_plain_message(exc)}") from None
@@ -311,7 +317,17 @@ class Driver:
 
         def component(name):
             if name not in captured:
-                captured[name] = self.capture(name, returned, outcome, args, kwargs, buffer)
+                result = self.capture(name, returned, outcome, args, kwargs, buffer)
+                try:
+                    if name != "result":
+                        _check_json(result, value=True)
+                    elif "ok" in result:
+                        _check_json(result["ok"], value=True)
+                    else:
+                        _check_json(result)
+                except (TypeError, ValueError, RecursionError) as exc:
+                    raise Unrunnable(f"codec produced non-JSON: {exc}") from None
+                captured[name] = result
             return captured[name]
 
         records = []
@@ -320,7 +336,7 @@ class Driver:
             record = {"schema": SCHEMA, "scenario_id": sid, "point": point, "observation": observation}
             try:
                 records.append(canonical_text(record))
-            except (TypeError, ValueError, RecursionError) as exc:
+            except (TypeError, ValueError, OverflowError, RecursionError) as exc:
                 raise Unrunnable(f"codec produced non-JSON: {exc}") from None
         return records
 
@@ -394,7 +410,7 @@ def _plan(body):
             raise Unrunnable(f"point {point!r} is not an object")
         _check_members(decl, ("after_step", "components"), "point")
         after = decl.get("after_step")
-        if not isinstance(after, int) or isinstance(after, bool) or after != 0:
+        if isinstance(after, bool) or after != 0:
             raise Unrunnable(f"point {point!r}: after_step must be 0")
         components = decl.get("components")
         if not isinstance(components, list) or not components:
@@ -425,7 +441,14 @@ def _reply_text(rid, result):
     return canonical_text({"jsonrpc": "2.0", "id": rid, "result": result})
 
 
+def _echoable_id(rid):
+    if isinstance(rid, str):
+        return not _SURROGATE.search(rid)
+    return rid is None or type(rid) is int and -_SAFE_INT <= rid <= _SAFE_INT
+
+
 def _error_text(rid, code, message):
+    message = _SURROGATE.sub("\ufffd", message)
     return canonical_text({"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}})
 
 

@@ -31,9 +31,11 @@ Standard library only. Usage:
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import math
 import os
+from pathlib import Path
 import re
 import sys
 
@@ -44,6 +46,12 @@ SAFE = 2**53 - 1
 UNDEFINED_TAG = "$x-rust-anything-undefined"
 
 sys.setrecursionlimit(max(sys.getrecursionlimit(), 10000))
+
+_spec = importlib.util.spec_from_file_location(
+    "rust_anything_codec", Path(__file__).resolve().parents[1] / "codecs" / "rust_anything.py"
+)
+_codec = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_codec)
 
 
 # --- JSON reading -------------------------------------------------------------------------------
@@ -298,9 +306,10 @@ def _archive_tag(key, inner):
     if key == "$int" and isinstance(inner, str) and _INT_TEXT.fullmatch(inner):
         return int_value(int(inner))
     if key == "$tuple" and isinstance(inner, list):
-        return {"$x-rust-anything-tuple": [archive_value(x) for x in inner]}
+        return {_codec.TUPLE_TAG: [_codec.pack_extension_item(archive_value(x)) for x in inner]}
     if key == "$set" and isinstance(inner, list):
-        return {"$x-rust-anything-set": sorted((archive_value(x) for x in inner), key=canonical)}
+        items = (_codec.pack_extension_item(archive_value(x)) for x in inner)
+        return {_codec.SET_TAG: sorted(items, key=canonical)}
     if key == "$dict" and isinstance(inner, list) and all(isinstance(e, list) and len(e) == 2 for e in inner):
         return {"$map": [[archive_value(k), archive_value(x)] for k, x in inner]}
     if key == "$bytes" and isinstance(inner, list) and all(type(b) is int and 0 <= b <= 255 for b in inner):

@@ -4,6 +4,8 @@ Runs one Python callable per scenario for ATA's Scenario Engine. Protocol `ata-d
 (JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Specification: ADR-018
 ([`docs/adr/018-plugin-protocol.md`](../../docs/adr/018-plugin-protocol.md)); scenario and
 observation records: ADR-016. Standard library only, Python ≥ 3.11.
+The driver imports the program under test in the same interpreter, so this also sets the
+minimum Python version for programs migrated with this driver.
 
 ## Usage
 
@@ -100,6 +102,10 @@ Codecs in this directory:
   Adds `$x-rust-anything-undefined` (an omitted argument), `$x-rust-anything-tuple`,
   `$x-rust-anything-set` (elements sorted by canonical text; a set whose elements encode equal,
   such as two distinct NaN objects, is unrepresentable), bytearray/memoryview as `$bytes`.
+  Inside tuple/set payloads, finite floats outside the plain JSON range use
+  `{"$x-rust-anything-float": "<binary64 hex>"}` to retain the exact value. In-range numbers and
+  special values retain their existing spelling. The old out-of-range numeric payload is not
+  valid ADR-015 JSON; re-import such recordings rather than replaying them as-is.
   Kinds hex `type(exc).__name__`. `call_args` drops trailing omitted arguments beyond the
   callable's required positional parameters, passes other top-level omitted arguments as `None`,
   and refuses an omitted value nested inside an argument. It loads `default.py` from its own
@@ -123,7 +129,8 @@ trustworthy as the processes that can write the file: an engine or program can f
 - The program cannot read stdin (fd 0 is `/dev/null`).
 - Module state persists across scenarios of a session; calls run sequentially in one process.
 - No timeouts inside the driver; the engine enforces them by ending the session.
-- Codec output is trusted to be ADR-015; the writer only rejects non-JSON types.
+- Codecs are responsible for valid ADR-015 values. The driver checks the plain JSON number and
+  string limits, including inside opaque extension payloads.
 - No binding keyword renames (port side, P1a).
 
 ## Equivalence evidence
