@@ -5,7 +5,10 @@
 use std::collections::BTreeSet;
 
 use ata_types::{
-    json::serde_json::{Value as Json, json},
+    json::{
+        serde_json::{Value as Json, json},
+        validate_plain,
+    },
     scenario::{ExecutionReply, Failure, PointObservation, SCHEMA, Scenario},
 };
 
@@ -37,13 +40,15 @@ where
 /// Point-set completeness is the kernel's check; this enforces the record shapes and the
 /// failure rules of ADR-018.
 pub(crate) fn decode(mut reply: Json, assigned: &BTreeSet<&str>) -> Result<ExecutionReply, String> {
-    wire::fields(&reply, &["observations", "failures"], &[], true)?;
+    let fields = wire::fields(&reply, &["observations", "failures"], &[], true)?;
+    wire::validate_extensions(fields)?;
     let mut decoded = ExecutionReply::default();
     let Json::Array(failures) = reply["failures"].take() else {
         return Err("failures must be an array".into());
     };
     let mut failed = BTreeSet::new();
     for record in failures {
+        validate_plain(&record)?;
         let fields = wire::fields(&record, &["scenario_id", "reason"], &[], true)?;
         let id = wire::text(&fields["scenario_id"], "scenario_id")?;
         if !assigned.contains(id) || !failed.insert(id.to_owned()) {

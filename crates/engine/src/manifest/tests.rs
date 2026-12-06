@@ -35,6 +35,16 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
             json!("stdout"),
             "must be an array",
         ),
+        (
+            "/operations/discover/command",
+            json!(["driver.CmD", "discover.py"]),
+            "invalid command executable",
+        ),
+        (
+            "/components/drivers/port/slots",
+            json!({"x-opaque": {"$float": 9007199254740992_u64}}),
+            "number",
+        ),
     ] {
         let mut invalid = manifest.clone();
         *invalid.pointer_mut(pointer).unwrap() = value;
@@ -56,6 +66,28 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
 }
 
 #[test]
+fn environment_bindings_respect_host_key_equivalence() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(MANIFEST_FILE);
+    let mut manifest = wire::parse(include_bytes!(
+        "../../../../tools/textkit-pyo3/ata-tool.json"
+    ))
+    .unwrap();
+    manifest["components"]["drivers"]["port"]["x-env"] =
+        json!({"PythonPath": "first", "PYTHONPATH": "second"});
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let result = Tool::load(path, "textkit-pyo3".into());
+    if cfg!(windows) {
+        let Err(err) = result else {
+            panic!("accepted two bindings for one Windows environment variable");
+        };
+        assert!(err.message.contains("duplicate"), "{}", err.message);
+    } else {
+        assert!(result.is_ok());
+    }
+}
+
+#[test]
 fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
     use std::{fs, path::Path};
 
@@ -72,10 +104,9 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
         "../../../testkit/fixtures/inc/ata-tool.json"
     ))
     .unwrap();
-    manifest["files"]["driver"] = json!(driver.join("driver.py"));
-    manifest["files"]["codec"] = json!(driver.join("codecs/default.py"));
-    for side in ["original", "port"] {
-        manifest["components"]["drivers"][side]["command"][1] = manifest["files"]["driver"].clone();
+    fs::create_dir(root.join("codecs")).unwrap();
+    for file in ["driver.py", "codecs/default.py"] {
+        fs::copy(driver.join(file), root.join(file)).unwrap();
     }
     let scenario = Scenario::from_body(json!({
         "steps": [{"action": "call", "input": {"$map": [["fn", "inc"], ["args", [1]]]}}],
@@ -155,7 +186,11 @@ fn driver_bindings_resolve_only_the_driver_files() {
         files["rust-anything-codec"],
         json!(
             temp.path()
-                .join("../../drivers/python-function/codecs/rust_anything.py")
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("drivers/python-function/codecs/rust_anything.py")
         )
     );
     assert_eq!(driver.bindings["lock_files"], json!({}));
@@ -215,4 +250,58 @@ if {extra}:
         format!("plan: command reply exceeds {limit} bytes"),
     );
     assert!(!temp.path().join("finished").exists());
+}
+
+#[test]
+fn manifest_and_prepare_paths_reject_nonportable_spellings() {
+    use super::bindings;
+
+    let temp = tempfile::tempdir().unwrap();
+    let manifest = temp.path().join("tool");
+    for path in [
+        "", "/file", "./file", "a//file", "a/./file", "a/", r"a\file", "C:file", "a/\0",
+    ] {
+        let input = json!({"file": path});
+        assert!(bindings(&input, Some(&manifest)).is_err(), "{path:?}");
+        assert!(bindings(&input, None).is_err(), "{path:?}");
+    }
+    let input = json!({"file": "unused/../../file"});
+    assert_eq!(
+        bindings(&input, Some(&manifest)).unwrap()["file"],
+        temp.path().join("file")
+    );
+    assert!(bindings(&input, None).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn lexical_command_file_is_the_one_bound_and_executed() {
+    use std::{fs, os::unix::fs::symlink};
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(MANIFEST_FILE);
+    let foreign = temp.path().join("foreign");
+    let subdir = foreign.join("subdir");
+    fs::create_dir_all(&subdir).unwrap();
+    symlink(subdir, temp.path().join("link")).unwrap();
+    fs::write(
+        foreign.join("plan.py"),
+        "raise RuntimeError('unbound script')\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("plan.py"),
+        "print('{\"ok\":{\"text\":[\"bound\"]}}')\n",
+    )
+    .unwrap();
+
+    let mut manifest =
+        wire::parse(include_bytes!("../../../../tools/h11-calc/ata-tool.json")).unwrap();
+    manifest["operations"]["plan"]["command"][1] = json!("link/../plan.py");
+    fs::write(&path, manifest.to_string()).unwrap();
+    let tool = Tool::load(path, "h11-calc".into()).unwrap();
+    assert_eq!(
+        tool.0.plan(&json!({}), "calc").unwrap(),
+        json!({"text": ["bound"]})
+    );
 }

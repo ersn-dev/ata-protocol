@@ -7,7 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ata_types::json::serde_json::{self, Value as Json, json};
+use ata_types::json::{
+    serde_json::{self, Value as Json, json},
+    validate_plain,
+};
 
 use crate::wire;
 
@@ -171,6 +174,7 @@ pub(crate) fn negotiation(
     execution: &str,
     declared: &[String],
 ) -> Result<(), String> {
+    validate_plain(result)?;
     let protocol =
         protocol(execution).ok_or_else(|| format!("unsupported execution shape {execution:?}"))?;
     let members = wire::fields(
@@ -259,15 +263,18 @@ fn decode_reply(mut reply: Json, id: u64) -> Result<Reply, String> {
     if members["jsonrpc"] != "2.0" {
         return Err("expected JSON-RPC 2.0 reply".into());
     }
-    if members["id"].as_u64() != Some(id) {
+    validate_plain(&members["id"])?;
+    if members["id"].as_f64() != Some(id as f64) {
         return Err(format!("reply id does not match request id {id}"));
     }
     match (members.contains_key("result"), members.get("error")) {
         (true, None) => Ok(Reply::Result(reply["result"].take())),
         (false, Some(error)) => {
+            validate_plain(error)?;
             let fields = wire::fields(error, &["code", "message"], &["data"], false)?;
             let code = fields["code"]
-                .as_i64()
+                .as_f64()
+                .filter(|number| number.fract() == 0.0)
                 .ok_or("RPC error code must be an integer")?;
             let message = fields["message"]
                 .as_str()

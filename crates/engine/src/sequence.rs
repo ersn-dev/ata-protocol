@@ -6,7 +6,10 @@
 use std::collections::BTreeMap;
 
 use ata_types::{
-    json::serde_json::{Map, Value as Json, json},
+    json::{
+        serde_json::{Map, Value as Json, json},
+        validate_plain,
+    },
     scenario::{ExecutionReply, Failure, Scenario},
 };
 
@@ -73,6 +76,7 @@ pub(crate) fn run(client: &mut Client, scenarios: &[Scenario]) -> Result<Executi
                         Ok(Ok(decoded))
                     }
                     (None, Some(failure)) => {
+                        validate_plain(failure)?;
                         let fields = wire::fields(failure, &["reason"], &[], true)?;
                         Ok(Err(
                             wire::text(&fields["reason"], "failure reason")?.to_owned()

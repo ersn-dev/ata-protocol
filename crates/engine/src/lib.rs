@@ -361,7 +361,7 @@ fn execute(
             invocation.run(scenarios, params, decode)
         });
     }
-    let mut client = Client::start(&mut manifest.command(driver))?;
+    let mut client = Client::start(&mut manifest.command(driver)?)?;
     client.initialize(
         side,
         root,

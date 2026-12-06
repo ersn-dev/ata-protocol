@@ -1,6 +1,8 @@
 use std::{
+    env::split_paths,
+    ffi::OsStr,
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
 };
 
@@ -14,6 +16,7 @@ pub(crate) fn terminate(child: &mut Child) {
 use ata_types::json::{
     canonical_json, digest, parse_strict,
     serde_json::{Map, Value as Json},
+    validate_plain,
 };
 
 pub(crate) type Fields = Map<String, Json>;
@@ -47,16 +50,52 @@ pub(crate) fn fields<'a>(
     Ok(object)
 }
 
+pub(crate) fn validate_extensions(fields: &Fields) -> Result<(), String> {
+    for (key, value) in fields {
+        if key.starts_with("x-") {
+            validate_plain(value)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn text<'a>(json: &'a Json, what: &str) -> Result<&'a str, String> {
     json.as_str()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("{what} must be a nonempty string"))
 }
 
-pub(crate) fn path(json: &Json, what: &str) -> Result<PathBuf, String> {
-    let path = text(json, what)?;
-    if path.contains('\0') {
-        return Err(format!("{what} cannot contain NUL"));
+fn portable(path: &str, parent: bool) -> bool {
+    !path.contains(['\\', ':', '\0'])
+        && path
+            .split('/')
+            .all(|segment| !matches!(segment, "" | ".") && (parent || segment != ".."))
+}
+
+pub(crate) fn manifest_path(directory: &Path, path: &str) -> Result<PathBuf, String> {
+    if !portable(path, true) {
+        return Err(format!("invalid portable manifest path {path:?}"));
+    }
+    let mut resolved = directory.to_owned();
+    for segment in path.split('/') {
+        if segment == ".." {
+            match resolved.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    resolved.pop();
+                }
+                Some(Component::RootDir) => {}
+                _ => resolved.push(".."),
+            }
+        } else {
+            resolved.push(segment);
+        }
+    }
+    Ok(resolved)
+}
+
+pub(crate) fn reply_path(path: &str) -> Result<PathBuf, String> {
+    if !portable(path, false) {
+        return Err(format!("invalid portable reply path {path:?}"));
     }
     Ok(PathBuf::from(path))
 }
@@ -80,62 +119,133 @@ pub(crate) fn json_digest(json: &Json) -> Result<String, String> {
     canonical_json(json).map(digest)
 }
 
+enum Argument {
+    Text(String),
+    File(PathBuf),
+}
+
 pub(crate) struct Argv {
-    executable: String,
-    arguments: Vec<String>,
+    executable: Argument,
+    arguments: Vec<Argument>,
 }
 
 impl Argv {
-    pub(crate) fn read(json: &Json) -> Result<Self, String> {
+    pub(crate) fn read<'a>(
+        json: &Json,
+        directory: &Path,
+        files: impl Iterator<Item = &'a PathBuf> + Clone,
+    ) -> Result<Self, String> {
         let (executable, arguments) = list(json, "command")?
             .split_first()
             .ok_or("command must have an executable")?;
-        let executable = text(executable, "command executable")?.to_owned();
+        let executable = text(executable, "command executable")?;
+        let has_slash = executable.contains('/');
+        if !portable(executable, has_slash) || extension(Path::new(executable), &["bat", "cmd"]) {
+            return Err(format!("invalid command executable {executable:?}"));
+        }
+        let bound = |path: &Path| files.clone().any(|file| file == path);
+        let file_argument = |arg: &str, path: PathBuf| {
+            if bound(&path) {
+                Ok(Argument::File(path))
+            } else {
+                Err(format!("command path {arg:?} has no file binding"))
+            }
+        };
+        let executable = if has_slash {
+            file_argument(executable, manifest_path(directory, executable)?)?
+        } else {
+            Argument::Text(executable.to_owned())
+        };
         let arguments = arguments
             .iter()
             .map(|value| {
-                value
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or("command arguments must be strings")
+                let arg = value.as_str().ok_or("command arguments must be strings")?;
+                if arg.contains('\0') {
+                    return Err("command cannot contain NUL".into());
+                }
+                // Keep the draft's positional script/path convention and also recognize
+                // exact named file arguments without a slash or a script suffix.
+                if !arg.starts_with('-') && (arg.contains(['/', '\\']) || arg.ends_with(".py")) {
+                    return file_argument(arg, manifest_path(directory, arg)?);
+                }
+                if portable(arg, false)
+                    && let Some(path) = files.clone().find(|path| {
+                        path.strip_prefix(directory)
+                            .is_ok_and(|relative| relative == Path::new(arg))
+                    })
+                {
+                    return Ok(Argument::File(path.clone()));
+                }
+                Ok(Argument::Text(arg.to_owned()))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if std::iter::once(&executable)
-            .chain(&arguments)
-            .any(|argument| argument.contains('\0'))
-        {
-            return Err("command cannot contain NUL".into());
-        }
         Ok(Self {
             executable,
             arguments,
         })
     }
 
-    pub(crate) fn command(&self, directory: &Path) -> Command {
-        let executable = Path::new(&self.executable);
-        let mut command = if executable.components().count() > 1 || self.executable.contains('/') {
-            Command::new(directory.join(executable))
-        } else {
-            Command::new(executable)
+    pub(crate) fn command(&self, directory: &Path, search: &OsStr) -> Result<Command, String> {
+        let mut command = match &self.executable {
+            Argument::File(path) if executable(path) => Command::new(path),
+            Argument::File(path) => {
+                return Err(format!(
+                    "command executable {} is not executable",
+                    path.display()
+                ));
+            }
+            Argument::Text(name) => Command::new(search_path(name, search)?),
         };
+        for argument in &self.arguments {
+            match argument {
+                Argument::Text(arg) => command.arg(arg),
+                Argument::File(path) => {
+                    if !path.is_file() {
+                        return Err(format!("command file {} is missing", path.display()));
+                    }
+                    command.arg(path)
+                }
+            };
+        }
         command
-            .args(&self.arguments)
             .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        command
+        Ok(command)
     }
+}
 
-    pub(crate) fn file_paths(&self) -> impl Iterator<Item = &Path> {
-        std::iter::once(self.executable.as_str())
-            .filter(|arg| arg.contains('/'))
-            .chain(
-                self.arguments.iter().map(String::as_str).filter(|arg| {
-                    !arg.starts_with('-') && (arg.contains('/') || arg.ends_with(".py"))
-                }),
-            )
-            .map(Path::new)
-    }
+fn extension(path: &Path, allowed: &[&str]) -> bool {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| allowed.iter().any(|name| ext.eq_ignore_ascii_case(name)))
+}
+
+fn search_path(name: &str, search: &OsStr) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    let candidates = [
+        name.to_owned(),
+        format!("{name}.exe"),
+        format!("{name}.com"),
+    ];
+    #[cfg(not(windows))]
+    let candidates = [name];
+    split_paths(search)
+        .filter(|directory| directory.is_absolute())
+        .flat_map(|dir| candidates.iter().map(move |name| dir.join(name)))
+        .find(|path| executable(path))
+        .ok_or_else(|| format!("command executable {name:?} is not on PATH"))
+}
+
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn executable(path: &Path) -> bool {
+    extension(path, &["exe", "com"]) && path.is_file()
 }

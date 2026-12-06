@@ -2,8 +2,10 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
     rc::Rc,
-    time::Duration,
 };
+
+#[cfg(unix)]
+use std::time::Duration;
 
 use ata_types::{
     api::*,

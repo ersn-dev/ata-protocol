@@ -26,11 +26,10 @@ pub fn fake_agent_bin() -> PathBuf {
 /// Panics if the fixture could not be installed or a scenario is invalid.
 pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]) -> PathBuf {
     let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
-    let mut manifest = parse_strict(include_str!("../fixtures/inc/ata-tool.json")).unwrap();
-    manifest["files"]["driver"] = json!(driver.join("driver.py"));
-    manifest["files"]["codec"] = json!(driver.join("codecs/default.py"));
-    for side in ["original", "port"] {
-        manifest["components"]["drivers"][side]["command"][1] = manifest["files"]["driver"].clone();
+    let manifest = parse_strict(include_str!("../fixtures/inc/ata-tool.json")).unwrap();
+    fs::create_dir_all(directory.join("codecs")).unwrap();
+    for file in ["driver.py", "codecs/default.py"] {
+        fs::copy(driver.join(file), directory.join(file)).unwrap();
     }
     let mut pool = String::new();
     for input in inputs {
@@ -41,7 +40,6 @@ pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]
         .unwrap();
         writeln!(pool, "{}", canonical_json(&scenario.to_json()).unwrap()).unwrap();
     }
-    fs::create_dir_all(&directory).unwrap();
     fs::write(
         directory.join("ata-tool.json"),
         canonical_json(&manifest).unwrap(),

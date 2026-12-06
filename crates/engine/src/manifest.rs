@@ -1,6 +1,9 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
-    path::{Component, Path, PathBuf},
+    env,
+    ffi::OsStr,
+    path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
@@ -8,6 +11,7 @@ use std::{
 use ata_types::json::{
     digest,
     serde_json::{Map, Value as Json, json},
+    validate_plain,
 };
 
 use crate::{
@@ -73,6 +77,7 @@ type Bindings = BTreeMap<String, PathBuf>;
 impl Manifest {
     pub(crate) fn read(path: PathBuf, expected: &str) -> Result<Self, String> {
         let json = wire::parse(&wire::read(&path)?)?;
+        validate_plain(&json)?;
         let fields = wire::fields(
             &json,
             &[
@@ -99,10 +104,10 @@ impl Manifest {
             .parent()
             .ok_or("manifest needs a parent directory")?
             .to_owned();
-        let files = bindings(&fields["files"])?;
+        let files = bindings(&fields["files"], Some(&directory))?;
         let locks = fields
             .get("lock_files")
-            .map(bindings)
+            .map(|value| bindings(value, Some(&directory)))
             .transpose()?
             .unwrap_or_default();
         let operations = wire::fields(
@@ -145,12 +150,9 @@ impl Manifest {
         }
         let originals = fields
             .get("x-original-files")
-            .map(bindings)
+            .map(|value| bindings(value, None))
             .transpose()?
             .unwrap_or_default();
-        if originals.values().any(|path| !relative(path)) {
-            return Err("x-original-files paths must be relative to the session root".into());
-        }
         let mut pools = BTreeMap::new();
         for (unit, binding) in fields
             .get("x-scenario-pools")
@@ -196,8 +198,8 @@ impl Manifest {
     pub(crate) fn prepare(&self, session: &Json, unit: &str) -> Result<Bindings, String> {
         let reply = self.invoke("prepare", &self.prepare, session, Some(unit))?;
         let result = wire::fields(&reply, &["artifacts"], &[], true)?;
-        let artifacts = bindings(&result["artifacts"])?;
-        if artifacts.is_empty() || artifacts.values().any(|path| !relative(path)) {
+        let artifacts = bindings(&result["artifacts"], None)?;
+        if artifacts.is_empty() {
             return Err("prepare must return artifact file paths relative to out".into());
         }
         Ok(artifacts)
@@ -220,31 +222,20 @@ impl Manifest {
         unit: Option<&str>,
     ) -> Result<Json, String> {
         self.ensure_current()?;
-        self.ensure_files(operation, command)?;
         let mut request = json!({"operation":operation,"session":session});
         if let Some(unit) = unit {
             request["unit"] = json!(unit);
         }
         let output = operation::run(
-            &mut command.command(&self.directory),
+            &mut command.command(&self.directory, &env::var_os("PATH").unwrap_or_default())?,
             operation,
             request,
             OPERATION_TIMEOUT,
             (operation == "plan").then_some(crate::contribution::MAX_REPLY_BYTES),
         )?;
-        reply(operation, &output)
-    }
-
-    fn ensure_files(&self, operation: &str, command: &Argv) -> Result<(), String> {
-        for path in command.file_paths() {
-            if !self.directory.join(path).is_file() {
-                return Err(format!(
-                    "{operation} command file {} is missing",
-                    path.display()
-                ));
-            }
-        }
-        Ok(())
+        let reply = reply(operation, &output)?;
+        validate_plain(&reply)?;
+        Ok(reply)
     }
 
     pub(crate) fn pool(&self, unit: &str) -> Result<PathBuf, String> {
@@ -252,15 +243,17 @@ impl Manifest {
             .pools
             .get(unit)
             .ok_or_else(|| format!("no scenario pool for unit {unit:?}"))?;
-        Ok(self.directory.join(&self.files[key]))
+        Ok(self.files[key].clone())
     }
 
-    pub(crate) fn command(&self, driver: &Driver) -> Command {
-        let mut command = driver.command.command(&self.directory);
+    pub(crate) fn command(&self, driver: &Driver) -> Result<Command, String> {
+        let mut command = driver
+            .command
+            .command(&self.directory, &driver.search_path())?;
         command.envs(&driver.env);
         // The attempt log belongs to one engine invocation, never to an inherited setting.
         command.env_remove(ATTEMPT_LOG_ENV);
-        command
+        Ok(command)
     }
 
     /// The selected engine's command, in the manifest directory. The engine launches the
@@ -270,40 +263,22 @@ impl Manifest {
         engine: &Engine,
         driver: &Driver,
     ) -> Result<Command, String> {
-        self.ensure_files("engine", &engine.command)?;
-        let mut command = engine.command.command(&self.directory);
+        let mut command = engine
+            .command
+            .command(&self.directory, &driver.search_path())?;
         command.envs(&driver.env);
         Ok(command)
     }
 
-    /// The driver's argument vector with an absolute executable, and its working directory.
-    /// A bare executable name is searched as the built-in launch would: on the driver's
-    /// effective `PATH` (its `x-env` value, else the session's), with relative entries
-    /// taken from the manifest directory, for an executable regular file.
+    /// The exact argv used by built-in launches, with an absolute executable and cwd.
     pub(crate) fn driver_launch(&self, driver: &Driver) -> Result<(Vec<String>, String), String> {
-        self.ensure_files("driver", &driver.command)?;
-        let command = driver.command.command(&self.directory);
-        let program = Path::new(command.get_program());
-        let executable = if program.is_absolute() {
-            program.to_owned()
-        } else {
-            let search = driver
-                .env
-                .get("PATH")
-                .map(std::ffi::OsString::from)
-                .or_else(|| std::env::var_os("PATH"))
-                .unwrap_or_default();
-            std::env::split_paths(&search)
-                .map(|dir| self.directory.join(dir).join(program))
-                .find(|path| executable(path))
-                .ok_or_else(|| format!("driver executable {} is not on PATH", program.display()))?
-        };
+        let command = self.command(driver)?;
         let utf8 = |text: &std::ffi::OsStr| {
             text.to_str()
                 .map(str::to_owned)
                 .ok_or("driver command must be UTF-8")
         };
-        let argv = std::iter::once(executable.as_os_str())
+        let argv = std::iter::once(command.get_program())
             .chain(command.get_args())
             .map(utf8)
             .collect::<Result<_, _>>()?;
@@ -311,7 +286,9 @@ impl Manifest {
     }
 
     pub(crate) fn ensure_current(&self) -> Result<(), String> {
-        let digest = wire::json_digest(&wire::parse(&wire::read(&self.path)?)?)?;
+        let json = wire::parse(&wire::read(&self.path)?)?;
+        validate_plain(&json)?;
+        let digest = wire::json_digest(&json)?;
         if digest != self.canonical_digest {
             return Err("tool manifest changed after binding".into());
         }
@@ -320,22 +297,16 @@ impl Manifest {
 
     pub(crate) fn source_revision(&self, root: &Path, pool: &[u8]) -> Result<String, String> {
         let mut original = BTreeMap::new();
-        hash_bindings(&mut original, &self.originals, root, "original.")?;
+        hash_bindings(&mut original, &self.originals, Some(root), "original.")?;
         for key in &self.original.files {
-            original.insert(
-                format!("file.{key}"),
-                byte_digest(&self.directory.join(&self.files[key]))?,
-            );
+            original.insert(format!("file.{key}"), byte_digest(&self.files[key])?);
         }
         let mut revision = json!({"engine":"point/0", "driver":self.original.config_digest, "files":original, "scenario-pool":digest(pool)});
         if let Some(engine) = &self.engine {
             // The engine runs the original side too: its identity is part of the recording.
             let mut files = BTreeMap::new();
             for key in &engine.files {
-                files.insert(
-                    key.clone(),
-                    byte_digest(&self.directory.join(&self.files[key]))?,
-                );
+                files.insert(key.clone(), byte_digest(&self.files[key])?);
             }
             revision["engine"] = json!({"name":engine.name, "version":engine.version,
                 "config":engine.config_digest, "digest":wire::json_digest(&json!(files))?});
@@ -349,9 +320,19 @@ impl Manifest {
         artifacts: &Bindings,
     ) -> Result<String, String> {
         let mut bound = BTreeMap::new();
-        hash_bindings(&mut bound, &self.files, &self.directory, "file.")?;
-        hash_bindings(&mut bound, &self.locks, &self.directory, "lock.")?;
-        hash_bindings(&mut bound, artifacts, out, "prepared.")?;
+        hash_bindings(&mut bound, &self.files, None, "file.")?;
+        hash_bindings(&mut bound, &self.locks, None, "lock.")?;
+        let base = canonicalize(out)?;
+        for (key, relative) in artifacts {
+            let path = canonicalize(&base.join(relative))?;
+            if !path.starts_with(&base) {
+                return Err(format!(
+                    "prepared artifact {key:?} escapes out: {}",
+                    relative.display()
+                ));
+            }
+            bound.insert(format!("prepared.{key}"), byte_digest(&path)?);
+        }
         wire::json_digest(
             &json!({"engine":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact-paths":artifacts}),
         )
@@ -386,9 +367,12 @@ impl Driver {
             return Err("expected a named driver with batch or sequence execution".into());
         }
         let version = wire::text(&fields["version"], "driver version")?.to_owned();
-        let command = Argv::read(&fields["command"])?;
-        let (bound, resolved) = component_files(&fields["files"], directory, files, "driver")?;
-        bound_command(&command, directory, bound.iter().map(|key| &files[key]))?;
+        let (bound, resolved) = component_files(&fields["files"], files, "driver")?;
+        let command = Argv::read(
+            &fields["command"],
+            directory,
+            bound.iter().map(|key| &files[key]),
+        )?;
         let slots = fields["slots"].clone();
         let slots_map = slots.as_object().ok_or("driver slots must be an object")?;
         let mut observations = BTreeSet::new();
@@ -415,8 +399,19 @@ impl Driver {
                 if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
                     return Err(format!("invalid environment variable {key:?}"));
                 }
-                env.insert(key.clone(), value.into());
+                let key = if cfg!(windows) && key.eq_ignore_ascii_case("PATH") {
+                    "PATH"
+                } else {
+                    key
+                };
+                if env.insert(key.to_owned(), value.into()).is_some() {
+                    return Err(format!("duplicate environment variable {key:?}"));
+                }
             }
+        }
+        // Use the process builder's Windows key equivalence, not a second case-folding rule.
+        if cfg!(windows) && Command::new("").envs(&env).get_envs().count() != env.len() {
+            return Err("driver x-env has duplicate case-insensitive names on Windows".into());
         }
         let attempt_log = match fields.get("x-attempt-log") {
             None => false,
@@ -438,6 +433,13 @@ impl Driver {
             config_digest: wire::json_digest(json)?,
         })
     }
+
+    fn search_path(&self) -> Cow<'_, OsStr> {
+        self.env.get("PATH").map_or_else(
+            || Cow::Owned(env::var_os("PATH").unwrap_or_default()),
+            |path| Cow::Borrowed(OsStr::new(path)),
+        )
+    }
 }
 
 impl Engine {
@@ -453,9 +455,12 @@ impl Engine {
         }
         require_empty(fields.get("inputs"), "engine inputs")?;
         let version = wire::text(&fields["version"], "engine version")?.to_owned();
-        let command = Argv::read(&fields["command"])?;
-        let (bound, resolved) = component_files(&fields["files"], directory, files, "engine")?;
-        bound_command(&command, directory, bound.iter().map(|key| &files[key]))?;
+        let (bound, resolved) = component_files(&fields["files"], files, "engine")?;
+        let command = Argv::read(
+            &fields["command"],
+            directory,
+            bound.iter().map(|key| &files[key]),
+        )?;
         let slots = fields.get("slots").cloned().unwrap_or_else(|| json!({}));
         if !slots.is_object() {
             return Err("engine slots must be an object".into());
@@ -496,7 +501,6 @@ fn select_engine(
 /// A component's file binding keys and their resolved absolute paths (`bindings.files`).
 fn component_files(
     list: &Json,
-    directory: &Path,
     files: &Bindings,
     what: &str,
 ) -> Result<(BTreeSet<String>, Map<String, Json>), String> {
@@ -510,7 +514,6 @@ fn component_files(
         if !bound.insert(key.to_owned()) {
             return Err(format!("duplicate {what} file binding {key:?}"));
         }
-        let path = directory.join(path);
         let path = path
             .to_str()
             .ok_or_else(|| format!("{what} file binding {key:?} path must be UTF-8"))?;
@@ -527,10 +530,12 @@ pub(crate) fn reply(operation: &str, output: &[u8]) -> Result<Json, String> {
     let mut reply =
         wire::parse(output).map_err(|err| format!("invalid {operation} reply: {err}"))?;
     let members = wire::fields(&reply, &[], &["ok", "error"], true)?;
+    wire::validate_extensions(members)?;
     match (members.contains_key("ok"), members.get("error")) {
         (true, None) => Ok(reply["ok"].take()),
         (false, Some(error)) => {
             let error = wire::fields(error, &["code", "message"], &[], true)?;
+            validate_plain(&members["error"])?;
             let code = wire::text(&error["code"], "operation error code")?;
             if !wire::name(code) {
                 return Err(format!("invalid {operation} error code {code:?}"));
@@ -544,7 +549,7 @@ pub(crate) fn reply(operation: &str, output: &[u8]) -> Result<Json, String> {
     }
 }
 
-fn bindings(value: &Json) -> Result<Bindings, String> {
+fn bindings(value: &Json, directory: Option<&Path>) -> Result<Bindings, String> {
     value
         .as_object()
         .ok_or("file bindings must be an object")?
@@ -553,7 +558,12 @@ fn bindings(value: &Json) -> Result<Bindings, String> {
             if !wire::name(name) {
                 return Err(format!("invalid file binding name {name:?}"));
             }
-            Ok((name.clone(), wire::path(value, name)?))
+            let text = wire::text(value, name)?;
+            let path = match directory {
+                Some(directory) => wire::manifest_path(directory, text),
+                None => wire::reply_path(text),
+            }?;
+            Ok((name.clone(), path))
         })
         .collect()
 }
@@ -568,57 +578,40 @@ fn operation(
     if !matches!(fields["mode"].as_str(), Some("own" | "default")) {
         return Err("draft tool operations require own or default command mode".into());
     }
-    let command = Argv::read(&fields["command"])?;
-    bound_command(&command, directory, files.values().chain(locks.values()))?;
-    Ok(command)
+    Argv::read(
+        &fields["command"],
+        directory,
+        files.values().chain(locks.values()),
+    )
 }
 
-fn bound_command<'a>(
-    command: &Argv,
-    directory: &Path,
-    files: impl Iterator<Item = &'a PathBuf> + Clone,
-) -> Result<(), String> {
-    for path in command.file_paths() {
-        let resolved = directory.join(path);
-        if !files.clone().any(|file| directory.join(file) == resolved) {
-            return Err(format!(
-                "command path {} has no file binding",
-                path.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn executable(path: &Path) -> bool {
-    path.is_file()
-}
-
-fn relative(path: &Path) -> bool {
-    path.components()
-        .all(|part| matches!(part, Component::Normal(_)))
+fn canonicalize(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map_err(|err| format!("{}: {err}", path.display()))
 }
 
 fn byte_digest(path: &Path) -> Result<String, String> {
+    if !path.is_file() {
+        return Err(format!(
+            "bound file {} is missing or not a regular file",
+            path.display()
+        ));
+    }
     wire::read(path).map(digest)
 }
 
 fn hash_bindings(
     bound: &mut BTreeMap<String, String>,
     files: &Bindings,
-    root: &Path,
+    root: Option<&Path>,
     prefix: &str,
 ) -> Result<(), String> {
     for (key, path) in files {
-        bound.insert(format!("{prefix}{key}"), byte_digest(&root.join(path))?);
+        let digest = match root {
+            Some(root) => byte_digest(&root.join(path)),
+            None => byte_digest(path),
+        }?;
+        bound.insert(format!("{prefix}{key}"), digest);
     }
     Ok(())
 }

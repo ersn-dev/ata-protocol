@@ -26,7 +26,10 @@ use std::{
 };
 
 use ata_types::{
-    json::serde_json::{Value as Json, json},
+    json::{
+        serde_json::{Value as Json, json},
+        validate_plain,
+    },
     scenario::{ExecutionReply, Scenario},
 };
 
@@ -141,6 +144,7 @@ impl AttemptLog {
                 continue;
             }
             let record = wire::parse(line).map_err(|err| format!("driver attempt log: {err}"))?;
+            validate_plain(&record)?;
             let id = wire::text(&record["scenario_id"], "attempt scenario_id")?;
             *attempts.entry(id.to_owned()).or_default() += 1;
         }

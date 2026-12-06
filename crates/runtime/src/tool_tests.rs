@@ -12,7 +12,6 @@ use super::*;
 
 const TOOL: &str = "textkit-pyo3";
 const ORIGINAL_FILES: [&str; 3] = ["__init__.py", "stack.py", "words.py"];
-const NATIVE_FILES: [&str; 2] = ["__init__.py", "_native.abi3.so"];
 
 // Concurrent forks briefly inherit other tests' close-on-exec repository locks.
 pub(crate) static PROCESS_TEST: Mutex<()> = Mutex::new(());
@@ -51,33 +50,30 @@ impl Fixture {
 
     fn install_tool(&self, python_port: bool) {
         let tool = self.tools.join(TOOL);
-        fs::create_dir_all(&tool).unwrap();
+        copy_files(&self.source_tool, &tool, &["discover.py", "prepare.py"]);
+        let driver = "drivers/python-function";
+        let driver_source = self.source_tool.join("../..").join(driver);
+        let driver_target = self._temp.path().join(driver);
+        copy_files(&driver_source, &driver_target, &["driver.py"]);
+        copy_files(
+            &driver_source.join("codecs"),
+            &driver_target.join("codecs"),
+            &["default.py", "rust_anything.py"],
+        );
         let mut manifest =
             parse_strict(&fs::read_to_string(self.source_tool.join(MANIFEST_FILE)).unwrap())
                 .unwrap();
         let pool = fs::read_to_string(self.source_tool.join("pools/textkit.jsonl")).unwrap();
         let small = pool
-            .lines()
+            .split_terminator('\n')
             .enumerate()
             .filter(|(i, _)| matches!(i + 1, 1 | 494 | 496))
             .map(|(_, row)| row)
             .collect::<Vec<_>>()
             .join("\n");
-        let small_pool = tool.join("small.jsonl");
-        fs::write(&small_pool, small).unwrap();
-        for path in manifest["files"].as_object_mut().unwrap().values_mut() {
-            *path = json!(self.source_tool.join(path.as_str().unwrap()));
-        }
-        manifest["files"]["textkit-pool"] = json!(small_pool);
-        manifest["files"]["textkit-heldout-pool"] = json!(small_pool);
-        for operation in ["discover", "prepare"] {
-            manifest["operations"][operation]["command"][1] =
-                json!(self.source_tool.join(format!("{operation}.py")));
-        }
-        for side in ["original", "port"] {
-            manifest["components"]["drivers"][side]["command"][1] =
-                manifest["files"]["python-function"].clone();
-        }
+        fs::write(tool.join("small.jsonl"), small).unwrap();
+        manifest["files"]["textkit-pool"] = json!("small.jsonl");
+        manifest["files"]["textkit-heldout-pool"] = json!("small.jsonl");
         if python_port {
             // Exercise the actual tool's discovery and real driver with the standard
             // value codec, not an imitation of the native port or an engine fallback.
@@ -86,9 +82,8 @@ impl Fixture {
                 &self.out.join("python/textkit"),
                 &ORIGINAL_FILES,
             );
-            let prepare = tool.join("prepare-python.py");
             fs::write(
-                &prepare,
+                tool.join("prepare-python.py"),
                 r#"
 import json
 import sys
@@ -101,8 +96,8 @@ print(json.dumps({'ok': {'artifacts': {
 "#,
             )
             .unwrap();
-            manifest["operations"]["prepare"]["command"][1] = json!(prepare);
-            manifest["files"]["prepare"] = json!(prepare);
+            manifest["operations"]["prepare"]["command"][1] = json!("prepare-python.py");
+            manifest["files"]["prepare"] = json!("prepare-python.py");
             let drivers = &mut manifest["components"]["drivers"];
             drivers["port"]["slots"]["module"] = json!("textkit.words");
             for side in ["original", "port"] {
@@ -203,7 +198,7 @@ fn copy_files(source: &Path, out: &Path, files: &[&str]) {
 }
 
 #[test]
-fn textkit_tool_refuses_go_and_gates_python_and_native_ports() {
+fn textkit_tool_refuses_go_and_gates_python_port() {
     let _serial = PROCESS_TEST.lock().unwrap();
     let rejected = Fixture::new();
     rejected.install_tool(false);
@@ -217,6 +212,13 @@ fn textkit_tool_refuses_go_and_gates_python_and_native_ports() {
     let python = Fixture::new();
     python.install_tool(true);
     python.run();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn textkit_tool_binds_an_available_native_port() {
+    const NATIVE_FILES: [&str; 2] = ["__init__.py", "_native.abi3.so"];
+    let _serial = PROCESS_TEST.lock().unwrap();
 
     let package = env::var_os("HOME")
         .map(PathBuf::from)
@@ -293,6 +295,19 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
     assert!(load(&binding, &[direct_tool], false).is_err());
 }
 
+fn native_filenames() -> Vec<String> {
+    let result = std::process::Command::new("python3")
+        .args(["-c", "from importlib.machinery import EXTENSION_SUFFIXES; print(*EXTENSION_SUFFIXES, sep='\\n')"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    String::from_utf8(result.stdout)
+        .unwrap()
+        .lines()
+        .map(|suffix| format!("_native{suffix}"))
+        .collect()
+}
+
 #[test]
 fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     let _serial = PROCESS_TEST.lock().unwrap();
@@ -301,9 +316,9 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     let package = fixture.out.join("python/textkit_rs");
     fs::create_dir_all(package.join("helpers")).unwrap();
     fs::create_dir_all(package.join("__pycache__")).unwrap();
-    for file in NATIVE_FILES {
-        fs::write(package.join(file), []).unwrap();
-    }
+    let native = native_filenames();
+    fs::write(package.join("__init__.py"), []).unwrap();
+    fs::write(package.join(&native[0]), []).unwrap();
     let helper = package.join("helpers/value.py");
     fs::write(&helper, b"value = 1\n").unwrap();
     let cache = package.join("__pycache__/value.pyc");
@@ -316,9 +331,9 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     assert_eq!(
         paths,
         [
-            "python/textkit_rs/__init__.py",
-            "python/textkit_rs/_native.abi3.so",
-            "python/textkit_rs/helpers/value.py",
+            "python/textkit_rs/__init__.py".into(),
+            format!("python/textkit_rs/{}", native[0]),
+            "python/textkit_rs/helpers/value.py".into(),
         ]
     );
 
@@ -332,17 +347,50 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     let initial = target.prepare("textkit".into()).unwrap();
     fs::write(cache, b"updated cache").unwrap();
     assert_eq!(initial, target.revision("textkit".into()).unwrap());
-    fs::write(helper, b"value = 2\n").unwrap();
+    fs::write(&helper, b"value = 2\n").unwrap();
     assert_ne!(initial, target.revision("textkit".into()).unwrap());
     let err = target
         .run("textkit".into(), initial, Vec::new())
         .unwrap_err();
     assert_eq!(err.message, "target revision changed after prepare");
 
-    fs::write(package.join("_native.so"), []).unwrap();
+    let pool = fixture.tools.join(TOOL).join("small.jsonl");
+    let moved_pool = pool.with_extension("bak");
+    fs::rename(&pool, &moved_pool).unwrap();
+    let err = target.revision("textkit".into()).unwrap_err();
+    assert!(
+        err.message.contains("small.jsonl") && err.message.contains("missing"),
+        "{}",
+        err.message
+    );
+    fs::rename(moved_pool, pool).unwrap();
+
+    #[cfg(unix)]
+    {
+        let within = fixture.out.join("value.py");
+        fs::rename(&helper, &within).unwrap();
+        let current = target.revision("textkit".into()).unwrap();
+        std::os::unix::fs::symlink(&within, &helper).unwrap();
+        assert_ne!(target.revision("textkit".into()).unwrap(), current);
+
+        let external = fixture.root.join("external.py");
+        fs::rename(within, &external).unwrap();
+        fs::remove_file(&helper).unwrap();
+        std::os::unix::fs::symlink(external, &helper).unwrap();
+        let err = target.revision("textkit".into()).unwrap_err();
+        assert!(
+            err.message
+                .contains("escapes out: python/textkit_rs/helpers/value.py"),
+            "{}",
+            err.message
+        );
+        fs::remove_file(&helper).unwrap();
+    }
+
+    fs::write(package.join(&native[1]), []).unwrap();
     let err = kernel.scaffold(unit("textkit")).unwrap_err();
     assert_eq!(err.code, ErrorCode::RoleFailure);
-    for expected in ["ambiguous-native", "_native.abi3.so", "_native.so"] {
+    for expected in ["ambiguous-native", &native[0], &native[1]] {
         assert!(err.message.contains(expected), "{}", err.message);
     }
 }

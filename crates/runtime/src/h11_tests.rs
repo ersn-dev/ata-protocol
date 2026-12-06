@@ -359,31 +359,47 @@ fn engine_selection_keeps_the_built_in_driver_negotiation_check() {
     }
 }
 
+#[cfg(unix)]
 #[test]
-fn engine_selection_resolves_the_driver_on_its_effective_path() {
+fn engine_and_driver_resolve_commands_on_the_effective_path() {
     use std::os::unix::fs::PermissionsExt as _;
     let _serial = PROCESS_TEST.lock().unwrap();
     for name in [TOOL, "h11-calc-builtin"] {
         let fixture = Fixture::new("port");
         let host_path = env::var("PATH").unwrap();
+        let directory = fixture.tools.join(name);
+        let path = env::join_paths(
+            [
+                PathBuf::from("rel"),
+                directory.join("decoy"),
+                directory.join("bin"),
+            ]
+            .into_iter()
+            .chain(env::split_paths(&host_path)),
+        )
+        .unwrap();
         fixture.install(name, |manifest| {
             for side in ["original", "port"] {
                 let driver = &mut manifest["components"]["drivers"][side];
                 driver["command"][0] = json!("tool-python");
-                // A non-executable decoy precedes the tool-local interpreter.
-                driver["x-env"]["PATH"] = json!(format!("decoy:bin:{host_path}"));
+                driver["x-env"]["PATH"] = json!(path.to_str().unwrap());
             }
-            if name != TOOL {
+            if name == TOOL {
+                manifest["components"]["engines"]["honest"]["command"][0] = json!("tool-python");
+            } else {
                 let components = manifest["components"].as_object_mut().unwrap();
                 components.remove("engine");
                 components.remove("engines");
             }
         });
-        let directory = fixture.tools.join(name);
-        for (dir, mode) in [("decoy", 0o644), ("bin", 0o755)] {
+        for (dir, mode, script) in [
+            ("rel", 0o755, "#!/bin/sh\nexit 99\n"),
+            ("decoy", 0o644, "#!/bin/sh\nexit 98\n"),
+            ("bin", 0o755, "#!/bin/sh\nexec python3 \"$@\"\n"),
+        ] {
             fs::create_dir_all(directory.join(dir)).unwrap();
             let path = directory.join(dir).join("tool-python");
-            fs::write(&path, "#!/bin/sh\nexec python3 \"$@\"\n").unwrap();
+            fs::write(&path, script).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
         }
         let events = fixture.gate(name);
