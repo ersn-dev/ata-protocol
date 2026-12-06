@@ -30,7 +30,7 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 | [020](020-comparison.md) | Compare observations under a migration contract | Proposed |
 | [021](021-gate.md) | Verification gate over bound evidence | Proposed |
 | [022](022-kernel-api.md) | One kernel API | Proposed |
-| [023](023-product-scope.md) | Product scope: verification authority plus reusable migration infrastructure | Accepted; revision proposed |
+| [023](023-product-scope.md) | Product scope: verification authority plus reusable migration infrastructure | Accepted |
 | [024](024-responsibilities.md) | Common migration infrastructure and closed verification kernel | Accepted; revision proposed |
 | [025](025-tool-protocol-and-composition.md) | Tool protocol, configuration and session scope | Accepted; revision proposed |
 | [026](026-cooperative-scenarios.md) | Cooperative scenario management | Accepted |

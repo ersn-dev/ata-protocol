@@ -1,7 +1,7 @@
 # ADR-023: Product scope: verification authority plus reusable migration infrastructure
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-06 (vision alignment)
 - Date: 2026-12-05
 
 ## Context
