@@ -1,0 +1,199 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { digestText, isDigest } from './digest.mjs';
+import { canonicalJSON, fields, isBoolean, isObject, isString, own, parse, plain, requireThat, unique } from './json.mjs';
+
+const sessionVersion = 'urn:ata-protocol:schema:session:0';
+const seqNumber = (value) => Number.isSafeInteger(value) && value >= 1;
+const proposal = (value) => isString(value) && /^d-[1-9][0-9]*(?![\s\S])/u.test(value);
+const signature = (value) => isString(value) && /^hmac-sha256:[0-9a-f]{64}(?![\s\S])/u.test(value);
+const isPathPart = (part) => part !== '' && part !== '..' && !/[\\:\u0000/]/u.test(part);
+
+function session(record) {
+  fields(record, ['schema', 'repo_id', 'source', 'target', 'out']);
+  requireThat(record.schema === sessionVersion && isString(record.repo_id)
+    && /^[a-f0-9]{32}(?![\s\S])/u.test(record.repo_id), 'invalid session identity');
+  for (const role of [record.source, record.target]) {
+    fields(role, ['plugin', 'role']);
+    requireThat(Object.values(role).every((value) => isString(value) && value !== '.' && isPathPart(value)),
+      'invalid plugin/role selector');
+  }
+  requireThat(isString(record.out), 'invalid out path');
+  const parts = record.out.split('/');
+  requireThat(parts.every(isPathPart) && parts.find((part) => part !== '.') !== '.ata', 'invalid out path');
+}
+
+function head(record) {
+  fields(record, ['seq', 'digest']);
+  requireThat(seqNumber(record.seq) && isDigest(record.digest), 'invalid state head');
+}
+
+function timestamp(value) {
+  const match = isString(value) && /^(\d{4})-(\d\d)-(\d\d)[Tt](\d\d):(\d\d):(\d\d)(?:\.\d+)?(?:[Zz]|\+00:00)(?![\s\S])/u.exec(value);
+  if (!match) return false;
+  const [year, month, day, hour, minute, second] = match.slice(1).map(Number);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const lastDay = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  return day >= 1 && day <= lastDay && hour <= 23 && minute <= 59
+    && (second <= 59 || (second === 60 && hour === 23 && minute === 59
+      && day === lastDay && (month === 6 || month === 12)));
+}
+
+function log(record) {
+  requireThat(isObject(record), 'expected log event');
+  const envelope = ['seq', 'prev', 'event', 'sig', 'at'];
+  function members(required, optional = []) {
+    const keys = [...envelope, ...required];
+    fields(record, keys, [...keys, ...optional]);
+  }
+  requireThat(seqNumber(record.seq) && (record.seq === 1 ? record.prev === null : isDigest(record.prev))
+    && signature(record.sig) && timestamp(record.at), 'invalid log event envelope');
+  switch (record.event) {
+    case 'discover':
+      members(['units']);
+      requireThat(Array.isArray(record.units) && record.units.every((unit) => isString(unit) && unit.length > 0),
+        'invalid discovery units');
+      unique(record.units, 'duplicate discovery unit');
+      break;
+    case 'record':
+      members(['baselines']);
+      requireThat(Array.isArray(record.baselines) && record.baselines.length > 0, 'expected baseline batch');
+      for (const entry of record.baselines) {
+        fields(entry, ['unit', 'baseline'], ['unit', 'baseline', 'approval']);
+        requireThat(isString(entry.unit) && isDigest(entry.baseline)
+          && (!own(entry, 'approval') || proposal(entry.approval)), 'invalid baseline entry');
+      }
+      unique(record.baselines.map(({ unit }) => unit), 'duplicate baseline unit');
+      break;
+    case 'propose': {
+      const base = ['id', 'unit', 'reason', 'action'];
+      requireThat(proposal(record.id) && isString(record.unit) && isString(record.reason), 'invalid proposal');
+      if (record.action === 're-record') {
+        members([...base, 'candidate', 'replaces']);
+        requireThat(isDigest(record.candidate) && (record.replaces === null || seqNumber(record.replaces)),
+          'invalid re-record proposal');
+      } else {
+        members([...base, 'contract_digest', 'prior_contract_digest']);
+        requireThat(record.action === 'set-contract' && isDigest(record.contract_digest)
+          && (record.prior_contract_digest === null || isDigest(record.prior_contract_digest)),
+          'invalid set-contract proposal');
+      }
+      break;
+    }
+    case 'approve': case 'reject':
+      members(['proposal', 'proposal_digest']);
+      requireThat(proposal(record.proposal) && isDigest(record.proposal_digest), 'invalid decision');
+      break;
+    case 'gate': {
+      const proof = ['baseline', 'source_revision', 'target_revision', 'plan', 'observations', 'report'];
+      const base = ['unit', 'passed', 'context', 'counts', 'reasons'];
+      if (record.passed) members([...base, ...proof], ['contract']);
+      else members(base, [...proof, 'contract']);
+      requireThat(isString(record.unit) && isBoolean(record.passed) && isDigest(record.context)
+        && isObject(record.counts) && Array.isArray(record.reasons) && record.reasons.every(isString)
+        && record.passed === (record.reasons.length === 0), 'invalid gate result');
+      for (const [key, count] of Object.entries(record.counts)) {
+        requireThat(['match', 'out-of-scope', 'meets-new-expectation', 'mismatch', 'missing', 'not-run'].includes(key)
+          && Number.isSafeInteger(count) && count >= 0, 'invalid gate count');
+      }
+      for (const key of ['baseline', 'plan', 'observations', 'report', 'contract']) {
+        requireThat(!own(record, key) || isDigest(record[key]), `invalid ${key} digest`);
+      }
+      for (const key of ['source_revision', 'target_revision']) {
+        requireThat(!own(record, key) || isString(record[key]), `invalid ${key}`);
+      }
+      break;
+    }
+    case 'recover':
+      members(['reason', 'replaces']);
+      requireThat(['unknown_key', 'rollback', 'fork'].includes(record.reason), 'invalid recovery reason');
+      if (record.replaces !== null) head(record.replaces);
+      break;
+    default: throw new TypeError('unknown log event');
+  }
+}
+
+export function readState(format, text) {
+  const record = plain(parse(text));
+  switch (format) {
+    case 'session': session(record); break;
+    case 'head': head(record); break;
+    case 'log': log(record); break;
+    default: throw new TypeError('unknown state format');
+  }
+  return record;
+}
+
+export const writeState = canonicalJSON;
+
+export function signingText({ sig, ...body }) {
+  return canonicalJSON(body);
+}
+
+export function sign(record, key) {
+  requireThat(key.length === 32, 'state key must have 32 bytes');
+  return `hmac-sha256:${createHmac('sha256', key).update(signingText(record), 'utf8').digest('hex')}`;
+}
+
+function verifies(record, key) {
+  return timingSafeEqual(Buffer.from(record.sig), Buffer.from(sign(record, key)));
+}
+
+function samePin(a, b) {
+  if (a === null || b === null) return a === b;
+  return a.seq === b.seq && a.digest === b.digest;
+}
+
+// The chain consists only of complete LF-terminated records. A partial tail is not committed.
+export function readChain(text, key, pin) {
+  const events = [];
+  const digests = [];
+  const proposals = new Set();
+  let previous = null;
+  let cursor = 0;
+  for (let end = text.indexOf('\n', cursor); end !== -1; end = text.indexOf('\n', cursor)) {
+    let event;
+    try {
+      event = readState('log', text.slice(cursor, end));
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      return { error: 'invalid_state_file' };
+    }
+    if (event.seq !== events.length + 1 || event.prev !== previous) return { error: 'invalid_state_file' };
+    if (event.event === 'propose') {
+      if (proposals.has(event.id)) return { error: 'invalid_state_file' };
+      proposals.add(event.id);
+    }
+    previous = digestText(writeState(event));
+    events.push(event);
+    digests.push(previous);
+    cursor = end + 1;
+  }
+  const untrusted = (recovery) => ({ trusted_from: null, recovery });
+  if (key === null) return untrusted('unknown_key');
+
+  // A valid recover already covered by the pin can start an authenticated suffix.
+  // For a recover that would advance the pin, require the exact replaced pin.
+  let recoveryIndex = -1;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.event === 'recover' && (event.seq <= (pin?.seq ?? 0) || samePin(event.replaces, pin))
+      && verifies(event, key)) {
+      recoveryIndex = i;
+      break;
+    }
+  }
+  const start = Math.max(0, recoveryIndex);
+  if (recoveryIndex < 0 && events.length > 0 && !verifies(events[0], key)) return untrusted('unknown_key');
+  for (let i = start + 1; i < events.length; i++) {
+    const event = events[i];
+    if (!verifies(event, key) || (event.event === 'recover' && event.seq > (pin?.seq ?? 0))) {
+      return { error: 'invalid_state_file' };
+    }
+  }
+  const recover = events[recoveryIndex];
+  if (pin !== null && !(recover && samePin(recover.replaces, pin))) {
+    if (pin.seq > events.length) return untrusted('rollback');
+    if (digests[pin.seq - 1] !== pin.digest) return untrusted('fork');
+  }
+  return { trusted_from: start + 1, recovery: recover?.reason ?? null };
+}

@@ -1,0 +1,2 @@
+# Fixtures, pools and bound tool files are hashed as bytes (ADR-018), so every checkout keeps LF.
+* text=auto eol=lf

@@ -31,8 +31,10 @@ fn comparator_contract(comparator: &dyn Comparator) {
             .iter()
             .map(|s| Scenario::from_json(s).expect("valid scenario"))
             .collect();
+        // The fixture's gated scope is the contract's scope; revisions are not comparison inputs.
+        let scope = case["contract"]["scope"].as_str().expect("contract scope");
         let baseline = BaselineSet::build(
-            "unit".into(),
+            scope.into(),
             "r".into(),
             scenarios,
             ExecutionReply {
