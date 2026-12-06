@@ -26,7 +26,7 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 | [016](016-trace-format.md) | Scenarios, observations and pool provenance | Accepted |
 | [017](017-interface-description.md) | Optional neutral interface description | Accepted |
 | [018](018-plugin-protocol.md) | Tool manifests, operations and driver protocol | Accepted |
-| [019](019-state-and-trust.md) | Repository state and decision trust | Proposed |
+| [019](019-state-and-trust.md) | Repository state and decision trust | Accepted |
 | [020](020-comparison.md) | Compare observations under a migration contract | Proposed |
 | [021](021-gate.md) | Verification gate over bound evidence | Proposed |
 | [022](022-kernel-api.md) | One kernel API | Proposed |

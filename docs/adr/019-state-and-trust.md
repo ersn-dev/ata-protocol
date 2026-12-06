@@ -1,6 +1,6 @@
 # ADR-019: Repository state and decision trust
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-05
 
 ## Context
