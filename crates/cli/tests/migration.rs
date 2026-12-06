@@ -97,7 +97,7 @@ impl Fixture {
 
     fn scaffold(&self) -> PathBuf {
         let discovered = self.json(&["discover"], 0);
-        assert_eq!(discovered["idl"]["units"][0]["id"], "inc");
+        assert_eq!(discovered["units"][0], "inc");
         let recorded = self.json(&["record"], 0);
         assert_eq!(recorded["recorded"][0]["unit"], "inc");
         let response = self.json(&["scaffold", "inc"], 0);
@@ -250,15 +250,27 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
     let port = fixture.scaffold();
     fs::write(port, PORT.replacen(r#""ok":2"#, r#""ok":8"#, 1)).unwrap();
     let verify = fixture.json(&["verify", "inc"], 1);
-    let case_id = verify["report"]["cases"][0]["case_id"].as_str().unwrap();
+    let point = &verify["report"]["points"][0];
+    assert_eq!(point["outcomes"][0]["status"], "mismatch");
+    let contract = ata_types::json::serde_json::json!({
+        "schema": "urn:ata-protocol:schema:contract:0",
+        "scope": "inc",
+        "version": 1,
+        "compare": {"key_order": true, "messages": false},
+        "rules": {"new-value": {
+            "category": "must-change",
+            "selector": {"scenario": point["scenario_id"], "path": "after-call:$.result.ok"},
+            "expected": {"result": {"ok": 8}}
+        }}
+    });
+    let contract_file = fixture.root().join("contract.json");
+    fs::write(&contract_file, contract.to_string()).unwrap();
     let proposal = fixture.json(
         &[
             "propose",
             "inc",
-            "--action",
-            "accept",
-            "--case-id",
-            case_id,
+            "--contract",
+            contract_file.to_str().unwrap(),
             "--reason",
             "Intentional new value",
         ],
@@ -268,9 +280,10 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
     let refused = fixture.json(&["decide", id, "--approve"], 2);
     assert_eq!(refused["code"], "invalid_request");
     assert!(refused["message"].as_str().unwrap().contains("terminals"));
+    // A proposal alone changes nothing: the gate still fails on the mismatch.
     assert_eq!(
-        fixture.json(&["gate", "inc"], 1)["event"]["counts"]["accepted"],
-        0
+        fixture.json(&["gate", "inc"], 1)["event"]["counts"]["mismatch"],
+        1
     );
 
     let output = fixture
@@ -285,7 +298,7 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
     check_exit(&output, 0);
     let gate = fixture.json(&["gate", "inc"], 0);
     assert_eq!(gate["event"]["passed"], true);
-    assert_eq!(gate["event"]["counts"]["accepted"], 1);
+    assert_eq!(gate["event"]["counts"]["meets-new-expectation"], 1);
     assert_eq!(
         fixture.json(&["status"], 0)["units"][0]["status"],
         "verified"
@@ -317,7 +330,7 @@ fn automatic_mode_retries_and_reports_the_gate() {
         .unwrap();
     check_exit(&right, 0);
     let right = read_json(&right.stdout);
-    assert_eq!(right["units"][0]["gate"]["counts"]["matched"], 3);
+    assert_eq!(right["units"][0]["gate"]["counts"]["match"], 3);
     assert_eq!(
         fixture.json(&["status"], 0)["units"][0]["status"],
         "verified"

@@ -11,7 +11,6 @@ use ata_types::json::{
 };
 
 use crate::{
-    adapter::COMPONENTS,
     operation,
     wire::{self, Argv},
 };
@@ -38,6 +37,10 @@ pub(crate) struct Manifest {
 pub(crate) struct Driver {
     pub(crate) name: String,
     pub(crate) version: String,
+    /// `batch` or `sequence`: read only by the engine, never by the kernel.
+    pub(crate) execution: String,
+    /// Observation components declared in the `observations` slot.
+    pub(crate) observations: Vec<String>,
     command: Argv,
     files: BTreeSet<String>,
     pub(crate) slots: Json,
@@ -247,7 +250,7 @@ impl Manifest {
             );
         }
         wire::json_digest(
-            &json!({"adapter":"call-case/0", "driver":self.original.config_digest, "files":original, "scenario-pool":digest(pool)}),
+            &json!({"engine":"point/0", "driver":self.original.config_digest, "files":original, "scenario-pool":digest(pool)}),
         )
     }
 
@@ -261,7 +264,7 @@ impl Manifest {
         hash_bindings(&mut bound, &self.locks, &self.directory, "lock.")?;
         hash_bindings(&mut bound, artifacts, out, "prepared.")?;
         wire::json_digest(
-            &json!({"adapter":"call-case/0", "manifest":self.canonical_digest, "bound":bound, "artifact-paths":artifacts}),
+            &json!({"engine":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact-paths":artifacts}),
         )
     }
 }
@@ -289,8 +292,9 @@ impl Driver {
             true,
         )?;
         let name = wire::text(&fields["name"], "driver name")?.to_owned();
-        if !wire::name(&name) || fields["execution"] != "batch" {
-            return Err("expected a named driver with batch execution".into());
+        let execution = wire::text(&fields["execution"], "driver execution")?.to_owned();
+        if !wire::name(&name) || crate::driver::protocol(&execution).is_none() {
+            return Err("expected a named driver with batch or sequence execution".into());
         }
         let version = wire::text(&fields["version"], "driver version")?.to_owned();
         let command = Argv::read(&fields["command"])?;
@@ -322,16 +326,9 @@ impl Driver {
         let mut observations = BTreeSet::new();
         for item in wire::list(supported, "declared observations")? {
             let item = wire::text(item, "observation")?;
-            if !(item == "result" || ata_types::trace::is_observation_name(item))
-                || !observations.insert(item)
-            {
+            if !ata_types::scenario::is_component_name(item) || !observations.insert(item) {
                 return Err(format!("invalid or repeated declared observation {item:?}"));
             }
-        }
-        if let Some(missing) = COMPONENTS.iter().find(|name| !observations.contains(*name)) {
-            return Err(format!(
-                "driver is missing declared observation {missing:?}"
-            ));
         }
         if let Some(codec) = slots_map.get("value_codec") {
             let binding = wire::text(codec, "value_codec binding")?;
@@ -354,6 +351,8 @@ impl Driver {
         Ok(Self {
             name,
             version,
+            execution,
+            observations: observations.into_iter().map(str::to_owned).collect(),
             command,
             files: bound,
             slots,

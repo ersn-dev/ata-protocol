@@ -187,7 +187,7 @@ fn migrates_through_proposal_but_never_approves_it() {
     );
     assert_eq!(init["session"]["out"], "port");
     let discovery = client.tool("ata_discover", json!({}), false);
-    assert_eq!(discovery["idl"]["units"][0]["id"], "inc");
+    assert_eq!(discovery["units"][0], "inc");
     let record = client.tool("ata_record", json!({}), false);
     assert_eq!(record["recorded"][0]["unit"], "inc");
 
@@ -202,21 +202,28 @@ fn migrates_through_proposal_but_never_approves_it() {
     fs::write(target, canonical_json(&port).unwrap()).unwrap();
 
     let verify = client.tool("ata_verify", json!({"unit":"inc"}), false);
-    let mismatch = &verify["report"]["cases"][0];
-    assert_eq!(mismatch["status"], "mismatch");
-    let case_id = mismatch["case_id"].as_str().unwrap();
+    let mismatch = &verify["report"]["points"][0];
+    assert_eq!(mismatch["outcomes"][0]["status"], "mismatch");
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:0", "scope": "inc", "version": 1,
+        "compare": {"key_order": true, "messages": false},
+        "rules": {"changed": {
+            "category": "must-change",
+            "selector": {"scenario": mismatch["scenario_id"], "path": "after-call:$.result.ok"},
+            "expected": {"result": {"ok": 3}}
+        }}
+    });
     let proposal = client.tool(
         "ata_propose",
         json!({
-            "unit":"inc", "action":"accept", "case_id":case_id, "reason":"Review a changed result",
+            "unit":"inc", "contract":contract.to_string(), "reason":"Review a changed result",
         }),
         false,
     );
-    assert_eq!(proposal["proposal"]["action"], "accept");
-    assert_eq!(proposal["proposal"]["case_id"], case_id);
+    assert_eq!(proposal["proposal"]["action"], "set-contract");
     let proposal_id = proposal["proposal"]["id"].as_str().unwrap();
 
-    for name in ["decide", "ata_decide"] {
+    for name in ["decide", "ata_decide", "ata_recover"] {
         let denied = client.request(
             "tools/call",
             json!({
@@ -234,8 +241,12 @@ fn migrates_through_proposal_but_never_approves_it() {
 
     let gate = client.tool("ata_gate", json!({"unit":"inc"}), false);
     assert_eq!(gate["event"]["passed"], false);
-    assert_eq!(gate["event"]["counts"]["accepted"], 0);
-    assert_eq!(gate["event"]["reasons"], json!(["unaccepted mismatches"]));
+    // The proposed contract has no authority until the user approves it locally.
+    assert_eq!(gate["event"]["counts"]["mismatch"], 1);
+    assert_eq!(
+        gate["event"]["reasons"],
+        json!(["mismatches outside the approved contract"])
+    );
     let status = client.tool("ata_status", json!({"unit":"inc"}), false);
     assert_eq!(status["units"][0]["status"], "recorded");
 }

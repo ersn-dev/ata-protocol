@@ -72,6 +72,17 @@ fn replay(path: &Path) {
                 "{location}"
             );
             parsed
+        } else if object.contains_key("recover") {
+            let path = config.path().join("test-recover.json");
+            let output = command(&env::current_exe().unwrap())
+                .args(["--exact", "transcript_runtime_decision"])
+                .env(DECISION, "")
+                .env("ATA_TRANSCRIPT_RECOVER", "1")
+                .env("ATA_TRANSCRIPT_RESULT", &path)
+                .output()
+                .unwrap();
+            check_exit(&output, exit, &location);
+            read_json(&path)
         } else if let Some(decision) = object.get("decision") {
             let path = config.path().join("test-decision.json");
             let proposal = expand(decision["proposal"].as_str().unwrap(), &vars);
@@ -88,7 +99,7 @@ fn replay(path: &Path) {
             check_exit(&output, exit, &location);
             read_json(&path)
         } else {
-            panic!("{location}: expected argv, decision, or file");
+            panic!("{location}: expected argv, decision, recover, or file");
         };
         compare(&step["json"], &actual, &vars, &location);
         if let Some(capture) = object.get("capture") {
@@ -112,10 +123,15 @@ fn transcript_runtime_decision() {
     let Ok(proposal) = env::var(DECISION) else {
         return;
     };
-    let approve = env::var("ATA_TRANSCRIPT_APPROVE").unwrap().parse().unwrap();
     let path = env::var_os("ATA_TRANSCRIPT_RESULT").unwrap();
     let mut runtime = ata_runtime::open(PathBuf::from(".")).unwrap();
     let api = runtime.api();
+    if env::var_os("ATA_TRANSCRIPT_RECOVER").is_some() {
+        let recovered = api.recover().unwrap();
+        fs::write(path, canonical_json(&wire::recover(&recovered)).unwrap()).unwrap();
+        return;
+    }
+    let approve = env::var("ATA_TRANSCRIPT_APPROVE").unwrap().parse().unwrap();
     let reviewed = api
         .proposal(ProposalRequest {
             proposal: proposal.clone(),
@@ -233,6 +249,23 @@ fn expand(input: &str, vars: &BTreeMap<String, String>) -> String {
     text
 }
 
+/// Expand `${name}` references in every string leaf of a written file.
+fn expand_strings(value: &Value, vars: &BTreeMap<String, String>) -> Value {
+    match value {
+        Value::String(text) => Value::String(expand(text, vars)),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|v| expand_strings(v, vars)).collect())
+        }
+        Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .map(|(k, v)| (k.clone(), expand_strings(v, vars)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
 fn edit_file(
     root: &Path,
     edit: &Value,
@@ -260,7 +293,7 @@ fn edit_file(
     match action.as_str() {
         "write" => {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, canonical_json(value).unwrap()).unwrap();
+            fs::write(path, canonical_json(&expand_strings(value, vars)).unwrap()).unwrap();
         }
         "append" => {
             let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();

@@ -1,16 +1,41 @@
-//! Comparison reports (ADR-020).
+//! Point-keyed comparison under a migration contract (ADR-020) and its report.
 
-use crate::trace::{Observed, Trace};
+use std::collections::BTreeMap;
 
-/// The outcome of one case.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use serde_json::{Map, Value as Json, json};
+
+use crate::contract::{Category, Contract};
+use crate::scenario::{ExecutionReply, Observation};
+
+/// Outcome status of one category outcome at one point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
-    /// Observed equals recorded.
+    /// Equal to the baseline.
     Match,
-    /// They differ.
+    /// Excluded; not compared or verified.
+    OutOfScope,
+    /// The port meets the approved expectation.
+    MeetsNewExpectation,
+    /// A failed behavioral comparison.
     Mismatch,
-    /// They differ, and an approved accept covers exactly this difference.
-    Accepted,
+    /// A valid reply covered the scenario without a usable record for this point.
+    Missing,
+    /// The point was not attempted.
+    NotRun,
+}
+
+impl Status {
+    /// The wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Match => "match",
+            Self::OutOfScope => "out-of-scope",
+            Self::MeetsNewExpectation => "meets-new-expectation",
+            Self::Mismatch => "mismatch",
+            Self::Missing => "missing",
+            Self::NotRun => "not-run",
+        }
+    }
 }
 
 /// What kind of difference.
@@ -20,77 +45,299 @@ pub enum DiffKind {
     Type,
     /// Same type, different value.
     Value,
-    /// Present in the recording, absent in the observation.
+    /// Present in the expected side, absent in the port.
     Missing,
-    /// Absent in the recording, present in the observation.
+    /// Absent in the expected side, present in the port.
     Extra,
-    /// Positional lists of different lengths.
+    /// Lists of different lengths.
     Length,
-    /// Different error kinds, or a value against an error.
+    /// Different error kinds, or a return against an error.
     ErrorKind,
     /// Different error messages.
     Message,
 }
 
-/// One difference.
+impl DiffKind {
+    /// The wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Type => "type",
+            Self::Value => "value",
+            Self::Missing => "missing",
+            Self::Extra => "extra",
+            Self::Length => "length",
+            Self::ErrorKind => "error_kind",
+            Self::Message => "message",
+        }
+    }
+}
+
+/// One difference at a point-qualified path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diff {
-    /// Where, e.g. `$.result.ok[2]`.
+    /// Where, e.g. `after-call:$.result.ok[2]`.
     pub path: String,
     /// What kind.
     pub kind: DiffKind,
-    /// Recorded detail as canonical JSON text, when supplied.
+    /// Baseline or expectation side as canonical JSON text, when present.
     pub expected: Option<String>,
-    /// Observed detail as canonical JSON text, when supplied.
+    /// Port side as canonical JSON text, when present.
     pub actual: Option<String>,
 }
 
-/// One case's result.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CaseReport {
-    /// The case id.
-    pub case_id: String,
-    /// Its status.
+/// One category outcome at a point.
+#[derive(Debug, Clone)]
+pub struct Outcome {
+    /// Contract category.
+    pub category: Category,
+    /// Rule id; absent for the default preserve remainder.
+    pub rule_id: Option<String>,
+    /// Rule selector path; absent for the default preserve remainder.
+    pub path: Option<String>,
+    /// Result of this check.
     pub status: Status,
-    /// Differences; empty for a match.
-    pub diffs: Vec<Diff>,
+    /// The approved expectation, for `must-change`.
+    pub expectation: Option<Json>,
+    /// Differences on `mismatch`.
+    pub differences: Vec<Diff>,
 }
 
-/// An approved, signature-valid accept the kernel hands to the comparator.
+/// All outcomes at one planned point, in plan order.
+#[derive(Debug, Clone)]
+pub struct PointReport {
+    /// Scenario id.
+    pub scenario_id: String,
+    /// Point name.
+    pub point: String,
+    /// Outcomes: explicit rules in rule order, then the preserve remainder.
+    pub outcomes: Vec<Outcome>,
+    /// Diagnostic projection of the baseline, on points with rules or mismatches.
+    pub baseline: Option<Observation>,
+    /// Diagnostic projection of the port observation, on points with rules or mismatches.
+    pub port: Option<Observation>,
+}
+
+impl PointReport {
+    /// `mismatch` if any outcome mismatches, else the most severe other status.
+    pub fn verdict(&self) -> Status {
+        self.outcomes
+            .iter()
+            .map(|outcome| outcome.status)
+            .max()
+            .unwrap_or(Status::Match)
+    }
+}
+
+/// Why a record or failure could not be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnexpectedKind {
+    /// A key outside the plan.
+    Extra,
+    /// A repeated planned key.
+    Duplicate,
+    /// A planned key whose components differ from the declaration.
+    Unusable,
+    /// An observation for a scenario that was also reported as failed.
+    Conflicting,
+    /// A failure for a scenario that was not assigned, or a repeated failure.
+    InvalidFailure,
+}
+
+impl UnexpectedKind {
+    /// The wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Extra => "extra",
+            Self::Duplicate => "duplicate",
+            Self::Unusable => "unusable",
+            Self::Conflicting => "conflicting",
+            Self::InvalidFailure => "invalid-failure",
+        }
+    }
+}
+
+/// A completeness problem, in receipt order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Acceptance {
-    /// The case it covers.
-    pub case_id: String,
-    /// Digest of the accepted actual observation.
-    pub observation_digest: String,
+pub struct Unexpected {
+    /// Scenario id as received.
+    pub scenario_id: String,
+    /// Point name as received; absent for failure records.
+    pub point: Option<String>,
+    /// What was wrong.
+    pub kind: UnexpectedKind,
+}
+
+/// A planned point and its baseline.
+#[derive(Debug, Clone)]
+pub struct PlannedPoint {
+    /// Scenario id.
+    pub scenario_id: String,
+    /// Point name.
+    pub point: String,
+    /// Declared components.
+    pub components: Vec<String>,
+    /// The original observation.
+    pub baseline: Observation,
 }
 
 /// Everything one comparison needs.
 #[derive(Debug, Clone)]
 pub struct CompareRequest {
-    /// The baseline.
-    pub trace: Trace,
-    /// [`Observed`] entries in runner order.
-    pub observed: Vec<Observed>,
-    /// Accepts for this unit and this baseline.
-    pub accepted: Vec<Acceptance>,
+    /// Expected points in plan order.
+    pub plan: Vec<PlannedPoint>,
+    /// The approved contract, or the implicit one.
+    pub contract: Contract,
+    /// The port reply; `None` when the invocation failed (every point `not-run`).
+    pub reply: Option<ExecutionReply>,
 }
 
-/// The comparison of a whole trace.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The comparison of one arm.
+#[derive(Debug, Clone)]
 pub struct CompareReport {
-    /// One report per baseline case, in trace order.
-    pub cases: Vec<CaseReport>,
-    /// Observed ids not used to compare a case: unknown ids and repeats after the first,
-    /// in runner order.
-    pub unexpected: Vec<String>,
-    /// Distinct case ids with an accept whose case now matches, in trace order. Informational
-    /// only; these accepts neither cover mismatches nor block a gate.
-    pub stale_accepts: Vec<String>,
+    /// One entry per planned point, in plan order.
+    pub points: Vec<PointReport>,
+    /// Completeness problems in receipt order.
+    pub unexpected: Vec<Unexpected>,
+    /// Failure reasons by scenario id, for diagnostics.
+    pub failures: Vec<(String, String)>,
+    /// Rules without an applicable location (they grant nothing).
+    pub unapplied: Vec<String>,
+    /// Warnings that never change a verdict.
+    pub warnings: Vec<String>,
 }
 
-/// Compares observations against a baseline.
+impl CompareReport {
+    /// Counts of outcomes by status name; only nonzero entries.
+    pub fn counts(&self) -> BTreeMap<&'static str, usize> {
+        let mut counts = BTreeMap::new();
+        for outcome in self.points.iter().flat_map(|p| &p.outcomes) {
+            *counts.entry(outcome.status.as_str()).or_default() += 1;
+        }
+        counts
+    }
+
+    /// Whether every planned point has a usable observation and nothing unexpected arrived.
+    pub fn complete(&self) -> bool {
+        self.unexpected.is_empty()
+            && self.points.iter().all(|point| {
+                point
+                    .outcomes
+                    .iter()
+                    .all(|o| !matches!(o.status, Status::Missing | Status::NotRun))
+            })
+    }
+
+    /// Whether no outcome is a mismatch.
+    pub fn no_mismatch(&self) -> bool {
+        self.points
+            .iter()
+            .flat_map(|p| &p.outcomes)
+            .all(|o| o.status != Status::Mismatch)
+    }
+
+    /// Behavioral assertions actually evaluated: preserve against a baseline or must-change.
+    /// Exclusions are not assertions (ADR-019 nonvacuity).
+    pub fn assertions(&self) -> usize {
+        self.points
+            .iter()
+            .flat_map(|p| &p.outcomes)
+            .filter(|o| {
+                matches!(o.category, Category::Preserve | Category::MustChange)
+                    && matches!(
+                        o.status,
+                        Status::Match | Status::Mismatch | Status::MeetsNewExpectation
+                    )
+            })
+            .count()
+    }
+
+    /// The report's points, unexpected records and diagnostics as JSON (evidence arm shape).
+    pub fn to_json(&self) -> Json {
+        let points: Vec<Json> = self.points.iter().map(point_json).collect();
+        let unexpected: Vec<Json> = self
+            .unexpected
+            .iter()
+            .map(|u| {
+                let mut entry = json!({"scenario_id": u.scenario_id, "kind": u.kind.as_str()});
+                if let Some(point) = &u.point {
+                    entry["point"] = json!(point);
+                }
+                entry
+            })
+            .collect();
+        let mut arm = json!({
+            "kind": "visible",
+            "counts": self.counts(),
+            "points": points,
+            "unexpected": unexpected,
+        });
+        if !self.failures.is_empty() {
+            arm["x-failures"] = Json::Array(
+                self.failures
+                    .iter()
+                    .map(|(id, reason)| json!({"scenario_id": id, "reason": reason}))
+                    .collect(),
+            );
+        }
+        if !self.unapplied.is_empty() {
+            arm["x-unapplied"] = json!(self.unapplied);
+        }
+        arm
+    }
+}
+
+fn point_json(point: &PointReport) -> Json {
+    let outcomes: Vec<Json> = point
+        .outcomes
+        .iter()
+        .map(|o| {
+            let mut entry = Map::new();
+            entry.insert("category".into(), json!(o.category.as_str()));
+            entry.insert("status".into(), json!(o.status.as_str()));
+            if let Some(id) = &o.rule_id {
+                entry.insert("rule_id".into(), json!(id));
+            }
+            if let Some(path) = &o.path {
+                entry.insert("path".into(), json!(path));
+            }
+            if let Some(expectation) = &o.expectation {
+                entry.insert("expectation".into(), expectation.clone());
+            }
+            if !o.differences.is_empty() {
+                entry.insert(
+                    "differences".into(),
+                    Json::Array(o.differences.iter().map(diff_json).collect()),
+                );
+            }
+            Json::Object(entry)
+        })
+        .collect();
+    let mut entry =
+        json!({"scenario_id": point.scenario_id, "point": point.point, "outcomes": outcomes});
+    if let Some(baseline) = &point.baseline {
+        entry["baseline_kind"] = json!("reproduced");
+        entry["baseline"] = baseline.to_json();
+    }
+    if let Some(port) = &point.port {
+        entry["port"] = port.to_json();
+    }
+    entry
+}
+
+/// A difference as JSON; absent sides are omitted.
+pub fn diff_json(diff: &Diff) -> Json {
+    let mut entry = json!({"path": diff.path, "kind": diff.kind.as_str()});
+    if let Some(expected) = &diff.expected {
+        entry["expected"] = json!(expected);
+    }
+    if let Some(actual) = &diff.actual {
+        entry["actual"] = json!(actual);
+    }
+    entry
+}
+
+/// Compares port observations against a baseline under a contract.
 pub trait Comparator {
-    /// Compare a whole trace.
+    /// Compare one arm.
     fn compare(&self, request: CompareRequest) -> CompareReport;
 }

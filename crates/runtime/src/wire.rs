@@ -3,13 +3,13 @@
 use ata_types::{
     api::{
         ApiError, DecideResponse, DiscoverResponse, GateResponse, ProposalResponse,
-        ProposeResponse, RecordResponse, ScaffoldResponse, StatusResponse, UnitStatus,
-        VerifyResponse,
+        ProposeResponse, RecordResponse, RecoverResponse, ScaffoldResponse, StatusResponse,
+        UnitStatus, VerifyResponse,
     },
-    compare::{CompareReport, DiffKind, Status},
-    json::{parse_strict, serde_json},
+    baseline::BaselineSet,
+    compare::CompareReport,
+    json::serde_json,
     state::Session,
-    trace::Trace,
 };
 use serde_json::{Value, json};
 
@@ -18,19 +18,24 @@ pub fn init(session: &Session) -> Value {
     json!({ "session": session })
 }
 
-/// Encode the committed IDL without dropping extension fields.
+/// Encode the committed unit ids.
 pub fn discover(response: &DiscoverResponse) -> Value {
-    json!({ "idl": parse_strict(&response.idl.to_canonical()).expect("encoded IDL is valid JSON") })
+    json!({ "units": response.units })
 }
 
-/// Encode the newly committed recordings in request order.
+/// Encode the published baselines and staged candidates in request order.
 pub fn record(response: &RecordResponse) -> Value {
     let recorded: Vec<_> = response
         .recorded
         .iter()
-        .map(|unit| json!({ "unit": unit.unit, "trace_hash": unit.trace_hash }))
+        .map(|unit| json!({ "unit": unit.unit, "baseline": unit.baseline }))
         .collect();
-    json!({ "recorded": recorded })
+    let pending: Vec<_> = response
+        .pending
+        .iter()
+        .map(|unit| json!({ "unit": unit.unit, "proposal": unit.proposal, "candidate": unit.candidate }))
+        .collect();
+    json!({ "recorded": recorded, "pending": pending })
 }
 
 /// Encode the target workspace's scaffold paths.
@@ -38,23 +43,24 @@ pub fn scaffold(response: &ScaffoldResponse) -> Value {
     json!({ "files": response.files })
 }
 
-/// Encode the target build revision and its comparison report.
+/// Encode the target build revision and its point-keyed comparison.
 pub fn verify(response: &VerifyResponse) -> Value {
     json!({
         "target_revision": response.target_revision,
-        "baseline_authenticated": response.baseline_authenticated,
+        "baseline": response.baseline,
+        "contract": response.contract,
         "report": comparison(&response.report),
     })
 }
 
-/// Encode a committed baseline as its canonical JSONL text.
-pub fn baseline(trace: &Trace) -> Value {
-    json!({ "trace": trace.to_canonical() })
+/// Encode a trusted baseline set as its canonical JSON text.
+pub fn baseline(set: &BaselineSet) -> Value {
+    json!({ "baseline": set.digest(), "text": set.to_canonical() })
 }
 
 /// Encode a recorded proposal with the digest a user decision must bind to.
 pub fn proposal(response: &ProposalResponse) -> Value {
-    json!({ "proposal": response.proposal, "proposal_digest": response.proposal_digest })
+    json!({ "proposal": response.proposal, "proposal_digest": response.proposal_digest, "review": response.review })
 }
 
 /// Encode the recorded proposal.
@@ -67,12 +73,17 @@ pub fn decide(response: &DecideResponse) -> Value {
     json!({ "decision": response.decision })
 }
 
-/// Encode the signed gate result.
-pub fn gate(response: &GateResponse) -> Value {
-    json!({ "event": response.event })
+/// Encode the authorized recovery.
+pub fn recover(response: &RecoverResponse) -> Value {
+    json!({ "recovered": response.reason })
 }
 
-/// Encode computed progress and evidence in IDL order.
+/// Encode the signed gate result and the comparison it reached.
+pub fn gate(response: &GateResponse) -> Value {
+    json!({ "event": response.event, "report": response.report.as_ref().map(comparison) })
+}
+
+/// Encode computed progress and evidence in discovery order.
 pub fn status(response: &StatusResponse) -> Value {
     let units: Vec<_> = response
         .units
@@ -83,6 +94,7 @@ pub fn status(response: &StatusResponse) -> Value {
                 "status": unit_status(entry.status),
                 "reasons": entry.reasons,
                 "unverifiable_decisions": entry.unverifiable_decisions,
+                "contract": entry.contract,
             })
         })
         .collect();
@@ -94,30 +106,11 @@ pub fn error(error: &ApiError) -> Value {
     json!({ "code": error.code.as_str(), "message": error.message })
 }
 
-/// Encode case statuses and differences using the comparison conformance format.
+/// Encode a comparison as an evidence arm with warnings.
 pub fn comparison(report: &CompareReport) -> Value {
-    let cases: Vec<_> = report
-        .cases
-        .iter()
-        .map(|case| {
-            let diffs: Vec<_> = case
-                .diffs
-                .iter()
-                .map(|diff| {
-                    let mut value = json!({ "path": diff.path, "kind": diff_kind(diff.kind) });
-                    if let Some(expected) = &diff.expected {
-                        value["expected"] = json!(expected);
-                    }
-                    if let Some(actual) = &diff.actual {
-                        value["actual"] = json!(actual);
-                    }
-                    value
-                })
-                .collect();
-            json!({ "case_id": case.case_id, "status": case_status(case.status), "diffs": diffs })
-        })
-        .collect();
-    json!({ "cases": cases, "unexpected": report.unexpected, "stale_accepts": report.stale_accepts })
+    let mut arm = report.to_json();
+    arm["warnings"] = json!(report.warnings);
+    arm
 }
 
 /// Stable name for a unit's migration progress.
@@ -126,27 +119,5 @@ pub const fn unit_status(status: UnitStatus) -> &'static str {
         UnitStatus::Discovered => "discovered",
         UnitStatus::Recorded => "recorded",
         UnitStatus::Verified => "verified",
-    }
-}
-
-/// Stable name for a case comparison.
-pub const fn case_status(status: Status) -> &'static str {
-    match status {
-        Status::Match => "match",
-        Status::Mismatch => "mismatch",
-        Status::Accepted => "accepted",
-    }
-}
-
-/// Stable name for a kind of comparison difference.
-pub const fn diff_kind(kind: DiffKind) -> &'static str {
-    match kind {
-        DiffKind::Type => "type",
-        DiffKind::Value => "value",
-        DiffKind::Missing => "missing",
-        DiffKind::Extra => "extra",
-        DiffKind::Length => "length",
-        DiffKind::ErrorKind => "error_kind",
-        DiffKind::Message => "message",
     }
 }

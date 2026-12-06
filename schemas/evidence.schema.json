@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ata-protocol:schema:evidence:0",
+  "title": "ATA evidence item or gate report",
+  "required": ["schema"],
+  "oneOf": [{ "$ref": "#/$defs/item" }, { "$ref": "#/$defs/report" }],
+  "$defs": {
+    "schemaId": { "const": "urn:ata-protocol:schema:evidence:0" },
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])" },
+    "note": { "type": "string", "minLength": 1 },
+    "path": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*:\\$" },
+    "identity": {
+      "type": "object",
+      "required": ["name", "version", "digest"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "version": { "$ref": "#/$defs/note" },
+        "digest": { "$ref": "#/$defs/digest" }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
+    "bound": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^(?:(?:file|lock|prepared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|baseline-set|port-artifact|scenario-pool)(?![\\s\\S])"
+      },
+      "additionalProperties": { "$ref": "#/$defs/digest" }
+    },
+    "item": {
+      "type": "object",
+      "required": ["kind", "claim", "scenarios", "verifier", "bound", "status"],
+      "properties": {
+        "schema": { "$ref": "#/$defs/schemaId" },
+        "kind": {
+          "anyOf": [
+            { "const": "differential" },
+            { "type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])" }
+          ]
+        },
+        "claim": { "$ref": "#/$defs/note" },
+        "scenarios": { "$ref": "#/$defs/digest" },
+        "verifier": { "$ref": "#/$defs/identity" },
+        "bound": { "$ref": "#/$defs/bound" },
+        "status": { "enum": ["pass", "fail", "not-run"] }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
+    "checkStatus": { "enum": ["pass", "fail", "not-run", "not-applicable"] },
+    "kernelChecks": {
+      "type": "object",
+      "required": ["bindings", "baseline_reproduction", "completeness", "comparison"],
+      "properties": {
+        "bindings": { "$ref": "#/$defs/checkStatus" },
+        "baseline_reproduction": { "$ref": "#/$defs/checkStatus" },
+        "completeness": { "$ref": "#/$defs/checkStatus" },
+        "comparison": { "$ref": "#/$defs/checkStatus" }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
+    "independence": {
+      "type": "object",
+      "required": ["fresh", "independent_generators", "execution_isolation"],
+      "properties": {
+        "held_out": {
+          "type": "object",
+          "required": ["commitment", "status"],
+          "properties": {
+            "commitment": { "$ref": "#/$defs/digest" },
+            "status": { "enum": ["used", "not-run"] }
+          },
+          "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+          "additionalProperties": false
+        },
+        "fresh": { "type": "boolean" },
+        "independent_generators": {
+          "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/identity" }
+        },
+        "execution_isolation": { "type": "boolean" }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
+    "difference": {
+      "type": "object",
+      "required": ["path", "kind"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" },
+        "kind": { "enum": ["type", "value", "missing", "extra", "length", "error_kind", "message"] },
+        "expected": { "type": "string" },
+        "actual": { "type": "string" }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
+    "outcome": {
+      "type": "object",
+      "required": ["category", "status"],
+      "properties": {
+        "category": { "enum": ["preserve", "may-differ", "out-of-scope", "must-change", "new-requirement"] },
+        "status": { "enum": ["match", "differs-as-allowed", "out-of-scope", "meets-new-expectation", "meets-requirement", "mismatch", "missing", "not-run"] },
+        "rule_id": { "$ref": "#/$defs/name" },
+        "path": { "$ref": "#/$defs/path" },
+        "expectation": { "$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation" },
+        "differences": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/difference" } }
+      },
+      "dependentRequired": { "rule_id": ["path"], "path": ["rule_id"] },
+      "allOf": [
+        { "if": { "properties": { "category": { "not": { "const": "preserve" } } } }, "then": { "required": ["rule_id", "path"] } },
+        { "if": { "properties": { "category": { "const": "preserve" } } }, "then": { "properties": { "status": { "enum": ["match", "mismatch", "missing", "not-run"] } } } },
+        { "if": { "properties": { "category": { "const": "may-differ" } } }, "then": { "properties": { "status": { "enum": ["match", "differs-as-allowed", "missing", "not-run"] } } } },
+        { "if": { "properties": { "category": { "const": "out-of-scope" } } }, "then": { "properties": { "status": { "enum": ["out-of-scope", "missing", "not-run"] } } } },
+        { "if": { "properties": { "category": { "const": "must-change" } } }, "then": { "properties": { "status": { "enum": ["meets-new-expectation", "mismatch", "missing", "not-run"] } } } },
+        { "if": { "properties": { "category": { "const": "new-requirement" } } }, "then": { "properties": { "status": { "enum": ["meets-requirement", "mismatch", "missing", "not-run"] } } } },
+        { "if": { "properties": { "status": { "enum": ["mismatch", "differs-as-allowed"] } } }, "then": { "required": ["differences"] }, "else": { "properties": { "differences": false } } },
+        { "if": { "required": ["expectation"] }, "then": { "properties": { "category": { "enum": ["must-change", "new-requirement"] } } } }
+      ],
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
+    "point": {
+      "type": "object",
+      "required": ["scenario_id", "point", "outcomes"],
+      "properties": {
+        "scenario_id": { "$ref": "#/$defs/digest" },
+        "point": { "$ref": "#/$defs/name" },
+        "baseline_kind": { "enum": ["reproduced", "observed"] },
+        "baseline": { "$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation" },
+        "port": { "$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation" },
+        "outcomes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/outcome" } }
+      },
+      "dependentRequired": { "baseline": ["baseline_kind"] },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
+    "unexpected": {
+      "type": "object",
+      "required": ["scenario_id", "kind"],
+      "properties": {
+        "scenario_id": { "$ref": "#/$defs/digest" },
+        "point": { "$ref": "#/$defs/name" },
+        "kind": { "enum": ["extra", "duplicate", "unusable", "conflicting", "invalid-failure"] }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
+    "arm": {
+      "type": "object",
+      "required": ["kind", "counts", "points"],
+      "properties": {
+        "kind": { "enum": ["visible", "held-out"] },
+        "reason": { "$ref": "#/$defs/note" },
+        "counts": {
+          "type": "object",
+          "propertyNames": { "enum": ["match", "differs-as-allowed", "out-of-scope", "meets-new-expectation", "meets-requirement", "mismatch", "missing", "not-run"] },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
+        "points": { "type": "array", "items": { "$ref": "#/$defs/point" } },
+        "unexpected": { "type": "array", "items": { "$ref": "#/$defs/unexpected" } },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
+    "report": {
+      "type": "object",
+      "$comment": "A failed attempt binds only what it resolved: no plan digest if the plan was not built, no port records if replay was not reached, no baseline set if none was trusted.",
+      "required": ["context", "passed", "bound", "kernel_checks", "independence", "items", "arms"],
+      "properties": {
+        "schema": { "$ref": "#/$defs/schemaId" },
+        "context": { "$ref": "#/$defs/digest" },
+        "passed": { "type": "boolean" },
+        "bound": { "$ref": "#/$defs/bound" },
+        "arm_plan": { "$ref": "#/$defs/digest" },
+        "port_observations": { "$ref": "#/$defs/digest" },
+        "kernel_checks": { "$ref": "#/$defs/kernelChecks" },
+        "independence": { "$ref": "#/$defs/independence" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/item" } },
+        "arms": { "type": "array", "items": { "$ref": "#/$defs/arm" } },
+        "reasons": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/note" } },
+        "warnings": { "type": "array", "items": { "$ref": "#/$defs/note" } }
+      },
+      "if": { "properties": { "passed": { "const": false } } },
+      "then": { "required": ["reasons"] },
+      "else": {
+        "required": ["arm_plan", "port_observations"],
+        "properties": { "bound": { "required": ["baseline-set"] } }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    }
+  }
+}

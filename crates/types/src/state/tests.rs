@@ -2,7 +2,6 @@
 //! chain verifier and the state schemas.
 
 use super::*;
-use crate::idl::Idl;
 use crate::protocol::RoleIdentity;
 use serde_json::Value as Json;
 
@@ -155,7 +154,6 @@ fn chains_verify_against_the_local_pin_and_key() {
 #[test]
 fn verification_context_digest_is_independent_of_capability_order() {
     let vector = &fixture()["context"];
-    let idl: Idl = vector["idl"].as_str().unwrap().parse().unwrap();
     let session: Session = vector["session"].as_str().unwrap().parse().unwrap();
     let identity = |role: &Json| {
         let list = |name: &str| {
@@ -171,13 +169,12 @@ fn verification_context_digest_is_independent_of_capability_order() {
             plugin: field("plugin"),
             version: field("version"),
             role: field("role"),
-            lang: field("lang"),
             checks: list("checks"),
             observes: list("observes"),
         }
     };
     let digest = verification_context(
-        &idl.units[0],
+        vector["unit"].as_str().unwrap(),
         &session,
         identity(&vector["source"]),
         identity(&vector["target"]),
@@ -194,7 +191,18 @@ fn api_exchanges_conform_to_the_api_schema() {
         ),
         ("head", include_str!("../../../../schemas/head.schema.json")),
         ("log", include_str!("../../../../schemas/log.schema.json")),
-        ("idl", include_str!("../../../../schemas/idl.schema.json")),
+        (
+            "value",
+            include_str!("../../../../schemas/value.schema.json"),
+        ),
+        (
+            "scenario",
+            include_str!("../../../../schemas/scenario.schema.json"),
+        ),
+        (
+            "evidence",
+            include_str!("../../../../schemas/evidence.schema.json"),
+        ),
     ];
     let mut registry = jsonschema::Registry::new();
     for (name, text) in schemas {

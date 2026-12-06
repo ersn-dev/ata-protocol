@@ -9,9 +9,16 @@ use std::{
 
 use ata_types::json::serde_json::{self, Value as Json, json};
 
-use crate::{adapter::COMPONENTS, wire};
+use crate::wire;
 
-const PROTOCOL: &str = "ata-driver/0";
+/// The driver protocol negotiated for a declared execution shape.
+pub(crate) fn protocol(execution: &str) -> Option<&'static str> {
+    match execution {
+        "batch" => Some("ata-driver/0"),
+        "sequence" => Some("ata-driver-sequence/0"),
+        _ => None,
+    }
+}
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 type Exchange = (Json, bool);
@@ -56,6 +63,7 @@ impl Client {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn initialize(
         &mut self,
         side: &str,
@@ -64,11 +72,15 @@ impl Client {
         bindings: Json,
         name: &str,
         version: &str,
+        execution: &str,
+        declared: &[String],
     ) -> Result<(), String> {
         let root = root.to_str().ok_or("driver root must be UTF-8")?;
+        let protocol = protocol(execution)
+            .ok_or_else(|| format!("unsupported execution shape {execution:?}"))?;
         self.call(
             "initialize",
-            json!({"protocols":[PROTOCOL], "side":side, "root":root, "slots":slots, "bindings":bindings}),
+            json!({"protocols":[protocol], "side":side, "root":root, "slots":slots, "bindings":bindings}),
             |result| {
                 let members = wire::fields(
                     &result,
@@ -76,8 +88,10 @@ impl Client {
                     &[],
                     true,
                 )?;
-                if members["protocol"] != PROTOCOL || members["execution"] != "batch" {
-                    return Err("driver must negotiate ata-driver/0 and batch execution".into());
+                if members["protocol"] != protocol || members["execution"] != execution {
+                    return Err(format!(
+                        "driver must negotiate {protocol} and {execution} execution"
+                    ));
                 }
                 if members["name"] != name || members["version"] != version {
                     return Err(format!(
@@ -93,7 +107,9 @@ impl Client {
                         ));
                     }
                 }
-                if let Some(missing) = COMPONENTS.iter().find(|name| !observations.contains(*name))
+                if let Some(missing) = declared
+                    .iter()
+                    .find(|name| !observations.contains(name.as_str()))
                 {
                     return Err(format!("driver does not support observation {missing:?}"));
                 }

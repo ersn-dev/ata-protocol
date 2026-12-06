@@ -1,0 +1,496 @@
+//! Scenarios, observation points and point observations (ADR-016).
+//!
+//! The kernel uses a scenario only through its identity and [`Scenario::points`]: point names
+//! and their declared components. The step list is validated here as part of the record shape
+//! but carries no meaning for verification; the engine and drivers interpret it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Map, Value as Json, json};
+
+use crate::json::{self, array, object, string, string_value};
+use crate::value::{DecodeError, MAX_SAFE_INT, Value, error};
+
+/// Schema id of scenario, pool entry and point observation records.
+pub const SCHEMA: &str = "urn:ata-protocol:schema:scenario:0";
+
+/// Whether `name` matches the shared whole-string name pattern `[a-z0-9][a-z0-9._-]*`.
+pub fn is_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let initial = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    bytes.next().is_some_and(initial) && bytes.all(|b| initial(b) || b"._-".contains(&b))
+}
+
+/// Like `json::fields`, but `x-` members must use the shared name pattern after `x-`.
+pub(crate) fn fields(
+    object: &Map<String, Json>,
+    allowed: &[&str],
+    extensions: bool,
+) -> Result<(), DecodeError> {
+    for name in object.keys() {
+        let extension = extensions && name.strip_prefix("x-").is_some_and(is_name);
+        if !(allowed.contains(&name.as_str()) || extension) {
+            return Err(error("$", format!("unexpected member {name:?}")));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `name` is a standard component or an `x-` extension component.
+pub fn is_component_name(name: &str) -> bool {
+    matches!(name, "result" | "args_after" | "stdout")
+        || name.strip_prefix("x-").is_some_and(is_name)
+}
+
+/// One content-addressed scenario: its id and the body the id hashes.
+#[derive(Debug, Clone)]
+pub struct Scenario {
+    /// `sha256:` digest of the canonical body.
+    pub scenario_id: String,
+    /// The validated body, kept as submitted (it is already canonical).
+    pub body: Json,
+}
+
+/// A declared observation point as the kernel sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointDecl {
+    /// Point name, unique within the scenario.
+    pub name: String,
+    /// Declared component names, in declaration order.
+    pub components: Vec<String>,
+}
+
+impl Scenario {
+    /// Read a scenario or pool entry record: `scenario_id`, `body`, optional `schema`
+    /// (which must be this format's) and `provenance`, and `x-` metadata.
+    pub fn from_json(record: &Json) -> Result<Self, DecodeError> {
+        let members = object(record)?;
+        fields(
+            members,
+            &["schema", "scenario_id", "body", "provenance"],
+            true,
+        )?;
+        if let Some(schema) = members.get("schema")
+            && schema != SCHEMA
+        {
+            return Err(error("$.schema", "not an ADR-016 scenario record"));
+        }
+        if let Some(provenance) = members.get("provenance") {
+            let records = array(provenance)?;
+            if records.is_empty() {
+                return Err(error("$.provenance", "provenance must not be empty"));
+            }
+            for (index, record) in records.iter().enumerate() {
+                provenance_record(record)
+                    .map_err(|reason| error(&format!("$.provenance[{index}]"), reason))?;
+            }
+        }
+        let id = string(members, "scenario_id")?;
+        let body = record
+            .get("body")
+            .ok_or_else(|| error("$", "missing body"))?;
+        let scenario = Self::from_body(body.clone())?;
+        if scenario.scenario_id != id {
+            return Err(error(
+                "$.scenario_id",
+                format!("{id} does not match body digest {}", scenario.scenario_id),
+            ));
+        }
+        Ok(scenario)
+    }
+
+    /// Validate a body and compute its id.
+    pub fn from_body(body: Json) -> Result<Self, DecodeError> {
+        validate_body(&body)
+            .map_err(|err| error(&format!("$.body{}", &err.path[1..]), err.reason))?;
+        let canonical = json::canonical_json(&body).map_err(|reason| error("$.body", reason))?;
+        Ok(Self {
+            scenario_id: json::digest(canonical),
+            body,
+        })
+    }
+
+    /// The record without schema or provenance: `{scenario_id, body}`.
+    pub fn to_json(&self) -> Json {
+        json!({"scenario_id": self.scenario_id, "body": self.body})
+    }
+
+    /// Declared points in name order with their components.
+    pub fn points(&self) -> Vec<PointDecl> {
+        self.body["points"]
+            .as_object()
+            .expect("validated points")
+            .iter()
+            .map(|(name, decl)| PointDecl {
+                name: name.clone(),
+                components: decl["components"]
+                    .as_array()
+                    .expect("validated components")
+                    .iter()
+                    .map(|c| c.as_str().expect("validated component").to_owned())
+                    .collect(),
+            })
+            .collect()
+    }
+}
+
+/// `{producer: {name, version, digest}, seed}` with `x-` metadata (ADR-016).
+fn provenance_record(record: &Json) -> Result<(), String> {
+    let members = record
+        .as_object()
+        .ok_or("a provenance record must be an object")?;
+    fields(members, &["producer", "seed"], true).map_err(|err| err.reason)?;
+    let producer = members
+        .get("producer")
+        .and_then(Json::as_object)
+        .ok_or("producer must be an object")?;
+    fields(producer, &["name", "version", "digest"], true).map_err(|err| err.reason)?;
+    if !producer
+        .get("name")
+        .and_then(Json::as_str)
+        .is_some_and(is_name)
+        || !producer
+            .get("version")
+            .and_then(Json::as_str)
+            .is_some_and(|v| !v.is_empty())
+        || !producer
+            .get("digest")
+            .and_then(Json::as_str)
+            .is_some_and(is_digest)
+    {
+        return Err("producer needs a name, a nonempty version and a sha256 digest".into());
+    }
+    match members.get("seed") {
+        Some(Json::Null) => Ok(()),
+        Some(seed)
+            if seed.as_number().is_some_and(|_| json_int_token(seed))
+                && seed.as_u64().is_some_and(|n| n <= MAX_SAFE_INT) =>
+        {
+            Ok(())
+        }
+        _ => Err("seed must be null or a nonnegative safe integer".into()),
+    }
+}
+
+fn canonical_value(json: &Json, path: &str) -> Result<(), DecodeError> {
+    let value = Value::from_json(json).map_err(|err| error(path, err.to_string()))?;
+    if value.to_json() != *json {
+        return Err(error(path, "values must use canonical ADR-015 forms"));
+    }
+    Ok(())
+}
+
+fn validate_body(body: &Json) -> Result<(), DecodeError> {
+    let members = object(body)?;
+    fields(members, &["steps", "points"], true)?;
+    let steps = array(
+        members
+            .get("steps")
+            .ok_or_else(|| error("$", "missing steps"))?,
+    )?;
+    if steps.is_empty() {
+        return Err(error("$.steps", "steps must not be empty"));
+    }
+    for (index, step) in steps.iter().enumerate() {
+        let path = format!("$.steps[{index}]");
+        let step_members = object(step).map_err(|err| error(&path, err.reason))?;
+        fields(step_members, &["action", "input"], true).map_err(|err| error(&path, err.reason))?;
+        let action = string(step_members, "action").map_err(|err| error(&path, err.reason))?;
+        if !is_name(action) {
+            return Err(error(&path, format!("invalid action name {action:?}")));
+        }
+        if let Some(input) = step_members.get("input") {
+            canonical_value(input, &format!("{path}.input"))?;
+        }
+    }
+    let points = object(
+        members
+            .get("points")
+            .ok_or_else(|| error("$", "missing points"))?,
+    )?;
+    if points.is_empty() {
+        return Err(error("$.points", "points must not be empty"));
+    }
+    for (name, decl) in points {
+        let path = format!("$.points.{name}");
+        if !is_name(name) {
+            return Err(error("$.points", format!("invalid point name {name:?}")));
+        }
+        let decl = object(decl).map_err(|err| error(&path, err.reason))?;
+        fields(decl, &["after_step", "components"], true)
+            .map_err(|err| error(&path, err.reason))?;
+        let after = decl
+            .get("after_step")
+            .filter(|n| json_int_token(n))
+            .and_then(Json::as_u64)
+            .filter(|&n| n <= MAX_SAFE_INT)
+            .ok_or_else(|| error(&path, "after_step must be a nonnegative safe integer"))?;
+        if after >= steps.len() as u64 {
+            return Err(error(&path, "after_step is out of range"));
+        }
+        let components = array(
+            decl.get("components")
+                .ok_or_else(|| error(&path, "missing components"))?,
+        )
+        .map_err(|err| error(&path, err.reason))?;
+        let mut seen = BTreeSet::new();
+        if components.is_empty() {
+            return Err(error(&path, "components must not be empty"));
+        }
+        for component in components {
+            let component =
+                string_value(component, "component").map_err(|err| error(&path, err.reason))?;
+            if !is_component_name(component) || !seen.insert(component) {
+                return Err(error(
+                    &path,
+                    format!("invalid or repeated component {component:?}"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Integer tokens only: `1`, not `1.0` or `1e0` (arbitrary precision keeps the spelling).
+fn json_int_token(value: &Json) -> bool {
+    value
+        .as_number()
+        .is_some_and(|n| n.to_string().bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// How a step ended, as the standard `result` component.
+#[derive(Debug, Clone)]
+pub enum Outcome {
+    /// Returned a value.
+    Ok(Value),
+    /// Raised or returned an error.
+    Error(ErrorInfo),
+}
+
+/// A neutral error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorInfo {
+    /// `error` or `x-<name>`.
+    pub kind: String,
+    /// The message, if captured; absent is not equal to empty.
+    pub message: Option<String>,
+    /// The language's own error name; ignored by comparison.
+    pub native: Option<String>,
+}
+
+impl Outcome {
+    pub(crate) fn from_json(json: &Json) -> Result<Self, DecodeError> {
+        fields(object(json)?, &["ok", "error"], true)?;
+        match (json.get("ok"), json.get("error")) {
+            (Some(value), None) => Value::from_json(value).map(Self::Ok),
+            (None, Some(info)) => ErrorInfo::from_json(object(info)?).map(Self::Error),
+            _ => Err(error("$.result", "expected exactly one of ok or error")),
+        }
+    }
+
+    /// The ADR-016 JSON form.
+    pub fn to_json(&self) -> Json {
+        match self {
+            Self::Ok(value) => json!({"ok": value.to_json()}),
+            Self::Error(info) => {
+                let mut error = Map::new();
+                error.insert("kind".into(), json!(info.kind));
+                if let Some(message) = &info.message {
+                    error.insert("message".into(), json!(message));
+                }
+                if let Some(native) = &info.native {
+                    error.insert("native".into(), json!(native));
+                }
+                json!({"error": error})
+            }
+        }
+    }
+}
+
+impl ErrorInfo {
+    pub(crate) fn from_json(info: &Map<String, Json>) -> Result<Self, DecodeError> {
+        fields(info, &["kind", "message", "native"], true)?;
+        let kind = string(info, "kind")?;
+        if kind != "error" && !kind.strip_prefix("x-").is_some_and(is_name) {
+            return Err(error("$.result.error.kind", "expected error or an x- kind"));
+        }
+        let optional = |name| {
+            info.get(name)
+                .map(|value| string_value(value, name).map(str::to_owned))
+                .transpose()
+        };
+        Ok(Self {
+            kind: kind.to_owned(),
+            message: optional("message")?,
+            native: optional("native")?,
+        })
+    }
+}
+
+/// The captured components at one point.
+#[derive(Debug, Clone, Default)]
+pub struct Observation {
+    /// The `result` component, when captured.
+    pub result: Option<Outcome>,
+    /// Every other component by name.
+    pub values: BTreeMap<String, Value>,
+}
+
+/// A reference to one component of an observation (internal).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Component<'a> {
+    /// The `result` component.
+    Result(&'a Outcome),
+    /// Any other component.
+    Value(&'a Value),
+}
+
+impl Observation {
+    /// Read an observation map. Every member is a component.
+    pub fn from_json(json: &Json) -> Result<Self, DecodeError> {
+        let mut observation = Self::default();
+        for (name, value) in object(json)? {
+            if !is_component_name(name) {
+                return Err(error("$", format!("invalid component name {name:?}")));
+            }
+            if name == "result" {
+                observation.result = Some(Outcome::from_json(value)?);
+            } else {
+                let value = Value::from_json(value)
+                    .map_err(|err| error(&format!("$.{name}"), err.reason))?;
+                observation.values.insert(name.clone(), value);
+            }
+        }
+        Ok(observation)
+    }
+
+    /// Component names present, `result` first.
+    pub fn names(&self) -> Vec<String> {
+        self.result
+            .as_ref()
+            .map(|_| "result".to_owned())
+            .into_iter()
+            .chain(self.values.keys().cloned())
+            .collect()
+    }
+
+    /// One component by name.
+    pub(crate) fn get(&self, name: &str) -> Option<Component<'_>> {
+        if name == "result" {
+            self.result.as_ref().map(Component::Result)
+        } else {
+            self.values.get(name).map(Component::Value)
+        }
+    }
+
+    /// Whether exactly these components are present.
+    pub fn has_exactly(&self, components: &[String]) -> bool {
+        let count = usize::from(self.result.is_some()) + self.values.len();
+        count == components.len()
+            && components.iter().all(|c| {
+                if c == "result" {
+                    self.result.is_some()
+                } else {
+                    self.values.contains_key(c)
+                }
+            })
+    }
+
+    /// The ADR-016 JSON form.
+    pub fn to_json(&self) -> Json {
+        let mut map = Map::new();
+        if let Some(result) = &self.result {
+            map.insert("result".into(), result.to_json());
+        }
+        for (name, value) in &self.values {
+            map.insert(name.clone(), value.to_json());
+        }
+        Json::Object(map)
+    }
+}
+
+/// An observation keyed by `(scenario_id, point)`.
+#[derive(Debug, Clone)]
+pub struct PointObservation {
+    /// The scenario.
+    pub scenario_id: String,
+    /// The declared point name.
+    pub point: String,
+    /// The captured components.
+    pub observation: Observation,
+}
+
+impl PointObservation {
+    /// Read a record. `schema` is required in stand-alone records and omitted when embedded.
+    pub fn from_json(json: &Json, standalone: bool) -> Result<Self, DecodeError> {
+        let members = object(json)?;
+        let allowed: &[&str] = if standalone {
+            &["schema", "scenario_id", "point", "observation"]
+        } else {
+            &["scenario_id", "point", "observation"]
+        };
+        fields(members, allowed, true)?;
+        if standalone && members.get("schema").and_then(Json::as_str) != Some(SCHEMA) {
+            return Err(error("$.schema", "not an ADR-016 point observation"));
+        }
+        let scenario_id = string(members, "scenario_id")?;
+        if !is_digest(scenario_id) {
+            return Err(error("$.scenario_id", "invalid scenario id"));
+        }
+        let point = string(members, "point")?;
+        if !is_name(point) {
+            return Err(error("$.point", "invalid point name"));
+        }
+        let observation = Observation::from_json(
+            members
+                .get("observation")
+                .ok_or_else(|| error("$", "missing observation"))?,
+        )
+        .map_err(|err| error(&format!("$.observation{}", &err.path[1..]), err.reason))?;
+        Ok(Self {
+            scenario_id: scenario_id.to_owned(),
+            point: point.to_owned(),
+            observation,
+        })
+    }
+
+    /// The record; `standalone` adds `schema`.
+    pub fn to_json(&self, standalone: bool) -> Json {
+        let mut record = json!({
+            "scenario_id": self.scenario_id,
+            "point": self.point,
+            "observation": self.observation.to_json(),
+        });
+        if standalone {
+            record["schema"] = json!(SCHEMA);
+        }
+        record
+    }
+}
+
+/// A scenario-level execution failure reported by an engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// The scenario that could not complete.
+    pub scenario_id: String,
+    /// Diagnostic reason; never an observation.
+    pub reason: String,
+}
+
+/// An engine reply for one side and selection: not a completeness claim or verdict.
+#[derive(Debug, Clone, Default)]
+pub struct ExecutionReply {
+    /// Point observations in receipt order.
+    pub observations: Vec<PointObservation>,
+    /// Scenario failures in receipt order.
+    pub failures: Vec<Failure>,
+}
+
+pub(crate) fn is_digest(text: &str) -> bool {
+    text.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}

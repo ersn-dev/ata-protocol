@@ -1,21 +1,11 @@
-//! Draft-0 tool composition with a batch driver and the stage-1 kernel roles.
+//! Draft-0 tool composition: the Scenario Engine side of the original and port roles.
 //!
-//! The adapter accepts one `call` step and one `after-call` point, with the Python
-//! function driver's four components. Its IDL describes one positional call-map
-//! argument. The case preserves the input `fn`/`args`/optional `kwargs` map as
-//! that argument, and `x-scenario-id` links its distinct Case ID to the pool. The
-//! post-call argument is the same map shape, with the observed positional list
-//! and full keyword map (empty if none). Driver stdout is the trace's bytes
-//! channel. Error kinds stay exact; message and native notes are diagnostic.
-//!
-//! The adapter is not a general scenario engine. It refuses sequences, other
-//! points and observation declarations, and calls that would collapse to the
-//! same case. It cannot expose effects outside the declared components (e.g.
-//! stderr, writes directly to fd 1, or state changes not visible in subsequent
-//! calls). The projection does not compare native notes or error messages, and
-//! does not distinguish omission of kwargs from an empty *post-call* kwargs map.
-//! This prototype has no kernel-owned held-out partition; its two units are
-//! independently recorded and gated.
+//! The engine reads a unit's scenario pool (ADR-016 records, `scenario_id` checked against
+//! the body), launches the manifest's driver for the side and executes the selection with the
+//! driver's declared shape: `batch` (one `execute`) or `sequence` (`begin` and one `step` per
+//! step, ADR-018). Either way the host receives point-keyed observations and scenario
+//! failures; the kernel never sees steps or the execution shape. No IDL is synthesized:
+//! discovery returns the tool's opaque unit ids.
 //!
 //! Tool manifests use `x-scenario-pools` (unit to input JSONL file binding),
 //! `x-original-files` (file bindings relative to the session root) and `x-env`
@@ -23,29 +13,29 @@
 //! slot and that `value_codec` names one of the driver's file bindings, then
 //! passes the slots unchanged. Driver `initialize` carries `bindings`: the
 //! driver's own `files` resolved to absolute paths, with empty `lock_files` and
-//! `artifacts`; a driver `inputs` member is refused.
-//! The original driver resolves its imports against the repository root; the
+//! `artifacts`; a driver `inputs` member is refused. Before launch the engine refuses a
+//! scenario that declares a component the driver does not declare.
+//! The original driver resolves its paths against the repository root; the
 //! port driver resolves them against `out`. Prepare is for prebuilt artefacts,
 //! not builds. Their bytes are bound in the target revision. A prepared path
 //! may refer to a symlink in `out`; these processes are not a sandbox.
 
-mod adapter;
+mod batch;
 mod driver;
 mod manifest;
 mod operation;
+mod sequence;
 mod wire;
 
 use std::{path::PathBuf, sync::Arc};
 
 use ata_types::{
-    idl::{Idl, Unit},
     json::serde_json::{Value as Json, json},
-    protocol::{Check, RoleError, RoleIdentity, RunCase, SourceRole, TargetRole},
-    trace::{CompareSettings, Header, Observed, Trace},
+    protocol::{Check, Recording, RoleError, RoleIdentity, SourceRole, TargetRole},
+    scenario::{ExecutionReply, Scenario},
 };
 
 use crate::{
-    adapter::{Batch, Scenario},
     driver::Client,
     manifest::{Driver, Manifest},
 };
@@ -131,13 +121,18 @@ impl ToolSession {
 
 impl SourceRole for ToolSource {
     fn identity(&self) -> RoleIdentity {
-        identity(&self.manifest, &self.session.original, "python", Vec::new())
+        identity(&self.manifest, &self.session.original, Vec::new())
     }
 
-    fn discover(&mut self) -> Result<Idl, RoleError> {
+    fn discover(&mut self) -> Result<Vec<String>, RoleError> {
         let session = self.session.operation_input().map_err(failure)?;
         let reply = self.manifest.discover(&session).map_err(failure)?;
-        adapter::idl(reply["units"].as_array().expect("validated unit list")).map_err(failure)
+        Ok(reply["units"]
+            .as_array()
+            .expect("validated unit list")
+            .iter()
+            .map(|unit| unit.as_str().expect("validated unit id").to_owned())
+            .collect())
     }
 
     fn revision(&mut self, unit: String) -> Result<String, RoleError> {
@@ -149,7 +144,7 @@ impl SourceRole for ToolSource {
             .map_err(failure)
     }
 
-    fn record(&mut self, units: Vec<String>) -> Result<Vec<String>, RoleError> {
+    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, RoleError> {
         self.manifest.ensure_current().map_err(failure)?;
         units
             .into_iter()
@@ -159,46 +154,24 @@ impl SourceRole for ToolSource {
 }
 
 impl ToolSource {
-    fn record_unit(&self, unit: String) -> Result<String, String> {
+    fn record_unit(&self, unit: String) -> Result<Recording, String> {
         let pool = self.manifest.pool(&unit)?;
         let bytes = wire::read(&pool)?;
         let revision = self.manifest.source_revision(&self.session.root, &bytes)?;
-        let mut scenarios =
-            adapter::pool(&bytes).map_err(|err| format!("{}: {err}", pool.display()))?;
-        let batch = run(
+        let scenarios = read_pool(&bytes).map_err(|err| format!("{}: {err}", pool.display()))?;
+        let reply = execute(
             &self.manifest,
             &self.manifest.original,
             "original",
             &self.session.root,
-            &mut scenarios,
+            &scenarios,
         )?;
-        let cases = scenarios
-            .into_iter()
-            .zip(batch)
-            .map(|(scenario, observed)| match observed {
-                Some(Ok(observation)) => Ok(scenario.case(observation)),
-                Some(Err(reason)) => Err(format!("original scenario {}: {reason}", scenario.id())),
-                None => Err(format!(
-                    "original driver omitted scenario {}",
-                    scenario.id()
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Trace {
-            header: Header {
-                unit,
-                lang: self.identity().lang,
-                revision,
-                compare: CompareSettings {
-                    key_order: true,
-                    messages: false,
-                },
-                observes: adapter::observes(),
-                extensions: Default::default(),
-            },
-            cases,
-        }
-        .to_canonical())
+        Ok(Recording {
+            unit,
+            revision,
+            scenarios,
+            reply,
+        })
     }
 }
 
@@ -207,8 +180,7 @@ impl TargetRole for ToolTarget {
         identity(
             &self.manifest,
             &self.session.target,
-            &self.session.target,
-            adapter::observes(),
+            self.manifest.port.observations.clone(),
         )
     }
 
@@ -216,8 +188,8 @@ impl TargetRole for ToolTarget {
         Vec::new()
     }
 
-    fn scaffold(&mut self, unit: Unit) -> Result<Vec<String>, RoleError> {
-        self.inspect(unit.id)
+    fn scaffold(&mut self, unit: String) -> Result<Vec<String>, RoleError> {
+        self.inspect(unit)
             .map(|prepared| {
                 prepared
                     .artifacts
@@ -248,13 +220,11 @@ impl TargetRole for ToolTarget {
 
     fn run(
         &mut self,
-        unit: Unit,
+        unit: String,
         revision: String,
-        observes: Vec<String>,
-        cases: Vec<RunCase>,
-    ) -> Result<Vec<Observed>, RoleError> {
-        self.replay(unit, revision, observes, cases)
-            .map_err(failure)
+        scenarios: Vec<Scenario>,
+    ) -> Result<ExecutionReply, RoleError> {
+        self.replay(unit, revision, &scenarios).map_err(failure)
     }
 
     fn check(&mut self, _unit: String, _revision: String) -> Result<Vec<Check>, RoleError> {
@@ -279,50 +249,29 @@ impl ToolTarget {
 
     fn replay(
         &self,
-        unit: Unit,
+        unit: String,
         revision: String,
-        observes: Vec<String>,
-        cases: Vec<RunCase>,
-    ) -> Result<Vec<Observed>, String> {
-        if !observes.iter().map(String::as_str).eq(adapter::OBSERVES) {
-            return Err("tool case adapter requires args_after and stdout observations".into());
-        }
+        scenarios: &[Scenario],
+    ) -> Result<ExecutionReply, String> {
         let prepared = self
             .prepared
             .as_ref()
-            .filter(|p| p.unit == unit.id && p.revision == revision)
+            .filter(|p| p.unit == unit && p.revision == revision)
             .ok_or("target revision was not prepared for this unit")?;
         self.ensure_revision(prepared)?;
-        let mut ids = Vec::with_capacity(cases.len());
-        let mut scenarios = Vec::with_capacity(cases.len());
-        for case in cases {
-            ids.push(case.case_id);
-            scenarios.push(Scenario::replay(case.args)?);
-        }
-        let batch = run(
+        let reply = execute(
             &self.manifest,
             &self.manifest.port,
             "port",
             &self.session.out,
-            &mut scenarios,
+            scenarios,
         )?;
         // Reinspect the prebuilt workspace: a file added during execution can
-        // affect import resolution even when all previous artefacts are intact.
-        if self.inspect(unit.id)?.revision != prepared.revision {
+        // affect resolution even when all previous artefacts are intact.
+        if self.inspect(unit)?.revision != prepared.revision {
             return Err("target revision changed after prepare".into());
         }
-        // An unrunnable case is missing, not a program error or a match. The
-        // kernel receives the actual observations and owns completeness.
-        Ok(ids
-            .into_iter()
-            .zip(batch)
-            .filter_map(|(case_id, item)| {
-                item.and_then(Result::ok).map(|observation| Observed {
-                    case_id,
-                    observation,
-                })
-            })
-            .collect())
+        Ok(reply)
     }
 
     fn ensure_revision(&self, prepared: &Prepared) -> Result<(), String> {
@@ -337,13 +286,56 @@ impl ToolTarget {
     }
 }
 
-fn run(
+/// Read an input-only scenario pool: one ADR-016 record per line.
+fn read_pool(bytes: &[u8]) -> Result<Vec<Scenario>, String> {
+    let mut lines = bytes.split(|&byte| byte == b'\n').peekable();
+    let mut scenarios = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    let mut number = 0;
+    while let Some(line) = lines.next() {
+        number += 1;
+        if line.is_empty() && lines.peek().is_none() {
+            break;
+        }
+        let record = wire::parse(line).map_err(|err| format!("line {number}: {err}"))?;
+        let scenario =
+            Scenario::from_json(&record).map_err(|err| format!("line {number}: {err}"))?;
+        if !ids.insert(scenario.scenario_id.clone()) {
+            return Err(format!(
+                "line {number}: repeated scenario {}",
+                scenario.scenario_id
+            ));
+        }
+        scenarios.push(scenario);
+    }
+    if scenarios.is_empty() {
+        return Err("scenario pool must contain at least one scenario".into());
+    }
+    Ok(scenarios)
+}
+
+/// Launch the side's driver and execute the selection with its declared shape.
+fn execute(
     manifest: &Manifest,
     driver: &Driver,
     side: &str,
     root: &std::path::Path,
-    scenarios: &mut [Scenario],
-) -> Result<Batch, String> {
+    scenarios: &[Scenario],
+) -> Result<ExecutionReply, String> {
+    for scenario in scenarios {
+        for point in scenario.points() {
+            if let Some(missing) = point
+                .components
+                .iter()
+                .find(|c| !driver.observations.contains(c))
+            {
+                return Err(format!(
+                    "{side} driver does not declare observation {missing:?} required by {}:{}",
+                    scenario.scenario_id, point.name
+                ));
+            }
+        }
+    }
     let mut client = Client::start(&mut manifest.command(driver))?;
     client.initialize(
         side,
@@ -352,10 +344,17 @@ fn run(
         driver.bindings.clone(),
         &driver.name,
         &driver.version,
+        &driver.execution,
+        &driver.observations,
     )?;
-    let batch = adapter::run(&mut client, scenarios)?;
+    let reply = match driver.execution.as_str() {
+        "batch" => batch::run(scenarios, |params, decode| {
+            client.call("execute", params, decode)
+        })?,
+        _ => sequence::run(&mut client, scenarios)?,
+    };
     client.finish()?;
-    Ok(batch)
+    Ok(reply)
 }
 
 fn failure(message: impl Into<String>) -> RoleError {
@@ -364,12 +363,11 @@ fn failure(message: impl Into<String>) -> RoleError {
     }
 }
 
-fn identity(manifest: &Manifest, role: &str, lang: &str, observes: Vec<String>) -> RoleIdentity {
+fn identity(manifest: &Manifest, role: &str, observes: Vec<String>) -> RoleIdentity {
     RoleIdentity {
         plugin: manifest.name.clone(),
         version: manifest.version.clone(),
         role: role.to_owned(),
-        lang: lang.to_owned(),
         checks: Vec::new(),
         observes,
     }

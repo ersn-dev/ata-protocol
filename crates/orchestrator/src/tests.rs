@@ -7,9 +7,10 @@ use std::{
 
 use ata_types::{
     api::*,
-    compare::{CaseReport, Diff, DiffKind},
-    idl::Idl,
-    state::GateCounts,
+    compare::{Diff, DiffKind, Outcome, PointReport, Status},
+    contract::Category,
+    json::serde_json::json,
+    scenario::{ExecutionReply, Observation, PointObservation, Scenario},
 };
 
 use super::*;
@@ -25,17 +26,31 @@ struct Repo {
 
 struct MemoryKernel {
     repo: Rc<RefCell<Repo>>,
-    idl: Idl,
+    units: Vec<String>,
     race_baseline: bool,
 }
 
-fn trace(unit: &str) -> Trace {
-    format!(concat!(
-        r#"{{"schema":"urn:ata-protocol:schema:trace:0","unit":"{}","source":{{"lang":"fake","revision":"r1"}},"compare":{{"key_order":false,"messages":false}},"observes":[]}}"#,
-        "\n",
-        r#"{{"args":[1],"result":{{"ok":2}}}}"#,
-        "\n",
-    ), unit).parse().unwrap()
+fn baseline(unit: &str) -> BaselineSet {
+    let scenario = Scenario::from_body(json!({
+        "steps": [{"action": "call", "input": [1]}],
+        "points": {"after-call": {"after_step": 0, "components": ["result"]}}
+    }))
+    .unwrap();
+    let observation = PointObservation {
+        scenario_id: scenario.scenario_id.clone(),
+        point: "after-call".into(),
+        observation: Observation::from_json(&json!({"result": {"ok": 2}})).unwrap(),
+    };
+    BaselineSet::build(
+        unit.into(),
+        "r1".into(),
+        vec![scenario],
+        ExecutionReply {
+            observations: vec![observation],
+            failures: vec![],
+        },
+    )
+    .unwrap()
 }
 
 impl KernelApi for MemoryKernel {
@@ -45,7 +60,7 @@ impl KernelApi for MemoryKernel {
 
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
         Ok(DiscoverResponse {
-            idl: self.idl.clone(),
+            units: self.units.clone(),
         })
     }
 
@@ -54,29 +69,35 @@ impl KernelApi for MemoryKernel {
         let mut repo = self.repo.borrow_mut();
         assert!(!repo.records.contains(&unit), "must not replace a baseline");
         repo.records.push(unit.clone());
+        let candidate = baseline(&unit).digest();
         if self.race_baseline {
-            // A concurrent client recorded the unit first.
-            return Err(ApiError {
-                code: ErrorCode::BaselineExists,
-                message: "baseline exists".into(),
+            // A concurrent client recorded the unit first: this candidate is only staged.
+            return Ok(RecordResponse {
+                recorded: vec![],
+                pending: vec![PendingUnit {
+                    unit,
+                    proposal: "d-1".into(),
+                    candidate,
+                }],
             });
         }
         Ok(RecordResponse {
             recorded: vec![RecordedUnit {
-                trace_hash: trace(&unit).trace_hash(),
+                baseline: candidate,
                 unit,
             }],
+            pending: vec![],
         })
     }
 
-    fn baseline(&mut self, request: UnitRequest) -> Result<Trace, ApiError> {
+    fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError> {
         if !self.repo.borrow().records.contains(&request.unit) {
             return Err(ApiError {
                 code: ErrorCode::NotRecorded,
                 message: "no baseline".into(),
             });
         }
-        Ok(trace(&request.unit))
+        Ok(baseline(&request.unit))
     }
 
     fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
@@ -90,30 +111,43 @@ impl KernelApi for MemoryKernel {
 
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError> {
         let actual = self.repo.borrow().ports[&request.unit];
-        let (status, diffs) = if actual == 2 {
+        let (status, differences) = if actual == 2 {
             (Status::Match, vec![])
         } else {
             (
                 Status::Mismatch,
                 vec![Diff {
-                    path: "$.result.ok".into(),
+                    path: "after-call:$.result.ok".into(),
                     kind: DiffKind::Value,
                     expected: Some("2".into()),
                     actual: Some(actual.to_string()),
                 }],
             )
         };
+        let set = baseline(&request.unit);
         Ok(VerifyResponse {
             target_revision: actual.to_string(),
-            baseline_authenticated: true,
+            baseline: set.digest(),
+            contract: None,
             report: CompareReport {
-                cases: vec![CaseReport {
-                    case_id: trace(&request.unit).cases[0].case_id(),
-                    status,
-                    diffs,
+                points: vec![PointReport {
+                    scenario_id: set.scenarios[0].scenario_id.clone(),
+                    point: "after-call".into(),
+                    outcomes: vec![Outcome {
+                        category: Category::Preserve,
+                        rule_id: None,
+                        path: None,
+                        status,
+                        expectation: None,
+                        differences,
+                    }],
+                    baseline: None,
+                    port: None,
                 }],
                 unexpected: vec![],
-                stale_accepts: vec![],
+                failures: vec![],
+                unapplied: vec![],
+                warnings: vec![],
             },
         })
     }
@@ -130,6 +164,10 @@ impl KernelApi for MemoryKernel {
         panic!("the orchestrator must never decide")
     }
 
+    fn recover(&mut self) -> Result<RecoverResponse, ApiError> {
+        panic!("the orchestrator must never recover")
+    }
+
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError> {
         let mut repo = self.repo.borrow_mut();
         let actual = repo.ports[&request.unit];
@@ -137,27 +175,25 @@ impl KernelApi for MemoryKernel {
         repo.gates.push(request.unit.clone());
         Ok(GateResponse {
             event: GateEvent {
-                trace_hash: Some(trace(&request.unit).trace_hash()),
+                baseline: Some(baseline(&request.unit).digest()),
                 unit: request.unit,
                 at: "2026-01-01T00:00:00Z".into(),
                 passed,
                 context: ata_types::json::digest("memory kernel context"),
+                contract: None,
                 source_revision: Some("r1".into()),
                 target_revision: Some(actual.to_string()),
-                approvals_digest: GateEvent::approvals_digest(Default::default()),
-                approvals_used: vec![],
-                stale_accepts: vec![],
-                counts: GateCounts {
-                    cases: 1,
-                    matched: usize::from(passed),
-                    accepted: 0,
-                },
+                plan: Some(ata_types::json::digest("plan")),
+                observations: Some(ata_types::json::digest("observations")),
+                report: Some(ata_types::json::digest("report")),
+                counts: BTreeMap::new(),
                 reasons: if passed {
                     vec![]
                 } else {
                     vec!["unresolved mismatch".into()]
                 },
             },
+            report: None,
         })
     }
 
@@ -188,16 +224,11 @@ impl AgentInvoker for ScriptedAgent {
 }
 
 fn rig(units: &[&str], edits: &[i32], race_baseline: bool) -> (Orchestrator, Rc<RefCell<Repo>>) {
-    let units = units.iter().map(|id| format!(
-        r#"{{"id":"{id}","kind":"function","params":[{{"name":"n","type":{{"type":"int","bits":32,"signed":true}}}}],"returns":{{"type":"int","bits":32,"signed":true}}}}"#
-    )).collect::<Vec<_>>().join(",");
-    let idl = format!(r#"{{"schema":"urn:ata-protocol:schema:idl:0","units":[{units}]}}"#)
-        .parse()
-        .unwrap();
+    let units = units.iter().map(|id| (*id).to_owned()).collect();
     let repo = Rc::new(RefCell::new(Repo::default()));
     let kernel = Box::new(MemoryKernel {
         repo: Rc::clone(&repo),
-        idl,
+        units,
         race_baseline,
     });
     let agent = Box::new(ScriptedAgent {
@@ -213,7 +244,7 @@ fn mismatch_is_sent_back_before_retry_and_gate() {
     let (mut runner, repo) = rig(&["inc"], &[3, 2], false);
     let report = runner.port_unit("inc".into(), 3).unwrap();
     assert!(report.gate.passed);
-    assert_eq!(report.comparison.cases[0].status, Status::Match);
+    assert_eq!(report.comparison.points[0].verdict(), Status::Match);
     let repo = repo.borrow();
     assert_eq!(repo.gates, ["inc"]);
     let [initial, retry] = repo.tasks.as_slice() else {
@@ -221,18 +252,18 @@ fn mismatch_is_sent_back_before_retry_and_gate() {
     };
     assert!(initial.previous_comparison.is_none());
     assert!(initial.workspace.ends_with("port"));
-    assert!(initial.idl.contains(r#""id":"inc""#));
+    assert_eq!(initial.unit, "inc");
+    assert_eq!(initial.baseline[0].observation.to_json()["result"]["ok"], 2);
+    let first = &retry.previous_comparison.as_ref().unwrap().points[0];
+    assert_eq!(first.scenario_id, retry.scenarios[0].scenario_id);
     assert_eq!(
-        initial.baseline_cases[0].observation.to_json()["result"]["ok"],
-        2
+        first.outcomes[0].differences[0].actual.as_deref(),
+        Some("3")
     );
-    let first_case = &retry.previous_comparison.as_ref().unwrap().cases[0];
-    assert_eq!(first_case.case_id, retry.baseline_cases[0].case_id());
-    assert_eq!(first_case.diffs[0].actual.as_deref(), Some("3"));
     assert!(
         retry
             .prompt()
-            .contains("$.result.ok (Value): expected 2, actual 3")
+            .contains("after-call:$.result.ok (value): expected 2, actual 3")
     );
 }
 
@@ -241,15 +272,18 @@ fn exhaustion_gates_and_returns_latest_mismatch_without_deciding() {
     let (mut runner, repo) = rig(&["inc"], &[4, 5], true);
     let report = runner.port_unit("inc".into(), 2).unwrap();
     assert!(!report.gate.passed);
-    let case = &report.comparison.cases[0];
-    assert_eq!(case.status, Status::Mismatch);
-    assert_eq!(case.diffs[0].actual.as_deref(), Some("5"));
+    let point = &report.comparison.points[0];
+    assert_eq!(point.verdict(), Status::Mismatch);
+    assert_eq!(
+        point.outcomes[0].differences[0].actual.as_deref(),
+        Some("5")
+    );
     assert_eq!(report.attempts.len(), 2);
     assert_eq!(repo.borrow().gates, ["inc"]);
 }
 
 #[test]
-fn all_units_run_in_idl_order() {
+fn all_units_run_in_discovery_order() {
     let (mut runner, repo) = rig(&["z", "a"], &[3, 2], false);
     let reports = runner.port_all(1).unwrap();
     assert!(!reports[0].gate.passed);
@@ -261,9 +295,15 @@ fn all_units_run_in_idl_order() {
 fn command_fixture(prompt_extension: &str) -> AgentTask {
     AgentTask {
         unit: "inc".into(),
-        idl: format!(r#"{{"id":"inc","x-extra":"{prompt_extension}"}}"#),
         workspace: std::env::current_dir().unwrap().join("port"),
-        baseline_cases: trace("inc").cases,
+        scenarios: vec![
+            Scenario::from_body(json!({
+                "steps": [{"action": "call", "input": prompt_extension}],
+                "points": {"after-call": {"after_step": 0, "components": ["result"]}}
+            }))
+            .unwrap(),
+        ],
+        baseline: baseline("inc").observations,
         previous_comparison: None,
     }
 }

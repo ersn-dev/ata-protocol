@@ -1,5 +1,5 @@
 use super::*;
-use ata_types::state::{DiscoverEvent, RecordEntry, RecordEvent};
+use ata_types::state::{RecordEntry, RecordEvent};
 
 const AT: &str = "2026-12-04T12:00:00Z";
 
@@ -47,21 +47,19 @@ impl Drop for Workspace {
     }
 }
 
-fn discover(text: &str) -> Event {
-    Event::Discover(DiscoverEvent {
-        at: AT.into(),
-        idl_hash: digest(text),
-    })
+/// One baseline publication whose object is `text`.
+fn publish(text: &str) -> Event {
+    record(&[("u", text)])
 }
 
 fn record(traces: &[(&str, &str)]) -> Event {
     Event::Record(RecordEvent {
         at: AT.into(),
-        traces: traces
+        baselines: traces
             .iter()
             .map(|(unit, text)| RecordEntry {
                 unit: (*unit).into(),
-                trace_hash: digest(text),
+                baseline: digest(text),
                 approval: None,
             })
             .collect(),
@@ -84,7 +82,7 @@ fn lock_and_enrolled_authority_are_bound_to_the_canonical_checkout() {
             0
         );
     }
-    let line = tx.commit(discover("idl"), vec!["idl".into()]).unwrap();
+    let line = tx.commit(publish("idl"), vec!["idl".into()]).unwrap();
     let pinned = fs::read_to_string(&local.head).unwrap();
     assert_eq!(pinned, line.head().to_canonical());
     match ws.store().lock() {
@@ -191,10 +189,8 @@ fn interior_corruption_is_an_error_but_recovery_survives_an_unpinned_append() {
     let ws = Workspace::new();
     let session = ws.init();
     let mut tx = ws.store().transaction().unwrap();
-    let first = tx.commit(discover("first"), vec!["first".into()]).unwrap();
-    let second = tx
-        .commit(discover("second"), vec!["second".into()])
-        .unwrap();
+    let first = tx.commit(publish("first"), vec!["first".into()]).unwrap();
+    let second = tx.commit(publish("second"), vec!["second".into()]).unwrap();
     let log = ws.path("log.jsonl");
     fs::write(&log, format!("garbage\n{}\n", second.to_canonical())).unwrap();
     assert_eq!(tx.history().unwrap_err().code, ErrorCode::InvalidStateFile);
@@ -235,7 +231,7 @@ fn a_modified_digest_named_object_is_not_read_or_overwritten() {
     let mut tx = ws.store().transaction().unwrap();
     let text = "canonical IDL";
     let expected = digest(text);
-    tx.commit(discover(text), vec![text.into()]).unwrap();
+    tx.commit(publish(text), vec![text.into()]).unwrap();
     let path = ws.path(&format!("objects/{}", &expected[7..]));
     fs::write(&path, "tampered").unwrap();
     assert_eq!(
@@ -243,7 +239,7 @@ fn a_modified_digest_named_object_is_not_read_or_overwritten() {
         ErrorCode::InvalidStateFile
     );
     assert_eq!(
-        tx.commit(discover(text), vec![text.into()])
+        tx.commit(publish(text), vec![text.into()])
             .unwrap_err()
             .code,
         ErrorCode::InvalidStateFile

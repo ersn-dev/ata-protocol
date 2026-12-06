@@ -12,7 +12,7 @@ use std::{
 
 use ata_types::{
     compare::{CompareReport, Status},
-    trace::Case,
+    scenario::{PointObservation, Scenario},
 };
 
 /// The information an agent needs to create or revise one target port.
@@ -20,12 +20,12 @@ use ata_types::{
 pub struct AgentTask {
     /// Unit id.
     pub unit: String,
-    /// Canonical JSON of the IDL unit.
-    pub idl: String,
     /// Absolute path to the target workspace.
     pub workspace: PathBuf,
-    /// Sample cases from the committed baseline, in recording order.
-    pub baseline_cases: Vec<Case>,
+    /// Sample scenarios from the trusted baseline set, in recording order.
+    pub scenarios: Vec<Scenario>,
+    /// Their baseline observations, keyed by scenario and point.
+    pub baseline: Vec<PointObservation>,
     /// Comparison from the latest verification, absent on the first attempt.
     pub previous_comparison: Option<CompareReport>,
 }
@@ -34,42 +34,64 @@ impl AgentTask {
     /// Render the task for an agent that accepts a plain-text prompt.
     pub fn prompt(&self) -> String {
         let mut prompt = format!(
-            "Implement the target port for this unit. Write code in the target workspace; do not edit ATA state.\n\nTarget workspace: {}\nIDL unit (canonical JSON):\n{}\n\nBaseline examples (inputs and expected observations):\n",
+            "Implement the target port for this unit. Write code in the target workspace; do not edit ATA state.\n\nUnit: {}\nTarget workspace: {}\n\nBaseline examples (scenarios and expected observations by point):\n",
+            self.unit,
             self.workspace.display(),
-            self.idl,
         );
-        for case in &self.baseline_cases {
-            write!(prompt, "{} args=[", case.case_id()).unwrap();
-            for (i, arg) in case.args.iter().enumerate() {
-                if i != 0 {
-                    prompt.push(',');
-                }
-                prompt.push_str(&arg.to_canonical());
+        for scenario in &self.scenarios {
+            writeln!(prompt, "scenario {}", scenario.to_json()).unwrap();
+            for record in self
+                .baseline
+                .iter()
+                .filter(|record| record.scenario_id == scenario.scenario_id)
+            {
+                writeln!(
+                    prompt,
+                    "  {}: expected={}",
+                    record.point,
+                    record.observation.to_json()
+                )
+                .unwrap();
             }
-            writeln!(prompt, "] expected={}", case.observation.to_json()).unwrap();
         }
         if let Some(report) = &self.previous_comparison {
             prompt.push_str("\nLatest mismatches:\n");
-            for case in report
-                .cases
-                .iter()
-                .filter(|case| case.status == Status::Mismatch)
-            {
-                writeln!(prompt, "Case {}:", case.case_id).unwrap();
-                for diff in &case.diffs {
+            for point in &report.points {
+                for outcome in point
+                    .outcomes
+                    .iter()
+                    .filter(|outcome| outcome.status != Status::Match)
+                {
                     writeln!(
                         prompt,
-                        "  {} ({:?}): expected {}, actual {}",
-                        diff.path,
-                        diff.kind,
-                        diff.expected.as_deref().unwrap_or("<absent>"),
-                        diff.actual.as_deref().unwrap_or("<absent>"),
+                        "Scenario {} point {} ({} {}):",
+                        point.scenario_id,
+                        point.point,
+                        outcome.category.as_str(),
+                        outcome.status.as_str()
                     )
                     .unwrap();
+                    for diff in &outcome.differences {
+                        writeln!(
+                            prompt,
+                            "  {} ({}): expected {}, actual {}",
+                            diff.path,
+                            diff.kind.as_str(),
+                            diff.expected.as_deref().unwrap_or("<absent>"),
+                            diff.actual.as_deref().unwrap_or("<absent>"),
+                        )
+                        .unwrap();
+                    }
                 }
             }
-            for case in &report.unexpected {
-                writeln!(prompt, "Unexpected observation for case {case}").unwrap();
+            for record in &report.unexpected {
+                writeln!(
+                    prompt,
+                    "Unexpected observation for scenario {} ({})",
+                    record.scenario_id,
+                    record.kind.as_str()
+                )
+                .unwrap();
             }
         }
         prompt

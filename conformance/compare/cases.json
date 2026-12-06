@@ -1,147 +1,3475 @@
 {
-  "$comment": "Comparison fixtures for ADR-020. Traces are JSONL text. Observed entries are wire observations with a case id. Accepted entries are already-authorized case-id and observation-digest pairs. Diff details are canonical JSON text when present.",
-  "cases": [
+ "$comment": "Point-keyed comparison fixtures for ADR-020. Each case gives scenarios, the baseline point observations, the approved contract, the port reply ({observations, failures} or null for a failed invocation) and the expected point outcomes in plan order (scenario order, then point name). Difference details are canonical JSON texts. warnings counts warning lines.",
+ "cases": [
+  {
+   "name": "strict values and opaque payloads",
+   "scenarios": [
     {
-      "name": "strict values and opaque payloads",
-      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":[null,false,true,2,\"s\",{\"$float\":\"NaN\"},{\"$float\":\"inf\"},{\"$float\":\"-inf\"},{\"$float\":1.5},{\"$bytes\":\"AQI=\"},{\"$int\":\"9007199254740993\"},{\"$x-data\":{\"z\":2,\"a\":1}}]}}\n{\"args\":[2],\"result\":{\"ok\":[1,[0,{\"$bytes\":\"AQI=\"}],{\"$float\":\"-0\"},{\"$x-data\":{\"native\":\"data\"}},{\"$x-one\":null},\"é\"]}}\n{\"args\":[3],\"result\":{\"error\":{\"kind\":\"error\",\"message\":\"before\",\"native\":\"X\"}}}\n",
-      "observed": [
-        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":[{"$null":null,"native":"runtime"},{"$bool":false,"native":"runtime"},true,{"$int":"2","native":"runtime"},{"$string":"s","native":"runtime"},{"$float":"NaN","native":"runtime"},{"$float":"inf"},{"$float":"-inf"},{"$float":1.5},{"$bytes":"AQI=","native":"runtime"},{"$int":"9007199254740993"},{"$x-data":{"a":1,"z":2},"native":"annotation"}]}},
-        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"ok":[{"$float":1},[0,{"$bytes":"AQM="},false],{"$float":0},{"$x-data":{"native":"changed"}},{"$x-two":null},"é"]}},
-        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"error":{"kind":"error","message":"after","native":"Y"}}}
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
       ],
-      "accepted": [],
-      "expected": {
-        "cases": [
-          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]},
-          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.result.ok[0]","kind":"type","expected":"1","actual":"{\"$float\":1}"},{"path":"$.result.ok[1]","kind":"length","expected":"2","actual":"3"},{"path":"$.result.ok[1][1]","kind":"value","expected":"{\"$bytes\":\"AQI=\"}","actual":"{\"$bytes\":\"AQM=\"}"},{"path":"$.result.ok[2]","kind":"value","expected":"{\"$float\":\"-0\"}","actual":"{\"$float\":0}"},{"path":"$.result.ok[3]","kind":"value","expected":"{\"$x-data\":{\"native\":\"data\"}}","actual":"{\"$x-data\":{\"native\":\"changed\"}}"},{"path":"$.result.ok[4]","kind":"type","expected":"{\"$x-one\":null}","actual":"{\"$x-two\":null}"},{"path":"$.result.ok[5]","kind":"value","expected":"\"é\"","actual":"\"é\""}]},
-          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"match","diffs":[]}
-        ],
-        "unexpected": [],
-        "stale_accepts": []
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
       }
+     }
     },
     {
-      "name": "unordered maps use recursive canonical key identity",
-      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":{\"$map\":[[\"a\",1],[\"b\",2]]}}}\n{\"args\":[2],\"result\":{\"ok\":{\"$map\":[[{\"$list\":[{\"$map\":[[{\"$string\":\"inside\",\"native\":\"runtime\"},{\"$int\":\"1\",\"native\":\"runtime\"}]],\"native\":\"runtime\"}],\"native\":\"runtime\"},[{\"$bool\":true,\"native\":\"runtime\"}]],[1,\"int\"],[\"old\",null]]}}}\n{\"args\":[3],\"result\":{\"ok\":{\"$map\":[[{\"$string\":\"a\",\"native\":\"first\"},1],[{\"$string\":\"a\",\"native\":\"second\"},2]]}}}\n",
-      "observed": [
-        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":{"$map":[["b",2],["a",1]]}}},
-        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"ok":{"$map":[[{"$float":1},"float"],[[{"$map":[["inside",1]]}],[false]],["new",true]]}}},
-        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":{"$map":[[{"$string":"a","native":"third"},1]]}}}
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         2
+        ]
+       }
       ],
-      "accepted": [],
-      "expected": {
-        "cases": [
-          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]},
-          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.result.ok{[{\"$map\":[[\"inside\",1]]}]}[0]","kind":"value","expected":"true","actual":"false"},{"path":"$.result.ok{1}","kind":"missing","expected":"\"int\""},{"path":"$.result.ok{\"old\"}","kind":"missing","expected":"null"},{"path":"$.result.ok{{\"$float\":1}}","kind":"extra","actual":"\"float\""},{"path":"$.result.ok{\"new\"}","kind":"extra","actual":"true"}]},
-          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"mismatch","diffs":[{"path":"$.result.ok{\"a\"}","kind":"missing","expected":"2"}]}
-        ],
-        "unexpected": [],
-        "stale_accepts": []
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
       }
+     }
     },
     {
-      "name": "ordered maps compare their entry sequence",
-      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":true,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":{\"$map\":[[\"a\",1],[\"b\",2]]}}}\n{\"args\":[2],\"result\":{\"ok\":{\"$map\":[[\"a\",1],[{\"$list\":[{\"$map\":[[{\"$string\":\"inside\",\"native\":\"runtime\"},{\"$int\":\"1\",\"native\":\"runtime\"}]],\"native\":\"runtime\"}],\"native\":\"runtime\"},true]]}}}\n{\"args\":[3],\"result\":{\"ok\":{\"$map\":[[\"absent\",null],[\"shared\",1]]}}}\n",
-      "observed": [
-        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":{"$map":[["b",2],["a",1]]}}},
-        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"ok":{"$map":[[{"$string":"a","native":"runtime"},1],[[{"$map":[["inside",1]]}],true]]}}},
-        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":{"$map":[["shared",2],["extra",false]]}}}
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         3
+        ]
+       }
       ],
-      "accepted": [],
-      "expected": {
-        "cases": [
-          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"mismatch","diffs":[{"path":"$.result.ok","kind":"value","expected":"{\"$map\":[[\"a\",1],[\"b\",2]]}","actual":"{\"$map\":[[\"b\",2],[\"a\",1]]}"}]},
-          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"match","diffs":[]},
-          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"mismatch","diffs":[{"path":"$.result.ok{\"absent\"}","kind":"missing","expected":"null"},{"path":"$.result.ok{\"shared\"}","kind":"value","expected":"1","actual":"2"},{"path":"$.result.ok{\"extra\"}","kind":"extra","actual":"false"}]}
-        ],
-        "unexpected": [],
-        "stale_accepts": []
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
       }
-    },
-    {
-      "name": "error kinds, messages and result alternatives",
-      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":true},\"observes\":[]}\n{\"args\":[1],\"result\":{\"error\":{\"kind\":\"error\",\"native\":\"Old\"}}}\n{\"args\":[2],\"result\":{\"error\":{\"kind\":\"error\"}}}\n{\"args\":[3],\"result\":{\"error\":{\"kind\":\"error\",\"message\":\"same\"}}}\n{\"args\":[4],\"result\":{\"ok\":null}}\n",
-      "observed": [
-        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"error":{"kind":"error","native":"New"}}},
-        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"error":{"kind":"x-timeout","message":""}}},
-        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"error":{"kind":"error"}}},
-        {"case_id":"sha256:8c66c6c017eaf1af96dbb8656f24a505a6d4b8039ba9836abb48f34e4dfca50f","result":{"error":{"kind":"error"}}}
-      ],
-      "accepted": [],
-      "expected": {
-        "cases": [
-          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]},
-          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.result.error.kind","kind":"error_kind","expected":"\"error\"","actual":"\"x-timeout\""},{"path":"$.result.error.message","kind":"message","actual":"\"\""}]},
-          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"mismatch","diffs":[{"path":"$.result.error.message","kind":"message","expected":"\"same\""}]},
-          {"case_id":"sha256:8c66c6c017eaf1af96dbb8656f24a505a6d4b8039ba9836abb48f34e4dfca50f","status":"mismatch","diffs":[{"path":"$.result","kind":"error_kind","expected":"\"ok\"","actual":"\"error\""}]}
-        ],
-        "unexpected": [],
-        "stale_accepts": []
-      }
-    },
-    {
-      "name": "post-call arguments and stdout",
-      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[\"args_after\",\"stdout\"]}\n{\"args\":[1],\"result\":{\"ok\":0},\"after\":{\"args\":[{\"$int\":\"1\",\"native\":\"runtime\"}]},\"channels\":{\"stdout\":{\"$bytes\":\"\",\"native\":\"runtime\"}}}\n{\"args\":[2],\"result\":{\"error\":{\"kind\":\"error\"}},\"after\":{\"args\":[[0]]},\"channels\":{\"stdout\":{\"$bytes\":\"AA==\"}}}\n",
-      "observed": [
-        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":0},"after":{"args":[1]},"channels":{"stdout":{"$bytes":""}}},
-        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"error":{"kind":"error"}},"after":{"args":[[1]]},"channels":{"stdout":{"$bytes":"AQ=="}}}
-      ],
-      "accepted": [],
-      "expected": {
-        "cases": [
-          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]},
-          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.after.args[0][0]","kind":"value","expected":"0","actual":"1"},{"path":"$.channels.stdout","kind":"value","expected":"{\"$bytes\":\"AA==\"}","actual":"{\"$bytes\":\"AQ==\"}"}]}
-        ],
-        "unexpected": [],
-        "stale_accepts": []
-      }
-    },
-    {
-      "name": "exact approval, stale approval and observation accounting",
-      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":1}}\n{\"args\":[2],\"result\":{\"ok\":2}}\n{\"args\":[3],\"result\":{\"ok\":3}}\n{\"args\":[4],\"result\":{\"ok\":4}}\n",
-      "observed": [
-        {"case_id":"sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","result":{"ok":null}},
-        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":3}},
-        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","result":{"ok":{"$int":"8","native":"other"}}},
-        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":{"$int":"8","native":"runner"}}},
-        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":false}},
-        {"case_id":"sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","result":{"ok":true}},
-        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","result":{"ok":true}}
-      ],
-      "accepted": [
-        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","observation_digest":"sha256:f32b57253ead50f5f48e96fdf28a01c9d3e4083aa433be0694599ef2cd97ebb4"},
-        {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","observation_digest":"sha256:f32b57253ead50f5f48e96fdf28a01c9d3e4083aa433be0694599ef2cd97ebb4"},
-        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","observation_digest":"sha256:7e43f835a5a307429710c28d1719e60d0d0cc655f944f8229f9cd72c85e8ee26"},
-        {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","observation_digest":"sha256:bfed506e70e8e2f92e57989f050581ac5cb45e1e6d09b235467a6b72a7c22086"},
-        {"case_id":"sha256:8c66c6c017eaf1af96dbb8656f24a505a6d4b8039ba9836abb48f34e4dfca50f","observation_digest":"sha256:b4c8ae9483843fc3f69743a73d14e00ec1984f9fc5fbc1b46eca95cc7394cf25"}
-      ],
-      "expected": {
-        "cases": [
-          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"accepted","diffs":[{"path":"$.result.ok","kind":"value","expected":"1","actual":"8"}]},
-          {"case_id":"sha256:bcbf693a50b55d4ab48e1874d4ce572ac11fe94e7db4594c327441f3552a30d4","status":"mismatch","diffs":[{"path":"$.result.ok","kind":"value","expected":"2","actual":"8"}]},
-          {"case_id":"sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","status":"match","diffs":[]},
-          {"case_id":"sha256:8c66c6c017eaf1af96dbb8656f24a505a6d4b8039ba9836abb48f34e4dfca50f","status":"mismatch","diffs":[{"path":"$","kind":"missing"}]}
-        ],
-        "unexpected": ["sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5","sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b","sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5"],
-        "stale_accepts": ["sha256:58bfec0893ac41aff53a91e9593331b45d54c7e8fafe09412d744bfd805762d5"]
-      }
-    },
-    {
-      "name": "canonical opaque payload equality leaves an old accept informational",
-      "trace": "{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{\"lang\":\"fixture\",\"revision\":\"one\"},\"compare\":{\"key_order\":false,\"messages\":false},\"observes\":[]}\n{\"args\":[1],\"result\":{\"ok\":{\"$x-data\":{\"bounds\":[9007199254740991.0,-9007199254740991e0],\"large\":\"9007199254740993\",\"native\":\"data\"}}}}\n",
-      "observed": [
-        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","result":{"ok":{"$x-data":{"native":"data","large":"9007199254740993","bounds":[9007199254740991,-9007199254740991]},"native":"representation"}}}
-      ],
-      "accepted": [
-        {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","observation_digest":"sha256:f32b57253ead50f5f48e96fdf28a01c9d3e4083aa433be0694599ef2cd97ebb4"}
-      ],
-      "expected": {
-        "cases": [
-          {"case_id":"sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d","status":"match","diffs":[]}
-        ],
-        "unexpected": [],
-        "stale_accepts": ["sha256:bf804c8a712c3993f2a2cc6bbae878c0e85d24ff865cfaf4496db78711c2c22d"]
-      }
+     }
     }
-  ]
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": [
+        null,
+        false,
+        true,
+        2,
+        "s",
+        {
+         "$float": "NaN"
+        },
+        {
+         "$float": "inf"
+        },
+        {
+         "$float": "-inf"
+        },
+        {
+         "$float": 1.5
+        },
+        {
+         "$bytes": "AQI="
+        },
+        {
+         "$int": "9007199254740993"
+        },
+        {
+         "$x-data": {
+          "z": 2,
+          "a": 1
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": [
+        1,
+        [
+         0,
+         {
+          "$bytes": "AQI="
+         }
+        ],
+        {
+         "$float": "-0"
+        },
+        {
+         "$x-data": {
+          "native": "data"
+         }
+        },
+        {
+         "$x-one": null
+        },
+        "é"
+       ]
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "error": {
+        "kind": "error",
+        "message": "before",
+        "native": "X"
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": false,
+     "messages": false
+    },
+    "rules": {}
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": [
+         {
+          "$null": null,
+          "native": "runtime"
+         },
+         {
+          "$bool": false,
+          "native": "runtime"
+         },
+         true,
+         {
+          "$int": "2",
+          "native": "runtime"
+         },
+         {
+          "$string": "s",
+          "native": "runtime"
+         },
+         {
+          "$float": "NaN",
+          "native": "runtime"
+         },
+         {
+          "$float": "inf"
+         },
+         {
+          "$float": "-inf"
+         },
+         {
+          "$float": 1.5
+         },
+         {
+          "$bytes": "AQI=",
+          "native": "runtime"
+         },
+         {
+          "$int": "9007199254740993"
+         },
+         {
+          "$x-data": {
+           "a": 1,
+           "z": 2
+          },
+          "native": "annotation"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": [
+         {
+          "$float": 1
+         },
+         [
+          0,
+          {
+           "$bytes": "AQM="
+          },
+          false
+         ],
+         {
+          "$float": 0
+         },
+         {
+          "$x-data": {
+           "native": "changed"
+          }
+         },
+         {
+          "$x-two": null
+         },
+         "é"
+        ]
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "error": {
+         "kind": "error",
+         "message": "after",
+         "native": "Y"
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok[0]",
+          "kind": "type",
+          "expected": "1",
+          "actual": "{\"$float\":1}"
+         },
+         {
+          "path": "after-call:$.result.ok[1]",
+          "kind": "length",
+          "expected": "2",
+          "actual": "3"
+         },
+         {
+          "path": "after-call:$.result.ok[1][1]",
+          "kind": "value",
+          "expected": "{\"$bytes\":\"AQI=\"}",
+          "actual": "{\"$bytes\":\"AQM=\"}"
+         },
+         {
+          "path": "after-call:$.result.ok[2]",
+          "kind": "value",
+          "expected": "{\"$float\":\"-0\"}",
+          "actual": "{\"$float\":0}"
+         },
+         {
+          "path": "after-call:$.result.ok[3]",
+          "kind": "value",
+          "expected": "{\"$x-data\":{\"native\":\"data\"}}",
+          "actual": "{\"$x-data\":{\"native\":\"changed\"}}"
+         },
+         {
+          "path": "after-call:$.result.ok[4]",
+          "kind": "type",
+          "expected": "{\"$x-one\":null}",
+          "actual": "{\"$x-two\":null}"
+         },
+         {
+          "path": "after-call:$.result.ok[5]",
+          "kind": "value",
+          "expected": "\"é\"",
+          "actual": "\"é\""
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "unordered maps use recursive canonical key identity",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         2
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         3
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "a",
+          1
+         ],
+         [
+          "b",
+          2
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          {
+           "$list": [
+            {
+             "$map": [
+              [
+               {
+                "$string": "inside",
+                "native": "runtime"
+               },
+               {
+                "$int": "1",
+                "native": "runtime"
+               }
+              ]
+             ],
+             "native": "runtime"
+            }
+           ],
+           "native": "runtime"
+          },
+          [
+           {
+            "$bool": true,
+            "native": "runtime"
+           }
+          ]
+         ],
+         [
+          1,
+          "int"
+         ],
+         [
+          "old",
+          null
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          {
+           "$string": "a",
+           "native": "first"
+          },
+          1
+         ],
+         [
+          {
+           "$string": "a",
+           "native": "second"
+          },
+          2
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": false,
+     "messages": false
+    },
+    "rules": {}
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "b",
+           2
+          ],
+          [
+           "a",
+           1
+          ]
+         ]
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           {
+            "$float": 1
+           },
+           "float"
+          ],
+          [
+           [
+            {
+             "$map": [
+              [
+               "inside",
+               1
+              ]
+             ]
+            }
+           ],
+           [
+            false
+           ]
+          ],
+          [
+           "new",
+           true
+          ]
+         ]
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           {
+            "$string": "a",
+            "native": "third"
+           },
+           1
+          ]
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{[{\"$map\":[[\"inside\",1]]}]}[0]",
+          "kind": "value",
+          "expected": "true",
+          "actual": "false"
+         },
+         {
+          "path": "after-call:$.result.ok{1}",
+          "kind": "missing",
+          "expected": "\"int\""
+         },
+         {
+          "path": "after-call:$.result.ok{\"old\"}",
+          "kind": "missing",
+          "expected": "null"
+         },
+         {
+          "path": "after-call:$.result.ok{{\"$float\":1}}",
+          "kind": "extra",
+          "actual": "\"float\""
+         },
+         {
+          "path": "after-call:$.result.ok{\"new\"}",
+          "kind": "extra",
+          "actual": "true"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok",
+          "kind": "value"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "ordered maps compare their entry sequence",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         2
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         3
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "a",
+          1
+         ],
+         [
+          "b",
+          2
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "a",
+          1
+         ],
+         [
+          {
+           "$list": [
+            {
+             "$map": [
+              [
+               {
+                "$string": "inside",
+                "native": "runtime"
+               },
+               {
+                "$int": "1",
+                "native": "runtime"
+               }
+              ]
+             ],
+             "native": "runtime"
+            }
+           ],
+           "native": "runtime"
+          },
+          true
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "absent",
+          null
+         ],
+         [
+          "shared",
+          1
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": true,
+     "messages": false
+    },
+    "rules": {}
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "b",
+           2
+          ],
+          [
+           "a",
+           1
+          ]
+         ]
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           {
+            "$string": "a",
+            "native": "runtime"
+           },
+           1
+          ],
+          [
+           [
+            {
+             "$map": [
+              [
+               "inside",
+               1
+              ]
+             ]
+            }
+           ],
+           true
+          ]
+         ]
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "shared",
+           2
+          ],
+          [
+           "extra",
+           false
+          ]
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok",
+          "kind": "value",
+          "expected": "{\"$map\":[[\"a\",1],[\"b\",2]]}",
+          "actual": "{\"$map\":[[\"b\",2],[\"a\",1]]}"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"absent\"}",
+          "kind": "missing",
+          "expected": "null"
+         },
+         {
+          "path": "after-call:$.result.ok{\"shared\"}",
+          "kind": "value",
+          "expected": "1",
+          "actual": "2"
+         },
+         {
+          "path": "after-call:$.result.ok{\"extra\"}",
+          "kind": "extra",
+          "actual": "false"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "error kinds, messages and result alternatives",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         2
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         3
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:ae889b1a372d03ed6d15a49b67c40804841d56fdcfb99c878372df0f683e5f94",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         4
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "error": {
+        "kind": "error",
+        "native": "Old"
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "error": {
+        "kind": "error"
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "error": {
+        "kind": "error",
+        "message": "same"
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:ae889b1a372d03ed6d15a49b67c40804841d56fdcfb99c878372df0f683e5f94",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": null
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": false,
+     "messages": true
+    },
+    "rules": {}
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "error": {
+         "kind": "error",
+         "native": "New"
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "error": {
+         "kind": "x-timeout",
+         "message": ""
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "error": {
+         "kind": "error"
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:ae889b1a372d03ed6d15a49b67c40804841d56fdcfb99c878372df0f683e5f94",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "error": {
+         "kind": "error"
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.error.kind",
+          "kind": "error_kind",
+          "expected": "\"error\"",
+          "actual": "\"x-timeout\""
+         },
+         {
+          "path": "after-call:$.result.error.message",
+          "kind": "message",
+          "actual": "\"\""
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.error.message",
+          "kind": "message",
+          "expected": "\"same\""
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:ae889b1a372d03ed6d15a49b67c40804841d56fdcfb99c878372df0f683e5f94",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result",
+          "kind": "error_kind",
+          "expected": "\"ok\"",
+          "actual": "\"error\""
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "post-call arguments and stdout",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:024ec09af33ddc0f6688fff057eaeea5eb87ae489b4006cd5d7b848c5907526b",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result",
+         "args_after",
+         "stdout"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:bf4098e7cc790c27c2dd57f055c607575a0dd17765a4e28fb423eeb2b6404ad1",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         2
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result",
+         "args_after",
+         "stdout"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:024ec09af33ddc0f6688fff057eaeea5eb87ae489b4006cd5d7b848c5907526b",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": 0
+      },
+      "args_after": [
+       {
+        "$int": "1",
+        "native": "runtime"
+       }
+      ],
+      "stdout": {
+       "$bytes": "",
+       "native": "runtime"
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:bf4098e7cc790c27c2dd57f055c607575a0dd17765a4e28fb423eeb2b6404ad1",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "error": {
+        "kind": "error"
+       }
+      },
+      "args_after": [
+       [
+        0
+       ]
+      ],
+      "stdout": {
+       "$bytes": "AA=="
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": false,
+     "messages": false
+    },
+    "rules": {}
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:024ec09af33ddc0f6688fff057eaeea5eb87ae489b4006cd5d7b848c5907526b",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": 0
+       },
+       "args_after": [
+        1
+       ],
+       "stdout": {
+        "$bytes": ""
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:bf4098e7cc790c27c2dd57f055c607575a0dd17765a4e28fb423eeb2b6404ad1",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "error": {
+         "kind": "error"
+        }
+       },
+       "args_after": [
+        [
+         1
+        ]
+       ],
+       "stdout": {
+        "$bytes": "AQ=="
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:024ec09af33ddc0f6688fff057eaeea5eb87ae489b4006cd5d7b848c5907526b",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:bf4098e7cc790c27c2dd57f055c607575a0dd17765a4e28fb423eeb2b6404ad1",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.args_after[0][0]",
+          "kind": "value",
+          "expected": "0",
+          "actual": "1"
+         },
+         {
+          "path": "after-call:$.stdout",
+          "kind": "value",
+          "expected": "{\"$bytes\":\"AA==\"}",
+          "actual": "{\"$bytes\":\"AQ==\"}"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "exact approval, stale approval and observation accounting (Stage-1 waivers removed: approved exceptions belong to the contract)",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         2
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         3
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:ae889b1a372d03ed6d15a49b67c40804841d56fdcfb99c878372df0f683e5f94",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         4
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": 1
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": 2
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": 3
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:ae889b1a372d03ed6d15a49b67c40804841d56fdcfb99c878372df0f683e5f94",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": 4
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": false,
+     "messages": false
+    },
+    "rules": {}
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": null
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": 3
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$int": "8",
+         "native": "other"
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$int": "8",
+         "native": "runner"
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": false
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": true
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": true
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok",
+          "kind": "value",
+          "expected": "1",
+          "actual": "8"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok",
+          "kind": "value",
+          "expected": "2",
+          "actual": "8"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "missing"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:ae889b1a372d03ed6d15a49b67c40804841d56fdcfb99c878372df0f683e5f94",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "missing"
+       }
+      ]
+     }
+    ],
+    "unexpected": [
+     {
+      "scenario_id": "sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b",
+      "point": "after-call",
+      "kind": "extra"
+     },
+     {
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "kind": "duplicate"
+     },
+     {
+      "scenario_id": "sha256:ae271c6627b174172735cae3bec733d4bfc5581f6e9e9f357b0303faf0d9f45b",
+      "point": "after-call",
+      "kind": "extra"
+     },
+     {
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "kind": "duplicate"
+     }
+    ],
+    "unapplied": [],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "canonical opaque payload equality leaves an old accept informational (Stage-1 waivers removed: approved exceptions belong to the contract)",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$x-data": {
+         "bounds": [
+          9007199254740991.0,
+          -9007199254740991.0
+         ],
+         "large": "9007199254740993",
+         "native": "data"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": false,
+     "messages": false
+    },
+    "rules": {}
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$x-data": {
+          "native": "data",
+          "large": "9007199254740993",
+          "bounds": [
+           9007199254740991,
+           -9007199254740991
+          ]
+         },
+         "native": "representation"
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "multi-point scenario under must-change and out-of-scope rules; a failed scenario is missing",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "body": {
+      "steps": [
+       {
+        "action": "request",
+        "input": "create"
+       },
+       {
+        "action": "request",
+        "input": "publish"
+       },
+       {
+        "action": "request",
+        "input": "read"
+       }
+      ],
+      "points": {
+       "created": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       },
+       "rejected": {
+        "after_step": 1,
+        "components": [
+         "result"
+        ]
+       },
+       "still": {
+        "after_step": 2,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+     "body": {
+      "steps": [
+       {
+        "action": "ping"
+       }
+      ],
+      "points": {
+       "pong": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "created",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          201
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-1"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "d"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "rejected",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          500
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-2"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "untitled"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "still",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          200
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-3"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "draft"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+     "point": "pong",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          200
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-1"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "pong"
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "drafts",
+    "version": 1,
+    "compare": {
+     "key_order": true,
+     "messages": false
+    },
+    "rules": {
+     "id-created": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-rejected": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-still": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-unused": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "nowhere:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "status": {
+      "category": "must-change",
+      "selector": {
+       "scenario": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+       "path": "rejected:$.result.ok{\"status\"}"
+      },
+      "expected": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           422
+          ]
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "reply": {
+    "observations": [
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "created",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           201
+          ],
+          [
+           "headers",
+           {
+            "$map": [
+             [
+              "x-request-id",
+              "p-1"
+             ]
+            ]
+           }
+          ],
+          [
+           "body",
+           "d"
+          ]
+         ]
+        }
+       }
+      },
+      "schema": "urn:ata-protocol:schema:scenario:0"
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "rejected",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           422
+          ],
+          [
+           "headers",
+           {
+            "$map": [
+             [
+              "x-request-id",
+              "p-2"
+             ]
+            ]
+           }
+          ],
+          [
+           "body",
+           "untitled"
+          ]
+         ]
+        }
+       }
+      },
+      "schema": "urn:ata-protocol:schema:scenario:0"
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "still",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           200
+          ],
+          [
+           "headers",
+           {
+            "$map": [
+             [
+              "x-request-id",
+              "p-3"
+             ]
+            ]
+           }
+          ],
+          [
+           "body",
+           "published"
+          ]
+         ]
+        }
+       }
+      },
+      "schema": "urn:ata-protocol:schema:scenario:0"
+     }
+    ],
+    "failures": [
+     {
+      "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+      "reason": "connection dropped"
+     }
+    ]
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "created",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-created",
+        "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "out-of-scope"
+       },
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "rejected",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-rejected",
+        "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "out-of-scope"
+       },
+       {
+        "category": "must-change",
+        "rule_id": "status",
+        "path": "rejected:$.result.ok{\"status\"}",
+        "status": "meets-new-expectation"
+       },
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "still",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-still",
+        "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "out-of-scope"
+       },
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "still:$.result.ok{\"body\"}",
+          "kind": "value",
+          "expected": "\"draft\"",
+          "actual": "\"published\""
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+      "point": "pong",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "missing"
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [
+     "id-unused"
+    ],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "a failed invocation leaves every planned point not-run",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "body": {
+      "steps": [
+       {
+        "action": "request",
+        "input": "create"
+       },
+       {
+        "action": "request",
+        "input": "publish"
+       },
+       {
+        "action": "request",
+        "input": "read"
+       }
+      ],
+      "points": {
+       "created": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       },
+       "rejected": {
+        "after_step": 1,
+        "components": [
+         "result"
+        ]
+       },
+       "still": {
+        "after_step": 2,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+     "body": {
+      "steps": [
+       {
+        "action": "ping"
+       }
+      ],
+      "points": {
+       "pong": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "created",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          201
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-1"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "d"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "rejected",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          500
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-2"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "untitled"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "still",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          200
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-3"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "draft"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+     "point": "pong",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          200
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-1"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "pong"
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "drafts",
+    "version": 1,
+    "compare": {
+     "key_order": true,
+     "messages": false
+    },
+    "rules": {
+     "id-created": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-rejected": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-still": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-unused": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "nowhere:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "status": {
+      "category": "must-change",
+      "selector": {
+       "scenario": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+       "path": "rejected:$.result.ok{\"status\"}"
+      },
+      "expected": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           422
+          ]
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "reply": null,
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "created",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-created",
+        "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "not-run"
+       },
+       {
+        "category": "preserve",
+        "status": "not-run"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "rejected",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-rejected",
+        "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "not-run"
+       },
+       {
+        "category": "must-change",
+        "rule_id": "status",
+        "path": "rejected:$.result.ok{\"status\"}",
+        "status": "not-run"
+       },
+       {
+        "category": "preserve",
+        "status": "not-run"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "still",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-still",
+        "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "not-run"
+       },
+       {
+        "category": "preserve",
+        "status": "not-run"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+      "point": "pong",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "not-run"
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [
+     "id-unused"
+    ],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "an expectation equal to the baseline warns; a record without the declared components is unusable",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "body": {
+      "steps": [
+       {
+        "action": "request",
+        "input": "create"
+       },
+       {
+        "action": "request",
+        "input": "publish"
+       },
+       {
+        "action": "request",
+        "input": "read"
+       }
+      ],
+      "points": {
+       "created": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       },
+       "rejected": {
+        "after_step": 1,
+        "components": [
+         "result"
+        ]
+       },
+       "still": {
+        "after_step": 2,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+     "body": {
+      "steps": [
+       {
+        "action": "ping"
+       }
+      ],
+      "points": {
+       "pong": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "created",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          201
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-1"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "d"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "rejected",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          500
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-2"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "untitled"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "still",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          200
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-3"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "draft"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+     "point": "pong",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          200
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-1"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "pong"
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "drafts",
+    "version": 1,
+    "compare": {
+     "key_order": true,
+     "messages": false
+    },
+    "rules": {
+     "id-created": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-rejected": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-still": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-unused": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "nowhere:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "status": {
+      "category": "must-change",
+      "selector": {
+       "scenario": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+       "path": "rejected:$.result.ok{\"status\"}"
+      },
+      "expected": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           500
+          ]
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "reply": {
+    "observations": [
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "created",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           201
+          ],
+          [
+           "headers",
+           {
+            "$map": [
+             [
+              "x-request-id",
+              "p-1"
+             ]
+            ]
+           }
+          ],
+          [
+           "body",
+           "d"
+          ]
+         ]
+        }
+       }
+      },
+      "schema": "urn:ata-protocol:schema:scenario:0"
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "rejected",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           500
+          ],
+          [
+           "headers",
+           {
+            "$map": [
+             [
+              "x-request-id",
+              "p-2"
+             ]
+            ]
+           }
+          ],
+          [
+           "body",
+           "untitled"
+          ]
+         ]
+        }
+       }
+      },
+      "schema": "urn:ata-protocol:schema:scenario:0"
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "still",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           200
+          ],
+          [
+           "headers",
+           {
+            "$map": [
+             [
+              "x-request-id",
+              "p-3"
+             ]
+            ]
+           }
+          ],
+          [
+           "body",
+           "published"
+          ]
+         ]
+        }
+       }
+      },
+      "schema": "urn:ata-protocol:schema:scenario:0"
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+      "point": "pong",
+      "observation": {}
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "created",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-created",
+        "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "out-of-scope"
+       },
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "rejected",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-rejected",
+        "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "out-of-scope"
+       },
+       {
+        "category": "must-change",
+        "rule_id": "status",
+        "path": "rejected:$.result.ok{\"status\"}",
+        "status": "meets-new-expectation"
+       },
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "still",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-still",
+        "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "out-of-scope"
+       },
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "still:$.result.ok{\"body\"}",
+          "kind": "value",
+          "expected": "\"draft\"",
+          "actual": "\"published\""
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+      "point": "pong",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "missing"
+       }
+      ]
+     }
+    ],
+    "unexpected": [
+     {
+      "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+      "point": "pong",
+      "kind": "unusable"
+     }
+    ],
+    "unapplied": [
+     "id-unused"
+    ],
+    "warnings": 1
+   }
+  },
+  {
+   "name": "a selector that matches two note-distinct keys is ambiguous: the rule fails and grants nothing, so the extra entry stays compared",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:8d23cb8811df74f174288022d9e8f59d1cd5eaa02bba989132a8c9d65ad0606f",
+     "body": {
+      "steps": [
+       {
+        "action": "call"
+       }
+      ],
+      "points": {
+       "p": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:8d23cb8811df74f174288022d9e8f59d1cd5eaa02bba989132a8c9d65ad0606f",
+     "point": "p",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "k",
+          1
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": true,
+     "messages": false
+    },
+    "rules": {
+     "k": {
+      "category": "must-change",
+      "selector": {
+       "scenario": "sha256:8d23cb8811df74f174288022d9e8f59d1cd5eaa02bba989132a8c9d65ad0606f",
+       "path": "p:$.result.ok{\"k\"}"
+      },
+      "expected": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "k",
+           2
+          ]
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:8d23cb8811df74f174288022d9e8f59d1cd5eaa02bba989132a8c9d65ad0606f",
+      "point": "p",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "k",
+           2
+          ],
+          [
+           {
+            "$string": "k",
+            "native": "char"
+           },
+           3
+          ]
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:8d23cb8811df74f174288022d9e8f59d1cd5eaa02bba989132a8c9d65ad0606f",
+      "point": "p",
+      "outcomes": [
+       {
+        "category": "must-change",
+        "status": "mismatch",
+        "rule_id": "k",
+        "path": "p:$.result.ok{\"k\"}",
+        "differences": [
+         {
+          "path": "p:$.result.ok",
+          "kind": "value"
+         }
+        ]
+       },
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "p:$.result.ok",
+          "kind": "value"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 1
+   }
+  },
+  {
+   "name": "an expectation equal to the baseline warns even when the invocation failed",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "body": {
+      "steps": [
+       {
+        "action": "request",
+        "input": "create"
+       },
+       {
+        "action": "request",
+        "input": "publish"
+       },
+       {
+        "action": "request",
+        "input": "read"
+       }
+      ],
+      "points": {
+       "created": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       },
+       "rejected": {
+        "after_step": 1,
+        "components": [
+         "result"
+        ]
+       },
+       "still": {
+        "after_step": 2,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+     "body": {
+      "steps": [
+       {
+        "action": "ping"
+       }
+      ],
+      "points": {
+       "pong": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "created",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          201
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-1"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "d"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "rejected",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          500
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-2"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "untitled"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+     "point": "still",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          200
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-3"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "draft"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+     "point": "pong",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "status",
+          200
+         ],
+         [
+          "headers",
+          {
+           "$map": [
+            [
+             "x-request-id",
+             "req-1"
+            ]
+           ]
+          }
+         ],
+         [
+          "body",
+          "pong"
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "drafts",
+    "version": 1,
+    "compare": {
+     "key_order": true,
+     "messages": false
+    },
+    "rules": {
+     "id-created": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-rejected": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-still": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "id-unused": {
+      "category": "out-of-scope",
+      "selector": {
+       "path": "nowhere:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      }
+     },
+     "status": {
+      "category": "must-change",
+      "selector": {
+       "scenario": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+       "path": "rejected:$.result.ok{\"status\"}"
+      },
+      "expected": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "status",
+           500
+          ]
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "reply": null,
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "created",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-created",
+        "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "not-run"
+       },
+       {
+        "category": "preserve",
+        "status": "not-run"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "rejected",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-rejected",
+        "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "not-run"
+       },
+       {
+        "category": "must-change",
+        "rule_id": "status",
+        "path": "rejected:$.result.ok{\"status\"}",
+        "status": "not-run"
+       },
+       {
+        "category": "preserve",
+        "status": "not-run"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
+      "point": "still",
+      "outcomes": [
+       {
+        "category": "out-of-scope",
+        "rule_id": "id-still",
+        "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
+        "status": "not-run"
+       },
+       {
+        "category": "preserve",
+        "status": "not-run"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:7482e23ce88972c59dd576d7c351aebf7b46acb920e9495183a75281bf19f399",
+      "point": "pong",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "not-run"
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [
+     "id-unused"
+    ],
+    "warnings": 1
+   }
+  }
+ ]
 }

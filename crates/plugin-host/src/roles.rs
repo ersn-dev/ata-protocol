@@ -1,25 +1,41 @@
+//! Stage-1 plugin roles behind the point-keyed role interface.
+//!
+//! Temporary adapter (listed in the P4 report): a Stage-1 trace case becomes a one-step,
+//! one-point scenario (`call` with the positional argument list as input, point
+//! `after-call` with `result` plus the trace's observations), and the scenario id serves
+//! as the Stage-1 case id on replay. The IDL a Stage-1 plugin needs for `scaffold` and
+//! `run` stays inside this crate; the kernel receives only unit ids.
+
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Component, Path, PathBuf},
     rc::Rc,
 };
 
 use ata_types::{
-    idl::{Idl, Unit},
-    json::parse_strict,
-    protocol::{Check, RoleError, RoleIdentity, RunCase, SourceRole, TargetRole},
-    trace::{Observation, Observed, Trace},
+    idl::Idl,
+    protocol::{Check, Recording, RoleError, RoleIdentity, SourceRole, TargetRole},
+    scenario::{ExecutionReply, Observation, Outcome, PointObservation, Scenario},
+    trace::{self, Trace},
+    value::{Data, Value},
 };
 use serde_json::{Value as Json, json};
 
 use crate::{Transport, failure, wire};
 
+/// Canonical IDL units by id, shared by the roles of one plugin process.
+pub(crate) type Units = Rc<RefCell<BTreeMap<String, Json>>>;
+
+const POINT: &str = "after-call";
+
 /// A negotiated plugin source role bound to a repository.
 pub struct PluginSource {
     transport: Rc<RefCell<Transport>>,
     identity: RoleIdentity,
+    lang: String,
     root: String,
+    units: Units,
 }
 
 /// A negotiated plugin target role bound to a repository and output workspace.
@@ -28,6 +44,8 @@ pub struct PluginTarget {
     identity: RoleIdentity,
     root: String,
     out: String,
+    units: Units,
+    source: Option<String>,
 }
 
 fn absolute_text(path: PathBuf) -> Result<String, RoleError> {
@@ -59,12 +77,16 @@ impl PluginSource {
     pub(crate) fn new(
         transport: Rc<RefCell<Transport>>,
         identity: RoleIdentity,
+        lang: String,
         root: PathBuf,
+        units: Units,
     ) -> Result<Self, RoleError> {
         Ok(Self {
             transport,
             identity,
+            lang,
             root: absolute_text(root)?,
+            units,
         })
     }
 }
@@ -74,15 +96,14 @@ impl SourceRole for PluginSource {
         self.identity.clone()
     }
 
-    fn discover(&mut self) -> Result<Idl, RoleError> {
-        self.transport.borrow_mut().call(
-            "source.discover",
-            json!({"role": self.identity.role, "root": self.root}),
-            |reply| {
-                let fields = wire::fields(&reply, &["idl"])?;
-                Idl::from_json(&fields["idl"]).map_err(|err| err.to_string())
-            },
-        )
+    fn discover(&mut self) -> Result<Vec<String>, RoleError> {
+        let idl = discover(
+            &self.transport,
+            &self.identity.role,
+            &self.root,
+            &self.units,
+        )?;
+        Ok(idl.units.into_iter().map(|unit| unit.id).collect())
     }
 
     fn revision(&mut self, unit: String) -> Result<String, RoleError> {
@@ -93,7 +114,34 @@ impl SourceRole for PluginSource {
         )
     }
 
-    fn record(&mut self, units: Vec<String>) -> Result<Vec<String>, RoleError> {
+    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, RoleError> {
+        // The Stage-1 invariants the kernel used to check now live here: each case's arity
+        // must match the discovered IDL unit and the trace language the source role's.
+        if units
+            .iter()
+            .any(|unit| !self.units.borrow().contains_key(unit))
+        {
+            discover(
+                &self.transport,
+                &self.identity.role,
+                &self.root,
+                &self.units,
+            )?;
+        }
+        let arity: HashMap<String, usize> = units
+            .iter()
+            .map(|unit| {
+                let params = self
+                    .units
+                    .borrow()
+                    .get(unit)
+                    .and_then(|u| u["params"].as_array().map(Vec::len));
+                params
+                    .map(|n| (unit.clone(), n))
+                    .ok_or_else(|| failure(format!("unit {unit:?} is not in the plugin's IDL")))
+            })
+            .collect::<Result<_, _>>()?;
+        let lang = self.lang.clone();
         let params = json!({"role": self.identity.role, "root": self.root, "units": units});
         self.transport
             .borrow_mut()
@@ -119,11 +167,116 @@ impl SourceRole for PluginSource {
                                 decoded.header.unit
                             ));
                         }
-                        Ok(text)
+                        if decoded.header.lang != lang {
+                            return Err("trace language disagrees with the source role".into());
+                        }
+                        if decoded
+                            .cases
+                            .iter()
+                            .any(|case| case.args.len() != arity[&unit])
+                        {
+                            return Err(format!(
+                                "trace case arity does not match the IDL for {unit:?}"
+                            ));
+                        }
+                        recording(decoded)
                     })
                     .collect()
             })
     }
+}
+
+fn discover(
+    transport: &Rc<RefCell<Transport>>,
+    role: &str,
+    root: &str,
+    units: &Units,
+) -> Result<Idl, RoleError> {
+    let idl = transport.borrow_mut().call(
+        "source.discover",
+        json!({"role": role, "root": root}),
+        |reply| {
+            let fields = wire::fields(&reply, &["idl"])?;
+            Idl::from_json(&fields["idl"]).map_err(|err| err.to_string())
+        },
+    )?;
+    let mut cache = units.borrow_mut();
+    for unit in &idl.units {
+        let json = serde_json::from_str(&unit.canonical).map_err(|err| failure(err.to_string()))?;
+        cache.insert(unit.id.clone(), json);
+    }
+    Ok(idl)
+}
+
+/// The argument list of a scenario in the exact one-call representation this adapter
+/// produces, or `None` for anything else (more steps, other actions or points).
+fn legacy_call(scenario: &Scenario) -> Option<&Json> {
+    let body = scenario.body.as_object()?;
+    let [step] = body.get("steps")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let points = body.get("points")?.as_object()?;
+    let decl = points.get(POINT).filter(|_| points.len() == 1)?;
+    let components = decl["components"].as_array()?;
+    let input = step.get("input")?;
+    (step.as_object()?.len() == 2
+        && step["action"] == "call"
+        && input.is_array()
+        && body.len() == 2
+        && decl["after_step"] == 0
+        && components.first().is_some_and(|c| c == "result"))
+    .then_some(input)
+}
+
+fn list(values: Vec<Value>) -> Value {
+    Value {
+        data: Data::List(values),
+        native: None,
+    }
+}
+
+/// Map each Stage-1 case to a one-point scenario and its observation.
+fn recording(trace: Trace) -> Result<Recording, String> {
+    let mut components = vec!["result".to_owned()];
+    components.extend(trace.header.observes.iter().cloned());
+    let points = json!({POINT: {"after_step": 0, "components": components}});
+    let mut scenarios = Vec::with_capacity(trace.cases.len());
+    let mut reply = ExecutionReply::default();
+    for case in trace.cases {
+        let body = json!({"steps": [{"action": "call", "input": list(case.args).to_json()}], "points": points});
+        let scenario = Scenario::from_body(body).map_err(|err| err.to_string())?;
+        reply.observations.push(PointObservation {
+            scenario_id: scenario.scenario_id.clone(),
+            point: POINT.into(),
+            observation: observation(case.observation),
+        });
+        scenarios.push(scenario);
+    }
+    Ok(Recording {
+        unit: trace.header.unit,
+        revision: trace.header.revision,
+        scenarios,
+        reply,
+    })
+}
+
+fn observation(observed: trace::Observation) -> Observation {
+    let mut observation = Observation {
+        result: Some(match observed.result {
+            trace::Outcome::Ok(value) => Outcome::Ok(value),
+            trace::Outcome::Error(info) => Outcome::Error(ata_types::scenario::ErrorInfo {
+                kind: info.kind,
+                message: info.message,
+                native: info.native,
+            }),
+        }),
+        values: BTreeMap::new(),
+    };
+    if let Some(after) = observed.after_args {
+        observation.values.insert("args_after".into(), list(after));
+    }
+    observation.values.extend(observed.channels);
+    observation
 }
 
 impl PluginTarget {
@@ -132,13 +285,33 @@ impl PluginTarget {
         identity: RoleIdentity,
         root: PathBuf,
         out: PathBuf,
+        units: Units,
+        source: Option<String>,
     ) -> Result<Self, RoleError> {
         Ok(Self {
             transport,
             identity,
             root: absolute_text(root)?,
             out: absolute_text(out)?,
+            units,
+            source,
         })
+    }
+
+    /// The Stage-1 IDL unit a plugin target expects, from this plugin's source role.
+    fn unit(&self, unit: &str) -> Result<Json, RoleError> {
+        if let Some(json) = self.units.borrow().get(unit) {
+            return Ok(json.clone());
+        }
+        let source = self.source.as_deref().ok_or_else(|| {
+            failure("a Stage-1 target needs the IDL from its own plugin's source role")
+        })?;
+        discover(&self.transport, source, &self.root, &self.units)?;
+        self.units
+            .borrow()
+            .get(unit)
+            .cloned()
+            .ok_or_else(|| failure(format!("unit {unit:?} is not in the plugin's IDL")))
     }
 
     fn build_revision(&self, method: &str, unit: String) -> Result<String, RoleError> {
@@ -159,8 +332,8 @@ impl TargetRole for PluginTarget {
         self.identity.checks.clone()
     }
 
-    fn scaffold(&mut self, unit: Unit) -> Result<Vec<String>, RoleError> {
-        let unit = parse_strict(&unit.canonical).map_err(|err| failure(err.to_string()))?;
+    fn scaffold(&mut self, unit: String) -> Result<Vec<String>, RoleError> {
+        let unit = self.unit(&unit)?;
         self.transport.borrow_mut().call(
             "target.scaffold",
             json!({"role": self.identity.role, "root": self.root, "out": self.out, "unit": unit}),
@@ -189,29 +362,32 @@ impl TargetRole for PluginTarget {
 
     fn run(
         &mut self,
-        unit: Unit,
+        unit: String,
         revision: String,
-        observes: Vec<String>,
-        cases: Vec<RunCase>,
-    ) -> Result<Vec<Observed>, RoleError> {
-        let unit = parse_strict(&unit.canonical).map_err(|err| failure(err.to_string()))?;
-        let lengths: HashMap<_, _> = cases
-            .iter()
-            .map(|c| (c.case_id.as_str(), c.args.len()))
-            .collect();
-        let cases = cases
-            .iter()
-            .map(|case| {
-                let mut input = json!({"case_id": case.case_id});
-                input["args"] = Json::Array(
-                    case.args
-                        .iter()
-                        .map(ata_types::value::Value::to_json)
-                        .collect(),
-                );
-                input
-            })
-            .collect();
+        scenarios: Vec<Scenario>,
+    ) -> Result<ExecutionReply, RoleError> {
+        let unit = self.unit(&unit)?;
+        let mut observes: Vec<String> = Vec::new();
+        let mut lengths = HashMap::new();
+        let mut cases = Vec::with_capacity(scenarios.len());
+        for scenario in &scenarios {
+            for point in scenario.points() {
+                for component in point.components {
+                    if component != "result" && !observes.contains(&component) {
+                        observes.push(component);
+                    }
+                }
+            }
+            let args = legacy_call(scenario).ok_or_else(|| {
+                failure(format!(
+                    "scenario {} is not a single Stage-1 call (one `call` step with a positional argument list and one after-call point after it); a Stage-1 target cannot run it",
+                    scenario.scenario_id
+                ))
+            })?;
+            let count = args.as_array().expect("checked list").len();
+            lengths.insert(scenario.scenario_id.clone(), count);
+            cases.push(json!({"case_id": scenario.scenario_id, "args": args}));
+        }
         let mut params = json!({"role": self.identity.role, "root": self.root, "out": self.out, "revision": revision, "observes": observes});
         params["unit"] = unit;
         params["cases"] = Json::Array(cases);
@@ -225,7 +401,8 @@ impl TargetRole for PluginTarget {
                 let rows = reply["observed"]
                     .as_array_mut()
                     .ok_or("expected an observed array")?;
-                rows.iter_mut()
+                let observations = rows
+                    .iter_mut()
                     .map(|row| {
                         let id = row
                             .as_object_mut()
@@ -235,22 +412,25 @@ impl TargetRole for PluginTarget {
                             Json::String(s) => s,
                             _ => return Err("case_id must be a string".into()),
                         };
-                        let observation = Observation::from_json(row, &observes)
+                        let observed = trace::Observation::from_json(row, &observes)
                             .map_err(|err| err.to_string())?;
-                        let length = lengths
-                            .get(id.as_str())
-                            .zip(observation.after_args.as_ref());
+                        let length = lengths.get(id.as_str()).zip(observed.after_args.as_ref());
                         if length.is_some_and(|(expected, after)| *expected != after.len()) {
                             return Err(format!(
                                 "observation {id:?} after.args has the wrong length"
                             ));
                         }
-                        Ok(Observed {
-                            case_id: id,
-                            observation,
+                        Ok(PointObservation {
+                            scenario_id: id,
+                            point: POINT.into(),
+                            observation: observation(observed),
                         })
                     })
-                    .collect()
+                    .collect::<Result<_, String>>()?;
+                Ok(ExecutionReply {
+                    observations,
+                    failures: Vec::new(),
+                })
             })
     }
 

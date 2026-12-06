@@ -1,14 +1,13 @@
 use super::*;
-use crate::idl::Unit;
 use crate::protocol::RoleIdentity;
 
 /// The transition body of a signed log line.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "event", rename_all = "kebab-case")]
 pub enum Event {
-    /// IDL publication.
+    /// Unit id publication.
     Discover(DiscoverEvent),
-    /// Trace publication.
+    /// Baseline publication.
     Record(RecordEvent),
     /// A proposal for user review.
     Propose(Proposal),
@@ -31,11 +30,16 @@ impl Event {
     /// Digests of objects to install before committing this event, in event order.
     pub fn artifact_digests(&self) -> Vec<String> {
         match self {
-            Self::Discover(event) => vec![event.idl_hash.clone()],
             Self::Record(event) => event
-                .traces
+                .baselines
                 .iter()
-                .map(|entry| entry.trace_hash.clone())
+                .map(|entry| entry.baseline.clone())
+                .collect(),
+            Self::Propose(proposal) => vec![proposal.artifact().to_owned()],
+            Self::Gate(gate) => [&gate.plan, &gate.observations, &gate.report]
+                .into_iter()
+                .flatten()
+                .cloned()
                 .collect(),
             _ => Vec::new(),
         }
@@ -45,19 +49,26 @@ impl Event {
         match self {
             Self::Discover(event) => {
                 require(utc(&event.at), "invalid UTC time")?;
-                require(is_digest(&event.idl_hash), "invalid IDL digest")
+                let mut units = BTreeSet::new();
+                require(
+                    event
+                        .units
+                        .iter()
+                        .all(|unit| !unit.is_empty() && units.insert(unit)),
+                    "discovered unit ids must be distinct and nonempty",
+                )
             }
             Self::Record(event) => {
                 require(utc(&event.at), "invalid UTC time")?;
                 let mut units = BTreeSet::new();
                 require(
-                    !event.traces.is_empty()
-                        && event.traces.iter().all(|entry| {
-                            is_digest(&entry.trace_hash)
+                    !event.baselines.is_empty()
+                        && event.baselines.iter().all(|entry| {
+                            is_digest(&entry.baseline)
                                 && units.insert(&entry.unit)
                                 && entry.approval.as_deref().is_none_or(proposal_id)
                         }),
-                    "invalid or duplicate trace commit",
+                    "invalid or duplicate baseline publication",
                 )
             }
             Self::Propose(p) => p.validate(),
@@ -347,9 +358,9 @@ fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::<T>::deserialize(deserializer)
 }
 
-/// Bind gate evidence to the exact unit, session, and negotiated roles.
+/// Bind gate evidence to the exact scope, session, and negotiated roles.
 pub fn verification_context(
-    unit: &Unit,
+    unit: &str,
     session: &Session,
     source: RoleIdentity,
     target: RoleIdentity,
@@ -359,7 +370,7 @@ pub fn verification_context(
         identity.observes.dedup();
         let mut json = serde_json::json!({
             "plugin": identity.plugin, "version": identity.version, "role": identity.role,
-            "lang": identity.lang, "observes": identity.observes,
+            "observes": identity.observes,
         });
         if target {
             identity.checks.sort_unstable();
@@ -369,7 +380,7 @@ pub fn verification_context(
         json
     }
     let json = serde_json::json!({
-        "unit": parse_strict(&unit.canonical).expect("a validated unit is JSON"),
+        "unit": unit,
         "session": session,
         "source": role(source, false),
         "target": role(target, true),

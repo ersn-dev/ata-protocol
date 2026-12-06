@@ -1,12 +1,11 @@
-//! Roles as the kernel sees them (ADR-018). `plugin-host` implements these traits over
-//! JSON-RPC; tests implement them in memory.
+//! Roles as the kernel sees them. Implementations live outside the kernel: the tool engine
+//! (`crates/engine`) and the Stage-1 plugin host. The kernel exchanges only scenarios and
+//! point-keyed observations with them, never execution instructions.
 
-use crate::idl::{Idl, Unit};
-use crate::trace::Observed;
-use crate::value::Value;
+use crate::scenario::{ExecutionReply, Scenario};
 
 /// A role failed (build error, crash, malformed reply, timeout), as opposed to the program
-/// under test raising, which is an [`crate::trace::Outcome::Error`].
+/// under test raising, which is an observed `result.error`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleError {
     /// What went wrong.
@@ -16,17 +15,15 @@ pub struct RoleError {
 /// A role's negotiated identity and declared verification capabilities.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleIdentity {
-    /// The installed plugin name.
+    /// The installed tool or plugin name.
     pub plugin: String,
-    /// The negotiated plugin version.
+    /// The negotiated version.
     pub version: String,
-    /// The selected role id.
+    /// The selected side identifier.
     pub role: String,
-    /// The role's language.
-    pub lang: String,
-    /// Required check ids; empty for a source role.
+    /// Required check ids; empty for the original side.
     pub checks: Vec<String>,
-    /// Supported observation names; empty for a source role.
+    /// Supported observation component names; empty for the original side.
     pub observes: Vec<String>,
 }
 
@@ -35,19 +32,10 @@ pub fn is_selector(name: &str) -> bool {
     !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
 }
 
-/// One case sent to a runner: inputs only, never expected results.
-#[derive(Debug, Clone)]
-pub struct RunCase {
-    /// The case id from the trace.
-    pub case_id: String,
-    /// Positional arguments.
-    pub args: Vec<Value>,
-}
-
 /// One target check result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
-    /// Check id, as declared in the plugin manifest.
+    /// Check id, as declared in the manifest.
     pub id: String,
     /// Whether it passed.
     pub passed: bool,
@@ -55,40 +43,53 @@ pub struct Check {
     pub detail: Option<String>,
 }
 
-/// A source role bound to a repository.
-pub trait SourceRole {
-    /// The selected source role's identity.
-    fn identity(&self) -> RoleIdentity;
-
-    /// `source.discover`.
-    fn discover(&mut self) -> Result<Idl, RoleError>;
-    /// `source.revision` of one unit.
-    fn revision(&mut self, unit: String) -> Result<String, RoleError>;
-    /// `source.record`: one JSONL trace text per requested unit, in request order.
-    fn record(&mut self, units: Vec<String>) -> Result<Vec<String>, RoleError>;
+/// One original-side recording of a scope: the scenarios executed and the raw reply.
+/// The kernel, not the role, checks completeness and builds the baseline set.
+#[derive(Debug, Clone)]
+pub struct Recording {
+    /// The scope recorded.
+    pub unit: String,
+    /// The original side's revision of everything the recording depends on.
+    pub revision: String,
+    /// The scenarios executed, in pool order.
+    pub scenarios: Vec<Scenario>,
+    /// The engine reply.
+    pub reply: ExecutionReply,
 }
 
-/// A target role bound to a repository and a target workspace.
+/// The original side bound to a repository.
+pub trait SourceRole {
+    /// The selected original side's identity.
+    fn identity(&self) -> RoleIdentity;
+
+    /// Distinct opaque unit ids for the pinned session; no interface description.
+    fn discover(&mut self) -> Result<Vec<String>, RoleError>;
+    /// The original revision of one unit.
+    fn revision(&mut self, unit: String) -> Result<String, RoleError>;
+    /// Execute each unit's scenario pool on the original, in request order.
+    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, RoleError>;
+}
+
+/// The port side bound to a repository and a target workspace.
 pub trait TargetRole {
-    /// The selected target role's identity and required capabilities.
+    /// The selected target's identity and required capabilities.
     fn identity(&self) -> RoleIdentity;
 
     /// Check ids the manifest declares required.
     fn required_checks(&self) -> Vec<String>;
-    /// `target.scaffold`: create only missing files and list the unit's files relative to `out`.
-    fn scaffold(&mut self, unit: Unit) -> Result<Vec<String>, RoleError>;
-    /// `target.revision` of one unit.
+    /// Create only missing files and list the unit's files relative to `out`.
+    fn scaffold(&mut self, unit: String) -> Result<Vec<String>, RoleError>;
+    /// The target revision of one unit.
     fn revision(&mut self, unit: String) -> Result<String, RoleError>;
-    /// `target.prepare`: build, returning the revision built.
+    /// Prepare (build), returning the revision prepared.
     fn prepare(&mut self, unit: String) -> Result<String, RoleError>;
-    /// `target.run` at `revision`: [`Observed`] entries in runner order.
+    /// Execute the given scenarios on the port at `revision`. Inputs only.
     fn run(
         &mut self,
-        unit: Unit,
+        unit: String,
         revision: String,
-        observes: Vec<String>,
-        cases: Vec<RunCase>,
-    ) -> Result<Vec<Observed>, RoleError>;
-    /// `target.check` at `revision`.
+        scenarios: Vec<Scenario>,
+    ) -> Result<ExecutionReply, RoleError>;
+    /// Target checks at `revision`.
     fn check(&mut self, unit: String, revision: String) -> Result<Vec<Check>, RoleError>;
 }

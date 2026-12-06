@@ -1,124 +1,102 @@
-//! Runs the language-independent ADR-020 cases against the comparator interface.
+//! Runs the language-independent ADR-020 point-keyed cases against the comparator interface.
 
 use ata_compare::BuiltinComparator;
-use ata_types::compare::{
-    Acceptance, CaseReport, Comparator, CompareReport, CompareRequest, Diff, DiffKind, Status,
-};
-use ata_types::json::parse_strict;
-use ata_types::trace::{Observation, Observed, Trace};
+use ata_types::baseline::BaselineSet;
+use ata_types::compare::{Comparator, CompareRequest, DiffKind, Status, diff_json};
+use ata_types::contract::Contract;
+use ata_types::json::{parse_strict, serde_json::Value, serde_json::json};
+use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
 
 #[test]
 fn builtin_satisfies_comparator_contract() {
     comparator_contract(&BuiltinComparator);
 }
 
+fn records(list: &Value, standalone: bool) -> Vec<PointObservation> {
+    list.as_array()
+        .expect("record list")
+        .iter()
+        .map(|record| PointObservation::from_json(record, standalone).expect("valid record"))
+        .collect()
+}
+
 fn comparator_contract(comparator: &dyn Comparator) {
-    let mut fixture = parse_strict(include_str!("../../../conformance/compare/cases.json"))
+    let fixture = parse_strict(include_str!("../../../conformance/compare/cases.json"))
         .expect("fixture is JSON");
-    for case in fixture["cases"].as_array_mut().expect("case list") {
-        let trace: Trace = case["trace"]
-            .as_str()
-            .expect("trace text")
-            .parse()
-            .expect("valid trace");
-        let observed = case["observed"]
-            .as_array_mut()
-            .expect("observations")
-            .iter_mut()
-            .map(|entry| {
-                let id = entry
-                    .as_object_mut()
-                    .expect("observation object")
-                    .remove("case_id")
-                    .expect("case id");
-                let observation = Observation::from_json(entry, &trace.header.observes)
-                    .expect("valid observation");
-                Observed {
-                    case_id: id.as_str().expect("observation case id").to_owned(),
-                    observation,
-                }
-            })
-            .collect();
-        let accepted = case["accepted"]
+    for case in fixture["cases"].as_array().expect("case list") {
+        let name = case["name"].as_str().expect("name");
+        let scenarios = case["scenarios"]
             .as_array()
-            .expect("acceptance list")
+            .expect("scenarios")
             .iter()
-            .map(|acceptance| Acceptance {
-                case_id: acceptance["case_id"]
-                    .as_str()
-                    .expect("approved case id")
-                    .to_owned(),
-                observation_digest: acceptance["observation_digest"]
-                    .as_str()
-                    .expect("approved digest")
-                    .to_owned(),
-            })
+            .map(|s| Scenario::from_json(s).expect("valid scenario"))
             .collect();
-        let expected = &case["expected"];
-        let cases = expected["cases"]
-            .as_array()
-            .expect("case reports")
+        let baseline = BaselineSet::build(
+            "unit".into(),
+            "r".into(),
+            scenarios,
+            ExecutionReply {
+                observations: records(&case["baseline"], false),
+                failures: Vec::new(),
+            },
+        )
+        .expect("valid baseline");
+        let contract = Contract::from_json(&case["contract"]).expect("valid contract");
+        let reply = (!case["reply"].is_null()).then(|| ExecutionReply {
+            observations: records(&case["reply"]["observations"], true),
+            failures: case["reply"]["failures"]
+                .as_array()
+                .expect("failures")
+                .iter()
+                .map(|f| Failure {
+                    scenario_id: f["scenario_id"].as_str().unwrap().to_owned(),
+                    reason: f["reason"].as_str().unwrap().to_owned(),
+                })
+                .collect(),
+        });
+        let report = comparator.compare(CompareRequest {
+            plan: baseline.plan(),
+            contract,
+            reply,
+        });
+        let points: Vec<Value> = report
+            .points
             .iter()
-            .map(|case| {
-                let status = match case["status"].as_str().expect("status") {
-                    "match" => Status::Match,
-                    "mismatch" => Status::Mismatch,
-                    "accepted" => Status::Accepted,
-                    status => panic!("unknown status {status}"),
-                };
-                let diffs = case["diffs"]
-                    .as_array()
-                    .expect("diffs")
+            .map(|point| {
+                let outcomes: Vec<Value> = point
+                    .outcomes
                     .iter()
-                    .map(|diff| {
-                        let kind = match diff["kind"].as_str().expect("diff kind") {
-                            "type" => DiffKind::Type,
-                            "value" => DiffKind::Value,
-                            "missing" => DiffKind::Missing,
-                            "extra" => DiffKind::Extra,
-                            "length" => DiffKind::Length,
-                            "error_kind" => DiffKind::ErrorKind,
-                            "message" => DiffKind::Message,
-                            kind => panic!("unknown diff kind {kind}"),
-                        };
-                        Diff {
-                            kind,
-                            path: diff["path"].as_str().expect("diff path").to_owned(),
-                            expected: diff
-                                .get("expected")
-                                .map(|text| text.as_str().expect("expected text").to_owned()),
-                            actual: diff
-                                .get("actual")
-                                .map(|text| text.as_str().expect("actual text").to_owned()),
+                    .map(|o| {
+                        let mut entry =
+                            json!({"category": o.category.as_str(), "status": o.status.as_str()});
+                        if let Some(id) = &o.rule_id {
+                            entry["rule_id"] = json!(id);
                         }
+                        if let Some(path) = &o.path {
+                            entry["path"] = json!(path);
+                        }
+                        if !o.differences.is_empty() {
+                            entry["differences"] =
+                                Value::Array(o.differences.iter().map(diff_json).collect());
+                        }
+                        entry
                     })
                     .collect();
-                CaseReport {
-                    case_id: case["case_id"].as_str().expect("report case id").to_owned(),
-                    status,
-                    diffs,
-                }
+                json!({"scenario_id": point.scenario_id, "point": point.point, "outcomes": outcomes})
             })
             .collect();
-        let ids = |name: &str| {
-            expected[name]
-                .as_array()
-                .expect("case ids")
-                .iter()
-                .map(|id| id.as_str().expect("case id").to_owned())
-                .collect()
-        };
-        let expected = CompareReport {
-            cases,
-            unexpected: ids("unexpected"),
-            stale_accepts: ids("stale_accepts"),
-        };
-        let actual = comparator.compare(CompareRequest {
-            trace,
-            observed,
-            accepted,
+        let unexpected: Vec<Value> = report
+            .unexpected
+            .iter()
+            .map(|u| json!({"scenario_id": u.scenario_id, "point": u.point, "kind": u.kind.as_str()}))
+            .collect();
+        let actual = json!({
+            "points": points,
+            "unexpected": unexpected,
+            "unapplied": report.unapplied,
+            "warnings": report.warnings.len(),
         });
-        assert_eq!(actual, expected, "{}", case["name"]);
+        assert_eq!(actual, case["expected"], "{name}");
     }
 }
 
@@ -127,29 +105,46 @@ fn comparison_retains_differences_at_the_nesting_floor() {
     let depth = 1019;
     let open = "[".repeat(depth);
     let close = "]".repeat(depth);
-    let trace: Trace = format!(
-        "{{\"schema\":\"urn:ata-protocol:schema:trace:0\",\"unit\":\"unit\",\"source\":{{\"lang\":\"fixture\",\"revision\":\"one\"}},\"compare\":{{\"key_order\":false,\"messages\":false}},\"observes\":[]}}\n{{\"args\":[],\"result\":{{\"ok\":{open}1{close}}}}}\n"
-    ).parse().expect("valid deep trace");
-    let json = parse_strict(&format!("{{\"result\":{{\"ok\":{open}2{close}}}}}"))
-        .expect("valid deep JSON");
-    let actual = Observation::from_json(&json, &[]).expect("valid deep observation");
-    let case_id = trace.cases[0].case_id();
+    let scenario = Scenario::from_body(json!({
+        "steps": [{"action": "call"}],
+        "points": {"p": {"after_step": 0, "components": ["result"]}}
+    }))
+    .unwrap();
+    let observation = |n: u8| {
+        Observation::from_json(
+            &parse_strict(&format!("{{\"result\":{{\"ok\":{open}{n}{close}}}}}")).unwrap(),
+        )
+        .unwrap()
+    };
+    let record = |n| PointObservation {
+        scenario_id: scenario.scenario_id.clone(),
+        point: "p".into(),
+        observation: observation(n),
+    };
+    let baseline = BaselineSet::build(
+        "unit".into(),
+        "r".into(),
+        vec![scenario.clone()],
+        ExecutionReply {
+            observations: vec![record(1)],
+            failures: Vec::new(),
+        },
+    )
+    .unwrap();
     let report = BuiltinComparator.compare(CompareRequest {
-        trace,
-        observed: vec![Observed {
-            case_id,
-            observation: actual,
-        }],
-        accepted: Vec::new(),
+        plan: baseline.plan(),
+        contract: Contract::implicit("unit"),
+        reply: Some(ExecutionReply {
+            observations: vec![record(2)],
+            failures: Vec::new(),
+        }),
     });
-    assert_eq!(report.cases[0].status, Status::Mismatch);
+    let outcome = &report.points[0].outcomes[0];
+    assert_eq!(outcome.status, Status::Mismatch);
+    assert_eq!(outcome.differences.len(), 1);
     assert_eq!(
-        report.cases[0].diffs,
-        [Diff {
-            path: format!("$.result.ok{}", "[0]".repeat(depth)),
-            kind: DiffKind::Value,
-            expected: Some("1".to_owned()),
-            actual: Some("2".to_owned()),
-        }]
+        outcome.differences[0].path,
+        format!("p:$.result.ok{}", "[0]".repeat(depth))
     );
+    assert_eq!(outcome.differences[0].kind, DiffKind::Value);
 }

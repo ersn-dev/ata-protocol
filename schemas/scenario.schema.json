@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ata-protocol:schema:scenario:0",
+  "title": "ATA scenario, pool entry or point observation",
+  "oneOf": [
+    {"$ref": "#/$defs/scenario"},
+    {"$ref": "#/$defs/observationRecord"}
+  ],
+  "$defs": {
+    "version": {"const": "urn:ata-protocol:schema:scenario:0"},
+    "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"},
+    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])"},
+    "extensionName": {"type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])"},
+    "extensions": {
+      "patternProperties": {"^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true}
+    },
+    "nonnegativeInteger": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "value": {"$ref": "urn:ata-protocol:schema:value:0"},
+    "scenario": {
+      "$ref": "#/$defs/extensions",
+      "type": "object",
+      "required": ["schema", "scenario_id", "body"],
+      "properties": {
+        "schema": {"$ref": "#/$defs/version"},
+        "scenario_id": {"$ref": "#/$defs/digest"},
+        "body": {"$ref": "#/$defs/body"},
+        "provenance": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/provenance"}
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "body": {
+      "$ref": "#/$defs/extensions",
+      "type": "object",
+      "required": ["steps", "points"],
+      "properties": {
+        "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/step"}},
+        "points": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/name"},
+          "additionalProperties": {"$ref": "#/$defs/point"}
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "step": {
+      "$ref": "#/$defs/extensions",
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": {"$ref": "#/$defs/name"},
+        "input": {"$ref": "#/$defs/value"}
+      },
+      "unevaluatedProperties": false
+    },
+    "point": {
+      "$ref": "#/$defs/extensions",
+      "type": "object",
+      "required": ["after_step", "components"],
+      "properties": {
+        "after_step": {"$ref": "#/$defs/nonnegativeInteger"},
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "anyOf": [
+              {"enum": ["result", "args_after", "stdout"]},
+              {"$ref": "#/$defs/extensionName"}
+            ]
+          }
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "producer": {
+      "$ref": "#/$defs/extensions",
+      "type": "object",
+      "required": ["name", "version", "digest"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "version": {"type": "string", "minLength": 1},
+        "digest": {"$ref": "#/$defs/digest"}
+      },
+      "unevaluatedProperties": false
+    },
+    "provenance": {
+      "$ref": "#/$defs/extensions",
+      "type": "object",
+      "required": ["producer", "seed"],
+      "properties": {
+        "producer": {"$ref": "#/$defs/producer"},
+        "seed": {"anyOf": [{"$ref": "#/$defs/nonnegativeInteger"}, {"type": "null"}]}
+      },
+      "unevaluatedProperties": false
+    },
+    "embeddedScenario": {
+      "$comment": "A scenario inside another document (baseline set, engine request): no schema or provenance.",
+      "type": "object",
+      "required": ["scenario_id", "body"],
+      "properties": {
+        "scenario_id": {"$ref": "#/$defs/digest"},
+        "body": {"$ref": "#/$defs/body"}
+      },
+      "additionalProperties": false
+    },
+    "embeddedObservation": {
+      "$comment": "A point observation inside another document: no schema member.",
+      "type": "object",
+      "required": ["scenario_id", "point", "observation"],
+      "properties": {
+        "scenario_id": {"$ref": "#/$defs/digest"},
+        "point": {"$ref": "#/$defs/name"},
+        "observation": {"$ref": "#/$defs/observation"}
+      },
+      "additionalProperties": false
+    },
+    "observationRecord": {
+      "$ref": "#/$defs/extensions",
+      "type": "object",
+      "required": ["schema", "scenario_id", "point", "observation"],
+      "properties": {
+        "schema": {"$ref": "#/$defs/version"},
+        "scenario_id": {"$ref": "#/$defs/digest"},
+        "point": {"$ref": "#/$defs/name"},
+        "observation": {"$ref": "#/$defs/observation"}
+      },
+      "unevaluatedProperties": false
+    },
+    "observation": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "result": {"$ref": "#/$defs/result"},
+        "args_after": {"$ref": "#/$defs/value"},
+        "stdout": {"$ref": "#/$defs/value"}
+      },
+      "patternProperties": {"^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {"$ref": "#/$defs/value"}},
+      "additionalProperties": false
+    },
+    "result": {
+      "$ref": "#/$defs/extensions",
+      "type": "object",
+      "oneOf": [{"required": ["ok"]}, {"required": ["error"]}],
+      "properties": {
+        "ok": {"$ref": "#/$defs/value"},
+        "error": {"$ref": "#/$defs/error"}
+      },
+      "unevaluatedProperties": false
+    },
+    "error": {
+      "$ref": "#/$defs/extensions",
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"anyOf": [{"const": "error"}, {"$ref": "#/$defs/extensionName"}]},
+        "message": {"type": "string"},
+        "native": {"type": "string"}
+      },
+      "unevaluatedProperties": false
+    }
+  }
+}

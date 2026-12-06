@@ -12,11 +12,10 @@ use std::{
 
 use ata_plugin_host::{Manifest, Plugin};
 use ata_types::{
-    idl::Unit,
     json::{parse_strict, serde_json},
-    protocol::{RoleIdentity, RunCase, SourceRole, TargetRole},
-    trace::{Outcome, Trace},
-    value::{MAX_DEPTH, Value},
+    protocol::{Recording, RoleIdentity, SourceRole, TargetRole},
+    scenario::{Outcome, Scenario},
+    value::MAX_DEPTH,
 };
 use serde_json::{Value as Json, json};
 
@@ -47,54 +46,59 @@ fn plugin(root: &Path) -> Plugin {
     Plugin::spawn_with_timeout(manifest, root.to_owned(), WAIT).unwrap()
 }
 
-fn source_contract(source: &mut impl SourceRole, root: &Path) -> (Unit, Trace) {
+fn result_ok(recording: &Recording) -> Json {
+    recording.reply.observations[0].observation.to_json()["result"]["ok"].clone()
+}
+
+fn source_contract(source: &mut impl SourceRole, root: &Path) -> (String, Recording) {
     assert_eq!(
         source.identity(),
         RoleIdentity {
             plugin: "fake".into(),
             version: "0.1.0".into(),
             role: "fake-src".into(),
-            lang: "fake".into(),
             checks: vec![],
             observes: vec![],
         }
     );
-    let mut idl = source.discover().unwrap();
-    assert_eq!(idl.units.len(), 1);
-    let unit = idl.units.pop().unwrap();
-    assert_eq!(unit.id, "inc");
-    assert_eq!(unit.params[0].name, "n");
-    let revision = source.revision(unit.id.clone()).unwrap();
-    let first = source.record(vec![unit.id.clone()]).unwrap();
+    let units = source.discover().unwrap();
+    assert_eq!(units, ["inc"]);
+    let unit = units[0].clone();
+    let revision = source.revision(unit.clone()).unwrap();
+    let mut first = source.record(vec![unit.clone()]).unwrap();
     assert_eq!(first.len(), 1);
-    let trace: Trace = first[0].parse().unwrap();
-    assert_eq!(trace.header.unit, unit.id);
-    assert_eq!(trace.header.revision, revision);
-    assert_eq!(trace.header.observes, ["args_after", "stdout"]);
-    assert_eq!(trace.cases[0].args[0].to_canonical(), "1");
-    assert_eq!(trace.cases[0].observation.to_json()["result"]["ok"], 2);
-    assert_eq!(source.record(vec![unit.id.clone()]).unwrap(), first);
+    let recording = first.pop().unwrap();
+    assert_eq!(recording.unit, unit);
+    assert_eq!(recording.revision, revision);
+    // One Stage-1 case becomes a one-step scenario with one point.
+    let points = recording.scenarios[0].points();
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].components, ["result", "args_after", "stdout"]);
+    assert_eq!(recording.scenarios[0].body["steps"][0]["input"], json!([1]));
+    assert_eq!(result_ok(&recording), 2);
+    let again = source.record(vec![unit.clone()]).unwrap();
+    assert_eq!(
+        again[0].scenarios[0].scenario_id,
+        recording.scenarios[0].scenario_id
+    );
 
     let changed = UNITS.replace(r#""ok": 2"#, r#""ok": 3"#);
     fs::write(root.join("fake/units.json"), changed).unwrap();
-    let new_revision = source.revision(unit.id.clone()).unwrap();
+    let new_revision = source.revision(unit.clone()).unwrap();
     assert_ne!(new_revision, revision);
-    let changed: Trace = source.record(vec![unit.id.clone()]).unwrap()[0]
-        .parse()
-        .unwrap();
-    assert_eq!(changed.header.revision, new_revision);
-    assert_eq!(changed.cases[0].observation.to_json()["result"]["ok"], 3);
-    (unit, trace)
+    let changed = source.record(vec![unit.clone()]).unwrap().remove(0);
+    assert_eq!(changed.revision, new_revision);
+    assert_eq!(result_ok(&changed), 3);
+    (unit, recording)
 }
 
-fn target_contract(target: &mut impl TargetRole, out: &Path, unit: Unit, trace: &Trace) {
+fn target_contract(target: &mut impl TargetRole, out: &Path, unit: String, recording: &Recording) {
     assert_eq!(
         target.identity(),
         RoleIdentity {
             plugin: "fake".into(),
             version: "0.1.0".into(),
             role: "fake-dst".into(),
-            lang: "fake".into(),
             checks: vec!["format".into()],
             observes: vec!["args_after".into(), "stdout".into()],
         }
@@ -107,19 +111,10 @@ fn target_contract(target: &mut impl TargetRole, out: &Path, unit: Unit, trace: 
         parse_strict(&fs::read_to_string(&path).unwrap()).unwrap(),
         json!({"unit":"inc","table":[]})
     );
-    let stub = target.prepare(unit.id.clone()).unwrap();
-    let cases = || {
-        let case = &trace.cases[0];
-        vec![RunCase {
-            case_id: case.case_id(),
-            args: case.args.clone(),
-        }]
-    };
-    let observes = &trace.header.observes;
-    let unknown = target
-        .run(unit.clone(), stub.clone(), observes.clone(), cases())
-        .unwrap();
-    let Outcome::Error(err) = &unknown[0].observation.result else {
+    let stub = target.prepare(unit.clone()).unwrap();
+    let scenarios = || vec![recording.scenarios[0].clone()];
+    let unknown = target.run(unit.clone(), stub.clone(), scenarios()).unwrap();
+    let Some(Outcome::Error(err)) = &unknown.observations[0].observation.result else {
         panic!("missing program error")
     };
     assert_eq!(err.message.as_deref(), Some("not ported"));
@@ -128,30 +123,32 @@ fn target_contract(target: &mut impl TargetRole, out: &Path, unit: Unit, trace: 
     assert_eq!(target.scaffold(unit.clone()).unwrap(), files);
     assert_eq!(fs::read(&path).unwrap(), PORT.as_bytes());
     let stale = target
-        .run(unit.clone(), stub.clone(), observes.clone(), cases())
+        .run(unit.clone(), stub.clone(), scenarios())
         .unwrap_err();
     assert!(stale.message.contains("stale target revision"));
-    let revision = target.prepare(unit.id.clone()).unwrap();
+    let revision = target.prepare(unit.clone()).unwrap();
     assert_ne!(revision, stub);
-    assert_eq!(target.revision(unit.id.clone()).unwrap(), revision);
+    assert_eq!(target.revision(unit.clone()).unwrap(), revision);
     let replay = target
-        .run(unit.clone(), revision.clone(), observes.clone(), cases())
+        .run(unit.clone(), revision.clone(), scenarios())
         .unwrap();
-    assert_eq!(replay.len(), 1);
-    assert_eq!(replay[0].case_id, trace.cases[0].case_id());
+    assert_eq!(replay.observations.len(), 1);
+    let record = &replay.observations[0];
+    assert_eq!(record.scenario_id, recording.scenarios[0].scenario_id);
+    assert_eq!(record.point, "after-call");
     assert_eq!(
-        replay[0].observation.digest(),
-        trace.cases[0].observation.digest()
+        record.observation.to_json(),
+        recording.reply.observations[0].observation.to_json()
     );
-    assert!(target.check(unit.id.clone(), revision).unwrap()[0].passed);
+    assert!(target.check(unit.clone(), revision).unwrap()[0].passed);
 
     fs::write(
         &path,
         r#"{"unit":"inc","table":[{"args":[1],"observation":{"result":{"ok":2,"ok":3}}}]}"#,
     )
     .unwrap();
-    let revision = target.prepare(unit.id.clone()).unwrap();
-    let checks = target.check(unit.id, revision).unwrap();
+    let revision = target.prepare(unit.clone()).unwrap();
+    let checks = target.check(unit, revision).unwrap();
     assert_eq!(checks[0].id, "format");
     assert!(!checks[0].passed);
     assert!(checks[0].detail.as_deref().unwrap().contains("duplicate"));
@@ -170,27 +167,6 @@ fn negotiated_observations_must_match_the_manifest() {
 }
 
 #[test]
-fn scaffold_rejects_an_unknown_nested_type_without_writing() {
-    let repo = repository();
-    let plugin = plugin(repo.path());
-    let out = repo.path().join("port");
-    let mut target = plugin
-        .target("fake-dst".into(), repo.path().to_owned(), out.clone())
-        .unwrap();
-    let unit = Unit::from_json(&json!({
-        "id":"inc", "kind":"function", "params":[],
-        "returns":{"type":"list", "items":{"type":"unknown"}}
-    }))
-    .unwrap();
-    let err = target.scaffold(unit).unwrap_err();
-    assert!(
-        err.message.contains("unsupported_interface") && err.message.contains("\"unknown\""),
-        "{err:?}"
-    );
-    assert!(!out.exists());
-}
-
-#[test]
 fn adapters_satisfy_the_role_contracts() {
     let repo = repository();
     let root = repo.path().to_owned();
@@ -200,8 +176,8 @@ fn adapters_satisfy_the_role_contracts() {
     let mut target = plugin
         .target("fake-dst".into(), root.clone(), out.clone())
         .unwrap();
-    let (unit, trace) = source_contract(&mut source, &root);
-    target_contract(&mut target, &out, unit, &trace);
+    let (unit, recording) = source_contract(&mut source, &root);
+    target_contract(&mut target, &out, unit, &recording);
 }
 
 #[test]
@@ -215,22 +191,23 @@ fn deeply_nested_arg_survives_both_rpc_envelopes() {
         .unwrap()
         .discover()
         .unwrap()
-        .units
         .remove(0);
     let mut target = plugin.target("fake-dst".into(), root, out.clone()).unwrap();
     target.scaffold(unit.clone()).unwrap();
-    let revision = target.prepare(unit.id.clone()).unwrap();
-    let text = format!("{}null{}", "[".repeat(MAX_DEPTH), "]".repeat(MAX_DEPTH));
-    let arg: Value = text.parse().unwrap();
-    let cases = vec![RunCase {
-        case_id: "deep".into(),
-        args: vec![arg],
-    }];
-    let replay = target
-        .run(unit, revision, vec!["args_after".into()], cases)
-        .unwrap();
-    let args = replay[0].observation.after_args.as_ref().unwrap();
-    assert_eq!(args[0].to_canonical(), text);
+    let revision = target.prepare(unit.clone()).unwrap();
+    let text = format!(
+        "{}null{}",
+        "[".repeat(MAX_DEPTH - 1),
+        "]".repeat(MAX_DEPTH - 1)
+    );
+    let scenario = Scenario::from_body(json!({
+        "steps": [{"action": "call", "input": [parse_strict(&text).unwrap()]}],
+        "points": {"after-call": {"after_step": 0, "components": ["result", "args_after"]}}
+    }))
+    .unwrap();
+    let replay = target.run(unit, revision, vec![scenario]).unwrap();
+    let args = &replay.observations[0].observation.values["args_after"];
+    assert_eq!(args.to_canonical(), format!("[{text}]"));
 }
 
 #[test]
@@ -320,4 +297,41 @@ fn invalid_params_and_unknown_method_are_rpc_errors() {
         .collect();
     assert_eq!(replies[1]["error"]["code"], -32601);
     assert_eq!(replies[2]["error"]["code"], -32602);
+}
+
+#[test]
+fn stage1_target_refuses_anything_but_one_call() {
+    // P4 review finding 2: a truncated replay must not answer a longer scenario.
+    let repo = repository();
+    let root = repo.path().to_owned();
+    let out = root.join("port");
+    let plugin = plugin(&root);
+    let mut target = plugin.target("fake-dst".into(), root, out.clone()).unwrap();
+    target.scaffold("inc".into()).unwrap();
+    fs::write(out.join("fa9383a4bc9106e8f9d975a803a6f700.json"), PORT).unwrap();
+    let revision = target.prepare("inc".into()).unwrap();
+    let two_steps = Scenario::from_body(json!({
+        "steps": [{"action": "call", "input": [1]}, {"action": "call", "input": [2]}],
+        "points": {"after-call": {"after_step": 1, "components": ["result"]}}
+    }))
+    .unwrap();
+    let err = target
+        .run("inc".into(), revision, vec![two_steps])
+        .unwrap_err();
+    assert!(err.message.contains("not a single Stage-1 call"), "{err:?}");
+}
+
+#[test]
+fn stage1_source_rejects_wrong_arity_traces() {
+    // P4 review finding 11: the adapter keeps the Stage-1 arity invariant.
+    let repo = repository();
+    let units = UNITS.replace(r#""args": [1]"#, r#""args": [1, 2]"#);
+    assert_ne!(units, UNITS);
+    fs::write(repo.path().join("fake/units.json"), units).unwrap();
+    let plugin = plugin(repo.path());
+    let mut source = plugin
+        .source("fake-src".into(), repo.path().to_owned())
+        .unwrap();
+    let err = source.record(vec!["inc".into()]).unwrap_err();
+    assert!(err.message.contains("arity"), "{err:?}");
 }

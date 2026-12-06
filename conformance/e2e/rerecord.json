@@ -1,51 +1,265 @@
 {
-  "$comment": "Returning to a baseline's original digest must not make its previously consumed re-record approval reusable.",
-  "source": {"units":[{"id":"inc","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true},"cases":[{"args":[1],"result":{"ok":2}}]}]},
+  "$comment": "Replacing a baseline stages the candidate as a re-record proposal; a later record publishes exactly the approved candidate. Every replacement needs a fresh approval, even for identical content.",
+  "source": {
+    "units": [
+      {
+        "id": "inc",
+        "params": [
+          {
+            "name": "n",
+            "type": {
+              "type": "int",
+              "bits": 32,
+              "signed": true
+            }
+          }
+        ],
+        "returns": {
+          "type": "int",
+          "bits": 32,
+          "signed": true
+        },
+        "cases": [
+          {
+            "args": [
+              1
+            ],
+            "result": {
+              "ok": 2
+            }
+          }
+        ]
+      }
+    ]
+  },
   "steps": [
     {
-      "argv": ["init","--source","fake:fake-src","--target","fake:fake-dst","--out","port","--json"], "exit": 0,
-      "json": {"session":{"schema":"urn:ata-protocol:schema:session:0","repo_id":"$repo_id","source":{"plugin":"fake","role":"fake-src"},"target":{"plugin":"fake","role":"fake-dst"},"out":"port"}}
+      "argv": [
+        "init",
+        "--source",
+        "fake:fake-src",
+        "--target",
+        "fake:fake-dst",
+        "--out",
+        "port",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "session": {
+          "out": "port",
+          "repo_id": "$repo_id",
+          "schema": "urn:ata-protocol:schema:session:0",
+          "source": {
+            "plugin": "fake",
+            "role": "fake-src"
+          },
+          "target": {
+            "plugin": "fake",
+            "role": "fake-dst"
+          }
+        }
+      }
     },
     {
-      "argv": ["discover","--json"], "exit": 0,
-      "json": {"idl":{"schema":"urn:ata-protocol:schema:idl:0","units":[{"id":"inc","kind":"function","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true}}]}}
+      "argv": [
+        "discover",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "units": [
+          "inc"
+        ]
+      }
     },
     {
-      "argv": ["record","inc","--json"], "exit": 0,
-      "json": {"recorded":[{"unit":"inc","trace_hash":"$digest"}]},
-      "capture": {"original":"/recorded/0/trace_hash"}
-    },
-    {"file":{"path":"fake/units.json","save":"original_source"}},
-    {"file":{"path":"fake/units.json","write":{"units":[{"id":"inc","params":[{"name":"n","type":{"type":"int","bits":32,"signed":true}}],"returns":{"type":"int","bits":32,"signed":true},"cases":[{"args":[1],"result":{"ok":8}}]}]}}},
-    {
-      "argv": ["propose","inc","--action","re-record","--reason","Source behavior changed","--json"], "exit": 0,
-      "json": {"proposal":{"id":"d-1","at":"$timestamp","unit":"inc","trace_hash":"${original}","action":"re-record","reason":"Source behavior changed"}}
-    },
-    {
-      "decision": {"proposal":"d-1","approve":true}, "exit": 0,
-      "json": {"decision":{"proposal":"d-1","proposal_digest":"$digest","at":"$timestamp"}}
-    },
-    {
-      "argv": ["record","inc","--json"], "exit": 0,
-      "json": {"recorded":[{"unit":"inc","trace_hash":"$digest"}]},
-      "capture": {"changed":"/recorded/0/trace_hash"}
-    },
-    {"file":{"path":"fake/units.json","restore":"original_source"}},
-    {
-      "argv": ["propose","inc","--action","re-record","--reason","Source reverted","--json"], "exit": 0,
-      "json": {"proposal":{"id":"d-2","at":"$timestamp","unit":"inc","trace_hash":"${changed}","action":"re-record","reason":"Source reverted"}}
+      "argv": [
+        "record",
+        "inc",
+        "--json"
+      ],
+      "capture": {
+        "original": "/recorded/0/baseline"
+      },
+      "exit": 0,
+      "json": {
+        "pending": [],
+        "recorded": [
+          {
+            "baseline": "$digest",
+            "unit": "inc"
+          }
+        ]
+      }
     },
     {
-      "decision": {"proposal":"d-2","approve":true}, "exit": 0,
-      "json": {"decision":{"proposal":"d-2","proposal_digest":"$digest","at":"$timestamp"}}
+      "file": {
+        "path": "fake/units.json",
+        "save": "original_source"
+      }
     },
     {
-      "argv": ["record","inc","--json"], "exit": 0,
-      "json": {"recorded":[{"unit":"inc","trace_hash":"${original}"}]}
+      "file": {
+        "path": "fake/units.json",
+        "write": {
+          "units": [
+            {
+              "id": "inc",
+              "params": [
+                {
+                  "name": "n",
+                  "type": {
+                    "type": "int",
+                    "bits": 32,
+                    "signed": true
+                  }
+                }
+              ],
+              "returns": {
+                "type": "int",
+                "bits": 32,
+                "signed": true
+              },
+              "cases": [
+                {
+                  "args": [
+                    1
+                  ],
+                  "result": {
+                    "ok": 8
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
     },
     {
-      "argv": ["record","inc","--json"], "exit": 2,
-      "json": {"code":"baseline_exists","message":"$message"}
+      "argv": [
+        "record",
+        "inc",
+        "--json"
+      ],
+      "capture": {
+        "changed": "/pending/0/candidate"
+      },
+      "exit": 0,
+      "json": {
+        "pending": [
+          {
+            "candidate": "$digest",
+            "proposal": "d-1",
+            "unit": "inc"
+          }
+        ],
+        "recorded": []
+      }
+    },
+    {
+      "decision": {
+        "proposal": "d-1",
+        "approve": true
+      },
+      "exit": 0,
+      "json": {
+        "decision": {
+          "at": "$timestamp",
+          "proposal": "d-1",
+          "proposal_digest": "$digest"
+        }
+      }
+    },
+    {
+      "argv": [
+        "record",
+        "inc",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "pending": [],
+        "recorded": [
+          {
+            "baseline": "${changed}",
+            "unit": "inc"
+          }
+        ]
+      }
+    },
+    {
+      "file": {
+        "path": "fake/units.json",
+        "restore": "original_source"
+      }
+    },
+    {
+      "argv": [
+        "record",
+        "inc",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "pending": [
+          {
+            "candidate": "${original}",
+            "proposal": "d-2",
+            "unit": "inc"
+          }
+        ],
+        "recorded": []
+      }
+    },
+    {
+      "decision": {
+        "proposal": "d-2",
+        "approve": true
+      },
+      "exit": 0,
+      "json": {
+        "decision": {
+          "at": "$timestamp",
+          "proposal": "d-2",
+          "proposal_digest": "$digest"
+        }
+      }
+    },
+    {
+      "argv": [
+        "record",
+        "inc",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "pending": [],
+        "recorded": [
+          {
+            "baseline": "${original}",
+            "unit": "inc"
+          }
+        ]
+      }
+    },
+    {
+      "argv": [
+        "record",
+        "inc",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "pending": [
+          {
+            "candidate": "${original}",
+            "proposal": "d-3",
+            "unit": "inc"
+          }
+        ],
+        "recorded": []
+      }
     }
   ]
 }
