@@ -110,15 +110,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ata-fake-plugin"
-version = "0.0.0"
-dependencies = [
- "ata-plugin-host",
- "ata-types",
- "tempfile",
-]
-
-[[package]]
 name = "ata-kernel"
 version = "0.0.0"
 dependencies = [
@@ -150,23 +141,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "ata-plugin-host"
-version = "0.0.0"
-dependencies = [
- "ata-types",
- "jsonschema",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "ata-runtime"
 version = "0.0.0"
 dependencies = [
  "ata-compare",
  "ata-engine",
  "ata-kernel",
- "ata-plugin-host",
  "ata-store-fs",
  "ata-types",
  "jiff",
@@ -185,7 +165,7 @@ dependencies = [
 name = "ata-testkit"
 version = "0.0.0"
 dependencies = [
- "serde_json",
+ "ata-types",
  "tempfile",
 ]
 

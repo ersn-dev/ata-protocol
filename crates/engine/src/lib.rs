@@ -201,10 +201,6 @@ impl TargetRole for ToolTarget {
         )
     }
 
-    fn required_checks(&self) -> Vec<String> {
-        Vec::new()
-    }
-
     fn scaffold(&mut self, unit: String) -> Result<Vec<String>, RoleError> {
         self.inspect(unit)
             .map(|prepared| {

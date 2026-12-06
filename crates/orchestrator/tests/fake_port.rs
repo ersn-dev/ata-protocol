@@ -1,18 +1,16 @@
-//! The automatic loop using an installed fake plugin and the fake agent subprocess.
+//! The automatic loop using a draft tool and the fake agent subprocess.
 
 use std::{env, fs, path::PathBuf, process::Command, time::Duration};
 
 use ata_orchestrator::{CommandAgent, Orchestrator};
-use ata_testkit::{fake_agent_bin, fake_repo, install_fake_plugin};
+use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_repo, install_test_tool};
 use ata_types::{
     api::{InitRequest, StatusRequest, UnitStatus},
     compare::Status,
-    json::{parse_strict, serde_json::json},
     state::{Event, LogEvent, RoleBinding},
 };
 
 const CHILD_AGENT: &str = "ATA_ORCHESTRATOR_E2E_AGENT";
-const SOURCE: &str = include_str!("../../../conformance/protocol/units.json");
 
 #[test]
 fn gates_failed_and_corrected_fake_ports() {
@@ -22,17 +20,13 @@ fn gates_failed_and_corrected_fake_ports() {
         exercise_runtime(agent.into());
         return;
     }
-    let mut source = parse_strict(SOURCE).unwrap();
-    source["units"][0]["cases"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({
-            "args": [10], "result": {"ok": 11}, "after": {"args": [10]},
-            "channels": {"stdout": {"$bytes": ""}}
-        }));
-    let repo = fake_repo(source.to_string());
+    let repo = fake_repo(INC_PROGRAM);
     let local = tempfile::tempdir().unwrap();
-    let plugins = install_fake_plugin(local.path().join("plugins"));
+    let tool = install_test_tool(
+        local.path().join("inc-fixture"),
+        &[1, 10],
+        &["result", "args_after", "stdout"],
+    );
     let output = Command::new(env::current_exe().unwrap())
         .args([
             "--exact",
@@ -40,7 +34,7 @@ fn gates_failed_and_corrected_fake_ports() {
             "--nocapture",
         ])
         .current_dir(repo.path())
-        .env("ATA_PLUGIN_PATH", plugins)
+        .env("ATA_PLUGIN_PATH", tool)
         .env("XDG_DATA_HOME", local.path().join("data"))
         .env(CHILD_AGENT, fake_agent_bin())
         .output()
@@ -59,12 +53,12 @@ fn exercise_runtime(agent: PathBuf) {
         root.clone(),
         InitRequest {
             source: RoleBinding {
-                plugin: "fake".into(),
-                role: "fake-src".into(),
+                plugin: "inc-fixture".into(),
+                role: "original".into(),
             },
             target: RoleBinding {
-                plugin: "fake".into(),
-                role: "fake-dst".into(),
+                plugin: "inc-fixture".into(),
+                role: "port".into(),
             },
             out: "port".into(),
         },

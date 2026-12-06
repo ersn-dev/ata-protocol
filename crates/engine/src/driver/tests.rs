@@ -1,5 +1,11 @@
 use std::{fs, path::Path, process::Stdio};
 
+use ata_types::{
+    json::parse_strict,
+    scenario::{Outcome, Scenario},
+    value::MAX_DEPTH,
+};
+
 use super::*;
 
 fn python(script: &Path) -> Command {
@@ -42,6 +48,8 @@ fn real_driver_executes_a_batch_after_an_rpc_error() {
         .call("execute", json!({"scenarios": true}), Ok)
         .unwrap_err();
     assert!(err.contains("RPC error -32602"), "{err}");
+    let err = client.call("unknown", json!({}), Ok).unwrap_err();
+    assert!(err.contains("RPC error -32601"), "{err}");
     let sid = format!("sha256:{}", "0".repeat(64));
     let absent = format!("sha256:{}", "1".repeat(64));
     let result = client.call("execute", json!({"scenarios":[
@@ -72,40 +80,168 @@ fn real_driver_executes_a_batch_after_an_rpc_error() {
 }
 
 #[test]
-fn malformed_replies_end_the_driver_session() {
+fn transport_faults_close_an_initialized_driver() {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("invalid_reply.py");
     fs::write(
         &script,
         r#"
+import json
 import sys
 
+initialize = json.loads(sys.stdin.readline())
+print(json.dumps({"jsonrpc": "2.0", "id": initialize["id"], "result": {
+    "protocol": "ata-driver/0", "name": "peer", "version": "1",
+    "execution": "batch", "observations": ["result"],
+}}), flush=True)
 sys.stdin.readline()
 mode = sys.argv[1]
 if mode == 'wrong-id':
-    print('{"jsonrpc":"2.0","id":2,"result":null}', flush=True)
+    print('{"jsonrpc":"2.0","id":99,"result":null}', flush=True)
 elif mode == 'malformed':
     print('{unterminated', flush=True)
+elif mode == 'wrong-shape':
+    print('{"jsonrpc":"2.0","id":2,"result":{"observations":[]}}', flush=True)
 elif mode == 'duplicate':
-    print('{"jsonrpc":"2.0","id":1,"id":1,"result":null}', flush=True)
+    print('{"jsonrpc":"2.0","id":2,"result":{"observations":[],"observations":[]}}', flush=True)
 elif mode == 'partial-eof':
-    print('{"jsonrpc":"2.0","id":1,"result":null}', end='', flush=True)
+    print('{"jsonrpc":"2.0","id":2,"result":null}', end='', flush=True)
 if mode not in ('eof', 'partial-eof'):
     sys.stdin.readline()
 "#,
     )
     .unwrap();
     for (mode, message) in [
-        ("wrong-id", "reply id does not match request id 1"),
+        ("wrong-id", "reply id does not match request id 2"),
         ("malformed", "invalid driver reply"),
+        ("wrong-shape", "missing member \"failures\""),
         ("duplicate", "duplicate"),
         ("eof", "EOF reading driver reply"),
         ("partial-eof", "EOF in unterminated driver reply"),
+        ("timeout", "timed out"),
     ] {
-        let mut client = Client::start(python(&script).arg(mode)).unwrap();
-        let err = client.call("initialize", json!({}), Ok).unwrap_err();
+        let mut client =
+            Client::start_with_timeout(python(&script).arg(mode), Duration::from_millis(500))
+                .unwrap();
+        client
+            .initialize(
+                "port",
+                dir.path(),
+                json!({}),
+                json!({}),
+                "peer",
+                "1",
+                "batch",
+                &["result".to_owned()],
+            )
+            .unwrap();
+        let err = client
+            .call("execute", json!({"scenarios":[]}), |reply| {
+                crate::batch::decode(reply, &Default::default())
+            })
+            .unwrap_err();
         assert!(err.contains(message), "{mode}: {err}");
         let err = client.call("execute", json!({}), Ok).unwrap_err();
         assert!(err.contains("driver session has closed"), "{mode}: {err}");
     }
+}
+
+#[test]
+fn negotiation_requires_offered_protocol_identity_and_capabilities() {
+    let valid = json!({
+        "protocol": "ata-driver/0", "name": "peer", "version": "1",
+        "execution": "batch", "observations": ["result", "stdout"],
+    });
+    let declared = ["result".into(), "stdout".into()];
+    for (field, value, expected) in [
+        ("protocol", json!("ata-driver/9"), "must negotiate"),
+        ("execution", json!("sequence"), "must negotiate"),
+        ("name", json!("other"), "disagrees with manifest"),
+        ("version", json!("9"), "disagrees with manifest"),
+        (
+            "observations",
+            json!(["result"]),
+            "does not support observation",
+        ),
+    ] {
+        let mut reply = valid.clone();
+        reply[field] = value;
+        let err = negotiation(&reply, "peer", "1", "batch", &declared).unwrap_err();
+        assert!(err.contains(expected), "{field}: {err}");
+    }
+}
+
+#[test]
+fn function_driver_preserves_deep_arguments_and_rejects_truncated_execution() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    fs::write(
+        root.join("subject.py"),
+        "def echo(value):\n    return value\n",
+    )
+    .unwrap();
+    let driver =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function/driver.py");
+    let mut client = Client::start(&mut python(&driver)).unwrap();
+    client
+        .initialize(
+            "port",
+            root,
+            json!({"module":"subject","import_root":"."}),
+            json!({"files":{},"lock_files":{},"artifacts":{}}),
+            "python-function",
+            "0.1.0",
+            "batch",
+            &["result".into(), "args_after".into()],
+        )
+        .unwrap();
+    let depth = MAX_DEPTH - 4; // Map, pair array, pair and args enclose the value.
+    let nested = format!("{}null{}", "[".repeat(depth), "]".repeat(depth));
+    let call = |args| json!({"action":"call","input":{"$map":[["fn","echo"],["args",args]]}});
+    let scenario = |steps| {
+        Scenario::from_body(json!({
+            "steps": steps,
+            "points":{"after-call":{"after_step":0,"components":["result","args_after"]}},
+        }))
+        .unwrap()
+    };
+    let deep = scenario(vec![call(json!([parse_strict(&nested).unwrap()]))]);
+    let wrong_arity = scenario(vec![call(json!([1, 2]))]);
+    let multi = scenario(vec![call(json!([1])), call(json!([2]))]);
+    let ids = [
+        deep.scenario_id.clone(),
+        wrong_arity.scenario_id.clone(),
+        multi.scenario_id.clone(),
+    ];
+    let reply = crate::batch::run(&[deep, wrong_arity, multi], |params, decode| {
+        client.call("execute", params, decode)
+    })
+    .unwrap();
+    let [deep, wrong_arity] = reply.observations.as_slice() else {
+        panic!("expected deep and wrong-arity observations");
+    };
+    assert_eq!(deep.scenario_id, ids[0]);
+    let Some(Outcome::Ok(result)) = &deep.observation.result else {
+        panic!("deep argument did not return");
+    };
+    assert_eq!(result.to_canonical(), nested);
+    assert_eq!(
+        deep.observation.values["args_after"].to_canonical(),
+        format!("[{nested}]")
+    );
+    assert_eq!(wrong_arity.scenario_id, ids[1]);
+    let Some(Outcome::Error(err)) = &wrong_arity.observation.result else {
+        panic!("wrong arity must surface as a program exception");
+    };
+    assert_eq!(err.kind, "x-python-547970654572726f72");
+    let [refused] = reply.failures.as_slice() else {
+        panic!("expected the multi-step scenario to be refused");
+    };
+    assert_eq!(refused.scenario_id, ids[2]);
+    assert!(
+        refused.reason.contains("exactly one step"),
+        "{}",
+        refused.reason
+    );
+    client.finish().unwrap();
 }

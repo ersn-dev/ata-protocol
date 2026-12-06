@@ -13,5 +13,4 @@ pub mod json;
 pub mod protocol;
 pub mod scenario;
 pub mod state;
-pub mod trace;
 pub mod value;

@@ -1,6 +1,5 @@
-//! Roles as the kernel sees them. Implementations live outside the kernel: the tool engine
-//! (`crates/engine`) and the Stage-1 plugin host. The kernel exchanges only scenarios and
-//! point-keyed observations with them, never execution instructions.
+//! Roles as the kernel sees them. The tool engine implements these interfaces; the kernel
+//! exchanges only scenarios and point-keyed observations with it, never execution instructions.
 
 use crate::scenario::{ExecutionReply, Scenario};
 
@@ -12,12 +11,12 @@ pub struct RoleError {
     pub message: String,
 }
 
-/// A role's negotiated identity and declared verification capabilities.
+/// A role's identity and declared verification capabilities.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleIdentity {
-    /// The installed tool or plugin name.
+    /// The installed tool name.
     pub plugin: String,
-    /// The negotiated version.
+    /// The tool version.
     pub version: String,
     /// The selected side identifier.
     pub role: String,
@@ -75,8 +74,6 @@ pub trait TargetRole {
     /// The selected target's identity and required capabilities.
     fn identity(&self) -> RoleIdentity;
 
-    /// Check ids the manifest declares required.
-    fn required_checks(&self) -> Vec<String>;
     /// Create only missing files and list the unit's files relative to `out`.
     fn scaffold(&mut self, unit: String) -> Result<Vec<String>, RoleError>;
     /// The target revision of one unit.

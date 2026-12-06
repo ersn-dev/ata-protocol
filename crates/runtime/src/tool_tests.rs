@@ -4,6 +4,7 @@ use ata_types::{
     api::{RecordRequest, UnitRequest},
     compare::Status,
     json::{canonical_json, parse_strict, serde_json::json},
+    protocol::TargetRole as _,
     scenario::Outcome,
 };
 
@@ -265,39 +266,30 @@ fn textkit_tool_refuses_go_and_gates_python_and_native_ports() {
 }
 
 #[test]
-fn installed_manifest_order_is_shared_by_tools_and_legacy_plugins() {
+fn installed_tool_search_preserves_root_and_named_directory_order() {
     let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     fixture.install_tool(false);
-    let legacy = fixture._temp.path().join("legacy");
-    let named = legacy.join(TOOL);
+    let earlier = fixture._temp.path().join("earlier");
+    let named = earlier.join(TOOL);
     fs::create_dir_all(&named).unwrap();
-    let mut manifest =
-        parse_strict(include_str!("../../fake-plugin/plugin/ata-plugin.json")).unwrap();
-    manifest["name"] = json!(TOOL);
-    manifest["command"] = json!(["./not-installed-legacy-command"]);
-    let legacy_manifest = named.join(LEGACY_MANIFEST_FILE);
-    fs::write(&legacy_manifest, manifest.to_string()).unwrap();
+    fs::write(named.join(MANIFEST_FILE), "{}").unwrap();
+    let direct_tool = fixture.tools.join(TOOL);
+    fs::copy(direct_tool.join(MANIFEST_FILE), earlier.join(MANIFEST_FILE)).unwrap();
     let binding = RoleBinding {
         plugin: TOOL.into(),
         role: "original".into(),
     };
-    for earlier in [legacy, named] {
-        let Err(err) = load(&binding, &[earlier, fixture.tools.clone()], true) else {
-            panic!("later tool overrode earlier legacy plugin");
+    for roots in [
+        vec![earlier, direct_tool.clone()],
+        vec![named, direct_tool.clone()],
+    ] {
+        let Err(err) = load(&binding, &roots, true) else {
+            panic!("a later tool overrode the first named manifest");
         };
-        assert!(
-            err.message.contains("not-installed-legacy-command"),
-            "{}",
-            err.message
-        );
+        assert!(err.message.contains("missing"), "{}", err.message);
     }
-
-    let direct_tool = fixture.tools.join(TOOL);
-    assert!(matches!(
-        load(&binding, std::slice::from_ref(&direct_tool), true),
-        Ok(Installed::Tool(_))
-    ));
+    assert!(load(&binding, std::slice::from_ref(&direct_tool), true).is_ok());
     assert!(load(&binding, &[direct_tool], false).is_err());
 }
 
@@ -337,11 +329,15 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
         original: "original".into(),
         target: "rust-pyo3".into(),
     });
-    let initial = target.revision("textkit".into()).unwrap();
+    let initial = target.prepare("textkit".into()).unwrap();
     fs::write(cache, b"updated cache").unwrap();
     assert_eq!(initial, target.revision("textkit".into()).unwrap());
     fs::write(helper, b"value = 2\n").unwrap();
     assert_ne!(initial, target.revision("textkit".into()).unwrap());
+    let err = target
+        .run("textkit".into(), initial, Vec::new())
+        .unwrap_err();
+    assert_eq!(err.message, "target revision changed after prepare");
 
     fs::write(package.join("_native.so"), []).unwrap();
     let err = kernel.scaffold(unit("textkit")).unwrap_err();

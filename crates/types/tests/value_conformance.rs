@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use ata_types::json::parse_strict;
 use ata_types::value::{Data, Value};
 use serde::Deserialize as _;
 use serde_json::Value as Json;
@@ -104,5 +105,55 @@ fn deeper_than_the_limit_is_refused_without_overflow() {
     let depth = ata_types::value::MAX_DEPTH * 64;
     let text = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
     let err = text.parse::<Value>().expect_err("too deep");
+    assert!(err.reason.contains("levels deep"), "{err}");
+}
+
+#[test]
+fn strict_json_preserves_number_tokens_and_treats_marker_objects_as_objects() {
+    let json = parse_strict(r#"[-0, 3.0, 3E+0, {"$serde_json::private::Number":"5"}]"#).unwrap();
+    assert_eq!(json[0].as_number().unwrap().as_str(), "-0");
+    assert_eq!(json[1].as_number().unwrap().as_str(), "3.0");
+    assert_eq!(json[2].as_number().unwrap().as_str(), "3E+0");
+    assert_eq!(json[3]["$serde_json::private::Number"], "5");
+    assert!(parse_strict(r#"{"x": [{"key": 1, "\u006bey": 2}]}"#).is_err());
+    for text in [
+        "01",
+        "1.",
+        "1e+",
+        "[0,]",
+        "{\"a\":1,}",
+        "true false",
+        "\u{a0}null",
+    ] {
+        assert!(
+            parse_strict(text).is_err(),
+            "accepted invalid JSON {text:?}"
+        );
+    }
+}
+
+#[test]
+fn canonical_value_omits_native_notes_but_preserves_opaque_payloads() {
+    let input = r#"{"$list":[{"$map":[[{"$int":"1","native":"i64"},{"$x-user":{"native":"payload"},"native":"wrapper"}]]}],"native":"sequence"}"#;
+    let value: Value = input.parse().unwrap();
+    assert_eq!(
+        value.to_canonical_without_native(),
+        r#"[{"$map":[[1,{"$x-user":{"native":"payload"}}]]}]"#
+    );
+    let roundtrip = Value::from_json(&value.to_json()).unwrap();
+    assert_eq!(roundtrip.to_canonical(), input);
+}
+
+#[test]
+fn reserved_envelope_depth_does_not_change_standalone_value_limit() {
+    let depth = ata_types::value::MAX_DEPTH + ata_types::json::ENVELOPE_HEADROOM;
+    let text = format!("{}0{}", "[".repeat(depth), "]".repeat(depth));
+    let json = parse_strict(&text).unwrap();
+    let mut item = &json;
+    for _ in 0..depth {
+        item = &item.as_array().unwrap()[0];
+    }
+    assert_eq!(item, &Json::from(0));
+    let err = text.parse::<Value>().unwrap_err();
     assert!(err.reason.contains("levels deep"), "{err}");
 }

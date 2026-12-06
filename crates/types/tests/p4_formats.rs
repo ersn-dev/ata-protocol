@@ -2,8 +2,10 @@
 //! negative cases from the P4 review.
 
 use ata_types::contract::{Contract, Path, Segment};
-use ata_types::json::{parse_strict, serde_json::Value as Json, serde_json::json};
-use ata_types::scenario::Scenario;
+use ata_types::json::{
+    canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
+};
+use ata_types::scenario::{PointObservation, Scenario};
 
 fn validator(name: &str, text: &str) -> jsonschema::Validator {
     let schema = |text: &str| parse_strict(text).unwrap();
@@ -64,6 +66,44 @@ fn provenance_records_are_validated_by_reader_and_schema() {
             "reader accepted {bad}"
         );
         assert!(!schema.is_valid(&instance), "schema accepted {bad}");
+    }
+}
+
+#[test]
+fn point_observation_reader_and_schema_agree_and_preserve_received_evidence() {
+    let schema = validator(
+        "scenario",
+        include_str!("../../../schemas/scenario.schema.json"),
+    );
+    let body = body();
+    let mut row = json!({
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": digest(canonical_json(&body).unwrap()),
+        "point": "p",
+        "x-origin": "driver",
+        "observation": {"result": {"ok": 2}, "args_after": [1], "stdout": {"$bytes": ""}}
+    });
+    assert!(schema.is_valid(&row));
+    let mut record = PointObservation::from_json(&row, true).unwrap();
+    assert_eq!(
+        record.take_received_canonical().unwrap(),
+        canonical_json(&row).unwrap()
+    );
+    assert_eq!(record.observation.to_json(), row["observation"]);
+    for bad in [
+        json!({"args":[1],"result":{"ok":2}}),
+        json!({"result":{"ok":2,"error":{"kind":"error"}}}),
+        json!({"result":{}}),
+        json!({"result":{"error":{"message":"failed"}}}),
+        json!({"result":{"error":{"kind":"error","message":null}}}),
+        json!({"result":{"error":{"kind":"error","native":7}}}),
+        json!({"result":{"error":{"kind":"TypeError"}}}),
+        json!({"stdout":{"$bytes":"!"}}),
+        json!({"x-":null}),
+    ] {
+        row["observation"] = bad;
+        assert!(PointObservation::from_json(&row, true).is_err(), "{row}");
+        assert!(!schema.is_valid(&row), "{row}");
     }
 }
 

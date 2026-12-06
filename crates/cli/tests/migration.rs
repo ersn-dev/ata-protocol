@@ -1,4 +1,4 @@
-//! Exercise the CLI and embedded runtime against installed, separate fake processes.
+//! Exercise the CLI and embedded runtime against an installed draft tool and agent.
 
 use std::{
     env, fs,
@@ -6,33 +6,12 @@ use std::{
     process::{Command, Output},
 };
 
-use ata_testkit::{fake_agent_bin, fake_repo, install_fake_plugin};
+use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_repo, install_test_tool};
 use ata_types::{
     api::{DecideRequest, ProposalRequest},
     json::{canonical_json, parse_strict, serde_json::Value},
 };
 use tempfile::TempDir;
-
-const SOURCE: &str = r#"{
-  "units": [{
-    "id": "inc",
-    "params": [{"name":"n","type":{"type":"int","bits":32,"signed":true}}],
-    "returns": {"type":"int","bits":32,"signed":true},
-    "cases": [
-      {"args":[1],"result":{"ok":2}},
-      {"args":[2],"result":{"ok":3}},
-      {"args":[-1],"result":{"error":{"kind":"x-negative","message":"negative input"}}}
-    ]
-  }]
-}"#;
-const PORT: &str = r#"{
-  "unit": "inc",
-  "table": [
-    {"args":[1],"observation":{"result":{"ok":2}}},
-    {"args":[2],"observation":{"result":{"ok":3}}},
-    {"args":[-1],"observation":{"result":{"error":{"kind":"x-negative","message":"negative input"}}}}
-  ]
-}"#;
 
 struct Fixture {
     repo: TempDir,
@@ -42,9 +21,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let repo = fake_repo(SOURCE);
+        let repo = fake_repo(INC_PROGRAM);
         let config = tempfile::tempdir().unwrap();
-        let plugin_dir = install_fake_plugin(config.path().join("fake"));
+        let plugin_dir =
+            install_test_tool(config.path().join("inc-fixture"), &[1, 2, -1], &["result"]);
         Self {
             repo,
             config,
@@ -84,9 +64,9 @@ impl Fixture {
             &[
                 "init",
                 "--source",
-                "fake:fake-src",
+                "inc-fixture:original",
                 "--target",
-                "fake:fake-dst",
+                "inc-fixture:port",
                 "--out",
                 "port",
             ],
@@ -129,30 +109,40 @@ fn rejects_invalid_selectors_and_workspaces() {
     let fixture = Fixture::new();
     assert_eq!(fixture.json(&["status"], 2)["code"], "no_session");
     for (source, target, out, detail) in [
-        ("../fake:fake-src", "fake:fake-dst", "port", "source plugin"),
         (
-            "not-installed:fake-src",
-            "fake:../fake-dst",
+            "../inc-fixture:original",
+            "inc-fixture:port",
+            "port",
+            "source plugin",
+        ),
+        (
+            "not-installed:original",
+            "inc-fixture:../port",
             "port",
             "target role",
         ),
         (
-            "fake:fake-src",
-            "fake:fake-dst",
+            "inc-fixture:original",
+            "inc-fixture:port",
             "port/../other",
             "repository-relative",
         ),
-        ("fake:fake-src", "fake:fake-dst", ".", "outside .ata"),
         (
-            "fake:fake-src",
-            "fake:fake-dst",
+            "inc-fixture:original",
+            "inc-fixture:port",
+            ".",
+            "outside .ata",
+        ),
+        (
+            "inc-fixture:original",
+            "inc-fixture:port",
             ".ata/attestations",
             "outside .ata",
         ),
         (
-            "fake:fake-src",
-            "fake:fake-dst",
-            "fake/units.json",
+            "inc-fixture:original",
+            "inc-fixture:port",
+            "src/subject.py",
             "not a directory",
         ),
     ] {
@@ -171,7 +161,7 @@ fn rejects_invalid_selectors_and_workspaces() {
     fixture.init();
     let path = fixture.root().join(".ata/session.json");
     let mut session = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
-    session["target"]["role"] = Value::from("../fake-dst");
+    session["target"]["role"] = Value::from("../port");
     fs::write(path, canonical_json(&session).unwrap()).unwrap();
     assert_eq!(fixture.json(&["status"], 2)["code"], "invalid_state_file");
 }
@@ -189,9 +179,9 @@ fn resolves_symlinks_at_init_and_reopen() {
             &[
                 "init",
                 "--source",
-                "fake:fake-src",
+                "inc-fixture:original",
                 "--target",
-                "fake:fake-dst",
+                "inc-fixture:port",
                 "--out",
                 path,
             ],
@@ -248,7 +238,11 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
     let fixture = Fixture::new();
     fixture.init();
     let port = fixture.scaffold();
-    fs::write(port, PORT.replacen(r#""ok":2"#, r#""ok":8"#, 1)).unwrap();
+    fs::write(
+        port,
+        INC_PROGRAM.replace("return n + 1", "return 8 if n == 1 else n + 1"),
+    )
+    .unwrap();
     let verify = fixture.json(&["verify", "inc"], 1);
     let point = &verify["report"]["points"][0];
     assert_eq!(point["outcomes"][0]["status"], "mismatch");

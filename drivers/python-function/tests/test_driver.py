@@ -3,9 +3,11 @@
 python3 -m unittest discover -s drivers/python-function/tests -p 'test_driver.py'
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -290,6 +292,33 @@ def kind(label):
 
 
 class ProtocolTest(DriverTest):
+    def test_batch_wire_transcript(self):
+        fixture = Path(__file__).resolve().parents[3] / "conformance" / "driver"
+        requests = (fixture / "session.requests.ndjson").read_bytes().splitlines(keepends=True)
+        replies = (fixture / "session.responses.ndjson").read_bytes().splitlines(keepends=True)
+        self.assertEqual(len(requests), 3)
+        with ThreadPoolExecutor(max_workers=1) as reader:
+            for request, reply in zip(requests, replies, strict=True):
+                self.assertTrue(request.endswith(b"\n"))
+                self.assertTrue(reply.endswith(b"\n"))
+                expected = strict_loads(reply)
+                if isinstance(expected["result"], dict) and expected["result"].get("x-pid") == "$pid":
+                    expected["result"]["x-pid"] = self.session.proc.pid
+                data = request.replace(b'"$root"', json.dumps(str(fixture)).encode())
+                response = reader.submit(self.session.raw, data)
+                try:
+                    actual = response.result(timeout=10)
+                except TimeoutError:
+                    self.session.proc.kill()
+                    self.session.proc.wait()
+                    self.fail(f"Timed out waiting for a complete driver reply to {request!r}")
+                self.assertEqual(
+                    json.dumps(actual, sort_keys=True, allow_nan=False),
+                    json.dumps(expected, sort_keys=True, allow_nan=False),
+                )
+        self.assertEqual(self.session.proc.wait(timeout=10), 0, self.session.log())
+        self.assertEqual(self.session.proc.stdout.read(), b"")
+
     def test_initialize_and_shutdown(self):
         result = self.initialize()
         self.assertEqual(result["protocol"], "ata-driver/0")

@@ -293,6 +293,7 @@ struct Target {
     revision: Rc<Cell<u8>>,
     values: Rc<RefCell<Values>>,
     port: Rc<RefCell<Port>>,
+    check: Option<Check>,
 }
 
 impl TargetRole for Target {
@@ -301,12 +302,9 @@ impl TargetRole for Target {
             plugin: "test".into(),
             version: "1".into(),
             role: "port".into(),
-            checks: Vec::new(),
+            checks: self.check.iter().map(|check| check.id.clone()).collect(),
             observes: vec!["result".into()],
         }
-    }
-    fn required_checks(&self) -> Vec<String> {
-        Vec::new()
     }
     fn scaffold(&mut self, _unit: String) -> Result<Vec<String>, RoleError> {
         Ok(Vec::new())
@@ -365,7 +363,7 @@ impl TargetRole for Target {
         })
     }
     fn check(&mut self, _unit: String, _revision: String) -> Result<Vec<Check>, RoleError> {
-        Ok(Vec::new())
+        Ok(self.check.iter().cloned().collect())
     }
 }
 
@@ -384,6 +382,10 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::with_target_check(None)
+    }
+
+    fn with_target_check(check: Option<Check>) -> Self {
         let store = MemoryStore::default();
         let original = Rc::new(RefCell::new(original_values()));
         let original_rejected = Rc::new(RefCell::new(None));
@@ -406,6 +408,7 @@ impl Harness {
                 revision: Rc::new(Cell::new(1)),
                 values: ported.clone(),
                 port: port.clone(),
+                check,
             }),
             Box::new(BuiltinComparator),
             Box::new(store.clone()),
@@ -543,6 +546,24 @@ fn one_and_multi_point_scenarios_share_the_gate_and_status_path() {
     assert_eq!(report.points.len(), 4);
     assert_eq!(report.assertions(), 4);
     assert_eq!(h.status().status, UnitStatus::Verified);
+}
+
+#[test]
+fn failed_named_target_check_refuses_an_otherwise_matching_port() {
+    let mut h = Harness::with_target_check(Some(Check {
+        id: "format".into(),
+        passed: false,
+        detail: Some("duplicate member in target output".into()),
+    }));
+    h.record();
+    let gate = h.gate();
+    assert_eq!(gate.event.counts["match"], 4);
+    assert!(!gate.event.passed);
+    assert_eq!(
+        gate.event.reasons,
+        ["check \"format\" failed: duplicate member in target output"]
+    );
+    assert_eq!(h.status().status, UnitStatus::Recorded);
 }
 
 #[test]

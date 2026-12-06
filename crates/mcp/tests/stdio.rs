@@ -1,4 +1,4 @@
-//! Exercise the real MCP binary over stdio, with the real fake plugin for the migration loop.
+//! Exercise the real MCP binary over stdio with an installed draft tool.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -7,13 +7,11 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use ata_testkit::{fake_repo, install_fake_plugin};
+use ata_testkit::{INC_PROGRAM, fake_repo, install_test_tool};
 use ata_types::json::canonical_json;
 use serde_json::{Value as Json, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ata-mcp");
-const UNITS: &str = include_str!("../../../conformance/protocol/units.json");
-const PORT: &str = include_str!("../../../conformance/protocol/port.json");
 
 struct Client {
     child: Child,
@@ -139,15 +137,15 @@ fn rejects_duplicate_json_members_without_losing_framing() {
 
 #[test]
 fn migrates_through_proposal_but_never_approves_it() {
-    let repo = fake_repo(UNITS);
+    let repo = fake_repo(INC_PROGRAM);
     let environment = tempfile::tempdir().unwrap();
-    let plugins = install_fake_plugin(environment.path().join("plugins"));
+    let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
     let mut client = Client::spawn(
         Command::new(BIN)
             .arg("--repo")
             .arg(repo.path())
             .current_dir(environment.path())
-            .env("ATA_PLUGIN_PATH", plugins)
+            .env("ATA_PLUGIN_PATH", tool)
             .env("XDG_DATA_HOME", environment.path().join("data")),
     );
     client.initialize("2025-06-18", "2025-06-18");
@@ -179,8 +177,8 @@ fn migrates_through_proposal_but_never_approves_it() {
     let init = client.tool(
         "ata_init",
         json!({
-            "source":{"plugin":"fake", "role":"fake-src"},
-            "target":{"plugin":"fake", "role":"fake-dst"},
+            "source":{"plugin":"inc-fixture", "role":"original"},
+            "target":{"plugin":"inc-fixture", "role":"port"},
             "out":"port",
         }),
         false,
@@ -197,9 +195,7 @@ fn migrates_through_proposal_but_never_approves_it() {
         .join("port")
         .join(scaffold["files"][0].as_str().unwrap());
     assert!(target.is_file());
-    let mut port: Json = serde_json::from_str(PORT).unwrap();
-    port["table"][0]["observation"]["result"]["ok"] = json!(3);
-    fs::write(target, canonical_json(&port).unwrap()).unwrap();
+    fs::write(target, "def inc(n):\n    return n + 2\n").unwrap();
 
     let verify = client.tool("ata_verify", json!({"unit":"inc"}), false);
     let mismatch = &verify["report"]["points"][0];

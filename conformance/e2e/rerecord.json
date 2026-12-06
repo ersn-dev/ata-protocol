@@ -1,45 +1,22 @@
 {
   "$comment": "Replacing a baseline stages the candidate as a re-record proposal; a later record publishes exactly the approved candidate. Every replacement needs a fresh approval, even for identical content.",
   "source": {
-    "units": [
-      {
-        "id": "inc",
-        "params": [
-          {
-            "name": "n",
-            "type": {
-              "type": "int",
-              "bits": 32,
-              "signed": true
-            }
-          }
-        ],
-        "returns": {
-          "type": "int",
-          "bits": 32,
-          "signed": true
-        },
-        "cases": [
-          {
-            "args": [
-              1
-            ],
-            "result": {
-              "ok": 2
-            }
-          }
-        ]
-      }
-    ]
+    "inputs": [
+      1
+    ],
+    "components": [
+      "result"
+    ],
+    "program": "def inc(n):\n    return n + 1\n"
   },
   "steps": [
     {
       "argv": [
         "init",
         "--source",
-        "fake:fake-src",
+        "inc-fixture:original",
         "--target",
-        "fake:fake-dst",
+        "inc-fixture:port",
         "--out",
         "port",
         "--json"
@@ -51,12 +28,12 @@
           "repo_id": "$repo_id",
           "schema": "urn:ata-protocol:schema:session:0",
           "source": {
-            "plugin": "fake",
-            "role": "fake-src"
+            "plugin": "inc-fixture",
+            "role": "original"
           },
           "target": {
-            "plugin": "fake",
-            "role": "fake-dst"
+            "plugin": "inc-fixture",
+            "role": "port"
           }
         }
       }
@@ -95,45 +72,14 @@
     },
     {
       "file": {
-        "path": "fake/units.json",
+        "path": "src/subject.py",
         "save": "original_source"
       }
     },
     {
       "file": {
-        "path": "fake/units.json",
-        "write": {
-          "units": [
-            {
-              "id": "inc",
-              "params": [
-                {
-                  "name": "n",
-                  "type": {
-                    "type": "int",
-                    "bits": 32,
-                    "signed": true
-                  }
-                }
-              ],
-              "returns": {
-                "type": "int",
-                "bits": 32,
-                "signed": true
-              },
-              "cases": [
-                {
-                  "args": [
-                    1
-                  ],
-                  "result": {
-                    "ok": 8
-                  }
-                }
-              ]
-            }
-          ]
-        }
+        "path": "src/subject.py",
+        "write_text": "def inc(n):\n    return 8\n"
       }
     },
     {
@@ -190,7 +136,7 @@
     },
     {
       "file": {
-        "path": "fake/units.json",
+        "path": "src/subject.py",
         "restore": "original_source"
       }
     },

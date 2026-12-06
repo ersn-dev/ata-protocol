@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-serde_json = "1"
+ata-types = { path = "../types" }
 tempfile = "3"
 
 [lints]

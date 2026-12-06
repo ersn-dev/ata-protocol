@@ -1,64 +1,24 @@
 {
-  "$comment": "Transcript format: write source as fake/units.json; execute steps in order in an isolated repo with the fake plugin and local key directory. A CLI step checks exit and the entire JSON response (stdout, or stderr on exit 2). A decision step performs the same reviewed decision via an interactive user channel or the test harness equivalent; never put it on an agent path. In expected JSON, $repo_id matches 32 lowercase hex digits, $digest matches sha256: plus 64 lowercase hex digits, $timestamp matches an RFC 3339 UTC timestamp, and $message matches a nonempty string; $messages in place of an array matches a nonempty array of nonempty strings (wording and count of reasons are implementation-defined). capture maps names to JSON Pointers to string fields; ${name} inserts a captured string in argv, paths, or expected strings and ${name:hex} removes the sha256: prefix. A file step writes a canonical JSON document without LF (write), appends literal text (append), saves/restores bytes by name (save/restore), or removes the final complete LF-terminated line (drop_last_line).",
+  "$comment": "Transcript format: Install the inc-fixture draft tool, build its scenario pool from source.inputs and source.components, and write source.program to src/subject.py. Execute steps in an isolated repo with a local key directory. A CLI step checks exit and the entire JSON response (stdout, or stderr on exit 2). A decision step performs the same reviewed decision via an interactive user channel or the test harness equivalent; never put it on an agent path. In expected JSON, $repo_id matches 32 lowercase hex digits, $digest matches sha256: plus 64 lowercase hex digits, $timestamp matches an RFC 3339 UTC timestamp, and $message matches a nonempty string; $messages in place of an array matches a nonempty array of nonempty strings (wording and count of reasons are implementation-defined). capture maps names to JSON Pointers to string fields; ${name} inserts a captured string in argv, paths, or expected strings and ${name:hex} removes the sha256: prefix. A file step writes a canonical JSON document without LF (write), or expands captured strings and writes UTF-8 text without JSON encoding or an implicit newline (write_text). A file step also appends literal text (append), saves/restores bytes by name (save/restore), or removes the final complete LF-terminated line (drop_last_line).",
   "source": {
-    "units": [
-      {
-        "id": "inc",
-        "params": [
-          {
-            "name": "n",
-            "type": {
-              "type": "int",
-              "bits": 32,
-              "signed": true
-            }
-          }
-        ],
-        "returns": {
-          "type": "int",
-          "bits": 32,
-          "signed": true
-        },
-        "cases": [
-          {
-            "args": [
-              1
-            ],
-            "result": {
-              "ok": 2
-            }
-          },
-          {
-            "args": [
-              2
-            ],
-            "result": {
-              "ok": 3
-            }
-          },
-          {
-            "args": [
-              -1
-            ],
-            "result": {
-              "error": {
-                "kind": "x-negative",
-                "message": "negative input"
-              }
-            }
-          }
-        ]
-      }
-    ]
+    "inputs": [
+      1,
+      2,
+      -1
+    ],
+    "components": [
+      "result"
+    ],
+    "program": "def inc(n):\n    if n < 0:\n        raise ValueError('negative input')\n    return n + 1\n"
   },
   "steps": [
     {
       "argv": [
         "init",
         "--source",
-        "fake:fake-src",
+        "inc-fixture:original",
         "--target",
-        "fake:fake-dst",
+        "inc-fixture:port",
         "--out",
         "port",
         "--json"
@@ -70,12 +30,12 @@
           "repo_id": "$repo_id",
           "schema": "urn:ata-protocol:schema:session:0",
           "source": {
-            "plugin": "fake",
-            "role": "fake-src"
+            "plugin": "inc-fixture",
+            "role": "original"
           },
           "target": {
-            "plugin": "fake",
-            "role": "fake-dst"
+            "plugin": "inc-fixture",
+            "role": "port"
           }
         }
       }
@@ -124,51 +84,14 @@
       "exit": 0,
       "json": {
         "files": [
-          "fa9383a4bc9106e8f9d975a803a6f700.json"
+          "subject.py"
         ]
       }
     },
     {
       "file": {
         "path": "port/${port}",
-        "write": {
-          "unit": "inc",
-          "table": [
-            {
-              "args": [
-                1
-              ],
-              "observation": {
-                "result": {
-                  "ok": 2
-                }
-              }
-            },
-            {
-              "args": [
-                2
-              ],
-              "observation": {
-                "result": {
-                  "ok": 3
-                }
-              }
-            },
-            {
-              "args": [
-                -1
-              ],
-              "observation": {
-                "result": {
-                  "error": {
-                    "kind": "x-negative",
-                    "message": "negative input"
-                  }
-                }
-              }
-            }
-          ]
-        }
+        "write_text": "def inc(n):\n    if n < 0:\n        raise ValueError('negative input')\n    return n + 1\n"
       }
     },
     {
@@ -325,10 +248,7 @@
     {
       "file": {
         "path": "port/${port}",
-        "write": {
-          "unit": "inc",
-          "table": []
-        }
+        "write_text": "def inc(n):\n    return 99\n"
       }
     },
     {

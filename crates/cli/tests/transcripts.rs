@@ -1,4 +1,4 @@
-//! Replay the language-independent end-to-end transcripts with the real CLI and plugin.
+//! Replay the end-to-end transcripts with the real CLI and draft tool.
 
 use std::{
     collections::BTreeMap,
@@ -9,7 +9,7 @@ use std::{
 };
 
 use ata_runtime::wire;
-use ata_testkit::{fake_repo, install_fake_plugin};
+use ata_testkit::{fake_repo, install_test_tool};
 use ata_types::{
     api::{DecideRequest, ProposalRequest},
     json::{canonical_json, parse_strict, serde_json::Value},
@@ -34,15 +34,27 @@ fn conformance_transcripts() {
 
 fn replay(path: &Path) {
     let fixture = read_json(path);
-    let source = canonical_json(&fixture["source"]).unwrap();
-    let repo = fake_repo(source);
+    let source = &fixture["source"];
+    let repo = fake_repo(source["program"].as_str().unwrap());
+    let inputs: Vec<_> = source["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input.as_i64().unwrap())
+        .collect();
+    let components: Vec<_> = source["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|component| component.as_str().unwrap())
+        .collect();
     let config = tempfile::tempdir().unwrap();
-    let plugin = install_fake_plugin(config.path().join("fake"));
+    let tool = install_test_tool(config.path().join("inc-fixture"), &inputs, &components);
     let command = |exe: &Path| {
         let mut command = Command::new(exe);
         command
             .current_dir(repo.path())
-            .env("ATA_PLUGIN_PATH", &plugin)
+            .env("ATA_PLUGIN_PATH", &tool)
             .env("XDG_DATA_HOME", config.path());
         command
     };
@@ -294,6 +306,10 @@ fn edit_file(
         "write" => {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, canonical_json(&expand_strings(value, vars)).unwrap()).unwrap();
+        }
+        "write_text" => {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, expand(value.as_str().unwrap(), vars)).unwrap();
         }
         "append" => {
             let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();

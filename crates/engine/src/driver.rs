@@ -28,10 +28,15 @@ pub(crate) struct Client {
     requests: Sender<Exchange>,
     replies: Receiver<Result<Json, String>>,
     id: u64,
+    timeout: Duration,
 }
 
 impl Client {
     pub(crate) fn start(command: &mut Command) -> Result<Self, String> {
+        Self::start_with_timeout(command, TIMEOUT)
+    }
+
+    fn start_with_timeout(command: &mut Command, timeout: Duration) -> Result<Self, String> {
         let mut child = command
             .spawn()
             .map_err(|err| format!("cannot start driver {:?}: {err}", command.get_program()))?;
@@ -60,6 +65,7 @@ impl Client {
             requests,
             replies,
             id: 0,
+            timeout,
         })
     }
 
@@ -102,7 +108,7 @@ impl Client {
             {
                 Some(status) if status.success() => return Ok(()),
                 Some(status) => return Err(format!("driver exited with {status} after shutdown")),
-                None if start.elapsed() < TIMEOUT => thread::sleep(Duration::from_millis(1)),
+                None if start.elapsed() < self.timeout => thread::sleep(Duration::from_millis(1)),
                 None => return Err("timed out waiting for driver to exit after shutdown".into()),
             }
         }
@@ -145,10 +151,10 @@ impl Client {
             .map_err(|_| "driver I/O has closed".to_owned())?;
         let reply = self
             .replies
-            .recv_timeout(TIMEOUT)
+            .recv_timeout(self.timeout)
             .map_err(|err| match err {
                 mpsc::RecvTimeoutError::Timeout => {
-                    format!("driver call timed out after {TIMEOUT:?}")
+                    format!("driver call timed out after {:?}", self.timeout)
                 }
                 mpsc::RecvTimeoutError::Disconnected => "driver I/O has closed".into(),
             })??;

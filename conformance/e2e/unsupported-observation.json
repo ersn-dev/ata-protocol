@@ -1,48 +1,23 @@
 {
-  "$comment": "An observation advertised by the trace but not by the target must prevent publishing a baseline.",
+  "$comment": "An observation requested by the scenario but not declared by the port driver must prevent publishing a baseline.",
   "source": {
-    "units": [
-      {
-        "id": "inc",
-        "params": [
-          {
-            "name": "n",
-            "type": {
-              "type": "int",
-              "bits": 32,
-              "signed": true
-            }
-          }
-        ],
-        "returns": {
-          "type": "int",
-          "bits": 32,
-          "signed": true
-        },
-        "observes": [
-          "x-private"
-        ],
-        "cases": [
-          {
-            "args": [
-              1
-            ],
-            "result": {
-              "ok": 2
-            }
-          }
-        ]
-      }
-    ]
+    "inputs": [
+      1
+    ],
+    "components": [
+      "result",
+      "x-kwargs-after"
+    ],
+    "program": "def inc(n):\n    return n + 1\n"
   },
   "steps": [
     {
       "argv": [
         "init",
         "--source",
-        "fake:fake-src",
+        "inc-fixture:original",
         "--target",
-        "fake:fake-dst",
+        "inc-fixture:port",
         "--out",
         "port",
         "--json"
@@ -54,12 +29,12 @@
           "repo_id": "$repo_id",
           "schema": "urn:ata-protocol:schema:session:0",
           "source": {
-            "plugin": "fake",
-            "role": "fake-src"
+            "plugin": "inc-fixture",
+            "role": "original"
           },
           "target": {
-            "plugin": "fake",
-            "role": "fake-dst"
+            "plugin": "inc-fixture",
+            "role": "port"
           }
         }
       }

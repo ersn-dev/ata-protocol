@@ -8,12 +8,11 @@ use std::{
 use ata_compare::BuiltinComparator;
 use ata_engine::{MANIFEST_FILE, Tool, ToolSession};
 use ata_kernel::Kernel;
-use ata_plugin_host::{Manifest as PluginManifest, Plugin};
 use ata_store_fs::FsStore;
 use ata_types::{
     api::{ApiError, ErrorCode, InitRequest, KernelApi},
     json::{parse_strict, serde_json::Value as Json},
-    protocol::{RoleError, SourceRole, TargetRole},
+    protocol::RoleError,
     state::{RoleBinding, Session, Store},
 };
 
@@ -25,7 +24,7 @@ mod h11_tests;
 #[cfg(test)]
 mod tool_tests;
 
-/// An embedded kernel bound to a repository and its installed plugin roles.
+/// An embedded kernel bound to a repository and its selected tool roles.
 pub struct Runtime {
     kernel: Kernel,
     session: Session,
@@ -87,7 +86,7 @@ pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
     })
 }
 
-/// Open the repository's saved session and bind its installed plugin roles.
+/// Open the repository's saved session and bind its selected tool roles.
 pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
     let root = repository(repo)?;
     let store = FsStore::new(root.clone());
@@ -143,14 +142,7 @@ fn plan_in(
         &session.out,
         ErrorCode::InvalidStateFile,
     )?;
-    let Installed::Tool(tool) = load(&session.source, roots, allow_direct)? else {
-        return Err(role_error(
-            &session.source,
-            RoleError {
-                message: "only tool manifests offer a plan operation".into(),
-            },
-        ));
-    };
+    let tool = load(&session.source, roots, allow_direct)?;
     tool.plan(
         ToolSession {
             root: root.to_owned(),
@@ -204,28 +196,13 @@ fn bind_in(
         original: source.role.clone(),
         target: target.role.clone(),
     };
-    let source_role: Box<dyn SourceRole> = match &original {
-        Installed::Tool(tool) => Box::new(
-            tool.source(session())
-                .map_err(|err| role_error(source, err))?,
-        ),
-        Installed::Legacy(plugin) => Box::new(
-            plugin
-                .source(source.role.clone(), root.to_owned())
-                .map_err(|err| role_error(source, err))?,
-        ),
-    };
-    let target_role: Box<dyn TargetRole> = match installed_target {
-        Installed::Tool(tool) => Box::new(tool.target(session())),
-        Installed::Legacy(plugin) => Box::new(
-            plugin
-                .target(target.role.clone(), root.to_owned(), out.to_owned())
-                .map_err(|err| role_error(target, err))?,
-        ),
-    };
+    let source_role = original
+        .source(session())
+        .map_err(|err| role_error(source, err))?;
+    let target_role = installed_target.target(session());
     Ok(Kernel::new(
-        source_role,
-        target_role,
+        Box::new(source_role),
+        Box::new(target_role),
         Box::new(BuiltinComparator),
         Box::new(store),
         Box::new(|| jiff::Timestamp::now().to_string()),
@@ -257,8 +234,6 @@ fn plugin_roots() -> (Vec<PathBuf>, bool) {
     )
 }
 
-const LEGACY_MANIFEST_FILE: &str = "ata-plugin.json";
-
 fn find_manifest(
     name: &str,
     roots: &[PathBuf],
@@ -269,19 +244,16 @@ fn find_manifest(
         for (directory, direct) in
             std::iter::once((&named, false)).chain(allow_direct.then_some((root, true)))
         {
-            // Named subdirectories win over direct entries within a root. If
-            // both formats are in one directory, prefer its tool manifest.
-            for file in [MANIFEST_FILE, LEGACY_MANIFEST_FILE] {
-                let path = directory.join(file);
-                match fs::symlink_metadata(&path) {
-                    Ok(_) => {
-                        if !direct || matches_name(&path, &read_manifest(&path)?, name)? {
-                            return Ok(Some(path));
-                        }
+            // Named subdirectories win over direct entries within a root.
+            let path = directory.join(MANIFEST_FILE);
+            match fs::symlink_metadata(&path) {
+                Ok(_) => {
+                    if !direct || matches_name(&path, &read_manifest(&path)?, name)? {
+                        return Ok(Some(path));
                     }
-                    Err(err) if err.kind() == io::ErrorKind::NotFound => (),
-                    Err(err) => return Err(manifest_error(&path, err)),
                 }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+                Err(err) => return Err(manifest_error(&path, err)),
             }
         }
     }
@@ -306,16 +278,7 @@ fn manifest_error(path: &Path, err: impl std::fmt::Display) -> RoleError {
     }
 }
 
-enum Installed {
-    Tool(Tool),
-    Legacy(Plugin),
-}
-
-fn load(
-    binding: &RoleBinding,
-    roots: &[PathBuf],
-    allow_direct: bool,
-) -> Result<Installed, ApiError> {
+fn load(binding: &RoleBinding, roots: &[PathBuf], allow_direct: bool) -> Result<Tool, ApiError> {
     let name = &binding.plugin;
     let path = find_manifest(name, roots, allow_direct)
         .map_err(|err| role_error(binding, err))?
@@ -327,30 +290,7 @@ fn load(
                 },
             )
         })?;
-    if path.ends_with(MANIFEST_FILE) {
-        return Tool::load(path, name.clone())
-            .map(Installed::Tool)
-            .map_err(|err| role_error(binding, err));
-    }
-    load_legacy(&path, name)
-        .map(Installed::Legacy)
-        .map_err(|err| role_error(binding, err))
-}
-
-fn load_legacy(path: &Path, name: &str) -> Result<Plugin, RoleError> {
-    let text = read_manifest(path)?;
-    let manifest: PluginManifest = text
-        .parse()
-        .map_err(|err: RoleError| manifest_error(path, err.message))?;
-    if !matches_name(path, &text, name)? {
-        return Err(manifest_error(
-            path,
-            format!("manifest name must match the installed name {name:?}"),
-        ));
-    }
-    let directory = std::path::absolute(path.parent().expect("manifest path has a parent"))
-        .map_err(|err| manifest_error(path, err))?;
-    Plugin::spawn(manifest, directory)
+    Tool::load(path, name.clone()).map_err(|err| role_error(binding, err))
 }
 
 fn role_error(binding: &RoleBinding, err: RoleError) -> ApiError {

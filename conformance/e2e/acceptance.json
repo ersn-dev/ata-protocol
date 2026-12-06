@@ -1,45 +1,22 @@
 {
   "$comment": "A pending contract proposal has no authority. Only a user-approved contract turns a must-change point into an assertion against its expectation; the baseline stays the original evidence and a port that keeps the old value then fails.",
   "source": {
-    "units": [
-      {
-        "id": "inc",
-        "params": [
-          {
-            "name": "n",
-            "type": {
-              "type": "int",
-              "bits": 32,
-              "signed": true
-            }
-          }
-        ],
-        "returns": {
-          "type": "int",
-          "bits": 32,
-          "signed": true
-        },
-        "cases": [
-          {
-            "args": [
-              1
-            ],
-            "result": {
-              "ok": 2
-            }
-          }
-        ]
-      }
-    ]
+    "inputs": [
+      1
+    ],
+    "components": [
+      "result"
+    ],
+    "program": "def inc(n):\n    return n + 1\n"
   },
   "steps": [
     {
       "argv": [
         "init",
         "--source",
-        "fake:fake-src",
+        "inc-fixture:original",
         "--target",
-        "fake:fake-dst",
+        "inc-fixture:port",
         "--out",
         "port",
         "--json"
@@ -51,12 +28,12 @@
           "repo_id": "$repo_id",
           "schema": "urn:ata-protocol:schema:session:0",
           "source": {
-            "plugin": "fake",
-            "role": "fake-src"
+            "plugin": "inc-fixture",
+            "role": "original"
           },
           "target": {
-            "plugin": "fake",
-            "role": "fake-dst"
+            "plugin": "inc-fixture",
+            "role": "port"
           }
         }
       }
@@ -105,28 +82,14 @@
       "exit": 0,
       "json": {
         "files": [
-          "fa9383a4bc9106e8f9d975a803a6f700.json"
+          "subject.py"
         ]
       }
     },
     {
       "file": {
         "path": "port/${port}",
-        "write": {
-          "unit": "inc",
-          "table": [
-            {
-              "args": [
-                1
-              ],
-              "observation": {
-                "result": {
-                  "ok": 8
-                }
-              }
-            }
-          ]
-        }
+        "write_text": "def inc(n):\n    return 8\n"
       }
     },
     {
@@ -414,21 +377,7 @@
     {
       "file": {
         "path": "port/${port}",
-        "write": {
-          "unit": "inc",
-          "table": [
-            {
-              "args": [
-                1
-              ],
-              "observation": {
-                "result": {
-                  "ok": 2
-                }
-              }
-            }
-          ]
-        }
+        "write_text": "def inc(n):\n    return 2\n"
       }
     },
     {
@@ -499,21 +448,7 @@
     {
       "file": {
         "path": "port/${port}",
-        "write": {
-          "unit": "inc",
-          "table": [
-            {
-              "args": [
-                1
-              ],
-              "observation": {
-                "result": {
-                  "ok": 8
-                }
-              }
-            }
-          ]
-        }
+        "write_text": "def inc(n):\n    return 8\n"
       }
     },
     {

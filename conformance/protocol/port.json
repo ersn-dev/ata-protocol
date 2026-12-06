@@ -1,1 +1,0 @@
-{"unit":"inc","table":[{"args":[{"$int":"1"}],"observation":{"result":{"ok":2},"after":{"args":[1]},"channels":{"stdout":{"$bytes":""}}}}]}

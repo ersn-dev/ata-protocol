@@ -70,14 +70,13 @@ worth not repeating.
 | Crate | May depend on |
 | --- | --- |
 | `types` | nothing in the workspace |
-| `kernel`, `compare`, `store-fs`, `plugin-host`, `orchestrator`, `fake-plugin` | `types` only |
-| `engine` | `types` only |
+| `kernel`, `compare`, `store-fs`, `orchestrator`, `engine` | `types` only |
 | `runtime`, `cli`, `mcp` (front-ends) | any crate; they are the only wiring points |
-| `testkit` (dev-only) | any crate; builds the fake plugin and agent for end-to-end tests |
+| `testkit` (dev-only) | any crate; installs the draft-tool fixture and builds the fake agent for end-to-end tests |
 
 Add a dependency when code first uses it (Cargo warns on unused ones), and only along this table.
-Dev-dependencies may also use `testkit` and the crate a test exercises (`fake-plugin` tests
-against `plugin-host`, `orchestrator` tests against `runtime`).
+Dev-dependencies may also use `testkit` and the crate a test exercises (`orchestrator` tests
+against `runtime`).
 
 Rules at existing block boundaries:
 

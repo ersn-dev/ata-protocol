@@ -365,7 +365,7 @@ fn require_empty(value: Option<&Json>, field: &str) -> Result<(), String> {
             .ok_or_else(|| format!("{field} must be an object"))?;
         if !entries.is_empty() {
             return Err(format!(
-                "{field} are not supported by the stage-1 tool adapter"
+                "{field} are not supported by the draft tool adapter"
             ));
         }
     }
@@ -391,14 +391,13 @@ impl Driver {
         bound_command(&command, directory, bound.iter().map(|key| &files[key]))?;
         let slots = fields["slots"].clone();
         let slots_map = slots.as_object().ok_or("driver slots must be an object")?;
-        let supported = slots_map
-            .get("observations")
-            .ok_or("driver must declare its observations")?;
         let mut observations = BTreeSet::new();
-        for item in wire::list(supported, "declared observations")? {
-            let item = wire::text(item, "observation")?;
-            if !ata_types::scenario::is_component_name(item) || !observations.insert(item) {
-                return Err(format!("invalid or repeated declared observation {item:?}"));
+        if let Some(supported) = slots_map.get("observations") {
+            for item in wire::list(supported, "declared observations")? {
+                let item = wire::text(item, "observation")?;
+                if !ata_types::scenario::is_component_name(item) || !observations.insert(item) {
+                    return Err(format!("invalid or repeated declared observation {item:?}"));
+                }
             }
         }
         if let Some(codec) = slots_map.get("value_codec") {
@@ -567,7 +566,7 @@ fn operation(
 ) -> Result<Argv, String> {
     let fields = wire::fields(value, &["mode", "command"], &[], true)?;
     if !matches!(fields["mode"].as_str(), Some("own" | "default")) {
-        return Err("stage-1 tool operations require own or default command mode".into());
+        return Err("draft tool operations require own or default command mode".into());
     }
     let command = Argv::read(&fields["command"])?;
     bound_command(&command, directory, files.values().chain(locks.values()))?;
