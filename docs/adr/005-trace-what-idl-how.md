@@ -1,7 +1,7 @@
 # ADR-005: Observations store what happened, not native representation
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-06 (vision alignment)
 - Date: 2026-12-04
 
 ## Decision
