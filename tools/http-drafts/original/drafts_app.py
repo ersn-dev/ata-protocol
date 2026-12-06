@@ -6,14 +6,15 @@
     POST /drafts/<id>/publish  -> 200 published draft | 404 | 409 already published
                                   | 500 when the draft has no title (the known defect)
 
-Ids and `x-request-id` values count from 1 in each process, so a fresh process replays the
-same responses. Started with no arguments, it serves on a loopback port and prints that port
+Draft IDs count from 1 in each process; request IDs are independent of draft state.
+Started with no arguments, the app serves on a loopback port and prints that port
 as the first line of stdout.
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
+import secrets
 import sys
 import threading
 
@@ -23,13 +24,6 @@ class Store:
         self.lock = threading.Lock()
         self.drafts = {}
         self.next_id = 1
-        self.next_request = 1
-
-    def request_id(self):
-        with self.lock:
-            rid = self.next_request
-            self.next_request += 1
-        return f"req-{rid}"
 
 
 class NoTitle(Exception):
@@ -52,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data)))
-        self.send_header("x-request-id", STORE.request_id())
+        self.send_header("x-request-id", f"req-{secrets.randbits(128)}")
         for name, value in extra:
             self.send_header(name, value)
         self.end_headers()

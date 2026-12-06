@@ -109,7 +109,7 @@ def fields(observation):
 
 
 def contract_view():
-    """(must-change {(scenario name, point): expected status}, out-of-scope header names per point)."""
+    """Expected statuses and excluded headers, keyed by scenario and point."""
     expected, excluded = {}, {}
     for rule in CONTRACT["rules"].values():
         point, _, path = rule["selector"]["path"].partition(":")
@@ -117,10 +117,63 @@ def contract_view():
             status = dict(rule["expected"]["result"]["ok"]["$map"])["status"]
             expected[(NAMES[rule["selector"]["scenario"]], point)] = json.dumps(status)
         elif rule["category"] == "out-of-scope" and path.startswith('$.result.ok{"headers"}{'):
-            excluded.setdefault(point, set()).add("header:" + json.loads(path[len('$.result.ok{"headers"}{'):-1]))
+            scope = rule["selector"].get("scenario"), point
+            excluded.setdefault(scope, set()).add(json.loads(path[len('$.result.ok{"headers"}{'):-1]))
         else:
             raise ValueError(f"run_ports.py does not apply rule {rule}")
     return expected, excluded
+
+
+def excluded_headers(excluded, scenario, point):
+    return excluded.get((None, point), set()) | excluded.get((scenario, point), set())
+
+
+def reproduces(baseline, replay):
+    """Compare complete observations, preserving ordered maps and masking selected values only."""
+    _, excluded = contract_view()
+    if baseline.keys() != replay.keys():
+        return False
+    for sid, points in baseline.items():
+        other = replay[sid]
+        if isinstance(other, str) or points.keys() != other.keys():
+            return False
+        for point, observation in points.items():
+            names = excluded_headers(excluded, sid, point)
+            expected, actual = observation, other[point]
+            if names:
+                expected_headers = header_entries(expected)
+                actual_headers = header_entries(actual)
+                if expected_headers is not None and actual_headers is not None:
+                    counts = {name: (sum(key == name for key, _ in expected_headers),
+                                     sum(key == name for key, _ in actual_headers)) for name in names}
+                    shared = {name for name, pair in counts.items() if pair == (1, 1)}
+                    one_sided = {name for name, pair in counts.items() if pair in ((0, 1), (1, 0))}
+                    expected = mask_headers(expected, expected_headers, shared, one_sided)
+                    actual = mask_headers(actual, actual_headers, shared, one_sided)
+            if json.dumps(expected, sort_keys=True) != json.dumps(actual, sort_keys=True):
+                return False
+    return True
+
+
+def header_entries(observation):
+    result = observation["result"].get("ok")
+    if not isinstance(result, dict):
+        return None
+    headers = [value for key, value in result.get("$map", ()) if key == "headers"]
+    return headers[0]["$map"] if len(headers) == 1 else None
+
+
+def mask_headers(observation, entries, shared, one_sided):
+    if not (shared or one_sided):
+        return observation
+    result = observation["result"]
+    value = result["ok"]
+    masked = [[name, None if isinstance(name, str) and name in shared else field]
+              for name, field in entries if not isinstance(name, str) or name not in one_sided]
+    return {**observation, "result": {**result, "ok": {**value, "$map": [
+        [key, {**item, "$map": masked} if key == "headers" else item]
+        for key, item in value["$map"]
+    ]}}}
 
 
 def differences(baseline, port):
@@ -135,8 +188,9 @@ def differences(baseline, port):
             want, got = fields(observation), fields(port[sid][point])
             if (name, point) in must_change:
                 want["status"] = must_change[(name, point)]
+            removed = {f"header:{name}" for name in excluded_headers(excluded, sid, point)}
             for field in set(want) | set(got):
-                if field not in excluded.get(point, ()) and want.get(field) != got.get(field):
+                if field not in removed and want.get(field) != got.get(field):
                     diffs.add((name, point, field))
     return diffs, failed
 
@@ -154,9 +208,10 @@ def main(ports):
         baseline = run_side("original", root)
         failed = [NAMES[sid] for sid, points in baseline.items() if isinstance(points, str)]
         again = run_side("original", root)
+        reproduced = not failed and reproduces(baseline, again)
         print(f"original: {len(ALL_POINTS)} points, failures {failed or 'none'}, "
-              f"reproduces {'yes' if again == baseline else 'NO'}")
-        ok = not failed and again == baseline
+              f"reproduces {'yes' if reproduced else 'NO'}")
+        ok = reproduced
         for port in ports:
             out = os.path.join(temp, f"out-{port}")
             stage.stage_port(port, out)
