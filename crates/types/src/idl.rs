@@ -7,7 +7,7 @@ use serde_json::Value as Json;
 
 use crate::json::{array, canonical_json, object, parse_strict, string};
 use crate::scenario::{fields, is_name};
-use crate::value::{DecodeError, error};
+use crate::value::{DecodeError, Shape, canonical_document, error, safe_uint};
 
 /// Schema id of an IDL document.
 pub const SCHEMA: &str = "urn:ata-protocol:schema:idl:0";
@@ -167,7 +167,8 @@ impl Unit {
             });
         }
         let returns = read_type(&json["returns"])?;
-        let canonical = canonical_json(json).map_err(|reason| error("$", reason))?;
+        let canonical =
+            canonical_document(json, &Shape::Plain).map_err(|reason| error("$", reason))?;
         Ok(Self {
             id,
             params,
@@ -249,7 +250,7 @@ fn read_type(root: &Json) -> Result<Type, DecodeError> {
                             .ok_or_else(|| error("$.signed", "signed must be a boolean"))?;
                         TypeKind::Int { bits, signed }
                     }
-                    "float" => match integer(&json["bits"]) {
+                    "float" => match safe_uint(&json["bits"]) {
                         Some(32) => TypeKind::Float { bits: 32 },
                         Some(64) => TypeKind::Float { bits: 64 },
                         _ => return Err(error("$.bits", "float bits must be 32 or 64")),
@@ -284,7 +285,7 @@ fn read_type(root: &Json) -> Result<Type, DecodeError> {
 }
 
 fn unsigned(value: &Json, min: u64, max: u64, name: &str) -> Result<u64, DecodeError> {
-    integer(value)
+    safe_uint(value)
         .filter(|n| (min..=max).contains(n))
         .ok_or_else(|| {
             error(
@@ -292,35 +293,4 @@ fn unsigned(value: &Json, min: u64, max: u64, name: &str) -> Result<u64, DecodeE
                 format!("expected an integer from {min} to {max}"),
             )
         })
-}
-
-/// Reads the mathematical integer, not its rounded binary64 approximation.
-fn integer(value: &Json) -> Option<u64> {
-    let token = value.as_number()?.as_str();
-    let (mantissa, exponent) = token.split_once(['e', 'E']).unwrap_or((token, "0"));
-    let (whole, fraction) = mantissa
-        .trim_start_matches('-')
-        .split_once('.')
-        .unwrap_or((mantissa.trim_start_matches('-'), ""));
-    let digits = whole.bytes().chain(fraction.bytes());
-    let Some(first) = digits.clone().position(|b| b != b'0') else {
-        return Some(0);
-    };
-    if mantissa.starts_with('-') {
-        return None;
-    }
-    let trailing = digits.clone().rev().take_while(|b| *b == b'0').count();
-    let scale = exponent
-        .parse::<i64>()
-        .ok()?
-        .checked_add(i64::try_from(trailing).ok()?)?
-        .checked_sub(i64::try_from(fraction.len()).ok()?)?;
-    let zeros = 10u64.checked_pow(u32::try_from(scale).ok()?)?;
-    digits
-        .skip(first)
-        .take(whole.len() + fraction.len() - first - trailing)
-        .try_fold(0u64, |acc, b| {
-            acc.checked_mul(10)?.checked_add(u64::from(b - b'0'))
-        })?
-        .checked_mul(zeros)
 }

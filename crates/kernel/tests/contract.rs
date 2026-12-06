@@ -261,8 +261,7 @@ impl SourceRole for Source {
             ScenarioChange::None => {}
             ScenarioChange::NumberSpelling => {
                 scenarios[1].body["x-number"] = json!(1.0);
-                let body = std::mem::take(&mut scenarios[1].body);
-                scenarios[1] = Scenario::from_body(body).unwrap();
+                scenarios[1].body["steps"][0]["input"] = json!({"$int":"1"});
             }
             ScenarioChange::InputWithoutNewId => {
                 scenarios[1].body["steps"][0]["input"] = json!(2);
@@ -284,6 +283,7 @@ enum Port {
     Drop(&'static str),
     Duplicate,
     Observation(&'static str, Observation),
+    WireRecord(PointObservation),
     Fail,
     Crash,
 }
@@ -327,6 +327,7 @@ impl TargetRole for Target {
         scenarios: Vec<Scenario>,
     ) -> Result<ExecutionReply, RoleError> {
         assert_eq!(scenarios.len(), 2, "inputs only, whole selection");
+        assert_eq!(scenarios[1].body["steps"][0]["input"], 1);
         let values = self.values.borrow();
         Ok(match &*self.port.borrow() {
             Port::Values => reply(&values, None),
@@ -344,6 +345,12 @@ impl TargetRole for Target {
                     .find(|record| record.point == *point)
                     .unwrap()
                     .observation = observation.clone();
+                reply
+            }
+            Port::WireRecord(record) => {
+                let mut reply = reply(&values, None);
+                reply.observations.retain(|item| item.point != record.point);
+                reply.observations.push(record.clone());
                 reply
             }
             Port::Fail => {
@@ -761,10 +768,10 @@ fn completeness_failures_are_missing_not_mismatches() {
 }
 
 #[test]
-fn reproduction_binds_canonical_scenario_ids_not_json_number_spelling() {
+fn replay_uses_canonical_scenario_bodies_and_checks_their_ids() {
     let mut h = Harness::new();
-    h.record();
     h.scenario_change.set(ScenarioChange::NumberSpelling);
+    h.record();
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
 }
@@ -808,35 +815,41 @@ fn reproduction_compares_the_same_received_record_it_publishes() {
 }
 
 #[test]
-fn original_replay_artifact_retains_received_metadata_and_order() {
+fn replay_artifacts_retain_both_wire_envelopes_and_normalize_values() {
     let mut h = Harness::new();
-    h.original
-        .borrow_mut()
-        .insert("rejected".into(), (-1, "boom".into()));
-    h.set_port("rejected", -1, "boom");
     h.record();
     let received = json!({
         "schema": ata_types::scenario::SCHEMA,
         "scenario_id": multi_id(),
         "point": "rejected",
-        "observation": {"result": {"error": {"kind": "error", "message": "boom", "x-error": [1, 2]}}},
+        "observation": {"result": {"ok": {"$map": [[{"$string": "status"}, {"$int": "500"}], ["id", "req-2"]]}, "x-result": {"$int":"007"}}},
         "x-record": {"producer": "driver"}
     });
     *h.original_received.borrow_mut() = Some(PointObservation::from_json(&received, true).unwrap());
+    let mut port = received.clone();
+    port["x-record"]["producer"] = json!("port-driver");
+    *h.port.borrow_mut() = Port::WireRecord(PointObservation::from_json(&port, true).unwrap());
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     let report = report_object(&h, &gate.event);
-    let address = report["original_observations"].as_str().unwrap();
+    let original_address = report["original_observations"].as_str().unwrap();
+    let port_address = report["port_observations"].as_str().unwrap();
     let store = h.store.0.borrow();
-    let records: Vec<serde_json::Value> = serde_json::from_str(&store.objects[address]).unwrap();
-    assert_eq!(
-        records
-            .iter()
-            .map(|r| r["point"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["created", "still", "pong", "rejected"]
-    );
-    assert_eq!(records.last().unwrap(), &received);
+    for (address, mut expected) in [(original_address, received), (port_address, port)] {
+        let records: Vec<serde_json::Value> =
+            serde_json::from_str(&store.objects[address]).unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .map(|r| r["point"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["created", "still", "pong", "rejected"]
+        );
+        expected["observation"]["result"]["ok"]["$map"][0] = json!(["status", 500]);
+        assert_eq!(records.last().unwrap(), &expected);
+    }
+    drop(store);
+    assert_eq!(h.status().status, UnitStatus::Verified);
 }
 
 #[test]
@@ -1189,6 +1202,39 @@ fn status_is_not_verified_when_gate_evidence_disappears() {
     let observations = gate.observations.unwrap();
     h.store.0.borrow_mut().objects.remove(&observations);
     assert_eq!(h.status().status, UnitStatus::Recorded);
+}
+
+#[test]
+fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
+    let mut h = Harness::new();
+    let text = format!("{}\n", contract(1, p4_rules(422)));
+    let address = digest(&text);
+    h.store
+        .lock()
+        .unwrap()
+        .commit(
+            Event::Propose(Proposal {
+                id: "d-1".into(),
+                at: AT.into(),
+                unit: UNIT.into(),
+                action: Action::SetContract,
+                candidate: None,
+                replaces: None,
+                contract_digest: Some(address),
+                prior_contract_digest: Some(None),
+                reason: "review".into(),
+            }),
+            vec![text],
+        )
+        .unwrap();
+    let err = h
+        .kernel
+        .proposal(ProposalRequest {
+            proposal: "d-1".into(),
+        })
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidStateFile);
+    assert!(err.message.contains("not canonical"), "{err}");
 }
 
 #[test]

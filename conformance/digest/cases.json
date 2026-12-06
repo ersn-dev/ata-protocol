@@ -1,0 +1,95 @@
+{
+  "$comment": "Canonical identity (ADR-015, ADR-016, ADR-020, ADR-021). `format` selects a scenario body, a whole stand-alone point observation, or a contract document. `input` is JSON text. Reject `valid: false` cases; otherwise normalize only ADR-015 value positions, serialize the complete document per RFC 8785, and match both the exact `canonical` text and its `digest` (sha256: plus SHA-256 of its UTF-8 bytes).",
+  "cases": [
+    {
+      "name": "RFC 8785 halfway decimal rounds to the even significand",
+      "format": "body",
+      "input": "{\"steps\":[{\"input\":{\"$float\":1424953923781206.25},\"action\":\"call\"}],\"points\":{\"done\":{\"components\":[\"result\"],\"after_step\":0}},\"x-tie\":1424953923781206.25}",
+      "canonical": "{\"points\":{\"done\":{\"after_step\":0,\"components\":[\"result\"]}},\"steps\":[{\"action\":\"call\",\"input\":{\"$float\":1424953923781206.2}}],\"x-tie\":1424953923781206.2}",
+      "digest": "sha256:d691a69a1c4a59aaf19f86c12505f825e85d4791cb922a59f8ba2062929de329"
+    },
+    {
+      "name": "scenario input forms normalize without rewriting step or body metadata",
+      "format": "body",
+      "input": "{\"steps\":[{\"input\":{\"$list\":[{\"$bool\":true},{\"$int\":\"12\"},{\"$float\":1.0e22}]},\"action\":\"call\",\"x-step\":{\"$int\":\"07\"}}],\"points\":{\"done\":{\"components\":[\"result\"],\"after_step\":0.0}},\"x-order\":{\"\":2,\"😀\":1,\"z\":-0}}",
+      "canonical": "{\"points\":{\"done\":{\"after_step\":0,\"components\":[\"result\"]}},\"steps\":[{\"action\":\"call\",\"input\":[true,12,{\"$float\":1e+22}],\"x-step\":{\"$int\":\"07\"}}],\"x-order\":{\"z\":0,\"😀\":1,\"\":2}}",
+      "digest": "sha256:3044a8bedbea37a60f96d3a665900e81453c561f5dd8d31f413e54862a13cdf4"
+    },
+    {
+      "name": "canonical and equivalent scenario bodies have one digest",
+      "format": "body",
+      "input": "{\"points\":{\"done\":{\"after_step\":0,\"components\":[\"result\"]}},\"steps\":[{\"action\":\"call\",\"input\":[true,12,{\"$float\":1e+22}],\"x-step\":{\"$int\":\"07\"}}],\"x-order\":{\"z\":0,\"😀\":1,\"\":2}}",
+      "canonical": "{\"points\":{\"done\":{\"after_step\":0,\"components\":[\"result\"]}},\"steps\":[{\"action\":\"call\",\"input\":[true,12,{\"$float\":1e+22}],\"x-step\":{\"$int\":\"07\"}}],\"x-order\":{\"z\":0,\"😀\":1,\"\":2}}",
+      "digest": "sha256:3044a8bedbea37a60f96d3a665900e81453c561f5dd8d31f413e54862a13cdf4"
+    },
+    {
+      "name": "safe plain bound after binary64 rounding",
+      "format": "body",
+      "input": "{\"steps\":[{\"input\":true,\"action\":\"call\"}],\"points\":{\"done\":{\"components\":[\"result\"],\"after_step\":0}},\"x-upper\":9007199254740991.4}",
+      "canonical": "{\"points\":{\"done\":{\"after_step\":0,\"components\":[\"result\"]}},\"steps\":[{\"action\":\"call\",\"input\":true}],\"x-upper\":9007199254740991}",
+      "digest": "sha256:353b87628132d72396aa2daaaa12b39dadaa93385aca7ccaef0cdf26e26160ee"
+    },
+    {
+      "name": "plain number halfway rounds to an unsafe even integer",
+      "format": "body",
+      "input": "{\"steps\":[{\"input\":true,\"action\":\"call\"}],\"points\":{\"done\":{\"components\":[\"result\"],\"after_step\":0}},\"x-upper\":9007199254740991.5}",
+      "valid": false
+    },
+    {
+      "name": "opaque marker is not a core float",
+      "format": "body",
+      "input": "{\"steps\":[{\"input\":true,\"action\":\"call\"}],\"points\":{\"done\":{\"components\":[\"result\"],\"after_step\":0}},\"x-opaque\":{\"$float\":9.007199254740992e15}}",
+      "valid": false
+    },
+    {
+      "name": "noninteger step index",
+      "format": "body",
+      "input": "{\"steps\":[{\"input\":true,\"action\":\"call\"}],\"points\":{\"done\":{\"components\":[\"result\"],\"after_step\":0.1}}}",
+      "valid": false
+    },
+    {
+      "name": "lone surrogate in a plain string",
+      "format": "body",
+      "input": "{\"steps\":[{\"input\":true,\"action\":\"call\"}],\"points\":{\"done\":{\"components\":[\"result\"],\"after_step\":0}},\"x-opaque\":\"\\ud800\"}",
+      "valid": false
+    },
+    {
+      "name": "lone surrogate in a plain member name",
+      "format": "body",
+      "input": "{\"steps\":[{\"input\":true,\"action\":\"call\"}],\"points\":{\"done\":{\"components\":[\"result\"],\"after_step\":0}},\"x-opaque\":{\"\\udfff\":null}}",
+      "valid": false
+    },
+    {
+      "name": "whole observation keeps envelope and result metadata",
+      "format": "observation",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:scenario:0\",\"scenario_id\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"point\":\"done\",\"observation\":{\"stdout\":{\"$string\":\"hi\"},\"result\":{\"x-note\":{\"$int\":\"07\"},\"ok\":{\"$bool\":true}},\"x-sample\":{\"$float\":1.7976931348623157e308}},\"x-record\":{\"ok\":{\"$string\":\"unchanged\"}}}",
+      "canonical": "{\"observation\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}},\"stdout\":\"hi\",\"x-sample\":{\"$float\":1.7976931348623157e+308}},\"point\":\"done\",\"scenario_id\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"schema\":\"urn:ata-protocol:schema:scenario:0\",\"x-record\":{\"ok\":{\"$string\":\"unchanged\"}}}",
+      "digest": "sha256:2e7df6d72f35fcb452342ceb26f82cd50cc9d30ac9fe8fe33ab6344c3871943b"
+    },
+    {
+      "name": "result error metadata is plain",
+      "format": "observation",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:scenario:0\",\"scenario_id\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"point\":\"done\",\"observation\":{\"result\":{\"error\":{\"kind\":\"error\",\"x-opaque\":{\"$float\":-9007199254740992}}}}}",
+      "valid": false
+    },
+    {
+      "name": "record extensions are plain even when they resemble observations",
+      "format": "observation",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:scenario:0\",\"scenario_id\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"point\":\"done\",\"observation\":{\"result\":{\"ok\":true}},\"x-record\":{\"observation\":{\"result\":{\"ok\":{\"$float\":1e22}}}}}",
+      "valid": false
+    },
+    {
+      "name": "contract version and expectation normalize; metadata stays opaque",
+      "format": "contract",
+      "input": "{\"version\":1e0,\"scope\":\"unit\",\"schema\":\"urn:ata-protocol:schema:contract:0\",\"rules\":{\"rule\":{\"selector\":{\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"path\":\"done:$.result.ok\"},\"expected\":{\"result\":{\"ok\":{\"$bool\":true},\"x-note\":{\"$int\":\"07\"}}},\"category\":\"must-change\"}},\"compare\":{\"messages\":true,\"key_order\":true},\"x-contract\":{\"expected\":{\"$bool\":true}}}",
+      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":true},\"rules\":{\"rule\":{\"category\":\"must-change\",\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$.result.ok\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1,\"x-contract\":{\"expected\":{\"$bool\":true}}}",
+      "digest": "sha256:789c590303708fd9143605427bcaaa16aecdf01b9d298eb1c0027cefa11b8055"
+    },
+    {
+      "name": "opaque rule metadata must use plain numbers",
+      "format": "contract",
+      "input": "{\"version\":1,\"scope\":\"unit\",\"schema\":\"urn:ata-protocol:schema:contract:0\",\"rules\":{\"rule\":{\"selector\":{\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"path\":\"done:$.result.ok\"},\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"category\":\"must-change\",\"x-extra\":{\"expected\":{\"$float\":1e22}}}},\"compare\":{\"messages\":true,\"key_order\":true}}",
+      "valid": false
+    }
+  ]
+}

@@ -10,9 +10,12 @@ use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::{Comparator, CompareReport, CompareRequest};
 use ata_types::contract::{Category, Contract, Segment};
-use ata_types::json::{canonical_json, digest, serde_json::Value as Json, serde_json::json};
+use ata_types::json::{
+    canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
+    validate_plain,
+};
 use ata_types::protocol::{Recording, RoleError, SourceRole, TargetRole};
-use ata_types::scenario::ExecutionReply;
+use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
 use ata_types::state::{
     Action, Decision, DiscoverEvent, Event, GateEvent, History, Proposal, RecordEntry, RecordEvent,
     Session, Store, StoreTransaction, original_observations, verification_context,
@@ -99,7 +102,7 @@ impl Kernel {
                 let Recording {
                     unit: recorded,
                     revision,
-                    scenarios,
+                    mut scenarios,
                     mut reply,
                 } = recording;
                 if recorded != unit {
@@ -109,14 +112,24 @@ impl Kernel {
                     ));
                 }
                 if let Some(records) = replay_records.as_deref_mut() {
-                    *records = Some(record_text(&mut reply)?);
+                    *records = Some(record_text(&mut reply).map_err(|err| {
+                        error(
+                            ErrorCode::RoleFailure,
+                            format!("invalid original replay record: {err}"),
+                        )
+                    })?);
                 }
                 // Stored baselines revalidate scenario ids while decoding. Role-supplied
                 // scenarios can be mutated after decoding, so recheck before using them.
-                for scenario in &scenarios {
-                    if !canonical_json(&scenario.body)
-                        .is_ok_and(|body| digest(body) == scenario.scenario_id)
-                    {
+                for scenario in &mut scenarios {
+                    let canonical = Scenario::from_body(std::mem::take(&mut scenario.body))
+                        .map_err(|err| {
+                            error(
+                                ErrorCode::RoleFailure,
+                                format!("invalid original scenario: {err}"),
+                            )
+                        })?;
+                    if canonical.scenario_id != scenario.scenario_id {
                         return Err(error(
                             ErrorCode::RoleFailure,
                             format!(
@@ -125,6 +138,7 @@ impl Kernel {
                             ),
                         ));
                     }
+                    *scenario = canonical;
                 }
                 self.check_observes(&scenarios)?;
                 BaselineSet::build(unit, revision, scenarios, reply)
@@ -168,19 +182,19 @@ impl Kernel {
         revision: String,
         baseline: &BaselineSet,
         contract: Contract,
-    ) -> (Result<(), String>, Option<Vec<Json>>, CompareReport) {
+    ) -> (Result<(), String>, Option<String>, CompareReport) {
         let run = self
             .target
             .run(unit.to_owned(), revision, baseline.scenarios.clone());
         let (status, records, reply) = match run {
-            Ok(reply) => {
-                let records = reply
-                    .observations
-                    .iter()
-                    .map(|record| record.to_json(false))
-                    .collect();
-                (Ok(()), Some(records), Some(reply))
-            }
+            Ok(mut reply) => match record_text(&mut reply) {
+                Ok(records) => (Ok(()), Some(records), Some(reply)),
+                Err(err) => (
+                    Err(format!("invalid port replay record: {err}")),
+                    None,
+                    None,
+                ),
+            },
             Err(err) => (Err(format!("target.run: {}", err.message)), None, None),
         };
         let report = self.comparator.compare(CompareRequest {
@@ -283,10 +297,7 @@ impl Kernel {
         };
         attempt.event.target_revision = Some(revision.clone());
         let (run, records, report) = self.replay(unit, revision.clone(), &baseline, contract);
-        attempt.observations = Some(
-            canonical_json(&Json::Array(records.unwrap_or_default()))
-                .expect("records are canonicalizable"),
-        );
+        attempt.observations = Some(records.unwrap_or_else(|| "[]".into()));
         let reached = run.is_ok();
         if let Err(err) = run {
             attempt.reason(err);
@@ -435,12 +446,9 @@ impl Kernel {
     }
 
     fn contract_review(&self, ctx: &Context, proposal: &Proposal) -> Result<Vec<String>, ApiError> {
-        let text = ctx.object(proposal.artifact())?;
-        let candidate = Contract::parse(&text).map_err(|err| invalid(err.to_string()))?;
+        let candidate = ctx.contract_object(proposal.artifact())?;
         let prior = match proposal.prior_contract_digest.clone().flatten() {
-            Some(digest) => Some(
-                Contract::parse(&ctx.object(&digest)?).map_err(|err| invalid(err.to_string()))?,
-            ),
+            Some(digest) => Some(ctx.contract_object(&digest)?),
             None => None,
         };
         let mut review = vec![
@@ -575,7 +583,7 @@ impl Kernel {
             ));
         }
         if prior.is_none() {
-            review.push(format!("full document: {text}"));
+            review.push(format!("full document: {}", candidate.to_canonical()));
         }
         Ok(review)
     }
@@ -805,8 +813,7 @@ impl KernelApi for Kernel {
             .contract(&request.unit)
             .map(|(digest, _)| digest.clone());
         if let Some(prior) = &prior {
-            let active =
-                Contract::parse(&ctx.object(prior)?).map_err(|err| invalid(err.to_string()))?;
+            let active = ctx.contract_object(prior)?;
             if candidate.version != active.version + 1 {
                 return Err(error(
                     ErrorCode::InvalidRequest,
@@ -1139,22 +1146,45 @@ impl Attempt {
     }
 }
 
-fn record_text(reply: &mut ExecutionReply) -> Result<String, ApiError> {
+fn record_text(reply: &mut ExecutionReply) -> Result<String, ata_types::value::DecodeError> {
     let mut text = String::from("[");
     for (index, record) in reply.observations.iter_mut().enumerate() {
         if index != 0 {
             text.push(',');
         }
-        let received = record.take_received_canonical().map_err(|err| {
-            error(
-                ErrorCode::RoleFailure,
-                format!("invalid original replay record: {err}"),
-            )
-        })?;
-        text.push_str(&received);
+        text.push_str(&record.take_received_canonical()?);
     }
     text.push(']');
     Ok(text)
+}
+
+fn validate_replay_records(text: &str) -> Result<(), String> {
+    let json = parse_strict(text).map_err(|err| err.to_string())?;
+    let records = json.as_array().ok_or("replay records must be an array")?;
+    let mut canonical = String::from("[");
+    for (index, record) in records.iter().enumerate() {
+        let decoded = match record.get("schema") {
+            // The host vetted any prototype schema alias on receipt.
+            Some(schema) => PointObservation::from_json_with_schema(
+                record,
+                schema.as_str().ok_or("record schema must be a string")?,
+            ),
+            None => PointObservation::from_json(record, false),
+        };
+        if index != 0 {
+            canonical.push(',');
+        }
+        canonical.push_str(
+            &decoded
+                .and_then(|mut record| record.take_received_canonical())
+                .map_err(|err| err.to_string())?,
+        );
+    }
+    canonical.push(']');
+    if canonical != text {
+        return Err("replay records are not canonical".into());
+    }
+    Ok(())
 }
 
 fn serde_json_map() -> ata_types::json::serde_json::Map<String, Json> {
@@ -1217,30 +1247,49 @@ impl Context {
         Ok(set)
     }
 
-    /// Resolve all the evidence of a passing gate, including the report's original replay.
-    fn gate_evidence(&self, gate: &GateEvent) -> Result<(), String> {
-        let addresses = [&gate.plan, &gate.observations, &gate.baseline]
-            .into_iter()
-            .chain(gate.contract.as_ref().map(|_| &gate.contract));
-        for address in addresses {
-            let address = address
-                .as_deref()
-                .ok_or("a passing gate does not address all of its evidence")?;
-            self.object(address)
-                .map_err(|err| format!("gate evidence {address} cannot be resolved: {err}"))?;
+    fn contract_object(&self, address: &str) -> Result<Contract, ApiError> {
+        let text = self.object(address)?;
+        let contract = Contract::parse(&text)
+            .map_err(|err| invalid(format!("invalid stored contract {address}: {err}")))?;
+        if contract.to_canonical() != text {
+            return Err(invalid(format!(
+                "stored contract {address} is not canonical"
+            )));
         }
+        Ok(contract)
+    }
+
+    /// Resolve the remaining evidence after status has checked the baseline.
+    fn gate_evidence(&self, gate: &GateEvent) -> Result<(), String> {
+        fn address(address: &Option<String>) -> Result<&str, String> {
+            address
+                .as_deref()
+                .ok_or_else(|| "a passing gate does not address all of its evidence".into())
+        }
+        let object = |address: &str| {
+            self.object(address)
+                .map_err(|err| format!("gate evidence {address} cannot be resolved: {err}"))
+        };
+        if let Some(contract) = &gate.contract {
+            self.contract_object(contract)
+                .map_err(|err| err.to_string())?;
+        }
+        let plan = object(address(&gate.plan)?)?;
+        let json = parse_strict(&plan).map_err(|err| err.to_string())?;
+        validate_plain(&json)?;
+        if canonical_json(&json)? != plan {
+            return Err("gate plan is not canonical".into());
+        }
+        validate_replay_records(&object(address(&gate.observations)?)?)?;
         let report = gate
             .report
             .as_deref()
             .ok_or("a passing gate does not address its report")?;
-        let text = self
-            .object(report)
-            .map_err(|err| format!("gate evidence {report} cannot be resolved: {err}"))?;
+        let text = object(report)?;
         let original = original_observations(&text)
             .map_err(|err| err.to_string())?
             .ok_or("a passing gate does not address its original replay records")?;
-        self.object(&original)
-            .map_err(|err| format!("gate evidence {original} cannot be resolved: {err}"))?;
+        validate_replay_records(&object(&original)?)?;
         Ok(())
     }
 
@@ -1267,13 +1316,7 @@ impl Context {
         match self.ledger.contract(unit) {
             None => Ok(Contract::implicit(unit)),
             Some((address, _)) => {
-                let contract = Contract::parse(&self.object(address)?)
-                    .map_err(|err| invalid(format!("invalid approved contract: {err}")))?;
-                if contract.digest().as_ref() != Some(address) {
-                    return Err(invalid(
-                        "approved contract canonical digest does not match its address",
-                    ));
-                }
+                let contract = self.contract_object(address)?;
                 if contract.scope != unit {
                     return Err(invalid(
                         "approved contract scope disagrees with its proposal",

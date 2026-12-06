@@ -1,6 +1,6 @@
 //! Strict JSON parsing, canonical JSON and digest helpers for wire formats.
 
-pub use crate::value::canonical_json;
+pub use crate::value::{canonical_json, validate_plain};
 pub use serde_json;
 
 use serde_json::{Map, Number, Value as Json};

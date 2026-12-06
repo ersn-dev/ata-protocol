@@ -47,7 +47,8 @@ impl BaselineSet {
             ));
         }
         let mut received: BTreeMap<(String, String), PointObservation> = BTreeMap::new();
-        for record in reply.observations {
+        for mut record in reply.observations {
+            record.restore_received().map_err(|err| err.to_string())?;
             let key = (record.scenario_id.clone(), record.point.clone());
             if received.insert(key, record).is_some() {
                 return Err("original capture repeats a (scenario, point) record".into());
@@ -100,7 +101,7 @@ impl BaselineSet {
             "scope": self.scope,
             "revision": self.revision,
             "scenarios": self.scenarios.iter().map(Scenario::to_json).collect::<Vec<_>>(),
-            "observations": self.observations.iter().map(|o| o.to_json(false)).collect::<Vec<_>>(),
+            "observations": self.observations.iter().map(PointObservation::embedded_json).collect::<Vec<_>>(),
         });
         json::canonical_json(&json).expect("a baseline set is canonicalizable")
     }

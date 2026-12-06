@@ -1,5 +1,34 @@
 use super::*;
 use crate::protocol::RoleIdentity;
+use crate::scenario::OBSERVATION;
+use crate::value::{Shape, canonical_document};
+
+const REPORT: Shape = Shape::Object(
+    &[(
+        "arms",
+        Shape::Array(&Shape::Object(
+            &[(
+                "points",
+                Shape::Array(&Shape::Object(
+                    &[
+                        ("baseline", OBSERVATION),
+                        ("port", OBSERVATION),
+                        (
+                            "outcomes",
+                            Shape::Array(&Shape::Object(
+                                &[("expectation", OBSERVATION)],
+                                &Shape::Plain,
+                            )),
+                        ),
+                    ],
+                    &Shape::Plain,
+                )),
+            )],
+            &Shape::Plain,
+        )),
+    )],
+    &Shape::Plain,
+);
 
 /// The transition body of a signed log line.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -102,7 +131,10 @@ impl Event {
 
 /// Reads the original replay address from an evidence report, when collected.
 pub fn original_observations(report: &str) -> Result<Option<String>, ApiError> {
-    let report = parse_strict(report).map_err(|err| invalid(err.to_string()))?;
+    let text = report;
+    let report = parse_strict(text).map_err(|err| invalid(err.to_string()))?;
+    let canonical = canonical_document(&report, &REPORT).map_err(invalid)?;
+    require(canonical == text, "gate report is not canonical")?;
     report
         .get("original_observations")
         .map(|value| {

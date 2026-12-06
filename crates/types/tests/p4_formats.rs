@@ -49,8 +49,9 @@ fn provenance_records_are_validated_by_reader_and_schema() {
         include_str!("../../../schemas/scenario.schema.json"),
     );
     let digest = format!("sha256:{}", "a".repeat(64));
-    let good =
-        record(json!([{"producer": {"name": "gen", "version": "1", "digest": digest}, "seed": 7}]));
+    let good = record(json!([
+        {"producer": {"name": "gen", "version": "1", "digest": digest}, "seed": 7.0}
+    ]));
     assert!(Scenario::from_json(&good).is_ok());
     assert!(schema.is_valid(&good));
     for bad in [
@@ -59,6 +60,7 @@ fn provenance_records_are_validated_by_reader_and_schema() {
         json!([{"producer": {"name": "gen", "version": "", "digest": digest}, "seed": null}]),
         json!([{"producer": {"name": "gen", "version": "1", "digest": digest}, "seed": -1}]),
         json!([{"producer": {"name": "gen", "version": "1", "digest": digest}}]),
+        json!([{"producer": {"name": "gen", "version": "1", "digest": digest}, "seed": 7.5}]),
     ] {
         let instance = record(bad.clone());
         assert!(

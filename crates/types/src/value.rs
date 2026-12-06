@@ -303,7 +303,7 @@ fn read_tagged<'a>(
                 ));
             }
             let payload =
-                canonical_json_with(payload, true).map_err(|reason| error(&at, reason))?;
+                canonical_document(payload, &Shape::Plain).map_err(|reason| error(&at, reason))?;
             Data::Extension {
                 tag: tag.to_string(),
                 payload,
@@ -379,8 +379,8 @@ pub(crate) fn is_extension_name(name: &str) -> bool {
 }
 
 /// A piece of canonical output: text to append, or a node still to be written.
-enum Out<'a, T> {
-    Node(&'a T),
+enum Out<N> {
+    Node(N),
     Text(&'static str),
     Owned(String),
 }
@@ -428,7 +428,7 @@ impl Value {
     fn write_shallow<'a>(
         &'a self,
         out: &mut String,
-        pending: &mut Vec<Out<'a, Value>>,
+        pending: &mut Vec<Out<&'a Value>>,
         include_native: bool,
     ) {
         let native = if include_native {
@@ -504,7 +504,7 @@ impl Value {
     }
 
     /// `,"native":"…"}`, or `}` without a note.
-    fn close_tag(native: Option<&str>) -> Out<'static, Value> {
+    fn close_tag(native: Option<&str>) -> Out<&'static Value> {
         Out::Owned(match native {
             Some(note) => format!(",\"native\":{}}}", json_string(note)),
             None => "}".to_string(),
@@ -513,10 +513,7 @@ impl Value {
 }
 
 /// Queues `items` comma-separated so that the first one is written first.
-fn queue_separated<'a, T>(
-    pending: &mut Vec<Out<'a, T>>,
-    items: impl DoubleEndedIterator<Item = Out<'a, T>>,
-) {
+fn queue_separated<N>(pending: &mut Vec<Out<N>>, items: impl DoubleEndedIterator<Item = Out<N>>) {
     let mut first = true;
     for item in items.rev() {
         if !first {
@@ -555,16 +552,23 @@ fn ecmascript_number(f: f64) -> String {
     if f == 0.0 {
         return "0".to_string();
     }
-    // `{:e}` prints the shortest digits that round-trip, e.g. `-8.2e-1`.
-    let sci = format!("{f:e}");
-    let (mantissa, exponent) = sci.split_once('e').expect("`{:e}` always has an exponent");
-    let exponent: i32 = exponent.parse().expect("`{:e}` exponents are integers");
+    // serde_json uses shortest round-tripping digits with ties to even; Rust's
+    // standard formatter can choose the other decimal on a halfway case.
+    let decimal = serde_json::to_string(&f).expect("a finite number serializes");
+    let (mantissa, exponent) = decimal.split_once('e').map_or_else(
+        || (decimal.as_str(), 0),
+        |(mantissa, exponent)| (mantissa, exponent.parse().expect("decimal exponent")),
+    );
     let (sign, mantissa) = mantissa
         .strip_prefix('-')
         .map_or(("", mantissa), |m| ("-", m));
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let point = mantissa.find('.').unwrap_or(mantissa.len());
+    let digits: String = mantissa.chars().filter(|&c| c != '.').collect();
+    let trimmed = digits.trim_start_matches('0');
+    let leading = digits.len() - trimmed.len();
+    let digits = trimmed.trim_end_matches('0');
     let k = digits.len();
-    let n = exponent + 1;
+    let n = point as i32 - leading as i32 + exponent;
     let body = match usize::try_from(n) {
         Ok(n) if k <= n && n <= 21 => format!("{digits}{}", "0".repeat(n - k)),
         Ok(n) if 0 < n && n <= 21 => format!("{}.{}", &digits[..n], &digits[n..]),
@@ -588,15 +592,58 @@ fn ecmascript_number(f: f64) -> String {
 }
 
 /// Serializes JSON as RFC 8785 text, refusing numbers that overflow binary64.
+/// This does not validate an ATA document or normalize ADR-015 values.
 pub fn canonical_json(root: &Json) -> Result<String, String> {
-    canonical_json_with(root, false)
+    canonical_document(root, &Shape::Serialization)
 }
 
-fn canonical_json_with(root: &Json, extension_payload: bool) -> Result<String, String> {
+/// Checks ADR-015 item 10 for a document or subtree with no ADR-015 value positions.
+/// Rust strings already contain only Unicode scalar values.
+pub fn validate_plain(root: &Json) -> Result<(), String> {
+    let mut pending = vec![root];
+    while let Some(json) = pending.pop() {
+        match json {
+            Json::Number(n) => {
+                plain_number(n.as_str())?;
+            }
+            Json::Array(items) => pending.extend(items),
+            Json::Object(members) => pending.extend(members.values()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn plain_number(token: &str) -> Result<f64, String> {
+    let number = finite_number(token)?;
+    if number.abs() > MAX_SAFE_INT as f64 {
+        return Err(format!(
+            "`{token}` exceeds the plain JSON safe number range"
+        ));
+    }
+    Ok(number)
+}
+
+/// A nonnegative integer member, interpreted as binary64 rather than a lexical token.
+pub(crate) fn safe_uint(json: &Json) -> Option<u64> {
+    let n = plain_number(json.as_number()?.as_str()).ok()?;
+    (n >= 0.0 && n.fract() == 0.0).then_some(n as u64)
+}
+
+/// Value positions in a known ATA document shape. Other positions are plain JSON.
+pub(crate) enum Shape {
+    Plain,
+    Value,
+    Object(&'static [(&'static str, Shape)], &'static Shape),
+    Array(&'static Shape),
+    Serialization,
+}
+
+pub(crate) fn canonical_document(root: &Json, shape: &Shape) -> Result<String, String> {
     let mut out = String::new();
-    let mut pending = vec![Out::Node(root)];
+    let mut pending = vec![Out::Node((root, shape))];
     while let Some(piece) = pending.pop() {
-        let json = match piece {
+        let (json, shape) = match piece {
             Out::Text(t) => {
                 out.push_str(t);
                 continue;
@@ -605,27 +652,43 @@ fn canonical_json_with(root: &Json, extension_payload: bool) -> Result<String, S
                 out.push_str(&s);
                 continue;
             }
-            Out::Node(json) => json,
+            Out::Node(node) => node,
         };
+        match shape {
+            Shape::Value => {
+                Value::from_json(json)
+                    .map_err(|err| err.to_string())?
+                    .write_canonical(&mut out, true);
+                continue;
+            }
+            Shape::Array(_) if !json.is_array() => return Err("expected an array".into()),
+            Shape::Object(..) if !json.is_object() => return Err("expected an object".into()),
+            _ => {}
+        }
         match json {
             Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Json::Number(n) => {
-                let number = finite_number(n.as_str())?;
-                // Binary64 has no fractional values above the safe-integer range. Check
-                // the value that would be written so canonical output remains valid.
-                if extension_payload && number.abs() > MAX_SAFE_INT as f64 {
-                    return Err(
-                        "extension payload integers outside the safe range must be strings".into(),
-                    );
-                }
+                let number = if matches!(shape, Shape::Serialization) {
+                    finite_number(n.as_str())?
+                } else {
+                    plain_number(n.as_str())?
+                };
                 out.push_str(&ecmascript_number(number));
             }
             Json::String(s) => write_string(&mut out, s),
             Json::Array(items) => {
                 out.push('[');
                 pending.push(Out::Text("]"));
-                queue_separated(&mut pending, items.iter().map(Out::Node));
+                let item = match shape {
+                    Shape::Array(item) => *item,
+                    Shape::Serialization => shape,
+                    _ => &Shape::Plain,
+                };
+                queue_separated(
+                    &mut pending,
+                    items.iter().map(|node| Out::Node((node, item))),
+                );
             }
             Json::Object(members) => {
                 let mut members: Vec<_> = members.iter().collect();
@@ -633,7 +696,15 @@ fn canonical_json_with(root: &Json, extension_payload: bool) -> Result<String, S
                 out.push('{');
                 pending.push(Out::Text("}"));
                 for (i, (name, value)) in members.into_iter().enumerate().rev() {
-                    pending.push(Out::Node(value));
+                    let member = match shape {
+                        Shape::Object(fields, other) => fields
+                            .iter()
+                            .find_map(|(field, shape)| (*field == name).then_some(shape))
+                            .unwrap_or(other),
+                        Shape::Serialization => shape,
+                        _ => &Shape::Plain,
+                    };
+                    pending.push(Out::Node((value, member)));
                     pending.push(Out::Owned(format!("{}:", json_string(name))));
                     if i > 0 {
                         pending.push(Out::Text(","));

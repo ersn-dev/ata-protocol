@@ -1,5 +1,5 @@
 {
-  "$comment": "Conformance for ADR-019/021 state. `input` is JSON text; `rejected_by` says whether the schema alone (`schema`) or only a conforming reader (`reader`) rejects it. `hmac` vectors sign the canonical line without `sig` with `key_hex`. `chains` give complete log lines, the local pin (or null) and whether the local key is `key_hex`; the expected result names the first locally authenticated sequence and the recovery reason, or an error. `context` gives the verification context of one unit: role identities with unordered checks and observations.",
+  "$comment": "Conformance for ADR-019/021 state. In `cases`, `input` is JSON text, `format` names `schemas/<format>.schema.json` (head, log or session), and `rejected_by` says whether the schema alone (`schema`) or only a conforming reader (`reader`) rejects it. `hmac` vectors sign `signing_input` (the canonical line without `sig`) with `key_hex`; `head` is canonical head JSON text for the signed `line`. `chains` give complete log lines, the local pin (or null), and `key` (true: use `key_hex`; false: no local key). The expected result gives the first locally authenticated sequence and recovery reason, or an error. An empty log with a key and no pin has `trusted_from: 1`, the next sequence.",
   "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
   "cases": [
     {
@@ -34,6 +34,13 @@
       "name": "head",
       "format": "head",
       "input": "{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5}",
+      "valid": true,
+      "canonical": "{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5}"
+    },
+    {
+      "name": "head sequence uses binary64 value",
+      "format": "head",
+      "input": "{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5.0}",
       "valid": true,
       "canonical": "{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5}"
     },
@@ -231,6 +238,18 @@
   ],
   "chains": [
     {
+      "name": "noncanonical complete line authenticates at its canonical pin",
+      "lines": [
+        " {\"seq\":1.0, \"units\":[\"a/λ\"],\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev\":null,\"sig\":\"hmac-sha256:78d96805c2a7970dee561a911c4e602c57a80171184aa3b009d4b8f48e854a1e\"} \r"
+      ],
+      "pin": {
+        "seq": 1,
+        "digest": "sha256:1afdd7cd7a6ff9069bfca9a995a2c4813141976073cda4c4a2baff300d461f36"
+      },
+      "key": true,
+      "expected": {"trusted_from": 1, "recovery": null}
+    },
+    {
       "name": "authentic chain at its pin",
       "lines": [
         "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev\":null,\"seq\":1,\"sig\":\"hmac-sha256:78d96805c2a7970dee561a911c4e602c57a80171184aa3b009d4b8f48e854a1e\",\"units\":[\"a/λ\"]}",
@@ -424,31 +443,5 @@
         "error": "invalid_state_file"
       }
     }
-  ],
-  "context": {
-    "unit": "a/λ",
-    "session": "{\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:0\",\"source\":{\"plugin\":\"fake\",\"role\":\"fake-src\"},\"target\":{\"plugin\":\"fake\",\"role\":\"fake-dst\"}}",
-    "source": {
-      "plugin": "fake",
-      "version": "0.1.0",
-      "role": "fake-src",
-      "checks": [],
-      "observes": []
-    },
-    "target": {
-      "plugin": "fake",
-      "version": "0.1.0",
-      "role": "fake-dst",
-      "checks": [
-        "lint",
-        "format"
-      ],
-      "observes": [
-        "stdout",
-        "args_after"
-      ]
-    },
-    "canonical": "{\"session\":{\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:0\",\"source\":{\"plugin\":\"fake\",\"role\":\"fake-src\"},\"target\":{\"plugin\":\"fake\",\"role\":\"fake-dst\"}},\"source\":{\"observes\":[],\"plugin\":\"fake\",\"role\":\"fake-src\",\"version\":\"0.1.0\"},\"target\":{\"checks\":[\"format\",\"lint\"],\"observes\":[\"args_after\",\"stdout\"],\"plugin\":\"fake\",\"role\":\"fake-dst\",\"version\":\"0.1.0\"},\"unit\":\"a/λ\"}",
-    "digest": "sha256:f7473af44e969ea24a9a404d774e3b1e978094b3ae0a65c05e3983cccd3e2edc"
-  }
+  ]
 }

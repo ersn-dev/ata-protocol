@@ -90,6 +90,10 @@ fn value_cases() {
             if case["rejected_by"] == "schema" && json(input).is_some_and(|j| schema.is_valid(&j)) {
                 fail("schema accepted a value it must reject".into());
             }
+            if case["rejected_by"] == "reader" && !json(input).is_some_and(|j| schema.is_valid(&j))
+            {
+                fail("reader-only case is not valid against the schema".into());
+            }
         }
     }
     assert!(
@@ -115,6 +119,8 @@ fn strict_json_preserves_number_tokens_and_treats_marker_objects_as_objects() {
     assert_eq!(json[1].as_number().unwrap().as_str(), "3.0");
     assert_eq!(json[2].as_number().unwrap().as_str(), "3E+0");
     assert_eq!(json[3]["$serde_json::private::Number"], "5");
+    assert!("\"\\ud800\"".parse::<Value>().is_err());
+    assert!("[1,".parse::<Value>().is_err());
     assert!(parse_strict(r#"{"x": [{"key": 1, "\u006bey": 2}]}"#).is_err());
     for text in [
         "01",

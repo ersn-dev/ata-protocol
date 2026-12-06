@@ -9,10 +9,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value as Json, json};
 
 use crate::json::{self, array, object, string, string_value};
-use crate::value::{DecodeError, MAX_SAFE_INT, Value, error};
+use crate::value::{DecodeError, Shape, Value, canonical_document, error, safe_uint};
 
 /// Schema id of scenario, pool entry and point observation records.
 pub const SCHEMA: &str = "urn:ata-protocol:schema:scenario:0";
+
+const BODY: Shape = Shape::Object(
+    &[(
+        "steps",
+        Shape::Array(&Shape::Object(&[("input", Shape::Value)], &Shape::Plain)),
+    )],
+    &Shape::Plain,
+);
+const RESULT: Shape = Shape::Object(&[("ok", Shape::Value)], &Shape::Plain);
+pub(crate) const OBSERVATION: Shape = Shape::Object(&[("result", RESULT)], &Shape::Value);
+const RECORD: Shape = Shape::Object(&[("observation", OBSERVATION)], &Shape::Plain);
 
 /// Whether `name` matches the shared whole-string name pattern `[a-z0-9][a-z0-9._-]*`.
 pub fn is_name(name: &str) -> bool {
@@ -47,7 +58,7 @@ pub fn is_component_name(name: &str) -> bool {
 pub struct Scenario {
     /// `sha256:` digest of the canonical body.
     pub scenario_id: String,
-    /// The validated body, kept as submitted (it is already canonical).
+    /// The validated body with canonical ADR-015 values and plain numbers.
     pub body: Json,
 }
 
@@ -86,10 +97,16 @@ impl Scenario {
             }
         }
         let id = string(members, "scenario_id")?;
+        for (name, value) in members {
+            if name != "body" {
+                json::validate_plain(value)
+                    .map_err(|reason| error(&format!("$.{name}"), reason))?;
+            }
+        }
         let body = record
             .get("body")
             .ok_or_else(|| error("$", "missing body"))?;
-        let scenario = Self::from_body(body.clone())?;
+        let scenario = Self::read_body(body)?;
         if scenario.scenario_id != id {
             return Err(error(
                 "$.scenario_id",
@@ -101,12 +118,31 @@ impl Scenario {
 
     /// Validate a body and compute its id.
     pub fn from_body(body: Json) -> Result<Self, DecodeError> {
-        validate_body(&body)
+        Self::read_body(&body)
+    }
+
+    fn read_body(body: &Json) -> Result<Self, DecodeError> {
+        validate_body(body)
             .map_err(|err| error(&format!("$.body{}", &err.path[1..]), err.reason))?;
-        let canonical = json::canonical_json(&body).map_err(|reason| error("$.body", reason))?;
+        let canonical = canonical_document(body, &BODY).map_err(|reason| {
+            // Locate a bad input only on failure; successful inputs need just one value decode.
+            body["steps"]
+                .as_array()
+                .expect("validated steps")
+                .iter()
+                .enumerate()
+                .find_map(|(index, step)| {
+                    let err = Value::from_json(step.get("input")?).err()?;
+                    Some(error(
+                        &format!("$.body.steps[{index}].input{}", &err.path[1..]),
+                        err.reason,
+                    ))
+                })
+                .unwrap_or_else(|| error("$.body", reason))
+        })?;
         Ok(Self {
-            scenario_id: json::digest(canonical),
-            body,
+            scenario_id: json::digest(&canonical),
+            body: json::parse(&canonical)?,
         })
     }
 
@@ -162,22 +198,9 @@ fn provenance_record(record: &Json) -> Result<(), String> {
     }
     match members.get("seed") {
         Some(Json::Null) => Ok(()),
-        Some(seed)
-            if seed.as_number().is_some_and(|_| json_int_token(seed))
-                && seed.as_u64().is_some_and(|n| n <= MAX_SAFE_INT) =>
-        {
-            Ok(())
-        }
+        Some(seed) if safe_uint(seed).is_some() => Ok(()),
         _ => Err("seed must be null or a nonnegative safe integer".into()),
     }
-}
-
-fn canonical_value(json: &Json, path: &str) -> Result<(), DecodeError> {
-    let value = Value::from_json(json).map_err(|err| error(path, err.to_string()))?;
-    if value.to_json() != *json {
-        return Err(error(path, "values must use canonical ADR-015 forms"));
-    }
-    Ok(())
 }
 
 fn validate_body(body: &Json) -> Result<(), DecodeError> {
@@ -199,9 +222,6 @@ fn validate_body(body: &Json) -> Result<(), DecodeError> {
         if !is_name(action) {
             return Err(error(&path, format!("invalid action name {action:?}")));
         }
-        if let Some(input) = step_members.get("input") {
-            canonical_value(input, &format!("{path}.input"))?;
-        }
     }
     let points = object(
         members
@@ -221,9 +241,7 @@ fn validate_body(body: &Json) -> Result<(), DecodeError> {
             .map_err(|err| error(&path, err.reason))?;
         let after = decl
             .get("after_step")
-            .filter(|n| json_int_token(n))
-            .and_then(Json::as_u64)
-            .filter(|&n| n <= MAX_SAFE_INT)
+            .and_then(safe_uint)
             .ok_or_else(|| error(&path, "after_step must be a nonnegative safe integer"))?;
         if after >= steps.len() as u64 {
             return Err(error(&path, "after_step is out of range"));
@@ -251,13 +269,6 @@ fn validate_body(body: &Json) -> Result<(), DecodeError> {
     Ok(())
 }
 
-/// Integer tokens only: `1`, not `1.0` or `1e0` (arbitrary precision keeps the spelling).
-fn json_int_token(value: &Json) -> bool {
-    value
-        .as_number()
-        .is_some_and(|n| n.to_string().bytes().all(|b| b.is_ascii_digit()))
-}
-
 /// How a step ended, as the standard `result` component.
 #[derive(Debug, Clone)]
 pub enum Outcome {
@@ -280,7 +291,14 @@ pub struct ErrorInfo {
 
 impl Outcome {
     pub(crate) fn from_json(json: &Json) -> Result<Self, DecodeError> {
-        fields(object(json)?, &["ok", "error"], true)?;
+        let members = object(json)?;
+        fields(members, &["ok", "error"], true)?;
+        for (name, value) in members {
+            if name != "ok" {
+                json::validate_plain(value)
+                    .map_err(|reason| error(&format!("$.result.{name}"), reason))?;
+            }
+        }
         match (json.get("ok"), json.get("error")) {
             (Some(value), None) => Value::from_json(value).map(Self::Ok),
             (None, Some(info)) => ErrorInfo::from_json(object(info)?).map(Self::Error),
@@ -457,10 +475,8 @@ impl PointObservation {
             return Err(error("$.schema", "not an ADR-016 point observation"));
         }
         let mut record = Self::project(members)?;
-        if schema.is_some() {
-            record.received =
-                Some(json::canonical_json(json).map_err(|reason| error("$", reason))?);
-        }
+        record.received =
+            Some(canonical_document(json, &RECORD).map_err(|reason| error("$", reason))?);
         Ok(record)
     }
 
@@ -494,8 +510,32 @@ impl PointObservation {
             *self = Self::project(object(&json)?)?;
             Ok(received)
         } else {
-            json::canonical_json(&self.to_json(false)).map_err(|reason| error("$", reason))
+            canonical_document(&self.to_json(false), &RECORD).map_err(|reason| error("$", reason))
         }
+    }
+
+    /// Baselines embed observations rather than storing the replay transport envelope.
+    pub(crate) fn embedded_json(&self) -> Json {
+        match &self.received {
+            Some(text) => {
+                let mut json = json::parse(text).expect("validated observation record");
+                json.as_object_mut()
+                    .expect("observation record is an object")
+                    .retain(|name, _| {
+                        matches!(name.as_str(), "scenario_id" | "point" | "observation")
+                    });
+                json
+            }
+            None => self.to_json(false),
+        }
+    }
+
+    pub(crate) fn restore_received(&mut self) -> Result<(), DecodeError> {
+        if let Some(text) = self.received.take() {
+            *self = Self::project(object(&json::parse(&text)?)?)?;
+            self.received = Some(text);
+        }
+        Ok(())
     }
 
     /// The record; `standalone` adds `schema`.

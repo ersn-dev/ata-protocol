@@ -9,12 +9,27 @@ use serde_json::Value as Json;
 
 use crate::json::{self, object, string};
 use crate::scenario::fields;
-use crate::scenario::{Component, Observation, Outcome, is_component_name, is_digest, is_name};
+use crate::scenario::{
+    Component, OBSERVATION, Observation, Outcome, is_component_name, is_digest, is_name,
+};
 
-use crate::value::{Data, DecodeError, Value, error};
+use crate::value::{
+    Data, DecodeError, MAX_SAFE_INT, Shape, Value, canonical_document, error, safe_uint,
+};
 
 /// Schema id of a migration contract document.
 pub const SCHEMA: &str = "urn:ata-protocol:schema:contract:0";
+
+const CONTRACT: Shape = Shape::Object(
+    &[(
+        "rules",
+        Shape::Object(
+            &[],
+            &Shape::Object(&[("expected", OBSERVATION)], &Shape::Plain),
+        ),
+    )],
+    &Shape::Plain,
+);
 
 /// Comparison settings fixed by the approved contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +93,7 @@ pub enum Segment {
     /// `.message` below `.error`.
     Message,
     /// `[n]`: a list index.
-    Index(usize),
+    Index(u64),
     /// `{key}`: a map entry by canonical, note-free key text.
     Key(String),
 }
@@ -204,7 +219,11 @@ fn next_segment<'a>(before: &[Segment], rest: &'a str) -> Result<(Segment, &'a s
         {
             return Err(format!("invalid list index {digits:?}"));
         }
-        let index = digits.parse().map_err(|_| "list index too large")?;
+        let index = digits
+            .parse::<u64>()
+            .ok()
+            .filter(|&n| n <= MAX_SAFE_INT)
+            .ok_or("list index exceeds the safe integer range")?;
         return Ok((Segment::Index(index), &tail[end + 1..]));
     }
     if let Some(tail) = rest.strip_prefix('{') {
@@ -320,7 +339,7 @@ pub(crate) fn resolve<'a>(observation: &'a Observation, segments: &[Segment]) ->
             },
             (Node::Outcome(Outcome::Ok(value)), Segment::Ok) => Node::Value(value),
             (Node::Value(value), Segment::Index(index)) => match &value.data {
-                Data::List(items) => Node::Value(items.get(*index)?),
+                Data::List(items) => Node::Value(items.get(usize::try_from(*index).ok()?)?),
                 _ => return None,
             },
             (Node::Value(value), Segment::Key(key)) => match &value.data {
@@ -351,7 +370,7 @@ pub struct Rule {
     pub path: Path,
     /// The approved expectation for `must-change`.
     pub expected: Option<Observation>,
-    /// The expectation as submitted, for reports.
+    /// The canonical expectation, including metadata, for reports.
     pub expected_json: Option<Json>,
 }
 
@@ -426,12 +445,8 @@ impl Contract {
         }
         let version = members
             .get("version")
-            .filter(|n| {
-                n.as_number()
-                    .is_some_and(|n| n.to_string().bytes().all(|b| b.is_ascii_digit()))
-            })
-            .and_then(Json::as_u64)
-            .filter(|n| (1..=crate::value::MAX_SAFE_INT).contains(n))
+            .and_then(safe_uint)
+            .filter(|&n| n > 0)
             .ok_or_else(|| error("$.version", "version must be a positive safe integer"))?;
         let compare = object(
             members
@@ -477,12 +492,21 @@ impl Contract {
                 }
             }
         }
+        let canonical = canonical_document(json, &CONTRACT).map_err(|reason| error("$", reason))?;
+        if rules.iter().any(|rule| rule.expected.is_some()) {
+            let mut document = json::parse(&canonical)?;
+            for rule in &mut rules {
+                if rule.expected.is_some() {
+                    rule.expected_json = Some(document["rules"][&rule.id]["expected"].take());
+                }
+            }
+        }
         Ok(Self {
             scope: scope.to_owned(),
             version,
             compare,
             rules,
-            canonical: json::canonical_json(json).map_err(|reason| error("$", reason))?,
+            canonical,
         })
     }
 
@@ -545,7 +569,7 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
     if path.segments.last() == Some(&Segment::Message) && !settings.messages {
         return Err("a message selector is invalid while messages are not compared".into());
     }
-    let (expected, expected_json) = match (category, members.get("expected")) {
+    let expected = match (category, members.get("expected")) {
         (Category::MustChange, Some(expected)) => {
             if scenario.is_none() {
                 return Err("must-change requires an exact scenario".into());
@@ -566,11 +590,11 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
                 }
                 Ok(Some(_)) => {}
             }
-            (Some(observation), Some(expected.clone()))
+            Some(observation)
         }
         (Category::MustChange, None) => return Err("must-change requires expected".into()),
         (_, Some(_)) => return Err("only must-change rules carry expected".into()),
-        (_, None) => (None, None),
+        (_, None) => None,
     };
     Ok(Rule {
         id: id.to_owned(),
@@ -578,7 +602,7 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
         scenario,
         path,
         expected,
-        expected_json,
+        expected_json: None,
     })
 }
 

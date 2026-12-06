@@ -1,0 +1,124 @@
+{
+  "$comment": "Selector parsing (ADR-020). `input` is a complete point-qualified selector, not JSON text. Reject `valid: false` cases; otherwise match the ordered `segments` below the point root and reproduce the input on rendering. A segment has one member: `component`, `member` (ok, error, kind or message), `index` (nonnegative safe integer), or `key` (canonical note-free ADR-015 JSON text).",
+  "cases": [
+    {
+      "name": "point root",
+      "input": "done:$",
+      "segments": []
+    },
+    {
+      "name": "result error message",
+      "input": "done:$.result.error.message",
+      "segments": [
+        {
+          "component": "result"
+        },
+        {
+          "member": "error"
+        },
+        {
+          "member": "message"
+        }
+      ]
+    },
+    {
+      "name": "index independent of machine word size",
+      "input": "done:$.result.ok[4294967296]",
+      "segments": [
+        {
+          "component": "result"
+        },
+        {
+          "member": "ok"
+        },
+        {
+          "index": 4294967296
+        }
+      ]
+    },
+    {
+      "name": "maximum safe index",
+      "input": "done:$.x-a.b[9007199254740991]",
+      "segments": [
+        {
+          "component": "x-a.b"
+        },
+        {
+          "index": 9007199254740991
+        }
+      ]
+    },
+    {
+      "name": "nested brace in canonical key",
+      "input": "done:$.args_after{{\"$map\":[[\"}\",true]]}}[0]",
+      "segments": [
+        {
+          "component": "args_after"
+        },
+        {
+          "key": "{\"$map\":[[\"}\",true]]}"
+        },
+        {
+          "index": 0
+        }
+      ]
+    },
+    {
+      "name": "extension payload native member is opaque",
+      "input": "done:$.stdout{{\"$x-a\":{\"native\":\"kept\"}}}",
+      "segments": [
+        {
+          "component": "stdout"
+        },
+        {
+          "key": "{\"$x-a\":{\"native\":\"kept\"}}"
+        }
+      ]
+    },
+    {
+      "name": "index above safe bound",
+      "input": "done:$.stdout[9007199254740992]",
+      "valid": false
+    },
+    {
+      "name": "index too large even for u64",
+      "input": "done:$.stdout[18446744073709551616]",
+      "valid": false
+    },
+    {
+      "name": "leading zero index",
+      "input": "done:$.stdout[01]",
+      "valid": false
+    },
+    {
+      "name": "exponent index",
+      "input": "done:$.stdout[1e0]",
+      "valid": false
+    },
+    {
+      "name": "tagged key must already be in short form",
+      "input": "done:$.stdout{{\"$int\":\"1\"}}",
+      "valid": false
+    },
+    {
+      "name": "native note in a key is not canonical for selectors",
+      "input": "done:$.stdout{{\"$string\":\"x\",\"native\":\"str\"}}",
+      "valid": false
+    },
+    {
+      "name": "opaque extension payload still has safe number limits",
+      "input": "done:$.stdout{{\"$x-a\":{\"$float\":1e+22}}}",
+      "valid": false
+    },
+    {
+      "name": "index cannot follow error kind",
+      "input": "done:$.result.error.kind[0]",
+      "valid": false
+    },
+    {
+      "name": "trailing syntax rejected",
+      "input": "done:$.stdout[0]garbage",
+      "valid": false
+    }
+  ]
+}

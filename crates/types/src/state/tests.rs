@@ -153,33 +153,33 @@ fn chains_verify_against_the_local_pin_and_key() {
 
 #[test]
 fn verification_context_digest_is_independent_of_capability_order() {
-    let vector = &fixture()["context"];
-    let session: Session = vector["session"].as_str().unwrap().parse().unwrap();
-    let identity = |role: &Json| {
-        let list = |name: &str| {
-            role[name]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|item| item.as_str().unwrap().to_owned())
-                .collect()
-        };
-        let field = |name: &str| role[name].as_str().unwrap().to_owned();
-        RoleIdentity {
-            plugin: field("plugin"),
-            version: field("version"),
-            role: field("role"),
-            checks: list("checks"),
-            observes: list("observes"),
-        }
+    let session: Session = r#"{"out":"port","repo_id":"0123456789abcdef0123456789abcdef","schema":"urn:ata-protocol:schema:session:0","source":{"plugin":"fake","role":"fake-src"},"target":{"plugin":"fake","role":"fake-dst"}}"#
+        .parse()
+        .unwrap();
+    let source = RoleIdentity {
+        plugin: "fake".into(),
+        version: "0.1.0".into(),
+        role: "fake-src".into(),
+        checks: vec![],
+        observes: vec![],
     };
-    let digest = verification_context(
-        vector["unit"].as_str().unwrap(),
-        &session,
-        identity(&vector["source"]),
-        identity(&vector["target"]),
+    let mut target = RoleIdentity {
+        role: "fake-dst".into(),
+        checks: vec!["lint".into(), "format".into()],
+        observes: vec!["stdout".into(), "args_after".into()],
+        ..source.clone()
+    };
+    let digest = verification_context("a/λ", &session, source.clone(), target.clone());
+    assert_eq!(
+        digest,
+        "sha256:f7473af44e969ea24a9a404d774e3b1e978094b3ae0a65c05e3983cccd3e2edc"
     );
-    assert_eq!(digest, vector["digest"].as_str().unwrap());
+    target.checks.reverse();
+    target.observes.reverse();
+    assert_eq!(
+        verification_context("a/λ", &session, source, target),
+        digest
+    );
 }
 
 #[test]

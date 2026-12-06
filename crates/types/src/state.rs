@@ -388,7 +388,23 @@ pub trait StoreTransaction {
 }
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {
-    let value = parse_strict(text).map_err(|err| invalid(err.to_string()))?;
+    let mut value = parse_strict(text).map_err(|err| invalid(err.to_string()))?;
+    let mut pending = vec![&mut value];
+    while let Some(value) = pending.pop() {
+        match value {
+            serde_json::Value::Number(_) => {
+                // All numeric members of the state formats are unsigned integers.
+                if let Some(n) = crate::value::safe_uint(value) {
+                    *value = n.into();
+                } else {
+                    return Err(invalid("expected a nonnegative safe integer".into()));
+                }
+            }
+            serde_json::Value::Array(items) => pending.extend(items),
+            serde_json::Value::Object(members) => pending.extend(members.values_mut()),
+            _ => {}
+        }
+    }
     T::deserialize(value).map_err(|err| invalid(err.to_string()))
 }
 
