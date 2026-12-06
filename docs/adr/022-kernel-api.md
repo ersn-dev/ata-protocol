@@ -1,6 +1,6 @@
 # ADR-022: One kernel API
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-05
 
 ## Context
