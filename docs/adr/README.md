@@ -13,7 +13,7 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 | [003](003-roles-not-packages.md) | Roles are separate; packaging is free | Superseded by ADR-025 |
 | [004](004-canonical-value-model.md) | Eight core types plus tagged extensions | Accepted |
 | [005](005-trace-what-idl-how.md) | Observations store what happened, not native representation | Accepted |
-| [006](006-compare-in-kernel.md) | Authoritative comparison in the kernel, execution outside it | Accepted; revision proposed |
+| [006](006-compare-in-kernel.md) | Authoritative comparison in the kernel, execution outside it | Accepted |
 | [007](007-kernel-sole-writer.md) | Only the kernel writes state | Accepted |
 | [008](008-verified-only-via-gate.md) | `verified` only through the gate | Accepted |
 | [009](009-outer-orchestrator-inner-agent.md) | Outer loop: orchestrator; inner loop: agent; one API | Accepted; revision proposed |
