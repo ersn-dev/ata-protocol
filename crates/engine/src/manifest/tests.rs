@@ -64,3 +64,44 @@ fn driver_bindings_resolve_only_the_driver_files() {
         error.message
     );
 }
+
+#[test]
+fn oversized_plan_reply_terminates_the_command() {
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(MANIFEST_FILE);
+    fs::write(
+        &path,
+        include_str!("../../../../tools/h11-calc/ata-tool.json"),
+    )
+    .unwrap();
+    let tool = Tool::load(path, "h11-calc".into()).unwrap();
+    let plan = temp.path().join("plan.py");
+    let limit = crate::contribution::MAX_REPLY_BYTES;
+    let script = |extra| {
+        format!(
+            r#"
+import pathlib, sys, time
+sys.stdin.read()
+reply = b'{{"ok":{{"text":["plan"]}}}}'
+sys.stdout.buffer.write(reply + b" " * ({limit} + {extra} - len(reply)))
+sys.stdout.buffer.flush()
+if {extra}:
+    time.sleep(2)
+    pathlib.Path("finished").touch()
+"#
+        )
+    };
+    fs::write(&plan, script(0)).unwrap();
+    assert_eq!(
+        tool.0.plan(&json!({}), "calc").unwrap(),
+        json!({"text": ["plan"]})
+    );
+    fs::write(plan, script(1)).unwrap();
+    assert_eq!(
+        tool.0.plan(&json!({}), "calc").unwrap_err(),
+        format!("plan: command reply exceeds {limit} bytes"),
+    );
+    assert!(!temp.path().join("finished").exists());
+}

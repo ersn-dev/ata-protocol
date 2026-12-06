@@ -81,40 +81,7 @@ impl Client {
         self.call(
             "initialize",
             json!({"protocols":[protocol], "side":side, "root":root, "slots":slots, "bindings":bindings}),
-            |result| {
-                let members = wire::fields(
-                    &result,
-                    &["protocol", "name", "version", "execution", "observations"],
-                    &[],
-                    true,
-                )?;
-                if members["protocol"] != protocol || members["execution"] != execution {
-                    return Err(format!(
-                        "driver must negotiate {protocol} and {execution} execution"
-                    ));
-                }
-                if members["name"] != name || members["version"] != version {
-                    return Err(format!(
-                        "driver identity disagrees with manifest: expected {name} {version}"
-                    ));
-                }
-                let mut observations = std::collections::BTreeSet::new();
-                for item in wire::list(&members["observations"], "observations")? {
-                    let observation = wire::text(item, "observation name")?;
-                    if !wire::name(observation) || !observations.insert(observation) {
-                        return Err(format!(
-                            "invalid or repeated driver observation {observation:?}"
-                        ));
-                    }
-                }
-                if let Some(missing) = declared
-                    .iter()
-                    .find(|name| !observations.contains(name.as_str()))
-                {
-                    return Err(format!("driver does not support observation {missing:?}"));
-                }
-                Ok(())
-            },
+            |result| negotiation(&result, name, version, execution, declared),
         )
     }
 
@@ -187,6 +154,51 @@ impl Client {
             })??;
         decode_reply(reply, self.id)
     }
+}
+
+/// Check a driver's `initialize` result against the manifest's driver entry. The built-in
+/// exchange and the engine command boundary (on the result an engine forwards) share it.
+pub(crate) fn negotiation(
+    result: &Json,
+    name: &str,
+    version: &str,
+    execution: &str,
+    declared: &[String],
+) -> Result<(), String> {
+    let protocol =
+        protocol(execution).ok_or_else(|| format!("unsupported execution shape {execution:?}"))?;
+    let members = wire::fields(
+        result,
+        &["protocol", "name", "version", "execution", "observations"],
+        &[],
+        true,
+    )?;
+    if members["protocol"] != protocol || members["execution"] != execution {
+        return Err(format!(
+            "driver must negotiate {protocol} and {execution} execution"
+        ));
+    }
+    if members["name"] != name || members["version"] != version {
+        return Err(format!(
+            "driver identity disagrees with manifest: expected {name} {version}"
+        ));
+    }
+    let mut observations = std::collections::BTreeSet::new();
+    for item in wire::list(&members["observations"], "observations")? {
+        let observation = wire::text(item, "observation name")?;
+        if !wire::name(observation) || !observations.insert(observation) {
+            return Err(format!(
+                "invalid or repeated driver observation {observation:?}"
+            ));
+        }
+    }
+    if let Some(missing) = declared
+        .iter()
+        .find(|name| !observations.contains(name.as_str()))
+    {
+        return Err(format!("driver does not support observation {missing:?}"));
+    }
+    Ok(())
 }
 
 impl Drop for Client {

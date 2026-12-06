@@ -5,7 +5,7 @@ use ata_types::json::serde_json::json;
 use super::*;
 
 /// A scripted `ata-driver-sequence/0` driver: it echoes each step's action as the result
-/// of every point anchored there, fails on action `fail`, and omits points on `omit`.
+/// of every point anchored there, except on the `fail`, `omit`, and `add` actions.
 const DRIVER: &str = r#"
 import json, sys
 for line in sys.stdin:
@@ -22,6 +22,8 @@ for line in sys.stdin:
             result = {"failure": {"reason": "service refused"}}
         else:
             points = {} if action == "omit" else params["points"]
+            if action == "add":
+                points = [*points, "unexpected"]
             result = {"observations": [
                 {"schema": "urn:ata-protocol:schema:scenario:0", "scenario_id": params["scenario_id"],
                  "point": name, "observation": {"result": {"ok": [params["index"], action]}}}
@@ -115,4 +117,15 @@ fn a_step_reply_without_its_anchored_points_fails_the_invocation() {
     let mut client = client(dir.path());
     let err = run(&mut client, &[scenario(&["create", "omit"])]).unwrap_err();
     assert!(err.contains("omitted point last"), "{err}");
+}
+
+#[test]
+fn a_step_reply_with_an_unanchored_point_fails_the_invocation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = client(dir.path());
+    let err = run(&mut client, &[scenario(&["create", "add"])]).unwrap_err();
+    assert!(
+        err.contains("unexpected or repeated point unexpected"),
+        "{err}"
+    );
 }

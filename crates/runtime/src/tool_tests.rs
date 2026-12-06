@@ -14,7 +14,7 @@ const ORIGINAL_FILES: [&str; 3] = ["__init__.py", "stack.py", "words.py"];
 const NATIVE_FILES: [&str; 2] = ["__init__.py", "_native.abi3.so"];
 
 // Concurrent forks briefly inherit other tests' close-on-exec repository locks.
-static PROCESS_TEST: Mutex<()> = Mutex::new(());
+pub(crate) static PROCESS_TEST: Mutex<()> = Mutex::new(());
 
 struct Fixture {
     root: PathBuf,

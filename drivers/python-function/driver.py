@@ -36,6 +36,8 @@ _NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _EXTENSION = re.compile(r"x-[a-z0-9][a-z0-9._-]*")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# Host-owned attempt log (README "Attempt log"): read before any program code runs.
+_ATTEMPT_LOG = os.environ.get("ATA_X_ATTEMPT_LOG")
 
 
 def _load_file(path, module_name):
@@ -236,6 +238,7 @@ class Driver:
         records, failures = [], []
         for item in scenarios:
             sid = item["scenario_id"]
+            self.record_attempt(sid)
             try:
                 records.extend(self.run(sid, item["body"]))
             except Unrunnable as exc:
@@ -245,6 +248,17 @@ class Driver:
             f'{{"id":{canonical_text(rid)},"jsonrpc":"2.0","result":{{"failures":[{",".join(failures)}],'
             f'"observations":[{",".join(records)}]}}}}'
         )
+
+    def record_attempt(self, sid):
+        """Append one attempt record before running a scenario, if the host asked for it."""
+        if _ATTEMPT_LOG is None:
+            return
+        line = canonical_text({"pid": os.getpid(), "scenario_id": sid}) + "\n"
+        fd = os.open(_ATTEMPT_LOG, os.O_WRONLY | os.O_APPEND)
+        try:
+            os.write(fd, line.encode("utf-8"))
+        finally:
+            os.close(fd)
 
     def shutdown(self, rid, params):
         if params:

@@ -105,6 +105,15 @@ Codecs in this directory:
   and refuses an omitted value nested inside an argument. It loads `default.py` from its own
   directory, so its digest must bind both files.
 
+## Attempt log (`x-` diagnostic)
+
+If the environment variable `ATA_X_ATTEMPT_LOG` names an existing file when the driver starts,
+`execute` appends one canonical line `{"pid":…,"scenario_id":…}` to it before running each
+assigned scenario, including scenarios that become failures. A host that selects a separate
+scenario engine can compare these attempts with the engine's reply (more attempts than reports:
+a hidden retry; an observation without an attempt: a fabrication). The record is only as
+trustworthy as the processes that can write the file: an engine or program can forge it.
+
 ## Limits
 
 - One step, points after step 0; no sequence execution.

@@ -12,7 +12,7 @@ use ata_plugin_host::{Manifest as PluginManifest, Plugin};
 use ata_store_fs::FsStore;
 use ata_types::{
     api::{ApiError, ErrorCode, InitRequest, KernelApi},
-    json::parse_strict,
+    json::{parse_strict, serde_json::Value as Json},
     protocol::{RoleError, SourceRole, TargetRole},
     state::{RoleBinding, Session, Store},
 };
@@ -20,6 +20,8 @@ use ata_types::{
 pub mod wire;
 mod workspace;
 
+#[cfg(test)]
+mod h11_tests;
 #[cfg(test)]
 mod tool_tests;
 
@@ -107,6 +109,58 @@ pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
         root,
         workspace,
     })
+}
+
+/// Run the session's original tool `plan` operation for a unit and return its stamped
+/// agent-context contribution. Tools without a `plan` operation refuse.
+pub fn plan(repo: PathBuf, unit: String) -> Result<Json, ApiError> {
+    let root = repository(repo)?;
+    let (roots, allow_direct) = plugin_roots();
+    plan_in(
+        FsStore::new(root.clone()),
+        &root,
+        unit,
+        &roots,
+        allow_direct,
+    )
+}
+
+fn plan_in(
+    store: FsStore,
+    root: &Path,
+    unit: String,
+    roots: &[PathBuf],
+    allow_direct: bool,
+) -> Result<Json, ApiError> {
+    let session = store.lock()?.session()?.ok_or_else(|| ApiError {
+        code: ErrorCode::NoSession,
+        message: "initialize a session first".into(),
+    })?;
+    let out = workspace::resolve(
+        root,
+        &session.source,
+        &session.target,
+        &session.out,
+        ErrorCode::InvalidStateFile,
+    )?;
+    let Installed::Tool(tool) = load(&session.source, roots, allow_direct)? else {
+        return Err(role_error(
+            &session.source,
+            RoleError {
+                message: "only tool manifests offer a plan operation".into(),
+            },
+        ));
+    };
+    tool.plan(
+        ToolSession {
+            root: root.to_owned(),
+            out,
+            original: session.source.role.clone(),
+            target: session.target.role.clone(),
+        },
+        unit,
+    )
+    .map_err(|err| role_error(&session.source, err))
 }
 
 fn repository(repo: PathBuf) -> Result<PathBuf, ApiError> {
