@@ -1,0 +1,94 @@
+{
+  "schema": "urn:ata-protocol:schema:contract:0",
+  "scope": "drafts",
+  "version": 1,
+  "compare": {
+    "key_order": true,
+    "messages": false
+  },
+  "rules": {
+    "publish-rejected-status": {
+      "category": "must-change",
+      "selector": {
+        "scenario": "sha256:5030b82d25c03406064886f77a5024628a00ba3f7a412a03b2a7a9075dbfade6",
+        "path": "publish-rejected:$.result.ok{\"status\"}"
+      },
+      "expected": {
+        "result": {
+          "ok": {
+            "$map": [
+              [
+                "status",
+                422
+              ]
+            ]
+          }
+        }
+      },
+      "x-reason": "An untitled draft is a client error, not a server failure."
+    },
+    "request-id-created": {
+      "category": "out-of-scope",
+      "selector": {
+        "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      },
+      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+    },
+    "request-id-publish-rejected": {
+      "category": "out-of-scope",
+      "selector": {
+        "path": "publish-rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      },
+      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+    },
+    "request-id-still-draft": {
+      "category": "out-of-scope",
+      "selector": {
+        "path": "still-draft:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      },
+      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+    },
+    "request-id-published": {
+      "category": "out-of-scope",
+      "selector": {
+        "path": "published:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      },
+      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+    },
+    "request-id-read-back": {
+      "category": "out-of-scope",
+      "selector": {
+        "path": "read-back:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      },
+      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+    },
+    "request-id-republish-conflict": {
+      "category": "out-of-scope",
+      "selector": {
+        "path": "republish-conflict:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      },
+      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+    },
+    "request-id-titled": {
+      "category": "out-of-scope",
+      "selector": {
+        "path": "titled:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      },
+      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+    },
+    "request-id-edit-refused": {
+      "category": "out-of-scope",
+      "selector": {
+        "path": "edit-refused:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      },
+      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+    },
+    "request-id-not-found": {
+      "category": "out-of-scope",
+      "selector": {
+        "path": "not-found:$.result.ok{\"headers\"}{\"x-request-id\"}"
+      },
+      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+    }
+  }
+}
