@@ -1,7 +1,7 @@
 # ADR-001: Scope: a standard for code migration
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-06 (vision alignment)
 - Date: 2026-12-04
 
 ## Decision

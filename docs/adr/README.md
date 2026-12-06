@@ -8,7 +8,7 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 
 | No | Decision | Status |
 | --- | --- | --- |
-| [001](001-scope.md) | Scope: a standard for code migration | Accepted; revision proposed |
+| [001](001-scope.md) | Scope: a standard for code migration | Accepted |
 | [002](002-transport.md) | Transport: tool commands, driver JSON-RPC and MCP | Accepted; revision proposed |
 | [003](003-roles-not-packages.md) | Roles are separate; packaging is free | Superseded by ADR-025 |
 | [004](004-canonical-value-model.md) | Eight core types plus tagged extensions | Accepted |
