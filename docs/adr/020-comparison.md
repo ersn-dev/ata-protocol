@@ -1,6 +1,6 @@
 # ADR-020: Compare observations under a migration contract
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-05
 
 ## Context
