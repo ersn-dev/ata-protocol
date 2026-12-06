@@ -1,7 +1,7 @@
 # ADR-025: Tool protocol, configuration and session scope
 
-- Status: Accepted; revision proposed
-- Proposed revision: 2026-12-06 (vision alignment); awaiting approval
+- Status: Accepted
+- Revised: 2026-12-06 (vision alignment)
 - Date: 2026-12-05
 
 ## Context

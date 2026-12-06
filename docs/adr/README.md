@@ -32,7 +32,7 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 | [022](022-kernel-api.md) | One kernel API | Proposed |
 | [023](023-product-scope.md) | Product scope: verification authority plus reusable migration infrastructure | Accepted |
 | [024](024-responsibilities.md) | Common migration infrastructure and closed verification kernel | Accepted |
-| [025](025-tool-protocol-and-composition.md) | Tool protocol, configuration and session scope | Accepted; revision proposed |
+| [025](025-tool-protocol-and-composition.md) | Tool protocol, configuration and session scope | Accepted |
 | [026](026-cooperative-scenarios.md) | Cooperative scenario management | Accepted |
 | [027](027-migration-contract.md) | Migration contract | Accepted |
 | [028](028-agent-context.md) | Agent context envelope | Proposed |
