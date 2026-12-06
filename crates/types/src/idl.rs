@@ -5,7 +5,8 @@ use std::str::FromStr;
 
 use serde_json::Value as Json;
 
-use crate::json::{array, canonical_json, fields, is_extension, object, parse_strict, string};
+use crate::json::{array, canonical_json, object, parse_strict, string};
+use crate::scenario::{fields, is_name};
 use crate::value::{DecodeError, error};
 
 /// Schema id of an IDL document.
@@ -176,6 +177,10 @@ impl Unit {
     }
 }
 
+fn is_extension(name: &str) -> bool {
+    name.strip_prefix("x-").is_some_and(is_name)
+}
+
 enum Step<'a> {
     Read(&'a Json),
     List { nullable: bool, len: Option<u64> },
@@ -212,7 +217,16 @@ fn read_type(root: &Json) -> Result<Type, DecodeError> {
                     name if is_extension(name) => &[],
                     _ => &["type", "nullable"],
                 };
-                if !allowed.is_empty() {
+                if allowed.is_empty() {
+                    // Custom types can define ordinary members; reserved extension names
+                    // still follow the shared naming rule.
+                    if let Some(key) = members
+                        .keys()
+                        .find(|key| key.starts_with("x-") && !is_extension(key))
+                    {
+                        return Err(error(&format!("$.{key}"), "invalid extension member name"));
+                    }
+                } else {
                     fields(members, allowed, true)?;
                 }
                 let kind = match name {

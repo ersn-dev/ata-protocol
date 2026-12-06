@@ -151,6 +151,39 @@
       "rejected_by": "schema"
     },
     {
+      "name": "extension type cannot start uppercase",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:idl:0\",\"units\":[{\"id\":\"sample\",\"kind\":\"function\",\"params\":[],\"returns\":{\"type\":\"x-Upper\"}}]}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "unit extension cannot start with punctuation",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:idl:0\",\"units\":[{\"id\":\"sample\",\"kind\":\"function\",\"params\":[],\"returns\":{\"type\":\"null\"},\"x-.a\":0}]}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "parameter extension cannot have an empty suffix",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:idl:0\",\"units\":[{\"id\":\"sample\",\"kind\":\"function\",\"params\":[{\"name\":\"n\",\"type\":{\"type\":\"int\",\"bits\":8,\"signed\":true},\"x-\":0}],\"returns\":{\"type\":\"null\"}}]}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "extension member of a custom type must match the whole string",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:idl:0\",\"units\":[{\"id\":\"sample\",\"kind\":\"function\",\"params\":[],\"returns\":{\"type\":\"x-user\",\"x-name\\n\":0}}]}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "extension names permit a leading digit and subsequent punctuation",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:idl:0\",\"units\":[{\"id\":\"sample\",\"kind\":\"function\",\"params\":[],\"returns\":{\"type\":\"x-0.a_-\",\"x-9._-\":true}}]}",
+      "valid": true,
+      "canonical": "{\"schema\":\"urn:ata-protocol:schema:idl:0\",\"units\":[{\"id\":\"sample\",\"kind\":\"function\",\"params\":[],\"returns\":{\"type\":\"x-0.a_-\",\"x-9._-\":true}}]}",
+      "canonical_units": [
+        "{\"id\":\"sample\",\"kind\":\"function\",\"params\":[],\"returns\":{\"type\":\"x-0.a_-\",\"x-9._-\":true}}"
+      ]
+    },
+    {
       "name": "bare type string",
       "input": "{\"schema\":\"urn:ata-protocol:schema:idl:0\",\"units\":[{\"id\":\"sample\",\"kind\":\"function\",\"params\":[],\"returns\":\"null\"}]}",
       "valid": false,

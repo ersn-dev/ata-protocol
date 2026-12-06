@@ -21,7 +21,7 @@ pub fn is_name(name: &str) -> bool {
     bytes.next().is_some_and(initial) && bytes.all(|b| initial(b) || b"._-".contains(&b))
 }
 
-/// Like `json::fields`, but `x-` members must use the shared name pattern after `x-`.
+/// Validate declared members and allow only well-named `x-` extensions when enabled.
 pub(crate) fn fields(
     object: &Map<String, Json>,
     allowed: &[&str],

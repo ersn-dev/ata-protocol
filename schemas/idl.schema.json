@@ -20,7 +20,7 @@
         "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
         "returns": {"$ref": "#/$defs/type"}
       },
-      "patternProperties": {"^x-[\\s\\S]+$": true},
+      "patternProperties": {"^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true},
       "additionalProperties": false
     },
     "param": {
@@ -30,7 +30,7 @@
         "name": {"type": "string"},
         "type": {"$ref": "#/$defs/type"}
       },
-      "patternProperties": {"^x-[\\s\\S]+$": true},
+      "patternProperties": {"^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true},
       "additionalProperties": false
     },
     "type": {
@@ -38,10 +38,16 @@
       "required": ["type"],
       "properties": {"nullable": {"const": true}},
       "anyOf": [
-        {"properties": {"type": {"type": "string", "pattern": "^x-[\\s\\S]+$"}}},
+        {
+          "properties": {"type": {"type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])"}},
+          "propertyNames": {
+            "if": {"pattern": "^x-"},
+            "then": {"pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])"}
+          }
+        },
         {
           "properties": {"nullable": true},
-          "patternProperties": {"^x-[\\s\\S]+$": true},
+          "patternProperties": {"^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true},
           "oneOf": [
             {"properties": {"type": {"enum": ["null", "bool", "string", "bytes", "unknown"]}}},
             {

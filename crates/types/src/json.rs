@@ -197,28 +197,10 @@ impl Parser<'_> {
     }
 }
 
-pub(crate) fn is_extension(name: &str) -> bool {
-    name.strip_prefix("x-")
-        .is_some_and(|suffix| !suffix.is_empty())
-}
-
 pub(crate) fn object(value: &Json) -> Result<&Map<String, Json>, DecodeError> {
     value
         .as_object()
         .ok_or_else(|| error("$", "expected an object"))
-}
-
-pub(crate) fn fields(
-    object: &Map<String, Json>,
-    allowed: &[&str],
-    extensions: bool,
-) -> Result<(), DecodeError> {
-    for name in object.keys() {
-        if !(allowed.contains(&name.as_str()) || extensions && is_extension(name)) {
-            return Err(error("$", format!("unexpected member {name:?}")));
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn string<'a>(
