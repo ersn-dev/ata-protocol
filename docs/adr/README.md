@@ -28,7 +28,7 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 | [018](018-plugin-protocol.md) | Tool manifests, operations and driver protocol | Accepted |
 | [019](019-state-and-trust.md) | Repository state and decision trust | Accepted |
 | [020](020-comparison.md) | Compare observations under a migration contract | Accepted |
-| [021](021-gate.md) | Verification gate over bound evidence | Proposed |
+| [021](021-gate.md) | Verification gate over bound evidence | Accepted |
 | [022](022-kernel-api.md) | One kernel API | Proposed |
 | [023](023-product-scope.md) | Product scope: verification authority plus reusable migration infrastructure | Accepted |
 | [024](024-responsibilities.md) | Common migration infrastructure and closed verification kernel | Accepted |

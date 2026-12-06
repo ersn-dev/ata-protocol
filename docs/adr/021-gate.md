@@ -1,6 +1,6 @@
 # ADR-021: Verification gate over bound evidence
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-05
 
 ## Context
