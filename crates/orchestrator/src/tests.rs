@@ -36,11 +36,11 @@ fn baseline(unit: &str) -> BaselineSet {
         "points": {"after-call": {"after_step": 0, "components": ["result"]}}
     }))
     .unwrap();
-    let observation = PointObservation {
-        scenario_id: scenario.scenario_id.clone(),
-        point: "after-call".into(),
-        observation: Observation::from_json(&json!({"result": {"ok": 2}})).unwrap(),
-    };
+    let observation = PointObservation::new(
+        scenario.scenario_id.clone(),
+        "after-call".into(),
+        Observation::from_json(&json!({"result": {"ok": 2}})).unwrap(),
+    );
     BaselineSet::build(
         unit.into(),
         "r1".into(),

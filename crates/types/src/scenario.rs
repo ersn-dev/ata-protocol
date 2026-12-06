@@ -418,21 +418,53 @@ pub struct PointObservation {
     pub point: String,
     /// The captured components.
     pub observation: Observation,
+    received: Option<String>,
 }
 
 impl PointObservation {
+    /// Construct a point record produced locally rather than received on the wire.
+    pub fn new(scenario_id: String, point: String, observation: Observation) -> Self {
+        Self {
+            scenario_id,
+            point,
+            observation,
+            received: None,
+        }
+    }
+
     /// Read a record. `schema` is required in stand-alone records and omitted when embedded.
     pub fn from_json(json: &Json, standalone: bool) -> Result<Self, DecodeError> {
+        Self::decode(json, standalone.then_some(SCHEMA))
+    }
+
+    /// Read a stand-alone record using a host-approved schema alias, keeping the
+    /// received schema in the canonical evidence instead of rewriting the envelope.
+    pub fn from_json_with_schema(json: &Json, schema: &str) -> Result<Self, DecodeError> {
+        Self::decode(json, Some(schema))
+    }
+
+    fn decode(json: &Json, schema: Option<&str>) -> Result<Self, DecodeError> {
         let members = object(json)?;
-        let allowed: &[&str] = if standalone {
+        let allowed: &[&str] = if schema.is_some() {
             &["schema", "scenario_id", "point", "observation"]
         } else {
             &["scenario_id", "point", "observation"]
         };
         fields(members, allowed, true)?;
-        if standalone && members.get("schema").and_then(Json::as_str) != Some(SCHEMA) {
+        if let Some(schema) = schema
+            && members.get("schema").and_then(Json::as_str) != Some(schema)
+        {
             return Err(error("$.schema", "not an ADR-016 point observation"));
         }
+        let mut record = Self::project(members)?;
+        if schema.is_some() {
+            record.received =
+                Some(json::canonical_json(json).map_err(|reason| error("$", reason))?);
+        }
+        Ok(record)
+    }
+
+    fn project(members: &Map<String, Json>) -> Result<Self, DecodeError> {
         let scenario_id = string(members, "scenario_id")?;
         if !is_digest(scenario_id) {
             return Err(error("$.scenario_id", "invalid scenario id"));
@@ -447,11 +479,23 @@ impl PointObservation {
                 .ok_or_else(|| error("$", "missing observation"))?,
         )
         .map_err(|err| error(&format!("$.observation{}", &err.path[1..]), err.reason))?;
-        Ok(Self {
-            scenario_id: scenario_id.to_owned(),
-            point: point.to_owned(),
+        Ok(Self::new(
+            scenario_id.to_owned(),
+            point.to_owned(),
             observation,
-        })
+        ))
+    }
+
+    /// Consume the canonical wire record and restore the projection from that exact record
+    /// before comparison. Locally constructed records use the embedded ADR-016 form.
+    pub fn take_received_canonical(&mut self) -> Result<String, DecodeError> {
+        if let Some(received) = self.received.take() {
+            let json = json::parse_strict(&received)?;
+            *self = Self::project(object(&json)?)?;
+            Ok(received)
+        } else {
+            json::canonical_json(&self.to_json(false)).map_err(|reason| error("$", reason))
+        }
     }
 
     /// The record; `standalone` adds `schema`.

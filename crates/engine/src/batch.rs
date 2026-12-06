@@ -73,9 +73,31 @@ pub(crate) fn decode(mut reply: Json, assigned: &BTreeSet<&str>) -> Result<Execu
 }
 
 /// Decode one stand-alone point observation record.
-pub(crate) fn point_record(mut record: Json) -> Result<PointObservation, String> {
-    if record["schema"] == DRAFT_SCHEMA {
-        record["schema"] = json!(SCHEMA);
+pub(crate) fn point_record(record: Json) -> Result<PointObservation, String> {
+    let schema = if record["schema"] == DRAFT_SCHEMA {
+        DRAFT_SCHEMA
+    } else {
+        SCHEMA
+    };
+    PointObservation::from_json_with_schema(&record, schema)
+        .map_err(|err| format!("observation record: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ata_types::json::canonical_json;
+
+    #[test]
+    fn draft_record_retains_its_received_schema() {
+        let wire = json!({
+            "schema": DRAFT_SCHEMA,
+            "scenario_id": format!("sha256:{}", "0".repeat(64)),
+            "point": "seen",
+            "observation": {"result": {"ok": 1}}
+        });
+        let expected = canonical_json(&wire).unwrap();
+        let mut record = point_record(wire).unwrap();
+        assert_eq!(record.take_received_canonical().unwrap(), expected);
     }
-    PointObservation::from_json(&record, true).map_err(|err| format!("observation record: {err}"))
 }

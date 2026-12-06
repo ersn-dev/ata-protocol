@@ -93,7 +93,7 @@ fn comparator_contract(comparator: &dyn Comparator) {
         let actual = json!({
             "points": points,
             "unexpected": unexpected,
-            "unapplied": report.unapplied,
+            "unapplied": report.to_json()["unapplied"],
             "warnings": report.warnings.len(),
         });
         assert_eq!(actual, case["expected"], "{name}");
@@ -116,11 +116,8 @@ fn comparison_retains_differences_at_the_nesting_floor() {
         )
         .unwrap()
     };
-    let record = |n| PointObservation {
-        scenario_id: scenario.scenario_id.clone(),
-        point: "p".into(),
-        observation: observation(n),
-    };
+    let record =
+        |n| PointObservation::new(scenario.scenario_id.clone(), "p".into(), observation(n));
     let baseline = BaselineSet::build(
         "unit".into(),
         "r".into(),

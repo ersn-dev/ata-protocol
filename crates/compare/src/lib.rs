@@ -22,112 +22,122 @@ pub struct BuiltinComparator;
 
 impl Comparator for BuiltinComparator {
     fn compare(&self, request: CompareRequest) -> CompareReport {
-        let CompareRequest {
-            plan,
-            contract,
-            reply,
-        } = request;
-        let mut unexpected = Vec::new();
-        let mut failures = Vec::new();
-        // Pair records with the plan.
-        let planned: HashMap<(&str, &str), usize> = plan
-            .iter()
-            .enumerate()
-            .map(|(i, p)| ((p.scenario_id.as_str(), p.point.as_str()), i))
-            .collect();
-        let assigned: BTreeSet<&str> = plan.iter().map(|p| p.scenario_id.as_str()).collect();
-        let mut received: Vec<Option<Observation>> = vec![None; plan.len()];
-        let mut unusable = vec![false; plan.len()];
-        let mut failed: BTreeSet<String> = BTreeSet::new();
-        let replied = reply.is_some();
-        if let Some(reply) = reply {
-            for failure in reply.failures {
-                if !assigned.contains(failure.scenario_id.as_str())
-                    || !failed.insert(failure.scenario_id.clone())
-                {
-                    unexpected.push(Unexpected {
-                        scenario_id: failure.scenario_id,
-                        point: None,
-                        kind: UnexpectedKind::InvalidFailure,
-                    });
-                } else {
-                    failures.push((failure.scenario_id, failure.reason));
-                }
-            }
-            for PointObservation {
-                scenario_id,
-                point,
-                observation,
-            } in reply.observations
-            {
-                let kind = match planned.get(&(scenario_id.as_str(), point.as_str())) {
-                    None => Some(UnexpectedKind::Extra),
-                    Some(_) if failed.contains(&scenario_id) => Some(UnexpectedKind::Conflicting),
-                    Some(&i) if received[i].is_some() || unusable[i] => {
-                        received[i] = None;
-                        unusable[i] = true;
-                        Some(UnexpectedKind::Duplicate)
-                    }
-                    Some(&i) if !observation.has_exactly(&plan[i].components) => {
-                        unusable[i] = true;
-                        Some(UnexpectedKind::Unusable)
-                    }
-                    Some(&i) => {
-                        received[i] = Some(observation);
-                        None
-                    }
-                };
-                if let Some(kind) = kind {
-                    unexpected.push(Unexpected {
-                        scenario_id,
-                        point: Some(point),
-                        kind,
-                    });
-                }
-            }
-        }
-        // A conflicting observation also voids the failed scenario's other records.
-        for (i, planned) in plan.iter().enumerate() {
-            if failed.contains(&planned.scenario_id) {
-                received[i] = None;
-            }
-        }
+        compare(request, false)
+    }
 
-        let mut applied = vec![false; contract.rules.len()];
-        let mut warnings = Vec::new();
-        let points = plan
-            .into_iter()
-            .zip(received)
-            .map(|(planned, port)| {
-                let absent = if replied {
-                    Status::Missing
-                } else {
-                    Status::NotRun
-                };
-                point_report(
-                    &contract,
-                    &mut applied,
-                    &mut warnings,
-                    planned,
-                    port,
-                    absent,
-                )
-            })
-            .collect();
-        let unapplied = contract
-            .rules
-            .iter()
-            .zip(applied)
-            .filter(|(_, applied)| !applied)
-            .map(|(rule, _)| rule.id.clone())
-            .collect();
-        CompareReport {
-            points,
-            unexpected,
-            failures,
-            unapplied,
-            warnings,
+    fn reproduce(&self, request: CompareRequest) -> CompareReport {
+        compare(request, true)
+    }
+}
+
+fn compare(request: CompareRequest, reproduction: bool) -> CompareReport {
+    let CompareRequest {
+        plan,
+        contract,
+        reply,
+    } = request;
+    let mut unexpected = Vec::new();
+    let mut failures = Vec::new();
+    // Pair records with the plan.
+    let planned: HashMap<(&str, &str), usize> = plan
+        .iter()
+        .enumerate()
+        .map(|(i, p)| ((p.scenario_id.as_str(), p.point.as_str()), i))
+        .collect();
+    let assigned: BTreeSet<&str> = plan.iter().map(|p| p.scenario_id.as_str()).collect();
+    let mut received: Vec<Option<Observation>> = vec![None; plan.len()];
+    let mut unusable = vec![false; plan.len()];
+    let mut failed: BTreeSet<String> = BTreeSet::new();
+    let replied = reply.is_some();
+    if let Some(reply) = reply {
+        for failure in reply.failures {
+            if !assigned.contains(failure.scenario_id.as_str())
+                || !failed.insert(failure.scenario_id.clone())
+            {
+                unexpected.push(Unexpected {
+                    scenario_id: failure.scenario_id,
+                    point: None,
+                    kind: UnexpectedKind::InvalidFailure,
+                });
+            } else {
+                failures.push((failure.scenario_id, failure.reason));
+            }
         }
+        for PointObservation {
+            scenario_id,
+            point,
+            observation,
+            ..
+        } in reply.observations
+        {
+            let kind = match planned.get(&(scenario_id.as_str(), point.as_str())) {
+                None => Some(UnexpectedKind::Extra),
+                Some(_) if failed.contains(&scenario_id) => Some(UnexpectedKind::Conflicting),
+                Some(&i) if received[i].is_some() || unusable[i] => {
+                    received[i] = None;
+                    unusable[i] = true;
+                    Some(UnexpectedKind::Duplicate)
+                }
+                Some(&i) if !observation.has_exactly(&plan[i].components) => {
+                    unusable[i] = true;
+                    Some(UnexpectedKind::Unusable)
+                }
+                Some(&i) => {
+                    received[i] = Some(observation);
+                    None
+                }
+            };
+            if let Some(kind) = kind {
+                unexpected.push(Unexpected {
+                    scenario_id,
+                    point: Some(point),
+                    kind,
+                });
+            }
+        }
+    }
+    // A conflicting observation also voids the failed scenario's other records.
+    for (i, planned) in plan.iter().enumerate() {
+        if failed.contains(&planned.scenario_id) {
+            received[i] = None;
+        }
+    }
+
+    let mut applied = vec![false; contract.rules.len()];
+    let mut warnings = Vec::new();
+    let points = plan
+        .into_iter()
+        .zip(received)
+        .map(|(planned, port)| {
+            let absent = if replied {
+                Status::Missing
+            } else {
+                Status::NotRun
+            };
+            point_report(
+                &contract,
+                &mut applied,
+                &mut warnings,
+                planned,
+                port,
+                absent,
+                reproduction,
+            )
+        })
+        .collect();
+    let unapplied = contract
+        .rules
+        .iter()
+        .zip(applied)
+        .filter(|(_, applied)| !applied)
+        .map(|(rule, _)| rule.id.clone())
+        .collect();
+    CompareReport {
+        points,
+        unexpected,
+        failures,
+        unapplied,
+        warnings,
     }
 }
 
@@ -138,13 +148,20 @@ fn point_report(
     planned: PlannedPoint,
     port: Option<Observation>,
     absent: Status,
+    reproduction: bool,
 ) -> PointReport {
-    let settings = contract.compare;
+    let settings = if reproduction {
+        CompareSettings::default()
+    } else {
+        contract.compare
+    };
     let prefix = format!("{}:$", planned.point);
     let mut outcomes = Vec::new();
     let mut covered = Vec::new();
     for (index, rule) in contract.rules.iter().enumerate() {
-        if !rule.applies(&planned.scenario_id, &planned.point) {
+        if (reproduction && rule.category != Category::OutOfScope)
+            || !rule.applies(&planned.scenario_id, &planned.point)
+        {
             continue;
         }
         let segments = &rule.path.segments;
@@ -184,7 +201,9 @@ fn point_report(
             .map(|ambiguous| ambiguous.segment)
             .min();
         if let Some(segment) = ambiguity {
-            applied[index] = true;
+            // An ambiguous exclusion grants nothing and remains unapplied unless another
+            // selected point resolves it uniquely. Assertions still report a mismatch.
+            applied[index] |= rule.category != Category::OutOfScope;
             if port.is_some() {
                 if rule.category == Category::OutOfScope {
                     outcome.status = Status::NotRun;
@@ -248,6 +267,7 @@ fn point_report(
         };
         if let Some(port) = &port {
             let mut comparison = Comparison::new(settings, &covered);
+            comparison.exact = reproduction;
             comparison.observation(&prefix, &planned.components, &planned.baseline, port);
             outcome.differences = comparison.diffs;
             outcome.status = if outcome.differences.is_empty() {
@@ -326,6 +346,7 @@ enum Work<'a> {
 struct Comparison<'a, 'c> {
     settings: CompareSettings,
     covered: &'c [String],
+    exact: bool,
     diffs: Vec<Diff>,
     path: String,
     work: Vec<Work<'a>>,
@@ -337,6 +358,7 @@ impl<'a, 'c> Comparison<'a, 'c> {
         Self {
             settings,
             covered,
+            exact: false,
             diffs: Vec::new(),
             path: String::new(),
             work: Vec::new(),
@@ -485,6 +507,9 @@ impl<'a, 'c> Comparison<'a, 'c> {
                     return;
                 }
                 let error = self.path.clone();
+                if self.exact && expected.native != actual.native {
+                    self.diff(DiffKind::Value, None, None);
+                }
                 if expected.kind != actual.kind {
                     self.path.push_str(".kind");
                     if !self.skip() {
@@ -561,6 +586,9 @@ impl<'a, 'c> Comparison<'a, 'c> {
             (None, Some(actual)) => return self.values(DiffKind::Extra, None, Some(actual)),
             (None, None) => return,
         };
+        if self.exact && expected.native != actual.native {
+            self.diff(DiffKind::Value, None, None);
+        }
         let kind = match (&expected.data, &actual.data) {
             (Data::List(left), Data::List(right)) => return self.list(left, right),
             (Data::Map(left), Data::Map(right)) => {
@@ -646,7 +674,7 @@ impl<'a, 'c> Comparison<'a, 'c> {
         let before = self.work.len();
         let mut reordered = false;
         let mut previous = None;
-        for (key, (_, expected)) in expected_keys.iter().zip(expected) {
+        for (key, (expected_key, expected)) in expected_keys.iter().zip(expected) {
             let entries = positions.get_mut(key.as_str()).expect("indexed key");
             let matched = entries.first.take().map(|i| {
                 entries.first = next[i];
@@ -655,6 +683,8 @@ impl<'a, 'c> Comparison<'a, 'c> {
                     reordered |= previous.is_some_and(|previous| previous > i);
                     previous = Some(i);
                 }
+                reordered |=
+                    self.exact && expected_key.to_canonical() != actual[i].0.to_canonical();
                 &actual[i].1
             });
             let segment = (!entries.ambiguous).then(|| format!("{{{key}}}"));

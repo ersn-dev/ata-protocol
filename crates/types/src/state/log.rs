@@ -27,22 +27,33 @@ impl Event {
         canonical(self)
     }
 
-    /// Digests of objects to install before committing this event, in event order.
-    pub fn artifact_digests(&self) -> Vec<String> {
-        match self {
+    /// Digests of objects to install before committing this event. For gates, the last
+    /// object is the report, which can itself address the original replay records.
+    pub fn artifact_digests(&self, contents: &[String]) -> Result<Vec<String>, ApiError> {
+        Ok(match self {
             Self::Record(event) => event
                 .baselines
                 .iter()
                 .map(|entry| entry.baseline.clone())
                 .collect(),
             Self::Propose(proposal) => vec![proposal.artifact().to_owned()],
-            Self::Gate(gate) => [&gate.plan, &gate.observations, &gate.report]
-                .into_iter()
-                .flatten()
-                .cloned()
-                .collect(),
+            Self::Gate(gate) => {
+                let mut addresses: Vec<_> = [&gate.plan, &gate.observations]
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .collect();
+                if let Some(report) = &gate.report {
+                    let contents = contents
+                        .last()
+                        .ok_or_else(|| invalid("missing gate report".into()))?;
+                    addresses.extend(original_observations(contents)?);
+                    addresses.push(report.clone());
+                }
+                addresses
+            }
             _ => Vec::new(),
-        }
+        })
     }
 
     fn validate(&self) -> Result<(), ApiError> {
@@ -87,6 +98,21 @@ impl Event {
             }
         }
     }
+}
+
+/// Reads the original replay address from an evidence report, when collected.
+pub fn original_observations(report: &str) -> Result<Option<String>, ApiError> {
+    let report = parse_strict(report).map_err(|err| invalid(err.to_string()))?;
+    report
+        .get("original_observations")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|address| is_digest(address))
+                .map(str::to_owned)
+                .ok_or_else(|| invalid("invalid original observations digest".into()))
+        })
+        .transpose()
 }
 
 const MAX_SAFE_SEQ: u64 = 9_007_199_254_740_991;

@@ -76,6 +76,20 @@ impl StoreTransaction for Transaction {
     }
 
     fn object(&self, hash: String) -> Result<Option<String>, ApiError> {
+        // Match the production store's content-addressed read semantics.
+        if self
+            .0
+            .0
+            .borrow()
+            .objects
+            .get(&hash)
+            .is_some_and(|text| digest(text) != hash)
+        {
+            return Err(ApiError {
+                code: ErrorCode::InvalidStateFile,
+                message: "immutable object digest does not match its name".into(),
+            });
+        }
         Ok(self.0.0.borrow().objects.get(&hash).cloned())
     }
 
@@ -104,7 +118,7 @@ impl StoreTransaction for Transaction {
 
     fn commit(&mut self, event: Event, contents: Vec<String>) -> Result<LogEvent, ApiError> {
         let mut data = self.0.0.borrow_mut();
-        let digests = event.artifact_digests();
+        let digests = event.artifact_digests(&contents)?;
         assert_eq!(digests.len(), contents.len());
         for (expected, text) in digests.into_iter().zip(contents) {
             assert_eq!(expected, digest(&text));
@@ -136,7 +150,8 @@ fn scenarios() -> Vec<Scenario> {
     });
     let single = json!({
         "steps": [{"action": "ping", "input": 1}],
-        "points": {"pong": {"after_step": 0, "components": ["result"]}}
+        "points": {"pong": {"after_step": 0, "components": ["result"]}},
+        "x-number": 1
     });
     vec![
         Scenario::from_body(multi).unwrap(),
@@ -180,11 +195,11 @@ fn reply(values: &Values, drop: Option<&str>) -> ExecutionReply {
                 continue;
             }
             let (status, id) = &values[&point.name];
-            reply.observations.push(PointObservation {
-                scenario_id: scenario.scenario_id.clone(),
-                point: point.name,
-                observation: observation(*status, id),
-            });
+            reply.observations.push(PointObservation::new(
+                scenario.scenario_id.clone(),
+                point.name,
+                observation(*status, id),
+            ));
         }
     }
     reply
@@ -193,6 +208,17 @@ fn reply(values: &Values, drop: Option<&str>) -> ExecutionReply {
 struct Source {
     revision: Rc<Cell<u8>>,
     values: Rc<RefCell<Values>>,
+    rejected: Rc<RefCell<Option<Observation>>>,
+    received: Rc<RefCell<Option<PointObservation>>>,
+    scenario_change: Rc<Cell<ScenarioChange>>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum ScenarioChange {
+    #[default]
+    None,
+    NumberSpelling,
+    InputWithoutNewId,
 }
 
 impl SourceRole for Source {
@@ -217,11 +243,36 @@ impl SourceRole for Source {
 
     fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, RoleError> {
         assert_eq!(units, [UNIT]);
+        let mut reply = reply(&self.values.borrow(), None);
+        if let Some(observation) = self.rejected.borrow().as_ref() {
+            reply
+                .observations
+                .iter_mut()
+                .find(|o| o.point == "rejected")
+                .unwrap()
+                .observation = observation.clone();
+        }
+        if let Some(record) = self.received.borrow().as_ref() {
+            reply.observations.retain(|item| item.point != record.point);
+            reply.observations.push(record.clone());
+        }
+        let mut scenarios = scenarios();
+        match self.scenario_change.get() {
+            ScenarioChange::None => {}
+            ScenarioChange::NumberSpelling => {
+                scenarios[1].body["x-number"] = json!(1.0);
+                let body = std::mem::take(&mut scenarios[1].body);
+                scenarios[1] = Scenario::from_body(body).unwrap();
+            }
+            ScenarioChange::InputWithoutNewId => {
+                scenarios[1].body["steps"][0]["input"] = json!(2);
+            }
+        }
         Ok(vec![Recording {
             unit: UNIT.into(),
             revision: self.revision.get().to_string(),
-            scenarios: scenarios(),
-            reply: reply(&self.values.borrow(), None),
+            scenarios,
+            reply,
         }])
     }
 }
@@ -322,24 +373,33 @@ struct Harness {
     kernel: Kernel,
     store: MemoryStore,
     original: Rc<RefCell<Values>>,
+    original_rejected: Rc<RefCell<Option<Observation>>>,
     ported: Rc<RefCell<Values>>,
     port: Rc<RefCell<Port>>,
     source_revision: Rc<Cell<u8>>,
     prepare_fails: Rc<Cell<bool>>,
+    original_received: Rc<RefCell<Option<PointObservation>>>,
+    scenario_change: Rc<Cell<ScenarioChange>>,
 }
 
 impl Harness {
     fn new() -> Self {
         let store = MemoryStore::default();
         let original = Rc::new(RefCell::new(original_values()));
+        let original_rejected = Rc::new(RefCell::new(None));
         let ported = Rc::new(RefCell::new(original_values()));
         let port = Rc::new(RefCell::new(Port::Values));
         let source_revision = Rc::new(Cell::new(1));
         let prepare_fails = Rc::new(Cell::new(false));
+        let original_received = Rc::new(RefCell::new(None));
+        let scenario_change = Rc::new(Cell::new(ScenarioChange::default()));
         let kernel = Kernel::new(
             Box::new(Source {
                 revision: source_revision.clone(),
                 values: original.clone(),
+                rejected: original_rejected.clone(),
+                received: original_received.clone(),
+                scenario_change: scenario_change.clone(),
             }),
             Box::new(Target {
                 prepare_fails: prepare_fails.clone(),
@@ -355,10 +415,13 @@ impl Harness {
             kernel,
             store,
             original,
+            original_rejected,
             ported,
             port,
             source_revision,
             prepare_fails,
+            original_received,
+            scenario_change,
         };
         harness
             .kernel
@@ -662,6 +725,14 @@ fn completeness_failures_are_missing_not_mismatches() {
         assert_eq!(statuses(&report, "still"), expected);
         assert!(report.no_mismatch());
     }
+    // The only point of a scenario silently omitted from a valid reply is missing.
+    *h.port.borrow_mut() = Port::Drop("pong");
+    let omitted = h.gate();
+    assert!(!omitted.event.passed);
+    let omitted = omitted.report.unwrap();
+    assert_eq!(statuses(&omitted, "pong"), ["missing"]);
+    assert_eq!(statuses(&omitted, "rejected"), ["match"]);
+    assert!(omitted.no_mismatch());
     *h.port.borrow_mut() = Port::Duplicate;
     let gate = h.gate();
     assert!(!gate.event.passed);
@@ -669,20 +740,238 @@ fn completeness_failures_are_missing_not_mismatches() {
 }
 
 #[test]
-fn reproduction_ignores_contract_exceptions() {
+fn reproduction_binds_canonical_scenario_ids_not_json_number_spelling() {
     let mut h = Harness::new();
     h.record();
-    let id = h.propose(&contract(1, p4_rules(422))).unwrap();
-    h.approve(&id);
-    h.set_port("rejected", 422, "port-2");
-    assert!(h.gate().event.passed);
-    // The original's excluded field drifts: reproduction still fails the gate.
-    h.original
-        .borrow_mut()
-        .insert("rejected".into(), (500, "req-9".into()));
+    h.scenario_change.set(ScenarioChange::NumberSpelling);
+    let gate = h.gate();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+}
+
+#[test]
+fn reproduction_refuses_a_changed_scenario_body_with_the_old_id() {
+    let mut h = Harness::new();
+    h.record();
+    h.scenario_change.set(ScenarioChange::InputWithoutNewId);
     let gate = h.gate();
     assert!(!gate.event.passed);
-    assert!(gate.event.reasons.iter().any(|r| r.contains("reproduce")));
+    assert!(
+        gate.event
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("does not match its body digest"))
+    );
+}
+
+#[test]
+fn reproduction_compares_the_same_received_record_it_publishes() {
+    let mut h = Harness::new();
+    h.record();
+    let received = json!({
+        "schema": ata_types::scenario::SCHEMA,
+        "scenario_id": multi_id(),
+        "point": "rejected",
+        "observation": observation(500, "drifted").to_json()
+    });
+    let mut record = PointObservation::from_json(&received, true).unwrap();
+    record.observation = observation(500, "req-2");
+    *h.original_received.borrow_mut() = Some(record);
+    let gate = h.gate();
+    assert!(!gate.event.passed);
+    let report = report_object(&h, &gate.event);
+    assert_eq!(report["kernel_checks"]["baseline_reproduction"], "fail");
+    let address = report["original_observations"].as_str().unwrap();
+    let records: Vec<serde_json::Value> =
+        serde_json::from_str(&h.store.0.borrow().objects[address]).unwrap();
+    assert_eq!(records.last().unwrap(), &received);
+}
+
+#[test]
+fn original_replay_artifact_retains_received_metadata_and_order() {
+    let mut h = Harness::new();
+    h.original
+        .borrow_mut()
+        .insert("rejected".into(), (-1, "boom".into()));
+    h.set_port("rejected", -1, "boom");
+    h.record();
+    let received = json!({
+        "schema": ata_types::scenario::SCHEMA,
+        "scenario_id": multi_id(),
+        "point": "rejected",
+        "observation": {"result": {"error": {"kind": "error", "message": "boom", "x-error": [1, 2]}}},
+        "x-record": {"producer": "driver"}
+    });
+    *h.original_received.borrow_mut() = Some(PointObservation::from_json(&received, true).unwrap());
+    let gate = h.gate();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+    let report = report_object(&h, &gate.event);
+    let address = report["original_observations"].as_str().unwrap();
+    let store = h.store.0.borrow();
+    let records: Vec<serde_json::Value> = serde_json::from_str(&store.objects[address]).unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .map(|r| r["point"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["created", "still", "pong", "rejected"]
+    );
+    assert_eq!(records.last().unwrap(), &received);
+}
+
+#[test]
+fn only_an_approved_exclusion_relaxes_reproduction() {
+    for (category, expected) in [
+        (None, false),
+        (Some("must-change"), false),
+        (Some("out-of-scope"), true),
+    ] {
+        let mut h = Harness::new();
+        let baseline = h.record().recorded[0].baseline.clone();
+        if let Some(category) = category {
+            let mut rule = json!({
+                "category": category,
+                "selector": {"scenario": multi_id(), "path": "rejected:$.result.ok{\"id\"}"}
+            });
+            if category == "must-change" {
+                rule["expected"] = json!({"result": {"ok": {"$map": [["id", "port-2"]]}}});
+            }
+            let rules = json!({"request-id": rule});
+            let id = h.propose(&contract(1, rules)).unwrap();
+            h.approve(&id);
+            h.set_port("rejected", 500, "port-2");
+            let initial = h.gate();
+            assert!(initial.event.passed);
+            assert_eq!(
+                statuses(&initial.report.unwrap(), "rejected")[0],
+                if category == "must-change" {
+                    "meets-new-expectation"
+                } else {
+                    "out-of-scope"
+                }
+            );
+        }
+        h.original
+            .borrow_mut()
+            .insert("rejected".into(), (500, "req-9".into()));
+        let gate = h.gate();
+        assert_eq!(
+            gate.event.passed, expected,
+            "{category:?}: {:?}",
+            gate.event.reasons
+        );
+        let signed = report_object(&h, &gate.event);
+        assert_eq!(
+            signed["kernel_checks"]["baseline_reproduction"],
+            if expected { "pass" } else { "fail" }
+        );
+        assert_eq!(gate.event.baseline.as_deref(), Some(baseline.as_str()));
+        let replay_address = signed["original_observations"].as_str().unwrap();
+        let mut store = h.store.0.borrow_mut();
+        let replay: serde_json::Value =
+            serde_json::from_str(&store.objects[replay_address]).unwrap();
+        let recorded: serde_json::Value = serde_json::from_str(&store.objects[&baseline]).unwrap();
+        let field = |records: &serde_json::Value| {
+            records[1]["observation"]["result"]["ok"]["$map"][1][1].clone()
+        };
+        assert_eq!(field(&replay), "req-9");
+        assert_eq!(field(&recorded["observations"]), "req-2");
+        if expected {
+            store.objects.remove(replay_address);
+            drop(store);
+            assert_eq!(h.status().status, UnitStatus::Recorded);
+        } else {
+            assert!(gate.event.observations.is_none());
+        }
+    }
+}
+
+#[test]
+fn an_exclusion_ambiguous_on_either_original_side_grants_nothing() {
+    for ambiguous_baseline in [false, true] {
+        let mut h = Harness::new();
+        if ambiguous_baseline {
+            *h.original_rejected.borrow_mut() = Some(ambiguous_status());
+        }
+        h.record();
+        let id = h
+            .propose(&contract(
+                1,
+                json!({"status": {
+                    "category": "out-of-scope",
+                    "selector": {"path": "rejected:$.result.ok{\"status\"}"}
+                }}),
+            ))
+            .unwrap();
+        h.approve(&id);
+        *h.original_rejected.borrow_mut() = (!ambiguous_baseline).then(ambiguous_status);
+        let gate = h.gate();
+        assert!(!gate.event.passed);
+        let report = report_object(&h, &gate.event);
+        assert_eq!(report["kernel_checks"]["baseline_reproduction"], "fail");
+        assert!(
+            report["warnings"][0]
+                .as_str()
+                .unwrap()
+                .contains("does not resolve uniquely")
+        );
+        assert!(gate.event.observations.is_none());
+    }
+}
+
+#[test]
+fn an_unreadable_approved_contract_is_a_state_failure_not_the_default() {
+    for corrupt in [false, true] {
+        let mut h = Harness::new();
+        h.record();
+        let id = h.propose(&contract(1, json!({}))).unwrap();
+        h.approve(&id);
+        let address = h.status().contract.unwrap();
+        if corrupt {
+            h.store
+                .0
+                .borrow_mut()
+                .objects
+                .insert(address.clone(), "{}".into());
+        } else {
+            h.store.0.borrow_mut().objects.remove(&address);
+        }
+        assert_eq!(
+            h.kernel.verify(request()).unwrap_err().code,
+            ErrorCode::InvalidStateFile
+        );
+        let gate = h.gate();
+        assert!(!gate.event.passed);
+        assert!(gate.event.contract.is_none());
+        let report = report_object(&h, &gate.event);
+        assert_eq!(
+            report["contract"],
+            json!({"state": "approved", "digest": address})
+        );
+        assert!(report["bound"].get("contract").is_none());
+        assert_eq!(report["kernel_checks"]["bindings"], "fail");
+        assert_eq!(report["kernel_checks"]["baseline_reproduction"], "not-run");
+    }
+}
+
+#[test]
+fn an_unresolved_exclusion_is_listed_on_the_signed_arm() {
+    let mut h = Harness::new();
+    h.record();
+    let id = h
+        .propose(&contract(
+            1,
+            json!({"unused": {
+                "category": "out-of-scope",
+                "selector": {"path": "rejected:$.result.ok{\"absent\"}"}
+            }}),
+        ))
+        .unwrap();
+    h.approve(&id);
+    let gate = h.gate();
+    assert!(gate.event.passed);
+    let report = report_object(&h, &gate.event);
+    assert_eq!(report["arms"][0]["unapplied"], json!(["unused"]));
+    assert_eq!(statuses(&gate.report.unwrap(), "rejected"), ["match"]);
 }
 
 #[test]
@@ -716,7 +1005,9 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     let id = h.propose(&contract(1, p4_rules(422))).unwrap();
     h.approve(&id);
     h.set_port("rejected", 422, "port-2");
-    assert!(h.gate().event.passed);
+    let gate = h.gate();
+    assert!(gate.event.passed);
+    let historical = gate.event.contract.unwrap();
     // Roll back the last line (the passing gate) while the external pin stays.
     h.store.0.borrow_mut().log.pop();
     for err in [
@@ -769,7 +1060,20 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     h.approve(&staged.pending[0].proposal);
     assert_eq!(h.record().recorded.len(), 1);
     // The historical contract approval has no authority: 422 is a mismatch again.
-    assert!(!h.gate().event.passed);
+    let gate = h.gate();
+    assert!(!gate.event.passed);
+    assert!(gate.event.contract.is_none());
+    let report = report_object(&h, &gate.event);
+    assert_eq!(
+        report["contract"],
+        json!({"state": "unauthenticated", "digest": historical})
+    );
+    assert!(report["bound"].get("contract").is_none());
+    // A strict pass after recovery still becomes verified without historical authority.
+    h.set_port("rejected", 500, "req-2");
+    assert!(h.gate().event.passed);
+    assert_eq!(h.status().status, UnitStatus::Verified);
+    h.set_port("rejected", 422, "port-2");
     let again = h.propose(&contract(1, p4_rules(422))).unwrap();
     h.approve(&again);
     assert!(h.gate().event.passed);
@@ -1007,6 +1311,8 @@ fn signed_reports_validate_against_the_evidence_schema_for_pass_and_preflight_fa
             .collect::<Vec<_>>()
     );
     assert!(object.get("arm_plan").is_none());
+    assert_eq!(object["contract"], json!({"state": "none"}));
+    assert!(object.get("original_observations").is_none());
     h.record();
     let id = h.propose(&contract(1, p4_rules(422))).unwrap();
     h.approve(&id);
@@ -1014,6 +1320,10 @@ fn signed_reports_validate_against_the_evidence_schema_for_pass_and_preflight_fa
     let passed = h.gate().event;
     assert!(passed.passed);
     let object = report_object(&h, &passed);
+    assert_eq!(
+        object["contract"],
+        json!({"state": "approved", "digest": passed.contract})
+    );
     assert!(
         validator.is_valid(&object),
         "{:?}",
@@ -1024,16 +1334,19 @@ fn signed_reports_validate_against_the_evidence_schema_for_pass_and_preflight_fa
     );
 }
 
-fn set_ambiguous_status_port(h: &Harness) {
-    let observation = Observation::from_json(&json!({
+fn ambiguous_status() -> Observation {
+    Observation::from_json(&json!({
         "result": {"ok": {"$map": [
             ["status", 500],
             [{"$string": "status", "native": "char"}, 501],
             ["id", "req-2"]
         ]}}
     }))
-    .unwrap();
-    *h.port.borrow_mut() = Port::Observation("rejected", observation);
+    .unwrap()
+}
+
+fn set_ambiguous_status_port(h: &Harness) {
+    *h.port.borrow_mut() = Port::Observation("rejected", ambiguous_status());
 }
 
 #[test]
@@ -1059,6 +1372,7 @@ fn signed_report_for_an_ambiguous_exclusion_validates_against_the_evidence_schem
         ["not-run", "mismatch"]
     );
     let object = report_object(&h, &gate.event);
+    assert_eq!(object["arms"][0]["unapplied"], json!(["status"]));
     let validator = evidence_validator();
     assert!(
         validator.is_valid(&object),

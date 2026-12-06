@@ -149,7 +149,7 @@
     },
     "arm": {
       "type": "object",
-      "required": ["kind", "counts", "points"],
+      "required": ["kind", "counts", "points", "unapplied"],
       "properties": {
         "kind": { "enum": ["visible", "held-out"] },
         "reason": { "$ref": "#/$defs/note" },
@@ -160,22 +160,37 @@
         },
         "points": { "type": "array", "items": { "$ref": "#/$defs/point" } },
         "unexpected": { "type": "array", "items": { "$ref": "#/$defs/unexpected" } },
+        "unapplied": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/name" } },
         "warnings": { "type": "array", "items": { "type": "string" } }
       },
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
       "additionalProperties": false
     },
+    "contractState": {
+      "type": "object",
+      "properties": {
+        "state": { "enum": ["approved", "none", "unauthenticated"] },
+        "digest": { "$ref": "#/$defs/digest" }
+      },
+      "required": ["state"],
+      "additionalProperties": false,
+      "if": { "properties": { "state": { "const": "none" } } },
+      "then": { "not": { "required": ["digest"] } },
+      "else": { "required": ["digest"] }
+    },
     "report": {
       "type": "object",
       "$comment": "A failed attempt binds only what it resolved: no plan digest if the plan was not built, no port records if replay was not reached, no baseline set if none was trusted.",
-      "required": ["context", "passed", "bound", "kernel_checks", "independence", "items", "arms"],
+      "required": ["context", "passed", "bound", "contract", "kernel_checks", "independence", "items", "arms"],
       "properties": {
         "schema": { "$ref": "#/$defs/schemaId" },
         "context": { "$ref": "#/$defs/digest" },
         "passed": { "type": "boolean" },
         "bound": { "$ref": "#/$defs/bound" },
+        "contract": { "$ref": "#/$defs/contractState" },
         "arm_plan": { "$ref": "#/$defs/digest" },
         "port_observations": { "$ref": "#/$defs/digest" },
+        "original_observations": { "$ref": "#/$defs/digest" },
         "kernel_checks": { "$ref": "#/$defs/kernelChecks" },
         "independence": { "$ref": "#/$defs/independence" },
         "items": { "type": "array", "items": { "$ref": "#/$defs/item" } },
@@ -186,7 +201,7 @@
       "if": { "properties": { "passed": { "const": false } } },
       "then": { "required": ["reasons"] },
       "else": {
-        "required": ["arm_plan", "port_observations"],
+        "required": ["arm_plan", "port_observations", "original_observations"],
         "properties": { "bound": { "required": ["baseline-set"] } }
       },
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },

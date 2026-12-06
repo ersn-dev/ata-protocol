@@ -187,7 +187,8 @@ pub struct CompareRequest {
     pub plan: Vec<PlannedPoint>,
     /// The approved contract, or the implicit one.
     pub contract: Contract,
-    /// The port reply; `None` when the invocation failed (every point `not-run`).
+    /// `None` when the arm was not reached or its invocation failed (all points `not-run`).
+    /// A valid reply covers the entire arm's plan, including omitted scenarios (`missing`).
     pub reply: Option<ExecutionReply>,
 }
 
@@ -279,9 +280,7 @@ impl CompareReport {
                     .collect(),
             );
         }
-        if !self.unapplied.is_empty() {
-            arm["x-unapplied"] = json!(self.unapplied);
-        }
+        arm["unapplied"] = json!(self.unapplied);
         arm
     }
 }
@@ -340,4 +339,7 @@ pub fn diff_json(diff: &Diff) -> Json {
 pub trait Comparator {
     /// Compare one arm.
     fn compare(&self, request: CompareRequest) -> CompareReport;
+
+    /// Checks exact original replay, allowing only approved, unambiguous exclusions.
+    fn reproduce(&self, request: CompareRequest) -> CompareReport;
 }

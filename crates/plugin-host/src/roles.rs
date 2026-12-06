@@ -245,11 +245,11 @@ fn recording(trace: Trace) -> Result<Recording, String> {
     for case in trace.cases {
         let body = json!({"steps": [{"action": "call", "input": list(case.args).to_json()}], "points": points});
         let scenario = Scenario::from_body(body).map_err(|err| err.to_string())?;
-        reply.observations.push(PointObservation {
-            scenario_id: scenario.scenario_id.clone(),
-            point: POINT.into(),
-            observation: observation(case.observation),
-        });
+        reply.observations.push(PointObservation::new(
+            scenario.scenario_id.clone(),
+            POINT.into(),
+            observation(case.observation),
+        ));
         scenarios.push(scenario);
     }
     Ok(Recording {
@@ -420,11 +420,11 @@ impl TargetRole for PluginTarget {
                                 "observation {id:?} after.args has the wrong length"
                             ));
                         }
-                        Ok(PointObservation {
-                            scenario_id: id,
-                            point: POINT.into(),
-                            observation: observation(observed),
-                        })
+                        Ok(PointObservation::new(
+                            id,
+                            POINT.into(),
+                            observation(observed),
+                        ))
                     })
                     .collect::<Result<_, String>>()?;
                 Ok(ExecutionReply {

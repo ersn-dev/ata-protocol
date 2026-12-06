@@ -228,6 +228,7 @@
             }
           ],
           "unexpected": [],
+          "unapplied": [],
           "warnings": []
         },
         "target_revision": "$digest"
@@ -298,6 +299,7 @@
             }
           ],
           "unexpected": [],
+          "unapplied": [],
           "warnings": []
         }
       }

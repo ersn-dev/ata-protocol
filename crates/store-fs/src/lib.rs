@@ -224,7 +224,7 @@ impl StoreTransaction for Transaction {
                 "recovery must use the enrolled checkpoint",
             ));
         }
-        let digests = event.artifact_digests();
+        let digests = event.artifact_digests(&contents)?;
         if contents.len() != digests.len()
             || digests
                 .iter()

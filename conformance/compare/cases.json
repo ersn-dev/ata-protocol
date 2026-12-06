@@ -3156,7 +3156,8 @@
    }
   },
   {
-   "name": "an expectation equal to the baseline warns even when the invocation failed",
+   "name": "an unreached arm has only not-run outcomes and retains the baseline expectation warning",
+   "$comment": "This is also the no-reply comparison for a held-out arm whose replay was not reached.",
    "scenarios": [
     {
      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",

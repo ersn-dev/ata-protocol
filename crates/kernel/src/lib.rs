@@ -12,9 +12,10 @@ use ata_types::compare::{Comparator, CompareReport, CompareRequest};
 use ata_types::contract::{Category, Contract, Segment};
 use ata_types::json::{canonical_json, digest, serde_json::Value as Json, serde_json::json};
 use ata_types::protocol::{Recording, RoleError, SourceRole, TargetRole};
+use ata_types::scenario::ExecutionReply;
 use ata_types::state::{
     Action, Decision, DiscoverEvent, Event, GateEvent, History, Proposal, RecordEntry, RecordEvent,
-    Session, Store, StoreTransaction, verification_context,
+    Session, Store, StoreTransaction, original_observations, verification_context,
 };
 
 /// Schema id of the gate report and evidence items.
@@ -75,7 +76,11 @@ impl Kernel {
     }
 
     /// Run the original side and build candidate baseline sets, in request order.
-    fn record_original(&mut self, units: Vec<String>) -> Result<Vec<BaselineSet>, ApiError> {
+    fn record_original(
+        &mut self,
+        units: Vec<String>,
+        mut replay_records: Option<&mut Option<String>>,
+    ) -> Result<Vec<BaselineSet>, ApiError> {
         let expected = units.clone();
         let recordings = self
             .source
@@ -95,13 +100,31 @@ impl Kernel {
                     unit: recorded,
                     revision,
                     scenarios,
-                    reply,
+                    mut reply,
                 } = recording;
                 if recorded != unit {
                     return Err(error(
                         ErrorCode::RoleFailure,
                         format!("source.record returned {recorded:?}, expected {unit:?}"),
                     ));
+                }
+                if let Some(records) = replay_records.as_deref_mut() {
+                    *records = Some(record_text(&mut reply)?);
+                }
+                // Stored baselines revalidate scenario ids while decoding. Role-supplied
+                // scenarios can be mutated after decoding, so recheck before using them.
+                for scenario in &scenarios {
+                    if !canonical_json(&scenario.body)
+                        .is_ok_and(|body| digest(body) == scenario.scenario_id)
+                    {
+                        return Err(error(
+                            ErrorCode::RoleFailure,
+                            format!(
+                                "original scenario {} does not match its body digest",
+                                scenario.scenario_id
+                            ),
+                        ));
+                    }
                 }
                 self.check_observes(&scenarios)?;
                 BaselineSet::build(unit, revision, scenarios, reply)
@@ -169,6 +192,14 @@ impl Kernel {
     }
 
     fn gate_checks(&mut self, unit: &str, ctx: &Context, attempt: &mut Attempt) {
+        let contract = match ctx.active_contract(unit) {
+            Ok(contract) => contract,
+            Err(err) => {
+                attempt.checks.bindings = "fail";
+                return attempt.reason(err.to_string());
+            }
+        };
+        attempt.event.contract = contract.digest();
         let Some((_, baseline_digest)) = ctx.ledger.record(unit) else {
             attempt.reason("no trusted baseline for this scope");
             return;
@@ -178,11 +209,6 @@ impl Kernel {
             Err(err) => return attempt.reason(err.to_string()),
         };
         attempt.event.baseline = Some(baseline_digest.to_owned());
-        let contract = match ctx.active_contract(unit) {
-            Ok(contract) => contract,
-            Err(err) => return attempt.reason(err.to_string()),
-        };
-        attempt.event.contract = contract.digest();
         if let Err(err) = self.check_observes(&baseline.scenarios) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
@@ -198,20 +224,46 @@ impl Kernel {
         }
         attempt.checks.bindings = "pass";
 
-        // Reproduce the baseline exactly, without contract exceptions (ADR-021 check 2).
-        match self.record_original(vec![unit.to_owned()]) {
-            Ok(sets) if sets[0].to_canonical() == baseline.to_canonical() => {
-                attempt.checks.baseline_reproduction = "pass";
-            }
-            Ok(_) => {
-                attempt.checks.baseline_reproduction = "fail";
-                return attempt.reason("original recording does not reproduce the baseline");
-            }
+        // Bind the same original inputs; only approved exclusions relax observation equality.
+        let mut sets = match self.record_original(
+            vec![unit.to_owned()],
+            Some(&mut attempt.original_observations),
+        ) {
+            Ok(sets) => sets,
             Err(err) => {
                 attempt.checks.baseline_reproduction = "fail";
                 return attempt.reason(err.to_string());
             }
+        };
+        let original = sets.pop().expect("one recording for one unit");
+        if original.scope != baseline.scope
+            || original.revision != baseline.revision
+            || !original
+                .scenarios
+                .iter()
+                .map(|scenario| &scenario.scenario_id)
+                .eq(baseline
+                    .scenarios
+                    .iter()
+                    .map(|scenario| &scenario.scenario_id))
+        {
+            attempt.checks.baseline_reproduction = "fail";
+            return attempt.reason("original recording does not reproduce the baseline");
         }
+        let reproduced = self.comparator.reproduce(CompareRequest {
+            plan: baseline.plan(),
+            contract: contract.clone(),
+            reply: Some(ExecutionReply {
+                observations: original.observations,
+                failures: Vec::new(),
+            }),
+        });
+        if !reproduced.complete() || !reproduced.no_mismatch() {
+            attempt.checks.baseline_reproduction = "fail";
+            attempt.warnings = reproduced.warnings;
+            return attempt.reason("original recording does not reproduce the baseline");
+        }
+        attempt.checks.baseline_reproduction = "pass";
 
         let plan = json!({"arms": [{"kind": "visible", "points": baseline.plan().iter().map(|p| json!({
             "scenario_id": p.scenario_id, "point": p.point, "components": p.components,
@@ -482,6 +534,10 @@ impl Kernel {
                 None => review.push(format!("{change} rule {:?}: {}", rule.id, describe(rule))),
             }
             if rule.category == Category::OutOfScope {
+                review.push(format!(
+                    "warning: rule {:?} also exempts its selected locations from baseline reproduction",
+                    rule.id
+                ));
                 match rule.path.segments.as_slice() {
                     [] => review.push(format!(
                         "warning: rule {:?} excludes a whole point",
@@ -589,7 +645,7 @@ impl KernelApi for Kernel {
         let candidates = if run.is_empty() {
             Vec::new()
         } else {
-            self.record_original(run.clone())?
+            self.record_original(run.clone(), None)?
         };
         let mut fresh: BTreeMap<String, BaselineSet> = run.into_iter().zip(candidates).collect();
         let mut entries = Vec::new();
@@ -916,21 +972,24 @@ impl KernelApi for Kernel {
         if !ctx.units(true).contains(&unit) {
             return Err(unknown(&unit));
         }
-        let mut attempt = Attempt::new(GateEvent {
-            unit: unit.clone(),
-            at: String::new(),
-            passed: false,
-            context: self.context_digest(&ctx.session, &unit),
-            baseline: None,
-            contract: None,
-            source_revision: None,
-            target_revision: None,
-            plan: None,
-            observations: None,
-            report: None,
-            counts: BTreeMap::new(),
-            reasons: Vec::new(),
-        });
+        let mut attempt = Attempt::new(
+            GateEvent {
+                unit: unit.clone(),
+                at: String::new(),
+                passed: false,
+                context: self.context_digest(&ctx.session, &unit),
+                baseline: None,
+                contract: None,
+                source_revision: None,
+                target_revision: None,
+                plan: None,
+                observations: None,
+                report: None,
+                counts: BTreeMap::new(),
+                reasons: Vec::new(),
+            },
+            ctx.ledger.contract_state(&unit),
+        );
         self.gate_checks(&unit, &ctx, &mut attempt);
         let (event, objects, report) = attempt.finish(self.clock.now());
         ctx.tx.commit(Event::Gate(event.clone()), objects)?;
@@ -948,7 +1007,17 @@ impl KernelApi for Kernel {
         };
         let units = units
             .into_iter()
-            .map(|unit| self.status_entry(&ctx, unit))
+            .map(|unit| {
+                let mut status = self.status_entry(&ctx, unit);
+                if status.contract.is_none()
+                    && let Some(digest) = ctx.ledger.historical_contracts.get(&status.unit)
+                {
+                    status
+                        .reasons
+                        .push(format!("historical contract {digest} is unauthenticated"));
+                }
+                status
+            })
             .collect();
         Ok(StatusResponse { units })
     }
@@ -967,11 +1036,14 @@ struct Attempt {
     checks: Checks,
     plan: Option<String>,
     observations: Option<String>,
+    original_observations: Option<String>,
+    contract_state: Json,
+    warnings: Vec<String>,
     report: Option<CompareReport>,
 }
 
 impl Attempt {
-    fn new(event: GateEvent) -> Self {
+    fn new(event: GateEvent, contract_state: Json) -> Self {
         Self {
             event,
             checks: Checks {
@@ -982,6 +1054,9 @@ impl Attempt {
             },
             plan: None,
             observations: None,
+            original_observations: None,
+            contract_state,
+            warnings: Vec::new(),
             report: None,
         }
     }
@@ -994,7 +1069,7 @@ impl Attempt {
         &self.event.reasons
     }
 
-    /// Seal the attempt: the evidence report addresses the plan and port records.
+    /// Seal the attempt: the evidence report addresses the plan and replay records.
     fn finish(mut self, at: String) -> (GateEvent, Vec<String>, Option<CompareReport>) {
         let event = &mut self.event;
         event.passed = event.reasons.is_empty();
@@ -1014,6 +1089,7 @@ impl Attempt {
             "context": event.context,
             "passed": event.passed,
             "bound": bound,
+            "contract": self.contract_state,
             "kernel_checks": {
                 "bindings": checks.bindings,
                 "baseline_reproduction": checks.baseline_reproduction,
@@ -1030,29 +1106,55 @@ impl Attempt {
         if let Some(observations) = &event.observations {
             report["port_observations"] = json!(observations);
         }
+        if let Some(observations) = &self.original_observations {
+            report["original_observations"] = json!(digest(observations));
+        }
         if !event.reasons.is_empty() {
             report["reasons"] = json!(event.reasons);
         }
         if let Some(compare) = &self.report {
-            report["warnings"] = json!(compare.warnings);
             event.counts = compare
                 .counts()
                 .into_iter()
                 .map(|(status, n)| (status.to_owned(), n as u64))
                 .collect();
         }
-        if event.contract.is_none() && event.baseline.is_some() {
-            report["x-contract"] =
-                json!("implicit all-preserve contract: no approved contract for this scope");
+        if self.report.is_some() || !self.warnings.is_empty() {
+            self.warnings
+                .extend(self.report.iter().flat_map(|r| r.warnings.iter().cloned()));
+            report["warnings"] = json!(self.warnings);
         }
         let report = canonical_json(&report).expect("report is canonicalizable");
         event.report = Some(digest(&report));
-        let objects = [self.plan, self.observations, Some(report)]
-            .into_iter()
-            .flatten()
-            .collect();
+        let objects = [
+            self.plan,
+            self.observations,
+            self.original_observations,
+            Some(report),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         (self.event, objects, self.report)
     }
+}
+
+fn record_text(reply: &mut ExecutionReply) -> Result<String, ApiError> {
+    let mut text = String::from("[");
+    for (index, record) in reply.observations.iter_mut().enumerate() {
+        if index != 0 {
+            text.push(',');
+        }
+        let received = record.take_received_canonical().map_err(|err| {
+            error(
+                ErrorCode::RoleFailure,
+                format!("invalid original replay record: {err}"),
+            )
+        })?;
+        text.push_str(&received);
+    }
+    text.push(']');
+    Ok(text)
 }
 
 fn serde_json_map() -> ata_types::json::serde_json::Map<String, Json> {
@@ -1115,10 +1217,9 @@ impl Context {
         Ok(set)
     }
 
-    /// Resolve a passing gate's evidence by digest: report, plan, port records, baseline set
-    /// and the approved contract it used. Missing or corrupt evidence cannot stay verified.
+    /// Resolve all the evidence of a passing gate, including the report's original replay.
     fn gate_evidence(&self, gate: &GateEvent) -> Result<(), String> {
-        let addresses = [&gate.report, &gate.plan, &gate.observations, &gate.baseline]
+        let addresses = [&gate.plan, &gate.observations, &gate.baseline]
             .into_iter()
             .chain(gate.contract.as_ref().map(|_| &gate.contract));
         for address in addresses {
@@ -1128,6 +1229,18 @@ impl Context {
             self.object(address)
                 .map_err(|err| format!("gate evidence {address} cannot be resolved: {err}"))?;
         }
+        let report = gate
+            .report
+            .as_deref()
+            .ok_or("a passing gate does not address its report")?;
+        let text = self
+            .object(report)
+            .map_err(|err| format!("gate evidence {report} cannot be resolved: {err}"))?;
+        let original = original_observations(&text)
+            .map_err(|err| err.to_string())?
+            .ok_or("a passing gate does not address its original replay records")?;
+        self.object(&original)
+            .map_err(|err| format!("gate evidence {original} cannot be resolved: {err}"))?;
         Ok(())
     }
 
@@ -1156,6 +1269,11 @@ impl Context {
             Some((address, _)) => {
                 let contract = Contract::parse(&self.object(address)?)
                     .map_err(|err| invalid(format!("invalid approved contract: {err}")))?;
+                if contract.digest().as_ref() != Some(address) {
+                    return Err(invalid(
+                        "approved contract canonical digest does not match its address",
+                    ));
+                }
                 if contract.scope != unit {
                     return Err(invalid(
                         "approved contract scope disagrees with its proposal",
@@ -1185,6 +1303,8 @@ struct Ledger {
     any_record: BTreeSet<String>,
     /// Active approved contract per unit: (digest, approval seq).
     contracts: BTreeMap<String, (String, u64)>,
+    /// Latest historical approval per unit; diagnostic only.
+    historical_contracts: BTreeMap<String, String>,
     /// Latest trusted gate per unit.
     gates: BTreeMap<String, (u64, GateEvent)>,
 }
@@ -1197,9 +1317,11 @@ impl Ledger {
             records: BTreeMap::new(),
             any_record: BTreeSet::new(),
             contracts: BTreeMap::new(),
+            historical_contracts: BTreeMap::new(),
             gates: BTreeMap::new(),
         };
         let mut index = BTreeMap::new();
+        let mut historical_active = BTreeMap::new();
         for line in &history.events {
             let trusted = history.trusts(line.seq);
             match &line.event {
@@ -1229,6 +1351,23 @@ impl Ledger {
                     };
                     let entry = &mut ledger.proposals[idx];
                     if !trusted {
+                        let proposal = &entry.proposal;
+                        if approve
+                            && !entry.unverifiable
+                            && proposal.action == Action::SetContract
+                            && decision.proposal_digest == proposal.digest()
+                            && historical_active.get(&proposal.unit)
+                                == proposal
+                                    .prior_contract_digest
+                                    .as_ref()
+                                    .and_then(Option::as_ref)
+                        {
+                            let digest = proposal.artifact().to_owned();
+                            historical_active.insert(proposal.unit.clone(), digest.clone());
+                            ledger
+                                .historical_contracts
+                                .insert(proposal.unit.clone(), digest);
+                        }
                         entry.unverifiable = true;
                         continue;
                     }
@@ -1292,6 +1431,7 @@ impl Ledger {
                         .gates
                         .insert(gate.unit.clone(), (line.seq, gate.clone()));
                 }
+                Event::Recover(_) => historical_active.clear(),
                 _ => {}
             }
         }
@@ -1310,6 +1450,16 @@ impl Ledger {
 
     fn contract(&self, unit: &str) -> Option<(&String, &u64)> {
         self.contracts.get(unit).map(|(d, s)| (d, s))
+    }
+
+    fn contract_state(&self, unit: &str) -> Json {
+        if let Some((digest, _)) = self.contract(unit) {
+            json!({"state": "approved", "digest": digest})
+        } else if let Some(digest) = self.historical_contracts.get(unit) {
+            json!({"state": "unauthenticated", "digest": digest})
+        } else {
+            json!({"state": "none"})
+        }
     }
 
     fn gate(&self, unit: &str) -> Option<(u64, &GateEvent)> {
