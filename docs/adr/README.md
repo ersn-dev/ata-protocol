@@ -22,7 +22,7 @@ approved. For revisions in the 2026-12-06 vision alignment, read the binding ver
 | [012](012-microkernel.md) | Keep the kernel small and extract interfaces when needed | Accepted |
 | [013](013-rust-kernel-spec-first.md) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted |
 | [014](014-hint-packs.md) | Pair-specific knowledge lives in optional hint packs | Superseded by ADR-025 |
-| [015](015-value-encoding.md) | Canonical value encoding in JSON | Accepted; revision proposed |
+| [015](015-value-encoding.md) | Canonical value encoding in JSON | Accepted |
 | [016](016-trace-format.md) | Scenarios, observations and pool provenance | Proposed |
 | [017](017-interface-description.md) | Optional neutral interface description | Proposed |
 | [018](018-plugin-protocol.md) | Tool manifests, operations and driver protocol | Proposed |
