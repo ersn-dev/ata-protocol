@@ -1,7 +1,7 @@
 # ADR-019: Repository state and decision trust
 
 - Status: Accepted
-- Revised: 2026-12-07 (canonical identity, checkout line endings)
+- Revised: 2026-12-07 (canonical identity, checkout line endings; trust assumptions for tool code)
 - Date: 2026-12-05
 
 ## Context
@@ -175,8 +175,20 @@ without treating loss of trust as permission to redefine the original.
 
 ## Consequences
 
-The user, kernel and installed tool code are trusted. An agent with unrestricted access as
-the same user can read the key, edit the pin or impersonate the user; keep it away from
-those capabilities when the guarantee matters. Session scope is not isolation (ADR-025).
-A report proves what the kernel evaluated, not that an unconfined engine ran every input
-honestly. Review captured values before committing: they can contain sensitive data.
+The kernel and the user hold the authority: the kernel evaluates evidence and owns state, and
+the user makes the decisions. Tool code (drivers, engines, codecs, translators, harnesses)
+holds no decision-making authority within ATA; it affects evidence, and that evidence is only as sound as the code.
+Where the code came from, whether anyone reviewed it, whether the user approved its digest,
+whether the history recording it is intact and whether it ran isolated from the baseline and
+the original are separate properties. None implies another, and neither installing code in
+advance nor writing it during the session settles any of them. The kernel binds the declared
+implementations and inputs by digest (ADR-018). This does not attest what an unconfined
+engine actually executed or whether it observed completely or honestly. How evidence reports
+these properties, and which of them a gate policy can require, is not decided here.
+
+An agent with unrestricted access as the same user can read the key, edit the pin or
+impersonate the user; keep it away from those capabilities when the guarantee matters.
+Session scope is not isolation (ADR-025). A report whose digest matches the reference in a
+locally trusted gate event establishes what the kernel evaluated in that attempt, not that
+an unconfined engine ran every input honestly. Review captured values before committing:
+they can contain sensitive data.
