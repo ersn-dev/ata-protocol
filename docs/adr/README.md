@@ -5,6 +5,17 @@ One file per decision. A new decision gets the next number and starts as `Propos
 never deleted. A revision marked `Accepted; revision proposed` does not take effect until
 approved.
 
+## Stability
+
+Open does not mean stable. The standard is open: it does not depend on the reference runtime,
+and anyone can implement it from the schemas, decisions and conformance fixtures. A part is
+stable only once an ADR declares it so; until then, formats and protocols at version `0` or
+`draft` may change incompatibly through an ADR. Parts can stabilize in any order, as their use
+justifies. Public preview, a production-ready runtime and a stable standard are separate
+milestones; reaching one does not imply another.
+
+## Index
+
 | No | Decision | Status |
 | --- | --- | --- |
 | [001](001-scope.md) | Scope: a standard for code migration | Accepted |

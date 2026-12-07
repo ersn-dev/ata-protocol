@@ -13,8 +13,10 @@ connect to ATA through the open standard. ATA combines shared migration infrastr
 a minimal, closed verification kernel. Prefer the shipped capabilities and configuration;
 allow independent use in other workflows through language-neutral interfaces, without an
 SDK. Keep language-, technology- and migration-specific logic with the tools, never the
-kernel. Measure success by the work ATA handles out of the box and how little code,
-configuration and new vocabulary users need.
+kernel. A tool can be a maintained product or the manifest, data and few scripts an agent
+writes for a single migration; both use the same manifest and protocol, and a step beyond the
+defaults extends the same files. Measure success by the work ATA handles out of the box and
+how little code, configuration and new vocabulary users need.
 
 Reuse existing code and contracts. Keep local changes local; add a crate, abstraction or
 public contract only when a concrete use requires it.

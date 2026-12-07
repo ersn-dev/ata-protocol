@@ -29,6 +29,8 @@ These are gaps in the reference runtime, not changes to the accepted standard.
   `required_commands` are not implemented. The external engine must forward
   `x-driver-initialize`; the accepted protocol does not require that member.
   Draft configuration keys such as `x-env` affect execution in this implementation.
+  Scenario inputs come from the draft `x-scenario-pools` key; `components.generators` and
+  `components.verifiers` must be empty.
 - Gate verification implements preserve, must-change and out-of-scope with a baseline.
   It does not yet implement may-differ, new-requirement or baseline-free verification.
 - The store authenticates log history and checks the locally pinned head. Enrollment does not
