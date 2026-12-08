@@ -1,4 +1,4 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{ffi::OsString, num::NonZeroU32, path::PathBuf};
 
 use ata_types::state::RoleBinding;
 use clap::{ArgGroup, Parser, Subcommand};
@@ -70,7 +70,10 @@ pub(crate) enum Command {
         /// Maximum porting attempts per unit.
         #[arg(long, default_value_t = 3)]
         attempts: usize,
-        /// Agent executable and arguments (after `--`).
+        /// Per-attempt launcher deadline, in seconds.
+        #[arg(long, default_value = "300")]
+        deadline_s: NonZeroU32,
+        /// Launcher executable and arguments (after `--`).
         #[arg(last = true, required = true, num_args = 1.., allow_hyphen_values = true)]
         agent: Vec<OsString>,
     },

@@ -4,11 +4,9 @@ use std::{
     rc::Rc,
 };
 
-#[cfg(unix)]
-use std::time::Duration;
-
 use ata_types::{
     api::*,
+    baseline::BaselineSet,
     compare::{Diff, DiffKind, Outcome, PointReport, Status},
     contract::Category,
     json::serde_json::json,
@@ -23,7 +21,7 @@ struct Repo {
     scaffolds: Vec<String>,
     gates: Vec<String>,
     ports: BTreeMap<String, i32>,
-    tasks: Vec<AgentTask>,
+    invocations: Vec<String>,
 }
 
 struct MemoryKernel {
@@ -215,12 +213,11 @@ impl AgentInvoker for ScriptedAgent {
         assert!(repo.scaffolds.contains(&task.unit));
         let new_port = self.edits.pop_front().expect("unexpected agent attempt");
         repo.ports.insert(task.unit.clone(), new_port);
-        repo.tasks.push(task);
+        repo.invocations.push(task.unit);
         Ok(AgentOutcome {
-            stdout: vec![],
+            result: InvocationResult::BadResult,
+            instruction_digest: String::new(),
             stderr: vec![],
-            exit_code: Some(0),
-            timed_out: false,
         })
     }
 }
@@ -237,36 +234,18 @@ fn rig(units: &[&str], edits: &[i32], race_baseline: bool) -> (Orchestrator, Rc<
         repo: Rc::clone(&repo),
         edits: edits.iter().copied().collect(),
     });
-    let workspace = std::env::current_dir().unwrap().join("port");
-    (Orchestrator::new(kernel, agent, workspace), repo)
+    (Orchestrator::new(kernel, agent, "port".into()), repo)
 }
 
 #[test]
-fn mismatch_is_sent_back_before_retry_and_gate() {
+fn mismatch_retries_and_gate_is_authoritative_even_with_bad_result() {
     let (mut runner, repo) = rig(&["inc"], &[3, 2], false);
     let report = runner.port_unit("inc".into(), 3).unwrap();
     assert!(report.gate.passed);
     assert_eq!(report.comparison.points[0].verdict(), Status::Match);
     let repo = repo.borrow();
     assert_eq!(repo.gates, ["inc"]);
-    let [initial, retry] = repo.tasks.as_slice() else {
-        panic!("expected one retry")
-    };
-    assert!(initial.previous_comparison.is_none());
-    assert!(initial.workspace.ends_with("port"));
-    assert_eq!(initial.unit, "inc");
-    assert_eq!(initial.baseline[0].observation.to_json()["result"]["ok"], 2);
-    let first = &retry.previous_comparison.as_ref().unwrap().points[0];
-    assert_eq!(first.scenario_id, retry.scenarios[0].scenario_id);
-    assert_eq!(
-        first.outcomes[0].differences[0].actual.as_deref(),
-        Some("3")
-    );
-    assert!(
-        retry
-            .prompt()
-            .contains("after-call:$.result.ok (value): expected 2, actual 3")
-    );
+    assert_eq!(repo.invocations, ["inc", "inc"]);
 }
 
 #[test]
@@ -294,62 +273,121 @@ fn all_units_run_in_discovery_order() {
 }
 
 #[cfg(unix)]
-fn command_fixture(prompt_extension: &str) -> AgentTask {
-    AgentTask {
+fn launcher(root: &std::path::Path, script: &str, arg: &str) -> AgentOutcome {
+    let mcp = McpLaunch {
+        command: vec!["/fixture/ata-mcp".into(), "--stdio".into()],
+        env: BTreeMap::from([(
+            "ATA_CONTEXT_DELIVERY_LOG".into(),
+            "/fixture/delivery".into(),
+        )]),
+    };
+    CommandAgent::new(
+        root.into(),
+        ["sh", "-c", script, "launcher", arg]
+            .map(Into::into)
+            .to_vec(),
+        std::num::NonZeroU32::MIN,
+        mcp,
+    )
+    .invoke(AgentTask {
         unit: "inc".into(),
-        workspace: std::env::current_dir().unwrap().join("port"),
-        scenarios: vec![
-            Scenario::from_body(json!({
-                "steps": [{"action": "call", "input": prompt_extension}],
-                "points": {"after-call": {"after_step": 0, "components": ["result"]}}
-            }))
-            .unwrap(),
-        ],
-        baseline: baseline("inc").observations,
-        previous_comparison: None,
+        workspace: "relative port".into(),
+    })
+    .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_gets_one_canonical_request_and_failed_reply_is_valid() {
+    let root = tempfile::tempdir().unwrap();
+    let outcome = launcher(
+        root.path(),
+        r#"cat > request.json; printf '%s' "$1""#,
+        r#"{"format":"ata.agent-invoke-result/0","outcome":"failed","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#,
+    );
+    let instruction = "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.";
+    let expected = concat!(
+        r#"{"deadline_s":1,"format":"ata.agent-invoke/0","instruction":""#,
+        "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.",
+        r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"unit":"inc","workspace":"relative port"}"#,
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("request.json")).unwrap(),
+        expected.as_bytes()
+    );
+    assert_eq!(
+        outcome.instruction_digest,
+        ata_types::json::digest(instruction)
+    );
+    let InvocationResult::Failed(provenance) = outcome.result else {
+        panic!(
+            "expected the launcher's failure reply, got {:?}",
+            outcome.result
+        );
+    };
+    assert_eq!(provenance.transcript, "tr.log");
+    assert_eq!(provenance.agent.cli_version, "1");
+}
+
+#[cfg(unix)]
+#[test]
+fn malformed_launcher_result_differs_from_nonzero_exit() {
+    let root = tempfile::tempdir().unwrap();
+    let valid = r#"{"format":"ata.agent-invoke-result/0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
+    for invalid in [
+        "".into(),
+        format!("{valid}{valid}"),
+        valid.replace("result/0", "result/1"),
+        valid.replace(r#""model":"test""#, r#""model":"first","model":"test""#),
+        valid.replace("tr.log", ""),
+    ] {
+        let outcome = launcher(root.path(), r#"printf '%s' "$1""#, &invalid);
+        assert!(
+            matches!(outcome.result, InvocationResult::BadResult),
+            "{invalid:?}"
+        );
     }
+    let outcome = launcher(
+        root.path(),
+        r#"printf '%s' "$1"; printf '\000exit' >&2; exit 7"#,
+        valid,
+    );
+    assert!(matches!(outcome.result, InvocationResult::Exit(Some(7))));
+    assert_eq!(outcome.stderr, b"\0exit");
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
-fn command_agent_sends_prompt_and_captures_binary_streams_and_exit_status() {
-    let root = std::env::current_dir().unwrap();
-    let mut agent = CommandAgent::new(
-        root.clone(),
-        [
-            "sh",
-            "-c",
-            r#"printf '\000%s' "$1" >&2; pwd; cat; exit 7"#,
-            "agent",
-            "first arg; not shell code",
-        ]
-        .map(Into::into)
-        .to_vec(),
-        Duration::from_secs(2),
-    );
-    let task = command_fixture(&"x".repeat(128 * 1024));
-    let prompt = task.prompt();
-    let outcome = agent.invoke(task).unwrap();
-    assert_eq!(outcome.exit_code, Some(7));
-    assert!(!outcome.timed_out);
-    assert_eq!(outcome.stderr, b"\0first arg; not shell code");
-    let stdout = String::from_utf8(outcome.stdout).unwrap();
-    let (cwd, payload) = stdout.split_once('\n').unwrap();
-    assert_eq!(PathBuf::from(cwd), root);
-    assert_eq!(payload, prompt);
-}
+fn launcher_timeout_kills_group_when_exited_leader_left_a_descendant() {
+    use std::{
+        fs, thread,
+        time::{Duration, Instant},
+    };
 
-#[cfg(unix)]
-#[test]
-fn command_agent_times_out_even_when_stdin_is_blocked() {
-    let mut agent = CommandAgent::new(
-        std::env::current_dir().unwrap(),
-        ["sleep", "5"].map(Into::into).to_vec(),
-        Duration::from_millis(100),
+    let root = tempfile::tempdir().unwrap();
+    let outcome = launcher(
+        root.path(),
+        r#"sleep 5 & printf '%s %s\n' "$$" "$!" > pids; exit 7"#,
+        "",
     );
-    let outcome = agent
-        .invoke(command_fixture(&"x".repeat(128 * 1024)))
-        .unwrap();
-    assert!(outcome.timed_out);
-    assert_eq!(outcome.exit_code, None);
+    let pids = fs::read_to_string(root.path().join("pids")).unwrap();
+    let (leader, descendant) = pids.trim().split_once(' ').unwrap();
+    let descendant_alive = || match fs::read_to_string(format!("/proc/{descendant}/stat")) {
+        Ok(stat) => !matches!(stat.rsplit_once(") ").unwrap().1.as_bytes()[0], b'Z' | b'X'),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+        Err(err) => panic!("cannot inspect descendant: {err}"),
+    };
+    let until = Instant::now() + Duration::from_millis(150);
+    while descendant_alive() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !descendant_alive(),
+        "timeout left descendant {descendant} alive"
+    );
+    assert!(
+        !std::path::Path::new(&format!("/proc/{leader}")).exists(),
+        "launcher was not reaped"
+    );
+    assert!(matches!(outcome.result, InvocationResult::Timeout));
 }

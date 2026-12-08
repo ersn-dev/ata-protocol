@@ -2,24 +2,24 @@
 
 mod agent;
 
-use std::{error::Error, fmt, path::PathBuf};
+use std::{error::Error, fmt};
 
 use ata_types::{
     api::{ApiError, ErrorCode, KernelApi, RecordRequest, UnitRequest},
-    baseline::BaselineSet,
     compare::CompareReport,
     state::GateEvent,
 };
 
-pub use agent::{AgentError, AgentInvoker, AgentOutcome, AgentTask, CommandAgent};
-
-const BASELINE_EXAMPLES: usize = 3;
+pub use agent::{
+    AgentError, AgentIdentity, AgentInvoker, AgentOutcome, AgentProvenance, AgentTask,
+    CommandAgent, InvocationResult, McpLaunch,
+};
 
 /// Automatic porting over the kernel API. Does not propose or decide.
 pub struct Orchestrator {
     kernel: Box<dyn KernelApi>,
     agent: Box<dyn AgentInvoker>,
-    workspace: PathBuf,
+    workspace: String,
 }
 
 /// The completed attempts and evidence for one port, including a gate that failed.
@@ -75,11 +75,11 @@ impl From<AgentError> for PortError {
 }
 
 impl Orchestrator {
-    /// Wire the initialized kernel and agent to the absolute target workspace.
+    /// Wire the initialized kernel and agent to the repository-relative target workspace.
     pub fn new(
         kernel: Box<dyn KernelApi>,
         agent: Box<dyn AgentInvoker>,
-        workspace: PathBuf,
+        workspace: String,
     ) -> Self {
         Self {
             kernel,
@@ -116,17 +116,17 @@ impl Orchestrator {
             .collect()
     }
 
-    fn baseline(&mut self, unit: &str) -> Result<BaselineSet, ApiError> {
+    fn ensure_recorded(&mut self, unit: &str) -> Result<(), ApiError> {
         let request = || UnitRequest { unit: unit.into() };
         match self.kernel.baseline(request()) {
             Err(error) if error.code == ErrorCode::NotRecorded => {}
-            result => return result,
+            result => return result.map(drop),
         }
         // A candidate that needs user approval stays pending; the baseline read then fails.
         self.kernel.record(RecordRequest {
             units: Some(vec![unit.into()]),
         })?;
-        self.kernel.baseline(request())
+        self.kernel.baseline(request()).map(drop)
     }
 
     fn port_discovered(
@@ -135,17 +135,7 @@ impl Orchestrator {
         max_attempts: usize,
     ) -> Result<PortReport, PortError> {
         let request = || UnitRequest { unit: unit.clone() };
-        let baseline = self.baseline(&unit)?;
-        let scenarios: Vec<_> = baseline
-            .scenarios
-            .into_iter()
-            .take(BASELINE_EXAMPLES)
-            .collect();
-        let examples = baseline
-            .observations
-            .into_iter()
-            .filter(|o| scenarios.iter().any(|s| s.scenario_id == o.scenario_id))
-            .collect::<Vec<_>>();
+        self.ensure_recorded(&unit)?;
         self.kernel.scaffold(request())?;
         let mut attempts = Vec::new();
         let mut comparison = None;
@@ -153,9 +143,6 @@ impl Orchestrator {
             attempts.push(self.agent.invoke(AgentTask {
                 unit: unit.clone(),
                 workspace: self.workspace.clone(),
-                scenarios: scenarios.clone(),
-                baseline: examples.clone(),
-                previous_comparison: comparison,
             })?);
             let report = self.kernel.verify(request())?.report;
             let matched = report.complete() && report.no_mismatch();

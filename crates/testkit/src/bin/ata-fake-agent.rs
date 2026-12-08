@@ -1,6 +1,14 @@
-//! A test agent that writes a correct or deliberately wrong inc port.
+//! A test launcher that writes a correct or deliberately wrong inc port.
 
-use std::{env, error::Error, fs, io, path::PathBuf};
+use std::{
+    env,
+    error::Error,
+    fs,
+    io::{self, Read},
+    path::Path,
+};
+
+use ata_types::json::{parse_strict, serde_json::json};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args_os().skip(1);
@@ -9,13 +17,19 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some(flag) if flag == "--wrong" && args.next().is_none() => true,
         _ => return Err("usage: ata-fake-agent [--wrong]".into()),
     };
-    io::copy(&mut io::stdin().lock(), &mut io::sink())?;
-    if env::var("ATA_UNIT")? != "inc" {
-        return Err("expected inc unit".into());
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input)?;
+    let request = parse_strict(&input)?;
+    if request["format"] != "ata.agent-invoke/0" || request["unit"] != "inc" {
+        return Err("expected ata.agent-invoke/0 for inc".into());
     }
-    let workspace = PathBuf::from(
-        env::var_os("ATA_TARGET_WORKSPACE").ok_or("ATA_TARGET_WORKSPACE is missing")?,
-    );
+    if env::var_os("ATA_UNIT").is_some() || env::var_os("ATA_TARGET_WORKSPACE").is_some() {
+        return Err("legacy task environment must not reach the launcher".into());
+    }
+    let workspace = Path::new(request["workspace"].as_str().ok_or("missing workspace")?);
+    if workspace.is_absolute() {
+        return Err("expected repository-relative workspace".into());
+    }
     let mut program = fs::read_to_string("src/subject.py")?;
     if wrong {
         program.push_str(
@@ -23,5 +37,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
     fs::write(workspace.join("subject.py"), program)?;
+    let transcript = format!("fake-agent-{}.jsonl", std::process::id());
+    fs::write(
+        &transcript,
+        format!(
+            "{}\n",
+            json!({"unit": "inc", "wrote": "subject.py", "wrong": wrong})
+        ),
+    )?;
+    println!(
+        "{}",
+        json!({
+            "format": "ata.agent-invoke-result/0",
+            "outcome": "finished",
+            "agent": {"cli": "ata-fake-agent", "cli_version": env!("CARGO_PKG_VERSION"), "model": "test-script"},
+            "transcript": transcript,
+        })
+    );
     Ok(())
 }

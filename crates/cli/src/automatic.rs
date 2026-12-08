@@ -1,9 +1,11 @@
-use std::{ffi::OsString, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, env, ffi::OsString, num::NonZeroU32, path::PathBuf};
 
-use ata_orchestrator::{CommandAgent, Orchestrator, PortError, PortReport};
+use ata_orchestrator::{
+    CommandAgent, InvocationResult, McpLaunch, Orchestrator, PortError, PortReport,
+};
 use ata_runtime::wire;
 use ata_types::{
-    api::ApiError,
+    api::{ApiError, ErrorCode},
     json::serde_json::{Value, json},
 };
 
@@ -13,12 +15,13 @@ pub(super) fn run(
     repo: PathBuf,
     unit: Option<String>,
     attempts: usize,
+    deadline_s: NonZeroU32,
     agent: Vec<OsString>,
     output: &Output,
 ) -> Result<bool, ApiError> {
     let runtime = ata_runtime::open(repo)?;
-    let workspace = runtime.workspace().to_owned();
-    let agent = CommandAgent::new(runtime.root().to_owned(), agent, Duration::from_secs(300));
+    let workspace = runtime.session().out.clone();
+    let agent = CommandAgent::new(runtime.root().to_owned(), agent, deadline_s, mcp_launch()?);
     let mut orchestrator = Orchestrator::new(runtime.into_api(), Box::new(agent), workspace);
     let reports = match unit {
         Some(unit) => orchestrator
@@ -55,17 +58,72 @@ pub(super) fn run(
     Ok(reports.iter().all(|report| report.gate.passed))
 }
 
+fn mcp_launch() -> Result<McpLaunch, ApiError> {
+    let mcp = match absolute_env("ATA_MCP")? {
+        Some(path) => path,
+        None => env::current_exe()
+            .map_err(|error| invalid_request(format!("cannot locate ata-mcp beside ata: {error}")))?
+            .with_file_name(format!("ata-mcp{}", env::consts::EXE_SUFFIX)),
+    };
+    let mut env = BTreeMap::new();
+    if let Some(path) = absolute_env("ATA_CONTEXT_DELIVERY_LOG")? {
+        env.insert("ATA_CONTEXT_DELIVERY_LOG".into(), wire_path(path)?);
+    }
+    Ok(McpLaunch {
+        command: vec![wire_path(mcp)?],
+        env,
+    })
+}
+
+fn absolute_env(name: &str) -> Result<Option<PathBuf>, ApiError> {
+    let Some(value) = env::var_os(name) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(value);
+    if !path.is_absolute() {
+        return Err(invalid_request(format!("{name} must be an absolute path")));
+    }
+    Ok(Some(path))
+}
+
+fn wire_path(path: PathBuf) -> Result<String, ApiError> {
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| invalid_request("MCP paths must be valid UTF-8"))
+}
+
+fn invalid_request(message: impl Into<String>) -> ApiError {
+    ApiError {
+        code: ErrorCode::InvalidRequest,
+        message: message.into(),
+    }
+}
+
 fn port_json(report: &PortReport) -> Value {
     let attempts: Vec<_> = report
         .attempts
         .iter()
         .map(|attempt| {
-            json!({
-                "stdout": attempt.stdout,
+            let (provenance, exit_code) = match &attempt.result {
+                InvocationResult::Finished(p) | InvocationResult::Failed(p) => (Some(p), None),
+                InvocationResult::Exit(code) => (None, *code),
+                _ => (None, None),
+            };
+            let mut record = json!({
+                "outcome": attempt.result.label(),
+                "exit_code": exit_code,
+                "instruction_digest": attempt.instruction_digest,
                 "stderr": attempt.stderr,
-                "exit_code": attempt.exit_code,
-                "timed_out": attempt.timed_out,
-            })
+            });
+            if let Some(p) = provenance {
+                record["agent"] = json!({
+                    "cli": p.agent.cli,
+                    "cli_version": p.agent.cli_version,
+                    "model": p.agent.model,
+                });
+                record["transcript"] = json!(p.transcript);
+            }
+            record
         })
         .collect();
     json!({
@@ -84,20 +142,24 @@ fn show_port(report: &PortReport) {
     );
     for (index, attempt) in report.attempts.iter().enumerate() {
         let number = index + 1;
-        if attempt.timed_out {
-            println!("  Attempt {number}: timed out");
-        } else if let Some(code) = attempt.exit_code {
-            println!("  Attempt {number}: exit {code}");
-        } else {
-            println!("  Attempt {number}: terminated");
+        match &attempt.result {
+            InvocationResult::Exit(Some(code)) => println!("  Attempt {number}: exit {code}"),
+            result => println!("  Attempt {number}: {}", result.label()),
         }
-        for (stream, bytes) in [("stdout", &attempt.stdout), ("stderr", &attempt.stderr)] {
-            if !bytes.is_empty() {
-                println!(
-                    "    {stream}: {}",
-                    String::from_utf8_lossy(bytes).escape_debug()
-                );
-            }
+        if let InvocationResult::Finished(p) | InvocationResult::Failed(p) = &attempt.result {
+            println!(
+                "    {} {} ({}) transcript: {}",
+                p.agent.cli.escape_debug(),
+                p.agent.cli_version.escape_debug(),
+                p.agent.model.escape_debug(),
+                p.transcript.escape_debug(),
+            );
+        }
+        if !attempt.stderr.is_empty() {
+            println!(
+                "    stderr: {}",
+                String::from_utf8_lossy(&attempt.stderr).escape_debug()
+            );
         }
     }
     show_comparison(&report.comparison);
