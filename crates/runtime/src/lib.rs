@@ -10,12 +10,16 @@ use ata_engine::{MANIFEST_FILE, Tool, ToolSession};
 use ata_kernel::Kernel;
 use ata_store_fs::FsStore;
 use ata_types::{
-    api::{ApiError, ErrorCode, InitRequest, KernelApi},
+    api::{
+        AgentUnitState, ApiError, ErrorCode, InitRequest, KernelApi, StatusRequest, UnitRequest,
+    },
+    compare::CompareReport,
     json::{parse_strict, serde_json::Value as Json},
     protocol::RoleError,
     state::{RoleBinding, Session, Store},
 };
 
+mod context;
 pub mod wire;
 mod workspace;
 
@@ -27,6 +31,7 @@ mod tool_tests;
 /// An embedded kernel bound to a repository and its selected tool roles.
 pub struct Runtime {
     kernel: Kernel,
+    original: Tool,
     session: Session,
     root: PathBuf,
     workspace: PathBuf,
@@ -36,6 +41,48 @@ impl Runtime {
     /// Access the kernel's migration operations.
     pub fn api(&mut self) -> &mut dyn KernelApi {
         &mut self.kernel
+    }
+
+    /// Bind this front end to the agent channel before serving any requests.
+    pub fn restrict_to_agent(&mut self) {
+        self.kernel.restrict_to_agent();
+    }
+
+    /// Read the kernel's agent-facing unit status without private diagnostics.
+    pub fn agent_status(
+        &mut self,
+        request: StatusRequest,
+    ) -> Result<Vec<AgentUnitState>, ApiError> {
+        self.kernel.agent_status(request)
+    }
+
+    /// Replay the current port and return the kernel's agent-facing comparison.
+    pub fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
+        self.kernel.agent_verify(request)
+    }
+
+    /// Build the ATA context for a unit and add the selected original tool's contribution.
+    pub fn context(&mut self, request: UnitRequest) -> Result<Json, ApiError> {
+        let snapshot = self.kernel.agent_snapshot(request)?;
+        let mut envelope = context::envelope(&self.session, snapshot.state, snapshot.comparison)?;
+        let session = tool_session(
+            &self.root,
+            &self.workspace,
+            &self.session.source,
+            &self.session.target,
+        );
+        if let Some(contribution) = self
+            .original
+            .context(
+                session,
+                envelope["unit"].as_str().expect("unit id"),
+                &envelope,
+            )
+            .map_err(|err| role_error(&self.session.source, err))?
+        {
+            context::merge(&mut envelope, contribution);
+        }
+        Ok(envelope)
     }
 
     /// Transfer ownership of the kernel to a client.
@@ -76,10 +123,11 @@ pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
         &request.out,
         ErrorCode::InvalidRequest,
     )?;
-    let mut kernel = bind(store, &root, &request.source, &request.target, &workspace)?;
+    let (mut kernel, original) = bind(store, &root, &request.source, &request.target, &workspace)?;
     let session = kernel.init(request)?.session;
     Ok(Runtime {
         kernel,
+        original,
         session,
         root,
         workspace,
@@ -101,9 +149,10 @@ pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
         &session.out,
         ErrorCode::InvalidStateFile,
     )?;
-    let kernel = bind(store, &root, &session.source, &session.target, &workspace)?;
+    let (kernel, original) = bind(store, &root, &session.source, &session.target, &workspace)?;
     Ok(Runtime {
         kernel,
+        original,
         session,
         root,
         workspace,
@@ -144,12 +193,7 @@ fn plan_in(
     )?;
     let tool = load(&session.source, roots, allow_direct)?;
     tool.plan(
-        ToolSession {
-            root: root.to_owned(),
-            out,
-            original: session.source.role.clone(),
-            target: session.target.role.clone(),
-        },
+        tool_session(root, &out, &session.source, &session.target),
         unit,
     )
     .map_err(|err| role_error(&session.source, err))
@@ -168,7 +212,7 @@ fn bind(
     source: &RoleBinding,
     target: &RoleBinding,
     out: &Path,
-) -> Result<Kernel, ApiError> {
+) -> Result<(Kernel, Tool), ApiError> {
     let (roots, allow_direct) = plugin_roots();
     bind_in(store, root, source, target, out, &roots, allow_direct)
 }
@@ -181,7 +225,7 @@ fn bind_in(
     out: &Path,
     roots: &[PathBuf],
     allow_direct: bool,
-) -> Result<Kernel, ApiError> {
+) -> Result<(Kernel, Tool), ApiError> {
     let original = load(source, roots, allow_direct)?;
     let port;
     let installed_target = if target.plugin == source.plugin {
@@ -190,23 +234,35 @@ fn bind_in(
         port = load(target, roots, allow_direct)?;
         &port
     };
-    let session = || ToolSession {
-        root: root.to_owned(),
-        out: out.to_owned(),
-        original: source.role.clone(),
-        target: target.role.clone(),
-    };
+    let session = || tool_session(root, out, source, target);
     let source_role = original
         .source(session())
         .map_err(|err| role_error(source, err))?;
     let target_role = installed_target.target(session());
-    Ok(Kernel::new(
-        Box::new(source_role),
-        Box::new(target_role),
-        Box::new(BuiltinComparator),
-        Box::new(store),
-        Box::new(|| jiff::Timestamp::now().to_string()),
+    Ok((
+        Kernel::new(
+            Box::new(source_role),
+            Box::new(target_role),
+            Box::new(BuiltinComparator),
+            Box::new(store),
+            Box::new(|| jiff::Timestamp::now().to_string()),
+        ),
+        original,
     ))
+}
+
+fn tool_session(
+    root: &Path,
+    out: &Path,
+    source: &RoleBinding,
+    target: &RoleBinding,
+) -> ToolSession {
+    ToolSession {
+        root: root.to_owned(),
+        out: out.to_owned(),
+        original: source.role.clone(),
+        target: target.role.clone(),
+    }
 }
 
 fn plugin_roots() -> (Vec<PathBuf>, bool) {

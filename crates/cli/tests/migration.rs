@@ -306,14 +306,30 @@ fn automatic_mode_retries_and_reports_the_gate() {
     let agent = fake_agent_bin();
     let wrong = fixture
         .ata()
-        .args(["run", "inc", "--attempts", "2", "--json", "--"])
+        .args([
+            "run",
+            "inc",
+            "--attempts",
+            "2",
+            "--deadline-s",
+            "5",
+            "--json",
+            "--",
+        ])
         .arg(&agent)
         .arg("--wrong")
+        .env("ATA_UNIT", "legacy-unit")
+        .env("ATA_TARGET_WORKSPACE", "legacy-workspace")
         .output()
         .unwrap();
     check_exit(&wrong, 1);
     let wrong = read_json(&wrong.stdout);
     assert_eq!(wrong["units"][0]["attempts"].as_array().unwrap().len(), 2);
+    for attempt in wrong["units"][0]["attempts"].as_array().unwrap() {
+        assert_eq!(attempt["outcome"], "finished");
+        assert_eq!(attempt["agent"]["cli"], "ata-fake-agent");
+        assert!(attempt["transcript"].as_str().unwrap().ends_with(".jsonl"));
+    }
     assert_eq!(wrong["units"][0]["gate"]["passed"], false);
 
     let right = fixture

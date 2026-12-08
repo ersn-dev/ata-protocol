@@ -1,4 +1,4 @@
-"""Discover inc and bind its port, scaffolding it once if absent."""
+"""Discover inc, provide its test context and scaffold its port once."""
 
 import json
 from pathlib import Path
@@ -7,6 +7,8 @@ import sys
 request = json.load(sys.stdin)
 if sys.argv[1] == "discover":
     result = {"units": ["inc"]}
+elif sys.argv[1] == "context":
+    result = {"text": ["ata-p2b-context-fixture"]}
 else:
     out = Path(request["session"]["out"])
     out.mkdir(parents=True, exist_ok=True)

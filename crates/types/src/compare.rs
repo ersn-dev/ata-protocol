@@ -12,10 +12,14 @@ use crate::scenario::{ExecutionReply, Observation};
 pub enum Status {
     /// Equal to the baseline.
     Match,
+    /// Permitted difference at an allowed sub-path.
+    DiffersAsAllowed,
     /// Excluded; not compared or verified.
     OutOfScope,
     /// The port meets the approved expectation.
     MeetsNewExpectation,
+    /// The port meets the approved baseline-free requirement.
+    MeetsRequirement,
     /// A failed behavioral comparison.
     Mismatch,
     /// A valid reply covered the scenario without a usable record for this point.
@@ -29,8 +33,10 @@ impl Status {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Match => "match",
+            Self::DiffersAsAllowed => "differs-as-allowed",
             Self::OutOfScope => "out-of-scope",
             Self::MeetsNewExpectation => "meets-new-expectation",
+            Self::MeetsRequirement => "meets-requirement",
             Self::Mismatch => "mismatch",
             Self::Missing => "missing",
             Self::NotRun => "not-run",
@@ -96,9 +102,9 @@ pub struct Outcome {
     pub path: Option<String>,
     /// Result of this check.
     pub status: Status,
-    /// The approved expectation, for `must-change`.
+    /// The approved expectation, for `must-change` or `new-requirement`.
     pub expectation: Option<Json>,
-    /// Differences on `mismatch`.
+    /// Differences on `mismatch` or `differs-as-allowed`.
     pub differences: Vec<Diff>,
 }
 
@@ -167,7 +173,7 @@ pub struct Unexpected {
     pub kind: UnexpectedKind,
 }
 
-/// A planned point and its baseline.
+/// A planned point and its optional baseline.
 #[derive(Debug, Clone)]
 pub struct PlannedPoint {
     /// Scenario id.
@@ -176,8 +182,8 @@ pub struct PlannedPoint {
     pub point: String,
     /// Declared components.
     pub components: Vec<String>,
-    /// The original observation.
-    pub baseline: Observation,
+    /// The original observation, absent for baseline-free `new-requirement` scenarios.
+    pub baseline: Option<Observation>,
 }
 
 /// Everything one comparison needs.
@@ -236,18 +242,23 @@ impl CompareReport {
             .all(|o| o.status != Status::Mismatch)
     }
 
-    /// Behavioral assertions actually evaluated: preserve against a baseline or must-change.
-    /// Exclusions are not assertions (ADR-019 nonvacuity).
+    /// Behavioral assertions actually evaluated: preserve against a baseline, must-change, or
+    /// new-requirement. Permissions and exclusions are not assertions (ADR-019 nonvacuity).
     pub fn assertions(&self) -> usize {
         self.points
             .iter()
             .flat_map(|p| &p.outcomes)
             .filter(|o| {
-                matches!(o.category, Category::Preserve | Category::MustChange)
-                    && matches!(
-                        o.status,
-                        Status::Match | Status::Mismatch | Status::MeetsNewExpectation
-                    )
+                matches!(
+                    o.category,
+                    Category::Preserve | Category::MustChange | Category::NewRequirement
+                ) && matches!(
+                    o.status,
+                    Status::Match
+                        | Status::Mismatch
+                        | Status::MeetsNewExpectation
+                        | Status::MeetsRequirement
+                )
             })
             .count()
     }

@@ -93,7 +93,7 @@ impl Fixture {
         let (source, target) = Self::bindings(name);
         let out = self.root.join("out");
         let roots = std::slice::from_ref(&self.tools);
-        let mut kernel = bind_in(
+        let (mut kernel, _) = bind_in(
             self.store(),
             &self.root,
             &source,

@@ -1,8 +1,8 @@
 //! The automatic loop using a draft tool and the fake agent subprocess.
 
-use std::{env, fs, path::PathBuf, process::Command, time::Duration};
+use std::{env, fs, num::NonZeroU32, path::PathBuf, process::Command};
 
-use ata_orchestrator::{CommandAgent, Orchestrator};
+use ata_orchestrator::{CommandAgent, McpLaunch, Orchestrator};
 use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_repo, install_test_tool};
 use ata_types::{
     api::{InitRequest, StatusRequest, UnitStatus},
@@ -64,13 +64,18 @@ fn exercise_runtime(agent: PathBuf) {
         },
     )
     .unwrap();
-    let workspace = root.join(&runtime.session().out);
+    let workspace = runtime.session().out.clone();
+    let mcp = || McpLaunch {
+        command: vec![root.join("ata-mcp").to_str().unwrap().into()],
+        env: Default::default(),
+    };
     let mut wrong = Orchestrator::new(
         runtime.into_api(),
         Box::new(CommandAgent::new(
             root.clone(),
             vec![agent.clone().into(), "--wrong".into()],
-            Duration::from_secs(3),
+            NonZeroU32::new(3).unwrap(),
+            mcp(),
         )),
         workspace.clone(),
     );
@@ -100,7 +105,8 @@ fn exercise_runtime(agent: PathBuf) {
         Box::new(CommandAgent::new(
             root.clone(),
             vec![agent.into()],
-            Duration::from_secs(3),
+            NonZeroU32::new(3).unwrap(),
+            mcp(),
         )),
         workspace,
     );

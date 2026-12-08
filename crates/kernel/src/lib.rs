@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
-use ata_types::compare::{Comparator, CompareReport, CompareRequest};
+use ata_types::compare::{Comparator, CompareReport, CompareRequest, PlannedPoint};
 use ata_types::contract::{Category, Contract, Segment};
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
@@ -43,6 +43,7 @@ pub struct Kernel {
     comparator: Box<dyn Comparator>,
     store: Box<dyn Store>,
     clock: Box<dyn Clock>,
+    agent_channel: bool,
 }
 
 impl Kernel {
@@ -60,7 +61,121 @@ impl Kernel {
             comparator,
             store,
             clock,
+            agent_channel: false,
         }
+    }
+
+    /// Bind this kernel client to the agent channel for subsequent requests.
+    pub fn restrict_to_agent(&mut self) {
+        self.agent_channel = true;
+    }
+
+    fn require_agent_work(
+        &self,
+        ctx: &Context,
+        selected: impl Fn(&str) -> bool,
+    ) -> Result<(), ApiError> {
+        if self.agent_channel && ctx.ledger.pending_units().any(selected) {
+            return Err(error(
+                ErrorCode::ReviewRequired,
+                "a current proposal awaits a user decision",
+            ));
+        }
+        Ok(())
+    }
+
+    fn require_user(&self) -> Result<(), ApiError> {
+        if self.agent_channel {
+            return Err(error(ErrorCode::InvalidRequest, "requires a user decision"));
+        }
+        Ok(())
+    }
+
+    fn agent_state(&mut self, ctx: &Context, unit: String) -> AgentUnitState {
+        AgentUnitState {
+            status: self.unit_status(ctx, &unit, None),
+            review: ctx.ledger.pending_units().any(|pending| pending == unit),
+            last_gate: ctx.ledger.gate(&unit).map(|(_, gate)| gate.passed),
+            unit,
+        }
+    }
+
+    /// Read current progress without exposing diagnostic text or evidence addresses.
+    pub fn agent_status(
+        &mut self,
+        request: StatusRequest,
+    ) -> Result<Vec<AgentUnitState>, ApiError> {
+        let ctx = self.open().map_err(agent_error)?;
+        let units = ctx.status_units(request).map_err(agent_error)?;
+        Ok(units
+            .into_iter()
+            .map(|unit| self.agent_state(&ctx, unit))
+            .collect())
+    }
+
+    /// Read progress and visible findings from the same repository transaction.
+    pub fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError> {
+        let ctx = self.open().map_err(agent_error)?;
+        ctx.unit(&request.unit).map_err(agent_error)?;
+        let state = self.agent_state(&ctx, request.unit);
+        let comparison =
+            (state.status != UnitStatus::Discovered).then(|| self.agent_compare(&ctx, &state.unit));
+        Ok(AgentSnapshot { state, comparison })
+    }
+
+    /// Run a fresh comparison of visible observations, without raw role or evidence diagnostics.
+    pub fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
+        let ctx = self.open().map_err(agent_error)?;
+        ctx.unit(&request.unit).map_err(agent_error)?;
+        self.require_agent_work(&ctx, |unit| unit == request.unit)?;
+        self.agent_compare(&ctx, &request.unit)
+    }
+
+    fn agent_compare(&mut self, ctx: &Context, unit: &str) -> Result<CompareReport, ApiError> {
+        let ((), mut report) = self
+            .verify_in(ctx, unit, |_, _, _| ())
+            .map_err(agent_error)?;
+        report.failures.clear();
+        report.warnings.clear();
+        if !report.unexpected.is_empty() {
+            // Unexpected locations are received identifiers, not necessarily in the plan.
+            let mut visible = BTreeSet::new();
+            for point in &report.points {
+                visible.insert((point.scenario_id.as_str(), None));
+                visible.insert((point.scenario_id.as_str(), Some(point.point.as_str())));
+            }
+            for entry in &mut report.unexpected {
+                let scenario = entry.scenario_id.as_str();
+                if !visible.contains(&(scenario, entry.point.as_deref())) {
+                    if !visible.contains(&(scenario, None)) {
+                        entry.scenario_id.clear();
+                    }
+                    entry.point = None;
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    fn verify_in<T>(
+        &mut self,
+        ctx: &Context,
+        unit: &str,
+        metadata: impl FnOnce(&BaselineSet, &Contract, &str) -> T,
+    ) -> Result<(T, CompareReport), ApiError> {
+        let baseline = ctx.trusted_baseline(unit)?;
+        let contract = ctx.active_contract(unit)?;
+        validate_contract_in_scope(&contract, Some(&baseline))?;
+        let scenarios = combined_scenarios(&baseline, &contract);
+        self.check_observes(&scenarios)?;
+        let revision = self
+            .target
+            .prepare(unit.to_owned())
+            .map_err(|err| role("target.prepare", err))?;
+        let metadata = metadata(&baseline, &contract, &revision);
+        let (run, _, report) = self.replay(unit, revision, &scenarios, &baseline, contract, false);
+        run.map_err(|err| error(ErrorCode::RoleFailure, err))?;
+        Ok((metadata, report))
     }
 
     fn open(&self) -> Result<Context, ApiError> {
@@ -180,25 +295,38 @@ impl Kernel {
         &mut self,
         unit: &str,
         revision: String,
+        scenarios: &[Scenario],
         baseline: &BaselineSet,
         contract: Contract,
+        capture: bool,
     ) -> (Result<(), String>, Option<String>, CompareReport) {
         let run = self
             .target
-            .run(unit.to_owned(), revision, baseline.scenarios.clone());
+            .run(unit.to_owned(), revision, scenarios.to_vec());
         let (status, records, reply) = match run {
-            Ok(mut reply) => match record_text(&mut reply) {
-                Ok(records) => (Ok(()), Some(records), Some(reply)),
-                Err(err) => (
-                    Err(format!("invalid port replay record: {err}")),
-                    None,
-                    None,
-                ),
-            },
+            Ok(mut reply) => {
+                let records = if capture {
+                    record_text(&mut reply).map(Some)
+                } else {
+                    reply
+                        .observations
+                        .iter_mut()
+                        .try_for_each(|record| record.take_received_canonical().map(drop))
+                        .map(|()| None)
+                };
+                match records {
+                    Ok(records) => (Ok(()), records, Some(reply)),
+                    Err(err) => (
+                        Err(format!("invalid port replay record: {err}")),
+                        None,
+                        None,
+                    ),
+                }
+            }
             Err(err) => (Err(format!("target.run: {}", err.message)), None, None),
         };
         let report = self.comparator.compare(CompareRequest {
-            plan: baseline.plan(),
+            plan: combined_plan(baseline, &contract),
             contract,
             reply,
         });
@@ -223,7 +351,12 @@ impl Kernel {
             Err(err) => return attempt.reason(err.to_string()),
         };
         attempt.event.baseline = Some(baseline_digest.to_owned());
-        if let Err(err) = self.check_observes(&baseline.scenarios) {
+        if let Err(err) = validate_contract_in_scope(&contract, Some(&baseline)) {
+            attempt.checks.bindings = "fail";
+            return attempt.reason(err.to_string());
+        }
+        let scenarios = combined_scenarios(&baseline, &contract);
+        if let Err(err) = self.check_observes(&scenarios) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
         }
@@ -279,7 +412,8 @@ impl Kernel {
         }
         attempt.checks.baseline_reproduction = "pass";
 
-        let plan = json!({"arms": [{"kind": "visible", "points": baseline.plan().iter().map(|p| json!({
+        let plan_points = combined_plan(&baseline, &contract);
+        let plan = json!({"arms": [{"kind": "visible", "points": plan_points.iter().map(|p| json!({
             "scenario_id": p.scenario_id, "point": p.point, "components": p.components,
         })).collect::<Vec<_>>()}]});
         attempt.plan = Some(canonical_json(&plan).expect("plan is canonicalizable"));
@@ -288,7 +422,7 @@ impl Kernel {
             Err(err) => {
                 // The plan is frozen: report every planned point as not-run.
                 attempt.report = Some(self.comparator.compare(CompareRequest {
-                    plan: baseline.plan(),
+                    plan: plan_points,
                     contract,
                     reply: None,
                 }));
@@ -296,7 +430,14 @@ impl Kernel {
             }
         };
         attempt.event.target_revision = Some(revision.clone());
-        let (run, records, report) = self.replay(unit, revision.clone(), &baseline, contract);
+        let (run, records, report) = self.replay(
+            unit,
+            revision.clone(),
+            &scenarios,
+            &baseline,
+            contract,
+            true,
+        );
         attempt.observations = Some(records.unwrap_or_else(|| "[]".into()));
         let reached = run.is_ok();
         if let Err(err) = run {
@@ -364,85 +505,94 @@ impl Kernel {
         }
     }
 
-    fn status_entry(&mut self, ctx: &Context, unit: String) -> StatusEntry {
-        let mut result = StatusEntry {
-            unit: unit.clone(),
-            status: UnitStatus::Discovered,
-            reasons: Vec::new(),
-            unverifiable_decisions: ctx.ledger.unverifiable(&unit),
-            contract: ctx.ledger.contract(&unit).map(|(digest, _)| digest.clone()),
+    fn unit_status(
+        &mut self,
+        ctx: &Context,
+        unit: &str,
+        mut reasons: Option<&mut Vec<String>>,
+    ) -> UnitStatus {
+        let agent_only = reasons.is_none();
+        let mut clean = true;
+        let mut reason = |message: std::fmt::Arguments<'_>| {
+            clean = false;
+            if let Some(reasons) = &mut reasons {
+                reasons.push(message.to_string());
+            }
         };
         if ctx.history.trusted_from.is_none()
-            && let Some(reason) = ctx.history.recovery
+            && let Some(recovery) = ctx.history.recovery
         {
-            result.reasons.push(reason.description().into());
+            reason(format_args!("{}", recovery.description()));
         }
-        let Some((record_seq, baseline_digest)) = ctx.ledger.record(&unit) else {
-            if ctx.ledger.untrusted_record(&unit) {
-                result
-                    .reasons
-                    .push("historical baseline is unauthenticated".into());
+        let Some((record_seq, baseline_digest)) = ctx.ledger.record(unit) else {
+            if ctx.ledger.untrusted_record(unit) {
+                reason(format_args!("historical baseline is unauthenticated"));
             } else {
-                result.reasons.push("no trusted baseline".into());
+                reason(format_args!("no trusted baseline"));
             }
-            return result;
+            return UnitStatus::Discovered;
         };
         let baseline = match ctx.baseline_set(baseline_digest) {
             Ok(set) => set,
             Err(err) => {
-                result.reasons.push(err.to_string());
-                return result;
+                reason(format_args!("{err}"));
+                return UnitStatus::Discovered;
             }
         };
-        result.status = UnitStatus::Recorded;
-        match self.source.revision(unit.clone()) {
-            Ok(revision) if revision == baseline.revision => {}
-            Ok(_) => result.reasons.push("stale original revision".into()),
-            Err(err) => result
-                .reasons
-                .push(role("source.revision", err).to_string()),
+        let gate = ctx.ledger.gate(unit);
+        if agent_only && !gate.is_some_and(|(_, gate)| gate.passed) {
+            return UnitStatus::Recorded;
         }
-        match ctx.ledger.gate(&unit) {
-            None => result.reasons.push("no authenticated gate".into()),
-            Some((_, gate)) if !gate.passed => result.reasons.extend(gate.reasons.iter().cloned()),
+        match self.source.revision(unit.to_owned()) {
+            Ok(revision) if revision == baseline.revision => {}
+            Ok(_) => reason(format_args!("stale original revision")),
+            Err(err) => reason(format_args!(
+                "{}: source.revision: {}",
+                ErrorCode::RoleFailure.as_str(),
+                err.message
+            )),
+        }
+        match gate {
+            None => reason(format_args!("no authenticated gate")),
+            Some((_, gate)) if !gate.passed => {
+                if let Some(reasons) = reasons {
+                    reasons.extend(gate.reasons.iter().cloned());
+                }
+            }
             Some((seq, gate)) => {
                 if record_seq >= seq || gate.baseline.as_deref() != Some(baseline_digest) {
-                    result.reasons.push("baseline changed since gate".into());
+                    reason(format_args!("baseline changed since gate"));
                 }
-                let contract = ctx.ledger.contract(&unit);
+                let contract = ctx.ledger.contract(unit);
                 if contract.is_some_and(|(_, approved)| *approved >= seq)
                     || contract.map(|(digest, _)| digest) != gate.contract.as_ref()
                 {
-                    result.reasons.push("contract changed since gate".into());
+                    reason(format_args!("contract changed since gate"));
                 }
                 if gate.source_revision.as_deref() != Some(&baseline.revision) {
-                    result
-                        .reasons
-                        .push("original revision changed since gate".into());
+                    reason(format_args!("original revision changed since gate"));
                 }
-                if let Err(reason) = ctx.gate_evidence(gate) {
-                    result.reasons.push(reason);
+                if let Err(detail) = ctx.gate_evidence(gate) {
+                    reason(format_args!("{detail}"));
                 }
-                if gate.context != self.context_digest(&ctx.session, &unit) {
-                    result
-                        .reasons
-                        .push("verification context changed since gate".into());
+                if gate.context != self.context_digest(&ctx.session, unit) {
+                    reason(format_args!("verification context changed since gate"));
                 }
-                match self.target.revision(unit.clone()) {
+                match self.target.revision(unit.to_owned()) {
                     Ok(revision) if gate.target_revision.as_deref() == Some(&revision) => {}
-                    Ok(_) => result
-                        .reasons
-                        .push("target revision changed since gate".into()),
-                    Err(err) => result
-                        .reasons
-                        .push(role("target.revision", err).to_string()),
+                    Ok(_) => reason(format_args!("target revision changed since gate")),
+                    Err(err) => reason(format_args!(
+                        "{}: target.revision: {}",
+                        ErrorCode::RoleFailure.as_str(),
+                        err.message
+                    )),
                 }
-                if result.reasons.is_empty() {
-                    result.status = UnitStatus::Verified;
+                if clean {
+                    return UnitStatus::Verified;
                 }
             }
         }
-        result
+        UnitStatus::Recorded
     }
 
     fn contract_review(&self, ctx: &Context, proposal: &Proposal) -> Result<Vec<String>, ApiError> {
@@ -519,10 +669,24 @@ impl Kernel {
                     review.push(format!("changed rule {:?}:", rule.id));
                     review.push(format!("  old: {}", describe(old)));
                     review.push(format!("  new: {}", describe(rule)));
-                    if old.category == Category::MustChange && rule.category == Category::OutOfScope
+                    if old.category == Category::MustChange
+                        && matches!(rule.category, Category::OutOfScope | Category::MayDiffer)
                     {
                         review.push(format!(
-                            "weakened: rule {:?} turns an assertion into an exclusion",
+                            "weakened: rule {:?} turns an assertion into {}",
+                            rule.id,
+                            if rule.category == Category::OutOfScope {
+                                "an exclusion"
+                            } else {
+                                "a permission"
+                            }
+                        ));
+                    }
+                    if old.category == Category::NewRequirement
+                        && rule.category == Category::OutOfScope
+                    {
+                        review.push(format!(
+                            "weakened: rule {:?} turns a requirement into an exclusion",
                             rule.id
                         ));
                     }
@@ -541,11 +705,14 @@ impl Kernel {
                 }
                 None => review.push(format!("{change} rule {:?}: {}", rule.id, describe(rule))),
             }
-            if rule.category == Category::OutOfScope {
-                review.push(format!(
-                    "warning: rule {:?} also exempts its selected locations from baseline reproduction",
-                    rule.id
-                ));
+            if matches!(rule.category, Category::OutOfScope | Category::MayDiffer) {
+                let is_exclusion = rule.category == Category::OutOfScope;
+                if is_exclusion {
+                    review.push(format!(
+                        "warning: rule {:?} also exempts its selected locations from baseline reproduction",
+                        rule.id
+                    ));
+                }
                 match rule.path.segments.as_slice() {
                     [] => review.push(format!(
                         "warning: rule {:?} excludes a whole point",
@@ -554,16 +721,27 @@ impl Kernel {
                     [Segment::Component(_)]
                     | [Segment::Component(_), Segment::Ok | Segment::Error] => {
                         review.push(format!(
-                            "warning: rule {:?} excludes a whole component or result branch",
-                            rule.id
+                            "warning: rule {:?} {} a whole component or result branch",
+                            rule.id,
+                            if is_exclusion {
+                                "excludes"
+                            } else {
+                                "permits differences across"
+                            }
                         ))
                     }
                     _ => {}
                 }
                 if rule.scenario.is_none() {
                     review.push(format!(
-                        "warning: rule {:?} covers every scenario at point {:?}",
-                        rule.id, rule.path.point
+                        "warning: rule {:?} {} every scenario at point {:?}",
+                        rule.id,
+                        if is_exclusion {
+                            "covers"
+                        } else {
+                            "permits differences across"
+                        },
+                        rule.path.point
                     ));
                 }
             }
@@ -575,11 +753,18 @@ impl Kernel {
             review.push(format!(
                 "removed rule {id:?}: {}{}",
                 describe(old),
-                if old.category == Category::MustChange {
-                    " (weakened: the assertion is removed and the point returns to preserve)"
-                } else {
-                    ""
+                match old.category {
+                    Category::MustChange =>
+                        " (weakened: the assertion is removed and the point returns to preserve)",
+                    Category::NewRequirement => " (weakened: the requirement is removed)",
+                    _ => "",
                 }
+            ));
+        }
+        if !candidate.scenarios.is_empty() {
+            review.push(format!(
+                "baseline-free scenarios: {}",
+                candidate.scenarios.len()
             ));
         }
         if prior.is_none() {
@@ -599,6 +784,7 @@ impl KernelApi for Kernel {
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
+        self.require_agent_work(&ctx, |_| true)?;
         let units = self
             .source
             .discover()
@@ -636,6 +822,7 @@ impl KernelApi for Kernel {
         if let Some(unit) = units.iter().find(|unit| !known.contains(unit)) {
             return Err(unknown(unit));
         }
+        self.require_agent_work(&ctx, |pending| units.iter().any(|unit| unit == pending))?;
         let recovered = ctx.history.recovery.is_some();
         // Approved candidates are published as reviewed; others are recorded afresh.
         let mut approved = BTreeMap::new();
@@ -746,6 +933,7 @@ impl KernelApi for Kernel {
     fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
         let ctx = self.open()?;
         ctx.unit(&request.unit)?;
+        self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let files = self
             .target
             .scaffold(request.unit)
@@ -755,22 +943,16 @@ impl KernelApi for Kernel {
 
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError> {
         let ctx = self.open()?;
-        let unit = request.unit;
-        ctx.unit(&unit)?;
-        let baseline = ctx.trusted_baseline(&unit)?;
-        self.check_observes(&baseline.scenarios)?;
-        let contract = ctx.active_contract(&unit)?;
-        let contract_digest = contract.digest();
-        let target_revision = self
-            .target
-            .prepare(unit.clone())
-            .map_err(|err| role("target.prepare", err))?;
-        let (run, _, report) = self.replay(&unit, target_revision.clone(), &baseline, contract);
-        run.map_err(|err| error(ErrorCode::RoleFailure, err))?;
+        ctx.unit(&request.unit)?;
+        self.require_agent_work(&ctx, |unit| unit == request.unit)?;
+        let ((target_revision, baseline, contract), report) =
+            self.verify_in(&ctx, &request.unit, |baseline, contract, revision| {
+                (revision.to_owned(), baseline.digest(), contract.digest())
+            })?;
         Ok(VerifyResponse {
             target_revision,
-            baseline: baseline.digest(),
-            contract: contract_digest,
+            baseline,
+            contract,
             report,
         })
     }
@@ -798,16 +980,7 @@ impl KernelApi for Kernel {
         let baseline = baseline
             .map(|digest| ctx.baseline_set(&digest))
             .transpose()?;
-        candidate
-            .resolve_in(|scenario, point| {
-                baseline
-                    .as_ref()
-                    .is_some_and(|b| b.declares(scenario, point))
-            })
-            .map_err(|err| error(ErrorCode::InvalidRequest, err))?;
-        if let Some(baseline) = &baseline {
-            check_expectations(&candidate, baseline)?;
-        }
+        validate_contract_in_scope(&candidate, baseline.as_ref())?;
         let prior = ctx
             .ledger
             .contract(&request.unit)
@@ -904,6 +1077,7 @@ impl KernelApi for Kernel {
     }
 
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError> {
+        self.require_user()?;
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
         let state = ctx.ledger.proposal(&request.proposal)?;
@@ -924,16 +1098,7 @@ impl KernelApi for Kernel {
             ));
         }
         let proposal = &state.proposal;
-        let current = match proposal.action {
-            Action::SetContract => {
-                ctx.ledger.contract(&proposal.unit).map(|(d, _)| d.clone())
-                    == proposal.prior_contract_digest.clone().flatten()
-            }
-            Action::ReRecord => {
-                ctx.ledger.record(&proposal.unit).map(|(seq, _)| seq) == proposal.replaces.flatten()
-            }
-        };
-        if request.approve && !current {
+        if request.approve && !ctx.ledger.proposal_is_current(proposal) {
             return Err(error(
                 ErrorCode::ProposalChanged,
                 format!(
@@ -957,6 +1122,7 @@ impl KernelApi for Kernel {
     }
 
     fn recover(&mut self) -> Result<RecoverResponse, ApiError> {
+        self.require_user()?;
         let mut ctx = self.open()?;
         let Some(reason) = ctx
             .history
@@ -979,6 +1145,7 @@ impl KernelApi for Kernel {
         if !ctx.units(true).contains(&unit) {
             return Err(unknown(&unit));
         }
+        self.require_agent_work(&ctx, |pending| pending == unit)?;
         let mut attempt = Attempt::new(
             GateEvent {
                 unit: unit.clone(),
@@ -1005,25 +1172,25 @@ impl KernelApi for Kernel {
 
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError> {
         let ctx = self.open()?;
-        let units = match request.unit {
-            Some(id) => {
-                ctx.unit(&id)?;
-                vec![id]
-            }
-            None => ctx.units(false),
-        };
+        let units = ctx.status_units(request)?;
         let units = units
             .into_iter()
             .map(|unit| {
-                let mut status = self.status_entry(&ctx, unit);
-                if status.contract.is_none()
-                    && let Some(digest) = ctx.ledger.historical_contracts.get(&status.unit)
+                let mut reasons = Vec::new();
+                let status = self.unit_status(&ctx, &unit, Some(&mut reasons));
+                let contract = ctx.ledger.contract(&unit).map(|(digest, _)| digest.clone());
+                if contract.is_none()
+                    && let Some(digest) = ctx.ledger.historical_contracts.get(&unit)
                 {
-                    status
-                        .reasons
-                        .push(format!("historical contract {digest} is unauthenticated"));
+                    reasons.push(format!("historical contract {digest} is unauthenticated"));
                 }
-                status
+                StatusEntry {
+                    status,
+                    reasons,
+                    unverifiable_decisions: ctx.ledger.unverifiable(&unit),
+                    contract,
+                    unit,
+                }
             })
             .collect();
         Ok(StatusResponse { units })
@@ -1230,6 +1397,16 @@ impl Context {
             Ok(())
         } else {
             Err(unknown(id))
+        }
+    }
+
+    fn status_units(&self, request: StatusRequest) -> Result<Vec<String>, ApiError> {
+        match request.unit {
+            Some(id) => {
+                self.unit(&id)?;
+                Ok(vec![id])
+            }
+            None => Ok(self.units(false)),
         }
     }
 
@@ -1509,6 +1686,29 @@ impl Ledger {
         self.gates.get(unit).map(|(seq, gate)| (*seq, gate))
     }
 
+    fn pending_units(&self) -> impl Iterator<Item = &str> {
+        self.proposals.iter().filter_map(|entry| {
+            (entry.trusted && entry.decided.is_none() && self.proposal_is_current(&entry.proposal))
+                .then_some(entry.proposal.unit.as_str())
+        })
+    }
+
+    fn proposal_is_current(&self, proposal: &Proposal) -> bool {
+        match proposal.action {
+            Action::SetContract => {
+                self.contract(&proposal.unit)
+                    .map(|(digest, _)| digest.as_str())
+                    == proposal
+                        .prior_contract_digest
+                        .as_ref()
+                        .and_then(Option::as_deref)
+            }
+            Action::ReRecord => {
+                self.record(&proposal.unit).map(|(seq, _)| seq) == proposal.replaces.flatten()
+            }
+        }
+    }
+
     fn unverifiable(&self, unit: &str) -> Vec<String> {
         self.proposals
             .iter()
@@ -1587,6 +1787,22 @@ fn error(code: ErrorCode, message: impl Into<String>) -> ApiError {
     }
 }
 
+fn agent_error(err: ApiError) -> ApiError {
+    let message = match err.code {
+        ErrorCode::NoSession => "initialize a session first",
+        ErrorCode::UnknownUnit => "unknown unit",
+        ErrorCode::NotRecorded => "no trusted baseline for this unit",
+        ErrorCode::RoleFailure => "target preparation or replay failed",
+        ErrorCode::UnsupportedObservation => "target does not support a required observation",
+        ErrorCode::InvalidStateFile => "migration state is invalid",
+        ErrorCode::UnverifiableHistory => "local history cannot be authenticated",
+        ErrorCode::Locked => "another operation holds the repository lock",
+        ErrorCode::StorageFailure => "migration state could not be read",
+        _ => "agent projection is unavailable",
+    };
+    error(err.code, message)
+}
+
 fn unknown(unit: &str) -> ApiError {
     error(ErrorCode::UnknownUnit, format!("unknown unit {unit:?}"))
 }
@@ -1606,10 +1822,132 @@ fn role(method: &str, err: RoleError) -> ApiError {
     error(ErrorCode::RoleFailure, format!("{method}: {}", err.message))
 }
 
+fn combined_scenarios(baseline: &BaselineSet, contract: &Contract) -> Vec<Scenario> {
+    baseline
+        .scenarios
+        .iter()
+        .chain(contract.scenarios.iter())
+        .cloned()
+        .collect()
+}
+
+fn contract_plan(scenarios: &[Scenario]) -> Vec<PlannedPoint> {
+    scenarios
+        .iter()
+        .flat_map(|scenario| {
+            scenario.points().into_iter().map(|decl| PlannedPoint {
+                scenario_id: scenario.scenario_id.clone(),
+                point: decl.name,
+                components: decl.components,
+                baseline: None,
+            })
+        })
+        .collect()
+}
+
+fn combined_plan(baseline: &BaselineSet, contract: &Contract) -> Vec<PlannedPoint> {
+    let mut plan = baseline.plan();
+    plan.extend(contract_plan(&contract.scenarios));
+    plan
+}
+
+fn validate_contract_in_scope(
+    candidate: &Contract,
+    baseline: Option<&BaselineSet>,
+) -> Result<(), ApiError> {
+    let has_baseline_scenario =
+        |id: &str| baseline.is_some_and(|b| b.scenarios.iter().any(|s| s.scenario_id == id));
+    for scenario in &candidate.scenarios {
+        if has_baseline_scenario(&scenario.scenario_id) {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "x-scenarios entry {} already has a baseline; use must-change instead",
+                    scenario.scenario_id
+                ),
+            ));
+        }
+    }
+    let x_scenario = |id: &str| candidate.scenarios.iter().find(|s| s.scenario_id == id);
+    for rule in &candidate.rules {
+        if rule.category == Category::NewRequirement {
+            let scenario_id = rule
+                .scenario
+                .as_deref()
+                .expect("new-requirement requires an exact scenario");
+            if has_baseline_scenario(scenario_id) {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: new-requirement cannot target scenario {scenario_id} which has a baseline; use must-change instead",
+                        rule.id
+                    ),
+                ));
+            }
+            let Some(scenario) = x_scenario(scenario_id) else {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: new-requirement scenario {scenario_id} must be declared in x-scenarios",
+                        rule.id
+                    ),
+                ));
+            };
+            if !scenario.points().iter().any(|p| p.name == rule.path.point) {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: scenario {scenario_id} has no point {:?}",
+                        rule.id, rule.path.point
+                    ),
+                ));
+            }
+            continue;
+        }
+        let Some(scenario_id) = &rule.scenario else {
+            continue;
+        };
+        if let Some(scenario) = x_scenario(scenario_id) {
+            if !(rule.category == Category::OutOfScope && rule.path.segments.is_empty()) {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: {} requires a baseline and cannot target baseline-free scenario {scenario_id}",
+                        rule.id,
+                        rule.category.as_str()
+                    ),
+                ));
+            }
+            if !scenario.points().iter().any(|p| p.name == rule.path.point) {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: scenario {scenario_id} has no point {:?}",
+                        rule.id, rule.path.point
+                    ),
+                ));
+            }
+        } else if !baseline.is_some_and(|b| b.declares(scenario_id, &rule.path.point)) {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "rule {:?} selects scenario {scenario_id} at point {:?}, which is not in scope",
+                    rule.id, rule.path.point
+                ),
+            ));
+        }
+    }
+    check_expectations(candidate, baseline)
+}
+
 /// ADR-020: a root expectation asserts exactly the declared components, and a component
 /// selector must name a declared component, so an approved rule is satisfiable.
-fn check_expectations(candidate: &Contract, baseline: &BaselineSet) -> Result<(), ApiError> {
-    let plan = baseline.plan();
+fn check_expectations(
+    candidate: &Contract,
+    baseline: Option<&BaselineSet>,
+) -> Result<(), ApiError> {
+    let mut plan = baseline.map_or_else(Vec::new, BaselineSet::plan);
+    plan.extend(contract_plan(&candidate.scenarios));
     for rule in &candidate.rules {
         let (Some(scenario), Some(expected)) = (&rule.scenario, &rule.expected) else {
             continue;

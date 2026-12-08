@@ -29,6 +29,8 @@ pub enum ErrorCode {
     Locked,
     /// Request fields are inconsistent or invalid.
     InvalidRequest,
+    /// An agent operation must wait for a user decision on a current proposal.
+    ReviewRequired,
     /// The named proposal does not exist.
     UnknownProposal,
     /// The stored proposal does not match the digest reviewed by the user.
@@ -53,6 +55,7 @@ impl ErrorCode {
             Self::UnverifiableHistory => "unverifiable_history",
             Self::Locked => "locked",
             Self::InvalidRequest => "invalid_request",
+            Self::ReviewRequired => "review_required",
             Self::UnknownProposal => "unknown_proposal",
             Self::ProposalChanged => "proposal_changed",
             Self::AlreadyDecided => "already_decided",
@@ -274,6 +277,28 @@ pub struct StatusEntry {
 pub struct StatusResponse {
     /// Unit status in discovery order.
     pub units: Vec<StatusEntry>,
+}
+
+/// Agent-facing progress with no gate diagnostics or evidence addresses.
+#[derive(Debug, Clone)]
+pub struct AgentUnitState {
+    /// Discovered unit id.
+    pub unit: String,
+    /// Current migration progress.
+    pub status: UnitStatus,
+    /// A current proposal awaits a user decision.
+    pub review: bool,
+    /// The latest authenticated gate outcome, if any; not a freshness claim.
+    pub last_gate: Option<bool>,
+}
+
+/// Agent-facing progress and visible findings read from one state snapshot.
+#[derive(Debug)]
+pub struct AgentSnapshot {
+    /// Projected unit progress.
+    pub state: AgentUnitState,
+    /// Fresh comparison or a sanitized error; absent before recording.
+    pub comparison: Option<Result<CompareReport, ApiError>>,
 }
 
 /// Common API shared by the orchestrator, CLI and MCP.

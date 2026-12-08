@@ -1,14 +1,13 @@
 # ADR-028: Agent context envelope
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-06
 
 ## Context
 
 Agents and harnesses need the same migration context regardless of which harness runs them
-(ADR-023, ADR-024). The envelope below was part of ADR-018 and is unchanged. It stays
-proposed until P2b (H10) exercises it across harnesses. Tool contributions to it use the
-contribution shape in ADR-018.
+(ADR-023, ADR-024). The envelope below was part of ADR-018 and is unchanged. Tool
+contributions to it use the contribution shape in ADR-018.
 
 ## Decision
 
@@ -43,4 +42,5 @@ evidence out of agent-facing results.
 
 ## Consequences
 
-P2b (H10) must exercise the envelope across harnesses.
+P2b (H10) verified byte-identical canonical `ata.agent-context/0` envelopes across Codex CLI,
+Antigravity (`agy`), and `omp` without provider-specific branching.

@@ -329,6 +329,7 @@
             "unverifiable_history",
             "locked",
             "invalid_request",
+            "review_required",
             "unknown_proposal",
             "proposal_changed",
             "already_decided",

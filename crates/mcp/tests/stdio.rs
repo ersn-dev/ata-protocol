@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use ata_testkit::{INC_PROGRAM, fake_repo, install_test_tool};
-use ata_types::json::canonical_json;
+use ata_types::json::{canonical_json, digest};
 use serde_json::{Value as Json, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ata-mcp");
@@ -140,12 +140,14 @@ fn migrates_through_proposal_but_never_approves_it() {
     let repo = fake_repo(INC_PROGRAM);
     let environment = tempfile::tempdir().unwrap();
     let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
+    let deliveries = environment.path().join("context.jsonl");
     let mut client = Client::spawn(
         Command::new(BIN)
             .arg("--repo")
             .arg(repo.path())
             .current_dir(environment.path())
             .env("ATA_PLUGIN_PATH", tool)
+            .env("ATA_CONTEXT_DELIVERY_LOG", &deliveries)
             .env("XDG_DATA_HOME", environment.path().join("data")),
     );
     client.initialize("2025-06-18", "2025-06-18");
@@ -161,6 +163,7 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert_eq!(
         names,
         [
+            "ata_context",
             "ata_discover",
             "ata_gate",
             "ata_init",
@@ -195,11 +198,47 @@ fn migrates_through_proposal_but_never_approves_it() {
         .join("port")
         .join(scaffold["files"][0].as_str().unwrap());
     assert!(target.is_file());
-    fs::write(target, "def inc(n):\n    return n + 2\n").unwrap();
+    fs::write(&target, "def inc(n):\n    return n + 2\n").unwrap();
 
     let verify = client.tool("ata_verify", json!({"unit":"inc"}), false);
     let mismatch = &verify["report"]["points"][0];
+    let response = client.request(
+        "tools/call",
+        json!({"name":"ata_context", "arguments":{"unit":"inc"}}),
+    );
+    let result = &response["result"];
+    assert_eq!(result["isError"], false, "{response}");
+    let context = &result["structuredContent"];
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert_eq!(text, canonical_json(context).unwrap());
+    assert_eq!(context["format"], "ata.agent-context/0");
+    assert_eq!(context["phase"], "work");
+    assert_eq!(
+        context["text"],
+        json!([{"source":"tool:inc-fixture","body":"ata-p2b-context-fixture"}])
+    );
+    assert!(context["items"].as_array().unwrap().iter().any(|item| {
+        item["location"]["scenario"] == mismatch["scenario_id"]
+            && item["category"] == "ata/mismatch"
+    }));
+    // The ping orders the post-flush delivery record before reading it.
+    client.request("ping", json!({}));
+    let delivery = fs::read_to_string(&deliveries).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Json>(&delivery).unwrap(),
+        json!({
+            "unit":"inc", "envelope_digest":digest(text),
+            "protocol_version":"2025-06-18", "clientInfo":{"name":"test-client","version":"1"}
+        })
+    );
+    let gate = client.tool("ata_gate", json!({"unit":"inc"}), false);
+    assert_eq!(gate, json!({"passed":false}));
     assert_eq!(mismatch["outcomes"][0]["status"], "mismatch");
+    fs::write(&target, INC_PROGRAM).unwrap();
+    assert_eq!(
+        client.tool("ata_gate", json!({"unit":"inc"}), false),
+        json!({"passed":true})
+    );
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:0", "scope": "inc", "version": 1,
         "compare": {"key_order": true, "messages": false},
@@ -235,14 +274,27 @@ fn migrates_through_proposal_but_never_approves_it() {
         );
     }
 
-    let gate = client.tool("ata_gate", json!({"unit":"inc"}), false);
-    assert_eq!(gate["event"]["passed"], false);
-    // The proposed contract has no authority until the user approves it locally.
-    assert_eq!(gate["event"]["counts"]["mismatch"], 1);
-    assert_eq!(
-        gate["event"]["reasons"],
-        json!(["mismatches outside the approved contract"])
-    );
+    // A review refusal must not call target prepare, even to check a prior passing gate.
+    fs::remove_file(&target).unwrap();
+    for (tool, args) in [
+        ("ata_gate", json!({"unit":"inc"})),
+        ("ata_verify", json!({"unit":"inc"})),
+        ("ata_scaffold", json!({"unit":"inc"})),
+        ("ata_record", json!({"units":["inc"]})),
+        ("ata_discover", json!({})),
+    ] {
+        let blocked = client.tool(tool, args, true);
+        assert_eq!(blocked["code"], "review_required");
+        assert!(
+            !target.exists(),
+            "{tool} recreated the target during review"
+        );
+    }
+    let review = client.tool("ata_context", json!({"unit":"inc"}), false);
+    assert_eq!(review["phase"], "review");
     let status = client.tool("ata_status", json!({"unit":"inc"}), false);
     assert_eq!(status["units"][0]["status"], "recorded");
+    assert_eq!(status["units"][0]["phase"], "review");
+    assert_eq!(status["units"][0]["last_gate"], true);
+    assert!(status["units"][0].get("reasons").is_none());
 }

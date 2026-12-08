@@ -1,0 +1,100 @@
+{
+  "schema": "urn:ata-protocol:schema:manifest:draft-0",
+  "name": "p1b-behaviors",
+  "version": "0.1.0",
+  "operations": {
+    "discover": {
+      "mode": "own",
+      "command": [
+        "python3",
+        "discover.py"
+      ]
+    },
+    "prepare": {
+      "mode": "own",
+      "command": [
+        "python3",
+        "prepare.py"
+      ]
+    }
+  },
+  "components": {
+    "drivers": {
+      "original": {
+        "name": "python-function",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": [
+          "python3",
+          "../../drivers/python-function/driver.py"
+        ],
+        "files": [
+          "python-function",
+          "default-codec",
+          "shared-dep"
+        ],
+        "slots": {
+          "module": "behaviors",
+          "import_root": "src",
+          "observations": [
+            "result",
+            "args_after",
+            "stdout",
+            "x-kwargs-after"
+          ]
+        },
+        "x-env": {
+          "PYTHONHASHSEED": "0",
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "PYTHONPATH": "deps"
+        }
+      },
+      "port": {
+        "name": "python-function",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": [
+          "python3",
+          "../../drivers/python-function/driver.py"
+        ],
+        "files": [
+          "python-function",
+          "default-codec",
+          "shared-dep"
+        ],
+        "slots": {
+          "module": "behaviors",
+          "import_root": "python",
+          "observations": [
+            "result",
+            "args_after",
+            "stdout",
+            "x-kwargs-after"
+          ]
+        },
+        "x-env": {
+          "PYTHONHASHSEED": "0",
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "PYTHONPATH": "deps"
+        }
+      }
+    }
+  },
+  "files": {
+    "discover": "discover.py",
+    "prepare": "prepare.py",
+    "python-function": "../../drivers/python-function/driver.py",
+    "default-codec": "../../drivers/python-function/codecs/default.py",
+    "shared-dep": "deps/shared_dep.py",
+    "behaviors-pool": "pools/behaviors.jsonl",
+    "behaviors-heldout-pool": "pools/behaviors-heldout.jsonl",
+    "behaviors-contract": "contract.json"
+  },
+  "x-original-files": {
+    "behaviors": "src/behaviors.py"
+  },
+  "x-scenario-pools": {
+    "behaviors": "behaviors-pool",
+    "behaviors-heldout": "behaviors-heldout-pool"
+  }
+}

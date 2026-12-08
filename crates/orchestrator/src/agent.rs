@@ -1,120 +1,140 @@
 use std::{
+    collections::BTreeMap,
     error::Error,
     ffi::OsString,
-    fmt::{self, Write as _},
-    io::{self, Read, Write as _},
+    fmt,
+    io::{self, Read, Write},
+    num::NonZeroU32,
     path::PathBuf,
-    process::{Command, ExitStatus, Stdio},
+    process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
-use ata_types::{
-    compare::{CompareReport, Status},
-    scenario::{PointObservation, Scenario},
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as _;
+
+use ata_types::json::{
+    canonical_json, digest, parse_strict,
+    serde_json::{Map, Value, json},
 };
 
-/// The information an agent needs to create or revise one target port.
+/// The identifiers for one port attempt. Context itself is delivered through MCP.
 #[derive(Debug)]
 pub struct AgentTask {
     /// Unit id.
     pub unit: String,
-    /// Absolute path to the target workspace.
-    pub workspace: PathBuf,
-    /// Sample scenarios from the trusted baseline set, in recording order.
-    pub scenarios: Vec<Scenario>,
-    /// Their baseline observations, keyed by scenario and point.
-    pub baseline: Vec<PointObservation>,
-    /// Comparison from the latest verification, absent on the first attempt.
-    pub previous_comparison: Option<CompareReport>,
+    /// Repository-relative target workspace.
+    pub workspace: String,
 }
 
-impl AgentTask {
-    /// Render the task for an agent that accepts a plain-text prompt.
-    pub fn prompt(&self) -> String {
-        let mut prompt = format!(
-            "Implement the target port for this unit. Write code in the target workspace; do not edit ATA state.\n\nUnit: {}\nTarget workspace: {}\n\nBaseline examples (scenarios and expected observations by point):\n",
-            self.unit,
-            self.workspace.display(),
-        );
-        for scenario in &self.scenarios {
-            writeln!(prompt, "scenario {}", scenario.to_json()).unwrap();
-            for record in self
-                .baseline
-                .iter()
-                .filter(|record| record.scenario_id == scenario.scenario_id)
-            {
-                writeln!(
-                    prompt,
-                    "  {}: expected={}",
-                    record.point,
-                    record.observation.to_json()
-                )
-                .unwrap();
-            }
+/// MCP startup configuration sent to a launcher.
+pub struct McpLaunch {
+    /// MCP server argv, with an absolute executable.
+    pub command: Vec<String>,
+    /// Explicit environment overrides for the MCP server.
+    pub env: BTreeMap<String, String>,
+}
+
+/// Launcher-reported identity, not verification evidence.
+#[derive(Debug)]
+pub struct AgentIdentity {
+    /// Launcher-reported client name.
+    pub cli: String,
+    /// Client version string.
+    pub cli_version: String,
+    /// Model selected for the invocation.
+    pub model: String,
+}
+
+/// Validated, launcher-reported provenance for either reply outcome.
+#[derive(Debug)]
+pub struct AgentProvenance {
+    /// Launcher-reported client and model.
+    pub agent: AgentIdentity,
+    /// Launcher-reported transcript path.
+    pub transcript: String,
+}
+
+/// Launcher result, independent of the comparison and gate verdicts.
+#[derive(Debug)]
+pub enum InvocationResult {
+    /// The agent finished its turn, without claiming verification success.
+    Finished(AgentProvenance),
+    /// The launcher reported that the agent could not finish.
+    Failed(AgentProvenance),
+    /// The launcher exceeded its deadline.
+    Timeout,
+    /// Nonzero exit, or no numeric code if terminated by a signal.
+    Exit(Option<i32>),
+    /// The launcher exited normally but did not return a valid result.
+    BadResult,
+}
+
+impl InvocationResult {
+    /// Stable name used in the invocation report.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Finished(_) => "finished",
+            Self::Failed(_) => "failed",
+            Self::Timeout => "timeout",
+            Self::Exit(_) => "exit",
+            Self::BadResult => "bad-result",
         }
-        if let Some(report) = &self.previous_comparison {
-            prompt.push_str("\nLatest mismatches:\n");
-            for point in &report.points {
-                for outcome in point
-                    .outcomes
-                    .iter()
-                    .filter(|outcome| outcome.status != Status::Match)
-                {
-                    writeln!(
-                        prompt,
-                        "Scenario {} point {} ({} {}):",
-                        point.scenario_id,
-                        point.point,
-                        outcome.category.as_str(),
-                        outcome.status.as_str()
-                    )
-                    .unwrap();
-                    for diff in &outcome.differences {
-                        writeln!(
-                            prompt,
-                            "  {} ({}): expected {}, actual {}",
-                            diff.path,
-                            diff.kind.as_str(),
-                            diff.expected.as_deref().unwrap_or("<absent>"),
-                            diff.actual.as_deref().unwrap_or("<absent>"),
-                        )
-                        .unwrap();
-                    }
-                }
-            }
-            for record in &report.unexpected {
-                writeln!(
-                    prompt,
-                    "Unexpected observation for scenario {} ({})",
-                    record.scenario_id,
-                    record.kind.as_str()
-                )
-                .unwrap();
-            }
-        }
-        prompt
     }
 }
 
-/// Output from an invoked agent, even if it failed or timed out.
+/// One invocation record. Kept outside kernel state and gate evidence.
 #[derive(Debug)]
 pub struct AgentOutcome {
-    /// Captured standard output, as bytes.
-    pub stdout: Vec<u8>,
-    /// Captured standard error, as bytes.
+    /// Launcher outcome and, where available, its provenance.
+    pub result: InvocationResult,
+    /// Digest of the instruction sent to the launcher.
+    pub instruction_digest: String,
+    /// Launcher diagnostics, not verification evidence.
     pub stderr: Vec<u8>,
-    /// Process exit code, absent if a signal terminated the process.
-    pub exit_code: Option<i32>,
-    /// The command or its output streams did not finish by the deadline.
-    pub timed_out: bool,
 }
 
-/// An error sending a task or collecting its outcome.
+fn parse_reply(stdout: &[u8]) -> Option<InvocationResult> {
+    let Value::Object(mut reply) = parse_strict(std::str::from_utf8(stdout).ok()?).ok()? else {
+        return None;
+    };
+    if reply.len() != 4 || reply.get("format")?.as_str()? != "ata.agent-invoke-result/0" {
+        return None;
+    }
+    let Value::Object(mut agent) = reply.remove("agent")? else {
+        return None;
+    };
+    if agent.len() != 3 {
+        return None;
+    }
+    let provenance = AgentProvenance {
+        agent: AgentIdentity {
+            cli: take_string(&mut agent, "cli")?,
+            cli_version: take_string(&mut agent, "cli_version")?,
+            model: take_string(&mut agent, "model")?,
+        },
+        transcript: take_string(&mut reply, "transcript")?,
+    };
+    match reply.get("outcome")?.as_str()? {
+        "finished" => Some(InvocationResult::Finished(provenance)),
+        "failed" => Some(InvocationResult::Failed(provenance)),
+        _ => None,
+    }
+}
+
+fn take_string(object: &mut Map<String, Value>, key: &str) -> Option<String> {
+    match object.remove(key)? {
+        Value::String(s) if !s.trim().is_empty() && !s.contains('\0') => Some(s),
+        _ => None,
+    }
+}
+
+/// An error starting or communicating with the launcher.
 #[derive(Debug)]
 pub struct AgentError {
-    /// What happened.
+    /// Human-readable invocation failure.
     pub message: String,
 }
 
@@ -136,27 +156,27 @@ impl From<io::Error> for AgentError {
 
 /// Invokes an agent for one port attempt. The agent may edit the target workspace.
 pub trait AgentInvoker {
-    /// Send one task and collect its outcome.
+    /// Run the task and collect the launcher result.
     fn invoke(&mut self, task: AgentTask) -> Result<AgentOutcome, AgentError>;
 }
 
-/// Runs an argv directly from the repository root with the prompt on standard input.
-///
-/// `ATA_UNIT` and `ATA_TARGET_WORKSPACE` make the task's identifiers available to
-/// non-interactive agents without requiring them to parse the human-readable prompt.
+/// Runs a launcher argv from the repository root. On Unix the deadline applies
+/// to its process group; elsewhere only the direct child is terminated.
 pub struct CommandAgent {
     root: PathBuf,
     argv: Vec<OsString>,
-    timeout: Duration,
+    deadline_s: NonZeroU32,
+    mcp: McpLaunch,
 }
 
 impl CommandAgent {
-    /// Configure the working directory, argv and per-attempt timeout.
-    pub fn new(root: PathBuf, argv: Vec<OsString>, timeout: Duration) -> Self {
+    /// Configure a launcher and the MCP server it gives to the agent.
+    pub fn new(root: PathBuf, argv: Vec<OsString>, deadline_s: NonZeroU32, mcp: McpLaunch) -> Self {
         Self {
             root,
             argv,
-            timeout,
+            deadline_s,
+            mcp,
         }
     }
 }
@@ -170,61 +190,104 @@ impl AgentInvoker for CommandAgent {
         command
             .args(args)
             .current_dir(&self.root)
-            .env("ATA_UNIT", &task.unit)
-            .env("ATA_TARGET_WORKSPACE", &task.workspace)
+            .env_remove("ATA_UNIT")
+            .env_remove("ATA_TARGET_WORKSPACE")
+            .env_remove("ATA_CONTEXT_DELIVERY_LOG")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let prompt = task.prompt();
+        #[cfg(unix)]
+        command.process_group(0);
+
+        let unit = task.unit;
+        let instruction = format!(
+            "Call the ata_context tool for unit {unit} before anything else, then do the work it describes in the target workspace. Do not edit .ata/."
+        );
+        let instruction_digest = digest(&instruction);
+        let request = canonical_json(&json!({
+            "format": "ata.agent-invoke/0",
+            "unit": unit,
+            "workspace": task.workspace,
+            "mcp": {"command": self.mcp.command, "cwd": ".", "env": self.mcp.env},
+            "instruction": instruction,
+            "deadline_s": self.deadline_s,
+        }))
+        .map_err(|message| AgentError { message })?;
+        let timeout = Duration::from_secs(self.deadline_s.get().into());
         let start = Instant::now();
         let mut child = command.spawn()?;
         let mut stdin = child.stdin.take().expect("piped stdin");
-        let input = thread::spawn(move || match stdin.write_all(prompt.as_bytes()) {
-            // A command is allowed to finish without consuming the entire prompt.
+        let input = thread::spawn(move || match stdin.write_all(request.as_bytes()) {
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
             result => result,
         });
         let stdout = Capture::start(child.stdout.take().expect("piped stdout"));
         let stderr = Capture::start(child.stderr.take().expect("piped stderr"));
-        let (status, timed_out): (ExitStatus, bool) = loop {
-            let status = match child.try_wait() {
-                Ok(status) => status,
-                Err(error) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(error.into());
-                }
-            };
-            if let Some(status) = status
-                && input.is_finished()
-                && stdout.worker.is_finished()
-                && stderr.worker.is_finished()
-            {
-                break (status, false);
-            }
-            let time_left = self.timeout.saturating_sub(start.elapsed());
+        let status = loop {
+            let time_left = timeout.saturating_sub(start.elapsed());
             if time_left.is_zero() {
-                let status = match status {
-                    Some(status) => status,
-                    None => {
-                        child.kill()?;
-                        child.wait()?
+                terminate(&mut child)?;
+                break None;
+            }
+            // Do not reap the leader while an inherited pipe is still open.
+            // Its PID holds the group identity for timeout cleanup.
+            if input.is_finished() && stdout.worker.is_finished() && stderr.worker.is_finished() {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Some(status),
+                    Ok(None) => {}
+                    Err(error) => {
+                        terminate(&mut child)?;
+                        return Err(error.into());
                     }
-                };
-                break (status, true);
+                }
             }
             thread::sleep(time_left.min(Duration::from_millis(5)));
         };
+        let timed_out = status.is_none();
         if !timed_out {
             input.join().expect("stdin worker panicked")?;
         }
+        let stdout = stdout.finish(timed_out)?;
+        let result = match status {
+            None => InvocationResult::Timeout,
+            Some(status) if !status.success() => InvocationResult::Exit(status.code()),
+            Some(_) => parse_reply(&stdout).unwrap_or(InvocationResult::BadResult),
+        };
         Ok(AgentOutcome {
-            stdout: stdout.finish(timed_out)?,
+            result,
+            instruction_digest,
             stderr: stderr.finish(timed_out)?,
-            exit_code: status.code(),
-            timed_out,
         })
     }
+}
+
+fn terminate(child: &mut Child) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::{
+            io::Errno,
+            process::{Pid, Signal, kill_process_group},
+        };
+        let group = Pid::from_child(child);
+        match kill_process_group(group, Signal::KILL) {
+            Ok(()) | Err(Errno::SRCH) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error.into());
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if child.try_wait()?.is_none() {
+            child.kill()?;
+        }
+    }
+    // Only the direct child is ours to reap on portable Unix. Orphaned
+    // descendants that stayed in the group were signalled above.
+    child.wait()?;
+    Ok(())
 }
 
 struct Capture {
@@ -254,9 +317,9 @@ impl Capture {
     }
 
     fn finish(self, timed_out: bool) -> io::Result<Vec<u8>> {
-        // A descendant may still hold a pipe open after the direct child exits.
-        // Never let such a pipe keep the caller past the deadline.
-        if !timed_out || self.worker.is_finished() {
+        // A process outside the group (or a Windows descendant) may keep
+        // a pipe open. Do not wait indefinitely for it after a timeout.
+        if !timed_out {
             self.worker.join().expect("output worker panicked")?;
         }
         Ok(self

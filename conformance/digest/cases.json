@@ -90,6 +90,50 @@
       "format": "contract",
       "input": "{\"version\":1,\"scope\":\"unit\",\"schema\":\"urn:ata-protocol:schema:contract:0\",\"rules\":{\"rule\":{\"selector\":{\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"path\":\"done:$.result.ok\"},\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"category\":\"must-change\",\"x-extra\":{\"expected\":{\"$float\":1e22}}}},\"compare\":{\"messages\":true,\"key_order\":true}}",
       "valid": false
+    },
+    {
+      "name": "may-differ rule with non-root path and no expected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"note\":{\"category\":\"may-differ\",\"selector\":{\"path\":\"done:$.result.ok{\\\"note\\\"}\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1.0}",
+      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"note\":{\"category\":\"may-differ\",\"selector\":{\"path\":\"done:$.result.ok{\\\"note\\\"}\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "digest": "sha256:a0a2349663570ac69db0402ddf179a2adf6c9ab8ee5e1ecf3bc91c73df15af4c"
+    },
+    {
+      "name": "may-differ rule with root path is rejected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"may-differ\",\"selector\":{\"path\":\"done:$\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "valid": false
+    },
+    {
+      "name": "may-differ rule carrying expected is rejected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"may-differ\",\"expected\":{\"result\":{\"ok\":1}},\"selector\":{\"path\":\"done:$.result.ok\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "valid": false
+    },
+    {
+      "name": "new-requirement rule with scenario, root path and normalized expectation",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"req\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":{\"$bool\":true},\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"req\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "digest": "sha256:07eaeb58ff096856778ae2c22ee015a9f3d27a961781eb6436503ad1c2e6db67"
+    },
+    {
+      "name": "new-requirement rule without scenario is rejected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":true}},\"selector\":{\"path\":\"done:$\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "valid": false
+    },
+    {
+      "name": "new-requirement rule with non-root path is rejected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":true}},\"selector\":{\"path\":\"done:$.result.ok\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "valid": false
+    },
+    {
+      "name": "new-requirement rule without expected is rejected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"new-requirement\",\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "valid": false
     }
   ]
 }

@@ -238,9 +238,10 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         Command::Run {
             unit,
             attempts,
+            deadline_s,
             agent,
         } => {
-            return automatic::run(repo, unit, attempts, agent, &output);
+            return automatic::run(repo, unit, attempts, deadline_s, agent, &output);
         }
     }
     Ok(true)

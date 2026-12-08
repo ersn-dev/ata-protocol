@@ -92,7 +92,7 @@ function log(record) {
         && isObject(record.counts) && Array.isArray(record.reasons) && record.reasons.every(isString)
         && record.passed === (record.reasons.length === 0), 'invalid gate result');
       for (const [key, count] of Object.entries(record.counts)) {
-        requireThat(['match', 'out-of-scope', 'meets-new-expectation', 'mismatch', 'missing', 'not-run'].includes(key)
+        requireThat(['match', 'differs-as-allowed', 'out-of-scope', 'meets-new-expectation', 'meets-requirement', 'mismatch', 'missing', 'not-run'].includes(key)
           && Number.isSafeInteger(count) && count >= 0, 'invalid gate count');
       }
       for (const key of ['baseline', 'plan', 'observations', 'report', 'contract']) {

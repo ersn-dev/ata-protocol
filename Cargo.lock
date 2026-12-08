@@ -137,6 +137,7 @@ dependencies = [
  "ata-runtime",
  "ata-testkit",
  "ata-types",
+ "rustix",
  "tempfile",
 ]
 

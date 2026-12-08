@@ -45,5 +45,5 @@ milestones; reaching one does not imply another.
 | [025](025-tool-protocol-and-composition.md) | Tool protocol, configuration and session scope | Accepted |
 | [026](026-cooperative-scenarios.md) | Cooperative scenario management | Accepted |
 | [027](027-migration-contract.md) | Migration contract | Accepted |
-| [028](028-agent-context.md) | Agent context envelope | Proposed |
+| [028](028-agent-context.md) | Agent context envelope | Accepted |
 | [029](029-gate-policy-and-held-out.md) | Gate policy, evidence items and held-out partition | Proposed |

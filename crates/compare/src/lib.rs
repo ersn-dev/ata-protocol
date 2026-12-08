@@ -166,9 +166,6 @@ fn point_report(
         }
         let segments = &rule.path.segments;
         let rule_path = rule.path.render();
-        let in_baseline = select(&planned.baseline, segments);
-        let in_port = port.as_ref().map(|port| select(port, segments));
-        let in_expected = rule.expected.as_ref().map(|e| select(e, segments));
         let mut outcome = Outcome {
             category: rule.category,
             rule_id: Some(rule.id.clone()),
@@ -177,16 +174,90 @@ fn point_report(
             expectation: rule.expected_json.clone(),
             differences: Vec::new(),
         };
+        if rule.category == Category::NewRequirement {
+            applied[index] = true;
+            if planned.baseline.is_some() {
+                warnings.push(format!(
+                    "rule {:?}: new-requirement cannot apply to a point with a baseline",
+                    rule.id
+                ));
+                if port.is_some() {
+                    outcome.status = Status::Mismatch;
+                    outcome.differences.push(Diff {
+                        path: rule_path,
+                        kind: DiffKind::Value,
+                        expected: None,
+                        actual: None,
+                    });
+                }
+                outcomes.push(outcome);
+                continue;
+            }
+            if let Some(port_obs) = &port {
+                let expected = rule
+                    .expected
+                    .as_ref()
+                    .expect("new-requirement rule has expected");
+                let in_expected = Selected::Root(expected.clone());
+                let in_port = Selected::Root(port_obs.clone());
+                outcome.differences =
+                    subtree_diffs(settings, Some(&in_expected), Some(&in_port), &rule_path);
+                outcome.status = if outcome.differences.is_empty() {
+                    Status::MeetsRequirement
+                } else {
+                    Status::Mismatch
+                };
+            }
+            covered.push(rule_path);
+            outcomes.push(outcome);
+            continue;
+        }
+        let Some(baseline) = &planned.baseline else {
+            if rule.category == Category::OutOfScope && segments.is_empty() {
+                applied[index] = true;
+                if port.is_some() {
+                    outcome.status = Status::OutOfScope;
+                }
+                covered.push(rule_path);
+                outcomes.push(outcome);
+                continue;
+            }
+            warnings.push(format!(
+                "rule {:?}: {} requires a baseline",
+                rule.id,
+                rule.category.as_str()
+            ));
+            if rule.category != Category::OutOfScope {
+                applied[index] = true;
+                if port.is_some() {
+                    outcome.status = Status::Mismatch;
+                    outcome.differences.push(Diff {
+                        path: rule_path,
+                        kind: DiffKind::Value,
+                        expected: None,
+                        actual: None,
+                    });
+                }
+            } else if port.is_some() {
+                outcome.status = Status::NotRun;
+            }
+            outcomes.push(outcome);
+            continue;
+        };
+
+        let in_baseline = select(baseline, segments);
+        let in_port = port.as_ref().map(|port| select(port, segments));
+        let in_expected = rule.expected.as_ref().map(|e| select(e, segments));
         // Baseline equality depends only on the approved assertion and the baseline.
-        if let (Some(Ok(expected)), Ok(baseline)) = (&in_expected, &in_baseline)
-            && subtree_diffs(settings, expected.as_ref(), baseline.as_ref(), &rule_path).is_empty()
+        if let (Some(Ok(expected)), Ok(base)) = (&in_expected, &in_baseline)
+            && subtree_diffs(settings, expected.as_ref(), base.as_ref(), &rule_path).is_empty()
         {
             warnings.push(format!(
                 "rule {:?}: the expectation at {rule_path} equals the baseline",
                 rule.id
             ));
         }
-        // A selector must resolve uniquely in all three observations. If it doesn't, its
+        // A selector must resolve uniquely in all applicable observations. If it doesn't, its
         // subtree remains in preserve and the report must fail, even if preserve matches.
         let ambiguity = in_baseline
             .as_ref()
@@ -201,11 +272,12 @@ fn point_report(
             .map(|ambiguous| ambiguous.segment)
             .min();
         if let Some(segment) = ambiguity {
-            // An ambiguous exclusion grants nothing and remains unapplied unless another
-            // selected point resolves it uniquely. Assertions still report a mismatch.
-            applied[index] |= rule.category != Category::OutOfScope;
+            // An ambiguous exclusion or permission grants nothing and remains unapplied unless
+            // another selected point resolves it uniquely. Assertions still report a mismatch.
+            let is_relaxation = matches!(rule.category, Category::OutOfScope | Category::MayDiffer);
+            applied[index] |= !is_relaxation;
             if port.is_some() {
-                if rule.category == Category::OutOfScope {
+                if is_relaxation {
                     outcome.status = Status::NotRun;
                 } else {
                     let mut path = prefix.clone();
@@ -229,21 +301,41 @@ fn point_report(
             continue;
         }
         let located = matches!(in_baseline, Ok(Some(_))) || matches!(in_port, Some(Ok(Some(_))));
-        if rule.category == Category::OutOfScope && !located {
+        if matches!(rule.category, Category::OutOfScope | Category::MayDiffer) && !located {
             continue;
         }
         applied[index] = true;
         if let Some(Ok(actual)) = &in_port {
-            if let Some(Ok(expected)) = &in_expected {
-                outcome.differences =
-                    subtree_diffs(settings, expected.as_ref(), actual.as_ref(), &rule_path);
-                outcome.status = if outcome.differences.is_empty() {
-                    Status::MeetsNewExpectation
-                } else {
-                    Status::Mismatch
-                };
-            } else {
-                outcome.status = Status::OutOfScope;
+            match rule.category {
+                Category::MustChange => {
+                    let expected = in_expected
+                        .as_ref()
+                        .and_then(|r| r.as_ref().ok())
+                        .expect("must-change has resolved expected");
+                    outcome.differences =
+                        subtree_diffs(settings, expected.as_ref(), actual.as_ref(), &rule_path);
+                    outcome.status = if outcome.differences.is_empty() {
+                        Status::MeetsNewExpectation
+                    } else {
+                        Status::Mismatch
+                    };
+                }
+                Category::MayDiffer => {
+                    let base = in_baseline.as_ref().expect("resolved baseline");
+                    outcome.differences =
+                        subtree_diffs(settings, base.as_ref(), actual.as_ref(), &rule_path);
+                    outcome.status = if outcome.differences.is_empty() {
+                        Status::Match
+                    } else {
+                        Status::DiffersAsAllowed
+                    };
+                }
+                Category::OutOfScope => {
+                    outcome.status = Status::OutOfScope;
+                }
+                Category::Preserve | Category::NewRequirement => {
+                    unreachable!("preserve is implicit and new-requirement is handled above")
+                }
             }
         }
         covered.push(rule_path);
@@ -265,16 +357,31 @@ fn point_report(
             expectation: None,
             differences: Vec::new(),
         };
-        if let Some(port) = &port {
-            let mut comparison = Comparison::new(settings, &covered);
-            comparison.exact = reproduction;
-            comparison.observation(&prefix, &planned.components, &planned.baseline, port);
-            outcome.differences = comparison.diffs;
-            outcome.status = if outcome.differences.is_empty() {
-                Status::Match
-            } else {
-                Status::Mismatch
-            };
+        if let Some(baseline) = &planned.baseline {
+            if let Some(port) = &port {
+                let mut comparison = Comparison::new(settings, &covered);
+                comparison.exact = reproduction;
+                comparison.observation(&prefix, &planned.components, baseline, port);
+                outcome.differences = comparison.diffs;
+                outcome.status = if outcome.differences.is_empty() {
+                    Status::Match
+                } else {
+                    Status::Mismatch
+                };
+            }
+        } else {
+            warnings.push(format!(
+                "point {prefix} has no baseline and no root new-requirement or out-of-scope rule"
+            ));
+            if port.is_some() {
+                outcome.status = Status::Mismatch;
+                outcome.differences.push(Diff {
+                    path: prefix,
+                    kind: DiffKind::Value,
+                    expected: None,
+                    actual: None,
+                });
+            }
         }
         outcomes.push(outcome);
     }
@@ -285,7 +392,7 @@ fn point_report(
         scenario_id: planned.scenario_id,
         point: planned.point,
         outcomes,
-        baseline: show.then_some(planned.baseline),
+        baseline: if show { planned.baseline } else { None },
         port: if show { port } else { None },
     }
 }

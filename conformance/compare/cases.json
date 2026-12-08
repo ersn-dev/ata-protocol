@@ -3471,6 +3471,308 @@
     ],
     "warnings": 1
    }
+  },
+  {
+   "name": "may-differ reports differs-as-allowed or match while preserving sibling fields",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         2
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         3
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "value",
+          1
+         ],
+         [
+          "note",
+          "old"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "value",
+          2
+         ],
+         [
+          "note",
+          "same"
+         ]
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "value",
+          3
+         ],
+         [
+          "note",
+          "old"
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:0",
+    "scope": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": true,
+     "messages": false
+    },
+    "rules": {
+     "note": {
+      "category": "may-differ",
+      "selector": {
+       "path": "after-call:$.result.ok{\"note\"}"
+      }
+     },
+     "unused": {
+      "category": "may-differ",
+      "selector": {
+       "path": "nowhere:$.result.ok{\"note\"}"
+      }
+     }
+    }
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "value",
+           1
+          ],
+          [
+           "note",
+           "new"
+          ]
+         ]
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "value",
+           2
+          ],
+          [
+           "note",
+           "same"
+          ]
+         ]
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "value",
+           99
+          ],
+          [
+           "note",
+           "new"
+          ]
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "may-differ",
+        "rule_id": "note",
+        "path": "after-call:$.result.ok{\"note\"}",
+        "status": "differs-as-allowed",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"note\"}",
+          "kind": "value",
+          "expected": "\"old\"",
+          "actual": "\"new\""
+         }
+        ]
+       },
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "may-differ",
+        "rule_id": "note",
+        "path": "after-call:$.result.ok{\"note\"}",
+        "status": "match"
+       },
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "may-differ",
+        "rule_id": "note",
+        "path": "after-call:$.result.ok{\"note\"}",
+        "status": "differs-as-allowed",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"note\"}",
+          "kind": "value",
+          "expected": "\"old\"",
+          "actual": "\"new\""
+         }
+        ]
+       },
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"value\"}",
+          "kind": "value",
+          "expected": "3",
+          "actual": "99"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [
+     "unused"
+    ],
+    "warnings": 0
+   }
   }
  ]
 }
