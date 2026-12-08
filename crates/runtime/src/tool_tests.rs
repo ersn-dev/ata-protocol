@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use ata_types::{
-    api::{RecordRequest, UnitRequest},
+    api::{ProposeRequest, RecordRequest, UnitRequest},
     compare::Status,
     json::{canonical_json, parse_strict, serde_json::json},
     protocol::TargetRole as _,
@@ -148,6 +148,7 @@ print(json.dumps({'ok': {'artifacts': {
             false,
         )
         .unwrap()
+        .0
     }
 
     fn run(&self) -> String {
@@ -212,6 +213,147 @@ fn textkit_tool_refuses_go_and_gates_python_port() {
     let python = Fixture::new();
     python.install_tool(true);
     python.run();
+}
+
+#[test]
+fn context_projects_latest_visible_findings_and_preserves_ata_fields() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    fixture.install_tool(true);
+    let directory = fixture.tools.join(TOOL);
+    let manifest_path = directory.join(MANIFEST_FILE);
+    let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["files"]["context"] = json!("context.py");
+    manifest["operations"]["context"] = json!({"mode":"own", "command":["python3", "context.py"]});
+    fs::write(manifest_path, canonical_json(&manifest).unwrap()).unwrap();
+    fs::write(
+        directory.join("context.py"),
+        r#"
+import json, sys
+request = json.load(sys.stdin)
+context = request['context']
+assert all(item['source'] == 'ata' for item in context['items'])
+assert context['data'] == {'ata': context['data']['ata']}
+print(json.dumps({'ok': {
+    'items': [{'severity': 'error', 'category': 'hint', 'message': 'tool advice'}],
+    'text': ['context fixture'],
+    'data': {'ata': {'workspace': 'tool-local'}, 'ata_count': len(context['items'])},
+}}))
+"#,
+    )
+    .unwrap();
+    let (mut kernel, original) = bind_in(
+        FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone()),
+        &fixture.root,
+        &RoleBinding {
+            plugin: TOOL.into(),
+            role: "original".into(),
+        },
+        &RoleBinding {
+            plugin: TOOL.into(),
+            role: "rust-pyo3".into(),
+        },
+        &fixture.out,
+        std::slice::from_ref(&fixture.tools),
+        false,
+    )
+    .unwrap();
+    let session = kernel
+        .init(InitRequest {
+            source: RoleBinding {
+                plugin: TOOL.into(),
+                role: "original".into(),
+            },
+            target: RoleBinding {
+                plugin: TOOL.into(),
+                role: "rust-pyo3".into(),
+            },
+            out: "out".into(),
+        })
+        .unwrap()
+        .session;
+    kernel.discover().unwrap();
+    let mut runtime = Runtime {
+        kernel,
+        original,
+        session,
+        root: fixture.root.clone(),
+        workspace: fixture.out.clone(),
+    };
+    let discovered = runtime.context(unit("textkit")).unwrap();
+    assert_eq!(discovered["status"], "discovered");
+    assert_eq!(discovered["phase"], "work");
+    assert_eq!(discovered["data"]["ata"], json!({"workspace":"out"}));
+    assert_eq!(
+        runtime.context(unit("unknown")).unwrap_err().code,
+        ErrorCode::UnknownUnit
+    );
+
+    runtime
+        .api()
+        .record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+    assert!(runtime.api().gate(unit("textkit")).unwrap().event.passed);
+    let verified = runtime.context(unit("textkit")).unwrap();
+    assert_eq!(verified["status"], "verified");
+    assert_eq!(verified["data"]["ata"]["last_gate"], true);
+    assert_eq!(
+        verified["text"],
+        json!([{"source":"tool:textkit-pyo3", "body":"context fixture"}])
+    );
+
+    let words = fixture.out.join("python/textkit/words.py");
+    let original = fs::read_to_string(&words).unwrap();
+    fs::write(
+        &words,
+        format!("{original}\ndef slugify(*args, **kwargs):\n    return 'context-port-edit'\n"),
+    )
+    .unwrap();
+    runtime
+        .api()
+        .propose(ProposeRequest {
+            unit: "textkit".into(),
+            contract: json!({
+                "schema":"urn:ata-protocol:schema:contract:0", "scope":"textkit",
+                "version":1, "compare":{"key_order":true, "messages":true}, "rules":{},
+            })
+            .to_string(),
+            reason: "exercise pending review".into(),
+        })
+        .unwrap();
+    let changed = runtime.context(unit("textkit")).unwrap();
+    let canonical = canonical_json(&changed).unwrap();
+    assert_eq!(
+        canonical_json(&runtime.context(unit("textkit")).unwrap()).unwrap(),
+        canonical
+    );
+    assert!(!canonical.contains(fixture.root.to_str().unwrap()));
+    assert_eq!(changed["phase"], "review");
+    assert_eq!(changed["status"], "recorded");
+    assert_eq!(
+        changed["data"]["ata"],
+        json!({"workspace":"out", "last_gate":true})
+    );
+    let (tool, ata) = changed["items"].as_array().unwrap().split_last().unwrap();
+    assert_eq!(tool["category"], "tool:textkit-pyo3/hint");
+    assert_eq!(changed["data"]["tool:textkit-pyo3"]["ata_count"], ata.len());
+    assert!(
+        ata.iter().any(|item| {
+            item["source"] == "ata"
+                && item["category"] == "ata/mismatch"
+                && item["location"]["path"] == "after-call:$.result.ok"
+                && item["evidence"][0]["role"] == "baseline"
+                && item["evidence"][1] == json!({"role":"port", "value":"\"context-port-edit\""})
+        }),
+        "{canonical}"
+    );
+
+    fs::remove_file(words).unwrap();
+    let stale = runtime.context(unit("textkit")).unwrap();
+    assert_eq!(stale["items"][0]["category"], "ata/stale");
+    assert!(!canonical_json(&stale).unwrap().contains("words.py"));
 }
 
 #[cfg(target_os = "linux")]

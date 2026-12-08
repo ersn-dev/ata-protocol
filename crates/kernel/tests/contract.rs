@@ -25,6 +25,7 @@ struct Data {
     objects: BTreeMap<String, String>,
     log: Vec<LogEvent>,
     pin: Option<Head>,
+    key_unavailable: bool,
     locked: bool,
 }
 
@@ -95,9 +96,10 @@ impl StoreTransaction for Transaction {
 
     fn history(&mut self) -> Result<History, ApiError> {
         let data = self.0.0.borrow();
+        let key = SigningKey::new(KEY);
         History::verify(
             data.log.clone(),
-            Some(&SigningKey::new(KEY)),
+            (!data.key_unavailable).then_some(&key),
             data.pin.clone(),
         )
     }
@@ -467,7 +469,20 @@ impl Harness {
             .remove(0)
     }
 
+    fn agent_status(&mut self) -> AgentUnitState {
+        self.kernel
+            .agent_status(StatusRequest {
+                unit: Some(UNIT.into()),
+            })
+            .unwrap()
+            .remove(0)
+    }
+
     fn approve(&mut self, proposal: &str) {
+        self.decide(proposal, true);
+    }
+
+    fn decide(&mut self, proposal: &str, approve: bool) {
         let reviewed = self
             .kernel
             .proposal(ProposalRequest {
@@ -478,7 +493,7 @@ impl Harness {
             .decide(DecideRequest {
                 proposal: proposal.into(),
                 proposal_digest: reviewed.proposal_digest,
-                approve: true,
+                approve,
             })
             .unwrap();
     }
@@ -542,6 +557,143 @@ fn statuses(report: &ata_types::compare::CompareReport, point: &str) -> Vec<&'st
 }
 
 use ata_types::json::serde_json;
+
+#[test]
+fn agent_projection_only_marks_current_authenticated_proposals_for_review() {
+    let mut h = Harness::new();
+    h.record();
+    assert!(!h.agent_status().review);
+
+    let rejected = h.propose(&contract(1, p4_rules(421))).unwrap();
+    assert!(h.agent_status().review);
+    h.decide(&rejected, false);
+    assert!(!h.agent_status().review);
+
+    let accepted = h.propose(&contract(1, p4_rules(422))).unwrap();
+    h.propose(&contract(1, p4_rules(423))).unwrap();
+    h.approve(&accepted);
+    assert!(!h.agent_status().review, "sibling contract is stale");
+
+    let replacement = h.record().pending.remove(0);
+    h.source_revision.set(2);
+    h.record();
+    assert!(h.agent_status().review);
+    h.approve(&replacement.proposal);
+    assert!(h.agent_status().review, "other replacement still pending");
+    h.record();
+    assert!(!h.agent_status().review, "other replacement is stale");
+
+    h.propose(&contract(2, p4_rules(424))).unwrap();
+    assert!(h.agent_status().review);
+    // Losing local enrollment leaves the same undecided proposal unauthenticated.
+    h.store.0.borrow_mut().key_unavailable = true;
+    assert!(!h.agent_status().review);
+}
+
+#[test]
+fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
+    let mut h = Harness::new();
+    assert_eq!(h.agent_status().last_gate, None);
+    h.record();
+    assert!(h.gate().event.passed);
+    let status = h.agent_status();
+    assert_eq!(status.status, UnitStatus::Verified);
+    assert_eq!(status.last_gate, Some(true));
+    h.source_revision.set(2);
+    let status = h.agent_status();
+    assert_eq!(status.status, UnitStatus::Recorded);
+    assert_eq!(status.last_gate, Some(true), "not a freshness claim");
+    let gate = h.gate().event;
+    assert_eq!(gate.reasons, ["stale original revision"]);
+    let status = h.agent_status();
+    assert_eq!(status.status, UnitStatus::Recorded);
+    assert_eq!(status.last_gate, Some(false));
+    let payload = format!("{status:?}");
+    assert!(!payload.contains(&gate.reasons[0]));
+    assert!(!payload.contains(&gate.report.unwrap()));
+
+    h.store.0.borrow_mut().key_unavailable = true;
+    let status = h.agent_status();
+    assert_eq!(status.status, UnitStatus::Discovered);
+    assert_eq!(status.last_gate, None);
+}
+
+#[test]
+fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics() {
+    let mut h = Harness::new();
+    h.record();
+    let approved = h.propose(&contract(1, p4_rules(500))).unwrap();
+    h.approve(&approved);
+    h.set_port("rejected", 422, "port-2");
+    let user = h.kernel.verify(request()).unwrap();
+    assert!(!user.report.warnings.is_empty());
+    let agent = h.kernel.agent_verify(request()).unwrap();
+    assert!(agent.warnings.is_empty());
+    let point = agent.points.iter().find(|p| p.point == "rejected").unwrap();
+    assert_eq!(point.scenario_id, multi_id());
+    let diff = &point
+        .outcomes
+        .iter()
+        .find(|outcome| outcome.category == ata_types::contract::Category::MustChange)
+        .unwrap()
+        .differences[0];
+    assert_eq!(diff.path, "rejected:$.result.ok{\"status\"}");
+    assert_eq!(diff.expected.as_deref(), Some("500"));
+    assert_eq!(diff.actual.as_deref(), Some("422"));
+    let text = agent.to_json().to_string();
+    assert!(!text.contains(&user.baseline));
+    assert!(!text.contains(user.contract.as_deref().unwrap()));
+
+    *h.port.borrow_mut() = Port::Fail;
+    assert_eq!(
+        h.kernel.verify(request()).unwrap().report.failures[0].1,
+        "connection dropped"
+    );
+    let agent = h.kernel.agent_verify(request()).unwrap();
+    assert_eq!(
+        statuses(&agent, "rejected"),
+        ["missing", "missing", "missing"]
+    );
+    assert!(agent.failures.is_empty());
+
+    let unknown_scenario = digest("not a planned scenario");
+    *h.port.borrow_mut() = Port::WireRecord(PointObservation::new(
+        unknown_scenario.clone(),
+        "rejected".into(),
+        observation(422, "port-2"),
+    ));
+    let agent = h.kernel.agent_verify(request()).unwrap();
+    assert_eq!(
+        agent.unexpected[0].kind,
+        ata_types::compare::UnexpectedKind::Extra
+    );
+    assert!(!agent.complete());
+    assert!(!agent.to_json().to_string().contains(&unknown_scenario));
+}
+
+#[test]
+fn agent_projection_preserves_error_codes_without_disclosing_role_or_object_details() {
+    let mut h = Harness::new();
+    let baseline = h.record().recorded.remove(0).baseline;
+    for (prepare_fails, diagnostic) in [(true, "build failed"), (false, "driver crashed")] {
+        h.prepare_fails.set(prepare_fails);
+        *h.port.borrow_mut() = Port::Crash;
+        assert!(
+            h.kernel
+                .verify(request())
+                .unwrap_err()
+                .message
+                .contains(diagnostic)
+        );
+        let err = h.kernel.agent_verify(request()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::RoleFailure);
+        assert!(!err.message.contains(diagnostic));
+    }
+    h.store.0.borrow_mut().objects.remove(&baseline);
+    let err = h.kernel.agent_verify(request()).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidStateFile);
+    assert!(!err.message.contains(&baseline));
+}
 
 #[test]
 fn one_and_multi_point_scenarios_share_the_gate_and_status_path() {

@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "operations": {
     "discover": {"mode": "own", "command": ["python3", "operation.py", "discover"]},
+    "context": {"mode": "own", "command": ["python3", "operation.py", "context"]},
     "prepare": {"mode": "own", "command": ["python3", "operation.py", "prepare"]}
   },
   "components": {

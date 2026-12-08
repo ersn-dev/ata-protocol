@@ -1,0 +1,59 @@
+{
+  "$comment": "Reference P2b envelope vector, not normative while ADR-028 is proposed. Canonical UTF-8 bytes and SHA-256 are over the decoded JSON text without its line ending.",
+  "cases": [
+    {
+      "name": "point-keyed finding with a tool contribution",
+      "envelope": {
+        "format": "ata.agent-context/0",
+        "unit": "inc",
+        "counterpart": {
+          "original": "original",
+          "port": "port"
+        },
+        "phase": "work",
+        "status": "recorded",
+        "items": [
+          {
+            "id": "ata:1",
+            "source": "ata",
+            "severity": "error",
+            "category": "ata/mismatch",
+            "location": {
+              "scenario": "example",
+              "observation": "after-call",
+              "path": "after-call:$.result.ok"
+            },
+            "contract": {
+              "category": "preserve",
+              "result": "fails"
+            },
+            "message": "Result differs",
+            "evidence": [
+              {
+                "role": "baseline",
+                "value": "2"
+              },
+              {
+                "role": "port",
+                "value": "3"
+              }
+            ]
+          }
+        ],
+        "text": [
+          {
+            "source": "tool:inc-fixture",
+            "body": "ata-p2b-context-fixture"
+          }
+        ],
+        "data": {
+          "ata": {
+            "workspace": "port"
+          }
+        }
+      },
+      "canonical": "{\"counterpart\":{\"original\":\"original\",\"port\":\"port\"},\"data\":{\"ata\":{\"workspace\":\"port\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"preserve\",\"result\":\"fails\"},\"evidence\":[{\"role\":\"baseline\",\"value\":\"2\"},{\"role\":\"port\",\"value\":\"3\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok\",\"scenario\":\"example\"},\"message\":\"Result differs\",\"severity\":\"error\",\"source\":\"ata\"}],\"phase\":\"work\",\"status\":\"recorded\",\"text\":[{\"body\":\"ata-p2b-context-fixture\",\"source\":\"tool:inc-fixture\"}],\"unit\":\"inc\"}",
+      "digest": "sha256:f9ee0413a495fd770e3f3756ba172c49cc6b0139724f285145b99b27d0b7da8d"
+    }
+  ]
+}

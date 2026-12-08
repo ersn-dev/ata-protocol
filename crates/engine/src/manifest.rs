@@ -3,18 +3,20 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env,
     ffi::OsStr,
+    io::Read,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
 
 use ata_types::json::{
-    digest,
+    canonical_json, digest,
     serde_json::{Map, Value as Json, json},
     validate_plain,
 };
 
 use crate::{
+    ToolSession, contribution,
     engine_command::ATTEMPT_LOG_ENV,
     operation,
     wire::{self, Argv},
@@ -22,6 +24,7 @@ use crate::{
 
 const SCHEMA: &str = "urn:ata-protocol:schema:manifest:draft-0";
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(300);
+const CONTEXT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) struct Manifest {
     pub(crate) name: String,
@@ -32,6 +35,7 @@ pub(crate) struct Manifest {
     discover: Argv,
     prepare: Argv,
     plan: Option<Argv>,
+    context: Option<ContextOperation>,
     pub(crate) original: Driver,
     pub(crate) port: Driver,
     /// The selected scenario engine; `None` runs the built-in exchange.
@@ -40,6 +44,12 @@ pub(crate) struct Manifest {
     locks: Bindings,
     originals: Bindings,
     pools: BTreeMap<String, String>,
+}
+
+enum ContextOperation {
+    Command(Argv),
+    Refine { base: Argv, command: Argv },
+    Append { base: Argv, path: PathBuf },
 }
 
 pub(crate) struct Driver {
@@ -122,6 +132,11 @@ impl Manifest {
             .get("plan")
             .map(|plan| operation(plan, &directory, &files, &locks))
             .transpose()?;
+        let context = operations
+            .get("context")
+            .map(|entry| context_operation(entry, &directory, &files, &locks))
+            .transpose()
+            .map_err(|err| format!("context operation: {err}"))?;
         let components = wire::fields(
             &fields["components"],
             &["drivers"],
@@ -176,6 +191,7 @@ impl Manifest {
             discover,
             prepare,
             plan,
+            context,
             original,
             port,
             engine,
@@ -214,6 +230,49 @@ impl Manifest {
         self.invoke("plan", command, session, Some(unit))
     }
 
+    pub(crate) fn context(
+        &self,
+        session: &ToolSession,
+        unit: &str,
+        envelope: &Json,
+    ) -> Result<Option<Json>, String> {
+        let Some(context) = &self.context else {
+            return Ok(None);
+        };
+        let session = session.operation_input()?;
+        let request =
+            || json!({"operation":"context", "session":session, "unit":unit, "context":envelope});
+        let run = |command, request| self.invoke_request("context", command, request);
+        let payload = match context {
+            ContextOperation::Command(command) => run(command, request())?,
+            ContextOperation::Refine { base, command } => {
+                let output = run(base, request())?;
+                contribution::check_context_size(&output)?;
+                contribution::validate_context(&output)?;
+                let mut refinement = request();
+                refinement["default_output"] = output;
+                run(command, refinement)?
+            }
+            ContextOperation::Append { base, path } => {
+                let body = read_append(path)?;
+                let mut output = run(base, request())?;
+                contribution::check_context_size(&output)?;
+                contribution::validate_context(&output)?;
+                output
+                    .as_object_mut()
+                    .expect("validated contribution")
+                    .entry("text".to_owned())
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .expect("validated text array")
+                    .push(body);
+                output
+            }
+        };
+        contribution::check_context_size(&payload)?;
+        contribution::stamp(&self.name, "context", payload).map(Some)
+    }
+
     fn invoke(
         &self,
         operation: &str,
@@ -221,17 +280,31 @@ impl Manifest {
         session: &Json,
         unit: Option<&str>,
     ) -> Result<Json, String> {
-        self.ensure_current()?;
         let mut request = json!({"operation":operation,"session":session});
         if let Some(unit) = unit {
             request["unit"] = json!(unit);
         }
+        self.invoke_request(operation, command, request)
+    }
+
+    fn invoke_request(
+        &self,
+        operation: &str,
+        command: &Argv,
+        request: Json,
+    ) -> Result<Json, String> {
+        self.ensure_current()?;
+        let timeout = if operation == "context" {
+            CONTEXT_TIMEOUT
+        } else {
+            OPERATION_TIMEOUT
+        };
         let output = operation::run(
             &mut command.command(&self.directory, &env::var_os("PATH").unwrap_or_default())?,
             operation,
             request,
-            OPERATION_TIMEOUT,
-            (operation == "plan").then_some(crate::contribution::MAX_REPLY_BYTES),
+            timeout,
+            matches!(operation, "plan" | "context").then_some(contribution::MAX_REPLY_BYTES),
         )?;
         let reply = reply(operation, &output)?;
         validate_plain(&reply)?;
@@ -583,6 +656,72 @@ fn operation(
         directory,
         files.values().chain(locks.values()),
     )
+}
+
+fn context_operation(
+    value: &Json,
+    directory: &Path,
+    files: &Bindings,
+    locks: &Bindings,
+) -> Result<ContextOperation, String> {
+    let fields = wire::fields(value, &["mode"], &["command", "base", "append"], true)?;
+    let bound = || files.values().chain(locks.values());
+    let command = |value| Argv::read(value, directory, bound());
+    match (
+        fields["mode"].as_str(),
+        fields.get("base"),
+        fields.get("command"),
+        fields.get("append"),
+    ) {
+        (Some("default" | "own"), None, Some(argv), None) => {
+            Ok(ContextOperation::Command(command(argv)?))
+        }
+        (Some("refine"), Some(base), Some(argv), None) => Ok(ContextOperation::Refine {
+            base: command(base)?,
+            command: command(argv)?,
+        }),
+        (Some("refine"), Some(base), None, Some(append)) => {
+            let append = wire::text(append, "append file")?;
+            let path = wire::manifest_path(directory, append)?;
+            if !bound().any(|bound_path| *bound_path == path) {
+                return Err(format!("append file {append:?} has no file binding"));
+            }
+            Ok(ContextOperation::Append {
+                base: command(base)?,
+                path,
+            })
+        }
+        _ => Err("expected own/default with command, or refine with base and exactly one of command or append".into()),
+    }
+}
+
+fn read_append(path: &Path) -> Result<Json, String> {
+    if !path.is_file() {
+        return Err(format!(
+            "append file {} is missing or not a regular file",
+            path.display()
+        ));
+    }
+    let read_error = |err| format!("reading append file {}: {err}", path.display());
+    let limit = contribution::MAX_CONTEXT_BYTES;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(read_error)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    if bytes.len() > limit {
+        return Err(format!("append file exceeds {limit} bytes"));
+    }
+    let body = Json::String(
+        String::from_utf8(bytes).map_err(|err| format!("append file must be UTF-8: {err}"))?,
+    );
+    if canonical_json(&body)?.len() + r#"{"text":[]}"#.len() > limit {
+        return Err(format!(
+            "canonical append contribution exceeds {limit} bytes"
+        ));
+    }
+    Ok(body)
 }
 
 fn canonicalize(path: &Path) -> Result<PathBuf, String> {

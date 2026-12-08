@@ -1,0 +1,163 @@
+use ata_types::{
+    api::{AgentUnitState, ApiError, ErrorCode, UnitStatus},
+    compare::{CompareReport, Status},
+    contract::Category,
+    json::serde_json::{Value as Json, json},
+    state::Session,
+};
+
+pub(crate) fn envelope(
+    session: &Session,
+    state: AgentUnitState,
+    comparison: Option<Result<CompareReport, ApiError>>,
+) -> Result<Json, ApiError> {
+    let mut items = match comparison {
+        None => Vec::new(),
+        Some(Ok(report)) => findings(report),
+        Some(Err(err))
+            if matches!(
+                err.code,
+                ErrorCode::RoleFailure | ErrorCode::UnsupportedObservation
+            ) =>
+        {
+            vec![json!({
+                "severity": "error", "category": "ata/stale",
+                "message": "Verification could not run for the current target workspace."
+            })]
+        }
+        Some(Err(err)) => return Err(err),
+    };
+    items.sort_by_key(|item| item["severity"] != "error");
+    for (index, item) in items.iter_mut().enumerate() {
+        item["id"] = json!(format!("ata:{}", index + 1));
+        item["source"] = json!("ata");
+    }
+    let status = match state.status {
+        UnitStatus::Discovered => "discovered",
+        UnitStatus::Recorded => "recorded",
+        UnitStatus::Verified => "verified",
+    };
+    let mut ata = json!({"workspace":session.out});
+    if let Some(last_gate) = state.last_gate {
+        ata["last_gate"] = json!(last_gate);
+    }
+    let mut envelope = json!({
+        "format": "ata.agent-context/0",
+        "unit": state.unit,
+        "counterpart": {"original":session.source.role, "port":session.target.role},
+        "phase": if state.review { "review" } else { "work" },
+        "status": status,
+        "items": [],
+        "text": [],
+        "data": {},
+    });
+    envelope["items"] = Json::Array(items);
+    envelope["data"]["ata"] = ata;
+    Ok(envelope)
+}
+
+fn findings(mut report: CompareReport) -> Vec<Json> {
+    let mut items = Vec::new();
+    for point in report.points {
+        for outcome in point.outcomes {
+            let (severity, category, result, message) = match outcome.status {
+                Status::Match | Status::OutOfScope => continue,
+                Status::MeetsNewExpectation => (
+                    "info",
+                    "ata/contract",
+                    "meets-new-expectation",
+                    "Port meets the approved expectation.",
+                ),
+                Status::Mismatch => (
+                    "error",
+                    "ata/mismatch",
+                    "fails",
+                    "Port differs from the expected observation.",
+                ),
+                Status::Missing => (
+                    "error",
+                    "ata/contract",
+                    "fails",
+                    "Port observation is missing.",
+                ),
+                Status::NotRun => ("error", "ata/contract", "fails", "Point was not verified."),
+            };
+            let contract = json!({"category":outcome.category.as_str(), "result":result});
+            let location = |path: &str| json!({"scenario":point.scenario_id, "observation":point.point, "path":path});
+            if outcome.differences.is_empty() {
+                let root;
+                let path = match outcome.path.as_deref() {
+                    Some(path) => path,
+                    None => {
+                        root = format!("{}:$", point.point);
+                        &root
+                    }
+                };
+                items.push(json!({
+                    "severity":severity, "category":category, "contract":contract,
+                    "location":location(path), "message":message,
+                }));
+            }
+            for difference in outcome.differences {
+                let expected_role = if outcome.category == Category::MustChange {
+                    "expectation"
+                } else {
+                    "baseline"
+                };
+                let mut item = json!({
+                    "severity":severity, "category":category, "contract":contract,
+                    "location":location(&difference.path),
+                    "message":format!("Port comparison difference: {}.", difference.kind.as_str()),
+                });
+                let evidence = [
+                    (expected_role, difference.expected),
+                    ("port", difference.actual),
+                ]
+                .into_iter()
+                .filter_map(|(role, value)| value.map(|value| json!({"role":role, "value":value})))
+                .collect::<Vec<_>>();
+                if !evidence.is_empty() {
+                    item["evidence"] = Json::Array(evidence);
+                }
+                items.push(item);
+            }
+        }
+    }
+    // Receipt order can differ without changing which records were usable.
+    report.unexpected.sort_unstable_by(|a, b| {
+        (&a.scenario_id, &a.point, a.kind.as_str()).cmp(&(
+            &b.scenario_id,
+            &b.point,
+            b.kind.as_str(),
+        ))
+    });
+    for unexpected in report.unexpected {
+        let mut item = json!({
+            "severity":"error", "category":"ata/unexpected-observation",
+            "message":format!("Unexpected verification record: {}.", unexpected.kind.as_str()),
+        });
+        if !unexpected.scenario_id.is_empty() {
+            let mut location = json!({"scenario":unexpected.scenario_id});
+            if let Some(point) = unexpected.point {
+                location["path"] = json!(format!("{point}:$"));
+                location["observation"] = json!(point);
+            }
+            item["location"] = location;
+        }
+        items.push(item);
+    }
+    items
+}
+
+pub(crate) fn merge(envelope: &mut Json, mut contribution: Json) {
+    for key in ["items", "text"] {
+        envelope[key]
+            .as_array_mut()
+            .expect("envelope array")
+            .append(contribution[key].as_array_mut().expect("stamped array"));
+    }
+    envelope["data"]
+        .as_object_mut()
+        .expect("envelope data")
+        .append(contribution["data"].as_object_mut().expect("stamped data"));
+}

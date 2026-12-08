@@ -122,7 +122,20 @@ impl Tool {
     pub fn plan(&self, session: ToolSession, unit: String) -> Result<Json, RoleError> {
         let input = session.operation_input().map_err(failure)?;
         let payload = self.0.plan(&input, &unit).map_err(failure)?;
-        contribution::stamp(&self.0.name, "plan", &payload).map_err(failure)
+        contribution::stamp(&self.0.name, "plan", payload).map_err(failure)
+    }
+
+    /// Run the optional `context` operation against the ATA envelope and return only
+    /// the tool's stamped contribution. A configured operation failure is not optional.
+    pub fn context(
+        &self,
+        session: ToolSession,
+        unit: &str,
+        envelope: &Json,
+    ) -> Result<Option<Json>, RoleError> {
+        self.0
+            .context(&session, unit, envelope)
+            .map_err(|err| failure(format!("tool context: {err}")))
     }
 }
 

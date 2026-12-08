@@ -43,6 +43,7 @@ pub struct Kernel {
     comparator: Box<dyn Comparator>,
     store: Box<dyn Store>,
     clock: Box<dyn Clock>,
+    agent_channel: bool,
 }
 
 impl Kernel {
@@ -60,7 +61,119 @@ impl Kernel {
             comparator,
             store,
             clock,
+            agent_channel: false,
         }
+    }
+
+    /// Bind this kernel client to the agent channel for subsequent requests.
+    pub fn restrict_to_agent(&mut self) {
+        self.agent_channel = true;
+    }
+
+    fn require_agent_work(
+        &self,
+        ctx: &Context,
+        selected: impl Fn(&str) -> bool,
+    ) -> Result<(), ApiError> {
+        if self.agent_channel && ctx.ledger.pending_units().any(selected) {
+            return Err(error(
+                ErrorCode::ReviewRequired,
+                "a current proposal awaits a user decision",
+            ));
+        }
+        Ok(())
+    }
+
+    fn require_user(&self) -> Result<(), ApiError> {
+        if self.agent_channel {
+            return Err(error(ErrorCode::InvalidRequest, "requires a user decision"));
+        }
+        Ok(())
+    }
+
+    fn agent_state(&mut self, ctx: &Context, unit: String) -> AgentUnitState {
+        AgentUnitState {
+            status: self.unit_status(ctx, &unit, None),
+            review: ctx.ledger.pending_units().any(|pending| pending == unit),
+            last_gate: ctx.ledger.gate(&unit).map(|(_, gate)| gate.passed),
+            unit,
+        }
+    }
+
+    /// Read current progress without exposing diagnostic text or evidence addresses.
+    pub fn agent_status(
+        &mut self,
+        request: StatusRequest,
+    ) -> Result<Vec<AgentUnitState>, ApiError> {
+        let ctx = self.open().map_err(agent_error)?;
+        let units = ctx.status_units(request).map_err(agent_error)?;
+        Ok(units
+            .into_iter()
+            .map(|unit| self.agent_state(&ctx, unit))
+            .collect())
+    }
+
+    /// Read progress and visible findings from the same repository transaction.
+    pub fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError> {
+        let ctx = self.open().map_err(agent_error)?;
+        ctx.unit(&request.unit).map_err(agent_error)?;
+        let state = self.agent_state(&ctx, request.unit);
+        let comparison =
+            (state.status != UnitStatus::Discovered).then(|| self.agent_compare(&ctx, &state.unit));
+        Ok(AgentSnapshot { state, comparison })
+    }
+
+    /// Run a fresh comparison of visible observations, without raw role or evidence diagnostics.
+    pub fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
+        let ctx = self.open().map_err(agent_error)?;
+        ctx.unit(&request.unit).map_err(agent_error)?;
+        self.require_agent_work(&ctx, |unit| unit == request.unit)?;
+        self.agent_compare(&ctx, &request.unit)
+    }
+
+    fn agent_compare(&mut self, ctx: &Context, unit: &str) -> Result<CompareReport, ApiError> {
+        let ((), mut report) = self
+            .verify_in(ctx, unit, |_, _, _| ())
+            .map_err(agent_error)?;
+        report.failures.clear();
+        report.warnings.clear();
+        if !report.unexpected.is_empty() {
+            // Unexpected locations are received identifiers, not necessarily in the plan.
+            let mut visible = BTreeSet::new();
+            for point in &report.points {
+                visible.insert((point.scenario_id.as_str(), None));
+                visible.insert((point.scenario_id.as_str(), Some(point.point.as_str())));
+            }
+            for entry in &mut report.unexpected {
+                let scenario = entry.scenario_id.as_str();
+                if !visible.contains(&(scenario, entry.point.as_deref())) {
+                    if !visible.contains(&(scenario, None)) {
+                        entry.scenario_id.clear();
+                    }
+                    entry.point = None;
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    fn verify_in<T>(
+        &mut self,
+        ctx: &Context,
+        unit: &str,
+        metadata: impl FnOnce(&BaselineSet, &Contract, &str) -> T,
+    ) -> Result<(T, CompareReport), ApiError> {
+        let baseline = ctx.trusted_baseline(unit)?;
+        self.check_observes(&baseline.scenarios)?;
+        let contract = ctx.active_contract(unit)?;
+        let revision = self
+            .target
+            .prepare(unit.to_owned())
+            .map_err(|err| role("target.prepare", err))?;
+        let metadata = metadata(&baseline, &contract, &revision);
+        let (run, _, report) = self.replay(unit, revision, &baseline, contract, false);
+        run.map_err(|err| error(ErrorCode::RoleFailure, err))?;
+        Ok((metadata, report))
     }
 
     fn open(&self) -> Result<Context, ApiError> {
@@ -182,19 +295,31 @@ impl Kernel {
         revision: String,
         baseline: &BaselineSet,
         contract: Contract,
+        capture: bool,
     ) -> (Result<(), String>, Option<String>, CompareReport) {
         let run = self
             .target
             .run(unit.to_owned(), revision, baseline.scenarios.clone());
         let (status, records, reply) = match run {
-            Ok(mut reply) => match record_text(&mut reply) {
-                Ok(records) => (Ok(()), Some(records), Some(reply)),
-                Err(err) => (
-                    Err(format!("invalid port replay record: {err}")),
-                    None,
-                    None,
-                ),
-            },
+            Ok(mut reply) => {
+                let records = if capture {
+                    record_text(&mut reply).map(Some)
+                } else {
+                    reply
+                        .observations
+                        .iter_mut()
+                        .try_for_each(|record| record.take_received_canonical().map(drop))
+                        .map(|()| None)
+                };
+                match records {
+                    Ok(records) => (Ok(()), records, Some(reply)),
+                    Err(err) => (
+                        Err(format!("invalid port replay record: {err}")),
+                        None,
+                        None,
+                    ),
+                }
+            }
             Err(err) => (Err(format!("target.run: {}", err.message)), None, None),
         };
         let report = self.comparator.compare(CompareRequest {
@@ -296,7 +421,7 @@ impl Kernel {
             }
         };
         attempt.event.target_revision = Some(revision.clone());
-        let (run, records, report) = self.replay(unit, revision.clone(), &baseline, contract);
+        let (run, records, report) = self.replay(unit, revision.clone(), &baseline, contract, true);
         attempt.observations = Some(records.unwrap_or_else(|| "[]".into()));
         let reached = run.is_ok();
         if let Err(err) = run {
@@ -364,85 +489,94 @@ impl Kernel {
         }
     }
 
-    fn status_entry(&mut self, ctx: &Context, unit: String) -> StatusEntry {
-        let mut result = StatusEntry {
-            unit: unit.clone(),
-            status: UnitStatus::Discovered,
-            reasons: Vec::new(),
-            unverifiable_decisions: ctx.ledger.unverifiable(&unit),
-            contract: ctx.ledger.contract(&unit).map(|(digest, _)| digest.clone()),
+    fn unit_status(
+        &mut self,
+        ctx: &Context,
+        unit: &str,
+        mut reasons: Option<&mut Vec<String>>,
+    ) -> UnitStatus {
+        let agent_only = reasons.is_none();
+        let mut clean = true;
+        let mut reason = |message: std::fmt::Arguments<'_>| {
+            clean = false;
+            if let Some(reasons) = &mut reasons {
+                reasons.push(message.to_string());
+            }
         };
         if ctx.history.trusted_from.is_none()
-            && let Some(reason) = ctx.history.recovery
+            && let Some(recovery) = ctx.history.recovery
         {
-            result.reasons.push(reason.description().into());
+            reason(format_args!("{}", recovery.description()));
         }
-        let Some((record_seq, baseline_digest)) = ctx.ledger.record(&unit) else {
-            if ctx.ledger.untrusted_record(&unit) {
-                result
-                    .reasons
-                    .push("historical baseline is unauthenticated".into());
+        let Some((record_seq, baseline_digest)) = ctx.ledger.record(unit) else {
+            if ctx.ledger.untrusted_record(unit) {
+                reason(format_args!("historical baseline is unauthenticated"));
             } else {
-                result.reasons.push("no trusted baseline".into());
+                reason(format_args!("no trusted baseline"));
             }
-            return result;
+            return UnitStatus::Discovered;
         };
         let baseline = match ctx.baseline_set(baseline_digest) {
             Ok(set) => set,
             Err(err) => {
-                result.reasons.push(err.to_string());
-                return result;
+                reason(format_args!("{err}"));
+                return UnitStatus::Discovered;
             }
         };
-        result.status = UnitStatus::Recorded;
-        match self.source.revision(unit.clone()) {
-            Ok(revision) if revision == baseline.revision => {}
-            Ok(_) => result.reasons.push("stale original revision".into()),
-            Err(err) => result
-                .reasons
-                .push(role("source.revision", err).to_string()),
+        let gate = ctx.ledger.gate(unit);
+        if agent_only && !gate.is_some_and(|(_, gate)| gate.passed) {
+            return UnitStatus::Recorded;
         }
-        match ctx.ledger.gate(&unit) {
-            None => result.reasons.push("no authenticated gate".into()),
-            Some((_, gate)) if !gate.passed => result.reasons.extend(gate.reasons.iter().cloned()),
+        match self.source.revision(unit.to_owned()) {
+            Ok(revision) if revision == baseline.revision => {}
+            Ok(_) => reason(format_args!("stale original revision")),
+            Err(err) => reason(format_args!(
+                "{}: source.revision: {}",
+                ErrorCode::RoleFailure.as_str(),
+                err.message
+            )),
+        }
+        match gate {
+            None => reason(format_args!("no authenticated gate")),
+            Some((_, gate)) if !gate.passed => {
+                if let Some(reasons) = reasons {
+                    reasons.extend(gate.reasons.iter().cloned());
+                }
+            }
             Some((seq, gate)) => {
                 if record_seq >= seq || gate.baseline.as_deref() != Some(baseline_digest) {
-                    result.reasons.push("baseline changed since gate".into());
+                    reason(format_args!("baseline changed since gate"));
                 }
-                let contract = ctx.ledger.contract(&unit);
+                let contract = ctx.ledger.contract(unit);
                 if contract.is_some_and(|(_, approved)| *approved >= seq)
                     || contract.map(|(digest, _)| digest) != gate.contract.as_ref()
                 {
-                    result.reasons.push("contract changed since gate".into());
+                    reason(format_args!("contract changed since gate"));
                 }
                 if gate.source_revision.as_deref() != Some(&baseline.revision) {
-                    result
-                        .reasons
-                        .push("original revision changed since gate".into());
+                    reason(format_args!("original revision changed since gate"));
                 }
-                if let Err(reason) = ctx.gate_evidence(gate) {
-                    result.reasons.push(reason);
+                if let Err(detail) = ctx.gate_evidence(gate) {
+                    reason(format_args!("{detail}"));
                 }
-                if gate.context != self.context_digest(&ctx.session, &unit) {
-                    result
-                        .reasons
-                        .push("verification context changed since gate".into());
+                if gate.context != self.context_digest(&ctx.session, unit) {
+                    reason(format_args!("verification context changed since gate"));
                 }
-                match self.target.revision(unit.clone()) {
+                match self.target.revision(unit.to_owned()) {
                     Ok(revision) if gate.target_revision.as_deref() == Some(&revision) => {}
-                    Ok(_) => result
-                        .reasons
-                        .push("target revision changed since gate".into()),
-                    Err(err) => result
-                        .reasons
-                        .push(role("target.revision", err).to_string()),
+                    Ok(_) => reason(format_args!("target revision changed since gate")),
+                    Err(err) => reason(format_args!(
+                        "{}: target.revision: {}",
+                        ErrorCode::RoleFailure.as_str(),
+                        err.message
+                    )),
                 }
-                if result.reasons.is_empty() {
-                    result.status = UnitStatus::Verified;
+                if clean {
+                    return UnitStatus::Verified;
                 }
             }
         }
-        result
+        UnitStatus::Recorded
     }
 
     fn contract_review(&self, ctx: &Context, proposal: &Proposal) -> Result<Vec<String>, ApiError> {
@@ -599,6 +733,7 @@ impl KernelApi for Kernel {
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
+        self.require_agent_work(&ctx, |_| true)?;
         let units = self
             .source
             .discover()
@@ -636,6 +771,7 @@ impl KernelApi for Kernel {
         if let Some(unit) = units.iter().find(|unit| !known.contains(unit)) {
             return Err(unknown(unit));
         }
+        self.require_agent_work(&ctx, |pending| units.iter().any(|unit| unit == pending))?;
         let recovered = ctx.history.recovery.is_some();
         // Approved candidates are published as reviewed; others are recorded afresh.
         let mut approved = BTreeMap::new();
@@ -746,6 +882,7 @@ impl KernelApi for Kernel {
     fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
         let ctx = self.open()?;
         ctx.unit(&request.unit)?;
+        self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let files = self
             .target
             .scaffold(request.unit)
@@ -755,22 +892,16 @@ impl KernelApi for Kernel {
 
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError> {
         let ctx = self.open()?;
-        let unit = request.unit;
-        ctx.unit(&unit)?;
-        let baseline = ctx.trusted_baseline(&unit)?;
-        self.check_observes(&baseline.scenarios)?;
-        let contract = ctx.active_contract(&unit)?;
-        let contract_digest = contract.digest();
-        let target_revision = self
-            .target
-            .prepare(unit.clone())
-            .map_err(|err| role("target.prepare", err))?;
-        let (run, _, report) = self.replay(&unit, target_revision.clone(), &baseline, contract);
-        run.map_err(|err| error(ErrorCode::RoleFailure, err))?;
+        ctx.unit(&request.unit)?;
+        self.require_agent_work(&ctx, |unit| unit == request.unit)?;
+        let ((target_revision, baseline, contract), report) =
+            self.verify_in(&ctx, &request.unit, |baseline, contract, revision| {
+                (revision.to_owned(), baseline.digest(), contract.digest())
+            })?;
         Ok(VerifyResponse {
             target_revision,
-            baseline: baseline.digest(),
-            contract: contract_digest,
+            baseline,
+            contract,
             report,
         })
     }
@@ -904,6 +1035,7 @@ impl KernelApi for Kernel {
     }
 
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError> {
+        self.require_user()?;
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
         let state = ctx.ledger.proposal(&request.proposal)?;
@@ -924,16 +1056,7 @@ impl KernelApi for Kernel {
             ));
         }
         let proposal = &state.proposal;
-        let current = match proposal.action {
-            Action::SetContract => {
-                ctx.ledger.contract(&proposal.unit).map(|(d, _)| d.clone())
-                    == proposal.prior_contract_digest.clone().flatten()
-            }
-            Action::ReRecord => {
-                ctx.ledger.record(&proposal.unit).map(|(seq, _)| seq) == proposal.replaces.flatten()
-            }
-        };
-        if request.approve && !current {
+        if request.approve && !ctx.ledger.proposal_is_current(proposal) {
             return Err(error(
                 ErrorCode::ProposalChanged,
                 format!(
@@ -957,6 +1080,7 @@ impl KernelApi for Kernel {
     }
 
     fn recover(&mut self) -> Result<RecoverResponse, ApiError> {
+        self.require_user()?;
         let mut ctx = self.open()?;
         let Some(reason) = ctx
             .history
@@ -979,6 +1103,7 @@ impl KernelApi for Kernel {
         if !ctx.units(true).contains(&unit) {
             return Err(unknown(&unit));
         }
+        self.require_agent_work(&ctx, |pending| pending == unit)?;
         let mut attempt = Attempt::new(
             GateEvent {
                 unit: unit.clone(),
@@ -1005,25 +1130,25 @@ impl KernelApi for Kernel {
 
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError> {
         let ctx = self.open()?;
-        let units = match request.unit {
-            Some(id) => {
-                ctx.unit(&id)?;
-                vec![id]
-            }
-            None => ctx.units(false),
-        };
+        let units = ctx.status_units(request)?;
         let units = units
             .into_iter()
             .map(|unit| {
-                let mut status = self.status_entry(&ctx, unit);
-                if status.contract.is_none()
-                    && let Some(digest) = ctx.ledger.historical_contracts.get(&status.unit)
+                let mut reasons = Vec::new();
+                let status = self.unit_status(&ctx, &unit, Some(&mut reasons));
+                let contract = ctx.ledger.contract(&unit).map(|(digest, _)| digest.clone());
+                if contract.is_none()
+                    && let Some(digest) = ctx.ledger.historical_contracts.get(&unit)
                 {
-                    status
-                        .reasons
-                        .push(format!("historical contract {digest} is unauthenticated"));
+                    reasons.push(format!("historical contract {digest} is unauthenticated"));
                 }
-                status
+                StatusEntry {
+                    status,
+                    reasons,
+                    unverifiable_decisions: ctx.ledger.unverifiable(&unit),
+                    contract,
+                    unit,
+                }
             })
             .collect();
         Ok(StatusResponse { units })
@@ -1230,6 +1355,16 @@ impl Context {
             Ok(())
         } else {
             Err(unknown(id))
+        }
+    }
+
+    fn status_units(&self, request: StatusRequest) -> Result<Vec<String>, ApiError> {
+        match request.unit {
+            Some(id) => {
+                self.unit(&id)?;
+                Ok(vec![id])
+            }
+            None => Ok(self.units(false)),
         }
     }
 
@@ -1509,6 +1644,29 @@ impl Ledger {
         self.gates.get(unit).map(|(seq, gate)| (*seq, gate))
     }
 
+    fn pending_units(&self) -> impl Iterator<Item = &str> {
+        self.proposals.iter().filter_map(|entry| {
+            (entry.trusted && entry.decided.is_none() && self.proposal_is_current(&entry.proposal))
+                .then_some(entry.proposal.unit.as_str())
+        })
+    }
+
+    fn proposal_is_current(&self, proposal: &Proposal) -> bool {
+        match proposal.action {
+            Action::SetContract => {
+                self.contract(&proposal.unit)
+                    .map(|(digest, _)| digest.as_str())
+                    == proposal
+                        .prior_contract_digest
+                        .as_ref()
+                        .and_then(Option::as_deref)
+            }
+            Action::ReRecord => {
+                self.record(&proposal.unit).map(|(seq, _)| seq) == proposal.replaces.flatten()
+            }
+        }
+    }
+
     fn unverifiable(&self, unit: &str) -> Vec<String> {
         self.proposals
             .iter()
@@ -1585,6 +1743,22 @@ fn error(code: ErrorCode, message: impl Into<String>) -> ApiError {
         code,
         message: message.into(),
     }
+}
+
+fn agent_error(err: ApiError) -> ApiError {
+    let message = match err.code {
+        ErrorCode::NoSession => "initialize a session first",
+        ErrorCode::UnknownUnit => "unknown unit",
+        ErrorCode::NotRecorded => "no trusted baseline for this unit",
+        ErrorCode::RoleFailure => "target preparation or replay failed",
+        ErrorCode::UnsupportedObservation => "target does not support a required observation",
+        ErrorCode::InvalidStateFile => "migration state is invalid",
+        ErrorCode::UnverifiableHistory => "local history cannot be authenticated",
+        ErrorCode::Locked => "another operation holds the repository lock",
+        ErrorCode::StorageFailure => "migration state could not be read",
+        _ => "agent projection is unavailable",
+    };
+    error(err.code, message)
 }
 
 fn unknown(unit: &str) -> ApiError {

@@ -3,11 +3,12 @@
 mod tools;
 
 use std::ffi::OsString;
+use std::fs::OpenOptions;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use ata_types::json::parse_strict;
+use ata_types::json::{digest, parse_strict};
 use serde_json::{Map, Value as Json, json};
 
 const LATEST: &str = "2025-11-25";
@@ -36,7 +37,36 @@ impl RpcError {
 
 type RpcResult = Result<Json, RpcError>;
 
-fn dispatch(repo: &Path, method: &str, params: Option<Json>) -> RpcResult {
+struct Client {
+    version: &'static str,
+    info: Json,
+}
+
+impl Client {
+    fn log_delivery(&self, path: &Path, reply: &Json) -> io::Result<()> {
+        if let Some(context) = reply.pointer("/result/structuredContent") {
+            let text = reply["result"]["content"][0]["text"]
+                .as_str()
+                .expect("context results have a canonical text representation");
+            let delivery = json!({
+                "unit":context["unit"],
+                "envelope_digest":digest(text),
+                "protocol_version":self.version,
+                "clientInfo":self.info,
+            });
+            let mut log = OpenOptions::new().create(true).append(true).open(path)?;
+            writeln!(log, "{delivery}")?;
+        }
+        Ok(())
+    }
+}
+
+fn dispatch(
+    repo: &Path,
+    client: &mut Option<Client>,
+    method: &str,
+    params: Option<Json>,
+) -> RpcResult {
     let params = || match params {
         None => Ok(Map::new()),
         Some(Json::Object(params)) => Ok(params),
@@ -46,10 +76,22 @@ fn dispatch(repo: &Path, method: &str, params: Option<Json>) -> RpcResult {
         "initialize" => {
             let params = params()?;
             let version = match params.get("protocolVersion").and_then(Json::as_str) {
-                Some(version @ ("2025-06-18" | LATEST)) => version,
+                Some("2025-06-18") => "2025-06-18",
                 Some(_) => LATEST,
                 None => return Err(RpcError::invalid_params("protocolVersion must be a string")),
             };
+            let info = params.get("clientInfo");
+            let name = info.and_then(|info| info["name"].as_str());
+            let client_version = info.and_then(|info| info["version"].as_str());
+            let (Some(name), Some(client_version)) = (name, client_version) else {
+                return Err(RpcError::invalid_params(
+                    "clientInfo requires name and version",
+                ));
+            };
+            *client = Some(Client {
+                version,
+                info: json!({"name":name,"version":client_version}),
+            });
             Ok(json!({
                 "protocolVersion":version,
                 "capabilities":{"tools":{}},
@@ -60,6 +102,9 @@ fn dispatch(repo: &Path, method: &str, params: Option<Json>) -> RpcResult {
             params()?;
             Ok(json!({}))
         }
+        "tools/list" | "tools/call" if client.is_none() => {
+            Err(RpcError::new(-32002, "Initialize MCP before using tools"))
+        }
         "tools/list" => {
             params()?;
             Ok(tools::list())
@@ -69,7 +114,7 @@ fn dispatch(repo: &Path, method: &str, params: Option<Json>) -> RpcResult {
     }
 }
 
-fn reply(repo: &Path, line: &[u8]) -> Option<Json> {
+fn reply(repo: &Path, client: &mut Option<Client>, line: &[u8]) -> Option<Json> {
     let request = line
         .strip_suffix(b"\n")
         .and_then(|line| std::str::from_utf8(line).ok())
@@ -96,23 +141,30 @@ fn reply(repo: &Path, line: &[u8]) -> Option<Json> {
     };
     // Notifications get no reply and cannot invoke request-only operations.
     let id = id?;
-    Some(match dispatch(repo, &method, request.remove("params")) {
-        Ok(result) => json!({"jsonrpc":"2.0", "id":id, "result":result}),
-        Err(error) => error.reply(id),
-    })
+    Some(
+        match dispatch(repo, client, &method, request.remove("params")) {
+            Ok(result) => json!({"jsonrpc":"2.0", "id":id, "result":result}),
+            Err(error) => error.reply(id),
+        },
+    )
 }
 
 fn serve(repo: &Path, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    let mut client = None;
+    let delivery_log = std::env::var_os("ATA_CONTEXT_DELIVERY_LOG").map(PathBuf::from);
     let mut line = Vec::new();
     loop {
         line.clear();
         if input.read_until(b'\n', &mut line)? == 0 {
             return Ok(());
         }
-        if let Some(reply) = reply(repo, &line) {
+        if let Some(reply) = reply(repo, &mut client, &line) {
             serde_json::to_writer(&mut output, &reply)?;
             output.write_all(b"\n")?;
             output.flush()?;
+            if let (Some(path), Some(client)) = (&delivery_log, &client) {
+                client.log_delivery(path, &reply)?;
+            }
         }
     }
 }

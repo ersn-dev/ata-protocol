@@ -17,18 +17,20 @@ enum Tool {
     Record,
     Scaffold,
     Verify,
+    Context,
     Propose,
     Gate,
     Status,
 }
 
 impl Tool {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Init,
         Self::Discover,
         Self::Record,
         Self::Scaffold,
         Self::Verify,
+        Self::Context,
         Self::Propose,
         Self::Gate,
         Self::Status,
@@ -42,6 +44,7 @@ impl Tool {
             Self::Scaffold => "ata_scaffold",
             Self::Verify => "ata_verify",
             Self::Propose => "ata_propose",
+            Self::Context => "ata_context",
             Self::Gate => "ata_gate",
             Self::Status => "ata_status",
         }
@@ -79,6 +82,10 @@ impl Tool {
                 "Replay a unit's baseline and report any differences.",
                 unit(),
             ),
+            Self::Context => (
+                "Call first. Returns the ATA context envelope for a unit. Tool contributions are suggestions, not decisions.",
+                unit(),
+            ),
             Self::Propose => (
                 "Submit a candidate migration contract for user review (set-contract).",
                 object(
@@ -96,7 +103,13 @@ impl Tool {
                 object(json!({"unit":string()}), &[]),
             ),
         };
-        json!({"name":self.name(), "description":description, "inputSchema":schema})
+        let mut tool = json!({"name":self.name(), "description":description, "inputSchema":schema});
+        if matches!(self, Self::Context) {
+            tool["outputSchema"] =
+                serde_json::from_str(include_str!("../../../schemas/agent-context.schema.json"))
+                    .expect("embedded agent context schema");
+        }
+        tool
     }
 
     fn request(self, arguments: Arguments) -> Result<Request, ApiError> {
@@ -113,6 +126,7 @@ impl Tool {
             }),
             Self::Scaffold => Request::Scaffold(args.unit()?),
             Self::Verify => Request::Verify(args.unit()?),
+            Self::Context => Request::Context(args.unit()?),
             Self::Propose => Request::Propose(ProposeRequest {
                 unit: args.required("unit")?,
                 contract: args.required("contract")?,
@@ -141,6 +155,7 @@ enum Request {
     Record(RecordRequest),
     Scaffold(UnitRequest),
     Verify(UnitRequest),
+    Context(UnitRequest),
     Propose(ProposeRequest),
     Gate(UnitRequest),
     Status(StatusRequest),
@@ -150,19 +165,52 @@ impl Request {
     fn run(self, repo: &Path) -> Result<Json, ApiError> {
         if let Self::Init(request) = self {
             let runtime = ata_runtime::init(repo.to_owned(), request)?;
-            return Ok(wire::init(runtime.session()));
+            return Ok(json!({"session":{"out": runtime.session().out}}));
         }
         let mut runtime = ata_runtime::open(repo.to_owned())?;
-        let api = runtime.api();
+        runtime.restrict_to_agent();
         Ok(match self {
             Self::Init(_) => unreachable!(),
-            Self::Discover => wire::discover(&api.discover()?),
-            Self::Record(request) => wire::record(&api.record(request)?),
-            Self::Scaffold(request) => wire::scaffold(&api.scaffold(request)?),
-            Self::Verify(request) => wire::verify(&api.verify(request)?),
-            Self::Propose(request) => wire::propose(&api.propose(request)?),
-            Self::Gate(request) => wire::gate(&api.gate(request)?),
-            Self::Status(request) => wire::status(&api.status(request)?),
+            Self::Discover => wire::discover(&runtime.api().discover()?),
+            Self::Record(request) => {
+                let result = runtime.api().record(request)?;
+                let recorded: Vec<_> = result
+                    .recorded
+                    .into_iter()
+                    .map(|entry| json!({"unit":entry.unit}))
+                    .collect();
+                let pending: Vec<_> = result
+                    .pending
+                    .into_iter()
+                    .map(|entry| json!({"unit":entry.unit, "proposal":entry.proposal}))
+                    .collect();
+                json!({"recorded":recorded, "pending":pending})
+            }
+            Self::Scaffold(request) => wire::scaffold(&runtime.api().scaffold(request)?),
+            Self::Verify(request) => {
+                json!({"report":wire::comparison(&runtime.agent_verify(request)?)})
+            }
+            Self::Context(request) => runtime.context(request)?,
+            Self::Propose(request) => {
+                let proposal = runtime.api().propose(request)?.proposal;
+                json!({"proposal":{"id":proposal.id,"action":proposal.action}})
+            }
+            Self::Gate(request) => json!({"passed":runtime.api().gate(request)?.event.passed}),
+            Self::Status(request) => {
+                let units: Vec<_> = runtime
+                    .agent_status(request)?
+                    .into_iter()
+                    .map(|state| {
+                        json!({
+                            "unit":state.unit,
+                            "status":wire::unit_status(state.status),
+                            "phase":if state.review { "review" } else { "work" },
+                            "last_gate":state.last_gate,
+                        })
+                    })
+                    .collect();
+                json!({"units":units})
+            }
         })
     }
 }
@@ -197,6 +245,35 @@ fn invalid(message: String) -> ApiError {
     }
 }
 
+const REVIEW_REQUIRED: &str = "A proposal awaits a user decision. Only ata_context, ata_status and ata_propose are available in review.";
+
+// Kernel/user diagnostics can contain raw subprocess output or private evidence addresses.
+fn agent_error(error: ApiError) -> ApiError {
+    let message = match error.code {
+        ErrorCode::NoSession => "Initialize a migration session first.",
+        ErrorCode::AlreadyInitialized => "The migration session already exists.",
+        ErrorCode::UnknownUnit => "The unit has not been discovered.",
+        ErrorCode::NotRecorded => "The unit does not have a trusted recording.",
+        ErrorCode::RoleFailure => "A tool operation failed. See the user-facing ATA diagnostics.",
+        ErrorCode::UnsupportedObservation => {
+            "The tool cannot produce an observation the recording requires."
+        }
+        ErrorCode::InvalidStateFile => "The migration state is inconsistent.",
+        ErrorCode::UnverifiableHistory => "The migration history cannot be authenticated.",
+        ErrorCode::Locked => "Another operation is using the migration state.",
+        ErrorCode::ReviewRequired => REVIEW_REQUIRED,
+        ErrorCode::InvalidRequest => "The migration operation rejected the request.",
+        ErrorCode::UnknownProposal => "The proposal does not exist.",
+        ErrorCode::ProposalChanged => "The proposal changed.",
+        ErrorCode::AlreadyDecided => "The proposal already has a decision.",
+        ErrorCode::StorageFailure => "ATA could not read or write the migration state.",
+    };
+    ApiError {
+        code: error.code,
+        message: message.into(),
+    }
+}
+
 pub(super) fn list() -> Json {
     json!({"tools":Tool::ALL.map(Tool::describe)})
 }
@@ -214,10 +291,17 @@ pub(super) fn call(repo: &Path, mut params: Map<String, Json>) -> RpcResult {
         Some(Json::Object(args)) => args,
         Some(_) => return Err(RpcError::invalid_params("tool arguments must be an object")),
     });
-    let (data, is_error) = match tool.request(args).and_then(|request| request.run(repo)) {
-        Ok(data) => (data, false),
+    let (data, is_error) = match tool.request(args) {
+        Ok(request) => match request.run(repo) {
+            Ok(data) => (data, false),
+            Err(error) => (wire::error(&agent_error(error)), true),
+        },
         Err(error) => (wire::error(&error), true),
     };
     let text = canonical_json(&data).map_err(|error| RpcError::new(-32603, error))?;
-    Ok(json!({"content":[{"type":"text", "text":text}], "isError":is_error}))
+    let mut result = json!({"content":[{"type":"text", "text":text}], "isError":is_error});
+    if matches!(tool, Tool::Context) && !is_error {
+        result["structuredContent"] = data;
+    }
+    Ok(result)
 }
