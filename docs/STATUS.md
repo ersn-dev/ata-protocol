@@ -21,6 +21,7 @@ tests on its own fixtures. Anything else is not claimed.
 | Point-keyed verification and migration contracts (ADR-016 to ADR-022): scope each rule to a scenario and observation point; approve contracts through the user decision channel; recover and re-approve after untrusted history | Tested | Kernel tests exercise baseline reproduction with approved exclusions, non-vacuity, recovery, contract binding and evidence resolution. The P4 HTTP fixture (`tools/http-drafts`, `drivers/http-sequence`) covers multi-step and multi-point scenarios, wrong ports, permitted differences and incomplete evidence. |
 | Engine selection and `plan` (prototype P2a/H11, `ata-engine`): `components.engines`/`components.engine` run a tool's engine command per side under the draft engine request; the driver negotiation is checked on the forwarded `initialize` result; optional own `plan` operation; opt-in driver attempt log (`x-attempt-log`); tool `tools/h11-calc` | Tested | `crates/runtime/src/h11_tests.rs`: honest engine gates; a skipping engine fails completeness, a fabricating one fails comparison, a hidden retry fails only the attempt log; an engine copying baselines from `.ata/objects` passes a wrong port (a demonstrated limit). Single-step call scenarios only; no conformance fixture for the engine request/reply |
 | Agent context envelope, `ata_context`, and `agent.invoke` (prototype P2b/H10, ADR-028): `schemas/agent-context.schema.json`, kernel agent projections and review-phase guards, tool `operations.context`, canonical launcher request/reply, and multi-client probe (`scripts/p2b/`) | Tested | `conformance/agent-context/cases.json` and `conformance-js/agent-context.test.mjs`; kernel, engine, runtime, MCP, orchestrator, and CLI tests; unified live H10 probe (`Codex CLI 0.174.0`, `agy 1.5.26`, `omp 19.4.9`) received byte-identical `ata.agent-context/0` envelopes (`sha256:37819a36…`) from the same read-only `inc` fixture with zero provider branching (`h10_passed: true`, `received_bytes_equal: true`). Fixture is fully visible (held-out partitioning belongs to ADR-029); `ata_context` does not cache `verify` |
+| Extended migration contracts and behavior coverage (prototype P1b, ADR-027): `may-differ` (`differs-as-allowed` / `match`), baseline-free `new-requirement` via `x-scenarios` (`meets-requirement`), `ata_context` contract projection, and `tools/p1b-behaviors/` | Tested | `crates/kernel/tests/contract.rs` (39), `crates/runtime/tests/p1b.rs` (5: all 5 behavior kinds—error semantics, mutable args/`args_after`/`kwargs_after`/`stdout`/mutation-before-error, local dependency binding & staleness, nested ordered maps/collections, and H7 categories—with E1–E6 wrong ports all rejected at exact locations and `drivers/python-function/` unchanged), `crates/runtime/src/tool_tests.rs`, `conformance/` vectors and `conformance-js/*.test.mjs` (225/225 Node tests), and `scripts/check.py` |
 
 ## Implemented profile
 
@@ -32,8 +33,9 @@ These are gaps in the reference runtime, not changes to the accepted standard.
   Draft configuration keys such as `x-env` affect execution in this implementation.
   Scenario inputs come from the draft `x-scenario-pools` key; `components.generators` and
   `components.verifiers` must be empty.
-- Gate verification implements preserve, must-change and out-of-scope with a baseline.
-  It does not yet implement may-differ, new-requirement or baseline-free verification.
+- Gate verification implements `preserve`, `may-differ`, `out-of-scope`, `must-change`, and
+  `new-requirement` (via `x-scenarios` in a unit with a recorded baseline). Purely
+  zero-baseline units without any recorded baseline remain unimplemented.
 - The store authenticates log history and checks the locally pinned head. Enrollment does not
   yet independently pin the session digest or look up the enrollment by checkout identity.
   The runtime does not enforce that a configured local authority directory is outside the checkout.
