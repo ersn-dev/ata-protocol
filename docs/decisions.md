@@ -1,0 +1,217 @@
+# Architecture Decisions
+
+Append-only decision log for ATA.
+
+> [!NOTE]
+> Historical full-length ADR files (`001`–`029`) are preserved in the Git tag `archive/adr-era`.
+> Future architectural proposals are discussed in GitHub Issues (`type:arch`) and recorded here once accepted.
+
+## Index
+
+| ID | Decision | Status | Spec |
+| --- | --- | --- | --- |
+| [ADR-001](#adr-001) | Scope: a standard for code migration | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-002](#adr-002) | Transport: tool commands, driver JSON-RPC and MCP | Accepted | [architecture.md](spec/architecture.md), [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-003](#adr-003) | Roles are separate; packaging is free | Superseded by ADR-025 | [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-004](#adr-004) | Eight core types plus tagged extensions | Accepted | [data-model.md](spec/data-model.md) |
+| [ADR-005](#adr-005) | Observations store what happened, not native representation | Accepted | [data-model.md](spec/data-model.md) |
+| [ADR-006](#adr-006) | Authoritative comparison in the kernel, execution outside it | Accepted | [architecture.md](spec/architecture.md), [verification.md](spec/verification.md) |
+| [ADR-007](#adr-007) | Only the kernel writes state | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-008](#adr-008) | `verified` only through the gate | Accepted | [architecture.md](spec/architecture.md), [verification.md](spec/verification.md) |
+| [ADR-009](#adr-009) | Outer loop: orchestrator; inner loop: agent; one API | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-010](#adr-010) | The orchestrator is a client outside the kernel | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-011](#adr-011) | State lives as files in the repository | Accepted | [architecture.md](spec/architecture.md), [state-and-trust.md](spec/state-and-trust.md) |
+| [ADR-012](#adr-012) | Keep the kernel small and extract interfaces when needed | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-013](#adr-013) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-014](#adr-014) | Pair-specific knowledge lives in optional hint packs | Superseded by ADR-025 | [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-015](#adr-015) | Canonical value encoding in JSON | Accepted | [data-model.md](spec/data-model.md) |
+| [ADR-016](#adr-016) | Scenarios, observations and pool provenance | Accepted | [data-model.md](spec/data-model.md) |
+| [ADR-017](#adr-017) | Optional neutral interface description | Accepted | [data-model.md](spec/data-model.md) |
+| [ADR-018](#adr-018) | Tool manifests, operations and driver protocol | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-019](#adr-019) | Repository state and decision trust | Accepted | [state-and-trust.md](spec/state-and-trust.md) |
+| [ADR-020](#adr-020) | Compare observations under a migration contract | Accepted | [verification.md](spec/verification.md) |
+| [ADR-021](#adr-021) | Verification gate over bound evidence | Accepted | [verification.md](spec/verification.md) |
+| [ADR-022](#adr-022) | One kernel API | Accepted | [verification.md](spec/verification.md) |
+| [ADR-023](#adr-023) | Product scope: verification authority plus reusable migration infrastructure | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-024](#adr-024) | Common migration infrastructure and closed verification kernel | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-025](#adr-025) | Tool protocol, configuration and session scope | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-026](#adr-026) | Cooperative scenario management | Accepted | [verification.md](spec/verification.md) |
+| [ADR-027](#adr-027) | Migration contract | Accepted | [data-model.md](spec/data-model.md) |
+| [ADR-028](#adr-028) | Agent context envelope | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-029](#adr-029) | Gate policy, evidence items and held-out partition | Proposed | [proposals/gate-policy-held-out.md](spec/proposals/gate-policy-held-out.md) |
+
+## Decisions
+
+### <a id="adr-001"></a>ADR-001: Scope: a standard for code migration
+- **Status:** Accepted (revised 2026-12-06)
+- **Spec:** [architecture.md](spec/architecture.md)
+
+ATA standardizes cross-technology code migration and verification against a user-approved contract rather than acting as a general tool-to-agent protocol. Keeping the scope narrow enables shared domain concepts (units, recordings, verification) that a general protocol like MCP cannot define.
+
+### <a id="adr-002"></a>ADR-002: Transport: tool commands, driver JSON-RPC and MCP
+- **Status:** Accepted (revised 2026-12-06)
+- **Spec:** [architecture.md](spec/architecture.md), [tool-protocol.md](spec/tool-protocol.md)
+
+Tool operations exchange JSON over stdin/stdout, the engine uses JSON-RPC for persistent driver sessions, and MCP serves as the agent-facing front-end. Reusing stdin/stdout, JSON-RPC, and MCP avoids inventing a new transport layer or requiring an RPC server or SDK for one-shot commands.
+
+### <a id="adr-003"></a>ADR-003: Roles are separate; packaging is free
+- **Status:** Superseded by ADR-025
+- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+
+Originally separated source, target, and bridge roles as the integration unit to preserve N+M packaging rather than N×M pair packages. Superseded by [ADR-025](#adr-025) because separate roles in one process provided no trust boundary and forced target-blind source analysis.
+
+### <a id="adr-004"></a>ADR-004: Eight core types plus tagged extensions
+- **Status:** Accepted
+- **Spec:** [data-model.md](spec/data-model.md)
+
+Values are `null`, `bool`, `int`, `float`, `string`, `bytes`, `list`, and `map`, plus `$x-<name>` tagged extensions whose valid payloads the kernel preserves without knowing their native meaning. Rejects lossy simplifications like a single "number" type so distinctions such as `3` vs `3.0` are never erased.
+
+### <a id="adr-005"></a>ADR-005: Observations store what happened, not native representation
+- **Status:** Accepted (revised 2026-12-06)
+- **Spec:** [data-model.md](spec/data-model.md)
+
+Observations store canonical values while native representation constraints (integer widths, float precision, pointer/length pairs) stay with the tool or in an optional IDL. Keeping representation details out of observations keeps recorded evidence portable across targets.
+
+### <a id="adr-006"></a>ADR-006: Authoritative comparison in the kernel, execution outside it
+- **Status:** Accepted (revised 2026-12-06)
+- **Spec:** [architecture.md](spec/architecture.md), [verification.md](spec/verification.md)
+
+Recording and replay execute outside the kernel and emit canonical observations, while the kernel alone performs authoritative comparison and comparison-time normalization. Rejects letting either side judge equality itself so one consistent rule governs all technologies and execution shapes.
+
+### <a id="adr-007"></a>ADR-007: Only the kernel writes state
+- **Status:** Accepted
+- **Spec:** [architecture.md](spec/architecture.md)
+
+Migration state is written exclusively by the kernel through its API rather than letting agents edit state files directly. A single writer prevents inconsistent state and unauthenticated edits.
+
+### <a id="adr-008"></a>ADR-008: `verified` only through the gate
+- **Status:** Accepted
+- **Spec:** [architecture.md](spec/architecture.md), [verification.md](spec/verification.md)
+
+A unit becomes `verified` solely through the kernel gate event rather than trusting an agent's "done" claim, backing the claim of a proven migration with checked evidence.
+
+### <a id="adr-009"></a>ADR-009: Outer loop: orchestrator; inner loop: agent; one API
+- **Status:** Accepted (revised 2026-12-06)
+- **Spec:** [architecture.md](spec/architecture.md)
+
+In the automatic workflow, the orchestrator drives the outer loop and invokes the agent only for porting, while interactive mode exposes the same steps as MCP tools over one kernel API. Keeping outer-loop orchestration out of the agent improves harness independence, token efficiency, and reproducibility without building a second system.
+
+### <a id="adr-010"></a>ADR-010: The orchestrator is a client outside the kernel
+- **Status:** Accepted
+- **Spec:** [architecture.md](spec/architecture.md)
+
+The shipped orchestrator and custom workflows sit outside the kernel and call only its public API rather than being embedded inside it. This proves that verification and approval invariants are enforced at the API boundary, not by a privileged caller.
+
+### <a id="adr-011"></a>ADR-011: State lives as files in the repository
+- **Status:** Accepted
+- **Spec:** [architecture.md](spec/architecture.md), [state-and-trust.md](spec/state-and-trust.md)
+
+Migration state lives as files inside the migrated repository rather than in a private kernel database so evidence and decisions are versioned by Git and reviewable in pull requests.
+
+### <a id="adr-012"></a>ADR-012: Keep the kernel small and extract interfaces when needed
+- **Status:** Accepted (revised 2026-12-06)
+- **Spec:** [architecture.md](spec/architecture.md)
+
+Follows the verification boundary while keeping shared capabilities reusable without forcing every internal boundary into a separately deployed extension or public interface from day one. Implementations can start simple without requiring users to learn an extension system for ordinary work.
+
+### <a id="adr-013"></a>ADR-013: Kernel in Rust; spec first; hand-written JSON Schema
+- **Status:** Accepted
+- **Spec:** [architecture.md](spec/architecture.md)
+
+The reference kernel is written in Rust (chosen over Go) for strict compiler checks on agent-written code, while schemas are hand-written JSON Schema and conformance suites are language-independent JSON fixtures. Writing schemas by hand prevents Rust implementation details from leaking into the open standard.
+
+### <a id="adr-014"></a>ADR-014: Pair-specific knowledge lives in optional hint packs
+- **Status:** Superseded by ADR-025
+- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+
+Originally isolated language-pair idioms in optional hint packs rather than coupling plugins to one another. Superseded by [ADR-025](#adr-025), which replaces hint packs with the tool `context` operation and envelope contributions.
+
+### <a id="adr-015"></a>ADR-015: Canonical value encoding in JSON
+- **Status:** Accepted (revised 2026-12-06, 2026-12-07)
+- **Spec:** [data-model.md](spec/data-model.md)
+
+Encodes values with tagged JSON objects (never plain data objects), RFC 8785 canonical serialization, safe-integer bounds outside value positions, and a 1024-level nesting floor so any mainstream JSON parser reads values losslessly and equal documents hash identically. Rejects plain JSON floats, `$num`/`$bigint`, plain-object maps, `$object` escaping, and rejecting non-canonical inputs at hash boundaries; trade-offs include larger float-heavy traces and leaving tolerant comparators for a later decision.
+
+### <a id="adr-016"></a>ADR-016: Scenarios, observations and pool provenance
+- **Status:** Accepted (revised 2026-12-07)
+- **Spec:** [data-model.md](spec/data-model.md)
+
+Defines scenarios (`urn:ata-protocol:schema:scenario:0`), point declarations (`after_step` plus declared components `result`, `args_after`, `stdout`, `x-*`), point observations, and pool provenance, with content-addressed `scenario_id` (`body` digest) and `(scenario_id, point)` pairing. Rejects one-row-per-call traces, arrival-order pairing, and embedded expected results or partition labels so multi-step and single-call scenarios share one verification model without producer steering.
+
+### <a id="adr-017"></a>ADR-017: Optional neutral interface description
+- **Status:** Accepted
+- **Spec:** [data-model.md](spec/data-model.md)
+
+Defines an optional canonical JSON IDL (`urn:ata-protocol:schema:idl:0`) for function parameter/return types and representation constraints, while keeping discovery, execution, and verification functional without an IDL. Rejects mandatory IDLs, trace-inferred signatures, and embedding representation widths in scenario values so non-function domains stay supported and signature metadata stays outside verification authority.
+
+### <a id="adr-018"></a>ADR-018: Tool manifests, operations and driver protocol
+- **Status:** Accepted (revised 2026-12-07)
+- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+
+Standardizes `ata-tool.json` manifests, stdin/stdout operations (`discover`, `prepare`, optional `context`/`diagnose`/`plan`/`switch`), the Scenario Engine request/reply protocol, JSON-RPC 2.0 NDJSON drivers (`batch` and `sequence`), portable relative paths, and digest bindings over manifests, files, lock files, and `port_artifact`. Trade-off: bindings establish declared inputs without proving that an unconfined engine executed every call honestly without hidden retries.
+
+### <a id="adr-019"></a>ADR-019: Repository state and decision trust
+- **Status:** Accepted (revised 2026-12-07)
+- **Spec:** [state-and-trust.md](spec/state-and-trust.md)
+
+Stores immutable canonical objects in `.ata/objects/` and a single HMAC-chained `.ata/log.jsonl` bound to an external local key, session digest, and durable head, requiring explicit user authorization for recovery and fresh baseline approval afterward. Rejects separate logs, in-place baseline replacement, treating recovery as approval, and committed keys; assumes local key/pin isolation when threat guarantees matter.
+
+### <a id="adr-020"></a>ADR-020: Compare observations under a migration contract
+- **Status:** Accepted (revised 2026-12-07)
+- **Spec:** [verification.md](spec/verification.md)
+
+Pairs observations by `(scenario_id, point)` and compares canonical values by type without coercion (ignoring `native` notes; honoring contract `key_order` and `messages`) under strict `preserve` default or approved `<point>:<path>` rules. Rejects comparing raw serialized JSON, letting codecs/verifiers self-grade, or replacing baselines with expectations; trade-off: extension values compare strictly by canonical payload without tolerant equivalence.
+
+### <a id="adr-021"></a>ADR-021: Verification gate over bound evidence
+- **Status:** Accepted (revised 2026-12-07)
+- **Spec:** [verification.md](spec/verification.md)
+
+Requires the gate to verify bindings and authority, re-execute reproducible baselines (exempting only approved `out-of-scope` locations), enforce complete port observations, run built-in comparison with nonvacuity, and publish a digest-bound report. Rejects treating tool reports as verdicts, reproducing without `out-of-scope` exceptions, or letting `may-differ` waive baseline reproduction; any change to bound inputs, contract, or policy invalidates prior passes.
+
+### <a id="adr-022"></a>ADR-022: One kernel API
+- **Status:** Accepted
+- **Spec:** [verification.md](spec/verification.md)
+
+Defines one shared kernel API (`record`, `baseline`, `propose`, `proposal`, `decide`, `verify`, `gate`, `status`, `recover`) for all callers, enforcing local-only `decide`/`recover` authority and point-keyed reports without case-level waivers. Rejects direct state writes, client-side gate assembly, and freezing unexercised API endpoints before prototype evidence.
+
+### <a id="adr-023"></a>ADR-023: Product scope: verification authority plus reusable migration infrastructure
+- **Status:** Accepted (revised 2026-12-06, 2026-12-07)
+- **Spec:** [architecture.md](spec/architecture.md)
+
+Frames ATA as both an independent verification authority and ready-to-use migration infrastructure over an open standard, rather than a thin protocol layer, verification-only core, or hook-driven framework. Sharing common infrastructure lets false-pass classes discovered on one tool be fixed once for every tool.
+
+### <a id="adr-024"></a>ADR-024: Common migration infrastructure and closed verification kernel
+- **Status:** Accepted (revised 2026-12-06)
+- **Spec:** [architecture.md](spec/architecture.md)
+
+Separates ATA into reusable, language-neutral migration infrastructure and a minimal, closed verification kernel that sees only scenario/point IDs, canonical observations, and bound evidence. Rejects putting execution shapes or domain rules into the kernel or turning it into a passive attestation hub so new domains never touch kernel trust logic.
+
+### <a id="adr-025"></a>ADR-025: Tool protocol, configuration and session scope
+- **Status:** Accepted (revised 2026-12-06)
+- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+
+Makes a manifest-defined tool the logical integration unit with `default`/`refine`/`own` operation modes, per-tool session-scoped composition, and tool-managed ecosystem dependencies, superseding [ADR-003](#adr-003) and [ADR-014](#adr-014). Rejects target-blind role splits, language-specific SDKs, an ATA package manager, and a universal hook system; trade-off: session scope separates configuration, not security privileges.
+
+### <a id="adr-026"></a>ADR-026: Cooperative scenario management
+- **Status:** Accepted
+- **Spec:** [verification.md](spec/verification.md)
+
+Separates scenario production (open to tools, users, generators, and captures) from ATA pool/provenance tracking, user-pinned selection, kernel-private held-out partitioning, and reported independence layers, while distinguishing `reproduced` from `observed` baselines and supporting behavior-level translators. Rejects giving either the tool or ATA sole scenario control so domain knowledge is retained without inheriting blind spots.
+
+### <a id="adr-027"></a>ADR-027: Migration contract
+- **Status:** Accepted
+- **Spec:** [data-model.md](spec/data-model.md)
+
+Defines a signed, versioned per-scope contract with five distinct categories (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`) that keep original baselines, user expectations, and port observations separate. Rejects ad-hoc case-by-case waivers and a general contract DSL so intentional changes scale without inflating verified preservation claims.
+
+### <a id="adr-028"></a>ADR-028: Agent context envelope
+- **Status:** Accepted
+- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+
+Standardizes a read-only, harness-independent `ata.agent-context/0` envelope built from visible kernel projections and target state, letting tool `context` commands append contributions without altering ATA fields or exposing held-out evidence. Rejects letting tools replace the envelope so all agent harnesses receive byte-identical logical context and cannot suppress kernel findings.
+
+### <a id="adr-029"></a>ADR-029: Gate policy, evidence items and held-out partition
+- **Status:** Proposed
+- **Spec:** [proposals/gate-policy-held-out.md](spec/proposals/gate-policy-held-out.md)
+
+Specifies kernel-drawn held-out partitioning with pre-replay commitment, `urn:ata-protocol:schema:evidence:0` items, pinned `verifier-request:0` external checks, and non-revealing held-out publication rules. Rejects modeling held-out as a second migration unit or publishing withheld point details; remains `Proposed` until exercised by a held-out prototype and a configured external check.

@@ -1,42 +1,53 @@
 # AGENTS.md
 
 ATA (Anything To Anything) aims to be a comprehensive, ready-to-use migration product built
-on an independent open standard ([ADR-023](docs/adr/023-product-scope.md)). The Rust runtime is
-replaceable; its implementation choices must not leak into schemas, fixtures or wire formats.
+on an independent open standard ([`docs/spec/architecture.md`](docs/spec/architecture.md)). The Rust
+runtime is replaceable; its implementation choices must not leak into schemas, fixtures or wire
+formats.
 
-Decide on the merits of a universal standard. rust-anything, where the idea came from, is the
+Decide on the merits of a universal standard. `rust-anything`, where the idea came from, is the
 first tool to be integrated, not a model for this project's design.
 
-Architecture ([ADR-023](docs/adr/023-product-scope.md),
-[ADR-024](docs/adr/024-responsibilities.md)): independent tools and agents or harnesses
-connect to ATA through the open standard. ATA combines shared migration infrastructure and
-a minimal, closed verification kernel. Prefer the shipped capabilities and configuration;
-allow independent use in other workflows through language-neutral interfaces, without an
-SDK. Keep language-, technology- and migration-specific logic with the tools, never the
-kernel. A tool can be a maintained product or the manifest, data and few scripts an agent
-writes for a single migration; both use the same manifest and protocol, and a step beyond the
-defaults extends the same files. Measure success by the work ATA handles out of the box and
-how little code, configuration and new vocabulary users need.
+Architecture ([`docs/spec/architecture.md`](docs/spec/architecture.md)): independent tools and
+agents or harnesses connect to ATA through the open standard. ATA combines shared migration
+infrastructure and a minimal, closed verification kernel. Prefer shipped capabilities and
+configuration; allow independent use in other workflows through language-neutral interfaces, without
+an SDK. Keep language-, technology- and migration-specific logic with the tools, never the kernel.
+A tool can be a maintained product or the manifest, data and scripts an agent writes for a single
+migration; both use the same manifest and protocol. Measure success by the work ATA handles out of
+the box and how little code, configuration and new vocabulary users need.
 
-Reuse existing code and contracts. Keep local changes local; add a crate, abstraction or
-public contract only when a concrete use requires it.
+Reuse existing code and contracts. Keep local changes local; add a crate, abstraction or public
+contract only when a concrete use requires it.
 
 ## Read first
 
-1. [`docs/adr/`](docs/adr/): decisions and their reasons. Do not contradict an accepted decision;
-   propose a revision for approval rather than treating a draft as approved.
-2. [`CONTRIBUTING.md`](CONTRIBUTING.md): commit rules; `scripts/check-commits.sh` enforces them.
-3. [`docs/pitfalls.md`](docs/pitfalls.md): mistakes already made here, each with its rule.
-4. [`docs/STATUS.md`](docs/STATUS.md): what works and how it was checked.
+1. [`docs/spec/`](docs/spec/): open standard specifications (architecture, data model, tool protocol, state & trust, verification).
+2. [`docs/decisions.md`](docs/decisions.md): append-only architecture decision log (`ADR-001`..`ADR-029`). Do not contradict an accepted decision; propose a revision via a `type:arch` issue for approval rather than treating a proposal as accepted.
+3. [`CONTRIBUTING.md`](CONTRIBUTING.md): 3-tier workflow, commit rules, and trailers (`scripts/check-commits.sh` enforces mechanical checks).
+4. [`docs/pitfalls.md`](docs/pitfalls.md): mistakes already made here, each with its rule.
+5. [`docs/STATUS.md`](docs/STATUS.md): what works, how it was checked, and architectural coverage/limits.
 
-`scripts/fetch-reference.sh` checks out rust-anything, the first tool to integrate, into
+## Project Radar (GitHub Issues)
+
+Run these two queries on cold start to see active work and immediate priorities:
+
+```text
+gh issue list --state open --label status:active
+gh issue list --state open --label priority:now
+```
+
+Issue bodies hold living context (current state, scope, open questions). Use comments only for
+decisions, milestones, and review summaries—never as session diaries.
+
+`scripts/fetch-reference.sh` checks out `rust-anything`, the first tool to integrate, into
 `.reference/rust-anything`.
 
-Where present, `drivers/` holds implementations of the engine–driver protocol, including
-the reusable Python function driver and its reference codecs. `tools/` holds tool manifests
-(`ata-tool.json`) and operation commands. The runtime accesses them through configuration
-and protocols, not as Cargo crates. These directories are not architectural layers;
-language-specific implementations can be developed, shared and reused independently.
+Where present, `drivers/` holds implementations of the engine–driver protocol, including the
+reusable Python function driver and its reference codecs. `tools/` holds tool manifests
+(`ata-tool.json`) and operation commands. The runtime accesses them through configuration and
+protocols, not as Cargo crates. These directories are not architectural layers; language-specific
+implementations can be developed, shared and reused independently.
 
 ## Checks (all green before any commit)
 
@@ -47,10 +58,10 @@ Run from the checkout:
 python scripts/check.py
 ```
 
-Use `python3` or `py -3` where that is how Python is installed. On a platform not yet
-validated with the full checks, run `python scripts/check.py core` for native core and
-store tests plus the independent conformance check. No Bash is required. CI also runs
-`python scripts/check.py cross` with the targets listed in the script installed.
+Use `python3` or `py -3` where that is how Python is installed. On a platform not yet validated
+with the full checks, run `python scripts/check.py core` for native core and store tests plus the
+independent conformance check. No Bash is required. CI also runs `python scripts/check.py cross`
+with the targets listed in the script installed.
 
 Update `docs/STATUS.md` when what works changes, and `docs/pitfalls.md` when you fix a mistake
 worth not repeating.
@@ -59,9 +70,9 @@ worth not repeating.
 
 - `clippy -D warnings` clean. `unsafe` is forbidden (workspace lints).
 - No lifetimes in public APIs; public signatures take and return owned data.
-- No async without an ADR.
-- Test behavior through existing interfaces. Run the same implementation-independent
-  contract tests against interchangeable implementations; do not add an interface for testing.
+- No async without an accepted architecture decision ([`docs/decisions.md`](docs/decisions.md)).
+- Test behavior through existing interfaces. Run the same implementation-independent contract
+  tests against interchangeable implementations; do not add an interface for testing.
 
 ## Existing workspace dependencies
 
@@ -96,5 +107,5 @@ Rules at existing block boundaries:
 
 - Schemas are hand-written JSON Schema; Rust types follow them, never the reverse.
 - Conformance tests are language-independent JSON fixtures.
-- The founding draft is input, not the spec; the spec changes only through ADRs.
+- The founding draft is input, not the spec; the spec changes only through accepted architecture decisions (`type:arch` issue, recorded in [`docs/decisions.md`](docs/decisions.md)).
 - Use `x-` for experimental extensions to an existing format.

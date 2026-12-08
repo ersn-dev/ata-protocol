@@ -1,0 +1,185 @@
+# ATA Repository State and Decision Trust
+
+- **Status:** Accepted
+- **Source ADRs:** ADR-011, ADR-019
+
+This specification defines how ATA stores migration state in the target repository, authenticates history with an external local pin, enforces decision authority, and separates evidence integrity from execution trust.
+
+---
+
+## 1. Repository State Layout (ADR-011, ADR-019)
+
+Migration state is stored as files inside the migrated repository so it is versioned by Git and reviewable in pull requests, rather than hidden in a private kernel database.
+
+Only the kernel writes migration state. Every kernel write or validation-and-publication operation holds the exclusive repository lock `.ata/lock` for its full duration.
+
+| Path | Schema / Format | Purpose and Rules |
+| --- | --- | --- |
+| `.ata/lock` | Advisory / OS lock file | Exclusive repository lock held during every kernel operation. Never commit to Git. |
+| `.ata/.gitattributes` | `* -text` | Written on initialization so checkouts on every platform preserve state file bytes without line-ending conversion. |
+| `.ata/session.json` | `urn:ata-protocol:schema:session:0` | Pins `repo_id` (128 random bits as 32 lowercase hex digits), the `original`/`source` and `target` mappings, and target workspace `out`, all fixed at enrollment before discovery. `out` is repository-relative; after resolving symbolic links it must remain inside the repository and outside `.ata/`. An IDL is optional (ADR-017). Tool operations receive these pinned values ([Tool Protocol](tool-protocol.md)). |
+| `.ata/objects/<64 hex>` | Immutable canonical JSON | Content-addressed JSON objects. Wire digests use `sha256:` plus 64 lowercase hex digits; the filename is the 64-digit hex part. Store and hash the canonical text of ADR-015 item 9. On read, an object whose bytes are not its canonical text, or whose SHA-256 differs from its address, fails with `invalid_state_file`. |
+| `.ata/log.jsonl` | `urn:ata-protocol:schema:log:0` | Append-only LF-delimited log and the sole authoritative history. Commit `.ata/session.json`, `.ata/log.jsonl`, and public `.ata/objects/` files with the port; never commit `.ata/lock` or temporary files. |
+
+**Withheld arm confidentiality:** Data that reveals a withheld arm must stay kernel-private, including artifacts reachable through baseline, contract, proposal, or object reads. Public inputs may have withheld membership, but do not qualify for a policy that requires secret inputs ([Gate Policy and Held-Out Proposal](proposals/gate-policy-held-out.md)).
+
+---
+
+## 2. Evidence Addressing and Separation (ADR-019)
+
+The kernel addresses scenario, baseline, contract, plan, port observation, and report artifacts by canonical digest:
+
+- A stored scenario record's object address hashes the full record; `scenario_id` hashes only its body (ADR-016).
+- Observations are keyed strictly by `(scenario_id, point)`, never by capture order, step index, or an IDL parameter.
+- **Source-only baseline identity:** Baselines bind only original inputs and revision, original-side recording configuration and dependencies, scenario and point declarations, original observations, and recording provenance. Neither the target, the port, the contract, nor the whole two-sided manifest is part of a baseline's identity.
+- **Separation of evidence sources:** Baseline observations, contract expectations, and port observations remain distinct records at all times.
+- **Report addressing:** A signed `gate` event addresses its canonical report by digest. The report in turn addresses the plan, full port observation records, baseline set, and approved contract as applicable ([Verification](verification.md)). Evidence items stored in or addressed by that report are claims, not authority ([Gate Policy and Held-Out Proposal](proposals/gate-policy-held-out.md)).
+- Any object not reachable from a log event is not committed evidence. A content digest verifies byte integrity only — not provenance, authorization, or a verdict.
+
+---
+
+## 3. Log Format, Signatures, Publication, and Enrollment (ADR-019)
+
+### 3.1 Signed Hash Chain
+
+- Each LF-terminated line of `.ata/log.jsonl` is a canonical JSON event containing:
+  - `seq`: strictly sequential integer starting from `1`.
+  - `prev`: `null` on `seq = 1`; otherwise the `sha256:` canonical digest of the previous event line (including its `sig`).
+  - `sig`: `hmac-sha256:` followed by 64 lowercase hex digits.
+- Writers emit canonical lines. `prev` and `sig` cover the canonical serialization (ADR-015 item 9) of the parsed event with every member it holds; `sig` is computed over the canonical event without `sig` or trailing LF using a 32-byte random local key.
+- A reader must not reject a log line solely because its on-disk text formatting is non-canonical, provided the parsed canonical digest and signature verify.
+
+### 3.2 External Local Pin and Enrollment
+
+- Store the 32-byte local HMAC key and the durable pinned head (`{seq, digest}`, schema `urn:ata-protocol:schema:head:0`) **outside** the repository.
+- Local enrollment lookup is bound to the canonical checkout path, never chosen by the repository's current `repo_id`.
+- Enrollment also pins the canonical digest of `.ata/session.json`. An altered session is invalid, and removing session metadata cannot bypass an existing pin.
+- Initializing without prior state requires explicit user confirmation. A move or clone with existing state follows recovery, not fresh initialization.
+
+### 3.3 Event Types
+
+| Event | Semantics |
+| --- | --- |
+| `discover` | Commits the complete set of distinct opaque unit IDs returned for the pinned session, without an IDL. The latest trusted `discover` event determines the known scopes after restart. Rediscovery may remove a scope from that set, but does not erase its prior evidence. |
+| `record` | Publishes original evidence for one scope or a batch of distinct scopes (`unit`, `baseline` digest, and `approval` proposal ID when required). |
+| `propose` | Records a `re-record` or `set-contract` proposal. The kernel allocates unique proposal IDs (`d-<n>`) under the lock. |
+| `approve` / `reject` | Records a user decision naming the proposal ID (`d-<n>`) and the canonical proposal-body digest (excluding `seq`, `prev`, and `sig`). |
+| `gate` | Records a verification gate attempt and its canonical report digest. |
+| `recover` | Authorizes a new trusted suffix after loss of history trust, naming the recovery reason and replaced pin (or `null`). |
+
+### 3.4 Durable Publication and Chain Verification
+
+- **Publication order:** Durably publish new `.ata/objects/` files before appending to `.ata/log.jsonl`, and never overwrite existing objects. Make objects, log data, and directory entries durable in that order of publication. The durable log line is the commit point for a batch.
+- **Tail handling:** Ignore an unterminated final line in `.ata/log.jsonl` and replace it on the next append. Any other unreadable line, broken `prev` link, or wrong `seq` fails with `invalid_state_file`.
+- **Pin advancement:** Never report a successful write until the external local pin has advanced to the new head.
+- **Load verification:** Verify the entire chain from `seq = 1` and verify that it reaches the pinned head (subject to the recovery rules in Section 4). Verify local HMAC signatures from the start or from the latest authorized `recover` event. A fully authenticated tail may advance an earlier pin after an interrupted update. Any bad signature within the locally trusted suffix fails with `invalid_state_file`.
+
+---
+
+## 4. Recovery (ADR-019)
+
+History trust is lost when any of the following occurs:
+
+- `unknown_key`: no usable local key exists for the enrollment.
+- `rollback`: the repository log stops short of the locally pinned head.
+- `fork`: the log entry at the pinned `seq` has a different digest than the pinned head.
+
+**Consequences of lost trust:**
+- No historical proposal, decision, baseline publication, or gate in the unauthenticated history retains authority.
+- Refuse ordinary log writes and gating with `unverifiable_history`.
+- Read-only diagnostics may inspect historical bytes, but must clearly label them unauthenticated.
+
+**Authorized recovery:**
+- Only the user may explicitly authorize recovery through the local decision channel.
+- The kernel appends a signed `recover` event naming the reason (`unknown_key`, `rollback`, or `fork`) and the replaced pin (or `null`), starting a new trusted suffix.
+- A `recover` event can finish an interrupted pin update only if it verifies for this enrollment and names the still-held pin.
+- Recovery neither activates any contract nor elects any baseline.
+
+---
+
+## 5. Baseline Publication and Baseline-Free Eligibility (ADR-019)
+
+### 5.1 Baseline Publication Rules
+
+- In a fresh enrollment, a scope's first baseline may be recorded without a separate approval.
+- After recovery, **the first baseline publication in each scope requires explicit user approval**, even if the damaged or truncated log shows no earlier baseline.
+- For any approval-required recording:
+  1. The kernel stages the exact candidate baseline object without activating it.
+  2. A `re-record` proposal binds the scope, candidate digest, and the trusted `record` event `seq` being replaced (or `null` if none exists in the trusted suffix after recovery).
+  3. The local review displays the candidate and any available former baseline, clearly marking untrusted data or an unavailable former baseline.
+  4. The subsequent `record` event must cite and consume that approval; under the lock, the kernel rechecks both the candidate digest and the previous `record` reference.
+- Every later replacement of a baseline uses the same approval rule, even when the candidate bytes are identical. No replay or passing comparison can substitute for this approval.
+- Reproduced baselines still require exact reproduction at gate time; passive observed baselines are identified as `observed` ([Verification](verification.md)).
+
+### 5.2 Baseline-Free Eligibility
+
+- An unavailable or untrusted baseline is **not** an absent baseline for `new-requirement`. After recovery, absence of a baseline from the remaining trusted log is also insufficient on its own.
+- For each scenario proposed as baseline-free in a recovered scope:
+  - That exact scenario must have a `new-requirement` rule in the candidate contract.
+  - When approving that exact contract, the user must explicitly confirm treating the named scenario as baseline-free despite incomplete history.
+- If a historical baseline for the scenario is known to exist but is unavailable or unauthenticated, restore or adopt it instead; never reclassify it as absent.
+- Contract exclusions (`out-of-scope`) never authorize baseline-free eligibility.
+
+---
+
+## 6. Contract Approval and Review (ADR-019)
+
+### 6.1 Proposal and Scoping
+
+- Any user, tool, or agent may submit a candidate contract. The kernel validates the document, stores it immutably, and appends a `propose` event for `set-contract` containing `unit` (scope), `reason`, `prior_contract_digest` (`null` on first adoption), and `contract_digest`.
+- The `unit` is the opaque ID of the selected unit under the pinned session; the candidate contract's `scope` must equal it.
+- An exact scenario selector (`selector.scenario`) must resolve against the scenario and point declarations of either the scope's trusted baseline set or a stored scenario record whose address the proposal lists in `scenarios`; nothing else is in scope ([Verification](verification.md)).
+- **Versioning:** First adoption in a trusted history has `prior_contract_digest: null` and may use any positive integer version. Every subsequent revision must increment the active version by exactly `1`. Changing comparison settings (`key_order`, `messages`) is a contract change just like changing a rule.
+
+### 6.2 Local Review Requirements
+
+The local review presentation must show:
+- The scope, old and new contract digests, proposal digest, and field/rule diff.
+- Flagged relaxations: relaxed comparison settings, added or widened `may-differ` permissions and `out-of-scope` exclusions, and removals or replacements that weaken assertions where detectable; show all assertion changes.
+- Warnings for: selectors covering every scenario at a point (omitting `scenario`), whole-point exclusions, permissions or exclusions covering a whole component or whole `result` branch, and selectors widened to an ancestor path.
+- Explicit notice that an `out-of-scope` exclusion also exempts its locations from baseline reproduction at the gate.
+- For initial adoption: the full contract document, all exceptions, and any disabled comparisons.
+- Public projections must never reveal held-out scenario IDs or grant access to private artifacts.
+
+### 6.3 Decision Authority and Lifecycle
+
+- **User-only decisions:** Only the user can `approve` or `reject` through the local decision channel; tools, orchestrators, MCP servers, and other clients cannot decide.
+- Under `.ata/lock`, the kernel rechecks that the reviewed proposal digest matches and that the prior state (`prior_contract_digest`) is still current.
+- The first trusted decision on a proposal is final; if a proposal becomes stale, a new proposal must be submitted.
+- A decision must name the exact trusted proposal (`id` and `proposal_digest`), and only a trusted `approve` activates that candidate contract.
+- The authenticated log approval binding the contract digest serves as the signature on the contract document; there is no stored trusted flag, detached signature, or portable approval.
+- After a move, clone, or recovery, the same contract bytes may be proposed for initial adoption; the user must approve them locally and run the gate again.
+- Any contract change invalidates prior verdicts — even for metadata-only (`x-`) edits — without changing any baseline.
+
+---
+
+## 7. Derived Scope Status (ADR-019)
+
+Scope status is always derived from `.ata/log.jsonl` and current bindings, never read from a stored status field:
+
+| Status | Derivation Rule |
+| --- | --- |
+| `discovered` | Known scope (in latest trusted `discover`) without an active trusted baseline. |
+| `recorded` | Known scope with a trusted active baseline. |
+| `verified` | Only when the **latest** trusted `gate` event for the scope passed and still binds the current inputs, selection, baseline publications, and active approved contract (if any). |
+
+- **Non-vacuity:** A gate whose report evaluates no behavioral assertion (a `preserve` comparison against a baseline, a `must-change` expectation, or a `new-requirement` on a selected point) cannot pass.
+- An eligible baseline-free scope can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` permissions and `out-of-scope` exclusions alone do not qualify.
+- Unverifiable history, loss of trust in the contract a gate bound, a later failed gate, a replaced baseline, or any changed input binding prevents a scope from remaining `verified`.
+- Status outputs must report reasons, including when historical baselines or contracts exist on disk but are untrusted.
+
+---
+
+## 8. Trust Boundaries and Security Assumptions (ADR-019)
+
+- **Authority split:** The kernel evaluates evidence and owns state; the user makes decisions. Tool code (drivers, engines, codecs, translators, harnesses) holds zero decision-making authority within ATA. It affects evidence, and that evidence is only as sound as the code that produced it.
+- **Five independent trust properties:**
+  1. **Provenance:** where the tool code came from.
+  2. **Review:** whether anyone reviewed the code.
+  3. **Approval:** whether the user approved its digest.
+  4. **Integrity:** whether the history recording it is intact.
+  5. **Isolation:** whether execution ran isolated from the baseline and the original implementation.
+  None of these properties implies another, and neither pre-installing code nor writing it during the session settles any of them.
+- **Limits of digest binding:** Binding declared implementations and inputs by digest does not attest what an unconfined engine actually executed, nor whether it observed completely or honestly. A report whose digest matches a locally trusted `gate` event establishes what the kernel evaluated in that attempt, not that an unconfined engine ran every input without fabrication or hidden retries.
+- **Local key protection and isolation:** An agent running with unrestricted access as the same OS user can read the local HMAC key, edit the external pin, or impersonate the user; keep agents away from those capabilities when the guarantee matters. Session scope ([Tool Protocol](tool-protocol.md)) separates configuration, not privilege — it is not security isolation.
+- **Sensitive data:** Captured observations can contain sensitive values; review recorded objects before committing them to version control.

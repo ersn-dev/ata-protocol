@@ -1,0 +1,249 @@
+# ATA Tool Protocol, Transports, and Agent Context
+
+- **Status:** Accepted
+- **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-028
+
+This specification defines how external migration tools, scenario engines, drivers, and agent harnesses integrate with ATA. The shared manifest format, wire protocols, evidence binding rules, and agent context envelope are open-standard contracts; shipped runtime defaults, shortcuts, and templates are implementation capabilities addressed by command or path, never by names built into a single runtime.
+
+---
+
+## 1. Architecture and Transports (ADR-002, ADR-025)
+
+A tool is a logical unit defined by a manifest, not a single process. Its components may be separate programs written in any language on any platform; ATA executes only the commands explicitly referenced by the trusted manifest.
+
+| Channel | Transport | Purpose |
+| --- | --- | --- |
+| Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, context contributions, diagnostics, planning, switching, and scenario engine / verifier invocations. Requires no JSON-RPC server or SDK. |
+| Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by a Scenario Engine for scenario execution (`batch` or `sequence`). This is engine–driver traffic, not kernel-to-plugin traffic. |
+| Agent front-end | MCP (Model Context Protocol) | Exposes read-only context (`ata_context`) and non-deciding migration operations to AI agents. Workflows may also call the public kernel and runtime APIs directly. |
+
+---
+
+## 2. Tool Manifest (ADR-018, ADR-025)
+
+The host uses a manifest selected through trusted user configuration. It must not automatically discover or execute manifests found inside a checkout and must execute only explicitly referenced commands.
+
+### 2.1 Top-Level Members
+
+| Member | Meaning |
+| --- | --- |
+| `schema` | Must be `"urn:ata-protocol:schema:manifest:0"`. |
+| `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
+| `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
+| `operations` | Required `discover` and `prepare`; optional `context`, `diagnose`, `plan`, `switch`. Each entry declares its composition `mode` and how it runs. |
+| `components.drivers` | How to execute scenarios on `original` and `port`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the engine and driver) in addition to the shared component entry fields. |
+| `components.generators`, `components.verifiers` | Named component entries for scenario inputs or additional checks. Neither can select scenarios, approve decisions, or issue verdicts. |
+| `components.engines`, `components.engine` | Named execution implementations and the key of the selected engine; specify both or neither. |
+| `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
+| `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring at most one final LF or CRLF. Use the exact same resolved executable for the check and subsequent calls. |
+
+### 2.2 Component Entries and Bindings
+
+Entries under `components` carry `version`, `command`, `files`, optional `inputs`, and optional `slots`:
+
+- `files` lists implementation binding keys (from top-level `files`).
+- `inputs` lists keys from `files`, `lock_files`, and prepared `artifacts`, defaulting each list to empty.
+- The host passes the implementation files and declared inputs as `bindings`: separate `files`, `lock_files`, and `artifacts` maps from local keys to resolved absolute paths.
+- The host passes `slots` (or `{}` if omitted) unchanged.
+
+### 2.3 Naming, Envelopes, and Value Encoding
+
+- Tool, component, slot, and binding names must match the whole pattern `^[a-z0-9][a-z0-9._-]*$`.
+- Versioned object envelopes permit `x-` extension members using the same name pattern after `x-` (`^x-[a-z0-9][a-z0-9._-]*$`). Named maps (such as `files` or `components.verifiers`) contain entries, not extension metadata. Extensions confer no authority.
+- Program data uses the canonical value encoding defined in ADR-015, not plain configuration JSON.
+- Readers must reject duplicate JSON object members and must support the ADR-015 nesting depth floor inside envelopes.
+
+### 2.4 Portable Paths, Process Launch, and Line Endings
+
+- **Direct execution:** Launch every argument vector directly without a shell or string interpolation. Run manifest commands with the manifest directory as their working directory.
+- **Portable relative paths:** Paths in manifest `files` and `lock_files`, in command arguments that name bound files, in `prepare` artifacts, and any paths read from `slots` must be relative paths whose segments are nonempty, separated by a single `/`, and contain no `\`, `:` or NUL; no segment may be `.`.
+  - `..` segments are allowed **only** in manifest paths and resolve lexically against the manifest directory.
+  - Paths returned in tool replies must contain no `..` segments and must stay within their base directory.
+  - Readers must reject any other path spelling.
+- **Executable resolution:** A command's executable (argv element 0) is treated as a path if and only if it contains `/`; otherwise it is a bare name searched only in the absolute entries of the session's `PATH` for a directly executable file (on Windows, `.exe` or `.com`). Batch files must not be launched. All remaining arguments pass verbatim. File paths in commands or `slots` must refer to bound files.
+- **Host-sent absolute paths:** Absolute paths sent by the host (`root`, `out`, `bindings`) are native paths encoded as UTF-8. Tools treat them as opaque strings, and a host must refuse any path it cannot encode as UTF-8.
+- **Dependencies:** The tool manages its own environment and dependencies using its own package manager and lock files. ATA resolves nothing and installs nothing. Prerequisite checks (`required_commands`) verify command identity and availability; they do not verify file integrity.
+- **Line endings:** Manifests and wire messages carry no host-specific path or line-ending convention, so a single manifest serves every platform. Bound files are hashed as raw bytes: a checkout that converts line endings binds a different revision, so repositories must fix the line endings of bound files (for example, via `.gitattributes`).
+
+---
+
+## 3. Tool Operations (ADR-018, ADR-025)
+
+An operation belongs to the protocol only when something outside the tool must invoke it or consume its output at a predictable point; internal concerns such as type mapping, bridge generation, and migration strategy remain inside the tool.
+
+### 3.1 Framing, Request Envelope, and Replies
+
+- **Framing:** Write one UTF-8 JSON object to stdin and close stdin; read one UTF-8 JSON object from stdout. Stderr is diagnostic only. The manifest schema version fixes the request and reply format.
+- **Request fields:** Requests carry `operation`, `session`, and the selected `unit` when applicable (`prepare` requires `unit`).
+  - `session` contains absolute paths `root` (repository root) and `out` (target workspace), plus opaque side IDs `original` and `target` whose meanings are pinned at enrollment ([State and Trust](state-and-trust.md)).
+  - `discover` receives the target before unit selection and may explicitly refuse it. Tools must never infer side IDs from driver names or languages. Operations receive the session's other side, making target-specific analysis legitimate.
+- **Reply & failure rules:** Successful process exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}` (for example, `unsupported-target`). Timeout, nonzero exit code, malformed JSON, or invalid reply payloads fail the operation immediately without fallback.
+
+### 3.2 Composition Modes
+
+| Mode | Behavior |
+| --- | --- |
+| `default` | Run the runtime-supplied `command` named explicitly by argument vector, never by a runtime-specific built-in selector. |
+| `own` | Run the tool's declared `command` without a default. |
+| `refine` | Run the default `base` first. Pass the tool's `command` the original request augmented with `default_output` (the validated `ok` payload). The command returns the replacement payload. Refuse if either stage fails. |
+| `refine` with `append` | Valid for `context` only: append the bound UTF-8 text file named by `append` to the default contribution instead of running a refinement command. |
+
+### 3.3 Operation Contracts
+
+| Operation | Requirement | Success Payload (`ok`) and Semantics |
+| --- | --- | --- |
+| `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. An IDL is a separate optional tool artifact (ADR-017). |
+| `prepare` | Required | `{"artifacts":{...}}` mapping binding names to paths relative to `session.out`. Must name every prepared output used for execution or evidence. Optional `port_artifact` designates a key from `artifacts` for the port executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
+| `context` | Optional | A contribution to the ATA agent context envelope in the contribution shape below. |
+| `diagnose` | Optional | Structured findings in the contribution shape below. |
+| `plan` | Optional | Proposal contributions in the contribution shape below. There is no standard strategy or plan language. |
+| `switch` | Optional | `{}`, acknowledging a tool-side action; confers neither approval nor any change to verification status. |
+
+**Operation invariants:**
+- Omitted optional operations are unavailable; ATA agent context does not depend on a tool providing a `context` operation.
+- Before starting requested work, refuse missing or incompatible requirements explicitly and name what is unsupported; there is no generic fallback that makes an unsupported migration appear supported.
+- Discovery does not require drivers.
+- Run only the selected engine, and do not skip configured inputs or checks the work calls for.
+- Before use, validate prepared outputs and reject ambiguous artifact resolution; bind what actually runs.
+
+### 3.4 Tool Contributions (`context`, `diagnose`, `plan`)
+
+- `context`, `diagnose`, and `plan` commands receive the ordinary operation request; `context` also receives `unit` and `context` (the read-only `ata.agent-context/0` envelope). A `refine` command additionally receives `default_output`.
+- All modes return `{"ok":{...}}` using the same contribution shape:
+  - Optional `items`: envelope items without `id` or `source`, using local category names; each entry has `severity` (`error`, `warning`, or `info`), `category`, and `message`.
+  - Optional `text`: an array of strings.
+  - Optional `data`: a JSON object in the tool's namespace.
+- Composition outcome: `default` uses the default contribution; `own` uses the tool's contribution; `refine` uses the replacement contribution (or the base contribution plus appended text).
+- **Non-interference and authority:** No mode can replace ATA's envelope or alter ATA's fields or items. The host stamps `source` (`tool:<name>`) and deterministic item `id`s, namespaces item categories (`tool:<name>/<local>`) and `data`, and merges the contribution without modifying ATA data.
+- A failed, malformed, or oversized contribution is an explicit error, never silent truncation or omission. Contributions are advisory suggestions, never evidence or approvals.
+
+---
+
+## 4. Scenario Engine and Driver Protocol (ADR-002, ADR-018)
+
+### 4.1 Engine Invocation and Framing
+
+The host invokes the selected engine once per side and scenario selection, using the one-shot operation command framing and failure rules (Section 3.1). The kernel supplies the frozen ordered `{scenario_id, body}` list and receives the reply; the kernel does not supply execution configuration.
+
+- **Engine request:**
+  - `schema`: `"urn:ata-protocol:schema:engine-request:0"`
+  - `side`: `"original"` or `"port"`
+  - `scenarios`: ordered array of `{scenario_id, body}`
+  - `slots` and `bindings`: the engine's configured slots and resolved bindings
+  - `driver`: `{name, version, execution, command, cwd, root, slots, bindings}`, where `command` is the resolved argument vector (with absolute executable), `cwd` is an absolute path, and `root`, `slots`, and `bindings` are for driver initialization. The engine runs `command` directly in `cwd` and the session environment.
+- **Engine reply:** `{"ok":{"observations":[...],"failures":[...]}}` or a command error.
+  - Observations use the canonical format in ADR-016.
+  - Each failure entry is `{scenario_id, reason}` with no observations for that scenario.
+  - Reject replies containing unassigned or repeated failure IDs, or any failure accompanied by observations for the same scenario.
+  - A failed engine invocation leaves all its assigned points `not-run` ([Verification](verification.md)).
+  - A valid reply covers every assigned scenario, but is not itself a completeness claim: every planned point of an assigned scenario without a usable record in that reply is `missing` (carrying the failure reason when the reply reports that scenario as failed).
+- **Confidentiality:** Engine requests must exclude baselines, expectations, held-out arm labels, pool provenance, and comparison policy.
+
+### 4.2 Driver JSON-RPC 2.0 Transport
+
+The engine launches a driver process for one side of one session. Drivers speak JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout:
+- Writers terminate each message with `\n` (LF); readers split on LF only (a preceding `\r` is JSON whitespace). Stderr is diagnostic only.
+- Only one request may be in flight at a time. Each reply must match the request `id` and contain exactly one of `result` or `error`.
+- A malformed reply, premature EOF, or timeout fails the call and terminates the driver connection; a valid JSON-RPC `error` fails the call.
+- The first call on every driver connection must be `initialize`.
+
+### 4.3 Driver JSON-RPC Methods
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `initialize` | Offered `protocols`, `side`, absolute `root` for driver-local relative paths, `slots` passed unchanged (or `{}`), and `bindings` (`files`, `lock_files`, `artifacts` maps from local keys to resolved absolute paths, restricted to this driver). | Selected `protocol`, driver `name`, `version`, `execution`, supported `observations`. |
+| `execute` | Under `ata-driver/0` (`batch`): `scenarios`, the assigned array of `{scenario_id, body}`. | `observations` and `failures` in the engine reply shapes above. |
+| `begin` | Under `ata-driver-sequence/0` (`sequence`): `scenario_id` and `step_count` (positive length of the scenario's `steps` array). Starts fresh driver-managed scenario state; at most one scenario may be active. | `null`. |
+| `step` | Under `ata-driver-sequence/0` (`sequence`): `scenario_id`, `index` (zero-based consecutive step index), `step` (the ADR-016 step), and `points` (point names mapped to their declared `components` arrays, empty if none are anchored at this step). | `{"observations":[...]}` for exactly those points, captured after executing this step, or `{"failure":{"reason":"…"}}` if the scenario cannot continue. |
+| `shutdown` | `{}` | `null`, followed by a successful process exit. |
+
+### 4.4 Driver Negotiation and Execution Semantics
+
+- The engine offers a protocol matching the declared `execution` shape and validates the `initialize` response against the manifest: negotiated `protocol`, driver `name` and `version`, `execution` shape, and declared `observations` capabilities.
+- A capability negotiated in `initialize` never enables observation names omitted from the manifest.
+- Under `ata-driver-sequence/0`:
+  - The driver retains state across steps of an active scenario, captures observations for anchored points before accepting the next step, and discards scenario state upon completing the last step or upon a scenario failure.
+  - Observations are buffered until the scenario completes; on a scenario failure, discard its buffered captures and return a `failures` entry with `scenario_id` and `reason`.
+  - Steps sent out of order or outside an active scenario are JSON-RPC protocol errors, not requests to retry or reset.
+  - A `step` `observations` result that omits a point anchored at that step or adds any unanchored point is a protocol error; a `failure` result stays scenario-local.
+- Only the engine and driver interpret `steps` or negotiated shape names; the kernel remains agnostic to execution shape.
+- A target program exception during scenario execution may be reported inside `result.error` (ADR-016). A call-wide driver failure must be returned as a JSON-RPC `error` and fails the entire engine invocation rather than returning a successful reply with scenario failures.
+
+---
+
+## 5. Configuration, Session Scope, and Evidence Binding (ADR-018, ADR-025)
+
+### 5.1 Shared Slot Configuration
+
+`slots` is the wire field for implementation-local configuration, not a universal hook mechanism. Only two driver settings carry shared standard semantics:
+
+- `value_codec`: selects a binding key in the driver's `files` (resolved through `bindings.files`) for native ↔ ADR-015 value conversion. The driver documents its codec ABI and the default behavior when `value_codec` is omitted. If the selected codec (configured or default) fails to load or cannot represent a required value, the driver must fail rather than falling back to another codec.
+- `observations`: declares supported observation component names (`result`, `args_after`, `stdout`, or `x-` extensions; ADR-016). Omitting `observations` declares no supported observations.
+
+### 5.2 Session Scope
+
+Composition is resolved per tool and per session from that tool's manifest. Each instance receives only its own configuration and bindings. A driver reused across concurrent sessions must not share a process or mutable codec state between them. Session scope separates behavior, not privilege: it does not provide security isolation.
+
+### 5.3 Canonical Digests and Evidence Binding
+
+- All digests use `sha256:` followed by 64 lowercase hexadecimal digits.
+- Hash JSON artifacts over the canonical text defined in ADR-015 item 9, and hash non-JSON files over their raw bytes.
+- A component's `{name, version, digest}` identity uses the declared driver `name` or the named component's map key. Compute its `digest` over the canonical JSON map from the component's listed `files` binding keys to their file digests (even when there is only one file), including both implementations and active extensions.
+- Bind evidence to the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components.
+- Binding role names project as follows:
+  - File bindings: `file.<key>`
+  - Lock file bindings: `lock.<key>`
+  - Prepared artifact bindings: `prepared.<key>`
+  - Reserved semantic roles: `manifest`, `contract`, `baseline-set`, `port-artifact`, `scenario-pool`.
+- If execution uses a prepared port executable or native artifact, `prepare` must designate it via `port_artifact` so the host also binds its byte digest under `port-artifact`. Refuse any missing, unresolved, or inconsistent designation.
+- A named contract file's byte digest never replaces the approved contract's canonical digest.
+- Refuse role collisions and unresolved references before process launch or, for prepared artifacts, before use.
+- Any binding that changes during collection invalidates that run; any binding that changes later invalidates the evidence that depended on it.
+- Bindings identify required inputs; they do not by themselves prove that an unconfined engine actually executed them, loaded them, or avoided hidden retries.
+
+---
+
+## 6. Agent Context Envelope, `ata_context`, and Launcher Invocation (ADR-002, ADR-028)
+
+### 6.1 Agent Context Envelope (`ata.agent-context/0`)
+
+Workflows and MCP clients deliver migration context as a harness-independent JSON envelope with schema `urn:ata-protocol:schema:agent-context:0` and `format: "ata.agent-context/0"`.
+
+| Field | Semantics |
+| --- | --- |
+| `format` | Must be `"ata.agent-context/0"`. |
+| `unit` | Nonempty identifier of the selected unit. |
+| `counterpart` | `{original, port}` pinned session side identities. |
+| `phase` | `"work"` or `"review"`. |
+| `status` | Derived unit status: `"discovered"`, `"recorded"`, or `"verified"`. |
+| `items` | Ordered array of findings. Each item has `id`, `source` (`"ata"` or `"tool:<name>"`), `severity` (`"error"`, `"warning"`, or `"info"`), `category` (`<source>/<local>`), `message`, and optional `contract` (`{category, result}`), `location`, `evidence` (array of `{role, value}` distinguishing `"baseline"`, `"expectation"`, and `"port"`), and `x-` extensions. |
+| `text` | Array of `{source, body}` entries. |
+| `data` | Object keyed by source namespace (`"ata"` or `"tool:<name>"`). |
+
+- **Locations:** An observation `location` identifies the `scenario` (`scenario_id`), `observation` (point name), and `path` using the point-qualified path syntax in [Verification](verification.md). File locations and references are relative to the repository root.
+- **Projection and confidentiality:** ATA builds its portion of the envelope from the kernel's read-only visible projection and the relevant target workspace state after partitioning. Context and other agent-facing results must never expose unreleased held-out inputs, held-out observations, or references that resolve to them.
+- **Tool integration:** When configured, the tool's `context` operation receives this ATA-constructed envelope as `context` and returns a contribution (Section 3.4). Tool contributions are merged into `items`, `text`, and `data` under `tool:<name>`; no tool contribution can replace or alter ATA's fields or items.
+- **Cross-harness determinism:** Identical logical inputs must produce the exact same canonical envelope bytes across harnesses. Harness identity, wall-clock timestamps, process IDs, and invocation details are never inputs to the envelope.
+
+### 6.2 `ata_context` MCP Tool
+
+Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across harnesses. MCP exposes no user decision authority (approval, rejection, and history recovery exist only on the local user decision channel).
+
+### 6.3 Launcher Invocation (Reference Orchestrator Interface)
+
+When an orchestrator invokes an external agent launcher for one port attempt, it runs the launcher command directly from the repository root (without inheriting legacy task variables such as `ATA_UNIT`, `ATA_TARGET_WORKSPACE`, or `ATA_CONTEXT_DELIVERY_LOG`):
+
+- **Request on stdin:** Canonical JSON object with:
+  - `format`: `"ata.agent-invoke/0"`
+  - `unit`: target unit ID
+  - `workspace`: repository-relative target workspace path
+  - `mcp`: `{"command": [...], "cwd": ".", "env": {...}}` specifying how the launcher starts ATA's MCP server
+  - `instruction`: agent prompt instructing it to call `ata_context` for `unit` first and work within the target workspace without editing `.ata/`
+  - `deadline_s`: positive integer per-attempt timeout in seconds
+- **Reply on stdout:** JSON object with:
+  - `format`: `"ata.agent-invoke-result/0"`
+  - `outcome`: `"finished"` or `"failed"`
+  - `agent`: `{"cli": "...", "cli_version": "...", "model": "..."}` (nonempty strings without NUL)
+  - `transcript`: nonempty launcher-reported transcript reference
+
+Launcher outcomes and provenance are recorded outside kernel state; they carry no verification authority and do not establish a gate verdict.

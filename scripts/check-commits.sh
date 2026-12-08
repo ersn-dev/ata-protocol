@@ -5,7 +5,7 @@ set -euo pipefail
 
 range=${1:?usage: scripts/check-commits.sh <rev-range>}
 subject_re='^(feat|fix|docs|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: ([^ .]|[^ ].*[^.])$'
-spec_re='^(schemas/|conformance/)'
+spec_re='^(schemas/|conformance/|docs/spec/)'
 fail=0
 
 for c in $(git rev-list --reverse --no-merges "$range"); do
@@ -21,8 +21,9 @@ for c in $(git rev-list --reverse --no-merges "$range"); do
 
   changed=$(git diff-tree --root --no-commit-id --name-only -r "$c")
   if grep -qE "$spec_re" <<<"$changed"; then
+    issues=$(grep -oE '^Refs: #[0-9]+$' <<<"$trailers" || true)
     adrs=$(grep -oE '^Refs: ADR-[0-9]{3}$' <<<"$trailers" | grep -oE '[0-9]{3}' || true)
-    [ -n "$adrs" ] || err "touches the spec; add a 'Refs: ADR-NNN' trailer"
+    [ -n "$issues" ] || [ -n "$adrs" ] || err "touches the spec; add a 'Refs: #N' or 'Refs: ADR-NNN' trailer"
     for n in $adrs; do
       git ls-tree -r --name-only "$c" docs/adr | grep -q "^docs/adr/$n-" \
         || err "Refs: ADR-$n has no docs/adr/$n-*.md at this commit"
