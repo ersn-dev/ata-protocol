@@ -1,7 +1,7 @@
 name: RFC / Spec Proposal
 description: Propose a change to the ATA specification, schemas, or architecture
 title: "[RFC]: "
-labels: ["rfc"]
+labels: ["type:arch"]
 body:
   - type: textarea
     id: goal

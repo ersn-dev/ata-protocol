@@ -75,15 +75,17 @@ for either tested tier.
 | Target | Native checks observed | Configured native CI set |
 | --- | --- | --- |
 | Linux x86_64 | Tier 2: full checks passed locally and in hosted CI | Full |
-| Linux ARM64 | Not yet run natively | Full |
+| Linux ARM64 | Tier 2: full checks passed in hosted CI | Full |
 | Windows x86_64 | Tier 3: native core checks passed in hosted CI | Core |
-| Windows ARM64 | Cross-check only | Core |
-| macOS x86_64 and ARM64 | Cross-check only | Core |
+| Windows ARM64 | Tier 3: native core checks passed in hosted CI | Core |
+| macOS ARM64 | Tier 3: native core checks passed in hosted CI | Core |
+| macOS x86_64 | Cross-check only | Core |
 
-PR #11 run `47708374988` at `e05b10f` passed the Linux and Windows x86_64 checks shown
-above, four Windows/macOS cross-Clippy targets, the Rust MSRV check and per-commit
-checks. `Core` runs the types, kernel, comparison and filesystem-store tests plus the
-independent JavaScript conformance checks; it does not run the full runtime suite.
+The `main` push run `48132921351` at `e3b2120` (2026-12-08) passed the Linux x86_64 and
+Linux ARM64 full checks, Windows x86_64, Windows ARM64, and macOS ARM64 native core checks,
+four Windows/macOS cross-Clippy targets, and the Rust MSRV check. `Core` runs the types,
+kernel, comparison and filesystem-store tests plus the independent JavaScript conformance
+checks; it does not run the full runtime suite.
 
 Private PRs run the Linux x86_64 and Windows x86_64 native sets. Pushes to `main` add
 Linux ARM64, macOS ARM64 and Windows ARM64; the schedule exercises all six. Public PRs

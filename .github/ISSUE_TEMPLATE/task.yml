@@ -1,7 +1,7 @@
 name: Task
 description: Track a concrete implementation, bug fix, or hygiene task
 title: "[Task]: "
-labels: ["task"]
+labels: ["type:impl"]
 body:
   - type: textarea
     id: goal

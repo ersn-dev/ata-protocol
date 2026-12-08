@@ -1,7 +1,7 @@
 name: Research / Investigation
 description: Investigate a question, prototype, or trade-off before committing to a design
 title: "[Research]: "
-labels: ["research"]
+labels: ["type:research"]
 body:
   - type: textarea
     id: goal

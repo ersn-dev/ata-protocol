@@ -37,6 +37,11 @@ gh issue list --state open --label status:active
 gh issue list --state open --label priority:now
 ```
 
+Canonical labels: type (`type:impl`, `type:arch`, `type:research`, `type:audit`, `type:probe`),
+status (`status:active`, `status:blocked`), priority (`priority:now`, `priority:next`), and
+PR-only `trivial`. Issue templates under `.github/ISSUE_TEMPLATE/` apply the matching `type:*`
+label automatically.
+
 Issue bodies hold living context (current state, scope, open questions). Use comments only for
 decisions, milestones, and review summaries—never as session diaries.
 
