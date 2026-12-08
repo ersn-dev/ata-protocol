@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# Adds the committer's DCO sign-off (CONTRIBUTING.md#trailers). Enable once per clone:
-#   git config core.hooksPath .githooks
+# Adds the committer's DCO sign-off (CONTRIBUTING.md#trailers) and rejects AI-attribution lines.
+# Enable once per clone: git config core.hooksPath .githooks
 set -euo pipefail
+
+if grep -v '^#' "$1" | grep -qiE '(^[[:space:]]*co-authored-by:.*(claude|gpt|gemini|copilot|anthropic|openai)|^[[:space:]]*assisted-by:|generated with([[:space:]]|$))'; then
+  echo "commit-msg: AI attribution lines are not allowed" >&2
+  exit 1
+fi
+
 ident=$(git var GIT_COMMITTER_IDENT | sed 's/> .*/>/')
 git interpret-trailers --in-place --if-exists addIfDifferent --trailer "Signed-off-by: $ident" "$1"

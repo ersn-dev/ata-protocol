@@ -1,0 +1,33 @@
+name: Task
+description: Track a concrete implementation, bug fix, or hygiene task
+title: "[Task]: "
+labels: ["task"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What outcome is needed and why?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope / Non-goals
+      description: What is in scope and what is explicitly out of scope?
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Relevant files, constraints, findings, and links (keep updated as work progresses).
+    validations:
+      required: false
+  - type: textarea
+    id: exit_criteria
+    attributes:
+      label: Exit criteria
+      description: Observable checks or behaviors that verify this task is complete.
+    validations:
+      required: true

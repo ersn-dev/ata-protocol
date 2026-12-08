@@ -46,7 +46,7 @@ LEDGER_CONTRACT = {
 LEDGER_REASON = "H12 ledger: compare error classes, not implementation-specific messages"
 # Wrong ports: (tool, label, old text, new text, caught?) applied to the port module. The pound
 # factor is unreachable: the codec stores quantities in SI base units, so a decoded input is
-# always in kg and the port's `lb` branch never runs (notes/p2a-h12.md).
+# always in kg and the port's `lb` branch never runs.
 MUTANTS = [
     ("h12-ledger", "split-remainder-last", "share + (i < rest)", "share + (i >= parts - rest)", True),
     ("h12-ledger", "pound-factor", '"lb": 453.59237', '"lb": 453.6', False),

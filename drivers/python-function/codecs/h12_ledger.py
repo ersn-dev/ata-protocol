@@ -12,7 +12,7 @@ inputs are this codec's `Money` / `Quantity`, which offer the same attributes.
 Money is compared by canonical equality: `amount` is the exact decimal value with trailing
 zeros removed (`12.50` and `12.5` and 1250 cents are one value), `-0` is `0`.
 
-A quantity needs tolerant comparison, which an encoding cannot give (notes/p2a-h12.md). The
+A quantity needs tolerant comparison, which an encoding cannot give. The
 codec approximates it: the magnitude is converted to the SI base unit of its dimension and
 rounded to 12 significant digits (correctly rounded, half even), so unit choice and float
 noise below that precision vanish, except where the noise straddles a rounding boundary.
