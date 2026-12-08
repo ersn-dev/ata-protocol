@@ -1,16 +1,17 @@
 //! Migration contracts (ADR-020, ADR-027) and the shared `<point>:<path>` selector syntax.
 //!
-//! This kernel implements `preserve` (implicit), `must-change` and `out-of-scope`. A document
-//! with `may-differ` or `new-requirement` rules is refused explicitly rather than half-applied.
+//! Supports `preserve` (implicit), `may-differ`, `out-of-scope`, `must-change`, and
+//! `new-requirement` (with optional baseline-free scenarios carried in `x-scenarios`).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde_json::Value as Json;
 
-use crate::json::{self, object, string};
+use crate::json::{self, array, object, string};
 use crate::scenario::fields;
 use crate::scenario::{
-    Component, OBSERVATION, Observation, Outcome, is_component_name, is_digest, is_name,
+    Component, OBSERVATION, Observation, Outcome, Scenario, is_component_name, is_digest, is_name,
 };
 
 use crate::value::{
@@ -20,14 +21,28 @@ use crate::value::{
 /// Schema id of a migration contract document.
 pub const SCHEMA: &str = "urn:ata-protocol:schema:contract:0";
 
-const CONTRACT: Shape = Shape::Object(
+const SCENARIO_BODY: Shape = Shape::Object(
     &[(
-        "rules",
-        Shape::Object(
-            &[],
-            &Shape::Object(&[("expected", OBSERVATION)], &Shape::Plain),
-        ),
+        "steps",
+        Shape::Array(&Shape::Object(&[("input", Shape::Value)], &Shape::Plain)),
     )],
+    &Shape::Plain,
+);
+
+const CONTRACT: Shape = Shape::Object(
+    &[
+        (
+            "rules",
+            Shape::Object(
+                &[],
+                &Shape::Object(&[("expected", OBSERVATION)], &Shape::Plain),
+            ),
+        ),
+        (
+            "x-scenarios",
+            Shape::Array(&Shape::Object(&[("body", SCENARIO_BODY)], &Shape::Plain)),
+        ),
+    ],
     &Shape::Plain,
 );
 
@@ -56,13 +71,13 @@ impl Default for CompareSettings {
 pub enum Category {
     /// Compare against the baseline (implicit).
     Preserve,
-    /// Permitted difference (not implemented here).
+    /// Permitted difference below the point root.
     MayDiffer,
     /// Excluded from comparison.
     OutOfScope,
     /// Compare against an approved expectation.
     MustChange,
-    /// Baseline-free requirement (not implemented here).
+    /// Baseline-free requirement on a point root.
     NewRequirement,
 }
 
@@ -362,13 +377,13 @@ pub(crate) fn resolve<'a>(observation: &'a Observation, segments: &[Segment]) ->
 pub struct Rule {
     /// Stable rule id.
     pub id: String,
-    /// `out-of-scope` or `must-change`.
+    /// `may-differ`, `out-of-scope`, `must-change` or `new-requirement`.
     pub category: Category,
     /// Exact scenario, when selected.
     pub scenario: Option<String>,
     /// Parsed selector path.
     pub path: Path,
-    /// The approved expectation for `must-change`.
+    /// The approved expectation for `must-change` or `new-requirement`.
     pub expected: Option<Observation>,
     /// The canonical expectation, including metadata, for reports.
     pub expected_json: Option<Json>,
@@ -392,6 +407,8 @@ pub struct Contract {
     pub compare: CompareSettings,
     /// Rules in id order.
     pub rules: Vec<Rule>,
+    /// Optional baseline-free scenarios declared in `x-scenarios`.
+    pub scenarios: Vec<Scenario>,
     canonical: String,
 }
 
@@ -403,6 +420,7 @@ impl Contract {
             version: 0,
             compare: CompareSettings::default(),
             rules: Vec::new(),
+            scenarios: Vec::new(),
             canonical: String::new(),
         }
     }
@@ -492,6 +510,24 @@ impl Contract {
                 }
             }
         }
+        let mut scenarios = Vec::new();
+        if let Some(entries) = members.get("x-scenarios") {
+            let list = array(entries).map_err(|err| error("$.x-scenarios", err.reason))?;
+            let mut seen = BTreeSet::new();
+            for (index, entry) in list.iter().enumerate() {
+                let at = format!("$.x-scenarios[{index}]");
+                let scenario = Scenario::from_json(entry).map_err(|err| error(&at, err.reason))?;
+                if !seen.insert(scenario.scenario_id.clone()) {
+                    return Err(error(
+                        &at,
+                        format!("duplicate scenario {}", scenario.scenario_id),
+                    ));
+                }
+                scenarios.push(scenario);
+            }
+            validate_x_scenarios(&rules, &scenarios)
+                .map_err(|reason| error("$.x-scenarios", reason))?;
+        }
         let canonical = canonical_document(json, &CONTRACT).map_err(|reason| error("$", reason))?;
         if rules.iter().any(|rule| rule.expected.is_some()) {
             let mut document = json::parse(&canonical)?;
@@ -506,6 +542,7 @@ impl Contract {
             version,
             compare,
             rules,
+            scenarios,
             canonical,
         })
     }
@@ -536,13 +573,10 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
         }
     }
     let category = match members.get("category").and_then(Json::as_str) {
+        Some("may-differ") => Category::MayDiffer,
         Some("out-of-scope") => Category::OutOfScope,
         Some("must-change") => Category::MustChange,
-        Some(name @ ("may-differ" | "new-requirement")) => {
-            return Err(format!(
-                "category {name:?} is not implemented by this kernel (P4 supports preserve, must-change and out-of-scope)"
-            ));
-        }
+        Some("new-requirement") => Category::NewRequirement,
         Some("preserve") => return Err("preserve is implicit and cannot be a rule".into()),
         _ => return Err("unknown or missing category".into()),
     };
@@ -569,12 +603,21 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
     if path.segments.last() == Some(&Segment::Message) && !settings.messages {
         return Err("a message selector is invalid while messages are not compared".into());
     }
+    if category == Category::MayDiffer && path.segments.is_empty() {
+        return Err("may-differ cannot select a whole point root".into());
+    }
+    if category == Category::NewRequirement && !path.segments.is_empty() {
+        return Err("new-requirement must select a whole point root".into());
+    }
     let expected = match (category, members.get("expected")) {
-        (Category::MustChange, Some(expected)) => {
+        (Category::MustChange | Category::NewRequirement, Some(expected)) => {
             if scenario.is_none() {
-                return Err("must-change requires an exact scenario".into());
+                return Err(format!("{} requires an exact scenario", category.as_str()));
             }
             let observation = Observation::from_json(expected).map_err(|err| err.to_string())?;
+            if observation.result.is_none() && observation.values.is_empty() {
+                return Err("expected observation must not be empty".into());
+            }
             match select(&observation, &path.segments) {
                 Ok(Some(Selected::Message(None))) | Ok(None) => {
                     return Err("the asserted path does not resolve in expected".into());
@@ -592,8 +635,12 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
             }
             Some(observation)
         }
-        (Category::MustChange, None) => return Err("must-change requires expected".into()),
-        (_, Some(_)) => return Err("only must-change rules carry expected".into()),
+        (Category::MustChange | Category::NewRequirement, None) => {
+            return Err(format!("{} requires expected", category.as_str()));
+        }
+        (_, Some(_)) => {
+            return Err("only must-change and new-requirement rules carry expected".into());
+        }
         (_, None) => None,
     };
     Ok(Rule {
@@ -609,4 +656,53 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
 /// An `x-` metadata member name: `x-` followed by the shared name pattern.
 pub(crate) fn is_extension_member(name: &str) -> bool {
     name.strip_prefix("x-").is_some_and(is_name)
+}
+
+fn validate_x_scenarios(rules: &[Rule], scenarios: &[Scenario]) -> Result<(), String> {
+    for scenario in scenarios {
+        let id = scenario.scenario_id.as_str();
+        let points = scenario.points();
+        let has_requirement = rules.iter().any(|rule| {
+            rule.category == Category::NewRequirement && rule.scenario.as_deref() == Some(id)
+        });
+        if !has_requirement {
+            return Err(format!(
+                "baseline-free scenario {id} lacks a new-requirement rule"
+            ));
+        }
+        for rule in rules
+            .iter()
+            .filter(|rule| rule.scenario.as_deref() == Some(id))
+        {
+            if !points.iter().any(|point| point.name == rule.path.point) {
+                return Err(format!(
+                    "rule {:?} selects undeclared point {:?} on scenario {id}",
+                    rule.id, rule.path.point
+                ));
+            }
+            if !(rule.category == Category::NewRequirement
+                || (rule.category == Category::OutOfScope && rule.path.segments.is_empty()))
+            {
+                return Err(format!(
+                    "rule {:?} ({}) requires a baseline and cannot target baseline-free scenario {id}",
+                    rule.id,
+                    rule.category.as_str()
+                ));
+            }
+        }
+        for point in &points {
+            let covered = rules.iter().any(|rule| {
+                rule.applies(id, &point.name)
+                    && (rule.category == Category::NewRequirement
+                        || (rule.category == Category::OutOfScope && rule.path.segments.is_empty()))
+            });
+            if !covered {
+                return Err(format!(
+                    "baseline-free scenario {id} point {:?} requires a new-requirement or root out-of-scope rule",
+                    point.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }

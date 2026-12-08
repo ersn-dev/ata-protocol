@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
-use ata_types::compare::{Comparator, CompareReport, CompareRequest};
+use ata_types::compare::{Comparator, CompareReport, CompareRequest, PlannedPoint};
 use ata_types::contract::{Category, Contract, Segment};
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
@@ -164,14 +164,16 @@ impl Kernel {
         metadata: impl FnOnce(&BaselineSet, &Contract, &str) -> T,
     ) -> Result<(T, CompareReport), ApiError> {
         let baseline = ctx.trusted_baseline(unit)?;
-        self.check_observes(&baseline.scenarios)?;
         let contract = ctx.active_contract(unit)?;
+        validate_contract_in_scope(&contract, Some(&baseline))?;
+        let scenarios = combined_scenarios(&baseline, &contract);
+        self.check_observes(&scenarios)?;
         let revision = self
             .target
             .prepare(unit.to_owned())
             .map_err(|err| role("target.prepare", err))?;
         let metadata = metadata(&baseline, &contract, &revision);
-        let (run, _, report) = self.replay(unit, revision, &baseline, contract, false);
+        let (run, _, report) = self.replay(unit, revision, &scenarios, &baseline, contract, false);
         run.map_err(|err| error(ErrorCode::RoleFailure, err))?;
         Ok((metadata, report))
     }
@@ -293,13 +295,14 @@ impl Kernel {
         &mut self,
         unit: &str,
         revision: String,
+        scenarios: &[Scenario],
         baseline: &BaselineSet,
         contract: Contract,
         capture: bool,
     ) -> (Result<(), String>, Option<String>, CompareReport) {
         let run = self
             .target
-            .run(unit.to_owned(), revision, baseline.scenarios.clone());
+            .run(unit.to_owned(), revision, scenarios.to_vec());
         let (status, records, reply) = match run {
             Ok(mut reply) => {
                 let records = if capture {
@@ -323,7 +326,7 @@ impl Kernel {
             Err(err) => (Err(format!("target.run: {}", err.message)), None, None),
         };
         let report = self.comparator.compare(CompareRequest {
-            plan: baseline.plan(),
+            plan: combined_plan(baseline, &contract),
             contract,
             reply,
         });
@@ -348,7 +351,12 @@ impl Kernel {
             Err(err) => return attempt.reason(err.to_string()),
         };
         attempt.event.baseline = Some(baseline_digest.to_owned());
-        if let Err(err) = self.check_observes(&baseline.scenarios) {
+        if let Err(err) = validate_contract_in_scope(&contract, Some(&baseline)) {
+            attempt.checks.bindings = "fail";
+            return attempt.reason(err.to_string());
+        }
+        let scenarios = combined_scenarios(&baseline, &contract);
+        if let Err(err) = self.check_observes(&scenarios) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
         }
@@ -404,7 +412,8 @@ impl Kernel {
         }
         attempt.checks.baseline_reproduction = "pass";
 
-        let plan = json!({"arms": [{"kind": "visible", "points": baseline.plan().iter().map(|p| json!({
+        let plan_points = combined_plan(&baseline, &contract);
+        let plan = json!({"arms": [{"kind": "visible", "points": plan_points.iter().map(|p| json!({
             "scenario_id": p.scenario_id, "point": p.point, "components": p.components,
         })).collect::<Vec<_>>()}]});
         attempt.plan = Some(canonical_json(&plan).expect("plan is canonicalizable"));
@@ -413,7 +422,7 @@ impl Kernel {
             Err(err) => {
                 // The plan is frozen: report every planned point as not-run.
                 attempt.report = Some(self.comparator.compare(CompareRequest {
-                    plan: baseline.plan(),
+                    plan: plan_points,
                     contract,
                     reply: None,
                 }));
@@ -421,7 +430,14 @@ impl Kernel {
             }
         };
         attempt.event.target_revision = Some(revision.clone());
-        let (run, records, report) = self.replay(unit, revision.clone(), &baseline, contract, true);
+        let (run, records, report) = self.replay(
+            unit,
+            revision.clone(),
+            &scenarios,
+            &baseline,
+            contract,
+            true,
+        );
         attempt.observations = Some(records.unwrap_or_else(|| "[]".into()));
         let reached = run.is_ok();
         if let Err(err) = run {
@@ -653,10 +669,24 @@ impl Kernel {
                     review.push(format!("changed rule {:?}:", rule.id));
                     review.push(format!("  old: {}", describe(old)));
                     review.push(format!("  new: {}", describe(rule)));
-                    if old.category == Category::MustChange && rule.category == Category::OutOfScope
+                    if old.category == Category::MustChange
+                        && matches!(rule.category, Category::OutOfScope | Category::MayDiffer)
                     {
                         review.push(format!(
-                            "weakened: rule {:?} turns an assertion into an exclusion",
+                            "weakened: rule {:?} turns an assertion into {}",
+                            rule.id,
+                            if rule.category == Category::OutOfScope {
+                                "an exclusion"
+                            } else {
+                                "a permission"
+                            }
+                        ));
+                    }
+                    if old.category == Category::NewRequirement
+                        && rule.category == Category::OutOfScope
+                    {
+                        review.push(format!(
+                            "weakened: rule {:?} turns a requirement into an exclusion",
                             rule.id
                         ));
                     }
@@ -675,11 +705,14 @@ impl Kernel {
                 }
                 None => review.push(format!("{change} rule {:?}: {}", rule.id, describe(rule))),
             }
-            if rule.category == Category::OutOfScope {
-                review.push(format!(
-                    "warning: rule {:?} also exempts its selected locations from baseline reproduction",
-                    rule.id
-                ));
+            if matches!(rule.category, Category::OutOfScope | Category::MayDiffer) {
+                let is_exclusion = rule.category == Category::OutOfScope;
+                if is_exclusion {
+                    review.push(format!(
+                        "warning: rule {:?} also exempts its selected locations from baseline reproduction",
+                        rule.id
+                    ));
+                }
                 match rule.path.segments.as_slice() {
                     [] => review.push(format!(
                         "warning: rule {:?} excludes a whole point",
@@ -688,16 +721,27 @@ impl Kernel {
                     [Segment::Component(_)]
                     | [Segment::Component(_), Segment::Ok | Segment::Error] => {
                         review.push(format!(
-                            "warning: rule {:?} excludes a whole component or result branch",
-                            rule.id
+                            "warning: rule {:?} {} a whole component or result branch",
+                            rule.id,
+                            if is_exclusion {
+                                "excludes"
+                            } else {
+                                "permits differences across"
+                            }
                         ))
                     }
                     _ => {}
                 }
                 if rule.scenario.is_none() {
                     review.push(format!(
-                        "warning: rule {:?} covers every scenario at point {:?}",
-                        rule.id, rule.path.point
+                        "warning: rule {:?} {} every scenario at point {:?}",
+                        rule.id,
+                        if is_exclusion {
+                            "covers"
+                        } else {
+                            "permits differences across"
+                        },
+                        rule.path.point
                     ));
                 }
             }
@@ -709,11 +753,18 @@ impl Kernel {
             review.push(format!(
                 "removed rule {id:?}: {}{}",
                 describe(old),
-                if old.category == Category::MustChange {
-                    " (weakened: the assertion is removed and the point returns to preserve)"
-                } else {
-                    ""
+                match old.category {
+                    Category::MustChange =>
+                        " (weakened: the assertion is removed and the point returns to preserve)",
+                    Category::NewRequirement => " (weakened: the requirement is removed)",
+                    _ => "",
                 }
+            ));
+        }
+        if !candidate.scenarios.is_empty() {
+            review.push(format!(
+                "baseline-free scenarios: {}",
+                candidate.scenarios.len()
             ));
         }
         if prior.is_none() {
@@ -929,16 +980,7 @@ impl KernelApi for Kernel {
         let baseline = baseline
             .map(|digest| ctx.baseline_set(&digest))
             .transpose()?;
-        candidate
-            .resolve_in(|scenario, point| {
-                baseline
-                    .as_ref()
-                    .is_some_and(|b| b.declares(scenario, point))
-            })
-            .map_err(|err| error(ErrorCode::InvalidRequest, err))?;
-        if let Some(baseline) = &baseline {
-            check_expectations(&candidate, baseline)?;
-        }
+        validate_contract_in_scope(&candidate, baseline.as_ref())?;
         let prior = ctx
             .ledger
             .contract(&request.unit)
@@ -1780,10 +1822,132 @@ fn role(method: &str, err: RoleError) -> ApiError {
     error(ErrorCode::RoleFailure, format!("{method}: {}", err.message))
 }
 
+fn combined_scenarios(baseline: &BaselineSet, contract: &Contract) -> Vec<Scenario> {
+    baseline
+        .scenarios
+        .iter()
+        .chain(contract.scenarios.iter())
+        .cloned()
+        .collect()
+}
+
+fn contract_plan(scenarios: &[Scenario]) -> Vec<PlannedPoint> {
+    scenarios
+        .iter()
+        .flat_map(|scenario| {
+            scenario.points().into_iter().map(|decl| PlannedPoint {
+                scenario_id: scenario.scenario_id.clone(),
+                point: decl.name,
+                components: decl.components,
+                baseline: None,
+            })
+        })
+        .collect()
+}
+
+fn combined_plan(baseline: &BaselineSet, contract: &Contract) -> Vec<PlannedPoint> {
+    let mut plan = baseline.plan();
+    plan.extend(contract_plan(&contract.scenarios));
+    plan
+}
+
+fn validate_contract_in_scope(
+    candidate: &Contract,
+    baseline: Option<&BaselineSet>,
+) -> Result<(), ApiError> {
+    let has_baseline_scenario =
+        |id: &str| baseline.is_some_and(|b| b.scenarios.iter().any(|s| s.scenario_id == id));
+    for scenario in &candidate.scenarios {
+        if has_baseline_scenario(&scenario.scenario_id) {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "x-scenarios entry {} already has a baseline; use must-change instead",
+                    scenario.scenario_id
+                ),
+            ));
+        }
+    }
+    let x_scenario = |id: &str| candidate.scenarios.iter().find(|s| s.scenario_id == id);
+    for rule in &candidate.rules {
+        if rule.category == Category::NewRequirement {
+            let scenario_id = rule
+                .scenario
+                .as_deref()
+                .expect("new-requirement requires an exact scenario");
+            if has_baseline_scenario(scenario_id) {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: new-requirement cannot target scenario {scenario_id} which has a baseline; use must-change instead",
+                        rule.id
+                    ),
+                ));
+            }
+            let Some(scenario) = x_scenario(scenario_id) else {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: new-requirement scenario {scenario_id} must be declared in x-scenarios",
+                        rule.id
+                    ),
+                ));
+            };
+            if !scenario.points().iter().any(|p| p.name == rule.path.point) {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: scenario {scenario_id} has no point {:?}",
+                        rule.id, rule.path.point
+                    ),
+                ));
+            }
+            continue;
+        }
+        let Some(scenario_id) = &rule.scenario else {
+            continue;
+        };
+        if let Some(scenario) = x_scenario(scenario_id) {
+            if !(rule.category == Category::OutOfScope && rule.path.segments.is_empty()) {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: {} requires a baseline and cannot target baseline-free scenario {scenario_id}",
+                        rule.id,
+                        rule.category.as_str()
+                    ),
+                ));
+            }
+            if !scenario.points().iter().any(|p| p.name == rule.path.point) {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "rule {:?}: scenario {scenario_id} has no point {:?}",
+                        rule.id, rule.path.point
+                    ),
+                ));
+            }
+        } else if !baseline.is_some_and(|b| b.declares(scenario_id, &rule.path.point)) {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "rule {:?} selects scenario {scenario_id} at point {:?}, which is not in scope",
+                    rule.id, rule.path.point
+                ),
+            ));
+        }
+    }
+    check_expectations(candidate, baseline)
+}
+
 /// ADR-020: a root expectation asserts exactly the declared components, and a component
 /// selector must name a declared component, so an approved rule is satisfiable.
-fn check_expectations(candidate: &Contract, baseline: &BaselineSet) -> Result<(), ApiError> {
-    let plan = baseline.plan();
+fn check_expectations(
+    candidate: &Contract,
+    baseline: Option<&BaselineSet>,
+) -> Result<(), ApiError> {
+    let mut plan = baseline.map_or_else(Vec::new, BaselineSet::plan);
+    plan.extend(contract_plan(&candidate.scenarios));
     for rule in &candidate.rules {
         let (Some(scenario), Some(expected)) = (&rule.scenario, &rule.expected) else {
             continue;

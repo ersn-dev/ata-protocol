@@ -126,7 +126,7 @@ impl BaselineSet {
                 point: record.point.clone(),
                 components: components[&(record.scenario_id.as_str(), record.point.clone())]
                     .clone(),
-                baseline: record.observation.clone(),
+                baseline: Some(record.observation.clone()),
             })
             .collect()
     }

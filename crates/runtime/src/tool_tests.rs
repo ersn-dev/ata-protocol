@@ -1,11 +1,16 @@
 use std::sync::Mutex;
 
 use ata_types::{
-    api::{ProposeRequest, RecordRequest, UnitRequest},
-    compare::Status,
+    api::{
+        AgentUnitState, DecideRequest, ProposalRequest, ProposeRequest, RecordRequest, UnitRequest,
+        UnitStatus,
+    },
+    compare::{CompareReport, Diff, DiffKind, Outcome as CompareOutcome, PointReport, Status},
+    contract::Category,
     json::{canonical_json, parse_strict, serde_json::json},
     protocol::TargetRole as _,
-    scenario::Outcome,
+    scenario::{Outcome, Scenario},
+    state::{SESSION_SCHEMA, Session},
 };
 
 use super::*;
@@ -149,6 +154,43 @@ print(json.dumps({'ok': {'artifacts': {
         )
         .unwrap()
         .0
+    }
+
+    fn runtime(&self, target_role: &str) -> Runtime {
+        let source = RoleBinding {
+            plugin: TOOL.into(),
+            role: "original".into(),
+        };
+        let target = RoleBinding {
+            plugin: TOOL.into(),
+            role: target_role.into(),
+        };
+        let (mut kernel, original) = bind_in(
+            FsStore::with_key_dir(self.root.clone(), self.key.clone()),
+            &self.root,
+            &source,
+            &target,
+            &self.out,
+            std::slice::from_ref(&self.tools),
+            false,
+        )
+        .unwrap();
+        let session = kernel
+            .init(InitRequest {
+                source,
+                target,
+                out: "out".into(),
+            })
+            .unwrap()
+            .session;
+        kernel.discover().unwrap();
+        Runtime {
+            kernel,
+            original,
+            session,
+            root: self.root.clone(),
+            workspace: self.out.clone(),
+        }
     }
 
     fn run(&self) -> String {
@@ -535,4 +577,302 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     for expected in ["ambiguous-native", &native[0], &native[1]] {
         assert!(err.message.contains(expected), "{}", err.message);
     }
+}
+
+#[test]
+fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
+    let session = Session {
+        schema: SESSION_SCHEMA.into(),
+        repo_id: "0".repeat(32),
+        source: RoleBinding {
+            plugin: "p".into(),
+            role: "original".into(),
+        },
+        target: RoleBinding {
+            plugin: "p".into(),
+            role: "port".into(),
+        },
+        out: "out".into(),
+    };
+    let state = AgentUnitState {
+        unit: "calc".into(),
+        status: UnitStatus::Recorded,
+        review: false,
+        last_gate: Some(false),
+    };
+    let report = CompareReport {
+        points: vec![
+            PointReport {
+                scenario_id: format!("sha256:{}", "1".repeat(64)),
+                point: "after-call".into(),
+                outcomes: vec![
+                    CompareOutcome {
+                        category: Category::MayDiffer,
+                        rule_id: Some("note".into()),
+                        path: Some("after-call:$.result.ok{\"note\"}".into()),
+                        status: Status::DiffersAsAllowed,
+                        expectation: None,
+                        differences: vec![Diff {
+                            path: "after-call:$.result.ok{\"note\"}".into(),
+                            kind: DiffKind::Value,
+                            expected: Some("\"old\"".into()),
+                            actual: Some("\"new\"".into()),
+                        }],
+                    },
+                    CompareOutcome {
+                        category: Category::Preserve,
+                        rule_id: None,
+                        path: None,
+                        status: Status::Match,
+                        expectation: None,
+                        differences: Vec::new(),
+                    },
+                ],
+                baseline: None,
+                port: None,
+            },
+            PointReport {
+                scenario_id: format!("sha256:{}", "2".repeat(64)),
+                point: "after-call".into(),
+                outcomes: vec![CompareOutcome {
+                    category: Category::MayDiffer,
+                    rule_id: Some("note".into()),
+                    path: Some("after-call:$.result.ok{\"note\"}".into()),
+                    status: Status::Match,
+                    expectation: None,
+                    differences: Vec::new(),
+                }],
+                baseline: None,
+                port: None,
+            },
+            PointReport {
+                scenario_id: format!("sha256:{}", "3".repeat(64)),
+                point: "after-call".into(),
+                outcomes: vec![CompareOutcome {
+                    category: Category::NewRequirement,
+                    rule_id: Some("req-ok".into()),
+                    path: Some("after-call:$".into()),
+                    status: Status::MeetsRequirement,
+                    expectation: Some(json!({"result": {"ok": 42}})),
+                    differences: Vec::new(),
+                }],
+                baseline: None,
+                port: None,
+            },
+            PointReport {
+                scenario_id: format!("sha256:{}", "4".repeat(64)),
+                point: "after-call".into(),
+                outcomes: vec![CompareOutcome {
+                    category: Category::NewRequirement,
+                    rule_id: Some("req-fail".into()),
+                    path: Some("after-call:$".into()),
+                    status: Status::Mismatch,
+                    expectation: Some(json!({"result": {"ok": 42}})),
+                    differences: vec![Diff {
+                        path: "after-call:$.result.ok".into(),
+                        kind: DiffKind::Value,
+                        expected: Some("42".into()),
+                        actual: Some("0".into()),
+                    }],
+                }],
+                baseline: None,
+                port: None,
+            },
+        ],
+        unexpected: Vec::new(),
+        failures: vec![("held-out-id".into(), "secret internal failure".into())],
+        unapplied: Vec::new(),
+        warnings: vec!["internal warning".into()],
+    };
+    let envelope = context::envelope(&session, state, Some(Ok(report))).unwrap();
+    let canonical = canonical_json(&envelope).unwrap();
+    assert!(!canonical.contains("held-out-id"));
+    assert!(!canonical.contains("secret internal failure"));
+    assert!(!canonical.contains("internal warning"));
+
+    let items = envelope["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4, "{canonical}");
+    // Errors sort before info items; baseline-free new-requirement mismatch uses expectation role.
+    assert_eq!(items[0]["id"], "ata:1");
+    assert_eq!(items[0]["severity"], "error");
+    assert_eq!(items[0]["category"], "ata/mismatch");
+    assert_eq!(
+        items[0]["contract"],
+        json!({"category": "new-requirement", "result": "fails"})
+    );
+    assert_eq!(
+        items[0]["evidence"],
+        json!([{"role": "expectation", "value": "42"}, {"role": "port", "value": "0"}])
+    );
+
+    assert_eq!(items[1]["severity"], "info");
+    assert_eq!(items[1]["category"], "ata/contract");
+    assert_eq!(
+        items[1]["contract"],
+        json!({"category": "may-differ", "result": "differs-as-allowed"})
+    );
+    assert_eq!(
+        items[1]["evidence"],
+        json!([{"role": "baseline", "value": "\"old\""}, {"role": "port", "value": "\"new\""}])
+    );
+
+    assert_eq!(items[2]["severity"], "info");
+    assert_eq!(items[2]["category"], "ata/contract");
+    assert_eq!(
+        items[2]["contract"],
+        json!({"category": "may-differ", "result": "match"})
+    );
+    assert!(items[2].get("evidence").is_none());
+
+    assert_eq!(items[3]["severity"], "info");
+    assert_eq!(items[3]["category"], "ata/contract");
+    assert_eq!(
+        items[3]["contract"],
+        json!({"category": "new-requirement", "result": "meets-requirement"})
+    );
+    assert_eq!(items[3]["location"]["path"], "after-call:$");
+}
+
+#[test]
+fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    fixture.install_tool(true);
+    let mut runtime = fixture.runtime("rust-pyo3");
+    let record = runtime
+        .api()
+        .record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+    let baseline_digest = record.recorded[0].baseline.clone();
+    let baseline = runtime.api().baseline(unit("textkit")).unwrap();
+    let slugify_id = baseline.scenarios[0].scenario_id.clone();
+    let chunk_match_id = baseline.scenarios[2].scenario_id.clone();
+
+    let new_req = Scenario::from_body(json!({
+        "steps": [{
+            "action": "call",
+            "input": {"$map": [["fn", "slugify"], ["args", ["new-req"]]]}
+        }],
+        "points": {
+            "after-call": {
+                "after_step": 0,
+                "components": ["result", "args_after", "stdout", "x-kwargs-after"]
+            }
+        }
+    }))
+    .unwrap();
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:0",
+        "scope": "textkit",
+        "version": 1,
+        "compare": {"key_order": true, "messages": true},
+        "x-scenarios": [new_req.to_json()],
+        "rules": {
+            "may-diff-slugify": {
+                "category": "may-differ",
+                "selector": {"scenario": slugify_id, "path": "after-call:$.result.ok"}
+            },
+            "may-diff-chunk": {
+                "category": "may-differ",
+                "selector": {"scenario": chunk_match_id, "path": "after-call:$.result.ok"}
+            },
+            "new-req": {
+                "category": "new-requirement",
+                "selector": {"scenario": new_req.scenario_id, "path": "after-call:$"},
+                "expected": {
+                    "result": {"ok": "custom-req"},
+                    "args_after": ["new-req"],
+                    "stdout": {"$bytes": ""},
+                    "x-kwargs-after": {"$map": []}
+                }
+            }
+        }
+    });
+    let proposal = runtime
+        .api()
+        .propose(ProposeRequest {
+            unit: "textkit".into(),
+            contract: contract.to_string(),
+            reason: "exercise may-differ and baseline-free new-requirement".into(),
+        })
+        .unwrap()
+        .proposal;
+    let contract_digest = proposal.artifact().to_owned();
+    let reviewed = runtime
+        .api()
+        .proposal(ProposalRequest {
+            proposal: proposal.id.clone(),
+        })
+        .unwrap();
+    runtime
+        .api()
+        .decide(DecideRequest {
+            proposal: proposal.id,
+            proposal_digest: reviewed.proposal_digest,
+            approve: true,
+        })
+        .unwrap();
+
+    let words = fixture.out.join("python/textkit/words.py");
+    let original_words = fs::read_to_string(&words).unwrap();
+    let port_with = |new_req_result: &str| {
+        format!(
+            "{original_words}\n_orig_slugify = slugify\ndef slugify(text, sep='-', *, max_length=None):\n    if text == 'a..b':\n        return 'allowed-diff'\n    if text == 'new-req':\n        return {new_req_result:?}\n    return _orig_slugify(text, sep, max_length=max_length)\n"
+        )
+    };
+    fs::write(&words, port_with("wrong-req")).unwrap();
+
+    let failing = runtime.context(unit("textkit")).unwrap();
+    let failing_canonical = canonical_json(&failing).unwrap();
+    assert!(!failing_canonical.contains(fixture.root.to_str().unwrap()));
+    assert!(!failing_canonical.contains(&baseline_digest));
+    assert!(!failing_canonical.contains(&contract_digest));
+    let failing_items = failing["items"].as_array().unwrap();
+    assert_eq!(failing_items.len(), 3, "{failing_canonical}");
+    assert!(failing_items.iter().any(|item| {
+        item["severity"] == "error"
+            && item["category"] == "ata/mismatch"
+            && item["contract"] == json!({"category": "new-requirement", "result": "fails"})
+            && item["location"]["scenario"] == new_req.scenario_id
+            && item["location"]["path"] == "after-call:$.result.ok"
+            && item["evidence"]
+                == json!([
+                    {"role": "expectation", "value": "\"custom-req\""},
+                    {"role": "port", "value": "\"wrong-req\""}
+                ])
+    }));
+    assert!(failing_items.iter().any(|item| {
+        item["severity"] == "info"
+            && item["category"] == "ata/contract"
+            && item["contract"] == json!({"category": "may-differ", "result": "differs-as-allowed"})
+            && item["location"]["scenario"] == slugify_id
+            && item["evidence"][0]["role"] == "baseline"
+            && item["evidence"][1] == json!({"role": "port", "value": "\"allowed-diff\""})
+    }));
+    assert!(failing_items.iter().any(|item| {
+        item["severity"] == "info"
+            && item["category"] == "ata/contract"
+            && item["contract"] == json!({"category": "may-differ", "result": "match"})
+            && item["location"]["scenario"] == chunk_match_id
+            && item.get("evidence").is_none()
+    }));
+
+    fs::write(&words, port_with("custom-req")).unwrap();
+    let passing = runtime.context(unit("textkit")).unwrap();
+    let passing_items = passing["items"].as_array().unwrap();
+    assert_eq!(passing_items.len(), 3, "{passing}");
+    assert!(passing_items.iter().any(|item| {
+        item["severity"] == "info"
+            && item["category"] == "ata/contract"
+            && item["contract"]
+                == json!({"category": "new-requirement", "result": "meets-requirement"})
+            && item["location"]["scenario"] == new_req.scenario_id
+            && item["location"]["path"] == "after-call:$"
+    }));
+    let gate = runtime.api().gate(unit("textkit")).unwrap().event;
+    assert!(gate.passed, "{:?}", gate.reasons);
+    assert_eq!(gate.counts["differs-as-allowed"], 1);
+    assert_eq!(gate.counts["meets-requirement"], 1);
 }

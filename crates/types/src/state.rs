@@ -305,6 +305,22 @@ impl GateEvent {
             "invalid gate digest",
         )?;
         require(
+            self.counts.keys().all(|k| {
+                matches!(
+                    k.as_str(),
+                    "match"
+                        | "differs-as-allowed"
+                        | "out-of-scope"
+                        | "meets-new-expectation"
+                        | "meets-requirement"
+                        | "mismatch"
+                        | "missing"
+                        | "not-run"
+                )
+            }),
+            "invalid gate count status",
+        )?;
+        require(
             if self.passed {
                 self.reasons.is_empty()
                     && self.baseline.is_some()

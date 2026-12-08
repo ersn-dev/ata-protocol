@@ -213,6 +213,13 @@
       "rejected_by": "schema"
     },
     {
+      "name": "passing gate with differs-as-allowed and meets-requirement counts",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"contract\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"counts\":{\"differs-as-allowed\":1,\"match\":2,\"meets-requirement\":1},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:9a6945fb636c458e9da2d24a723ea09e04bd7b3ea319b7b0c3d7cfbce23dd02e\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"contract\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"counts\":{\"differs-as-allowed\":1,\"match\":2,\"meets-requirement\":1},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:9a6945fb636c458e9da2d24a723ea09e04bd7b3ea319b7b0c3d7cfbce23dd02e\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
+    },
+    {
       "name": "unknown recovery reason",
       "format": "log",
       "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"lost\",\"replaces\":null,\"seq\":2,\"sig\":\"hmac-sha256:9ffc9f55caac086080639598dcf4dcdf28e0a80632da21d8c24aab1c14341401\"}",

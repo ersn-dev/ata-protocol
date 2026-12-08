@@ -54,6 +54,137 @@
       },
       "canonical": "{\"counterpart\":{\"original\":\"original\",\"port\":\"port\"},\"data\":{\"ata\":{\"workspace\":\"port\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"preserve\",\"result\":\"fails\"},\"evidence\":[{\"role\":\"baseline\",\"value\":\"2\"},{\"role\":\"port\",\"value\":\"3\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok\",\"scenario\":\"example\"},\"message\":\"Result differs\",\"severity\":\"error\",\"source\":\"ata\"}],\"phase\":\"work\",\"status\":\"recorded\",\"text\":[{\"body\":\"ata-p2b-context-fixture\",\"source\":\"tool:inc-fixture\"}],\"unit\":\"inc\"}",
       "digest": "sha256:f9ee0413a495fd770e3f3756ba172c49cc6b0139724f285145b99b27d0b7da8d"
+    },
+    {
+      "name": "may-differ projects differs-as-allowed and match without preserve matches",
+      "envelope": {
+        "format": "ata.agent-context/0",
+        "unit": "calc",
+        "counterpart": {
+          "original": "original",
+          "port": "port"
+        },
+        "phase": "work",
+        "status": "recorded",
+        "items": [
+          {
+            "id": "ata:1",
+            "source": "ata",
+            "severity": "info",
+            "category": "ata/contract",
+            "contract": {
+              "category": "may-differ",
+              "result": "differs-as-allowed"
+            },
+            "location": {
+              "scenario": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "observation": "after-call",
+              "path": "after-call:$.result.ok{\"note\"}"
+            },
+            "message": "Port differs as allowed: value.",
+            "evidence": [
+              {
+                "role": "baseline",
+                "value": "\"old\""
+              },
+              {
+                "role": "port",
+                "value": "\"new\""
+              }
+            ]
+          },
+          {
+            "id": "ata:2",
+            "source": "ata",
+            "severity": "info",
+            "category": "ata/contract",
+            "contract": {
+              "category": "may-differ",
+              "result": "match"
+            },
+            "location": {
+              "scenario": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+              "observation": "after-call",
+              "path": "after-call:$.result.ok{\"note\"}"
+            },
+            "message": "Port matches the baseline under the allowed rule."
+          }
+        ],
+        "text": [],
+        "data": {
+          "ata": {
+            "workspace": "port"
+          }
+        }
+      },
+      "canonical": "{\"counterpart\":{\"original\":\"original\",\"port\":\"port\"},\"data\":{\"ata\":{\"workspace\":\"port\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"differs-as-allowed\"},\"evidence\":[{\"role\":\"baseline\",\"value\":\"\\\"old\\\"\"},{\"role\":\"port\",\"value\":\"\\\"new\\\"\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"},\"message\":\"Port differs as allowed: value.\",\"severity\":\"info\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"match\"},\"id\":\"ata:2\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"scenario\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\"},\"message\":\"Port matches the baseline under the allowed rule.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"status\":\"recorded\",\"text\":[],\"unit\":\"calc\"}",
+      "digest": "sha256:e6cd0ec32d908c02a50bd5c3f86d728fa642ceae5ca157de53ee07755446517f"
+    },
+    {
+      "name": "new-requirement projects meets-requirement and baseline-free mismatch",
+      "envelope": {
+        "format": "ata.agent-context/0",
+        "unit": "calc",
+        "counterpart": {
+          "original": "original",
+          "port": "port"
+        },
+        "phase": "work",
+        "status": "recorded",
+        "items": [
+          {
+            "id": "ata:1",
+            "source": "ata",
+            "severity": "error",
+            "category": "ata/mismatch",
+            "contract": {
+              "category": "new-requirement",
+              "result": "fails"
+            },
+            "location": {
+              "scenario": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "observation": "after-call",
+              "path": "after-call:$.result.ok"
+            },
+            "message": "Port comparison difference: value.",
+            "evidence": [
+              {
+                "role": "expectation",
+                "value": "42"
+              },
+              {
+                "role": "port",
+                "value": "0"
+              }
+            ]
+          },
+          {
+            "id": "ata:2",
+            "source": "ata",
+            "severity": "info",
+            "category": "ata/contract",
+            "contract": {
+              "category": "new-requirement",
+              "result": "meets-requirement"
+            },
+            "location": {
+              "scenario": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+              "observation": "after-call",
+              "path": "after-call:$"
+            },
+            "message": "Port meets the approved requirement."
+          }
+        ],
+        "text": [],
+        "data": {
+          "ata": {
+            "last_gate": false,
+            "workspace": "port"
+          }
+        }
+      },
+      "canonical": "{\"counterpart\":{\"original\":\"original\",\"port\":\"port\"},\"data\":{\"ata\":{\"last_gate\":false,\"workspace\":\"port\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"fails\"},\"evidence\":[{\"role\":\"expectation\",\"value\":\"42\"},{\"role\":\"port\",\"value\":\"0\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok\",\"scenario\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\"},\"message\":\"Port comparison difference: value.\",\"severity\":\"error\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"meets-requirement\"},\"id\":\"ata:2\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$\",\"scenario\":\"sha256:4444444444444444444444444444444444444444444444444444444444444444\"},\"message\":\"Port meets the approved requirement.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"status\":\"recorded\",\"text\":[],\"unit\":\"calc\"}",
+      "digest": "sha256:f8cfc488cae565b237f865cad6e4b74fa7520f9eda214f65b22112a172fb718a"
     }
   ]
 }

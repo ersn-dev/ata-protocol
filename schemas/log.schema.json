@@ -114,7 +114,16 @@
         "counts": {
           "type": "object",
           "propertyNames": {
-            "enum": ["match", "out-of-scope", "meets-new-expectation", "mismatch", "missing", "not-run"]
+            "enum": [
+              "match",
+              "differs-as-allowed",
+              "out-of-scope",
+              "meets-new-expectation",
+              "meets-requirement",
+              "mismatch",
+              "missing",
+              "not-run"
+            ]
           },
           "additionalProperties": { "type": "integer", "minimum": 0 }
         },

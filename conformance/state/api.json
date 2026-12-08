@@ -514,6 +514,485 @@
           "message": "held"
         }
       }
+    },
+    {
+      "name": "verify with may-differ and baseline-free new-requirement",
+      "valid": true,
+      "exchange": {
+        "operation": "verify",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "target_revision": "r2",
+          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "report": {
+            "kind": "visible",
+            "counts": {
+              "differs-as-allowed": 1,
+              "match": 3,
+              "meets-requirement": 1,
+              "mismatch": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "may-differ",
+                    "status": "differs-as-allowed",
+                    "rule_id": "note",
+                    "path": "after-call:$.result.ok{\"note\"}",
+                    "differences": [
+                      {
+                        "path": "after-call:$.result.ok{\"note\"}",
+                        "kind": "value",
+                        "expected": "\"old\"",
+                        "actual": "\"new\""
+                      }
+                    ]
+                  },
+                  {
+                    "category": "preserve",
+                    "status": "match"
+                  }
+                ],
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "value",
+                          1
+                        ],
+                        [
+                          "note",
+                          "old"
+                        ]
+                      ]
+                    }
+                  }
+                },
+                "port": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "value",
+                          1
+                        ],
+                        [
+                          "note",
+                          "new"
+                        ]
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "scenario_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "may-differ",
+                    "status": "match",
+                    "rule_id": "note",
+                    "path": "after-call:$.result.ok{\"note\"}"
+                  },
+                  {
+                    "category": "preserve",
+                    "status": "match"
+                  }
+                ],
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "value",
+                          2
+                        ],
+                        [
+                          "note",
+                          "same"
+                        ]
+                      ]
+                    }
+                  }
+                },
+                "port": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "value",
+                          2
+                        ],
+                        [
+                          "note",
+                          "same"
+                        ]
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "scenario_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "new-requirement",
+                    "status": "meets-requirement",
+                    "rule_id": "req-pass",
+                    "path": "after-call:$",
+                    "expectation": {
+                      "result": {
+                        "ok": 42
+                      }
+                    }
+                  }
+                ],
+                "port": {
+                  "result": {
+                    "ok": 42
+                  }
+                }
+              },
+              {
+                "scenario_id": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "new-requirement",
+                    "status": "mismatch",
+                    "rule_id": "req-fail",
+                    "path": "after-call:$",
+                    "expectation": {
+                      "result": {
+                        "ok": 42
+                      }
+                    },
+                    "differences": [
+                      {
+                        "path": "after-call:$.result.ok",
+                        "kind": "value",
+                        "expected": "42",
+                        "actual": "0"
+                      }
+                    ]
+                  }
+                ],
+                "port": {
+                  "result": {
+                    "ok": 0
+                  }
+                }
+              }
+            ],
+            "unexpected": [],
+            "unapplied": [],
+            "warnings": []
+          }
+        }
+      }
+    },
+    {
+      "name": "passing gate with may-differ and baseline-free new-requirement",
+      "valid": true,
+      "exchange": {
+        "operation": "gate",
+        "request": {
+          "unit": "a/λ"
+        },
+        "response": {
+          "event": {
+            "unit": "a/λ",
+            "at": "2026-12-04T10:11:12Z",
+            "passed": true,
+            "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "source_revision": "r1",
+            "target_revision": "r2",
+            "plan": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "observations": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "report": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "counts": {
+              "differs-as-allowed": 1,
+              "match": 1,
+              "meets-requirement": 1
+            },
+            "reasons": []
+          },
+          "report": {
+            "kind": "visible",
+            "counts": {
+              "differs-as-allowed": 1,
+              "match": 1,
+              "meets-requirement": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "may-differ",
+                    "status": "differs-as-allowed",
+                    "rule_id": "note",
+                    "path": "after-call:$.result.ok{\"note\"}",
+                    "differences": [
+                      {
+                        "path": "after-call:$.result.ok{\"note\"}",
+                        "kind": "value",
+                        "expected": "\"old\"",
+                        "actual": "\"new\""
+                      }
+                    ]
+                  },
+                  {
+                    "category": "preserve",
+                    "status": "match"
+                  }
+                ],
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "value",
+                          1
+                        ],
+                        [
+                          "note",
+                          "old"
+                        ]
+                      ]
+                    }
+                  }
+                },
+                "port": {
+                  "result": {
+                    "ok": {
+                      "$map": [
+                        [
+                          "value",
+                          1
+                        ],
+                        [
+                          "note",
+                          "new"
+                        ]
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "scenario_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "new-requirement",
+                    "status": "meets-requirement",
+                    "rule_id": "req-pass",
+                    "path": "after-call:$",
+                    "expectation": {
+                      "result": {
+                        "ok": 42
+                      }
+                    }
+                  }
+                ],
+                "port": {
+                  "result": {
+                    "ok": 42
+                  }
+                }
+              }
+            ],
+            "unexpected": [],
+            "unapplied": [],
+            "warnings": []
+          }
+        }
+      }
+    },
+    {
+      "name": "verify with may-differ differs-as-allowed missing differences",
+      "valid": false,
+      "exchange": {
+        "operation": "verify",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "target_revision": "r2",
+          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "report": {
+            "kind": "visible",
+            "counts": {
+              "differs-as-allowed": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "may-differ",
+                    "status": "differs-as-allowed",
+                    "rule_id": "note",
+                    "path": "after-call:$.result.ok{\"note\"}"
+                  }
+                ]
+              }
+            ],
+            "unexpected": [],
+            "unapplied": []
+          }
+        }
+      }
+    },
+    {
+      "name": "verify with may-differ carrying expectation",
+      "valid": false,
+      "exchange": {
+        "operation": "verify",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "target_revision": "r2",
+          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "report": {
+            "kind": "visible",
+            "counts": {
+              "match": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "may-differ",
+                    "status": "match",
+                    "rule_id": "note",
+                    "path": "after-call:$.result.ok{\"note\"}",
+                    "expectation": {
+                      "result": {
+                        "ok": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "unexpected": [],
+            "unapplied": []
+          }
+        }
+      }
+    },
+    {
+      "name": "verify with new-requirement meets-requirement carrying differences",
+      "valid": false,
+      "exchange": {
+        "operation": "verify",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "target_revision": "r2",
+          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "report": {
+            "kind": "visible",
+            "counts": {
+              "meets-requirement": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "new-requirement",
+                    "status": "meets-requirement",
+                    "rule_id": "req-pass",
+                    "path": "after-call:$",
+                    "expectation": {
+                      "result": {
+                        "ok": 42
+                      }
+                    },
+                    "differences": [
+                      {
+                        "path": "after-call:$.result.ok",
+                        "kind": "value",
+                        "expected": "42",
+                        "actual": "42"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "unexpected": [],
+            "unapplied": []
+          }
+        }
+      }
+    },
+    {
+      "name": "verify with baseline missing baseline_kind",
+      "valid": false,
+      "exchange": {
+        "operation": "verify",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "target_revision": "r2",
+          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "report": {
+            "kind": "visible",
+            "counts": {
+              "match": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+                "point": "after-call",
+                "outcomes": [
+                  {
+                    "category": "preserve",
+                    "status": "match"
+                  }
+                ],
+                "baseline": {
+                  "result": {
+                    "ok": 42
+                  }
+                }
+              }
+            ],
+            "unexpected": [],
+            "unapplied": []
+          }
+        }
+      }
     }
   ]
 }

@@ -61,12 +61,30 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
     for point in report.points {
         for outcome in point.outcomes {
             let (severity, category, result, message) = match outcome.status {
+                Status::Match if outcome.category == Category::MayDiffer => (
+                    "info",
+                    "ata/contract",
+                    "match",
+                    "Port matches the baseline under the allowed rule.",
+                ),
                 Status::Match | Status::OutOfScope => continue,
+                Status::DiffersAsAllowed => (
+                    "info",
+                    "ata/contract",
+                    "differs-as-allowed",
+                    "Port differs within the allowed rule.",
+                ),
                 Status::MeetsNewExpectation => (
                     "info",
                     "ata/contract",
                     "meets-new-expectation",
                     "Port meets the approved expectation.",
+                ),
+                Status::MeetsRequirement => (
+                    "info",
+                    "ata/contract",
+                    "meets-requirement",
+                    "Port meets the approved requirement.",
                 ),
                 Status::Mismatch => (
                     "error",
@@ -99,15 +117,23 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
                 }));
             }
             for difference in outcome.differences {
-                let expected_role = if outcome.category == Category::MustChange {
+                let expected_role = if matches!(
+                    outcome.category,
+                    Category::MustChange | Category::NewRequirement
+                ) {
                     "expectation"
                 } else {
                     "baseline"
                 };
+                let diff_message = if outcome.status == Status::DiffersAsAllowed {
+                    format!("Port differs as allowed: {}.", difference.kind.as_str())
+                } else {
+                    format!("Port comparison difference: {}.", difference.kind.as_str())
+                };
                 let mut item = json!({
                     "severity":severity, "category":category, "contract":contract,
                     "location":location(&difference.path),
-                    "message":format!("Port comparison difference: {}.", difference.kind.as_str()),
+                    "message":diff_message,
                 });
                 let evidence = [
                     (expected_role, difference.expected),
