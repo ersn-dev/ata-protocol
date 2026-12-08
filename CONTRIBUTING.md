@@ -17,6 +17,11 @@ ATA uses an adaptive 3-tier workflow:
    and land the pull request updating `docs/spec/`, `docs/decisions.md`, and `schemas/` /
    `conformance/` together.
 
+Keep an issue's body updated as its living context (scope, current state, open questions, exit
+criteria), and use comments for decisions, milestones, and review summaries rather than session
+logs. Use checklists in the issue body for sub-tasks; open GitHub sub-issues only when work splits
+into independent pull requests or parallel tracks, and use draft pull requests for in-progress code.
+
 ## Commits
 
 ### One logical change per commit, green on its own
