@@ -1,8 +1,21 @@
 # Contributing
 
 Read [`AGENTS.md`](AGENTS.md) first: it holds the checks, code rules and invariants. This file
-holds the rules for commits and pull requests. `scripts/check-commits.sh <range>` enforces the
-mechanical ones and CI runs it on every pull request.
+holds the workflow, commit and pull request rules. `scripts/check-commits.sh <range>` enforces
+the mechanical commit rules and CI runs it on every pull request.
+
+## Workflow
+
+ATA uses an adaptive 3-tier workflow:
+
+1. **Trivial:** typos, formatting, or small isolated cleanups with no behavioral or spec impact.
+   Open a pull request directly with the `trivial` label (no GitHub Issue required).
+2. **Standard:** feature work, bug fixes, tests, or refactoring within existing contracts.
+   Open or claim a GitHub Issue, then open a pull request referencing it.
+3. **Spec / Architecture:** any change to `docs/spec/`, `schemas/`, `conformance/`, or system
+   invariants. Open an RFC GitHub Issue with the `type:arch` label, obtain explicit user approval,
+   and land the pull request updating `docs/spec/`, `docs/decisions.md`, and `schemas/` /
+   `conformance/` together.
 
 ## Commits
 
@@ -22,7 +35,7 @@ unrelated changes; fold fix-ups into the commit they fix before review ends.
 
 <body: why, not what>
 
-Refs: ADR-NNN
+Refs: #N
 Signed-off-by: Full Name <email>
 ```
 
@@ -33,7 +46,7 @@ Signed-off-by: Full Name <email>
 - **Types:** `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
 - **Scopes:** a crate's directory name under `crates/` (`kernel`, `engine`, …), a component
   outside the workspace (`python-driver`, a tool's directory name) or an area (`spec`, `schema`,
-  `conformance`, `adr`, `deps`). Omit the scope only when a change has none of these.
+  `conformance`, `deps`). Omit the scope only when a change has none of these.
 - **Body:** why the change is needed and what it trades off. Wrap at 72 characters.
 
 ### Trailers
@@ -41,7 +54,7 @@ Signed-off-by: Full Name <email>
 | Trailer | When | Enforced |
 | --- | --- | --- |
 | `Signed-off-by: Full Name <email>` | Every commit, matching the author. Certifies the [Developer Certificate of Origin](https://developercertificate.org/) | Yes |
-| `Refs: ADR-NNN` | Every commit that touches `schemas/` or `conformance/`. The ADR must exist at that commit: add it in the same or an earlier commit | Yes |
+| `Refs: #N` | Every commit that touches `schemas/`, `conformance/`, or `docs/spec/` (linking the GitHub Issue/PR; historical commits use `Refs: ADR-NNN`). The referenced issue/PR or historical ADR must exist | Yes |
 
 The sign-off is the contributor's statement; only a person gives it. Enable it once per clone
 with `git config core.hooksPath .githooks`: the `commit-msg` hook then adds your sign-off to
@@ -54,5 +67,6 @@ commit, its sign-off included, publishes the address.
 
 ## Pull requests
 
-Fill in the template: what was verified and what was not. A spec change needs an accepted
-decision before it is merged, including approval of any revision it relies on.
+Fill in the template: what was verified and what was not. A spec or architecture change needs an
+accepted `type:arch` issue (with [`docs/decisions.md`](docs/decisions.md) updated) before it is
+merged, including approval of any revision it relies on.

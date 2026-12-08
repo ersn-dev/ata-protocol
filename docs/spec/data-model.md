@@ -1,0 +1,210 @@
+# Data Model
+
+This document defines ATA's canonical value model and JSON encoding, scenario and observation records, optional neutral interface descriptions (IDL), migration contracts, and path selector syntax.
+
+## 1. Canonical Value Model & JSON Encoding (ADR-004, ADR-005, ADR-015)
+
+- **Schema:** `urn:ata-protocol:schema:value:0` ([value.schema.json](../../schemas/value.schema.json))
+- **Conformance:** [value/cases.json](../../conformance/value/cases.json), [digest/cases.json](../../conformance/digest/cases.json)
+
+Observations record **what happened** in the canonical value model, not native representation details (ADR-005). Representation constraints—such as integer width and signedness, float precision, fixed array lengths, or pointer/length pairs—remain with the tool and its optional IDL, keeping recorded evidence portable across targets.
+
+### 1.1 Core Types & Tagged Extensions
+
+Every value belongs to one of **eight core types** or a **tagged extension**:
+
+- Core types: `null`, `bool`, `int`, `float`, `string`, `bytes`, `list`, `map`.
+- Extension values: encoded as `$x-<name>`, where `<name>` matches `[a-z0-9][a-z0-9._/-]*` over the whole string (no trailing newline). Its payload is opaque JSON subject to the portable plain-JSON rules in §1.5. The kernel preserves valid extension tags and payloads without interpreting their native meaning and compares them byte-for-byte in canonical form (unless a future decision supplies a comparator).
+- Reserved future official tags (e.g., `$decimal`, `$id`, `$ref`, `$opaque`) are invalid until defined by their own accepted specification.
+
+### 1.2 Tagged Object Rule & Value Encodings
+
+**A plain JSON object is never data.** Any JSON object in a value position is a *tagged value* with:
+
+- Exactly one member whose name starts with `$` (the tag), and
+- An optional `native` member holding a JSON string note (preserving source type context for review; ignored during comparison).
+
+Any other JSON object shape in a value position is invalid.
+
+| Type | Short Form | Tagged Form | Normative Rules |
+| --- | --- | --- | --- |
+| `null` | `null` | `{"$null": null}` | — |
+| `bool` | `true`, `false` | `{"$bool": true}` / `{"$bool": false}` | — |
+| `int` | JSON integer token with `\|n\| <= 2^53 - 1` (`-9007199254740991` to `9007199254740991`) | `{"$int": "<decimal>"}` | Short form must have no fraction, no exponent, and must not be `-0`. Tagged `$int` string must match `^(0\|-?[1-9][0-9]*)$` and supports arbitrary-magnitude integers. |
+| `float` | None | `{"$float": <number>}` or `{"$float": "NaN" \| "inf" \| "-inf" \| "-0"}` | IEEE 754 binary64. Numeric `$float` must be finite as binary64 and never `-0`. Narrower formats (e.g., binary32) are representation details, not separate canonical types. All NaNs denote one value; payload bits are not preserved. |
+| `string` | JSON string | `{"$string": "..."}` | Must be a sequence of Unicode scalar values. Non-scalar source values (such as unpaired UTF-16 surrogates or surrogate escapes) are not `string` values and must be recorded as extension values. Strings and member names are never Unicode-normalized. |
+| `bytes` | None | `{"$bytes": "<base64>"}` | RFC 4648 §4 standard alphabet (`[A-Za-z0-9+/]`), required `=` / `==` padding, and zero unused trailing bits. |
+| `list` | JSON array | `{"$list": [...]}` | Elements are recursively encoded canonical values. |
+| `map` | None | `{"$map": [[key, value], ...]}` | Keys and values are any canonical values. No two keys in the same map may be equal. Preserves source-observed entry order; whether order affects equality is controlled by contract comparison settings (`key_order`). |
+
+### 1.3 Readers, Writers & Canonical Form
+
+- **Readers accept both short and tagged forms; writers emit the canonical form.**
+- **Canonical form:** Use the short form wherever one exists and no `native` note is present, serialized per **RFC 8785 (JSON Canonicalization Scheme)**: no whitespace, object members sorted by UTF-16 code units, and ECMAScript number formatting.
+- A `native` note is part of the value's canonical text: a noted value produces a different canonical text and digest than the same value without a note, even though comparison ignores `native` notes.
+- **Schema vs. conforming reader:** JSON Schema cannot inspect lexical number spelling (`3` vs. `3.0` vs. `-0`), unused base64 bits, or map-key equality. `value.schema.json` validates structure; conforming readers must additionally enforce all lexical, Unicode-scalar, padding-bit, and key-uniqueness rules.
+
+### 1.4 Nesting Floor
+
+Conforming readers must accept JSON nested at least **1024 levels** deep (arrays and objects, counted in the JSON text). Readers may accept deeper inputs and must reject inputs exceeding their limit with an explicit error rather than crashing.
+
+### 1.5 Digests, Canonical Identity & Portable Plain JSON
+
+- **Digest format:** `sha256:` followed by 64 lowercase hexadecimal characters (`^sha256:[0-9a-f]{64}$`).
+- **JSON vs. file digests:** A JSON artifact's digest hashes the UTF-8 bytes of its RFC 8785 canonical text (with all value positions in canonical form). A file's digest hashes the raw file bytes.
+- **Value positions:** A value position is any member defined to hold a canonical value:
+  - A step's `input`
+  - Every observation component except `result`
+  - `result.ok`
+  - Recursively, all map keys, list items, and extension payloads within those values.
+- **Canonical re-emission:** Whenever an implementation hashes, signs, or stores a JSON document, it decodes all values in value positions and re-emits the document with every value in canonical form, serialized per RFC 8785, preserving members outside value positions (envelope fields and `x-` metadata). Implementations must not reject a valid value solely because its submitted form was non-canonical. Stored repository objects must equal their canonical text.
+- **Portable plain JSON:** Across every JSON document defined by the standard, every number outside value positions or inside an extension payload must have magnitude at most `2^53 - 1` after rounding to the nearest binary64 (ties to even). Integer-typed protocol fields are judged by binary64 value (`0` and `0.0` are equivalent). Every string and object member name must be a sequence of Unicode scalar values.
+
+## 2. Scenarios, Observation Points, Observations & Pool Provenance (ADR-016, ADR-026)
+
+- **Schema:** `urn:ata-protocol:schema:scenario:0` ([scenario.schema.json](../../schemas/scenario.schema.json))
+
+Scenarios, pool entries, and point observations are UTF-8 JSON objects with `schema` set to `urn:ata-protocol:schema:scenario:0` when stand-alone. Embedded records inside another versioned artifact (such as a pool file, baseline set, or engine request) may omit `schema` and are interpreted as this version.
+
+### 2.1 Naming & Extension Rules
+
+- **Standard name pattern:** Action names, point names, component names, and producer names match `[a-z0-9][a-z0-9._-]*` over the entire string (no trailing newline).
+- **Extension metadata (`x-`):** Objects with fixed fields reject unlisted members except `x-<name>` members (matching `^x-[a-z0-9][a-z0-9._-]*$` over the whole string). `x-` members carry metadata rather than program data and do not affect comparison. Entries in `points` and `observation` maps are declarations and components, not `x-` metadata.
+
+### 2.2 Record Shapes
+
+| Record | Members & Constraints |
+| --- | --- |
+| **Scenario** | `schema` (stand-alone), `scenario_id` (`sha256:...`), `body`, and optional `provenance` (required on pool entries). |
+| **Body** | `steps` (nonempty ordered array of steps) and `points` (nonempty map keyed by point name). |
+| **Step** | `action` (opaque name) and optional `input` (one canonical value). An omitted `input` is distinct from an explicit `null` value. The kernel never interprets steps; drivers do. A one-step function call is a scenario with one step and one point. |
+| **Point declaration** | `after_step` (zero-based JSON safe integer index into `steps`) and `components` (nonempty ordered array of distinct component names). Multiple points may reference the same `after_step`. Only post-step anchors are defined; there are no pre-step or zero-step anchors. |
+| **Point observation** | `schema` (stand-alone), `scenario_id`, `point` (naming one declared point in the scenario), and `observation` (map from declared component names to captured values). |
+| **Pool entry** | A scenario with a nonempty `provenance` array. Each provenance item has `producer: {name, version, digest}` and `seed` (nonnegative JSON safe integer `<= 2^53 - 1`, or `null` when unseeded or unknown). |
+
+### 2.3 Observation Components & `result`
+
+- **Standard component names:** `result`, `args_after`, `stdout`. Additional components use `x-<name>` (`^x-[a-z0-9][a-z0-9._-]*$`).
+- All components hold canonical values **except** `result`, which is an object holding **exactly one** of:
+  - `ok`: a canonical value, or
+  - `error`: an object with required `kind` (`"error"` or `x-<name>`) and optional string `message` and `native` fields (`absent` is distinct from empty `""`).
+- `args_after` records post-step argument state; `stdout` records program output (never driver transport output).
+- An empty capture (such as `""` or `[]`) is a valid value; a missing capture is not. A program error can be observed as `result.error`, whereas a capture or execution infrastructure failure is not a program result.
+
+### 2.4 Scenario Identity & Producer Provenance
+
+- **`scenario_id`:** The `sha256:` digest of the canonical text of `body` alone, including any `x-` extensions inside `body` and preserving array order and canonical map entry order. `schema`, `provenance`, observations, partition assignment, and target identity are **excluded** from `scenario_id`.
+- **Record address vs. scenario ID:** A stored scenario or pool entry record's content address hashes the entire canonical record, not just `body`.
+- **Kernel requests:** The kernel passes the canonical `body` in execution requests to the engine.
+- **Merging provenance:** Contributions from multiple producers with the same `scenario_id` merge without discarding origin provenance records. Archive links may be attached to provenance without changing `scenario_id`.
+- **Producer identity (`{name, version, digest}`):**
+  - `version` is an opaque nonempty string.
+  - Manifest-declared components use their component identity ([tool-protocol.md](tool-protocol.md)).
+  - Other producers use the origin's name and source or submission revision, hashing the original file bytes for an archive or input file, or the canonical submitted body for inline input. No executable or manifest entry is required.
+- Provenance is neither execution proof nor a partition assignment; only the kernel partitions the scenario pool.
+
+### 2.5 Validation, Pairing & Evidence Separation
+
+- Conforming readers reject duplicate JSON object members, enforce canonical value lexical and map-key rules, enforce the 1024-level nesting floor, validate schema shape, and recompute `scenario_id` from `body`.
+- Execution engines verify that `after_step` is in range and capture each declared point after its step and before the next step begins.
+- **Stream completeness & pairing:** For each applicable original or port capture stream, the kernel requires **exactly one** usable record per expected `(scenario_id, point)` with **exact** declared components. Missing, repeated, malformed, or unexpected records fail completeness. The kernel pairs records solely by `(scenario_id, point)` and component name—never by step index or arrival order.
+- **Evidence separation (ADR-026, ADR-027):** Original observations (baseline), user expectations, and port observations remain three distinct evidence sources and are never merged. A baseline's identity is source-only (original inputs/revision, source-side driver/codec/config, scenario and point declarations, original observations, and recording provenance)—excluding target, port, contract, and any whole two-sided manifest. **Reproduced** baselines (re-executable on the original) and **observed** baselines (passively captured, not re-executable) are kept distinct and reported as such.
+
+## 3. Optional Neutral Interface Description (IDL) (ADR-005, ADR-017)
+
+- **Schema:** `urn:ata-protocol:schema:idl:0` ([idl.schema.json](../../schemas/idl.schema.json))
+- **Conformance:** [idl/cases.json](../../conformance/idl/cases.json)
+
+An interface description (IDL) is an **optional** tool artifact—never a prerequisite for discovery, preparation, recording, replay, or verification:
+
+- Discovery returns opaque unit identifiers, not signatures.
+- The kernel neither receives an IDL as a verification input nor infers or materializes an IDL from scenarios. Observations and the approved migration contract—not an IDL—define what the gate checks.
+- Tools that use an IDL resolve interfaces by opaque `id` and bind any IDL used as an ordinary artifact. If a tool or binding generator cannot represent a required type (including an unresolved `unknown`), it must explicitly refuse the requested work. Tools without an IDL work directly from native interfaces or driver configuration.
+
+### 3.1 Standard IDL Format
+
+The standard IDL is a UTF-8 JSON object with:
+
+- `schema`: `"urn:ata-protocol:schema:idl:0"`
+- `units`: array (may be empty) of unit objects, each with:
+  - `id`: opaque string, unique across `units`
+  - `kind`: `"function"`
+  - `params`: ordered, possibly empty array of `{name, type}` objects, with `name` unique within the unit
+  - `returns`: a `type` object
+
+A `type` object has a required `type` member and optional `nullable: true` (non-nullable is expressed by omission):
+
+| `type` | Additional Members |
+| --- | --- |
+| `null`, `bool`, `string`, `bytes`, `unknown` | None |
+| `int` | `bits`: integer `1..4294967295` or `"unbounded"` (required); `signed`: boolean (required) |
+| `float` | `bits`: `32` or `64` (required) |
+| `list` | `items`: `type` object (required); `len`: nonnegative JSON safe integer `<= 2^53 - 1` (optional) |
+| `map` | `key`: `type` object (required); `value`: `type` object (required) |
+| `x-<name>` (extension type) | Extension-defined members (extension member names match `^x-[a-z0-9][a-z0-9._-]*$`) |
+
+Units, parameters, and types permit `x-<name>` extension members (`[a-z0-9][a-z0-9._-]*` over the whole string); all other unspecified members are invalid. Readers reject duplicate object members, nonfinite binary64 numbers in extension data, duplicate unit IDs, and duplicate parameter names within a unit, and honor the 1024-level JSON nesting floor. Writers emit RFC 8785 canonical JSON.
+
+An IDL describes native representations only, never program data; step inputs and observations always use the canonical value model (§1).
+
+## 4. Migration Contracts & Path Selectors (ADR-027, ADR-020)
+
+- **Schema:** `urn:ata-protocol:schema:contract:0` ([contract.schema.json](../../schemas/contract.schema.json))
+- **Conformance:** [selector/cases.json](../../conformance/selector/cases.json)
+
+A **migration contract** is one user-approved, signed, immutable, versioned document per migration scope. Tools may propose contract templates and agents may propose changes, but **only the user approves** through the local decision channel. The verification gate binds the contract's canonical digest; any change invalidates prior verdicts, loosening changes are presented as diffs, and broad rules trigger warnings.
+
+### 4.1 Contract Document Structure
+
+| Member | Type & Semantics |
+| --- | --- |
+| `schema` | `"urn:ata-protocol:schema:contract:0"` |
+| `scope` | Nonempty string identifying the enrolled/gated unit scope; must equal the proposal scope and gated scope. |
+| `version` | Positive JSON safe integer (`1..9007199254740991`). |
+| `compare` | Object with required booleans `key_order` (whether relative order of paired map entries matters) and `messages` (whether `result.error.message` is compared). |
+| `rules` | Map keyed by stable rule IDs matching `[a-z0-9][a-z0-9._-]*` over the whole string. Entries are rule objects, not `x-` metadata. |
+| `x-<name>` | Optional opaque metadata on the contract root, `compare`, `rule`, or `selector`. Included in the canonical contract digest, but carries no policy meaning. |
+
+When no approved contract is active in trusted history for a scope, comparison defaults to an empty rule set with `key_order: true` and `messages: true` (every point is `preserve`, nothing is permitted to differ or excluded). This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
+
+### 4.2 Contract Categories
+
+Five categories govern verification outcomes and remain distinct in every evidence report:
+
+| Category | Explicit Rule? | Selector & `expected` Constraints | Mechanism & Report Status |
+| --- | --- | --- | --- |
+| `preserve` | Implicit default | Not written as a rule `category` | Compares the remaining behavior against the baseline. Reports `match` or `mismatch`. |
+| `may-differ` | Yes | `selector.path` must be strictly below point root (cannot be `<point>:$`); `selector.scenario` optional; `expected` forbidden. | Permits differences from the baseline at the selected subtree. Reports `differs-as-allowed`, or `match` under `may-differ` if equal (never counted as verified preservation). |
+| `out-of-scope` | Yes | `selector.path` may be point root or subtree; `selector.scenario` optional; `expected` forbidden. | Excludes the selected path or observation from comparison; listed separately as `out-of-scope` and not counted as verified. |
+| `must-change` | Yes | `selector.scenario` required (exact `sha256:...` ID with a baseline); `expected` observation required. | Compares the port at `selector.path` against `expected` (baseline subtree may be absent). Reports `meets-new-expectation` or `mismatch`. Differing from the baseline alone does not pass; the kernel warns if `expected` compares equal to the baseline. |
+| `new-requirement` | Yes | `selector.scenario` required (exact `sha256:...` ID without a baseline); `selector.path` must be point root (`<point>:$`); `expected` observation required. | Asserts the entire observation for a baseline-free scenario. Reports `meets-requirement` or `mismatch`. Every point of a baseline-free scenario requires a root `new-requirement` or a root `out-of-scope`. |
+
+Additional normative rules:
+
+- Each `rule` has `{category, selector, expected?}`. `selector` has `{path, scenario?}` (plus optional `x-` metadata).
+- An expectation never replaces or deletes the baseline. Original observation, user expectation, and port observation stay separate.
+- Direct `.message` selectors are invalid when `compare.messages` is `false`.
+- An asserted `selector.path` must resolve inside `expected`. For a root expectation, `expected` must contain exactly the point's declared components; for a subtree expectation, sibling members carried to reach the subtree are not assertions.
+- Rules apply only at or below their selected path: ignoring an element does not waive a length mismatch on its parent list, and overriding a child does not waive a type or order mismatch on its parent.
+- Overlapping rules and selectors that cannot resolve uniquely are rejected.
+
+### 4.3 Path Selector Syntax (`<point>:<path>`)
+
+Contract selectors and kernel comparison diagnostics share one whole-string path syntax:
+
+```text
+<point>:<path>
+```
+
+Grammar and segment rules:
+
+1. **Point root:** Every selector starts with `<point>:$`, where `<point>` matches `[a-z0-9][a-z0-9._-]*`.
+2. **Component segment:** Optional `.<component>` selects a declared component (`result`, `args_after`, `stdout`, or an `x-...` component name). An `x-` component name is read whole, including dots, up to `[`, `{`, or end-of-string.
+3. **Result branch segments:** Under `.result`, `.ok` or `.error` selects the branch; `.kind` or `.message` may follow `.error`.
+4. **Value traversal segments:** Within a canonical value, only two segment forms are allowed:
+   - `[n]` — zero-based list index in canonical decimal (`0` or `[1-9][0-9]*`, no leading zeros, no exponent) with `0 <= n <= 2^53 - 1`. Larger indices are malformed selectors.
+   - `{<canonical key>}` — map entry addressed by the **note-free RFC 8785 canonical JSON text** of an ADR-015 key (for example, `after-call:$.result.ok{"k"}` or `done:$.args_after{{"$map":[["}",true]]}}[0]`). The key must be parsed as JSON rather than scanned to the first `}`.
+5. **Forbidden targets:** Selectors cannot address `native` notes or opaque members inside `$x-<name>` extension payloads.
+6. **Whole-string semantic parsing:** Schema regular expressions (`contract.schema.json`) serve only as a first filter. Implementations must use one whole-string semantic parser (rejecting trailing newlines, noncanonical keys, malformed segments, out-of-range indices, and trailing characters) and match parsed segments rather than string prefixes.
+
+Full comparison semantics, conflict/resolution edge cases, and diagnostic ordering are defined in [verification.md](verification.md).

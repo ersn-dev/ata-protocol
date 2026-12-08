@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Rejects private paths and local home-directory paths from staged changes.
+set -euo pipefail
+
+if git diff --cached --name-only --diff-filter=ACMR | grep -qE '(^notes/|^\.omp/|handoff\.md$|-progress\.md$)'; then
+  echo "pre-commit: staged file matches a private path" >&2
+  exit 1
+fi
+
+if [ -n "${HOME:-}" ] && git diff --cached -U0 --no-color --diff-filter=ACMR | grep -v '^+++ ' | grep -E '^\+' | grep -qF "${HOME%/}/"; then
+  echo "pre-commit: staged addition contains local HOME path" >&2
+  exit 1
+fi

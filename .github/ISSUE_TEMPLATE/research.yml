@@ -1,0 +1,33 @@
+name: Research / Investigation
+description: Investigate a question, prototype, or trade-off before committing to a design
+title: "[Research]: "
+labels: ["type:research"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What question needs answering or decision needs unblocking?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context / Hypothesis
+      description: Current understanding, hypothesis, and pointers to relevant code or docs.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope / Non-goals
+      description: Timebox, boundaries, and what this investigation will not cover.
+    validations:
+      required: false
+  - type: textarea
+    id: exit_criteria
+    attributes:
+      label: Exit criteria
+      description: Concrete deliverable (findings summary, benchmark, or follow-up RFC/task).
+    validations:
+      required: true

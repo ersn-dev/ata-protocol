@@ -1,0 +1,207 @@
+# ATA Verification, Comparison, and Kernel API
+
+- **Status:** Accepted
+- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026
+
+This specification defines cooperative scenario management, authoritative kernel comparison under a migration contract, the verification gate over bound evidence, and the core kernel API semantics.
+
+---
+
+## 1. Authoritative Boundary (ADR-006, ADR-008)
+
+- When scenario recording or replay is applicable, execution runs **outside** the kernel on either side and emits canonical observations (ADR-016). Converting native values to ADR-015 encoding is not comparison.
+- The kernel alone performs the authoritative comparison and comparison-time normalization. Diagnostic runs and external evidence items do not replace the kernel's comparison.
+- A unit becomes `verified` **only** through a passing kernel `gate` event — never by trusting an agent or tool claim.
+
+---
+
+## 2. Cooperative Scenario Management (ADR-026)
+
+| Responsibility | Authority |
+| --- | --- |
+| Scenario production | Anyone: ATA generators, the tool, the user, existing tests, real usage capture, fuzzers, or verifiers. |
+| Pool and provenance | ATA; every scenario carries its producer's identity, version, and seed. |
+| Selection | A project or user policy; the tool proposes, the user pins. |
+| Partition into visible and held-out | The kernel only, from a kernel-private secret seed, committing a digest of the held-out set. |
+| Execution | Scenario Engine and drivers. |
+| Baseline acceptance and verification | The kernel, with user-approved exceptions in the migration contract. |
+
+### 2.1 Scenarios, Translators, and Baseline Kinds
+
+- A scenario consists of steps (opaque actions interpreted by drivers) and named observation points; a single function call is a one-step scenario. An interface description (IDL, ADR-017) is optional.
+- When platforms realize the same behavior with different step sequences, scenarios may be written at a behavior level and expanded by each side's driver via a translator configured in its `slots`. Translators are evidence-affecting code: their identities and files must be bound to the verdict ([Tool Protocol](tool-protocol.md)).
+- **Baseline kinds:**
+  - `reproduced`: recorded from re-executable scenario inputs on the original.
+  - `observed`: captured passively and not re-executable on the original.
+  `reproduced` and `observed` baselines are distinct and must be reported as such.
+- **Target exclusion in baselines:** A baseline's identity excludes the target, whereas the gate context includes it. Reusing a baseline across targets is a capability, never a requirement; tools may record target-specific scenarios.
+- **Independence layers:** Verification independence comes in layers: a hidden subset (held-out), fresh cases generated at gate time, an independent generator, and execution isolation. Held-out partitioning is not mandatory for every migration; gate policy specifies which layers a unit requires, and the evidence report states which layers were actually used.
+
+---
+
+## 3. Comparison Under a Migration Contract (ADR-020)
+
+### 3.1 Contract Document
+
+The kernel validates the exact same JSON contract document at proposal ([State and Trust](state-and-trust.md)) and comparison:
+
+- `schema`: `"urn:ata-protocol:schema:contract:0"`
+- `scope`: opaque unit ID; must equal the proposal scope and, at comparison, the gated scope.
+- `version`: positive integer (`>= 1`).
+- `compare`: object with boolean `key_order` and boolean `messages`.
+- `rules`: map keyed by stable rule IDs using the shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
+  - Each rule has `category` (one of `may-differ`, `out-of-scope`, `must-change`, `new-requirement`; never implicit `preserve`) and `selector` (required `path`, optional exact `scenario` ID).
+  - Only `must-change` and `new-requirement` rules carry `expected` (an observation object), which is required for both.
+- `x-` extension members are permitted on the document, `compare`, each rule, and each selector; they are opaque metadata, not policy. Entries of `rules` are rule IDs, not metadata members.
+- The contract's canonical digest covers the entire canonical document, including `x-` metadata.
+
+### 3.2 Absence or Untrusted State of a Contract
+
+- **No approved contract active:** When trusted history has activated no contract for the scope, the kernel compares as under a contract with empty `rules`, `key_order: true`, and `messages: true` — every point is `preserve`, and nothing is permitted or excluded. The report must state that no contract is active.
+- **No fallback for errors or lost trust:**
+  - A pending, rejected, or stale proposal never takes effect.
+  - A contract approved only in unauthenticated history has no authority; the report must mark it unauthenticated, not absent.
+  - An active contract whose stored object is missing or fails canonical/digest verification is a state error, not an absent contract.
+
+### 3.3 Pairing and Completeness Semantics
+
+- The kernel's frozen plan supplies the expected `(scenario_id, point)` pairs and their declared components.
+- Compare usable port observations at those pairs — never records paired by arrival order, execution step index, or IDL parameter.
+- **Missing vs. not-run:**
+  - `not-run`: no valid engine reply covered the point's scenario (not assigned, arm not reached, or engine invocation failed).
+  - `missing`: the scenario was assigned to an invocation that returned a valid reply, but that reply contains no usable record for the point — including every point of a scenario omitted from the reply or reported in `failures`.
+- Extra, duplicate, and unusable observation records are completeness failures, not behavioral differences that a contract can waive.
+
+### 3.4 Value Comparison Semantics
+
+Comparison operates by ADR-015 value type without implicit coercion:
+
+- Ignore `native` notes at every value node, including map keys.
+- `null`, booleans, integers (`$int`), and strings compare exactly; `$bytes` compare bytewise.
+- Binary64 `$float` values compare by IEEE-754 value, except that all `NaN` values compare equal to one another and `-0.0` is distinct from `+0.0`.
+- Lists compare by length and element position.
+- Maps pair entries by canonical key text with `native` notes removed, pairing multiple occurrences of the same comparison key in entry order. The approved contract's `key_order` setting controls whether the relative order of paired entries also matters; `key_order` does not change map-key identity.
+- **Extension values:** An ADR-015 extension value compares equal only to one with the exact same tag and identical RFC 8785 canonical payload text. The payload is opaque: a member named `native` inside an extension payload is data, not a note. This comparison rule includes no custom or tolerant comparator.
+- **Result and components:** Compare a return (`ok`) with a return and an error (`error`) with an error. Error `kind` compares exactly (ignoring `native` notes). When `messages` is `true`, also compare error `message` (distinguishing absent from empty). Apply the same `key_order` and `messages` settings whether comparing against a baseline or against an approved `expected` observation. Other declared components (including `x-` extension components) compare as ADR-015 values.
+
+### 3.5 Selector Syntax and Resolution
+
+- A selector `path` begins with `<point>:$`.
+- An optional `.name` selects a declared component. An `x-` component name is read whole, including dots, up to `[`, `{`, or end-of-string.
+- For the standard `result` component, `.ok` or `.error` selects a branch; `.kind` or `.message` may follow `.error`.
+- Inside an ADR-015 value, only `[n]` (zero-based list index in canonical decimal, at most `2^53 - 1`; larger indices are malformed) and `{canonical key}` (map entry) are permitted, e.g., `after-call:$.result.ok{"k"}`.
+- Parse `{canonical key}` as JSON rather than scanning to the first `}`. Use a single whole-string semantic parser for selectors and diagnostics; reject noncanonical keys, malformed segments, and trailing characters. Selectors cannot address `native` notes or members inside opaque extension payloads.
+- **Scoping and uniqueness:**
+  - An exact `selector.scenario` must name a scenario and point in scope (at proposal: declared by the scope's trusted baseline set or by a scenario record listed in the proposal's `scenarios`; at gate: applies only if that scenario is selected).
+  - A selector omitting `scenario` covers every selected scenario declaring that point (including held-out scenarios), without itself selecting scenarios.
+  - Match parsed path segments, never string prefixes.
+  - Reject overlapping rules and selectors that cannot resolve uniquely — including entry paths whose note-free key is not an ADR-015 key or occurs more than once in either observation or the expectation.
+  - A `may-differ` permission or `out-of-scope` exclusion applies only when its location resolves in the baseline or the port observation; with no such location it grants nothing and is reported as unapplied.
+  - A rule covers differences **only at or below** its selected path: ignoring a list element does not hide a length difference at the list, and changing a child's expectation does not hide a type or order difference at its parent.
+
+### 3.6 Contract Categories and Expectations
+
+| Category | Check and Reported Outcome |
+| --- | --- |
+| `preserve` | Default for any uncovered remainder: compare against baseline (`match` or `mismatch`). |
+| `may-differ` | Permit baseline differences at a selected subtree strictly below the point root (`differs-as-allowed`). If equal, report `match` under `may-differ`, never verified preservation. |
+| `out-of-scope` | Exclude behavior at the selected path (`out-of-scope`). Neither compared nor counted as verified; also exempts its locations from baseline reproduction at the gate. |
+| `must-change` | For an exact scenario and point with a baseline, compare the port at the selected path with `expected` (`meets-new-expectation` or `mismatch`). The baseline subtree may be absent. Warn if `expected` compares equal to the baseline; differing from the baseline alone does not pass. |
+| `new-requirement` | For an exact scenario without a baseline, assert the entire point observation against `expected` (`meets-requirement` or `mismatch`). Every point of a baseline-free scenario requires either a root `new-requirement` or a root `out-of-scope` rule. |
+
+**Expectation rules:**
+- `expected` is an observation whose selected subtree (including the root when selected) forms the assertion; the asserted path must resolve inside `expected`.
+- Evaluate every applicable assertion for a selected point independently of baseline differences. If the port record is usable but the asserted path is absent, report `mismatch` with a `missing` difference at that path — even when the path is also absent from the baseline.
+- An unselected scenario is not tested.
+- A root expectation must contain exactly the declared components; for a subtree expectation, sibling fields carried solely to locate the subtree are not assertions.
+- A direct `.error.message` selector is invalid when `messages` is `false`.
+- Original baseline, user expectation, and port observation always remain separate evidence sources. Never accept individual mismatches outside an approved contract.
+
+### 3.7 Difference Reporting
+
+Report points in kernel plan order, containing one outcome per applicable rule plus one for any default `preserve` remainder. Each explicit outcome includes its rule ID and selector path.
+
+Each difference entry contains `path`, `kind` (`type`, `value`, `missing`, `extra`, `length`, `error_kind`, or `message`), and optional `expected` and `actual` canonical JSON text strings:
+- Omit an absent side rather than serializing it as `null`; omit `native` notes from value details, and omit a value detail entirely if stripping `native` notes renders it invalid under ADR-015.
+- `expected` comes from the baseline or the contract's `expected` observation, whichever is being compared.
+- Ordering of differences within a point: `result` first, then remaining components in declaration order.
+- Lists: report `length` differences first, then compare shared index positions.
+- Maps: report at most one `value` difference at the map node itself for either a required `key_order` difference or a difference beneath an entry lacking a unique canonical-key path (do not emit entry-level diagnostics for non-unique key entries; retain original records for review). Report other entry differences in `expected` order, followed by extra port entries in port order.
+- Return vs. error reports `error_kind` at `<point>:$.result` with `expected`/`actual` sides `"ok"` and `"error"` (as JSON text). Different error kinds and messages report at `<point>:$.result.error.kind` and `<point>:$.result.error.message`, respectively.
+
+---
+
+## 4. Verification Gate Over Bound Evidence (ADR-021)
+
+Only the kernel can establish that a migration scope is `verified`.
+
+### 4.1 Binding the Attempt
+
+- The kernel resolves the enrolled scope, the active user-approved contract (if any), and any baseline publications trusted under [State and Trust](state-and-trust.md).
+- Running a gate never recovers history or adopts a baseline. Apply baseline-free eligibility rules strictly (including after recovery); no missing baseline may be silently reclassified as absent.
+- Baseline set identity is source-only; contract `scope` must equal the gated scope. Without an active approved contract, compare under the strict default (Section 3.2), state that no contract is active, and mark any contract approved only in unauthenticated history as unauthenticated rather than absent.
+- **Gate context digest:** Compute the `sha256:` canonical digest (ADR-015 item 9 for JSON; raw bytes for files) binding:
+  - Enrolled scope and pinned session (including selected `target`),
+  - Original and port revisions,
+  - Component identities (`{name, version, digest}`),
+  - User-pinned selection and gate policy,
+  - Immutable arm plan,
+  - Applicable artifact digests: `manifest`, approved `contract`, `baseline-set`, `scenario-pool`, and every execution input bound under [Tool Protocol](tool-protocol.md) (`files`, `lock_files`, prepared `artifacts`, and designated `port-artifact`).
+- Bind the artifacts selected for actual execution, never candidate files or version labels. Reject unresolved inputs, unknown references, or colliding roles. Recheck all bindings and approval state before publishing a passing gate.
+
+### 4.2 Freezing Selection
+
+- Select from the deduplicated scenario pool under the user-pinned policy, including any fresh cases generated for this gate.
+- Held-out partitioning follows the kernel policy rules ([Gate Policy and Held-Out Proposal](proposals/gate-policy-held-out.md)); all points of a scenario belong to the same arm.
+- Freeze the point and component plan before port replay. Producer seeds are provenance only, never partition seeds.
+- Engines and drivers receive scenario inputs and capture declarations only — never arm labels, baseline observations, expectations, or pool provenance links.
+- Report the independence layers required by policy and, separately, those actually used; a gate cannot pass without every policy-required layer.
+
+### 4.3 Mandatory Kernel Checks
+
+External evidence items and policy checks add claims; they never replace or clear any kernel check. None of the following checks are optional:
+
+1. **Authority and bindings:** Verify authority and require all pinned inputs (including the active contract) to remain unchanged through completion.
+2. **Baseline reproduction on original:** Have the host re-execute selected `reproduced` baseline inputs on `original`. Canonical point-keyed observations must match the recorded baseline **exactly**, except at locations excluded by an approved `out-of-scope` rule for that `(scenario_id, point)`:
+   - Resolve `out-of-scope` selectors against both the recorded baseline and the re-executed original under Section 3.5; an ambiguous match in either grants nothing. No other contract category relaxes reproduction.
+   - The exclusion covers only value comparison: reproduction still requires exactly one usable record for each baseline `(scenario_id, point)` with its exact declared components.
+   - Keep both baseline and reproduced records unmodified (exclusions edit no record, and values remain in canonical form).
+   - Report each baseline's kind (`reproduced` vs. `observed`) separately from the reproduction check. Reproduction does not apply to passive `observed` captures, and an `observed` baseline cannot substitute after a reproduction failure.
+3. **Port completeness:** Require exactly one valid port observation for each planned `(scenario_id, point)` with its exact declared components, including excluded points. No missing, duplicate, unexpected, or unusable observation may pass. Reject an engine reply reporting both failure and observations for the same scenario, or reporting a failure for an unassigned scenario. Execution failures are not behavior mismatches; failed scenarios render their points `missing`.
+4. **Built-in comparison:** Perform authoritative comparison under the approved contract (or strict default). Comparing usable pairs may diagnose an incomplete attempt, but cannot make it pass.
+
+**Verdict and non-vacuity:** Only the kernel issues the gate verdict. All applicable kernel checks, required arms, and policy-required checks must succeed. Under the non-vacuity rule, a gate report that evaluates no behavioral assertion (`preserve`, `must-change`, or `new-requirement` on a selected point) cannot pass.
+
+### 4.4 Publishing the Attempt and Gate Freshness
+
+- **Report and log publication:** The signed `gate` log event addresses the canonical report by digest. The report binds the gate context, policy, and actual inputs, and addresses the frozen plan, full port observation records in receipt order, original replay records (when collected), baseline set, and approved contract (or records its absence).
+- **Whole-record preservation:** Keep both sides' observation records whole — preserving every envelope member including `schema` and `x-` metadata, serialized per ADR-015 item 9. Neither side is projected for storage. Keep diagnostic projections separate from evidence sources, and never fill a missing replay record from a baseline or expectation.
+- **Check statuses and counts:** Report each kernel check as `pass`, `fail`, `not-run`, or `not-applicable` (`not-applicable` means the check did not apply, never that it was skipped). For each arm, report point outcomes in plan order (including `missing` and `not-run`), with counts broken down by contract category and outcome status — never a single verified count. Report unexpected and duplicate observation keys in receipt order. Failed attempts provide reasons; warnings do not alter the verdict.
+- **Admission vs. preflight failures:**
+  - Requests refused before admission (invalid request, unknown scope, unverifiable history) write no `gate` event.
+  - After admitting a valid request for a known scope in trusted history, publish all failures — including preflight failures such as an unsatisfiable partition or unresolved required binding — as failed `gate` events. If the plan could not be built, omit its digest and record that it was not built; report unreached checks as `not-run`, include only resolved bindings, omit an incomplete context digest, and leave port records empty if no replay was reached. Never invent a digest for an unresolved artifact or claim an unbuilt plan ran.
+  - A committed failed `gate` event supersedes any earlier pass; failure to publish the event is an operation error, not a committed verdict. Publication of withheld evidence follows held-out policy.
+- **Gate freshness:** Derive unit status per [State and Trust](state-and-trust.md). A passing gate remains current only while its report and evidence resolve by digest, its context matches current inputs, selection, and policy, and the baseline publications and contract approval it used remain current and trusted. Revalidate against the attempt's stored plan rather than resampling at status time. Any intervening baseline publication invalidates the gate, even if the bytes are identical. Diagnostic comparisons never publish a verdict.
+
+---
+
+## 5. One Kernel API (ADR-022)
+
+One kernel API owns migration state, comparisons, and the verification gate, regardless of caller (CLI, orchestrator, MCP server, or custom workflows). All clients share the same validation and publication rules; only the local user decision channel holds decision authority.
+
+| Operation | Core Semantics |
+| --- | --- |
+| `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. |
+| `propose` | Submit a candidate contract and review reason for a scope (`set-contract`). The kernel validates the candidate and binds the current `prior_contract_digest` and exact candidate digest to the stored proposal. |
+| `proposal`, `decide` | Retrieve a proposal and its digest for review; `approve` or `reject` that exact proposal through the local user decision channel only. Only a trusted, current approval activates the candidate. MCP and orchestrators may propose, never decide. |
+| `verify`, `gate` | Return or address a point-keyed report broken down by contract category (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any scoped evidence items and is the sole path that publishes a trusted verdict; diagnostic `verify` is not a gate. |
+| `status` | Return derived scope status (`discovered`, `recorded`, `verified`) and reasons, never an independent client verdict. |
+| `recover` | Start a new trusted history suffix after lost authority, through the local user decision channel only. MCP and orchestrators cannot recover. |
+
+**Shared API invariants:**
+- One-point and multi-point scenarios share the exact same observation keys and report structure.
+- Reports keep baseline, expectation, and port observations strictly separate.
+- Missing observations, unrun points, and execution failures are never reported as behavior mismatches; an `out-of-scope` exclusion is never a verified match.
+- There are no case-level waivers: all approved exceptions belong to the migration contract.
+- API views return only artifact references and projections permitted by held-out publication policy.
+- This defines operational semantics rather than a frozen wire schema or error-precedence table for operations outside the core verification slice; it does not prescribe engine–driver execution, tool commands, or `ata.agent-context/0`.

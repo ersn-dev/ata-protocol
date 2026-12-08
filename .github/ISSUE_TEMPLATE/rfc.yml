@@ -1,0 +1,33 @@
+name: RFC / Spec Proposal
+description: Propose a change to the ATA specification, schemas, or architecture
+title: "[RFC]: "
+labels: ["type:arch"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What problem does this proposal solve, and what decision is requested?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope / Non-goals
+      description: Affected spec sections, schemas, conformance fixtures, or crates; what is out of scope.
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Context / Design
+      description: Background, proposed design, alternatives considered, and compatibility impact.
+    validations:
+      required: true
+  - type: textarea
+    id: exit_criteria
+    attributes:
+      label: Exit criteria
+      description: Required spec/proposal docs, schema/conformance updates, and approval conditions.
+    validations:
+      required: true

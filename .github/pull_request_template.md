@@ -1,6 +1,6 @@
 ## What and why
 
-<!-- What was wrong or missing, and how this change fixes it. Link the issue or ADR. -->
+<!-- What was wrong or missing, and how this change fixes it. Link the issue (`Closes #N` / `Refs #N` unless `trivial`). -->
 
 ## Verified
 
@@ -12,7 +12,8 @@
 
 ## Checklist
 
+- [ ] Linked issue (`Closes #N` or `Refs #N`, unless `trivial`)
 - [ ] `python scripts/check.py` passes
 - [ ] A test that fails without this change (behavior changes)
 - [ ] Commits follow `CONTRIBUTING.md` (`scripts/check-commits.sh` passes)
-- [ ] Spec changes come with an ADR; `docs/STATUS.md` and `docs/pitfalls.md` updated where relevant
+- [ ] `docs/spec/`, `docs/decisions.md`, `docs/STATUS.md`, and `docs/pitfalls.md` updated where relevant

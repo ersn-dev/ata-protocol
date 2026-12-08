@@ -2,7 +2,7 @@
 """Run the repository checks on any platform: `python scripts/check.py [full|core|cross]`.
 
 full   formatting, lint, the workspace tests, the Python suites, the JavaScript conformance
-       check and the ADR and conformance indexes (default; what every commit must pass)
+       check and the spec and conformance indexes (default; what every commit must pass)
 core   tests of the platform-independent crates and the JavaScript conformance check
 cross  lint for the other operating systems and architectures (`rustup target add` them first)
 """
@@ -10,6 +10,8 @@ cross  lint for the other operating systems and architectures (`rustup target ad
 import json
 import os
 import pathlib
+import posixpath
+import re
 import subprocess
 import sys
 
@@ -45,20 +47,24 @@ def javascript_conformance():
     run("node", "--test", *(str(path.relative_to(ROOT)) for path in tests))
 
 
-def adr_index():
-    adr = ROOT / "docs" / "adr"
-    readme = (adr / "README.md").read_text(encoding="utf-8").splitlines()
-    missing = []
-    for path in sorted(adr.glob("[0-9][0-9][0-9]-*.md")):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        number = path.name[:3]
-        title = lines[0].removeprefix(f"# ADR-{number}: ")
-        status = next(line.removeprefix("- Status: ") for line in lines if line.startswith("- Status: "))
-        row = f"| [{number}]({path.name}) | {title} | {status} |"
-        if row not in readme:
-            missing.append(row)
-    if missing:
-        sys.exit("docs/adr/README.md lacks:\n" + "\n".join(missing))
+def spec_index():
+    spec = ROOT / "docs" / "spec"
+    readme = spec / "README.md"
+    if not readme.is_file():
+        sys.exit("docs/spec/README.md: missing")
+    text = readme.read_text(encoding="utf-8")
+    linked = set()
+    for raw in re.findall(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)", text):
+        if "://" in raw or raw.startswith("#"):
+            continue
+        target = posixpath.normpath(raw.split("#", 1)[0])
+        if target.endswith(".md") and not target.startswith(("/", "..")):
+            linked.add(target)
+    missing = sorted(t for t in linked if not (spec / t).is_file())
+    files = sorted(p.relative_to(spec).as_posix() for p in spec.rglob("*.md") if p.is_file())
+    unlisted = [f for f in files if f != "README.md" and f not in linked]
+    if missing or unlisted:
+        sys.exit(f"docs/spec/README.md: missing {missing}, unlisted {unlisted}")
 
 
 def conformance_index():
@@ -83,7 +89,7 @@ def full():
     for suite in PYTHON_SUITES:
         run(sys.executable, "-m", "unittest", "discover", "-s", suite, "-p", "test_*.py")
     javascript_conformance()
-    adr_index()
+    spec_index()
     conformance_index()
 
 
