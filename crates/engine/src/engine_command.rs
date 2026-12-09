@@ -249,4 +249,31 @@ mod tests {
                 .contains("unassigned scenario other was attempted")
         );
     }
+
+    #[test]
+    fn engine_reply_conformance_vectors_agree_with_decoder() {
+        let fixtures =
+            wire::parse(include_str!("../../../conformance/engine/cases.json").as_bytes()).unwrap();
+        for case in fixtures["replies"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let valid = case["valid"].as_bool().unwrap();
+            let assigned: BTreeSet<&str> = case["assigned"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_str().unwrap())
+                .collect();
+            let raw = case["reply"].to_string();
+            let is_error_envelope = case["reply"].get("error").is_some()
+                && case["reply"].get("ok").is_none()
+                && case["reply"].as_object().unwrap().len() == 1;
+            let result = manifest::reply("engine", raw.as_bytes())
+                .and_then(|ok| crate::batch::decode(ok, &assigned));
+            if valid && !is_error_envelope {
+                assert!(result.is_ok(), "{name}: {:?}", result.err());
+            } else {
+                assert!(result.is_err(), "{name}: expected error");
+            }
+        }
+    }
 }
