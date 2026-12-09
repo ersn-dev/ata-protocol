@@ -390,3 +390,28 @@ fn recovery_on_a_copied_checkout_pins_the_recovered_session() {
         ErrorCode::InvalidStateFile
     );
 }
+
+#[test]
+fn peek_session_reads_without_creating_state_directory_or_lock() {
+    let ws = Workspace::new();
+    let store = ws.store();
+    assert!(store.peek_session().unwrap().is_none());
+    assert!(!ws.root.join(".ata").exists());
+
+    let inside = FsStore::with_key_dir(ws.root.clone(), ws.root.join("keys"));
+    assert_eq!(
+        inside.peek_session().unwrap_err().code,
+        ErrorCode::InvalidRequest
+    );
+    assert!(!ws.root.join(".ata").exists());
+
+    let session = ws.init();
+    assert_eq!(store.peek_session().unwrap(), Some(session));
+
+    fs::remove_dir_all(ws.root.join(".ata")).unwrap();
+    assert_eq!(
+        store.peek_session().unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
+    assert!(!ws.root.join(".ata").exists());
+}

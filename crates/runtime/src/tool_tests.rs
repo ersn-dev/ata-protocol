@@ -966,3 +966,71 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
         .unwrap();
     assert_eq!(status.units[0].status, UnitStatus::Verified);
 }
+
+#[test]
+fn open_plan_and_failed_init_do_not_create_state_directory() {
+    let fixture = Fixture::new();
+    assert!(!fixture.root.join(".ata").exists());
+
+    let store = FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone());
+    assert_eq!(
+        plan_in(
+            store,
+            &fixture.root,
+            "textkit".into(),
+            std::slice::from_ref(&fixture.tools),
+            false,
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::NoSession
+    );
+    assert!(!fixture.root.join(".ata").exists());
+
+    let bad_binding = RoleBinding {
+        plugin: "missing-plugin".into(),
+        role: "original".into(),
+    };
+    let good_binding = RoleBinding {
+        plugin: TOOL.into(),
+        role: "original".into(),
+    };
+    assert_eq!(
+        workspace::resolve(
+            &fixture.root,
+            &good_binding,
+            &good_binding,
+            ".ata/out",
+            ErrorCode::InvalidRequest,
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+    assert!(!fixture.root.join(".ata").exists());
+
+    let resolved = workspace::resolve(
+        &fixture.root,
+        &bad_binding,
+        &good_binding,
+        "out",
+        ErrorCode::InvalidRequest,
+    )
+    .unwrap();
+    assert_eq!(
+        bind_in(
+            FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone()),
+            &fixture.root,
+            &bad_binding,
+            &good_binding,
+            &resolved,
+            std::slice::from_ref(&fixture.tools),
+            false,
+        )
+        .err()
+        .unwrap()
+        .code,
+        ErrorCode::RoleFailure
+    );
+    assert!(!fixture.root.join(".ata").exists());
+}

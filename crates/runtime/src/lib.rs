@@ -110,7 +110,7 @@ impl Runtime {
 pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
     let root = repository(repo)?;
     let store = FsStore::new(root.clone());
-    if store.lock()?.session()?.is_some() {
+    if store.peek_session()?.is_some() {
         return Err(ApiError {
             code: ErrorCode::AlreadyInitialized,
             message: "session already exists".into(),
@@ -138,7 +138,7 @@ pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
 pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
     let root = repository(repo)?;
     let store = FsStore::new(root.clone());
-    let session = store.lock()?.session()?.ok_or_else(|| ApiError {
+    let session = store.peek_session()?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
         message: "initialize a session first".into(),
     })?;
@@ -180,7 +180,7 @@ fn plan_in(
     roots: &[PathBuf],
     allow_direct: bool,
 ) -> Result<Json, ApiError> {
-    let session = store.lock()?.session()?.ok_or_else(|| ApiError {
+    let session = store.peek_session()?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
         message: "initialize a session first".into(),
     })?;

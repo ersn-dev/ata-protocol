@@ -70,6 +70,15 @@ impl FsStore {
 }
 
 impl Store for FsStore {
+    fn peek_session(&self) -> Result<Option<Session>, ApiError> {
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|err| io_error(&self.root, err))?;
+        let local = local_paths_for(&root, self.key_dir.as_deref())?;
+        read_verified_session(&root.join(".ata"), &local)
+    }
+
     fn lock(&self) -> Result<Box<dyn StoreTransaction>, ApiError> {
         Ok(Box::new(self.transaction()?))
     }
@@ -103,38 +112,7 @@ struct LocalPaths {
 
 impl StoreTransaction for Transaction {
     fn session(&self) -> Result<Option<Session>, ApiError> {
-        let local = self.local_paths()?;
-        let pinned_session = read_session_pin(&local.session)?;
-        let path = self.dir.join("session.json");
-        let session: Option<Session> = read_string(&path)?
-            .map(|text| parse_at(&path, &text))
-            .transpose()?;
-        match (&session, pinned_session) {
-            (Some(session), Some(expected)) => {
-                if digest(session.to_canonical()) != expected {
-                    return Err(invalid_at(
-                        &path,
-                        "session digest does not match local enrollment pin",
-                    ));
-                }
-            }
-            (None, Some(_)) => {
-                return Err(invalid_at(
-                    &path,
-                    "session metadata is missing for an enrolled checkout",
-                ));
-            }
-            (None, None) => {
-                if read_bytes(&local.key)?.is_some() || read_bytes(&local.head)?.is_some() {
-                    return Err(invalid_at(
-                        &path,
-                        "session metadata is missing for an enrolled checkout",
-                    ));
-                }
-            }
-            (Some(_), None) => {}
-        }
-        Ok(session)
+        read_verified_session(&self.dir, &self.local_paths()?)
     }
 
     fn initialize(
@@ -309,40 +287,7 @@ impl Transaction {
     }
 
     fn local_paths(&self) -> Result<LocalPaths, ApiError> {
-        let (authority, keys, heads, sessions) = if let Some(keys) = &self.key_dir {
-            (
-                keys.clone(),
-                keys.clone(),
-                keys.join(".heads"),
-                keys.join(".sessions"),
-            )
-        } else {
-            let data = env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .or_else(|| env::home_dir().map(|path| path.join(".local/share")))
-                .ok_or_else(|| {
-                    error(
-                        ErrorCode::StorageFailure,
-                        "no user data directory for signing authority",
-                    )
-                })?
-                .join("ata");
-            (
-                data.clone(),
-                data.join("keys"),
-                data.join("heads"),
-                data.join("sessions"),
-            )
-        };
-        ensure_outside_checkout(&authority, &self.canonical_root)?;
-        let path_hash = digest(self.canonical_root.as_os_str().as_encoded_bytes());
-        let scope = &path_hash[7..];
-        Ok(LocalPaths {
-            key: keys.join(scope),
-            head: heads.join(scope),
-            session: sessions.join(scope),
-        })
+        local_paths_for(&self.canonical_root, self.key_dir.as_deref())
     }
 
     fn object_path(&self, expected: &str) -> Result<PathBuf, ApiError> {
@@ -439,6 +384,81 @@ impl Transaction {
             Ok(())
         }
     }
+}
+
+fn local_paths_for(canonical_root: &Path, key_dir: Option<&Path>) -> Result<LocalPaths, ApiError> {
+    let (authority, keys, heads, sessions) = if let Some(keys) = key_dir {
+        (
+            keys.to_path_buf(),
+            keys.to_path_buf(),
+            keys.join(".heads"),
+            keys.join(".sessions"),
+        )
+    } else {
+        let data = env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| env::home_dir().map(|path| path.join(".local/share")))
+            .ok_or_else(|| {
+                error(
+                    ErrorCode::StorageFailure,
+                    "no user data directory for signing authority",
+                )
+            })?
+            .join("ata");
+        (
+            data.clone(),
+            data.join("keys"),
+            data.join("heads"),
+            data.join("sessions"),
+        )
+    };
+    ensure_outside_checkout(&authority, canonical_root)?;
+    let path_hash = digest(canonical_root.as_os_str().as_encoded_bytes());
+    let scope = &path_hash[7..];
+    Ok(LocalPaths {
+        key: keys.join(scope),
+        head: heads.join(scope),
+        session: sessions.join(scope),
+    })
+}
+
+fn read_verified_session(dir: &Path, local: &LocalPaths) -> Result<Option<Session>, ApiError> {
+    let pinned_session = read_session_pin(&local.session)?;
+    let path = dir.join("session.json");
+    let session: Option<Session> = if state_path(dir, true)? {
+        read_string(&path)?
+            .map(|text| parse_at(&path, &text))
+            .transpose()?
+    } else {
+        None
+    };
+    match (&session, pinned_session) {
+        (Some(session), Some(expected)) => {
+            if digest(session.to_canonical()) != expected {
+                return Err(invalid_at(
+                    &path,
+                    "session digest does not match local enrollment pin",
+                ));
+            }
+        }
+        (None, Some(_)) => {
+            return Err(invalid_at(
+                &path,
+                "session metadata is missing for an enrolled checkout",
+            ));
+        }
+        (None, None) => {
+            if read_bytes(&local.key)?.is_some() || read_bytes(&local.head)?.is_some() {
+                return Err(invalid_at(
+                    &path,
+                    "session metadata is missing for an enrolled checkout",
+                ));
+            }
+        }
+        (Some(_), None) => {}
+    }
+    Ok(session)
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> ApiError {

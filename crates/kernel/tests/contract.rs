@@ -35,6 +35,10 @@ struct MemoryStore(Rc<RefCell<Data>>);
 struct Transaction(MemoryStore);
 
 impl Store for MemoryStore {
+    fn peek_session(&self) -> Result<Option<Session>, ApiError> {
+        Ok(self.0.borrow().session.clone())
+    }
+
     fn lock(&self) -> Result<Box<dyn StoreTransaction>, ApiError> {
         let mut data = self.0.borrow_mut();
         if data.locked {

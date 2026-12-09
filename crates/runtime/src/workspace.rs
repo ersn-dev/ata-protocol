@@ -39,7 +39,14 @@ fn resolve_out(root: &Path, out: &str) -> Result<PathBuf, String> {
     if path.starts_with(&state) {
         return Err(boundary());
     }
-    let state = fs::canonicalize(&state).map_err(|err| format!("cannot resolve .ata: {err}"))?;
+    let state = match fs::canonicalize(&state) {
+        Ok(resolved) => resolved,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => match fs::symlink_metadata(&state) {
+            Err(missing) if missing.kind() == io::ErrorKind::NotFound => state,
+            _ => return Err(format!("cannot resolve .ata: {err}")),
+        },
+        Err(err) => return Err(format!("cannot resolve .ata: {err}")),
+    };
 
     // The target may create the workspace. Resolve its longest existing ancestor, but
     // don't mistake a broken symlink for a non-existent component the target can create.
