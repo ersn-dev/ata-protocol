@@ -8,13 +8,5 @@ publish.workspace = true
 [dependencies]
 ata-types = { path = "../types" }
 
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
-
-[dev-dependencies]
-ata-runtime = { path = "../runtime" }
-ata-testkit = { path = "../testkit" }
-tempfile = "3"
-
 [lints]
 workspace = true

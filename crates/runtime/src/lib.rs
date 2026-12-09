@@ -22,9 +22,12 @@ use ata_types::{
     state::{RoleBinding, Session, Store},
 };
 
+mod agent;
 mod context;
 pub mod wire;
 mod workspace;
+
+pub use agent::CommandAgent;
 
 #[cfg(test)]
 mod h11_tests;

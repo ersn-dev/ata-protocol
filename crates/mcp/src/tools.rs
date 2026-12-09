@@ -87,9 +87,8 @@ impl Tool {
         };
         let mut tool = json!({"name":self.name(), "description":description, "inputSchema":schema});
         if matches!(self, Self::Context) {
-            tool["outputSchema"] =
-                serde_json::from_str(include_str!("../../../schemas/agent-context.schema.json"))
-                    .expect("embedded agent context schema");
+            tool["outputSchema"] = serde_json::from_str(include_str!("agent-context.schema.json"))
+                .expect("embedded agent context schema");
         }
         tool
     }

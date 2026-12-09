@@ -134,11 +134,7 @@ dependencies = [
 name = "ata-orchestrator"
 version = "0.0.0"
 dependencies = [
- "ata-runtime",
- "ata-testkit",
  "ata-types",
- "rustix",
- "tempfile",
 ]
 
 [[package]]
@@ -148,9 +144,12 @@ dependencies = [
  "ata-compare",
  "ata-engine",
  "ata-kernel",
+ "ata-orchestrator",
  "ata-store-fs",
+ "ata-testkit",
  "ata-types",
  "jiff",
+ "rustix",
  "tempfile",
 ]
 

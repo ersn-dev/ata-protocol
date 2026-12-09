@@ -12,7 +12,7 @@ use ata_types::{
 
 pub use agent::{
     AgentError, AgentIdentity, AgentInvoker, AgentOutcome, AgentProvenance, AgentTask,
-    CommandAgent, InvocationResult, McpLaunch,
+    InvocationResult, InvokeRequest, McpLaunch, invoke_request, parse_invoke_reply,
 };
 
 /// Automatic porting over the kernel API. Does not propose or decide.
