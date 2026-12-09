@@ -216,7 +216,7 @@ impl Kernel {
                     *scenario = canonical;
                 }
                 self.check_observes(&scenarios)?;
-                BaselineSet::build(unit, revision, scenarios, reply)
+                scope::build_baseline(unit, revision, scenarios, reply)
                     .map_err(|err| error(ErrorCode::RoleFailure, err))
             })
             .collect()

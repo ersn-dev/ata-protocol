@@ -91,7 +91,7 @@ impl Kernel {
                 return attempt.reason("original recording does not reproduce the baseline");
             }
             let reproduced = self.comparator.reproduce(CompareRequest {
-                plan: baseline.plan(),
+                plan: crate::scope::baseline_plan(baseline),
                 contract: contract.clone(),
                 reply: Some(ExecutionReply {
                     observations: original.observations,

@@ -1,8 +1,9 @@
 //! Runs the language-independent ADR-020 point-keyed cases against the comparator interface.
 
+use std::collections::BTreeMap;
+
 use ata_compare::BuiltinComparator;
-use ata_types::baseline::BaselineSet;
-use ata_types::compare::{Comparator, CompareRequest, DiffKind, Status, diff_json};
+use ata_types::compare::{Comparator, CompareRequest, DiffKind, PlannedPoint, Status, diff_json};
 use ata_types::contract::Contract;
 use ata_types::json::{parse_strict, serde_json::Value, serde_json::json};
 use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
@@ -10,6 +11,35 @@ use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation
 #[test]
 fn builtin_satisfies_comparator_contract() {
     comparator_contract(&BuiltinComparator);
+}
+
+fn plan_for(scenarios: &[Scenario], raw: Vec<PointObservation>) -> Vec<PlannedPoint> {
+    let mut by_key: BTreeMap<(String, String), PointObservation> = BTreeMap::new();
+    for mut record in raw {
+        record.restore_received().expect("valid observation");
+        let prev = by_key.insert((record.scenario_id.clone(), record.point.clone()), record);
+        assert!(prev.is_none(), "duplicate baseline observation");
+    }
+    let mut plan = Vec::new();
+    for scenario in scenarios {
+        for decl in scenario.points() {
+            let record = by_key
+                .remove(&(scenario.scenario_id.clone(), decl.name.clone()))
+                .expect("missing baseline observation");
+            assert!(
+                record.observation.has_exactly(&decl.components),
+                "component mismatch"
+            );
+            plan.push(PlannedPoint {
+                scenario_id: record.scenario_id,
+                point: record.point,
+                components: decl.components,
+                baseline: Some(record.observation),
+            });
+        }
+    }
+    assert!(by_key.is_empty(), "unexpected baseline observation");
+    plan
 }
 
 fn records(list: &Value, standalone: bool) -> Vec<PointObservation> {
@@ -25,24 +55,14 @@ fn comparator_contract(comparator: &dyn Comparator) {
         .expect("fixture is JSON");
     for case in fixture["cases"].as_array().expect("case list") {
         let name = case["name"].as_str().expect("name");
-        let scenarios = case["scenarios"]
+        let scenarios: Vec<Scenario> = case["scenarios"]
             .as_array()
             .expect("scenarios")
             .iter()
             .map(|s| Scenario::from_json(s).expect("valid scenario"))
             .collect();
-        // The fixture's gated scope is the contract's scope; revisions are not comparison inputs.
-        let scope = case["contract"]["scope"].as_str().expect("contract scope");
-        let baseline = BaselineSet::build(
-            scope.into(),
-            "r".into(),
-            scenarios,
-            ExecutionReply {
-                observations: records(&case["baseline"], false),
-                failures: Vec::new(),
-            },
-        )
-        .expect("valid baseline");
+        let _scope = case["contract"]["scope"].as_str().expect("contract scope");
+        let plan = plan_for(&scenarios, records(&case["baseline"], false));
         let contract = Contract::from_json(&case["contract"]).expect("valid contract");
         let reply = (!case["reply"].is_null()).then(|| ExecutionReply {
             observations: records(&case["reply"]["observations"], true),
@@ -57,7 +77,7 @@ fn comparator_contract(comparator: &dyn Comparator) {
                 .collect(),
         });
         let report = comparator.compare(CompareRequest {
-            plan: baseline.plan(),
+            plan,
             contract,
             reply,
         });
@@ -120,18 +140,9 @@ fn comparison_retains_differences_at_the_nesting_floor() {
     };
     let record =
         |n| PointObservation::new(scenario.scenario_id.clone(), "p".into(), observation(n));
-    let baseline = BaselineSet::build(
-        "unit".into(),
-        "r".into(),
-        vec![scenario.clone()],
-        ExecutionReply {
-            observations: vec![record(1)],
-            failures: Vec::new(),
-        },
-    )
-    .unwrap();
+    let plan = plan_for(std::slice::from_ref(&scenario), vec![record(1)]);
     let report = BuiltinComparator.compare(CompareRequest {
-        plan: baseline.plan(),
+        plan,
         contract: Contract::implicit("unit"),
         reply: Some(ExecutionReply {
             observations: vec![record(2)],

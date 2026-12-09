@@ -10,7 +10,7 @@ use ata_types::{
     compare::{Diff, DiffKind, Outcome, PointReport, Status},
     contract::Category,
     json::serde_json::json,
-    scenario::{ExecutionReply, Observation, PointObservation, Scenario},
+    scenario::{Observation, PointObservation, Scenario},
 };
 
 use super::*;
@@ -41,16 +41,12 @@ fn baseline(unit: &str) -> BaselineSet {
         "after-call".into(),
         Observation::from_json(&json!({"result": {"ok": 2}})).unwrap(),
     );
-    BaselineSet::build(
-        unit.into(),
-        "r1".into(),
-        vec![scenario],
-        ExecutionReply {
-            observations: vec![observation],
-            failures: vec![],
-        },
-    )
-    .unwrap()
+    BaselineSet {
+        scope: unit.into(),
+        revision: "r1".into(),
+        scenarios: vec![scenario],
+        observations: vec![observation],
+    }
 }
 
 impl KernelApi for MemoryKernel {

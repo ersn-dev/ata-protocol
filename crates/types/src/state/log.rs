@@ -71,8 +71,6 @@ impl Event {
     }
 }
 
-const MAX_SAFE_SEQ: u64 = 9_007_199_254_740_991;
-
 /// A position in the signed chain.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -91,7 +89,7 @@ impl Head {
 
     fn validate(&self) -> Result<(), ApiError> {
         require(
-            (1..=MAX_SAFE_SEQ).contains(&self.seq) && is_digest(&self.digest),
+            (1..=MAX_SAFE_INT).contains(&self.seq) && is_digest(&self.digest),
             "invalid log head",
         )
     }
@@ -175,7 +173,7 @@ impl LogEvent {
         };
         log.event.validate()?;
         require(
-            seq <= MAX_SAFE_SEQ,
+            seq <= MAX_SAFE_INT,
             "log sequence exceeds the interoperable integer range",
         )?;
         log.sig = key.sign(&unsigned(&log));
@@ -207,7 +205,7 @@ impl FromStr for LogEvent {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let line: Self = read(text)?;
         require(
-            (1..=MAX_SAFE_SEQ).contains(&line.seq)
+            (1..=MAX_SAFE_INT).contains(&line.seq)
                 && if line.seq == 1 {
                     line.prev.is_none()
                 } else {

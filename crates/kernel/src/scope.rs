@@ -1,10 +1,97 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use ata_types::api::{ApiError, ErrorCode};
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::PlannedPoint;
-use ata_types::contract::{Category, Contract, Segment};
-use ata_types::scenario::Scenario;
+use ata_types::contract::{Category, Contract, Rule, Segment};
+use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
 
 use crate::error;
+
+/// Build a baseline set from an original capture stream, requiring non-empty scope,
+/// at least one scenario, no failures, and one usable observation per declared point.
+pub(super) fn build_baseline(
+    scope: String,
+    revision: String,
+    scenarios: Vec<Scenario>,
+    reply: ExecutionReply,
+) -> Result<BaselineSet, String> {
+    if scope.is_empty() {
+        return Err("baseline scope must not be empty".into());
+    }
+    if scenarios.is_empty() {
+        return Err("a baseline set needs at least one scenario".into());
+    }
+    if let Some(failure) = reply.failures.first() {
+        return Err(format!(
+            "original scenario {} failed: {}",
+            failure.scenario_id, failure.reason
+        ));
+    }
+    let mut received: BTreeMap<(String, String), PointObservation> = BTreeMap::new();
+    for mut record in reply.observations {
+        record.restore_received().map_err(|err| err.to_string())?;
+        let key = (record.scenario_id.clone(), record.point.clone());
+        if received.insert(key, record).is_some() {
+            return Err("original capture repeats a (scenario, point) record".into());
+        }
+    }
+    let mut observations = Vec::with_capacity(received.len());
+    let mut ids = BTreeSet::new();
+    for scenario in &scenarios {
+        if !ids.insert(scenario.scenario_id.as_str()) {
+            return Err(format!("scenario {} is repeated", scenario.scenario_id));
+        }
+        for decl in scenario.points() {
+            let record = received
+                .remove(&(scenario.scenario_id.clone(), decl.name.clone()))
+                .ok_or_else(|| {
+                    format!(
+                        "original capture is missing {}:{}",
+                        scenario.scenario_id, decl.name
+                    )
+                })?;
+            if !record.observation.has_exactly(&decl.components) {
+                return Err(format!(
+                    "original capture at {}:{} does not have exactly the declared components",
+                    scenario.scenario_id, decl.name
+                ));
+            }
+            observations.push(record);
+        }
+    }
+    if let Some(((id, point), _)) = received.into_iter().next() {
+        return Err(format!(
+            "original capture has an unexpected record {id}:{point}"
+        ));
+    }
+    Ok(BaselineSet {
+        scope,
+        revision,
+        scenarios,
+        observations,
+    })
+}
+
+/// The comparison plan for one baseline set: every declared point in canonical order.
+pub(super) fn baseline_plan(baseline: &BaselineSet) -> Vec<PlannedPoint> {
+    let mut components = BTreeMap::new();
+    for scenario in &baseline.scenarios {
+        for decl in scenario.points() {
+            components.insert((scenario.scenario_id.as_str(), decl.name), decl.components);
+        }
+    }
+    baseline
+        .observations
+        .iter()
+        .map(|record| PlannedPoint {
+            scenario_id: record.scenario_id.clone(),
+            point: record.point.clone(),
+            components: components[&(record.scenario_id.as_str(), record.point.clone())].clone(),
+            baseline: Some(record.observation.clone()),
+        })
+        .collect()
+}
 
 pub(super) fn combined_scenarios(
     baseline: Option<&BaselineSet>,
@@ -36,15 +123,66 @@ pub(super) fn combined_plan(
     baseline: Option<&BaselineSet>,
     contract: &Contract,
 ) -> Vec<PlannedPoint> {
-    let mut plan = baseline.map_or_else(Vec::new, BaselineSet::plan);
+    let mut plan = baseline.map_or_else(Vec::new, baseline_plan);
     plan.extend(contract_plan(&contract.scenarios));
     plan
+}
+
+fn validate_x_scenarios(rules: &[Rule], scenarios: &[Scenario]) -> Result<(), String> {
+    for scenario in scenarios {
+        let id = scenario.scenario_id.as_str();
+        let points = scenario.points();
+        let has_requirement = rules.iter().any(|rule| {
+            rule.category == Category::NewRequirement && rule.scenario.as_deref() == Some(id)
+        });
+        if !has_requirement {
+            return Err(format!(
+                "baseline-free scenario {id} lacks a new-requirement rule"
+            ));
+        }
+        for rule in rules
+            .iter()
+            .filter(|rule| rule.scenario.as_deref() == Some(id))
+        {
+            if !points.iter().any(|point| point.name == rule.path.point) {
+                return Err(format!(
+                    "rule {:?} selects undeclared point {:?} on scenario {id}",
+                    rule.id, rule.path.point
+                ));
+            }
+            if !(rule.category == Category::NewRequirement
+                || (rule.category == Category::OutOfScope && rule.path.segments.is_empty()))
+            {
+                return Err(format!(
+                    "rule {:?} ({}) requires a baseline and cannot target baseline-free scenario {id}",
+                    rule.id,
+                    rule.category.as_str()
+                ));
+            }
+        }
+        for point in &points {
+            let covered = rules.iter().any(|rule| {
+                rule.applies(id, &point.name)
+                    && (rule.category == Category::NewRequirement
+                        || (rule.category == Category::OutOfScope && rule.path.segments.is_empty()))
+            });
+            if !covered {
+                return Err(format!(
+                    "baseline-free scenario {id} point {:?} requires a new-requirement or root out-of-scope rule",
+                    point.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn validate_contract_in_scope(
     candidate: &Contract,
     baseline: Option<&BaselineSet>,
 ) -> Result<(), ApiError> {
+    validate_x_scenarios(&candidate.rules, &candidate.scenarios)
+        .map_err(|reason| error(ErrorCode::InvalidRequest, reason))?;
     let has_baseline_scenario =
         |id: &str| baseline.is_some_and(|b| b.scenarios.iter().any(|s| s.scenario_id == id));
     for scenario in &candidate.scenarios {
@@ -136,7 +274,7 @@ fn check_expectations(
     candidate: &Contract,
     baseline: Option<&BaselineSet>,
 ) -> Result<(), ApiError> {
-    let mut plan = baseline.map_or_else(Vec::new, BaselineSet::plan);
+    let mut plan = baseline.map_or_else(Vec::new, baseline_plan);
     plan.extend(contract_plan(&candidate.scenarios));
     for rule in &candidate.rules {
         let (Some(scenario), Some(expected)) = (&rule.scenario, &rule.expected) else {

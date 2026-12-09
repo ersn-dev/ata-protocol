@@ -8,10 +8,11 @@ use std::fmt::Write as _;
 
 use serde_json::Value as Json;
 
-use crate::json::{self, array, object, string};
+use crate::json::{self, array, is_digest, object, string};
+use crate::protocol::is_extension_member;
 use crate::scenario::fields;
 use crate::scenario::{
-    Component, OBSERVATION, Observation, Outcome, Scenario, is_component_name, is_digest, is_name,
+    Component, OBSERVATION, Observation, Outcome, Scenario, is_component_name, is_name,
 };
 
 use crate::value::{
@@ -525,8 +526,6 @@ impl Contract {
                 }
                 scenarios.push(scenario);
             }
-            validate_x_scenarios(&rules, &scenarios)
-                .map_err(|reason| error("$.x-scenarios", reason))?;
         }
         let canonical = canonical_document(json, &CONTRACT).map_err(|reason| error("$", reason))?;
         if rules.iter().any(|rule| rule.expected.is_some()) {
@@ -636,58 +635,4 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
         expected,
         expected_json: None,
     })
-}
-
-/// An `x-` metadata member name: `x-` followed by the shared name pattern.
-pub(crate) fn is_extension_member(name: &str) -> bool {
-    name.strip_prefix("x-").is_some_and(is_name)
-}
-
-fn validate_x_scenarios(rules: &[Rule], scenarios: &[Scenario]) -> Result<(), String> {
-    for scenario in scenarios {
-        let id = scenario.scenario_id.as_str();
-        let points = scenario.points();
-        let has_requirement = rules.iter().any(|rule| {
-            rule.category == Category::NewRequirement && rule.scenario.as_deref() == Some(id)
-        });
-        if !has_requirement {
-            return Err(format!(
-                "baseline-free scenario {id} lacks a new-requirement rule"
-            ));
-        }
-        for rule in rules
-            .iter()
-            .filter(|rule| rule.scenario.as_deref() == Some(id))
-        {
-            if !points.iter().any(|point| point.name == rule.path.point) {
-                return Err(format!(
-                    "rule {:?} selects undeclared point {:?} on scenario {id}",
-                    rule.id, rule.path.point
-                ));
-            }
-            if !(rule.category == Category::NewRequirement
-                || (rule.category == Category::OutOfScope && rule.path.segments.is_empty()))
-            {
-                return Err(format!(
-                    "rule {:?} ({}) requires a baseline and cannot target baseline-free scenario {id}",
-                    rule.id,
-                    rule.category.as_str()
-                ));
-            }
-        }
-        for point in &points {
-            let covered = rules.iter().any(|rule| {
-                rule.applies(id, &point.name)
-                    && (rule.category == Category::NewRequirement
-                        || (rule.category == Category::OutOfScope && rule.path.segments.is_empty()))
-            });
-            if !covered {
-                return Err(format!(
-                    "baseline-free scenario {id} point {:?} requires a new-requirement or root out-of-scope rule",
-                    point.name
-                ));
-            }
-        }
-    }
-    Ok(())
 }
