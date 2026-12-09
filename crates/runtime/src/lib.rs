@@ -46,24 +46,6 @@ impl Runtime {
         &mut self.kernel
     }
 
-    /// Bind this front end to the agent channel before serving any requests.
-    pub fn restrict_to_agent(&mut self) {
-        self.kernel.restrict_to_agent();
-    }
-
-    /// Read the kernel's agent-facing unit status without private diagnostics.
-    pub fn agent_status(
-        &mut self,
-        request: StatusRequest,
-    ) -> Result<Vec<AgentUnitState>, ApiError> {
-        self.kernel.agent_status(request)
-    }
-
-    /// Replay the current port and return the kernel's agent-facing comparison.
-    pub fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
-        self.kernel.agent_verify(request)
-    }
-
     /// Build the ATA context for a unit and add the selected original tool's contribution.
     pub fn context(&mut self, request: UnitRequest) -> Result<Json, ApiError> {
         let snapshot = self.kernel.agent_snapshot(request)?;

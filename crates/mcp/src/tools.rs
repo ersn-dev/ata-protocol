@@ -2,7 +2,7 @@ use std::path::Path;
 
 use ata_runtime::wire;
 use ata_types::api::{
-    ApiError, ErrorCode, InitRequest, ProposeRequest, RecordRequest, StatusRequest, UnitRequest,
+    AgentKernelApi, ApiError, ErrorCode, ProposeRequest, RecordRequest, StatusRequest, UnitRequest,
 };
 use ata_types::json::canonical_json;
 use serde::de::DeserializeOwned;
@@ -12,7 +12,6 @@ use crate::{RpcError, RpcResult};
 
 #[derive(Clone, Copy)]
 enum Tool {
-    Init,
     Discover,
     Record,
     Scaffold,
@@ -24,8 +23,7 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Self; 9] = [
-        Self::Init,
+    const ALL: [Self; 8] = [
         Self::Discover,
         Self::Record,
         Self::Scaffold,
@@ -38,7 +36,6 @@ impl Tool {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Init => "ata_init",
             Self::Discover => "ata_discover",
             Self::Record => "ata_record",
             Self::Scaffold => "ata_scaffold",
@@ -54,21 +51,6 @@ impl Tool {
         let string = || json!({"type":"string"});
         let unit = || object(json!({"unit":string()}), &["unit"]);
         let (description, schema) = match self {
-            Self::Init => {
-                let role = || {
-                    object(
-                        json!({"plugin":string(), "role":string()}),
-                        &["plugin", "role"],
-                    )
-                };
-                (
-                    "Initialize a migration session; out is a repository-relative directory.",
-                    object(
-                        json!({"source":role(), "target":role(), "out":string()}),
-                        &["source", "target", "out"],
-                    ),
-                )
-            }
             Self::Discover => (
                 "Discover units and commit their ids.",
                 object(json!({}), &[]),
@@ -115,11 +97,6 @@ impl Tool {
     fn request(self, arguments: Arguments) -> Result<Request, ApiError> {
         let mut args = arguments;
         let request = match self {
-            Self::Init => Request::Init(InitRequest {
-                source: args.required("source")?,
-                target: args.required("target")?,
-                out: args.required("out")?,
-            }),
             Self::Discover => Request::Discover,
             Self::Record => Request::Record(RecordRequest {
                 units: args.optional("units")?,
@@ -148,9 +125,8 @@ fn object(properties: Json, required: &[&str]) -> Json {
     json!({"type":"object", "properties":properties, "required":required, "additionalProperties":false})
 }
 
-// Deliberately excludes decisions: only the CLI user channel can decide.
+// Deliberately excludes init, decide, and recover: only the local user channel may perform them.
 enum Request {
-    Init(InitRequest),
     Discover,
     Record(RecordRequest),
     Scaffold(UnitRequest),
@@ -163,56 +139,27 @@ enum Request {
 
 impl Request {
     fn run(self, repo: &Path) -> Result<Json, ApiError> {
-        if let Self::Init(request) = self {
-            let runtime = ata_runtime::init(repo.to_owned(), request)?;
-            return Ok(json!({"session":{"out": runtime.session().out}}));
+        let mut agent = ata_runtime::open_agent(repo.to_owned())?;
+        if let Self::Context(request) = self {
+            return agent.agent_context(request);
         }
-        let mut runtime = ata_runtime::open(repo.to_owned())?;
-        runtime.restrict_to_agent();
-        Ok(match self {
-            Self::Init(_) => unreachable!(),
-            Self::Discover => wire::discover(&runtime.api().discover()?),
-            Self::Record(request) => {
-                let result = runtime.api().record(request)?;
-                let recorded: Vec<_> = result
-                    .recorded
-                    .into_iter()
-                    .map(|entry| json!({"unit":entry.unit}))
-                    .collect();
-                let pending: Vec<_> = result
-                    .pending
-                    .into_iter()
-                    .map(|entry| json!({"unit":entry.unit, "proposal":entry.proposal}))
-                    .collect();
-                json!({"recorded":recorded, "pending":pending})
-            }
-            Self::Scaffold(request) => wire::scaffold(&runtime.api().scaffold(request)?),
-            Self::Verify(request) => {
-                json!({"report":wire::comparison(&runtime.agent_verify(request)?)})
-            }
-            Self::Context(request) => runtime.context(request)?,
-            Self::Propose(request) => {
-                let proposal = runtime.api().propose(request)?.proposal;
-                json!({"proposal":{"id":proposal.id,"action":proposal.action}})
-            }
-            Self::Gate(request) => json!({"passed":runtime.api().gate(request)?.event.passed}),
-            Self::Status(request) => {
-                let units: Vec<_> = runtime
-                    .agent_status(request)?
-                    .into_iter()
-                    .map(|state| {
-                        json!({
-                            "unit":state.unit,
-                            "status":wire::unit_status(state.status),
-                            "phase":if state.review { "review" } else { "work" },
-                            "last_gate":state.last_gate,
-                        })
-                    })
-                    .collect();
-                json!({"units":units})
-            }
-        })
+        execute(&mut agent, self)
     }
+}
+
+fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<Json, ApiError> {
+    Ok(match request {
+        Request::Discover => wire::discover(&api.agent_discover()?),
+        Request::Record(request) => wire::agent_record(&api.agent_record(request)?),
+        Request::Scaffold(request) => wire::scaffold(&api.agent_scaffold(request)?),
+        Request::Verify(request) => {
+            json!({"report": wire::comparison(&api.agent_verify(request)?)})
+        }
+        Request::Context(_) => unreachable!("context requires runtime envelope composition"),
+        Request::Propose(request) => wire::agent_propose(&api.agent_propose(request)?),
+        Request::Gate(request) => wire::agent_gate(&api.agent_gate(request)?),
+        Request::Status(request) => wire::agent_status(&api.agent_status(request)?),
+    })
 }
 
 struct Arguments(Map<String, Json>);
@@ -245,35 +192,6 @@ fn invalid(message: String) -> ApiError {
     }
 }
 
-const REVIEW_REQUIRED: &str = "A proposal awaits a user decision. Only ata_context, ata_status and ata_propose are available in review.";
-
-// Kernel/user diagnostics can contain raw subprocess output or private evidence addresses.
-fn agent_error(error: ApiError) -> ApiError {
-    let message = match error.code {
-        ErrorCode::NoSession => "Initialize a migration session first.",
-        ErrorCode::AlreadyInitialized => "The migration session already exists.",
-        ErrorCode::UnknownUnit => "The unit has not been discovered.",
-        ErrorCode::NotRecorded => "The unit does not have a trusted recording.",
-        ErrorCode::RoleFailure => "A tool operation failed. See the user-facing ATA diagnostics.",
-        ErrorCode::UnsupportedObservation => {
-            "The tool cannot produce an observation the recording requires."
-        }
-        ErrorCode::InvalidStateFile => "The migration state is inconsistent.",
-        ErrorCode::UnverifiableHistory => "The migration history cannot be authenticated.",
-        ErrorCode::Locked => "Another operation is using the migration state.",
-        ErrorCode::ReviewRequired => REVIEW_REQUIRED,
-        ErrorCode::InvalidRequest => "The migration operation rejected the request.",
-        ErrorCode::UnknownProposal => "The proposal does not exist.",
-        ErrorCode::ProposalChanged => "The proposal changed.",
-        ErrorCode::AlreadyDecided => "The proposal already has a decision.",
-        ErrorCode::StorageFailure => "ATA could not read or write the migration state.",
-    };
-    ApiError {
-        code: error.code,
-        message: message.into(),
-    }
-}
-
 pub(super) fn list() -> Json {
     json!({"tools":Tool::ALL.map(Tool::describe)})
 }
@@ -294,7 +212,7 @@ pub(super) fn call(repo: &Path, mut params: Map<String, Json>) -> RpcResult {
     let (data, is_error) = match tool.request(args) {
         Ok(request) => match request.run(repo) {
             Ok(data) => (data, false),
-            Err(error) => (wire::error(&agent_error(error)), true),
+            Err(error) => (wire::error(&error), true),
         },
         Err(error) => (wire::error(&error), true),
     };
@@ -304,4 +222,113 @@ pub(super) fn call(repo: &Path, mut params: Map<String, Json>) -> RpcResult {
         result["structuredContent"] = data;
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use ata_types::{
+        api::{
+            AgentGateResponse, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
+            AgentSnapshot, AgentUnitState, DiscoverResponse, ScaffoldResponse, UnitStatus,
+        },
+        compare::CompareReport,
+        state::Action,
+    };
+
+    use super::*;
+
+    struct FakeAgentKernel;
+
+    impl AgentKernelApi for FakeAgentKernel {
+        fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError> {
+            Ok(DiscoverResponse {
+                units: vec!["u".into()],
+            })
+        }
+
+        fn agent_record(&mut self, _: RecordRequest) -> Result<AgentRecordResponse, ApiError> {
+            Ok(AgentRecordResponse {
+                recorded: vec!["u".into()],
+                pending: vec![AgentPendingUnit {
+                    unit: "u".into(),
+                    proposal: "d-1".into(),
+                }],
+            })
+        }
+
+        fn agent_scaffold(&mut self, _: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
+            Ok(ScaffoldResponse {
+                files: vec!["u.py".into()],
+            })
+        }
+
+        fn agent_verify(&mut self, _: UnitRequest) -> Result<CompareReport, ApiError> {
+            Err(ApiError {
+                code: ErrorCode::RoleFailure,
+                message: "A tool operation failed. See the user-facing ATA diagnostics.".into(),
+            })
+        }
+
+        fn agent_snapshot(&mut self, _: UnitRequest) -> Result<AgentSnapshot, ApiError> {
+            unreachable!()
+        }
+
+        fn agent_propose(&mut self, _: ProposeRequest) -> Result<AgentProposalSummary, ApiError> {
+            Ok(AgentProposalSummary {
+                id: "d-2".into(),
+                action: Action::SetContract,
+            })
+        }
+
+        fn agent_gate(&mut self, _: UnitRequest) -> Result<AgentGateResponse, ApiError> {
+            Ok(AgentGateResponse { passed: true })
+        }
+
+        fn agent_status(&mut self, _: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
+            Ok(vec![AgentUnitState {
+                unit: "u".into(),
+                status: UnitStatus::Recorded,
+                review: true,
+                last_gate: Some(false),
+            }])
+        }
+    }
+
+    #[test]
+    fn mcp_tool_list_omits_user_only_operations() {
+        let listed = list();
+        let names: Vec<_> = listed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert!(!names.contains(&"ata_init"));
+        assert!(!names.contains(&"ata_decide"));
+        assert!(!names.contains(&"ata_recover"));
+        assert_eq!(names.len(), 8);
+    }
+
+    #[test]
+    fn execute_dispatches_redacted_responses_and_pre_sanitized_errors() {
+        let mut api = FakeAgentKernel;
+        assert_eq!(
+            execute(&mut api, Request::Record(RecordRequest { units: None })).unwrap(),
+            json!({"recorded": [{"unit": "u"}], "pending": [{"unit": "u", "proposal": "d-1"}]})
+        );
+        assert_eq!(
+            execute(&mut api, Request::Gate(UnitRequest { unit: "u".into() })).unwrap(),
+            json!({"passed": true})
+        );
+        assert_eq!(
+            execute(&mut api, Request::Status(StatusRequest { unit: None })).unwrap(),
+            json!({"units": [{"unit": "u", "status": "recorded", "phase": "review", "last_gate": false}]})
+        );
+        let err = execute(&mut api, Request::Verify(UnitRequest { unit: "u".into() })).unwrap_err();
+        assert_eq!(err.code, ErrorCode::RoleFailure);
+        assert_eq!(
+            err.message,
+            "A tool operation failed. See the user-facing ATA diagnostics."
+        );
+    }
 }
