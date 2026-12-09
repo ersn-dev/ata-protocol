@@ -38,7 +38,7 @@ Append-only decision log for ATA.
 | [ADR-026](#adr-026) | Cooperative scenario management | Accepted | [verification.md](spec/verification.md) |
 | [ADR-027](#adr-027) | Migration contract | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-028](#adr-028) | Agent context envelope | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
-| [ADR-029](#adr-029) | Gate policy, evidence items and held-out partition | Proposed | [proposals/gate-policy-held-out.md](spec/proposals/gate-policy-held-out.md) |
+| [ADR-029](#adr-029) | Gate policy, evidence items and held-out partition | Accepted | [verification.md](spec/verification.md) |
 
 ## Decisions
 
@@ -211,7 +211,7 @@ Defines a signed, versioned per-scope contract with five distinct categories (`p
 Standardizes a read-only, harness-independent `ata.agent-context/0` envelope built from visible kernel projections and target state, letting tool `context` commands append contributions without altering ATA fields or exposing held-out evidence. Rejects letting tools replace the envelope so all agent harnesses receive byte-identical logical context and cannot suppress kernel findings.
 
 ### <a id="adr-029"></a>ADR-029: Gate policy, evidence items and held-out partition
-- **Status:** Proposed
-- **Spec:** [proposals/gate-policy-held-out.md](spec/proposals/gate-policy-held-out.md)
+- **Status:** Accepted
+- **Spec:** [verification.md](spec/verification.md)
 
-Specifies kernel-drawn held-out partitioning with pre-replay commitment, `urn:ata-protocol:schema:evidence:0` items, pinned `verifier-request:0` external checks, and non-revealing held-out publication rules. Rejects modeling held-out as a second migration unit or publishing withheld point details; remains `Proposed` until exercised by a held-out prototype and a configured external check.
+Specifies user-approved gate policies (`urn:ata-protocol:schema:policy:0` via `set-policy`), kernel-drawn held-out partitioning with pre-replay commitment, `urn:ata-protocol:schema:evidence:0` items, pinned `verifier-request:0` external checks, and non-revealing held-out publication rules with withheld artifacts stored in kernel-private external storage outside `.ata/`. Rejects modeling held-out as a second migration unit or publishing withheld point details.
