@@ -820,7 +820,7 @@ impl UserDecisionApi for Kernel {
             ));
         };
         ctx.tx.recover(self.clock.now())?;
-        Ok(RecoverResponse { reason })
+        Ok(RecoverResponse { recovered: reason })
     }
 }
 

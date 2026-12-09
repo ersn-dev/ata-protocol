@@ -156,6 +156,23 @@ pub struct ScaffoldResponse {
     pub files: Vec<String>,
 }
 
+/// Canonical baseline set exported for user inspection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaselineResponse {
+    /// Digest of the canonical baseline text.
+    pub baseline: String,
+    /// Canonical JSON baseline text.
+    pub text: String,
+}
+
+impl From<&BaselineSet> for BaselineResponse {
+    fn from(set: &BaselineSet) -> Self {
+        let text = set.to_canonical();
+        let baseline = crate::json::digest(&text);
+        Self { baseline, text }
+    }
+}
+
 /// A diagnostic comparison of one target build; never a verdict.
 #[derive(Debug, Clone)]
 pub struct VerifyResponse {
@@ -236,7 +253,7 @@ pub struct GateResponse {
 #[derive(Debug, Clone)]
 pub struct RecoverResponse {
     /// Why authority was lost.
-    pub reason: RecoveryReason,
+    pub recovered: RecoveryReason,
 }
 
 /// Select a unit or the entire session for status computation.
@@ -292,7 +309,8 @@ pub struct AgentUnitState {
     pub last_gate: Option<bool>,
 }
 
-/// Agent-facing progress and visible findings read from one state snapshot.
+/// Internal kernel-to-front-end projection of agent-facing progress and visible findings
+/// read from one state snapshot (never serialized on the wire directly).
 #[derive(Debug)]
 pub struct AgentSnapshot {
     /// Projected unit progress.

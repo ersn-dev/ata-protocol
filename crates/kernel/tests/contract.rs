@@ -1325,7 +1325,10 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     let status = h.status();
     assert_eq!(status.status, UnitStatus::Discovered);
     assert!(status.reasons.iter().any(|r| r.contains("rolled back")));
-    assert_eq!(h.kernel.recover().unwrap().reason, RecoveryReason::Rollback);
+    assert_eq!(
+        h.kernel.recover().unwrap().recovered,
+        RecoveryReason::Rollback
+    );
     assert_eq!(
         h.kernel.recover().unwrap_err().code,
         ErrorCode::InvalidRequest

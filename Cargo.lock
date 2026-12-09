@@ -149,6 +149,7 @@ dependencies = [
  "ata-testkit",
  "ata-types",
  "jiff",
+ "jsonschema",
  "rustix",
  "tempfile",
 ]

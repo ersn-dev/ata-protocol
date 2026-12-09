@@ -546,21 +546,6 @@ impl Contract {
             canonical,
         })
     }
-
-    /// Check every exact scenario selector against declared `(scenario, point)` pairs.
-    pub fn resolve_in(&self, declares: impl Fn(&str, &str) -> bool) -> Result<(), String> {
-        for rule in &self.rules {
-            if let Some(scenario) = &rule.scenario
-                && !declares(scenario, &rule.path.point)
-            {
-                return Err(format!(
-                    "rule {:?} selects scenario {scenario} at point {:?}, which is not in scope",
-                    rule.id, rule.path.point
-                ));
-            }
-        }
-        Ok(())
-    }
 }
 
 fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, String> {

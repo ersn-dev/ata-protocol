@@ -130,6 +130,7 @@ impl KernelApi for MemoryKernel {
             baseline: Some(set.digest()),
             contract: None,
             report: CompareReport {
+                arm_kind: "visible".into(),
                 points: vec![PointReport {
                     scenario_id: set.scenarios[0].scenario_id.clone(),
                     point: "after-call".into(),
@@ -141,6 +142,7 @@ impl KernelApi for MemoryKernel {
                         expectation: None,
                         differences,
                     }],
+                    baseline_kind: None,
                     baseline: None,
                     port: None,
                 }],

@@ -19,6 +19,7 @@ rustix = { version = "1", features = ["process"] }
 
 [dev-dependencies]
 ata-testkit = { path = "../testkit" }
+jsonschema = { version = "0.64", default-features = false, features = ["arbitrary-precision"] }
 tempfile = "3"
 
 [lints]
