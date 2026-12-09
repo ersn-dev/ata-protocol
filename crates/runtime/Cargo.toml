@@ -9,11 +9,16 @@ publish.workspace = true
 ata-compare = { path = "../compare" }
 ata-engine = { path = "../engine" }
 ata-kernel = { path = "../kernel" }
+ata-orchestrator = { path = "../orchestrator" }
 ata-store-fs = { path = "../store-fs" }
 ata-types = { path = "../types" }
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
 [dev-dependencies]
+ata-testkit = { path = "../testkit" }
 tempfile = "3"
 
 [lints]

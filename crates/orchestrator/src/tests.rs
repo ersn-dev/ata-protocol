@@ -264,8 +264,8 @@ fn all_units_run_in_discovery_order() {
     assert_eq!(repo.borrow().gates, ["z", "a"]);
 }
 
-#[cfg(unix)]
-fn launcher(root: &std::path::Path, script: &str, arg: &str) -> AgentOutcome {
+#[test]
+fn invoke_request_builds_canonical_json_and_instruction_digest() {
     let mcp = McpLaunch {
         command: vec!["/fixture/ata-mcp".into(), "--stdio".into()],
         env: BTreeMap::from([(
@@ -273,113 +273,88 @@ fn launcher(root: &std::path::Path, script: &str, arg: &str) -> AgentOutcome {
             "/fixture/delivery".into(),
         )]),
     };
-    CommandAgent::new(
-        root.into(),
-        ["sh", "-c", script, "launcher", arg]
-            .map(Into::into)
-            .to_vec(),
-        std::num::NonZeroU32::MIN,
+    let request = invoke_request(
+        AgentTask {
+            unit: "inc".into(),
+            workspace: "relative port".into(),
+        },
         mcp,
+        std::num::NonZeroU32::MIN,
     )
-    .invoke(AgentTask {
-        unit: "inc".into(),
-        workspace: "relative port".into(),
-    })
-    .unwrap()
-}
-
-#[cfg(unix)]
-#[test]
-fn launcher_gets_one_canonical_request_and_failed_reply_is_valid() {
-    let root = tempfile::tempdir().unwrap();
-    let outcome = launcher(
-        root.path(),
-        r#"cat > request.json; printf '%s' "$1""#,
-        r#"{"format":"ata.agent-invoke-result/0","outcome":"failed","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#,
-    );
+    .unwrap();
     let instruction = "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.";
     let expected = concat!(
         r#"{"deadline_s":1,"format":"ata.agent-invoke/0","instruction":""#,
         "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.",
         r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"unit":"inc","workspace":"relative port"}"#,
     );
+    assert_eq!(request.json, expected);
     assert_eq!(
-        std::fs::read(root.path().join("request.json")).unwrap(),
-        expected.as_bytes()
-    );
-    assert_eq!(
-        outcome.instruction_digest,
+        request.instruction_digest,
         ata_types::json::digest(instruction)
     );
-    let InvocationResult::Failed(provenance) = outcome.result else {
-        panic!(
-            "expected the launcher's failure reply, got {:?}",
-            outcome.result
-        );
+}
+
+#[test]
+fn parse_invoke_reply_accepts_finished_and_failed_and_rejects_malformed() {
+    let finished = br#"{"format":"ata.agent-invoke-result/0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
+    let Some(InvocationResult::Finished(provenance)) = parse_invoke_reply(finished.to_vec()) else {
+        panic!("expected finished reply");
     };
-    assert_eq!(provenance.transcript, "tr.log");
+    assert_eq!(provenance.agent.cli, "fixture");
     assert_eq!(provenance.agent.cli_version, "1");
-}
+    assert_eq!(provenance.agent.model, "test");
+    assert_eq!(provenance.transcript, "tr.log");
 
-#[cfg(unix)]
-#[test]
-fn malformed_launcher_result_differs_from_nonzero_exit() {
-    let root = tempfile::tempdir().unwrap();
-    let valid = r#"{"format":"ata.agent-invoke-result/0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
-    for invalid in [
-        "".into(),
-        format!("{valid}{valid}"),
-        valid.replace("result/0", "result/1"),
-        valid.replace(r#""model":"test""#, r#""model":"first","model":"test""#),
-        valid.replace("tr.log", ""),
-    ] {
-        let outcome = launcher(root.path(), r#"printf '%s' "$1""#, &invalid);
+    let failed = br#"{"format":"ata.agent-invoke-result/0","outcome":"failed","agent":{"cli":"fixture","cli_version":"2","model":"m"},"transcript":"fail.log"}"#;
+    let Some(InvocationResult::Failed(provenance)) = parse_invoke_reply(failed.to_vec()) else {
+        panic!("expected failed reply");
+    };
+    assert_eq!(provenance.agent.cli, "fixture");
+    assert_eq!(provenance.agent.cli_version, "2");
+    assert_eq!(provenance.agent.model, "m");
+    assert_eq!(provenance.transcript, "fail.log");
+
+    let valid_str = std::str::from_utf8(finished).unwrap();
+    let malformed: Vec<Vec<u8>> = vec![
+        vec![0xff],
+        Vec::new(),
+        b"[]".to_vec(),
+        format!("{valid_str}{valid_str}").into_bytes(),
+        valid_str.replace("result/0", "result/1").into_bytes(),
+        valid_str
+            .replace(r#""outcome":"finished""#, r#""outcome":"timeout""#)
+            .into_bytes(),
+        valid_str
+            .replace(
+                r#""transcript":"tr.log""#,
+                r#""transcript":"tr.log","extra":1"#,
+            )
+            .into_bytes(),
+        valid_str
+            .replace(r#""model":"test""#, r#""model":"test","extra":"x""#)
+            .into_bytes(),
+        valid_str
+            .replace(
+                r#""agent":{"cli":"fixture","cli_version":"1","model":"test"}"#,
+                r#""agent":"fixture""#,
+            )
+            .into_bytes(),
+        valid_str
+            .replace(r#""model":"test""#, r#""model":"first","model":"test""#)
+            .into_bytes(),
+        valid_str.replace("tr.log", "").into_bytes(),
+        valid_str.replace("tr.log", "   ").into_bytes(),
+        valid_str.replace("tr.log", "tr\\u0000.log").into_bytes(),
+        valid_str
+            .replace(r#""cli":"fixture""#, r#""cli":123"#)
+            .into_bytes(),
+    ];
+    for case in malformed {
         assert!(
-            matches!(outcome.result, InvocationResult::BadResult),
-            "{invalid:?}"
+            parse_invoke_reply(case.clone()).is_none(),
+            "expected None for {:?}",
+            String::from_utf8_lossy(&case)
         );
     }
-    let outcome = launcher(
-        root.path(),
-        r#"printf '%s' "$1"; printf '\000exit' >&2; exit 7"#,
-        valid,
-    );
-    assert!(matches!(outcome.result, InvocationResult::Exit(Some(7))));
-    assert_eq!(outcome.stderr, b"\0exit");
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn launcher_timeout_kills_group_when_exited_leader_left_a_descendant() {
-    use std::{
-        fs, thread,
-        time::{Duration, Instant},
-    };
-
-    let root = tempfile::tempdir().unwrap();
-    let outcome = launcher(
-        root.path(),
-        r#"sleep 5 & printf '%s %s\n' "$$" "$!" > pids; exit 7"#,
-        "",
-    );
-    let pids = fs::read_to_string(root.path().join("pids")).unwrap();
-    let (leader, descendant) = pids.trim().split_once(' ').unwrap();
-    let descendant_alive = || match fs::read_to_string(format!("/proc/{descendant}/stat")) {
-        Ok(stat) => !matches!(stat.rsplit_once(") ").unwrap().1.as_bytes()[0], b'Z' | b'X'),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
-        Err(err) => panic!("cannot inspect descendant: {err}"),
-    };
-    let until = Instant::now() + Duration::from_millis(150);
-    while descendant_alive() && Instant::now() < until {
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert!(
-        !descendant_alive(),
-        "timeout left descendant {descendant} alive"
-    );
-    assert!(
-        !std::path::Path::new(&format!("/proc/{leader}")).exists(),
-        "launcher was not reaped"
-    );
-    assert!(matches!(outcome.result, InvocationResult::Timeout));
 }
