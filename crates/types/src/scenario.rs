@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value as Json, json};
 
-use crate::json::{self, array, object, string, string_value};
+use crate::json::{self, array, is_digest, object, string, string_value};
+use crate::protocol::is_extension_member;
 use crate::value::{DecodeError, Shape, Value, canonical_document, error, safe_uint};
 
 /// Schema id of scenario, pool entry and point observation records.
@@ -39,7 +40,7 @@ pub(crate) fn fields(
     extensions: bool,
 ) -> Result<(), DecodeError> {
     for name in object.keys() {
-        let extension = extensions && name.strip_prefix("x-").is_some_and(is_name);
+        let extension = extensions && is_extension_member(name);
         if !(allowed.contains(&name.as_str()) || extension) {
             return Err(error("$", format!("unexpected member {name:?}")));
         }
@@ -49,8 +50,7 @@ pub(crate) fn fields(
 
 /// Whether `name` is a standard component or an `x-` extension component.
 pub fn is_component_name(name: &str) -> bool {
-    matches!(name, "result" | "args_after" | "stdout")
-        || name.strip_prefix("x-").is_some_and(is_name)
+    matches!(name, "result" | "args_after" | "stdout") || is_extension_member(name)
 }
 
 /// One content-addressed scenario: its id and the body the id hashes.
@@ -278,6 +278,12 @@ pub enum Outcome {
     Error(ErrorInfo),
 }
 
+/// Validate and re-emit an observation JSON object in canonical ADR-016 form.
+pub fn canonical_observation(value: &Json) -> Result<Json, String> {
+    let text = canonical_document(value, &OBSERVATION)?;
+    Ok(json::parse(&text).expect("canonical observation is valid JSON"))
+}
+
 /// A neutral error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorInfo {
@@ -329,7 +335,7 @@ impl ErrorInfo {
     pub(crate) fn from_json(info: &Map<String, Json>) -> Result<Self, DecodeError> {
         fields(info, &["kind", "message", "native"], true)?;
         let kind = string(info, "kind")?;
-        if kind != "error" && !kind.strip_prefix("x-").is_some_and(is_name) {
+        if kind != "error" && !is_extension_member(kind) {
             return Err(error("$.result.error.kind", "expected error or an x- kind"));
         }
         let optional = |name| {
@@ -530,7 +536,8 @@ impl PointObservation {
         }
     }
 
-    pub(crate) fn restore_received(&mut self) -> Result<(), DecodeError> {
+    /// Restore plain values using the schema recorded on receipt, if present.
+    pub fn restore_received(&mut self) -> Result<(), DecodeError> {
         if let Some(text) = self.received.take() {
             *self = Self::project(object(&json::parse(&text)?)?)?;
             self.received = Some(text);
@@ -568,13 +575,4 @@ pub struct ExecutionReply {
     pub observations: Vec<PointObservation>,
     /// Scenario failures in receipt order.
     pub failures: Vec<Failure>,
-}
-
-pub(crate) fn is_digest(text: &str) -> bool {
-    text.strip_prefix("sha256:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
 }

@@ -13,6 +13,16 @@ pub fn digest(bytes: impl AsRef<[u8]>) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes.as_ref()))
 }
 
+/// Whether `text` is formatted as `sha256:` followed by 64 lowercase hex digits.
+pub(crate) fn is_digest(text: &str) -> bool {
+    text.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 /// Wire envelopes allow at least this many JSON levels beyond the ADR-015 value floor.
 pub const ENVELOPE_HEADROOM: usize = 32;
 

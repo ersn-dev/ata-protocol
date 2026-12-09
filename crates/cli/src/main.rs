@@ -197,7 +197,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             let response = ata_runtime::open(repo)?.api().recover()?;
             output.emit(
                 || wire::recover(&response),
-                || println!("Recovered: {}", response.reason.description()),
+                || println!("Recovered: {}", response.recovered.description()),
             );
         }
         Command::Gate { unit } => {

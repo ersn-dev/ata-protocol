@@ -122,13 +122,11 @@ impl StoreTransaction for Transaction {
         Ok(())
     }
 
-    fn commit(&mut self, event: Event, contents: Vec<String>) -> Result<LogEvent, ApiError> {
+    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
         let mut data = self.0.0.borrow_mut();
-        let digests = event.artifact_digests(&contents)?;
-        assert_eq!(digests.len(), contents.len());
-        for (expected, text) in digests.into_iter().zip(contents) {
-            assert_eq!(expected, digest(&text));
-            data.objects.entry(expected).or_insert(text);
+        for object in objects {
+            assert_eq!(object.digest, digest(&object.text));
+            data.objects.entry(object.digest).or_insert(object.text);
         }
         let log = LogEvent::new(
             event,
@@ -1327,7 +1325,10 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     let status = h.status();
     assert_eq!(status.status, UnitStatus::Discovered);
     assert!(status.reasons.iter().any(|r| r.contains("rolled back")));
-    assert_eq!(h.kernel.recover().unwrap().reason, RecoveryReason::Rollback);
+    assert_eq!(
+        h.kernel.recover().unwrap().recovered,
+        RecoveryReason::Rollback
+    );
     assert_eq!(
         h.kernel.recover().unwrap_err().code,
         ErrorCode::InvalidRequest
@@ -1491,11 +1492,14 @@ fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
                 action: Action::SetContract,
                 candidate: None,
                 replaces: None,
-                contract_digest: Some(address),
+                contract_digest: Some(address.clone()),
                 prior_contract_digest: Some(None),
                 reason: "review".into(),
             }),
-            vec![text],
+            vec![StagedObject {
+                digest: address,
+                text,
+            }],
         )
         .unwrap();
     let err = h

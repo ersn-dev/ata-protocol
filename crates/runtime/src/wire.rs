@@ -3,11 +3,10 @@
 use ata_types::{
     api::{
         AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
-        DecideResponse, DiscoverResponse, GateResponse, ProposalResponse, ProposeResponse,
-        RecordResponse, RecoverResponse, ScaffoldResponse, StatusResponse, UnitStatus,
-        VerifyResponse,
+        BaselineResponse, DecideResponse, DiscoverResponse, GateResponse, ProposalResponse,
+        ProposeResponse, RecordResponse, RecoverResponse, ScaffoldResponse, StatusResponse,
+        UnitStatus, VerifyResponse,
     },
-    baseline::BaselineSet,
     compare::CompareReport,
     json::serde_json,
     state::Session,
@@ -55,8 +54,8 @@ pub fn verify(response: &VerifyResponse) -> Value {
 }
 
 /// Encode a trusted baseline set as its canonical JSON text.
-pub fn baseline(set: &BaselineSet) -> Value {
-    json!({ "baseline": set.digest(), "text": set.to_canonical() })
+pub fn baseline(response: &BaselineResponse) -> Value {
+    json!({ "baseline": response.baseline, "text": response.text })
 }
 
 /// Encode a recorded proposal with the digest a user decision must bind to.
@@ -76,7 +75,7 @@ pub fn decide(response: &DecideResponse) -> Value {
 
 /// Encode the authorized recovery.
 pub fn recover(response: &RecoverResponse) -> Value {
-    json!({ "recovered": response.reason })
+    json!({ "recovered": response.recovered })
 }
 
 /// Encode the signed gate result and the comparison it reached.
@@ -148,11 +147,9 @@ pub fn agent_status(states: &[AgentUnitState]) -> Value {
     json!({ "units": units })
 }
 
-/// Encode a comparison as an evidence arm with warnings.
+/// Encode a comparison as an evidence arm.
 pub fn comparison(report: &CompareReport) -> Value {
-    let mut arm = report.to_json();
-    arm["warnings"] = json!(report.warnings);
-    arm
+    report.to_json()
 }
 
 /// Stable name for a unit's migration progress.
@@ -161,5 +158,338 @@ pub const fn unit_status(status: UnitStatus) -> &'static str {
         UnitStatus::Discovered => "discovered",
         UnitStatus::Recorded => "recorded",
         UnitStatus::Verified => "verified",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use ata_types::{
+        api::{
+            AgentGateResponse, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
+            AgentUnitState, ApiError, BaselineResponse, DecideResponse, DiscoverResponse,
+            ErrorCode, GateResponse, PendingUnit, ProposalResponse, ProposeResponse,
+            RecordResponse, RecordedUnit, RecoverResponse, ScaffoldResponse, StatusEntry,
+            StatusResponse, UnitStatus, VerifyResponse,
+        },
+        compare::{CompareReport, Outcome as CompareOutcome, PointReport, Status as CompareStatus},
+        contract::Category,
+        state::{
+            Action, Decision, GateEvent, Proposal, RecoveryReason, RoleBinding, SESSION_SCHEMA,
+            Session,
+        },
+    };
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn parse_json(text: &str) -> Value {
+        serde_json::from_str(text).expect("valid schema JSON")
+    }
+
+    fn api_validator() -> jsonschema::Validator {
+        let schemas = [
+            (
+                "session",
+                include_str!("../../../schemas/session.schema.json"),
+            ),
+            ("head", include_str!("../../../schemas/head.schema.json")),
+            ("log", include_str!("../../../schemas/log.schema.json")),
+            ("value", include_str!("../../../schemas/value.schema.json")),
+            (
+                "scenario",
+                include_str!("../../../schemas/scenario.schema.json"),
+            ),
+            (
+                "evidence",
+                include_str!("../../../schemas/evidence.schema.json"),
+            ),
+        ];
+        let mut registry = jsonschema::Registry::new();
+        for (name, text) in schemas {
+            registry = registry
+                .add(
+                    format!("urn:ata-protocol:schema:{name}:0"),
+                    parse_json(text),
+                )
+                .unwrap();
+        }
+        let registry = registry.prepare().unwrap();
+        jsonschema::options()
+            .with_registry(&registry)
+            .build(&parse_json(include_str!(
+                "../../../schemas/api.schema.json"
+            )))
+            .unwrap()
+    }
+
+    fn assert_valid_exchange(validator: &jsonschema::Validator, name: &str, exchange: Value) {
+        let errors: Vec<_> = validator
+            .iter_errors(&exchange)
+            .map(|err| err.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{name}: {errors:?}");
+    }
+
+    fn digest(hex_char: char) -> String {
+        format!("sha256:{}", hex_char.to_string().repeat(64))
+    }
+
+    fn sample_report() -> CompareReport {
+        CompareReport {
+            arm_kind: "visible".into(),
+            points: vec![PointReport {
+                scenario_id: digest('1'),
+                point: "after-call".into(),
+                outcomes: vec![CompareOutcome {
+                    category: Category::Preserve,
+                    rule_id: None,
+                    path: None,
+                    status: CompareStatus::Match,
+                    expectation: None,
+                    differences: Vec::new(),
+                }],
+                baseline_kind: None,
+                baseline: None,
+                port: None,
+            }],
+            unexpected: Vec::new(),
+            failures: Vec::new(),
+            unapplied: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn wire_responses_conform_to_api_schema() {
+        let validator = api_validator();
+
+        let session = Session {
+            schema: SESSION_SCHEMA.into(),
+            repo_id: "0".repeat(32),
+            source: RoleBinding {
+                plugin: "src".into(),
+                role: "source".into(),
+            },
+            target: RoleBinding {
+                plugin: "dst".into(),
+                role: "target".into(),
+            },
+            out: "out".into(),
+        };
+        let prop = Proposal {
+            id: "d-1".into(),
+            at: "2026-01-01T00:00:00Z".into(),
+            unit: "calc".into(),
+            action: Action::ReRecord,
+            candidate: Some(digest('2')),
+            replaces: Some(None),
+            contract_digest: None,
+            prior_contract_digest: None,
+            reason: "refresh baseline".into(),
+        };
+        let decision = Decision {
+            proposal: "d-1".into(),
+            proposal_digest: prop.digest(),
+            at: "2026-01-01T00:00:01Z".into(),
+        };
+        let gate_event = GateEvent {
+            unit: "calc".into(),
+            at: "2026-01-01T00:00:02Z".into(),
+            passed: true,
+            context: digest('3'),
+            baseline: Some(digest('2')),
+            contract: None,
+            source_revision: Some("r1".into()),
+            target_revision: Some("t1".into()),
+            plan: Some(digest('4')),
+            observations: Some(digest('5')),
+            report: Some(digest('6')),
+            counts: BTreeMap::from([("match".into(), 1)]),
+            reasons: Vec::new(),
+        };
+
+        let ok_cases = [
+            (
+                "init",
+                json!({
+                    "source": {"plugin": "src", "role": "source"},
+                    "target": {"plugin": "dst", "role": "target"},
+                    "out": "out",
+                }),
+                init(&session),
+            ),
+            (
+                "discover",
+                json!({}),
+                discover(&DiscoverResponse {
+                    units: vec!["calc".into()],
+                }),
+            ),
+            (
+                "record",
+                json!({ "units": ["calc", "other"] }),
+                record(&RecordResponse {
+                    recorded: vec![RecordedUnit {
+                        unit: "calc".into(),
+                        baseline: digest('1'),
+                    }],
+                    pending: vec![PendingUnit {
+                        unit: "other".into(),
+                        proposal: "d-1".into(),
+                        candidate: digest('2'),
+                    }],
+                }),
+            ),
+            (
+                "baseline",
+                json!({ "unit": "calc" }),
+                baseline(&BaselineResponse {
+                    baseline: digest('7'),
+                    text: "{}".into(),
+                }),
+            ),
+            (
+                "scaffold",
+                json!({ "unit": "calc" }),
+                scaffold(&ScaffoldResponse {
+                    files: vec!["out/calc.rs".into()],
+                }),
+            ),
+            (
+                "verify",
+                json!({ "unit": "calc" }),
+                verify(&VerifyResponse {
+                    target_revision: "t1".into(),
+                    baseline: Some(digest('2')),
+                    contract: None,
+                    report: sample_report(),
+                }),
+            ),
+            (
+                "propose",
+                json!({
+                    "unit": "calc",
+                    "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:0\"}",
+                    "reason": "refresh baseline",
+                }),
+                propose(&ProposeResponse {
+                    proposal: prop.clone(),
+                }),
+            ),
+            (
+                "proposal",
+                json!({ "proposal": "d-1" }),
+                proposal(&ProposalResponse {
+                    proposal: prop.clone(),
+                    proposal_digest: prop.digest(),
+                    review: vec!["line".into()],
+                }),
+            ),
+            (
+                "decide",
+                json!({
+                    "proposal": "d-1",
+                    "proposal_digest": prop.digest(),
+                    "approve": true,
+                }),
+                decide(&DecideResponse { decision }),
+            ),
+            (
+                "recover",
+                json!({}),
+                recover(&RecoverResponse {
+                    recovered: RecoveryReason::UnknownKey,
+                }),
+            ),
+            (
+                "gate",
+                json!({ "unit": "calc" }),
+                gate(&GateResponse {
+                    event: gate_event,
+                    report: Some(sample_report()),
+                }),
+            ),
+            (
+                "status",
+                json!({}),
+                status(&StatusResponse {
+                    units: vec![StatusEntry {
+                        unit: "calc".into(),
+                        status: UnitStatus::Verified,
+                        reasons: Vec::new(),
+                        unverifiable_decisions: Vec::new(),
+                        contract: None,
+                    }],
+                }),
+            ),
+        ];
+
+        for (operation, request, response) in ok_cases {
+            assert_valid_exchange(
+                &validator,
+                operation,
+                json!({
+                    "operation": operation,
+                    "request": request,
+                    "response": response,
+                }),
+            );
+        }
+
+        assert_valid_exchange(
+            &validator,
+            "error",
+            json!({
+                "operation": "status",
+                "request": {},
+                "error": error(&ApiError {
+                    code: ErrorCode::InvalidRequest,
+                    message: "bad request".into(),
+                }),
+            }),
+        );
+
+        assert_eq!(
+            agent_record(&AgentRecordResponse {
+                recorded: vec!["calc".into()],
+                pending: vec![AgentPendingUnit {
+                    unit: "other".into(),
+                    proposal: "d-1".into(),
+                }],
+            }),
+            json!({
+                "recorded": [{"unit": "calc"}],
+                "pending": [{"unit": "other", "proposal": "d-1"}],
+            })
+        );
+        assert_eq!(
+            agent_propose(&AgentProposalSummary {
+                id: "d-1".into(),
+                action: Action::SetContract,
+            }),
+            json!({ "proposal": { "id": "d-1", "action": "set-contract" } })
+        );
+        assert_eq!(
+            agent_gate(&AgentGateResponse { passed: true }),
+            json!({ "passed": true })
+        );
+        assert_eq!(
+            agent_status(&[AgentUnitState {
+                unit: "calc".into(),
+                status: UnitStatus::Recorded,
+                review: true,
+                last_gate: Some(false),
+            }]),
+            json!({
+                "units": [{
+                    "unit": "calc",
+                    "status": "recorded",
+                    "phase": "review",
+                    "last_gate": false,
+                }]
+            })
+        );
     }
 }

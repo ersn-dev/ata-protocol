@@ -601,6 +601,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
         last_gate: Some(false),
     };
     let report = CompareReport {
+        arm_kind: "visible".into(),
         points: vec![
             PointReport {
                 scenario_id: format!("sha256:{}", "1".repeat(64)),
@@ -628,6 +629,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                         differences: Vec::new(),
                     },
                 ],
+                baseline_kind: None,
                 baseline: None,
                 port: None,
             },
@@ -642,6 +644,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                     expectation: None,
                     differences: Vec::new(),
                 }],
+                baseline_kind: None,
                 baseline: None,
                 port: None,
             },
@@ -656,6 +659,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                     expectation: Some(json!({"result": {"ok": 42}})),
                     differences: Vec::new(),
                 }],
+                baseline_kind: None,
                 baseline: None,
                 port: None,
             },
@@ -675,6 +679,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                         actual: Some("0".into()),
                     }],
                 }],
+                baseline_kind: None,
                 baseline: None,
                 port: None,
             },

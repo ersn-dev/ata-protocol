@@ -117,6 +117,8 @@ pub struct PointReport {
     pub point: String,
     /// Outcomes: explicit rules in rule order, then the preserve remainder.
     pub outcomes: Vec<Outcome>,
+    /// How the baseline was produced (`reproduced` or `observed`), when present.
+    pub baseline_kind: Option<String>,
     /// Diagnostic projection of the baseline, on points with rules or mismatches.
     pub baseline: Option<Observation>,
     /// Diagnostic projection of the port observation, on points with rules or mismatches.
@@ -201,6 +203,8 @@ pub struct CompareRequest {
 /// The comparison of one arm.
 #[derive(Debug, Clone)]
 pub struct CompareReport {
+    /// Evidence arm kind (`visible` or `held-out`).
+    pub arm_kind: String,
     /// One entry per planned point, in plan order.
     pub points: Vec<PointReport>,
     /// Completeness problems in receipt order.
@@ -278,7 +282,7 @@ impl CompareReport {
             })
             .collect();
         let mut arm = json!({
-            "kind": "visible",
+            "kind": self.arm_kind,
             "counts": self.counts(),
             "points": points,
             "unexpected": unexpected,
@@ -292,6 +296,7 @@ impl CompareReport {
             );
         }
         arm["unapplied"] = json!(self.unapplied);
+        arm["warnings"] = json!(self.warnings);
         arm
     }
 }
@@ -324,8 +329,13 @@ fn point_json(point: &PointReport) -> Json {
         .collect();
     let mut entry =
         json!({"scenario_id": point.scenario_id, "point": point.point, "outcomes": outcomes});
+    if let Some(kind) = &point.baseline_kind {
+        entry["baseline_kind"] = json!(kind);
+    }
     if let Some(baseline) = &point.baseline {
-        entry["baseline_kind"] = json!("reproduced");
+        if point.baseline_kind.is_none() {
+            entry["baseline_kind"] = json!("reproduced");
+        }
         entry["baseline"] = baseline.to_json();
     }
     if let Some(port) = &point.port {

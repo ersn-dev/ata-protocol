@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Sha256;
 
 use crate::api::{ApiError, ErrorCode};
-use crate::json::{canonical_json, digest, parse_strict};
+use crate::json::{canonical_json, digest, is_digest, parse_strict};
 use crate::protocol::is_selector;
+use crate::value::MAX_SAFE_INT;
 
 mod log;
 pub use log::*;
@@ -145,7 +146,9 @@ impl Proposal {
             match self.action {
                 Action::ReRecord => {
                     self.candidate.as_deref().is_some_and(is_digest)
-                        && self.replaces.is_some()
+                        && self
+                            .replaces
+                            .is_some_and(|seq| seq.is_none_or(|n| (1..=MAX_SAFE_INT).contains(&n)))
                         && self.contract_digest.is_none()
                         && self.prior_contract_digest.is_none()
                 }
@@ -386,6 +389,15 @@ pub trait Store {
     fn lock(&self) -> Result<Box<dyn StoreTransaction>, ApiError>;
 }
 
+/// A content-addressed object staged for durable publication alongside a log event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedObject {
+    /// Expected `sha256:` canonical digest.
+    pub digest: String,
+    /// Canonical text whose SHA-256 equals `digest`.
+    pub text: String,
+}
+
 /// Persistent operations performed while an exclusive lock is held. Dropping it releases the lock.
 pub trait StoreTransaction {
     /// Read the session, if initialized.
@@ -404,7 +416,7 @@ pub trait StoreTransaction {
     /// Begin a locally authenticated suffix if authentication was lost.
     fn recover(&mut self, at: String) -> Result<(), ApiError>;
     /// Install objects durably, append the signed event, then advance the local pin.
-    fn commit(&mut self, event: Event, contents: Vec<String>) -> Result<LogEvent, ApiError>;
+    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError>;
 }
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {
@@ -466,10 +478,6 @@ fn hex(s: &str, len: usize) -> bool {
     s.len() == len
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-fn is_digest(s: &str) -> bool {
-    s.strip_prefix("sha256:").is_some_and(|tail| hex(tail, 64))
 }
 
 fn proposal_id(s: &str) -> bool {

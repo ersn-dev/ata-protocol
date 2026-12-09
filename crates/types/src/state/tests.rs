@@ -229,3 +229,42 @@ fn api_exchanges_conform_to_the_api_schema() {
         );
     }
 }
+
+#[test]
+fn propose_replaces_enforces_positive_safe_integer_bounds() {
+    let candidate = format!("sha256:{}", "a".repeat(64));
+    let sig = format!("hmac-sha256:{}", "0".repeat(64));
+    let line = |replaces: serde_json::Value| {
+        canonical_json(&serde_json::json!({
+            "seq": 1,
+            "prev": null,
+            "event": "propose",
+            "id": "d-1",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "re-record",
+            "candidate": candidate,
+            "replaces": replaces,
+            "reason": "refresh",
+            "sig": sig,
+        }))
+        .unwrap()
+    };
+
+    assert!(line(serde_json::Value::Null).parse::<LogEvent>().is_ok());
+    assert!(line(serde_json::json!(1)).parse::<LogEvent>().is_ok());
+    assert_eq!(
+        line(serde_json::json!(0))
+            .parse::<LogEvent>()
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStateFile
+    );
+    assert_eq!(
+        line(serde_json::json!(MAX_SAFE_INT + 1))
+            .parse::<LogEvent>()
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStateFile
+    );
+}

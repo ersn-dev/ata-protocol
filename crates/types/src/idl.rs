@@ -6,7 +6,8 @@ use std::str::FromStr;
 use serde_json::Value as Json;
 
 use crate::json::{array, canonical_json, object, parse_strict, string};
-use crate::scenario::{fields, is_name};
+use crate::protocol::is_extension_member;
+use crate::scenario::fields;
 use crate::value::{DecodeError, Shape, canonical_document, error, safe_uint};
 
 /// Schema id of an IDL document.
@@ -178,10 +179,6 @@ impl Unit {
     }
 }
 
-fn is_extension(name: &str) -> bool {
-    name.strip_prefix("x-").is_some_and(is_name)
-}
-
 enum Step<'a> {
     Read(&'a Json),
     List { nullable: bool, len: Option<u64> },
@@ -215,7 +212,7 @@ fn read_type(root: &Json) -> Result<Type, DecodeError> {
                     "float" => &["type", "nullable", "bits"],
                     "list" => &["type", "nullable", "items", "len"],
                     "map" => &["type", "nullable", "key", "value"],
-                    name if is_extension(name) => &[],
+                    name if is_extension_member(name) => &[],
                     _ => &["type", "nullable"],
                 };
                 if allowed.is_empty() {
@@ -223,7 +220,7 @@ fn read_type(root: &Json) -> Result<Type, DecodeError> {
                     // still follow the shared naming rule.
                     if let Some(key) = members
                         .keys()
-                        .find(|key| key.starts_with("x-") && !is_extension(key))
+                        .find(|key| key.starts_with("x-") && !is_extension_member(key))
                     {
                         return Err(error(&format!("$.{key}"), "invalid extension member name"));
                     }
@@ -270,7 +267,7 @@ fn read_type(root: &Json) -> Result<Type, DecodeError> {
                         steps.push(Step::Read(&json["key"]));
                         continue;
                     }
-                    name if is_extension(name) => TypeKind::Extension {
+                    name if is_extension_member(name) => TypeKind::Extension {
                         name: name.to_owned(),
                         canonical: canonical_json(json).map_err(|reason| error("$", reason))?,
                     },

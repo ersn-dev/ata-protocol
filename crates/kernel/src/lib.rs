@@ -22,7 +22,7 @@ use ata_types::protocol::{Recording, RoleError, SourceRole, TargetRole};
 use ata_types::scenario::Scenario;
 use ata_types::state::{
     Action, Decision, DiscoverEvent, Event, GateEvent, Proposal, RecordEntry, RecordEvent, Session,
-    Store, verification_context,
+    StagedObject, Store, verification_context,
 };
 
 pub use agent::sanitize_agent_error;
@@ -216,7 +216,7 @@ impl Kernel {
                     *scenario = canonical;
                 }
                 self.check_observes(&scenarios)?;
-                BaselineSet::build(unit, revision, scenarios, reply)
+                scope::build_baseline(unit, revision, scenarios, reply)
                     .map_err(|err| error(ErrorCode::RoleFailure, err))
             })
             .collect()
@@ -504,7 +504,10 @@ impl KernelApi for Kernel {
                 let text = ctx.object(&candidate)?;
                 text.parse::<BaselineSet>()
                     .map_err(|err| invalid(format!("staged candidate: {err}")))?;
-                contents.push(text);
+                contents.push(StagedObject {
+                    digest: candidate.clone(),
+                    text,
+                });
                 entries.push(RecordEntry {
                     unit: unit.clone(),
                     baseline: candidate.clone(),
@@ -521,7 +524,10 @@ impl KernelApi for Kernel {
             let baseline = digest(&text);
             let current = ctx.ledger.record(&unit).map(|(seq, _)| seq);
             if current.is_none() && !recovered {
-                contents.push(text);
+                contents.push(StagedObject {
+                    digest: baseline.clone(),
+                    text,
+                });
                 entries.push(RecordEntry {
                     unit: unit.clone(),
                     baseline: baseline.clone(),
@@ -550,7 +556,13 @@ impl KernelApi for Kernel {
                         },
                     };
                     let id = proposal.id.clone();
-                    ctx.tx.commit(Event::Propose(proposal), vec![text])?;
+                    ctx.tx.commit(
+                        Event::Propose(proposal),
+                        vec![StagedObject {
+                            digest: baseline.clone(),
+                            text,
+                        }],
+                    )?;
                     ctx.history = ctx.tx.history()?;
                     ctx.ledger = Ledger::read(&ctx.history)?;
                     id
@@ -646,6 +658,9 @@ impl KernelApi for Kernel {
                 ));
             }
         }
+        let contract_digest = candidate
+            .digest()
+            .expect("parsed candidate contract has a digest");
         let proposal = Proposal {
             id: ctx.ledger.next_id(),
             at: self.clock.now(),
@@ -653,13 +668,16 @@ impl KernelApi for Kernel {
             action: Action::SetContract,
             candidate: None,
             replaces: None,
-            contract_digest: candidate.digest(),
+            contract_digest: Some(contract_digest.clone()),
             prior_contract_digest: Some(prior),
             reason: request.reason,
         };
         ctx.tx.commit(
             Event::Propose(proposal.clone()),
-            vec![candidate.to_canonical().to_owned()],
+            vec![StagedObject {
+                digest: contract_digest,
+                text: candidate.to_canonical().to_owned(),
+            }],
         )?;
         Ok(ProposeResponse { proposal })
     }
@@ -802,7 +820,7 @@ impl UserDecisionApi for Kernel {
             ));
         };
         ctx.tx.recover(self.clock.now())?;
-        Ok(RecoverResponse { reason })
+        Ok(RecoverResponse { recovered: reason })
     }
 }
 

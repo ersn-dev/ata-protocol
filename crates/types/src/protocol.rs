@@ -31,6 +31,12 @@ pub fn is_selector(name: &str) -> bool {
     !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
 }
 
+/// Whether `name` is an `x-` extension member followed by the shared name pattern.
+pub(crate) fn is_extension_member(name: &str) -> bool {
+    name.strip_prefix("x-")
+        .is_some_and(crate::scenario::is_name)
+}
+
 /// One target check result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {

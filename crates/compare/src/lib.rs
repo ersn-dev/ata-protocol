@@ -133,6 +133,7 @@ fn compare(request: CompareRequest, reproduction: bool) -> CompareReport {
         .map(|(rule, _)| rule.id.clone())
         .collect();
     CompareReport {
+        arm_kind: "visible".into(),
         points,
         unexpected,
         failures,
@@ -388,11 +389,13 @@ fn point_report(
     let show = outcomes
         .iter()
         .any(|o| o.rule_id.is_some() || o.status != Status::Match);
+    let shown_baseline = if show { planned.baseline } else { None };
     PointReport {
         scenario_id: planned.scenario_id,
         point: planned.point,
         outcomes,
-        baseline: if show { planned.baseline } else { None },
+        baseline_kind: shown_baseline.as_ref().map(|_| "reproduced".into()),
+        baseline: shown_baseline,
         port: if show { port } else { None },
     }
 }
