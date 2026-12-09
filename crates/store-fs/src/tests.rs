@@ -69,10 +69,10 @@ fn record(traces: &[(&str, &str)]) -> Event {
 #[test]
 fn lock_and_enrolled_authority_are_bound_to_the_canonical_checkout() {
     let ws = Workspace::new();
-    let session = ws.init();
+    ws.init();
     let original = ws.store();
     let mut tx = original.transaction().unwrap();
-    let local = tx.local_paths(&session).unwrap();
+    let local = tx.local_paths().unwrap();
     assert_eq!(fs::metadata(&local.key).unwrap().len(), 32);
     #[cfg(unix)]
     {
@@ -121,7 +121,7 @@ fn only_durable_log_append_publishes_a_whole_batch_at_every_crash_boundary() {
         Boundary::HeadPinned,
     ] {
         let ws = Workspace::new();
-        let session = ws.init();
+        ws.init();
         let mut tx = ws.store().transaction().unwrap();
         let old = record(&[("a", "old-a"), ("b", "old-b")]);
         let old_line = tx
@@ -175,7 +175,7 @@ fn only_durable_log_append_publishes_a_whole_batch_at_every_crash_boundary() {
             );
         }
         let final_history = restarted.history().unwrap();
-        let head_path = restarted.local_paths(&session).unwrap().head;
+        let head_path = restarted.local_paths().unwrap().head;
         assert_eq!(
             fs::read_to_string(head_path).unwrap(),
             final_history.head().unwrap().to_canonical()
@@ -221,7 +221,7 @@ fn initialization_keeps_checkouts_from_converting_state_line_endings() {
 #[test]
 fn interior_corruption_is_an_error_but_recovery_survives_an_unpinned_append() {
     let ws = Workspace::new();
-    let session = ws.init();
+    ws.init();
     let mut tx = ws.store().transaction().unwrap();
     let first = tx.commit(publish("first"), vec!["first".into()]).unwrap();
     let second = tx.commit(publish("second"), vec!["second".into()]).unwrap();
@@ -253,7 +253,7 @@ fn interior_corruption_is_an_error_but_recovery_survives_an_unpinned_append() {
     assert_eq!(recovery.replaces.as_ref(), Some(&second.head()));
     assert_eq!(recovery.reason, RecoveryReason::Rollback);
     assert_eq!(
-        fs::read_to_string(tx.local_paths(&session).unwrap().head).unwrap(),
+        fs::read_to_string(tx.local_paths().unwrap().head).unwrap(),
         history.head().unwrap().to_canonical()
     );
 }
@@ -279,4 +279,114 @@ fn a_modified_digest_named_object_is_not_read_or_overwritten() {
         ErrorCode::InvalidStateFile
     );
     assert_eq!(fs::read_to_string(path).unwrap(), "tampered");
+}
+
+#[test]
+fn local_authority_directory_must_be_outside_the_checkout() {
+    let ws = Workspace::new();
+    let cases = [
+        ws.root.clone(),
+        ws.root.join(".ata/keys"),
+        ws.root.join("nested/authority"),
+        ws.temp.join("outside/../repo/keys"),
+    ];
+    for inside in cases {
+        let store = FsStore::with_key_dir(ws.root.clone(), inside.clone());
+        let err = store.lock().unwrap().session().expect_err(&format!(
+            "authority inside checkout allowed: {}",
+            inside.display()
+        ));
+        assert_eq!(err.code, ErrorCode::InvalidRequest);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let link = ws.temp.join("authority-link");
+        symlink(&ws.root, &link).unwrap();
+        let store = FsStore::with_key_dir(ws.root.clone(), link.join("keys"));
+        let err = store.lock().unwrap().session().unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidRequest);
+    }
+}
+
+#[test]
+fn altered_or_removed_session_cannot_bypass_enrollment_pin() {
+    let ws = Workspace::new();
+    let mut session = ws.init();
+    let mut tx = ws.store().transaction().unwrap();
+    tx.commit(publish("first"), vec!["first".into()]).unwrap();
+    drop(tx);
+
+    // Changing repo_id (or any session field) must fail against the checkout-bound session pin.
+    let original_bytes = fs::read(ws.path("session.json")).unwrap();
+    session.repo_id = "0".repeat(32);
+    fs::write(ws.path("session.json"), session.to_canonical()).unwrap();
+    assert_eq!(
+        ws.store().lock().unwrap().session().unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
+    assert_eq!(
+        ws.store().lock().unwrap().history().unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
+
+    // Removing session.json must not allow re-initialization or bypass the existing pin.
+    fs::remove_file(ws.path("session.json")).unwrap();
+    assert_eq!(
+        ws.store().lock().unwrap().session().unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
+    let binding = |id: &str| RoleBinding {
+        plugin: "test".into(),
+        role: id.into(),
+    };
+    assert_eq!(
+        ws.store()
+            .lock()
+            .unwrap()
+            .initialize(binding("source"), binding("target"), "out".into())
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStateFile
+    );
+
+    // Restoring the exact pinned session restores valid access.
+    fs::write(ws.path("session.json"), original_bytes).unwrap();
+    assert!(ws.store().lock().unwrap().history().unwrap().trusts(1));
+}
+
+#[test]
+fn recovery_on_a_copied_checkout_pins_the_recovered_session() {
+    let ws = Workspace::new();
+    ws.init();
+    ws.store()
+        .lock()
+        .unwrap()
+        .commit(publish("first"), vec!["first".into()])
+        .unwrap();
+
+    let copy_root = ws.temp.join("recovered-copy");
+    let copy_state = copy_root.join(".ata");
+    fs::create_dir_all(&copy_state).unwrap();
+    for name in ["session.json", "log.jsonl"] {
+        fs::copy(ws.path(name), copy_state.join(name)).unwrap();
+    }
+    let copy = FsStore::with_key_dir(copy_root, ws.keys.clone());
+    let mut tx = copy.lock().unwrap();
+    assert_eq!(
+        tx.history().unwrap().recovery,
+        Some(RecoveryReason::UnknownKey)
+    );
+    tx.recover(AT.into()).unwrap();
+    drop(tx);
+
+    // Tampering with session.json after recovery must now fail against the pinned digest.
+    let mut tampered = copy.lock().unwrap().session().unwrap().unwrap();
+    tampered.out = "other-out".into();
+    fs::write(copy_state.join("session.json"), tampered.to_canonical()).unwrap();
+    assert_eq!(
+        copy.lock().unwrap().session().unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
 }

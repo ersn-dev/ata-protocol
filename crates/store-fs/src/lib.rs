@@ -4,7 +4,7 @@ use std::env;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Seek as _, SeekFrom, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
 use ata_types::api::{ApiError, ErrorCode};
@@ -87,6 +87,7 @@ struct Transaction {
 
 struct Snapshot {
     local: LocalPaths,
+    session_digest: String,
     head: Option<Head>,
     pin: Option<Head>,
     trusted: bool,
@@ -97,14 +98,43 @@ struct Snapshot {
 struct LocalPaths {
     key: PathBuf,
     head: PathBuf,
+    session: PathBuf,
 }
 
 impl StoreTransaction for Transaction {
     fn session(&self) -> Result<Option<Session>, ApiError> {
+        let local = self.local_paths()?;
+        let pinned_session = read_session_pin(&local.session)?;
         let path = self.dir.join("session.json");
-        read_string(&path)?
+        let session: Option<Session> = read_string(&path)?
             .map(|text| parse_at(&path, &text))
-            .transpose()
+            .transpose()?;
+        match (&session, pinned_session) {
+            (Some(session), Some(expected)) => {
+                if digest(session.to_canonical()) != expected {
+                    return Err(invalid_at(
+                        &path,
+                        "session digest does not match local enrollment pin",
+                    ));
+                }
+            }
+            (None, Some(_)) => {
+                return Err(invalid_at(
+                    &path,
+                    "session metadata is missing for an enrolled checkout",
+                ));
+            }
+            (None, None) => {
+                if read_bytes(&local.key)?.is_some() || read_bytes(&local.head)?.is_some() {
+                    return Err(invalid_at(
+                        &path,
+                        "session metadata is missing for an enrolled checkout",
+                    ));
+                }
+            }
+            (Some(_), None) => {}
+        }
+        Ok(session)
     }
 
     fn initialize(
@@ -119,6 +149,7 @@ impl StoreTransaction for Transaction {
                 "session already exists",
             ));
         }
+        let local = self.local_paths()?;
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             repo_id: random_hex::<16>()?,
@@ -135,7 +166,8 @@ impl StoreTransaction for Transaction {
                 "history exists without a session",
             ));
         }
-        enroll(&self.local_paths(&session)?.key)?;
+        enroll(&local.key)?;
+        pin_session(&local.session, &digest(&text))?;
         atomic_write(
             &self.dir.join(".gitignore"),
             b"/lock\n/.write-*\n/objects/.write-*\n",
@@ -166,7 +198,8 @@ impl StoreTransaction for Transaction {
         let session = self
             .session()?
             .ok_or_else(|| error(ErrorCode::NoSession, "initialize a session first"))?;
-        let local = self.local_paths(&session)?;
+        let session_digest = digest(session.to_canonical());
+        let local = self.local_paths()?;
         let original_pin: Option<Head> = read_string(&local.head)?
             .map(|text| parse_at(&local.head, &text))
             .transpose()?;
@@ -184,6 +217,7 @@ impl StoreTransaction for Transaction {
         }
         self.snapshot = Some(Snapshot {
             local,
+            session_digest,
             head,
             pin,
             trusted: history.trusted_from.is_some(),
@@ -203,6 +237,9 @@ impl StoreTransaction for Transaction {
             .recovery
             .expect("untrusted histories have a reason");
         let key = enroll(&snapshot.local.key)?;
+        if read_session_pin(&snapshot.local.session)?.is_none() {
+            pin_session(&snapshot.local.session, &snapshot.session_digest)?;
+        }
         let event = Event::Recover(RecoveryEvent {
             at,
             reason,
@@ -271,9 +308,14 @@ impl Transaction {
             .expect("loaded history establishes a snapshot"))
     }
 
-    fn local_paths(&self, session: &Session) -> Result<LocalPaths, ApiError> {
-        let (keys, heads) = if let Some(keys) = &self.key_dir {
-            (keys.clone(), keys.join(".heads"))
+    fn local_paths(&self) -> Result<LocalPaths, ApiError> {
+        let (authority, keys, heads, sessions) = if let Some(keys) = &self.key_dir {
+            (
+                keys.clone(),
+                keys.clone(),
+                keys.join(".heads"),
+                keys.join(".sessions"),
+            )
         } else {
             let data = env::var_os("XDG_DATA_HOME")
                 .map(PathBuf::from)
@@ -286,13 +328,20 @@ impl Transaction {
                     )
                 })?
                 .join("ata");
-            (data.join("keys"), data.join("heads"))
+            (
+                data.clone(),
+                data.join("keys"),
+                data.join("heads"),
+                data.join("sessions"),
+            )
         };
+        ensure_outside_checkout(&authority, &self.canonical_root)?;
         let path_hash = digest(self.canonical_root.as_os_str().as_encoded_bytes());
         let scope = &path_hash[7..];
         Ok(LocalPaths {
-            key: keys.join(&session.repo_id).join(scope),
-            head: heads.join(&session.repo_id).join(scope),
+            key: keys.join(scope),
+            head: heads.join(scope),
+            session: sessions.join(scope),
         })
     }
 
@@ -477,6 +526,95 @@ fn enroll(path: &Path) -> Result<SigningKey, ApiError> {
 
 fn pin_head(path: &Path, head: &Head) -> Result<(), ApiError> {
     atomic_write(path, head.to_canonical().as_bytes(), true)
+}
+
+fn read_session_pin(path: &Path) -> Result<Option<String>, ApiError> {
+    read_string(path)?
+        .map(|text| {
+            let valid = text.strip_prefix("sha256:").is_some_and(|hex| {
+                hex.len() == 64
+                    && hex
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            });
+            if valid {
+                Ok(text)
+            } else {
+                Err(invalid_at(path, "expected a canonical sha256 session pin"))
+            }
+        })
+        .transpose()
+}
+
+fn pin_session(path: &Path, session_digest: &str) -> Result<(), ApiError> {
+    atomic_write(path, session_digest.as_bytes(), true)
+}
+
+fn ensure_outside_checkout(authority: &Path, canonical_root: &Path) -> Result<(), ApiError> {
+    let absolute = if authority.is_absolute() {
+        authority.to_path_buf()
+    } else {
+        env::current_dir()
+            .map_err(|err| io_error(authority, err))?
+            .join(authority)
+    };
+    let normalized = normalize_lexical(&absolute);
+    let mut ancestor = normalized.as_path();
+    let resolved_ancestor = loop {
+        match fs::canonicalize(ancestor) {
+            Ok(resolved) => break resolved,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                match fs::symlink_metadata(ancestor) {
+                    Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
+                        let Some(parent) = ancestor.parent() else {
+                            return Err(io_error(authority, err));
+                        };
+                        if parent == ancestor {
+                            return Err(io_error(authority, err));
+                        }
+                        ancestor = parent;
+                    }
+                    _ => return Err(io_error(ancestor, err)),
+                }
+            }
+            Err(err) => return Err(io_error(ancestor, err)),
+        }
+    };
+    let suffix = normalized
+        .strip_prefix(ancestor)
+        .expect("normalized path contains its ancestor");
+    let resolved = if suffix.as_os_str().is_empty() {
+        resolved_ancestor
+    } else {
+        resolved_ancestor.join(suffix)
+    };
+    if resolved.starts_with(canonical_root) {
+        return Err(error(
+            ErrorCode::InvalidRequest,
+            format!(
+                "local authority directory {} must be outside the repository checkout {}",
+                authority.display(),
+                canonical_root.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
+            Component::RootDir => out.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    out
 }
 
 fn entropy(bytes: &mut [u8]) -> Result<(), ApiError> {
