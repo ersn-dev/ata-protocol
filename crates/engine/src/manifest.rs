@@ -22,7 +22,8 @@ use crate::{
     wire::{self, Argv},
 };
 
-const SCHEMA: &str = "urn:ata-protocol:schema:manifest:draft-0";
+const SCHEMA: &str = "urn:ata-protocol:schema:manifest:0";
+const DRAFT_SCHEMA: &str = "urn:ata-protocol:schema:manifest:draft-0";
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(300);
 const CONTEXT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -107,7 +108,7 @@ impl Manifest {
             &["lock_files", "required_commands"],
             true,
         )?;
-        if fields["schema"] != SCHEMA {
+        if fields["schema"] != SCHEMA && fields["schema"] != DRAFT_SCHEMA {
             return Err("unsupported tool manifest schema".into());
         }
         if fields["name"] != expected || !wire::name(expected) {

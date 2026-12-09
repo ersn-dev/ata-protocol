@@ -1,5 +1,5 @@
 {
-  "schema": "urn:ata-protocol:schema:manifest:draft-0",
+  "schema": "urn:ata-protocol:schema:manifest:0",
   "name": "p1b-behaviors",
   "version": "0.1.0",
   "operations": {

@@ -87,21 +87,22 @@ impl Invocation<'_> {
         let label = format!("engine {}", engine.name);
         let output = operation::run(&mut process, &label, request, TIMEOUT, None)?;
         let mut reply = manifest::reply(&label, &output)?;
-        // The engine forwards the driver's `initialize` result verbatim, and the host applies
-        // the built-in exchange's negotiation check to it. A forged result passes; a driver
-        // the manifest does not describe is refused as it would be without an engine.
-        let negotiated = reply
+        // When the engine forwards the driver's `initialize` result (`x-driver-initialize`),
+        // apply the built-in exchange's negotiation check to it. The accepted ADR-018 protocol
+        // does not require this extension member, so compliant engines omitting it are accepted.
+        if let Some(negotiated) = reply
             .as_object_mut()
             .and_then(|members| members.remove(NEGOTIATION))
-            .ok_or_else(|| format!("{label} reply must forward the driver's {NEGOTIATION}"))?;
-        driver::negotiation(
-            &negotiated,
-            &driver.name,
-            &driver.version,
-            &driver.execution,
-            &driver.observations,
-        )
-        .map_err(|err| format!("{label}: driver initialize: {err}"))?;
+        {
+            driver::negotiation(
+                &negotiated,
+                &driver.name,
+                &driver.version,
+                &driver.execution,
+                &driver.observations,
+            )
+            .map_err(|err| format!("{label}: driver initialize: {err}"))?;
+        }
         let reply = decode(reply).map_err(|err| format!("{label} reply: {err}"))?;
         if let Some(log) = log {
             log.check(scenarios, &reply)?;
