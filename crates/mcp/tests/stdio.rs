@@ -3,7 +3,7 @@
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -142,6 +142,17 @@ fn rejects_duplicate_json_members_without_losing_framing() {
     assert_eq!(client.request("ping", json!({}))["result"], json!({}));
 }
 
+fn init_via_user_channel(repo: &Path, tool: &Path, data_home: &Path) {
+    let status = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "migrates_through_proposal_but_never_approves_it"])
+        .env(INIT_REPO_ENV, repo)
+        .env("ATA_PLUGIN_PATH", tool)
+        .env("XDG_DATA_HOME", data_home)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
 #[test]
 fn migrates_through_proposal_but_never_approves_it() {
     // Only the isolated child re-exec reads environment overrides to initialize via the user channel.
@@ -227,14 +238,7 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert!(!repo.path().join(".ata").exists());
 
     // Initialize via the local user channel in a clean child process.
-    let status = Command::new(env::current_exe().unwrap())
-        .args(["--exact", "migrates_through_proposal_but_never_approves_it"])
-        .env(INIT_REPO_ENV, repo.path())
-        .env("ATA_PLUGIN_PATH", &tool)
-        .env("XDG_DATA_HOME", &data_home)
-        .status()
-        .unwrap();
-    assert!(status.success());
+    init_via_user_channel(repo.path(), &tool, &data_home);
 
     let discovery = client.tool("ata_discover", json!({}), false);
     assert_eq!(discovery["units"][0], "inc");
@@ -346,4 +350,31 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert_eq!(status["units"][0]["phase"], "review");
     assert_eq!(status["units"][0]["last_gate"], true);
     assert!(status["units"][0].get("reasons").is_none());
+}
+
+#[test]
+fn unwritable_delivery_log_warns_without_aborting_server() {
+    let repo = fake_repo(INC_PROGRAM);
+    let environment = tempfile::tempdir().unwrap();
+    let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
+    let data_home = environment.path().join("data");
+    init_via_user_channel(repo.path(), &tool, &data_home);
+    let mut client = Client::spawn(
+        Command::new(BIN)
+            .arg("--repo")
+            .arg(repo.path())
+            .current_dir(environment.path())
+            .env("ATA_PLUGIN_PATH", &tool)
+            .env("ATA_CONTEXT_DELIVERY_LOG", environment.path())
+            .env("XDG_DATA_HOME", &data_home),
+    );
+    client.initialize("2025-11-25", "2025-11-25");
+    client.tool("ata_discover", json!({}), false);
+    client.tool("ata_record", json!({}), false);
+
+    let context = client.tool("ata_context", json!({"unit":"inc"}), false);
+    assert_eq!(context["format"], "ata.agent-context/0");
+
+    let status = client.tool("ata_status", json!({"unit":"inc"}), false);
+    assert_eq!(status["units"][0]["status"], "recorded");
 }

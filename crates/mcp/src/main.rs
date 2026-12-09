@@ -162,8 +162,10 @@ fn serve(repo: &Path, mut input: impl BufRead, mut output: impl Write) -> io::Re
             serde_json::to_writer(&mut output, &reply)?;
             output.write_all(b"\n")?;
             output.flush()?;
-            if let (Some(path), Some(client)) = (&delivery_log, &client) {
-                client.log_delivery(path, &reply)?;
+            if let (Some(path), Some(client)) = (&delivery_log, &client)
+                && let Err(error) = client.log_delivery(path, &reply)
+            {
+                eprintln!("ata-mcp: delivery log warning: {error}");
             }
         }
     }
