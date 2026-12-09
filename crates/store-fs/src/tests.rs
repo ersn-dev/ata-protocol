@@ -47,6 +47,14 @@ impl Drop for Workspace {
     }
 }
 
+/// Staged object whose digest matches `text`.
+fn staged(text: &str) -> StagedObject {
+    StagedObject {
+        digest: digest(text),
+        text: text.into(),
+    }
+}
+
 /// One baseline publication whose object is `text`.
 fn publish(text: &str) -> Event {
     record(&[("u", text)])
@@ -82,7 +90,7 @@ fn lock_and_enrolled_authority_are_bound_to_the_canonical_checkout() {
             0
         );
     }
-    let line = tx.commit(publish("idl"), vec!["idl".into()]).unwrap();
+    let line = tx.commit(publish("idl"), vec![staged("idl")]).unwrap();
     let pinned = fs::read_to_string(&local.head).unwrap();
     assert_eq!(pinned, line.head().to_canonical());
     match ws.store().lock() {
@@ -125,12 +133,12 @@ fn only_durable_log_append_publishes_a_whole_batch_at_every_crash_boundary() {
         let mut tx = ws.store().transaction().unwrap();
         let old = record(&[("a", "old-a"), ("b", "old-b")]);
         let old_line = tx
-            .commit(old, vec!["old-a".into(), "old-b".into()])
+            .commit(old, vec![staged("old-a"), staged("old-b")])
             .unwrap();
         let new = record(&[("a", "new-a"), ("b", "new-b")]);
         tx.crash = Some(boundary);
         assert_eq!(
-            tx.commit(new.clone(), vec!["new-a".into(), "new-b".into()])
+            tx.commit(new.clone(), vec![staged("new-a"), staged("new-b")])
                 .unwrap_err()
                 .code,
             ErrorCode::StorageFailure
@@ -167,7 +175,7 @@ fn only_durable_log_append_publishes_a_whole_batch_at_every_crash_boundary() {
         } else {
             // Reuse any orphaned immutable objects and replace only the torn tail, if one exists.
             let retried = restarted
-                .commit(new, vec!["new-a".into(), "new-b".into()])
+                .commit(new, vec![staged("new-a"), staged("new-b")])
                 .unwrap();
             assert_eq!(
                 retried.prev.as_deref(),
@@ -191,7 +199,9 @@ fn a_retry_reusing_an_unsynced_object_syncs_it_before_the_log_references_it() {
     let event = publish("orphan");
     let mut tx = ws.store().transaction().unwrap();
     tx.crash = Some(Boundary::ObjectRenamed);
-    let err = tx.commit(event.clone(), vec!["orphan".into()]).unwrap_err();
+    let err = tx
+        .commit(event.clone(), vec![staged("orphan")])
+        .unwrap_err();
     assert_eq!(err.code, ErrorCode::StorageFailure);
     drop(tx);
 
@@ -199,12 +209,12 @@ fn a_retry_reusing_an_unsynced_object_syncs_it_before_the_log_references_it() {
     let mut retry = ws.store().transaction().unwrap();
     retry.crash = Some(Boundary::ObjectDirectorySynced);
     let err = retry
-        .commit(event.clone(), vec!["orphan".into()])
+        .commit(event.clone(), vec![staged("orphan")])
         .unwrap_err();
     assert_eq!(err.message, "interrupted after ObjectDirectorySynced");
     assert!(retry.history().unwrap().events.is_empty());
     retry.crash = None;
-    retry.commit(event, vec!["orphan".into()]).unwrap();
+    retry.commit(event, vec![staged("orphan")]).unwrap();
     assert_eq!(retry.history().unwrap().events.len(), 1);
 }
 
@@ -223,8 +233,10 @@ fn interior_corruption_is_an_error_but_recovery_survives_an_unpinned_append() {
     let ws = Workspace::new();
     ws.init();
     let mut tx = ws.store().transaction().unwrap();
-    let first = tx.commit(publish("first"), vec!["first".into()]).unwrap();
-    let second = tx.commit(publish("second"), vec!["second".into()]).unwrap();
+    let first = tx.commit(publish("first"), vec![staged("first")]).unwrap();
+    let second = tx
+        .commit(publish("second"), vec![staged("second")])
+        .unwrap();
     let log = ws.path("log.jsonl");
     fs::write(&log, format!("garbage\n{}\n", second.to_canonical())).unwrap();
     assert_eq!(tx.history().unwrap_err().code, ErrorCode::InvalidStateFile);
@@ -265,7 +277,7 @@ fn a_modified_digest_named_object_is_not_read_or_overwritten() {
     let mut tx = ws.store().transaction().unwrap();
     let text = "canonical IDL";
     let expected = digest(text);
-    tx.commit(publish(text), vec![text.into()]).unwrap();
+    tx.commit(publish(text), vec![staged(text)]).unwrap();
     let path = ws.path(&format!("objects/{}", &expected[7..]));
     fs::write(&path, "tampered").unwrap();
     assert_eq!(
@@ -273,12 +285,24 @@ fn a_modified_digest_named_object_is_not_read_or_overwritten() {
         ErrorCode::InvalidStateFile
     );
     assert_eq!(
-        tx.commit(publish(text), vec![text.into()])
+        tx.commit(publish(text), vec![staged(text)])
             .unwrap_err()
             .code,
         ErrorCode::InvalidStateFile
     );
     assert_eq!(fs::read_to_string(path).unwrap(), "tampered");
+
+    // A staged object whose digest disagrees with its contents is rejected as an invalid request.
+    let mismatched = StagedObject {
+        digest: digest("other"),
+        text: "actual".into(),
+    };
+    assert_eq!(
+        tx.commit(publish("other"), vec![mismatched])
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
 }
 
 #[test]
@@ -315,7 +339,7 @@ fn altered_or_removed_session_cannot_bypass_enrollment_pin() {
     let ws = Workspace::new();
     let mut session = ws.init();
     let mut tx = ws.store().transaction().unwrap();
-    tx.commit(publish("first"), vec!["first".into()]).unwrap();
+    tx.commit(publish("first"), vec![staged("first")]).unwrap();
     drop(tx);
 
     // Changing repo_id (or any session field) must fail against the checkout-bound session pin.
@@ -363,7 +387,7 @@ fn recovery_on_a_copied_checkout_pins_the_recovered_session() {
     ws.store()
         .lock()
         .unwrap()
-        .commit(publish("first"), vec!["first".into()])
+        .commit(publish("first"), vec![staged("first")])
         .unwrap();
 
     let copy_root = ws.temp.join("recovered-copy");

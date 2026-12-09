@@ -2,11 +2,9 @@ use ata_types::api::{ApiError, ErrorCode, StatusRequest};
 use ata_types::baseline::BaselineSet;
 use ata_types::contract::Contract;
 use ata_types::json::{canonical_json, parse_strict, validate_plain};
-use ata_types::state::{
-    Event, GateEvent, History, Session, StoreTransaction, original_observations,
-};
+use ata_types::state::{Event, GateEvent, History, Session, StoreTransaction};
 
-use crate::gate::validate_replay_records;
+use crate::gate::{original_observations, validate_replay_records};
 use crate::ledger::Ledger;
 use crate::{error, invalid, unknown, unverifiable_history};
 
@@ -115,7 +113,7 @@ impl Context {
             .as_deref()
             .ok_or("a passing gate does not address its report")?;
         let text = object(report)?;
-        let original = original_observations(&text).map_err(|err| err.to_string())?;
+        let original = original_observations(&text)?;
         if gate.baseline.is_some() {
             let original =
                 original.ok_or("a passing gate does not address its original replay records")?;

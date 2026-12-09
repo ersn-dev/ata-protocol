@@ -11,7 +11,7 @@ use ata_types::api::{ApiError, ErrorCode};
 use ata_types::json::digest;
 use ata_types::state::{
     Event, Head, History, LogEvent, RecoveryEvent, RecoveryReason, RoleBinding, SESSION_SCHEMA,
-    Session, SigningKey, Store, StoreTransaction,
+    Session, SigningKey, StagedObject, Store, StoreTransaction,
 };
 
 /// Filesystem implementation of the state store for one repository root.
@@ -227,12 +227,12 @@ impl StoreTransaction for Transaction {
         Ok(())
     }
 
-    fn commit(&mut self, event: Event, contents: Vec<String>) -> Result<LogEvent, ApiError> {
+    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
         let snapshot = self.take_snapshot()?;
         if !snapshot.trusted {
             return Err(error(
                 ErrorCode::UnverifiableHistory,
-                "a gate must recover local history first",
+                "local history must be recovered before committing",
             ));
         }
         if matches!(event, Event::Recover(_)) {
@@ -241,17 +241,19 @@ impl StoreTransaction for Transaction {
                 "recovery must use the enrolled checkpoint",
             ));
         }
-        let digests = event.artifact_digests(&contents)?;
-        if contents.len() != digests.len()
-            || digests
-                .iter()
-                .zip(&contents)
-                .any(|(expected, text)| digest(text) != *expected)
-        {
-            return Err(error(
-                ErrorCode::InvalidRequest,
-                "object digests or count differ from commit",
-            ));
+        for object in &objects {
+            let valid_digest = object.digest.strip_prefix("sha256:").is_some_and(|hex| {
+                hex.len() == 64
+                    && hex
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            });
+            if !valid_digest || digest(&object.text) != object.digest {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    "staged object digest does not match its contents",
+                ));
+            }
         }
         let key = read_key(&snapshot.local.key)?.ok_or_else(|| {
             error(
@@ -259,11 +261,11 @@ impl StoreTransaction for Transaction {
                 "local signing key disappeared",
             )
         })?;
-        let objects = !contents.is_empty();
-        for (expected, text) in digests.into_iter().zip(contents) {
-            self.publish_object(expected, text)?;
+        let has_objects = !objects.is_empty();
+        for object in objects {
+            self.publish_object(object.digest, object.text)?;
         }
-        if objects {
+        if has_objects {
             // A prior attempt may have stopped after creating the objects directory or
             // renaming an object, but before syncing the corresponding parent.
             sync_dir(&self.dir.join("objects"))?;

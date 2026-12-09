@@ -1,9 +1,10 @@
 use ata_types::compare::{CompareReport, CompareRequest};
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
+    validate_plain,
 };
-use ata_types::scenario::{ExecutionReply, PointObservation};
-use ata_types::state::GateEvent;
+use ata_types::scenario::{ExecutionReply, PointObservation, canonical_observation};
+use ata_types::state::{GateEvent, StagedObject};
 
 use crate::context::Context;
 use crate::scope::{combined_plan, combined_scenarios, validate_contract_in_scope};
@@ -253,7 +254,10 @@ impl Attempt {
     }
 
     /// Seal the attempt: the evidence report addresses the plan and replay records.
-    pub(super) fn finish(mut self, at: String) -> (GateEvent, Vec<String>, Option<CompareReport>) {
+    pub(super) fn finish(
+        mut self,
+        at: String,
+    ) -> (GateEvent, Vec<StagedObject>, Option<CompareReport>) {
         let event = &mut self.event;
         event.passed = event.reasons.is_empty();
         event.at = at;
@@ -289,8 +293,9 @@ impl Attempt {
         if let Some(observations) = &event.observations {
             report["port_observations"] = json!(observations);
         }
-        if let Some(observations) = &self.original_observations {
-            report["original_observations"] = json!(digest(observations));
+        let original_digest = self.original_observations.as_deref().map(digest);
+        if let Some(digest) = &original_digest {
+            report["original_observations"] = json!(digest);
         }
         if !event.reasons.is_empty() {
             report["reasons"] = json!(event.reasons);
@@ -308,18 +313,96 @@ impl Attempt {
             report["warnings"] = json!(self.warnings);
         }
         let report = canonical_json(&report).expect("report is canonicalizable");
-        event.report = Some(digest(&report));
+        let report_digest = digest(&report);
+        event.report = Some(report_digest.clone());
         let objects = [
-            self.plan,
-            self.observations,
-            self.original_observations,
-            Some(report),
+            event.plan.clone().zip(self.plan),
+            event.observations.clone().zip(self.observations),
+            original_digest.zip(self.original_observations),
+            Some((report_digest, report)),
         ]
         .into_iter()
         .flatten()
+        .map(|(digest, text)| StagedObject { digest, text })
         .collect();
         (self.event, objects, self.report)
     }
+}
+
+fn canonicalize_observation(value: &mut Json) -> Result<(), String> {
+    *value = canonical_observation(value)?;
+    Ok(())
+}
+
+fn canonicalize_report_arms(arms: &mut Json) -> Result<(), String> {
+    let arms = arms.as_array_mut().ok_or("expected an array")?;
+    for arm in arms {
+        let members = arm.as_object_mut().ok_or("expected an object")?;
+        for (key, value) in members {
+            if key == "points" {
+                let points = value.as_array_mut().ok_or("expected an array")?;
+                for point in points {
+                    let point_members = point.as_object_mut().ok_or("expected an object")?;
+                    for (pkey, pvalue) in point_members {
+                        match pkey.as_str() {
+                            "baseline" | "port" => canonicalize_observation(pvalue)?,
+                            "outcomes" => {
+                                let outcomes = pvalue.as_array_mut().ok_or("expected an array")?;
+                                for outcome in outcomes {
+                                    let outcome_members =
+                                        outcome.as_object_mut().ok_or("expected an object")?;
+                                    for (okey, ovalue) in outcome_members {
+                                        if okey == "expectation" {
+                                            canonicalize_observation(ovalue)?;
+                                        } else {
+                                            validate_plain(ovalue)?;
+                                        }
+                                    }
+                                }
+                            }
+                            _ => validate_plain(pvalue)?,
+                        }
+                    }
+                }
+            } else {
+                validate_plain(value)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn original_observations(report: &str) -> Result<Option<String>, String> {
+    let mut report_json = parse_strict(report).map_err(|err| err.to_string())?;
+    let members = report_json.as_object_mut().ok_or("expected an object")?;
+    for (key, value) in members {
+        if key == "arms" {
+            canonicalize_report_arms(value)?;
+        } else {
+            validate_plain(value)?;
+        }
+    }
+    let canonical = canonical_json(&report_json)?;
+    if canonical != report {
+        return Err("gate report is not canonical".into());
+    }
+    report_json
+        .get("original_observations")
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|address| {
+                    address.strip_prefix("sha256:").is_some_and(|hex| {
+                        hex.len() == 64
+                            && hex
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    })
+                })
+                .map(str::to_owned)
+                .ok_or_else(|| "invalid original observations digest".to_owned())
+        })
+        .transpose()
 }
 
 pub(super) fn record_text(

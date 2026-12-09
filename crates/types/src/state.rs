@@ -386,6 +386,15 @@ pub trait Store {
     fn lock(&self) -> Result<Box<dyn StoreTransaction>, ApiError>;
 }
 
+/// A content-addressed object staged for durable publication alongside a log event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedObject {
+    /// Expected `sha256:` canonical digest.
+    pub digest: String,
+    /// Canonical text whose SHA-256 equals `digest`.
+    pub text: String,
+}
+
 /// Persistent operations performed while an exclusive lock is held. Dropping it releases the lock.
 pub trait StoreTransaction {
     /// Read the session, if initialized.
@@ -404,7 +413,7 @@ pub trait StoreTransaction {
     /// Begin a locally authenticated suffix if authentication was lost.
     fn recover(&mut self, at: String) -> Result<(), ApiError>;
     /// Install objects durably, append the signed event, then advance the local pin.
-    fn commit(&mut self, event: Event, contents: Vec<String>) -> Result<LogEvent, ApiError>;
+    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError>;
 }
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {

@@ -278,6 +278,12 @@ pub enum Outcome {
     Error(ErrorInfo),
 }
 
+/// Validate and re-emit an observation JSON object in canonical ADR-016 form.
+pub fn canonical_observation(value: &Json) -> Result<Json, String> {
+    let text = canonical_document(value, &OBSERVATION)?;
+    Ok(json::parse(&text).expect("canonical observation is valid JSON"))
+}
+
 /// A neutral error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorInfo {
