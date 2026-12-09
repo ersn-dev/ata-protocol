@@ -66,7 +66,7 @@
         "id": { "$ref": "#/$defs/proposalId" },
         "at": { "$ref": "#/$defs/time" },
         "unit": { "type": "string" },
-        "action": { "enum": ["re-record", "set-contract"] },
+        "action": { "enum": ["re-record", "set-contract", "set-policy"] },
         "candidate": { "$ref": "#/$defs/digest" },
         "replaces": {
           "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }]
@@ -75,17 +75,56 @@
         "prior_contract_digest": {
           "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }]
         },
+        "policy_digest": { "$ref": "#/$defs/digest" },
+        "prior_policy_digest": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }]
+        },
         "reason": { "type": "string" }
       },
-      "if": { "properties": { "action": { "const": "re-record" } } },
-      "then": {
-        "required": ["candidate", "replaces"],
-        "not": { "anyOf": [{ "required": ["contract_digest"] }, { "required": ["prior_contract_digest"] }] }
-      },
-      "else": {
-        "required": ["contract_digest", "prior_contract_digest"],
-        "not": { "anyOf": [{ "required": ["candidate"] }, { "required": ["replaces"] }] }
-      }
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "re-record" } } },
+          "then": {
+            "required": ["candidate", "replaces"],
+            "not": {
+              "anyOf": [
+                { "required": ["contract_digest"] },
+                { "required": ["prior_contract_digest"] },
+                { "required": ["policy_digest"] },
+                { "required": ["prior_policy_digest"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": { "properties": { "action": { "const": "set-contract" } } },
+          "then": {
+            "required": ["contract_digest", "prior_contract_digest"],
+            "not": {
+              "anyOf": [
+                { "required": ["candidate"] },
+                { "required": ["replaces"] },
+                { "required": ["policy_digest"] },
+                { "required": ["prior_policy_digest"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": { "properties": { "action": { "const": "set-policy" } } },
+          "then": {
+            "required": ["policy_digest", "prior_policy_digest"],
+            "not": {
+              "anyOf": [
+                { "required": ["candidate"] },
+                { "required": ["replaces"] },
+                { "required": ["contract_digest"] },
+                { "required": ["prior_contract_digest"] }
+              ]
+            }
+          }
+        }
+      ]
     },
     "decision": {
       "required": ["proposal", "proposal_digest", "at"],
@@ -106,6 +145,7 @@
         "context": { "$ref": "#/$defs/digest" },
         "baseline": { "$ref": "#/$defs/digest" },
         "contract": { "$ref": "#/$defs/digest" },
+        "policy": { "$ref": "#/$defs/digest" },
         "source_revision": { "type": "string" },
         "target_revision": { "type": "string" },
         "plan": { "$ref": "#/$defs/digest" },

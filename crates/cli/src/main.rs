@@ -11,8 +11,8 @@ use std::{
 use ata_runtime::wire;
 use ata_types::{
     api::{
-        ApiError, DecideRequest, ErrorCode, InitRequest, ProposalRequest, ProposeRequest,
-        RecordRequest, StatusRequest, UnitRequest, UserDecisionApi,
+        ApiError, DecideRequest, ErrorCode, InitRequest, ProposalRequest, ProposePolicyRequest,
+        ProposeRequest, RecordRequest, StatusRequest, UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
     json::{canonical_json, serde_json::Value},
@@ -136,17 +136,40 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         Command::Propose {
             unit,
             contract,
+            policy,
             reason,
         } => {
-            let contract = std::fs::read_to_string(&contract).map_err(|err| ApiError {
-                code: ErrorCode::InvalidRequest,
-                message: format!("{}: {err}", contract.display()),
-            })?;
-            let response = ata_runtime::open(repo)?.api().propose(ProposeRequest {
-                unit,
-                contract,
-                reason,
-            })?;
+            let response = match (contract, policy) {
+                (Some(path), None) => {
+                    let contract = std::fs::read_to_string(&path).map_err(|err| ApiError {
+                        code: ErrorCode::InvalidRequest,
+                        message: format!("{}: {err}", path.display()),
+                    })?;
+                    ata_runtime::open(repo)?.api().propose(ProposeRequest {
+                        unit,
+                        contract,
+                        reason,
+                    })?
+                }
+                (None, Some(path)) => {
+                    let policy = std::fs::read_to_string(&path).map_err(|err| ApiError {
+                        code: ErrorCode::InvalidRequest,
+                        message: format!("{}: {err}", path.display()),
+                    })?;
+                    ata_runtime::open(repo)?
+                        .api()
+                        .propose_policy(ProposePolicyRequest {
+                            unit,
+                            policy,
+                            reason,
+                        })?
+                }
+                _ => {
+                    return Err(invalid_request(
+                        "propose requires exactly one of --contract or --policy",
+                    ));
+                }
+            };
             if json {
                 println!("{}", canonical(wire::propose(&response)));
             } else {
@@ -230,6 +253,9 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         }
                         if let Some(contract) = &entry.contract {
                             println!("  contract {contract}");
+                        }
+                        if let Some(policy) = &entry.policy {
+                            println!("  policy {policy}");
                         }
                         for proposal in &entry.unverifiable_decisions {
                             println!("  Unverifiable decision for {proposal:?}");
@@ -359,6 +385,7 @@ fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
     let action = match proposal.action {
         Action::ReRecord => "re-record",
         Action::SetContract => "set-contract",
+        Action::SetPolicy => "set-policy",
     };
     writeln!(
         out,
@@ -382,6 +409,16 @@ fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
         writeln!(
             out,
             "  prior contract: {}",
+            prior.as_deref().unwrap_or("none")
+        )?;
+    }
+    if let Some(policy) = &proposal.policy_digest {
+        writeln!(out, "  policy: {policy}")?;
+    }
+    if let Some(prior) = &proposal.prior_policy_digest {
+        writeln!(
+            out,
+            "  prior policy: {}",
             prior.as_deref().unwrap_or("none")
         )?;
     }

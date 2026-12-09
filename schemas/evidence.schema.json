@@ -24,7 +24,7 @@
     "bound": {
       "type": "object",
       "propertyNames": {
-        "pattern": "^(?:(?:file|lock|prepared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|baseline-set|port-artifact|scenario-pool)(?![\\s\\S])"
+        "pattern": "^(?:(?:file|lock|prepared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|port-artifact|scenario-pool)(?![\\s\\S])"
       },
       "additionalProperties": { "$ref": "#/$defs/digest" }
     },
@@ -33,6 +33,7 @@
       "required": ["kind", "claim", "scenarios", "verifier", "bound", "status"],
       "properties": {
         "schema": { "$ref": "#/$defs/schemaId" },
+        "check": { "$ref": "#/$defs/name" },
         "kind": {
           "anyOf": [
             { "const": "differential" },

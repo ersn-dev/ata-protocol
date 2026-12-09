@@ -23,6 +23,8 @@ const KEY: [u8; 32] = [14; 32];
 struct Data {
     session: Option<Session>,
     objects: BTreeMap<String, String>,
+    private: BTreeMap<String, String>,
+    rng_counter: u64,
     log: Vec<LogEvent>,
     pin: Option<Head>,
     key_unavailable: bool,
@@ -137,6 +139,46 @@ impl StoreTransaction for Transaction {
         data.pin = Some(persisted.head());
         data.log.push(persisted);
         Ok(log)
+    }
+
+    fn random_bytes(&self, len: usize) -> Result<Vec<u8>, ApiError> {
+        let mut data = self.0.0.borrow_mut();
+        let mut out = Vec::with_capacity(len);
+        while out.len() < len {
+            let counter = data.rng_counter;
+            data.rng_counter += 1;
+            let hash = digest(format!("memory-store-rng:{counter}"));
+            let hex = &hash[7..];
+            for chunk in hex.as_bytes().as_chunks::<2>().0 {
+                if out.len() == len {
+                    break;
+                }
+                let byte = u8::from_str_radix(std::str::from_utf8(chunk).unwrap(), 16).unwrap();
+                out.push(byte);
+            }
+        }
+        Ok(out)
+    }
+
+    fn put_private(&mut self, key: String, content: String) -> Result<(), ApiError> {
+        if !ata_types::scenario::is_name(&key) {
+            return Err(ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: format!("invalid private artifact key {key:?}"),
+            });
+        }
+        self.0.0.borrow_mut().private.insert(key, content);
+        Ok(())
+    }
+
+    fn get_private(&self, key: String) -> Result<Option<String>, ApiError> {
+        if !ata_types::scenario::is_name(&key) {
+            return Err(ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: format!("invalid private artifact key {key:?}"),
+            });
+        }
+        Ok(self.0.0.borrow().private.get(&key).cloned())
     }
 }
 
@@ -1494,6 +1536,8 @@ fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
                 replaces: None,
                 contract_digest: Some(address.clone()),
                 prior_contract_digest: Some(None),
+                policy_digest: None,
+                prior_policy_digest: None,
                 reason: "review".into(),
             }),
             vec![StagedObject {
@@ -2406,4 +2450,269 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
     assert_eq!(err.code, ErrorCode::Locked);
     assert!(!err.message.contains("held"));
     h.store.0.borrow_mut().locked = false;
+}
+
+fn policy_doc(version: u64, held_out: u64, checks: serde_json::Value) -> String {
+    json!({
+        "schema": "urn:ata-protocol:schema:policy:0",
+        "scope": UNIT,
+        "version": version,
+        "held_out": held_out,
+        "checks": checks,
+    })
+    .to_string()
+}
+
+#[test]
+fn gate_policy_approval_lifecycle_review_and_invalidation() {
+    let mut h = Harness::new();
+    h.record();
+    assert!(h.gate().event.passed);
+    assert_eq!(h.status().status, UnitStatus::Verified);
+    assert_eq!(h.status().policy, None);
+
+    // Wrong scope and invalid JSON are rejected.
+    let bad_scope = json!({
+        "schema": "urn:ata-protocol:schema:policy:0",
+        "scope": "other-unit",
+        "version": 1
+    })
+    .to_string();
+    assert_eq!(
+        h.kernel
+            .propose_policy(ProposePolicyRequest {
+                unit: UNIT.into(),
+                policy: bad_scope,
+                reason: "wrong scope".into(),
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        h.kernel
+            .propose_policy(ProposePolicyRequest {
+                unit: UNIT.into(),
+                policy:
+                    r#"{"schema":"urn:ata-protocol:schema:policy:0","scope":"drafts","version":0}"#
+                        .into(),
+                reason: "bad version".into(),
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+
+    // Propose initial policy v1 with held_out = 2 and two checks.
+    let v1 = policy_doc(
+        1,
+        2,
+        json!({
+            "diff": {
+                "kind": "differential",
+                "verifier": "ext-diff",
+                "scenarios": "selection",
+                "bound": ["policy", "baseline-set"]
+            },
+            "audit": {
+                "kind": "x-audit",
+                "verifier": "auditor",
+                "scenarios": [multi_id()],
+                "bound": ["policy"]
+            }
+        }),
+    );
+    let p1 = h
+        .kernel
+        .propose_policy(ProposePolicyRequest {
+            unit: UNIT.into(),
+            policy: v1,
+            reason: "adopt initial gate policy".into(),
+        })
+        .unwrap()
+        .proposal;
+    assert_eq!(p1.action, Action::SetPolicy);
+    let p1_digest = p1.policy_digest.clone().unwrap();
+    assert_eq!(p1.prior_policy_digest, Some(None));
+
+    // Pending policy proposal does not activate policy yet, but marks agent review.
+    assert_eq!(h.status().policy, None);
+    assert!(h.agent_status().review);
+
+    // Review shows initial adoption details and full canonical document.
+    let review1 = h
+        .kernel
+        .proposal(ProposalRequest {
+            proposal: p1.id.clone(),
+        })
+        .unwrap();
+    assert!(
+        review1
+            .review
+            .iter()
+            .any(|l| l.contains("old policy: none (initial adoption)"))
+    );
+    assert!(review1.review.iter().any(|l| l.contains(&p1_digest)));
+    assert!(
+        review1
+            .review
+            .iter()
+            .any(|l| l.contains("held_out: 0 -> 2"))
+    );
+    assert!(
+        review1
+            .review
+            .iter()
+            .any(|l| l.starts_with("added check \"diff\":"))
+    );
+    assert!(
+        review1
+            .review
+            .iter()
+            .any(|l| l.starts_with("full document: "))
+    );
+
+    // Sibling v1 proposal becomes stale once p1 is approved.
+    let sibling = h
+        .kernel
+        .propose_policy(ProposePolicyRequest {
+            unit: UNIT.into(),
+            policy: policy_doc(1, 1, json!({})),
+            reason: "competing".into(),
+        })
+        .unwrap()
+        .proposal;
+    h.approve(&p1.id);
+    let sibling_review = h
+        .kernel
+        .proposal(ProposalRequest {
+            proposal: sibling.id.clone(),
+        })
+        .unwrap();
+    assert_eq!(
+        h.kernel
+            .decide(DecideRequest {
+                proposal: sibling.id,
+                proposal_digest: sibling_review.proposal_digest,
+                approve: true,
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::ProposalChanged
+    );
+
+    // Activating policy sets status().policy and invalidates the prior passing gate.
+    let st = h.status();
+    assert_eq!(st.policy.as_deref(), Some(p1_digest.as_str()));
+    assert_eq!(st.status, UnitStatus::Recorded);
+    assert!(
+        st.reasons.iter().any(|r| r == "policy changed since gate"),
+        "{:?}",
+        st.reasons
+    );
+
+    // Monotonic version enforcement: v1 or v3 rejected while v1 is active.
+    assert_eq!(
+        h.kernel
+            .propose_policy(ProposePolicyRequest {
+                unit: UNIT.into(),
+                policy: policy_doc(1, 2, json!({})),
+                reason: "repeat version".into(),
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        h.kernel
+            .propose_policy(ProposePolicyRequest {
+                unit: UNIT.into(),
+                policy: policy_doc(3, 2, json!({})),
+                reason: "skipped version".into(),
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+
+    // Revision v2 weakens held_out, drops a bound key, narrows scenarios, and removes a check.
+    let v2 = policy_doc(
+        2,
+        1,
+        json!({
+            "diff": {
+                "kind": "differential",
+                "verifier": "ext-diff",
+                "scenarios": [multi_id()],
+                "bound": ["policy"]
+            }
+        }),
+    );
+    let p2 = h
+        .kernel
+        .propose_policy(ProposePolicyRequest {
+            unit: UNIT.into(),
+            policy: v2,
+            reason: "relax policy".into(),
+        })
+        .unwrap()
+        .proposal;
+    assert_eq!(p2.prior_policy_digest, Some(Some(p1_digest.clone())));
+    let review2 = h
+        .kernel
+        .proposal(ProposalRequest {
+            proposal: p2.id.clone(),
+        })
+        .unwrap();
+    assert!(
+        review2
+            .review
+            .iter()
+            .any(|l| l.contains("weakened: held-out count reduced")),
+        "{:?}",
+        review2.review
+    );
+    assert!(
+        review2
+            .review
+            .iter()
+            .any(|l| l.contains("weakened: check \"diff\" dropped bound key \"baseline-set\"")),
+        "{:?}",
+        review2.review
+    );
+    assert!(
+        review2
+            .review
+            .iter()
+            .any(|l| l.contains("weakened: check \"diff\" narrowed scenarios")),
+        "{:?}",
+        review2.review
+    );
+    assert!(
+        review2
+            .review
+            .iter()
+            .any(|l| l.contains("weakened: required check \"audit\" removed")),
+        "{:?}",
+        review2.review
+    );
+    assert!(
+        !review2
+            .review
+            .iter()
+            .any(|l| l.starts_with("full document: "))
+    );
+
+    // Losing key makes the historical policy unauthenticated in status.
+    h.store.0.borrow_mut().key_unavailable = true;
+    let untrusted = h.status();
+    assert_eq!(untrusted.policy, None);
+    assert!(
+        untrusted
+            .reasons
+            .iter()
+            .any(|r| r.contains(&format!("historical policy {p1_digest} is unauthenticated"))),
+        "{:?}",
+        untrusted.reasons
+    );
 }

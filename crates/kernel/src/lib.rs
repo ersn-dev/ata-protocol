@@ -18,6 +18,7 @@ use ata_types::baseline::BaselineSet;
 use ata_types::compare::{Comparator, CompareReport, CompareRequest};
 use ata_types::contract::Contract;
 use ata_types::json::digest;
+use ata_types::policy::GatePolicy;
 use ata_types::protocol::{Recording, RoleError, SourceRole, TargetRole};
 use ata_types::scenario::Scenario;
 use ata_types::state::{
@@ -335,6 +336,12 @@ impl Kernel {
                 {
                     reason(format_args!("contract changed since gate"));
                 }
+                let policy = ctx.ledger.policy(unit);
+                if policy.is_some_and(|(_, approved)| *approved >= seq)
+                    || policy.map(|(digest, _)| digest) != gate.policy.as_ref()
+                {
+                    reason(format_args!("policy changed since gate"));
+                }
                 if let Err(detail) = ctx.gate_evidence(gate) {
                     reason(format_args!("{detail}"));
                 }
@@ -394,6 +401,12 @@ impl Kernel {
                     || contract.map(|(digest, _)| digest) != gate.contract.as_ref()
                 {
                     reason(format_args!("contract changed since gate"));
+                }
+                let policy = ctx.ledger.policy(unit);
+                if policy.is_some_and(|(_, approved)| *approved >= seq)
+                    || policy.map(|(digest, _)| digest) != gate.policy.as_ref()
+                {
+                    reason(format_args!("policy changed since gate"));
                 }
                 if gate.source_revision.as_deref() != Some(&baseline.revision) {
                     reason(format_args!("original revision changed since gate"));
@@ -549,6 +562,8 @@ impl KernelApi for Kernel {
                         replaces: Some(current),
                         contract_digest: None,
                         prior_contract_digest: None,
+                        policy_digest: None,
+                        prior_policy_digest: None,
                         reason: if current.is_some() {
                             "replace the trusted baseline".into()
                         } else {
@@ -670,12 +685,67 @@ impl KernelApi for Kernel {
             replaces: None,
             contract_digest: Some(contract_digest.clone()),
             prior_contract_digest: Some(prior),
+            policy_digest: None,
+            prior_policy_digest: None,
             reason: request.reason,
         };
         ctx.tx.commit(
             Event::Propose(proposal.clone()),
             vec![StagedObject {
                 digest: contract_digest,
+                text: candidate.to_canonical().to_owned(),
+            }],
+        )?;
+        Ok(ProposeResponse { proposal })
+    }
+
+    fn propose_policy(
+        &mut self,
+        request: ProposePolicyRequest,
+    ) -> Result<ProposeResponse, ApiError> {
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        ctx.unit(&request.unit)?;
+        let candidate = GatePolicy::parse(&request.policy).map_err(|err| {
+            error(
+                ErrorCode::InvalidRequest,
+                format!("invalid gate policy: {err}"),
+            )
+        })?;
+        if candidate.scope != request.unit {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "gate policy scope must equal the proposal scope",
+            ));
+        }
+        let active = ctx.active_policy(&request.unit)?;
+        let prior = active.digest();
+        if prior.is_some() && candidate.version != active.version + 1 {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!("a revision must have version {}", active.version + 1),
+            ));
+        }
+        let policy_digest = candidate
+            .digest()
+            .expect("parsed candidate gate policy has a digest");
+        let proposal = Proposal {
+            id: ctx.ledger.next_id(),
+            at: self.clock.now(),
+            unit: request.unit,
+            action: Action::SetPolicy,
+            candidate: None,
+            replaces: None,
+            contract_digest: None,
+            prior_contract_digest: None,
+            policy_digest: Some(policy_digest.clone()),
+            prior_policy_digest: Some(prior),
+            reason: request.reason,
+        };
+        ctx.tx.commit(
+            Event::Propose(proposal.clone()),
+            vec![StagedObject {
+                digest: policy_digest,
                 text: candidate.to_canonical().to_owned(),
             }],
         )?;
@@ -692,6 +762,7 @@ impl KernelApi for Kernel {
         }
         match proposal.action {
             Action::SetContract => review.extend(self.contract_review(&ctx, &proposal)?),
+            Action::SetPolicy => review.extend(self.policy_review(&ctx, &proposal)?),
             Action::ReRecord => review.extend(self.rerecord_review(&ctx, &proposal)?),
         }
         Ok(ProposalResponse {
@@ -717,6 +788,7 @@ impl KernelApi for Kernel {
                 context: self.context_digest(&ctx.session, &unit),
                 baseline: None,
                 contract: None,
+                policy: None,
                 source_revision: None,
                 target_revision: None,
                 plan: None,
@@ -747,11 +819,18 @@ impl KernelApi for Kernel {
                 {
                     reasons.push(format!("historical contract {digest} is unauthenticated"));
                 }
+                let policy = ctx.ledger.policy(&unit).map(|(digest, _)| digest.clone());
+                if policy.is_none()
+                    && let Some(digest) = ctx.ledger.untrusted_policy(&unit)
+                {
+                    reasons.push(format!("historical policy {digest} is unauthenticated"));
+                }
                 StatusEntry {
                     status,
                     reasons,
                     unverifiable_decisions: ctx.ledger.unverifiable(&unit),
                     contract,
+                    policy,
                     unit,
                 }
             })

@@ -197,6 +197,17 @@ pub struct ProposeRequest {
     pub reason: String,
 }
 
+/// Submit a candidate gate policy for a scope (`set-policy`).
+#[derive(Debug, Clone)]
+pub struct ProposePolicyRequest {
+    /// Scope (unit id).
+    pub unit: String,
+    /// The candidate gate policy document (JSON text).
+    pub policy: String,
+    /// Why the change is appropriate.
+    pub reason: String,
+}
+
 /// Result of appending a proposal.
 #[derive(Debug, Clone)]
 pub struct ProposeResponse {
@@ -287,6 +298,8 @@ pub struct StatusEntry {
     pub unverifiable_decisions: Vec<String>,
     /// Digest of the active approved contract, if any.
     pub contract: Option<String>,
+    /// Digest of the active approved gate policy, if any.
+    pub policy: Option<String>,
 }
 
 /// Current progress, never persisted as state.
@@ -370,6 +383,11 @@ pub trait KernelApi {
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError>;
     /// Submit a candidate contract; the log signature is not user approval.
     fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError>;
+    /// Submit a candidate gate policy; the log signature is not user approval.
+    fn propose_policy(
+        &mut self,
+        request: ProposePolicyRequest,
+    ) -> Result<ProposeResponse, ApiError>;
     /// Read a proposal and its digest for review, without writing evidence.
     fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError>;
     /// Reproduce the baseline, verify the target, run checks and commit a signed result.

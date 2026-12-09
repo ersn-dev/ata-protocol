@@ -2,6 +2,7 @@ use ata_types::api::{ApiError, ErrorCode, StatusRequest};
 use ata_types::baseline::BaselineSet;
 use ata_types::contract::Contract;
 use ata_types::json::{canonical_json, parse_strict, validate_plain};
+use ata_types::policy::GatePolicy;
 use ata_types::state::{Event, GateEvent, History, Session, StoreTransaction};
 
 use crate::gate::{original_observations, validate_replay_records};
@@ -86,6 +87,16 @@ impl Context {
         Ok(contract)
     }
 
+    pub(super) fn policy_object(&self, address: &str) -> Result<GatePolicy, ApiError> {
+        let text = self.object(address)?;
+        let policy = GatePolicy::parse(&text)
+            .map_err(|err| invalid(format!("invalid stored policy {address}: {err}")))?;
+        if policy.to_canonical() != text {
+            return Err(invalid(format!("stored policy {address} is not canonical")));
+        }
+        Ok(policy)
+    }
+
     /// Resolve the remaining evidence after status has checked the baseline.
     pub(super) fn gate_evidence(&self, gate: &GateEvent) -> Result<(), String> {
         fn address(address: &Option<String>) -> Result<&str, String> {
@@ -100,6 +111,9 @@ impl Context {
         if let Some(contract) = &gate.contract {
             self.contract_object(contract)
                 .map_err(|err| err.to_string())?;
+        }
+        if let Some(policy) = &gate.policy {
+            self.policy_object(policy).map_err(|err| err.to_string())?;
         }
         let plan = object(address(&gate.plan)?)?;
         let json = parse_strict(&plan).map_err(|err| err.to_string())?;
@@ -171,6 +185,19 @@ impl Context {
                     ));
                 }
                 Ok(contract)
+            }
+        }
+    }
+
+    pub(super) fn active_policy(&self, unit: &str) -> Result<GatePolicy, ApiError> {
+        match self.ledger.policy(unit) {
+            None => Ok(GatePolicy::implicit(unit)),
+            Some((address, _)) => {
+                let policy = self.policy_object(address)?;
+                if policy.scope != unit {
+                    return Err(invalid("approved policy scope disagrees with its proposal"));
+                }
+                Ok(policy)
             }
         }
     }
