@@ -21,7 +21,7 @@ Only the kernel writes migration state. Every kernel write or validation-and-pub
 | `.ata/objects/<64 hex>` | Immutable canonical JSON | Content-addressed JSON objects. Wire digests use `sha256:` plus 64 lowercase hex digits; the filename is the 64-digit hex part. Store and hash the canonical text of ADR-015 item 9. On read, an object whose bytes are not its canonical text, or whose SHA-256 differs from its address, fails with `invalid_state_file`. |
 | `.ata/log.jsonl` | `urn:ata-protocol:schema:log:0` | Append-only LF-delimited log and the sole authoritative history. Commit `.ata/session.json`, `.ata/log.jsonl`, and public `.ata/objects/` files with the port; never commit `.ata/lock` or temporary files. |
 
-**Withheld arm confidentiality:** Data that reveals a withheld arm must stay kernel-private, including artifacts reachable through baseline, contract, proposal, or object reads. Public inputs may have withheld membership, but do not qualify for a policy that requires secret inputs ([Gate Policy and Held-Out Proposal](proposals/gate-policy-held-out.md)).
+**Withheld arm confidentiality:** Data that reveals a withheld arm must stay kernel-private, including artifacts reachable through baseline, contract, proposal, or object reads. Public inputs may have withheld membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
 
 ---
 
@@ -33,7 +33,7 @@ The kernel addresses scenario, baseline, contract, plan, port observation, and r
 - Observations are keyed strictly by `(scenario_id, point)`, never by capture order, step index, or an IDL parameter.
 - **Source-only baseline identity:** Baselines bind only original inputs and revision, original-side recording configuration and dependencies, scenario and point declarations, original observations, and recording provenance. Neither the target, the port, the contract, nor the whole two-sided manifest is part of a baseline's identity.
 - **Separation of evidence sources:** Baseline observations, contract expectations, and port observations remain distinct records at all times.
-- **Report addressing:** A signed `gate` event addresses its canonical report by digest. The report in turn addresses the plan, full port observation records, baseline set, and approved contract as applicable ([Verification](verification.md)). Evidence items stored in or addressed by that report are claims, not authority ([Gate Policy and Held-Out Proposal](proposals/gate-policy-held-out.md)).
+- **Report addressing:** A signed `gate` event addresses its canonical report by digest. The report in turn addresses the plan, full port observation records, baseline set, and approved contract as applicable ([Verification](verification.md)). Evidence items stored in or addressed by that report are claims, not authority ([Verification](verification.md)).
 - Any object not reachable from a log event is not committed evidence. A content digest verifies byte integrity only — not provenance, authorization, or a verdict.
 
 ---
@@ -62,7 +62,7 @@ The kernel addresses scenario, baseline, contract, plan, port observation, and r
 | --- | --- |
 | `discover` | Commits the complete set of distinct opaque unit IDs returned for the pinned session, without an IDL. The latest trusted `discover` event determines the known scopes after restart. Rediscovery may remove a scope from that set, but does not erase its prior evidence. |
 | `record` | Publishes original evidence for one scope or a batch of distinct scopes (`unit`, `baseline` digest, and `approval` proposal ID when required). |
-| `propose` | Records a `re-record` or `set-contract` proposal. The kernel allocates unique proposal IDs (`d-<n>`) under the lock. |
+| `propose` | Records a `re-record`, `set-contract`, or `set-policy` proposal. The kernel allocates unique proposal IDs (`d-<n>`) under the lock. |
 | `approve` / `reject` | Records a user decision naming the proposal ID (`d-<n>`) and the canonical proposal-body digest (excluding `seq`, `prev`, and `sig`). |
 | `gate` | Records a verification gate attempt and its canonical report digest. |
 | `recover` | Authorizes a new trusted suffix after loss of history trust, naming the recovery reason and replaced pin (or `null`). |

@@ -108,6 +108,7 @@ struct LocalPaths {
     key: PathBuf,
     head: PathBuf,
     session: PathBuf,
+    private: PathBuf,
 }
 
 impl StoreTransaction for Transaction {
@@ -275,6 +276,23 @@ impl StoreTransaction for Transaction {
         }
         self.append(event, snapshot, &key)
     }
+
+    fn random_bytes(&self, len: usize) -> Result<Vec<u8>, ApiError> {
+        let mut buf = vec![0u8; len];
+        entropy(&mut buf)?;
+        Ok(buf)
+    }
+
+    fn put_private(&mut self, key: String, content: String) -> Result<(), ApiError> {
+        let path = self.private_path(&key)?;
+        state_path(&path, false)?;
+        atomic_write(&path, content.as_bytes(), true)
+    }
+
+    fn get_private(&self, key: String) -> Result<Option<String>, ApiError> {
+        let path = self.private_path(&key)?;
+        read_string(&path)
+    }
 }
 
 impl Transaction {
@@ -290,6 +308,16 @@ impl Transaction {
 
     fn local_paths(&self) -> Result<LocalPaths, ApiError> {
         local_paths_for(&self.canonical_root, self.key_dir.as_deref())
+    }
+
+    fn private_path(&self, key: &str) -> Result<PathBuf, ApiError> {
+        if !ata_types::scenario::is_name(key) {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!("invalid private artifact key {key:?}"),
+            ));
+        }
+        Ok(self.local_paths()?.private.join(key))
     }
 
     fn object_path(&self, expected: &str) -> Result<PathBuf, ApiError> {
@@ -389,12 +417,13 @@ impl Transaction {
 }
 
 fn local_paths_for(canonical_root: &Path, key_dir: Option<&Path>) -> Result<LocalPaths, ApiError> {
-    let (authority, keys, heads, sessions) = if let Some(keys) = key_dir {
+    let (authority, keys, heads, sessions, private_root) = if let Some(keys) = key_dir {
         (
             keys.to_path_buf(),
             keys.to_path_buf(),
             keys.join(".heads"),
             keys.join(".sessions"),
+            keys.join(".private"),
         )
     } else {
         let data = env::var_os("XDG_DATA_HOME")
@@ -413,6 +442,7 @@ fn local_paths_for(canonical_root: &Path, key_dir: Option<&Path>) -> Result<Loca
             data.join("keys"),
             data.join("heads"),
             data.join("sessions"),
+            data.join("private"),
         )
     };
     ensure_outside_checkout(&authority, canonical_root)?;
@@ -422,6 +452,7 @@ fn local_paths_for(canonical_root: &Path, key_dir: Option<&Path>) -> Result<Loca
         key: keys.join(scope),
         head: heads.join(scope),
         session: sessions.join(scope),
+        private: private_root.join(scope),
     })
 }
 

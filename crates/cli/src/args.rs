@@ -39,12 +39,16 @@ pub(crate) enum Command {
     Scaffold { unit: String },
     /// Build and compare the port against the recorded baseline.
     Verify { unit: String },
-    /// Propose a migration contract (set-contract) for user review.
+    /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.
+    #[command(group(ArgGroup::new("document").required(true).args(["contract", "policy"])))]
     Propose {
         unit: String,
         /// Contract document file.
         #[arg(long)]
-        contract: PathBuf,
+        contract: Option<PathBuf>,
+        /// Gate policy document file.
+        #[arg(long)]
+        policy: Option<PathBuf>,
         /// Explanation the user will review.
         #[arg(long)]
         reason: String,

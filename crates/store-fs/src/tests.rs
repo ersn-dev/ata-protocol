@@ -439,3 +439,90 @@ fn peek_session_reads_without_creating_state_directory_or_lock() {
     );
     assert!(!ws.root.join(".ata").exists());
 }
+
+#[test]
+fn private_artifacts_persist_outside_checkout_and_reject_invalid_keys() {
+    let ws = Workspace::new();
+    ws.init();
+    let store = ws.store();
+    let mut tx = store.transaction().unwrap();
+    let local = tx.local_paths().unwrap();
+
+    // Missing key returns None before the private directory even exists.
+    assert_eq!(tx.get_private("held-out.unit1".into()).unwrap(), None);
+
+    // Random bytes produce requested lengths.
+    let r1 = tx.random_bytes(32).unwrap();
+    let r2 = tx.random_bytes(32).unwrap();
+    assert_eq!(r1.len(), 32);
+    assert_eq!(r2.len(), 32);
+    assert_ne!(r1, r2);
+    assert!(tx.random_bytes(0).unwrap().is_empty());
+
+    // Store private artifact and verify it lives outside .ata/ and never inside .ata/ or .ata/objects/.
+    let payload = r#"{"secret":"held-out-seed"}"#;
+    tx.put_private("held-out.unit_1".into(), payload.into())
+        .unwrap();
+    assert_eq!(
+        tx.get_private("held-out.unit_1".into()).unwrap().as_deref(),
+        Some(payload)
+    );
+    drop(tx);
+
+    // Persists across transactions and lives under local.private (outside the checkout).
+    let tx2 = store.lock().unwrap();
+    assert_eq!(
+        tx2.get_private("held-out.unit_1".into())
+            .unwrap()
+            .as_deref(),
+        Some(payload)
+    );
+    let stored_path = local.private.join("held-out.unit_1");
+    assert!(stored_path.is_file());
+    assert!(!stored_path.starts_with(&ws.root));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&local.private).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        assert_eq!(
+            fs::metadata(&stored_path).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+
+    // Nothing under .ata/ or .ata/objects/ contains the private artifact or its key.
+    assert!(!ws.path("held-out.unit_1").exists());
+    assert!(!ws.path("private").exists());
+    assert!(!ws.path("objects").exists());
+
+    // Invalid keys (empty, traversal, slashes, uppercase, leading punctuation, whitespace) are rejected.
+    let mut tx3 = tx2;
+    for bad in [
+        "",
+        ".",
+        "..",
+        "../secret",
+        "a/b",
+        "a\\b",
+        ".hidden",
+        "-leading",
+        "_leading",
+        "Upper",
+        "with space",
+        "newline\n",
+    ] {
+        assert_eq!(
+            tx3.put_private(bad.into(), "x".into()).unwrap_err().code,
+            ErrorCode::InvalidRequest,
+            "put_private accepted {bad:?}"
+        );
+        assert_eq!(
+            tx3.get_private(bad.into()).unwrap_err().code,
+            ErrorCode::InvalidRequest,
+            "get_private accepted {bad:?}"
+        );
+    }
+}

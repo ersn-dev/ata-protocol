@@ -4,6 +4,7 @@ use ata_types::api::ApiError;
 use ata_types::baseline::BaselineSet;
 use ata_types::contract::{Category, CompareSettings, Rule, Segment};
 use ata_types::json::canonical_json;
+use ata_types::policy::{CheckPolicy, CheckScenarios};
 use ata_types::state::Proposal;
 
 use crate::context::Context;
@@ -183,6 +184,105 @@ impl Kernel {
                 "baseline-free scenarios: {}",
                 candidate.scenarios.len()
             ));
+        }
+        if prior.is_none() {
+            review.push(format!("full document: {}", candidate.to_canonical()));
+        }
+        Ok(review)
+    }
+
+    pub(super) fn policy_review(
+        &self,
+        ctx: &Context,
+        proposal: &Proposal,
+    ) -> Result<Vec<String>, ApiError> {
+        let candidate = ctx.policy_object(proposal.artifact())?;
+        let prior = match proposal.prior_policy_digest.clone().flatten() {
+            Some(digest) => Some(ctx.policy_object(&digest)?),
+            None => None,
+        };
+        let mut review = vec![
+            format!("scope: {}", proposal.unit),
+            format!(
+                "old policy: {}",
+                proposal
+                    .prior_policy_digest
+                    .clone()
+                    .flatten()
+                    .unwrap_or_else(|| "none (initial adoption)".into())
+            ),
+            format!("new policy: {}", proposal.artifact()),
+            format!("proposal: {}", proposal.digest()),
+        ];
+        let old_held_out = prior.as_ref().map_or(0, |p| p.held_out);
+        review.push(format!(
+            "held_out: {} -> {}",
+            old_held_out, candidate.held_out
+        ));
+        if candidate.held_out < old_held_out {
+            review.push(format!(
+                "weakened: held-out count reduced from {} to {}",
+                old_held_out, candidate.held_out
+            ));
+        }
+        let describe = |check: &CheckPolicy| {
+            let scenarios = match &check.scenarios {
+                CheckScenarios::Selection => "selection".to_owned(),
+                CheckScenarios::Explicit(ids) => format!("{} explicit scenario(s)", ids.len()),
+            };
+            let bound = if check.bound.is_empty() {
+                "none".to_owned()
+            } else {
+                check.bound.join(", ")
+            };
+            format!(
+                "kind {} verifier {:?} scenarios {} bound [{}]",
+                check.kind, check.verifier, scenarios, bound
+            )
+        };
+        let before: BTreeMap<&str, &CheckPolicy> = prior
+            .iter()
+            .flat_map(|p| p.checks.iter().map(|(k, v)| (k.as_str(), v)))
+            .collect();
+        for (name, check) in &candidate.checks {
+            match before.get(name.as_str()) {
+                None => review.push(format!("added check {name:?}: {}", describe(check))),
+                Some(old) if *old == check => continue,
+                Some(old) => {
+                    review.push(format!("changed check {name:?}:"));
+                    review.push(format!("  old: {}", describe(old)));
+                    review.push(format!("  new: {}", describe(check)));
+                    for key in &old.bound {
+                        if !check.bound.contains(key) {
+                            review.push(format!(
+                                "weakened: check {name:?} dropped bound key {key:?}"
+                            ));
+                        }
+                    }
+                    match (&old.scenarios, &check.scenarios) {
+                        (CheckScenarios::Selection, CheckScenarios::Explicit(_)) => {
+                            review.push(format!(
+                                "weakened: check {name:?} narrowed scenarios from selection to explicit list"
+                            ));
+                        }
+                        (CheckScenarios::Explicit(old_ids), CheckScenarios::Explicit(new_ids))
+                            if old_ids.iter().any(|id| !new_ids.contains(id)) =>
+                        {
+                            review.push(format!(
+                                "weakened: check {name:?} narrowed explicit scenario list"
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for (name, old) in before
+            .iter()
+            .filter(|(name, _)| !candidate.checks.contains_key(**name))
+        {
+            review.push(format!("removed check {name:?}: {}", describe(old)));
+            review.push(format!("weakened: required check {name:?} removed"));
         }
         if prior.is_none() {
             review.push(format!("full document: {}", candidate.to_canonical()));

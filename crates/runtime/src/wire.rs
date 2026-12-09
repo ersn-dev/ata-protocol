@@ -89,13 +89,17 @@ pub fn status(response: &StatusResponse) -> Value {
         .units
         .iter()
         .map(|entry| {
-            json!({
+            let mut obj = json!({
                 "unit": entry.unit,
                 "status": unit_status(entry.status),
                 "reasons": entry.reasons,
                 "unverifiable_decisions": entry.unverifiable_decisions,
                 "contract": entry.contract,
-            })
+            });
+            if let Some(policy) = &entry.policy {
+                obj["policy"] = json!(policy);
+            }
+            obj
         })
         .collect();
     json!({ "units": units })
@@ -287,7 +291,22 @@ mod tests {
             replaces: Some(None),
             contract_digest: None,
             prior_contract_digest: None,
+            policy_digest: None,
+            prior_policy_digest: None,
             reason: "refresh baseline".into(),
+        };
+        let policy_prop = Proposal {
+            id: "d-2".into(),
+            at: "2026-01-01T00:00:00Z".into(),
+            unit: "calc".into(),
+            action: Action::SetPolicy,
+            candidate: None,
+            replaces: None,
+            contract_digest: None,
+            prior_contract_digest: None,
+            policy_digest: Some(digest('8')),
+            prior_policy_digest: Some(None),
+            reason: "adopt gate policy".into(),
         };
         let decision = Decision {
             proposal: "d-1".into(),
@@ -301,6 +320,7 @@ mod tests {
             context: digest('3'),
             baseline: Some(digest('2')),
             contract: None,
+            policy: None,
             source_revision: Some("r1".into()),
             target_revision: Some("t1".into()),
             plan: Some(digest('4')),
@@ -379,6 +399,17 @@ mod tests {
                 }),
             ),
             (
+                "propose_policy",
+                json!({
+                    "unit": "calc",
+                    "policy": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"scope\":\"calc\",\"version\":1}",
+                    "reason": "adopt gate policy",
+                }),
+                propose(&ProposeResponse {
+                    proposal: policy_prop,
+                }),
+            ),
+            (
                 "proposal",
                 json!({ "proposal": "d-1" }),
                 proposal(&ProposalResponse {
@@ -415,13 +446,24 @@ mod tests {
                 "status",
                 json!({}),
                 status(&StatusResponse {
-                    units: vec![StatusEntry {
-                        unit: "calc".into(),
-                        status: UnitStatus::Verified,
-                        reasons: Vec::new(),
-                        unverifiable_decisions: Vec::new(),
-                        contract: None,
-                    }],
+                    units: vec![
+                        StatusEntry {
+                            unit: "calc".into(),
+                            status: UnitStatus::Verified,
+                            reasons: Vec::new(),
+                            unverifiable_decisions: Vec::new(),
+                            contract: None,
+                            policy: None,
+                        },
+                        StatusEntry {
+                            unit: "other".into(),
+                            status: UnitStatus::Recorded,
+                            reasons: vec!["policy changed since gate".into()],
+                            unverifiable_decisions: Vec::new(),
+                            contract: None,
+                            policy: Some(digest('8')),
+                        },
+                    ],
                 }),
             ),
         ];

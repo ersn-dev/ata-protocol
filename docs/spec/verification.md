@@ -1,7 +1,7 @@
 # ATA Verification, Comparison, and Kernel API
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026
+- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026, ADR-029
 
 This specification defines cooperative scenario management, authoritative kernel comparison under a migration contract, the verification gate over bound evidence, and the core kernel API semantics.
 
@@ -152,7 +152,7 @@ Only the kernel can establish that a migration scope is `verified`.
 ### 4.2 Freezing Selection
 
 - Select from the deduplicated scenario pool under the user-pinned policy, including any fresh cases generated for this gate.
-- Held-out partitioning follows the kernel policy rules ([Gate Policy and Held-Out Proposal](proposals/gate-policy-held-out.md)); all points of a scenario belong to the same arm.
+- Held-out partitioning follows the kernel policy rules (Section 6); all points of a scenario belong to the same arm.
 - Freeze the point and component plan before port replay. Producer seeds are provenance only, never partition seeds.
 - Engines and drivers receive scenario inputs and capture declarations only — never arm labels, baseline observations, expectations, or pool provenance links.
 - Report the independence layers required by policy and, separately, those actually used; a gate cannot pass without every policy-required layer.
@@ -192,7 +192,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 | Operation | Core Semantics |
 | --- | --- |
 | `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. |
-| `propose` | Submit a candidate contract and review reason for a scope (`set-contract`). The kernel validates the candidate and binds the current `prior_contract_digest` and exact candidate digest to the stored proposal. |
+| `propose`, `propose_policy` | Submit a candidate migration contract (`set-contract`) or gate policy (`set-policy`) and review reason for a scope. The kernel validates the candidate and binds the current `prior_contract_digest` or `prior_policy_digest` and exact candidate digest to the stored proposal. |
 | `proposal`, `decide` | Retrieve a proposal and its digest for review; `approve` or `reject` that exact proposal through the local user decision channel only. Only a trusted, current approval activates the candidate. MCP and orchestrators may propose, never decide. |
 | `verify`, `gate` | Return or address a point-keyed report broken down by contract category (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any scoped evidence items and is the sole path that publishes a trusted verdict; diagnostic `verify` is not a gate. |
 | `status` | Return derived scope status (`discovered`, `recorded`, `verified`) and reasons, never an independent client verdict. |
@@ -205,3 +205,75 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - There are no case-level waivers: all approved exceptions belong to the migration contract.
 - API views return only artifact references and projections permitted by held-out publication policy.
 - This defines operational semantics rather than a frozen wire schema or error-precedence table for operations outside the core verification slice; it does not prescribe engine–driver execution, tool commands, or `ata.agent-context/0`.
+
+---
+
+## 6. Gate Policy, Evidence Items, and Held-Out Partition (ADR-029)
+
+### 6.1 Gate Policy Document and Approval (`set-policy`)
+
+- A gate policy document (`urn:ata-protocol:schema:policy:0`) declares:
+  - `schema`: `"urn:ata-protocol:schema:policy:0"`
+  - `scope`: opaque unit ID; must equal the proposal scope and, at gate time, the gated scope.
+  - `version`: positive integer (`>= 1`).
+  - Optional `held_out`: non-negative integer count of scenarios to withhold (defaults to `0` when omitted or when no policy is active).
+  - Optional `checks`: map of required external checks keyed by check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
+  - Optional `x-` opaque extension metadata members.
+- Gate policy adoption (`set-policy`) follows the same local decision authority and lifecycle rules as migration contracts ([State and Trust](state-and-trust.md)):
+  - Any caller may submit `propose_policy`, which validates the candidate policy, binds `prior_policy_digest` (`null` on first adoption) and `policy_digest`, and stores the proposal. Every subsequent revision must increment the active policy `version` by `1`.
+  - Only a trusted `approve` through the local user decision channel activates the candidate policy.
+  - Any change to the active policy invalidates prior gate verdicts. When no approved policy is active, the kernel evaluates with `held_out: 0` and no configured checks.
+
+### 6.2 Held-Out Partition
+
+- If the gate policy requires a held-out subset, the kernel samples the required number uniformly from the distinct eligible `scenario_id`s without replacement, using a kernel-private random seed. The remaining selected scenarios constitute the visible arm.
+- An unsatisfiable partition fails the gate.
+- All observation points of a scenario belong to the same arm.
+- Commit the digest of the canonical array of sorted distinct held-out `scenario_id`s before port replay begins. Producer seeds are provenance only, never partition seeds.
+- Report the independence layers actually used separately from those required by policy (Section 2.1, Section 4):
+  - Whether the committed held-out arm was used or `not-run`;
+  - Whether cases used were generated at gate time;
+  - Which generators actually used are explicitly trusted by policy as independent of port production (none by default);
+  - Whether execution isolation was used.
+- An archived draw does not count as fresh. Fresh scenarios obey the exact same baseline and contract requirements as any other scenario.
+- A gate cannot pass without all layers required by policy.
+
+### 6.3 Evidence Items and Configured Checks
+
+- Gate input is a list of evidence items (`urn:ata-protocol:schema:evidence:0`), each carrying:
+  - `kind`, `claim` (descriptive, never executable policy), `scenarios` (addressing the canonical array of sorted distinct `scenario_id`s covered by the claim), `verifier`, `bound`, and `status`,
+  - Plus `check` on every item produced by an externally invoked verifier.
+- Resolve the `scenarios` scope, the verifier's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
+- The gate policy's `checks` map uses check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`) as keys. Each check entry specifies:
+  - `kind`
+  - `verifier`: a key under `components.verifiers`
+  - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the verifier never reveal the held-out complement.
+  - `bound`: binding role keys ([Tool Protocol](tool-protocol.md)).
+- The host invokes each configured check once, stamps the resulting item's `check` field with its check ID, and records the result for that invocation.
+- Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, `verifier` identity, `scenarios` scope, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
+- Items whose scope includes withheld scenarios follow the held-out publication rules in Section 6.5.
+- Report `pass`, `fail`, or `not-run` for configured checks.
+- Tool-specific evidence uses `x-` kinds and adds claims only, never comparison semantics or authority. `differential` denotes baseline comparison under the approved contract; an external claim of kind `differential` never substitutes for the kernel's own built-in comparison.
+
+### 6.4 Invoking a Configured Check
+
+- Invoke each check required by policy once using its pinned command and the one-shot operation command framing ([Tool Protocol](tool-protocol.md)).
+- Send on stdin:
+  - `schema`: `"urn:ata-protocol:schema:verifier-request:0"`
+  - `check`: check ID
+  - `kind`: check kind
+  - `verifier`: pinned `{name, version, digest}` identity
+  - `scenario_ids`: authorized `scenario_id`s in canonical set order (never send arm/partition membership)
+  - `bound`: required `bound` digest map
+  - `slots` and `bindings`: the verifier's configured slots and resolved bindings
+- The reply on stdout is `{"ok":{"claim":"…","status":"pass"}}` or status `"fail"`.
+- The host binds that single reply to this invocation's check ID, `kind`, `verifier` identity, scope digest, and input bindings. The invoked program cannot relabel its result; command errors fail the invocation and never satisfy the check.
+
+### 6.5 Held-Out Publication
+
+- Keep the full report, frozen plan, and any revealing artifacts kernel-private while held-out evidence is withheld by policy.
+- Persist withheld held-out artifacts only in kernel-private external storage outside `.ata/`, never under `.ata/objects/` or addressed from `.ata/log.jsonl`.
+- The public report exposes only counts, the held-out commitment digest, and reached or `not-run` status for that arm, with non-revealing reasons if needed.
+- Never expose withheld `scenario_id`s, point-level details, or object addresses that allow a caller to resolve withheld items through another view. An agent-facing view may omit even counts and show only a general held-out failure.
+- An early abort does not release the held-out set.
+- A public scenario body or baseline can be used to test withheld membership, not secret inputs. If policy requires secret inputs, select only eligible inputs that have not been disclosed, and withhold revealing baseline, contract, and proposal artifacts as well as gate and status details.

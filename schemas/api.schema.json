@@ -18,6 +18,7 @@
         "scaffold",
         "verify",
         "propose",
+        "propose_policy",
         "proposal",
         "decide",
         "recover",
@@ -63,6 +64,9 @@
     },
     {
       "$ref": "#/$defs/proposeExchange"
+    },
+    {
+      "$ref": "#/$defs/proposePolicyExchange"
     },
     {
       "$ref": "#/$defs/proposalExchange"
@@ -207,6 +211,25 @@
         "properties": {
           "request": {
             "$ref": "#/$defs/proposeRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/proposeResponse"
+          }
+        }
+      }
+    },
+    "proposePolicyExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "propose_policy"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/proposePolicyRequest"
           },
           "response": {
             "$ref": "#/$defs/proposeResponse"
@@ -551,6 +574,27 @@
       },
       "additionalProperties": false
     },
+    "proposePolicyRequest": {
+      "type": "object",
+      "required": [
+        "unit",
+        "policy",
+        "reason"
+      ],
+      "properties": {
+        "unit": {
+          "type": "string"
+        },
+        "policy": {
+          "type": "string",
+          "$comment": "Candidate gate policy document text (urn:ata-protocol:schema:policy:0)."
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "proposalBody": {
       "type": "object",
       "$ref": "urn:ata-protocol:schema:log:0#/$defs/propose",
@@ -712,6 +756,16 @@
                 }
               },
               "contract": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/digest"
+                  }
+                ]
+              },
+              "policy": {
                 "oneOf": [
                   {
                     "type": "null"

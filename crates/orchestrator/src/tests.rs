@@ -154,6 +154,10 @@ impl KernelApi for MemoryKernel {
         panic!("the orchestrator must leave proposals to the caller")
     }
 
+    fn propose_policy(&mut self, _: ProposePolicyRequest) -> Result<ProposeResponse, ApiError> {
+        panic!("the orchestrator must leave proposals to the caller")
+    }
+
     fn proposal(&mut self, _: ProposalRequest) -> Result<ProposalResponse, ApiError> {
         panic!("the orchestrator does not review decisions")
     }
@@ -171,6 +175,7 @@ impl KernelApi for MemoryKernel {
                 passed,
                 context: ata_types::json::digest("memory kernel context"),
                 contract: None,
+                policy: None,
                 source_revision: Some("r1".into()),
                 target_revision: Some(actual.to_string()),
                 plan: Some(ata_types::json::digest("plan")),

@@ -71,11 +71,18 @@ function log(record) {
         members([...base, 'candidate', 'replaces']);
         requireThat(isDigest(record.candidate) && (record.replaces === null || seqNumber(record.replaces)),
           'invalid re-record proposal');
-      } else {
+      } else if (record.action === 'set-contract') {
         members([...base, 'contract_digest', 'prior_contract_digest']);
-        requireThat(record.action === 'set-contract' && isDigest(record.contract_digest)
+        requireThat(isDigest(record.contract_digest)
           && (record.prior_contract_digest === null || isDigest(record.prior_contract_digest)),
           'invalid set-contract proposal');
+      } else if (record.action === 'set-policy') {
+        members([...base, 'policy_digest', 'prior_policy_digest']);
+        requireThat(isDigest(record.policy_digest)
+          && (record.prior_policy_digest === null || isDigest(record.prior_policy_digest)),
+          'invalid set-policy proposal');
+      } else {
+        throw new TypeError('unknown proposal action');
       }
       break;
     }
@@ -84,10 +91,18 @@ function log(record) {
       requireThat(proposal(record.proposal) && isDigest(record.proposal_digest), 'invalid decision');
       break;
     case 'gate': {
-      const proof = ['baseline', 'source_revision', 'target_revision', 'plan', 'observations', 'report'];
+      const commonProof = ['target_revision', 'plan', 'observations', 'report'];
+      const baselineProof = ['baseline', 'source_revision'];
       const base = ['unit', 'passed', 'context', 'counts', 'reasons'];
-      if (record.passed) members([...base, ...proof], ['contract']);
-      else members(base, [...proof, 'contract']);
+      if (record.passed) {
+        if (own(record, 'baseline') || own(record, 'source_revision')) {
+          members([...base, ...baselineProof, ...commonProof], ['contract', 'policy']);
+        } else {
+          members([...base, ...commonProof, 'contract'], ['policy']);
+        }
+      } else {
+        members(base, [...baselineProof, ...commonProof, 'contract', 'policy']);
+      }
       requireThat(isString(record.unit) && isBoolean(record.passed) && isDigest(record.context)
         && isObject(record.counts) && Array.isArray(record.reasons) && record.reasons.every(isString)
         && record.passed === (record.reasons.length === 0), 'invalid gate result');
@@ -95,7 +110,7 @@ function log(record) {
         requireThat(['match', 'differs-as-allowed', 'out-of-scope', 'meets-new-expectation', 'meets-requirement', 'mismatch', 'missing', 'not-run'].includes(key)
           && Number.isSafeInteger(count) && count >= 0, 'invalid gate count');
       }
-      for (const key of ['baseline', 'plan', 'observations', 'report', 'contract']) {
+      for (const key of ['baseline', 'plan', 'observations', 'report', 'contract', 'policy']) {
         requireThat(!own(record, key) || isDigest(record[key]), `invalid ${key} digest`);
       }
       for (const key of ['source_revision', 'target_revision']) {

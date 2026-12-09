@@ -9,10 +9,13 @@ use std::{
     time::Duration,
 };
 
-use ata_types::json::{
-    canonical_json, digest,
-    serde_json::{Map, Value as Json, json},
-    validate_plain,
+use ata_types::{
+    json::{
+        canonical_json, digest,
+        serde_json::{Map, Value as Json, json},
+        validate_plain,
+    },
+    protocol::{ComponentIdentity, EvidenceItem, EvidenceStatus, VerifierCheckRequest},
 };
 
 use crate::{
@@ -41,6 +44,7 @@ pub(crate) struct Manifest {
     pub(crate) port: Driver,
     /// The selected scenario engine; `None` runs the built-in exchange.
     pub(crate) engine: Option<Engine>,
+    verifiers: BTreeMap<String, Verifier>,
     files: Bindings,
     locks: Bindings,
     originals: Bindings,
@@ -81,6 +85,18 @@ pub(crate) struct Engine {
     pub(crate) slots: Json,
     pub(crate) bindings: Json,
     config_digest: String,
+}
+
+/// A verifier component (`components.verifiers` entry), invoked as a one-shot command.
+pub(crate) struct Verifier {
+    pub(crate) name: String,
+    pub(crate) version: String,
+    command: Argv,
+    files: BTreeSet<String>,
+    input_files: BTreeSet<String>,
+    input_locks: BTreeSet<String>,
+    input_artifacts: BTreeSet<String>,
+    pub(crate) slots: Json,
 }
 
 type Bindings = BTreeMap<String, PathBuf>;
@@ -151,7 +167,11 @@ impl Manifest {
             true,
         )?;
         require_empty(components.get("generators"), "components.generators")?;
-        require_empty(components.get("verifiers"), "components.verifiers")?;
+        let verifiers = components
+            .get("verifiers")
+            .map(|entries| read_verifiers(entries, &directory, &files, &locks))
+            .transpose()?
+            .unwrap_or_default();
         let engine = match (components.get("engines"), components.get("engine")) {
             (None, None) => None,
             (Some(engines), Some(selected)) => Some(select_engine(
@@ -202,6 +222,7 @@ impl Manifest {
             original,
             port,
             engine,
+            verifiers,
             files,
             locks,
             originals,
@@ -421,14 +442,8 @@ impl Manifest {
         hash_bindings(&mut bound, &self.files, None, "file.")?;
         hash_bindings(&mut bound, &self.locks, None, "lock.")?;
         let base = canonicalize(out)?;
-        for (key, relative) in &prepared.artifacts {
-            let path = canonicalize(&base.join(relative))?;
-            if !path.starts_with(&base) {
-                return Err(format!(
-                    "prepared artifact {key:?} escapes out: {}",
-                    relative.display()
-                ));
-            }
+        for key in prepared.artifacts.keys() {
+            let path = resolve_prepared_artifact(&base, prepared, key)?;
             bound.insert(format!("prepared.{key}"), byte_digest(&path)?);
         }
         if let Some(key) = &prepared.port_artifact {
@@ -443,6 +458,177 @@ impl Manifest {
         wire::json_digest(
             &json!({"engine":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact-paths":prepared.artifacts}),
         )
+    }
+
+    pub(crate) fn verifiers(&self) -> Result<Vec<ComponentIdentity>, String> {
+        self.ensure_current()?;
+        self.verifiers
+            .values()
+            .map(|verifier| verifier.identity(&self.files))
+            .collect()
+    }
+
+    pub(crate) fn run_verifier(
+        &self,
+        unit: &str,
+        out: &Path,
+        prepared: &PreparedOutput,
+        request: &VerifierCheckRequest,
+    ) -> Result<EvidenceItem, String> {
+        self.ensure_current()?;
+        if !wire::name(&request.check) {
+            return Err(format!("invalid verifier check name {:?}", request.check));
+        }
+        if request.kind != "differential" && !wire::is_extension_name(&request.kind) {
+            return Err(format!("invalid verifier check kind {:?}", request.kind));
+        }
+        let verifier = self
+            .verifiers
+            .get(&request.verifier)
+            .ok_or_else(|| format!("unknown verifier {:?}", request.verifier))?;
+        let verifier_id = verifier.identity(&self.files)?;
+        let base = canonicalize(out)?;
+
+        let mut bound_files = Map::new();
+        for key in verifier.files.iter().chain(&verifier.input_files) {
+            let path = &self.files[key];
+            if !path.is_file() {
+                return Err(format!(
+                    "bound file {} is missing or not a regular file",
+                    path.display()
+                ));
+            }
+            bound_files.insert(key.clone(), json!(utf8_path(path, key)?));
+        }
+        let mut bound_locks = Map::new();
+        for key in &verifier.input_locks {
+            let path = &self.locks[key];
+            if !path.is_file() {
+                return Err(format!(
+                    "bound lock_file {} is missing or not a regular file",
+                    path.display()
+                ));
+            }
+            bound_locks.insert(key.clone(), json!(utf8_path(path, key)?));
+        }
+        let mut bound_artifacts = Map::new();
+        for key in &verifier.input_artifacts {
+            let path = resolve_prepared_artifact(&base, prepared, key)?;
+            if !path.is_file() {
+                return Err(format!(
+                    "prepared artifact {} is missing or not a regular file",
+                    path.display()
+                ));
+            }
+            bound_artifacts.insert(key.clone(), json!(utf8_path(&path, key)?));
+        }
+        let bindings = json!({
+            "files": bound_files,
+            "lock_files": bound_locks,
+            "artifacts": bound_artifacts,
+        });
+
+        let bound = self.resolve_verifier_bound(unit, &base, prepared, request)?;
+        let sorted_ids = canonical_scenario_ids(&request.scenario_ids)?;
+        let scenarios_digest = wire::json_digest(&json!(sorted_ids))?;
+
+        let req = json!({
+            "schema": "urn:ata-protocol:schema:verifier-request:0",
+            "check": request.check,
+            "kind": request.kind,
+            "verifier": verifier_id,
+            "scenario_ids": sorted_ids,
+            "bound": bound,
+            "slots": verifier.slots,
+            "bindings": bindings,
+        });
+        let output = operation::run(
+            &mut verifier
+                .command
+                .command(&self.directory, &env::var_os("PATH").unwrap_or_default())?,
+            "verifier",
+            req,
+            OPERATION_TIMEOUT,
+            Some(contribution::MAX_REPLY_BYTES),
+        )?;
+        let ok = reply("verifier", &output)?;
+        validate_plain(&ok)?;
+        let fields = wire::fields(&ok, &["claim", "status"], &[], true)?;
+        wire::validate_extensions(fields)?;
+        let claim = wire::text(&fields["claim"], "verifier claim")?.to_owned();
+        let status = match fields["status"].as_str() {
+            Some("pass") => EvidenceStatus::Pass,
+            Some("fail") => EvidenceStatus::Fail,
+            _ => return Err("verifier status must be \"pass\" or \"fail\"".into()),
+        };
+        Ok(EvidenceItem {
+            schema: "urn:ata-protocol:schema:evidence:0".to_owned(),
+            check: Some(request.check.clone()),
+            kind: request.kind.clone(),
+            claim,
+            scenarios: scenarios_digest,
+            verifier: verifier_id,
+            bound,
+            status,
+        })
+    }
+
+    fn resolve_verifier_bound(
+        &self,
+        unit: &str,
+        base: &Path,
+        prepared: &PreparedOutput,
+        request: &VerifierCheckRequest,
+    ) -> Result<BTreeMap<String, String>, String> {
+        let mut bound = BTreeMap::new();
+        for key in request.bound_keys.iter().collect::<BTreeSet<_>>() {
+            let digest = match key.as_str() {
+                "manifest" => self.canonical_digest.clone(),
+                "scenario-pool" => byte_digest(&self.pool(unit)?)?,
+                "port-artifact" => {
+                    let artifact = prepared
+                        .port_artifact
+                        .as_deref()
+                        .ok_or("missing prepared port_artifact for binding \"port-artifact\"")?;
+                    let path = resolve_prepared_artifact(base, prepared, artifact)?;
+                    byte_digest(&path)?
+                }
+                "baseline-set" | "contract" | "policy" => {
+                    let value = request
+                        .kernel_bound
+                        .get(key)
+                        .ok_or_else(|| format!("missing kernel binding {key:?}"))?;
+                    if !wire::is_digest(value) {
+                        return Err(format!("invalid digest for kernel binding {key:?}"));
+                    }
+                    value.clone()
+                }
+                _ if key.strip_prefix("file.").is_some_and(wire::name) => {
+                    let k = &key["file.".len()..];
+                    let path = self
+                        .files
+                        .get(k)
+                        .ok_or_else(|| format!("unknown bound file key {key:?}"))?;
+                    byte_digest(path)?
+                }
+                _ if key.strip_prefix("lock.").is_some_and(wire::name) => {
+                    let k = &key["lock.".len()..];
+                    let path = self
+                        .locks
+                        .get(k)
+                        .ok_or_else(|| format!("unknown bound lock key {key:?}"))?;
+                    byte_digest(path)?
+                }
+                _ if key.strip_prefix("prepared.").is_some_and(wire::name) => {
+                    let k = &key["prepared.".len()..];
+                    let path = resolve_prepared_artifact(base, prepared, k)?;
+                    byte_digest(&path)?
+                }
+                _ => return Err(format!("unsupported verifier binding key {key:?}")),
+            };
+            bound.insert(key.clone(), digest);
+        }
+        Ok(bound)
     }
 }
 
@@ -603,6 +789,175 @@ fn select_engine(
         }
     }
     chosen.ok_or_else(|| format!("selected engine {selected:?} is not in components.engines"))
+}
+
+impl Verifier {
+    fn read(
+        name: &str,
+        json: &Json,
+        directory: &Path,
+        files: &Bindings,
+        locks: &Bindings,
+    ) -> Result<Self, String> {
+        if !wire::name(name) {
+            return Err("invalid verifier name".into());
+        }
+        let fields = wire::fields(
+            json,
+            &["version", "command", "files"],
+            &["slots", "inputs"],
+            true,
+        )?;
+        let version = wire::text(&fields["version"], "verifier version")?.to_owned();
+        let (bound, _) = component_files(&fields["files"], files, "verifier")?;
+        let inputs = match fields.get("inputs") {
+            None => VerifierInputs::default(),
+            Some(inputs) => read_verifier_inputs(inputs, files, locks)?,
+        };
+        let command = Argv::read(
+            &fields["command"],
+            directory,
+            bound.iter().chain(&inputs.files).map(|key| &files[key]),
+        )?;
+        let slots = fields.get("slots").cloned().unwrap_or_else(|| json!({}));
+        if !slots.is_object() {
+            return Err("verifier slots must be an object".into());
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            version,
+            command,
+            files: bound,
+            input_files: inputs.files,
+            input_locks: inputs.lock_files,
+            input_artifacts: inputs.artifacts,
+            slots,
+        })
+    }
+
+    pub(crate) fn identity(&self, files: &Bindings) -> Result<ComponentIdentity, String> {
+        let mut map = BTreeMap::new();
+        for key in &self.files {
+            map.insert(key.clone(), byte_digest(&files[key])?);
+        }
+        let digest = wire::json_digest(&json!(map))?;
+        Ok(ComponentIdentity {
+            name: self.name.clone(),
+            version: self.version.clone(),
+            digest,
+        })
+    }
+}
+
+#[derive(Default)]
+struct VerifierInputs {
+    files: BTreeSet<String>,
+    lock_files: BTreeSet<String>,
+    artifacts: BTreeSet<String>,
+}
+
+fn read_verifiers(
+    verifiers: &Json,
+    directory: &Path,
+    files: &Bindings,
+    locks: &Bindings,
+) -> Result<BTreeMap<String, Verifier>, String> {
+    let mut map = BTreeMap::new();
+    for (name, entry) in verifiers
+        .as_object()
+        .ok_or("components.verifiers must be an object")?
+    {
+        let verifier = Verifier::read(name, entry, directory, files, locks)
+            .map_err(|err| format!("verifier {name:?}: {err}"))?;
+        map.insert(name.clone(), verifier);
+    }
+    Ok(map)
+}
+
+fn read_verifier_inputs(
+    inputs: &Json,
+    files: &Bindings,
+    locks: &Bindings,
+) -> Result<VerifierInputs, String> {
+    let fields = wire::fields(inputs, &[], &["files", "lock_files", "artifacts"], true)?;
+    let input_files = match fields.get("files") {
+        None => BTreeSet::new(),
+        Some(list) => input_names(list, "verifier input file binding", Some(files))?,
+    };
+    let input_locks = match fields.get("lock_files") {
+        None => BTreeSet::new(),
+        Some(list) => input_names(list, "verifier input lock_file binding", Some(locks))?,
+    };
+    let input_artifacts = match fields.get("artifacts") {
+        None => BTreeSet::new(),
+        Some(list) => input_names(list, "verifier input artifact binding", None)?,
+    };
+    Ok(VerifierInputs {
+        files: input_files,
+        lock_files: input_locks,
+        artifacts: input_artifacts,
+    })
+}
+
+fn input_names(
+    list: &Json,
+    what: &str,
+    known: Option<&Bindings>,
+) -> Result<BTreeSet<String>, String> {
+    let mut names = BTreeSet::new();
+    for item in wire::list(list, what)? {
+        let key = wire::text(item, what)?;
+        if !wire::name(key) {
+            return Err(format!("invalid {what} name {key:?}"));
+        }
+        if let Some(known) = known
+            && !known.contains_key(key)
+        {
+            return Err(format!("unknown {what} {key:?}"));
+        }
+        if !names.insert(key.to_owned()) {
+            return Err(format!("duplicate {what} {key:?}"));
+        }
+    }
+    Ok(names)
+}
+
+fn resolve_prepared_artifact(
+    base: &Path,
+    prepared: &PreparedOutput,
+    key: &str,
+) -> Result<PathBuf, String> {
+    let relative = prepared
+        .artifacts
+        .get(key)
+        .ok_or_else(|| format!("missing prepared artifact {key:?}"))?;
+    let path = canonicalize(&base.join(relative))?;
+    if !path.starts_with(base) {
+        return Err(format!(
+            "prepared artifact {key:?} escapes out: {}",
+            relative.display()
+        ));
+    }
+    Ok(path)
+}
+
+fn canonical_scenario_ids(scenario_ids: &[String]) -> Result<Vec<String>, String> {
+    if scenario_ids.is_empty() {
+        return Err("verifier scenario_ids must not be empty".into());
+    }
+    let mut sorted = BTreeSet::new();
+    for id in scenario_ids {
+        if !wire::is_digest(id) {
+            return Err(format!("invalid verifier scenario_id {id:?}"));
+        }
+        sorted.insert(id.clone());
+    }
+    Ok(sorted.into_iter().collect())
+}
+
+fn utf8_path<'a>(path: &'a Path, key: &str) -> Result<&'a str, String> {
+    path.to_str()
+        .ok_or_else(|| format!("binding {key:?} path must be UTF-8"))
 }
 
 /// A component's file binding keys and their resolved absolute paths (`bindings.files`).

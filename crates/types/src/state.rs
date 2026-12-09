@@ -87,6 +87,8 @@ pub enum Action {
     ReRecord,
     /// Activate a candidate migration contract.
     SetContract,
+    /// Activate a candidate gate policy.
+    SetPolicy,
 }
 
 /// A proposal; it confers no authority without a subsequent trusted approval.
@@ -129,6 +131,20 @@ pub struct Proposal {
         deserialize_with = "present"
     )]
     pub prior_contract_digest: Option<Option<String>>,
+    /// `set-policy`: digest of the candidate gate policy.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub policy_digest: Option<String>,
+    /// `set-policy`: digest of the active gate policy when proposed, or null on first adoption.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub prior_policy_digest: Option<Option<String>>,
     /// Explanation presented to the user.
     pub reason: String,
 }
@@ -151,6 +167,8 @@ impl Proposal {
                             .is_some_and(|seq| seq.is_none_or(|n| (1..=MAX_SAFE_INT).contains(&n)))
                         && self.contract_digest.is_none()
                         && self.prior_contract_digest.is_none()
+                        && self.policy_digest.is_none()
+                        && self.prior_policy_digest.is_none()
                 }
                 Action::SetContract => {
                     self.contract_digest.as_deref().is_some_and(is_digest)
@@ -160,17 +178,31 @@ impl Proposal {
                             .is_some_and(|prior| prior.as_deref().is_none_or(is_digest))
                         && self.candidate.is_none()
                         && self.replaces.is_none()
+                        && self.policy_digest.is_none()
+                        && self.prior_policy_digest.is_none()
+                }
+                Action::SetPolicy => {
+                    self.policy_digest.as_deref().is_some_and(is_digest)
+                        && self
+                            .prior_policy_digest
+                            .as_ref()
+                            .is_some_and(|prior| prior.as_deref().is_none_or(is_digest))
+                        && self.candidate.is_none()
+                        && self.replaces.is_none()
+                        && self.contract_digest.is_none()
+                        && self.prior_contract_digest.is_none()
                 }
             },
             "invalid fields for proposal action",
         )
     }
 
-    /// The object the proposal stages: the candidate baseline set or contract.
+    /// The object the proposal stages: the candidate baseline set, contract, or gate policy.
     pub fn artifact(&self) -> &str {
         self.candidate
             .as_deref()
             .or(self.contract_digest.as_deref())
+            .or(self.policy_digest.as_deref())
             .expect("validated proposal stages an artifact")
     }
 }
@@ -250,6 +282,13 @@ pub struct GateEvent {
         deserialize_with = "present"
     )]
     pub contract: Option<String>,
+    /// Active approved gate policy used; absent for the implicit policy.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub policy: Option<String>,
     /// Original revision at the start of the gate, if available.
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -299,6 +338,7 @@ impl GateEvent {
                 && [
                     &self.baseline,
                     &self.contract,
+                    &self.policy,
                     &self.plan,
                     &self.observations,
                     &self.report,
@@ -417,6 +457,12 @@ pub trait StoreTransaction {
     fn recover(&mut self, at: String) -> Result<(), ApiError>;
     /// Install objects durably, append the signed event, then advance the local pin.
     fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError>;
+    /// Generate `len` cryptographically secure random bytes.
+    fn random_bytes(&self, len: usize) -> Result<Vec<u8>, ApiError>;
+    /// Store a private artifact outside `.ata/` under `key`.
+    fn put_private(&mut self, key: String, content: String) -> Result<(), ApiError>;
+    /// Read a private artifact stored outside `.ata/` under `key`, if present.
+    fn get_private(&self, key: String) -> Result<Option<String>, ApiError>;
 }
 
 fn read<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {

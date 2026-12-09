@@ -26,6 +26,10 @@ pub(super) struct Ledger {
     contracts: BTreeMap<String, (String, u64)>,
     /// Latest historical approval per unit; diagnostic only.
     historical_contracts: BTreeMap<String, String>,
+    /// Active approved gate policy per unit: (digest, approval seq).
+    policies: BTreeMap<String, (String, u64)>,
+    /// Latest historical gate policy approval per unit; diagnostic only.
+    historical_policies: BTreeMap<String, String>,
     /// Latest trusted gate per unit.
     gates: BTreeMap<String, (u64, GateEvent)>,
 }
@@ -39,10 +43,13 @@ impl Ledger {
             any_record: BTreeSet::new(),
             contracts: BTreeMap::new(),
             historical_contracts: BTreeMap::new(),
+            policies: BTreeMap::new(),
+            historical_policies: BTreeMap::new(),
             gates: BTreeMap::new(),
         };
         let mut index = BTreeMap::new();
         let mut historical_active = BTreeMap::new();
+        let mut historical_active_policy = BTreeMap::new();
         for line in &history.events {
             let trusted = history.trusts(line.seq);
             match &line.event {
@@ -88,6 +95,21 @@ impl Ledger {
                             ledger
                                 .historical_contracts
                                 .insert(proposal.unit.clone(), digest);
+                        } else if approve
+                            && !entry.unverifiable
+                            && proposal.action == Action::SetPolicy
+                            && decision.proposal_digest == proposal.digest()
+                            && historical_active_policy.get(&proposal.unit)
+                                == proposal
+                                    .prior_policy_digest
+                                    .as_ref()
+                                    .and_then(Option::as_ref)
+                        {
+                            let digest = proposal.artifact().to_owned();
+                            historical_active_policy.insert(proposal.unit.clone(), digest.clone());
+                            ledger
+                                .historical_policies
+                                .insert(proposal.unit.clone(), digest);
                         }
                         entry.unverifiable = true;
                         continue;
@@ -107,6 +129,16 @@ impl Ledger {
                         // Only a current approval activates the exact candidate.
                         if prior == entry.proposal.prior_contract_digest.clone().flatten() {
                             ledger.contracts.insert(
+                                unit.clone(),
+                                (entry.proposal.artifact().to_owned(), line.seq),
+                            );
+                        }
+                    } else if approve && entry.proposal.action == Action::SetPolicy {
+                        let unit = &entry.proposal.unit;
+                        let prior = ledger.policies.get(unit).map(|(d, _)| d.clone());
+                        // Only a current approval activates the exact candidate.
+                        if prior == entry.proposal.prior_policy_digest.clone().flatten() {
+                            ledger.policies.insert(
                                 unit.clone(),
                                 (entry.proposal.artifact().to_owned(), line.seq),
                             );
@@ -152,7 +184,10 @@ impl Ledger {
                         .gates
                         .insert(gate.unit.clone(), (line.seq, gate.clone()));
                 }
-                Event::Recover(_) => historical_active.clear(),
+                Event::Recover(_) => {
+                    historical_active.clear();
+                    historical_active_policy.clear();
+                }
                 _ => {}
             }
         }
@@ -175,6 +210,14 @@ impl Ledger {
 
     pub(super) fn untrusted_contract(&self, unit: &str) -> Option<&str> {
         self.historical_contracts.get(unit).map(String::as_str)
+    }
+
+    pub(super) fn policy(&self, unit: &str) -> Option<(&String, &u64)> {
+        self.policies.get(unit).map(|(d, s)| (d, s))
+    }
+
+    pub(super) fn untrusted_policy(&self, unit: &str) -> Option<&str> {
+        self.historical_policies.get(unit).map(String::as_str)
     }
 
     pub(super) fn contract_state(&self, unit: &str) -> Json {
@@ -205,6 +248,14 @@ impl Ledger {
                     .map(|(digest, _)| digest.as_str())
                     == proposal
                         .prior_contract_digest
+                        .as_ref()
+                        .and_then(Option::as_deref)
+            }
+            Action::SetPolicy => {
+                self.policy(&proposal.unit)
+                    .map(|(digest, _)| digest.as_str())
+                    == proposal
+                        .prior_policy_digest
                         .as_ref()
                         .and_then(Option::as_deref)
             }
