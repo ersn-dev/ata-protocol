@@ -30,8 +30,8 @@ These are gaps in the reference runtime, not changes to the accepted standard.
 - Tool manifests accept `urn:ata-protocol:schema:manifest:0` (with `draft-0` retained as a
   transitional alias); some driver records still emit `urn:ata-protocol:schema:scenario:draft-0`.
   Nonempty `required_commands` are not implemented. Draft configuration keys such as `x-env`
-  affect execution in this implementation. Scenario inputs come from the draft
-  `x-scenario-pools` key; `components.generators` and `components.verifiers` must be empty.
+  affect execution in this implementation ([#33](https://github.com/ersn-dev/ata-protocol/issues/33), [#37](https://github.com/ersn-dev/ata-protocol/issues/37)). Scenario inputs come from the draft
+  `x-scenario-pools` key ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `components.generators` and `components.verifiers` must be empty ([#18](https://github.com/ersn-dev/ata-protocol/issues/18)).
 - Gate verification implements `preserve`, `may-differ`, `out-of-scope`, `must-change`, and
   `new-requirement` (both alongside a recorded baseline and in purely zero-baseline units
   via `x-scenarios` in fresh trusted history).
