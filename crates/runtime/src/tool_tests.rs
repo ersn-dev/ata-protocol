@@ -2,12 +2,12 @@ use std::sync::Mutex;
 
 use ata_types::{
     api::{
-        AgentUnitState, DecideRequest, ProposalRequest, ProposeRequest, RecordRequest, UnitRequest,
-        UnitStatus,
+        AgentUnitState, DecideRequest, ProposalRequest, ProposePolicyRequest, ProposeRequest,
+        RecordRequest, UnitRequest, UnitStatus,
     },
     compare::{CompareReport, Diff, DiffKind, Outcome as CompareOutcome, PointReport, Status},
     contract::Category,
-    json::{canonical_json, parse_strict, serde_json::json},
+    json::{canonical_json, digest, parse_strict, serde_json::json},
     protocol::TargetRole as _,
     scenario::{Outcome, Scenario},
     state::{SESSION_SCHEMA, Session},
@@ -1086,5 +1086,517 @@ fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
     assert_eq!(
         api.gate(unit("textkit")).unwrap_err().code,
         ErrorCode::ReviewRequired
+    );
+}
+
+fn install_verifier_fixture(fixture: &Fixture, script_body: &str, capture: Option<&Path>) {
+    fixture.install_tool(true);
+    let tool = fixture.tools.join(TOOL);
+    let pool = fs::read_to_string(fixture.source_tool.join("pools/textkit.jsonl")).unwrap();
+    let five = pool
+        .split_terminator('\n')
+        .take(5)
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(tool.join("small.jsonl"), five).unwrap();
+    fs::write(tool.join("verifier.py"), script_body).unwrap();
+
+    let manifest_path = tool.join(MANIFEST_FILE);
+    let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["files"]["verifier"] = json!("verifier.py");
+    manifest["components"]["verifiers"] = json!({
+        "port-checker": {
+            "version": "1.0.0",
+            "command": ["python3", "verifier.py"],
+            "files": ["verifier"],
+            "inputs": {"artifacts": ["words"]},
+            "slots": {
+                "capture": capture.map(|p| p.to_str().unwrap()).unwrap_or("")
+            }
+        }
+    });
+    fs::write(manifest_path, canonical_json(&manifest).unwrap()).unwrap();
+}
+
+fn approve_policy(
+    runtime: &mut Runtime,
+    unit_id: &str,
+    policy: &ata_types::json::serde_json::Value,
+) -> String {
+    let proposal = runtime
+        .api()
+        .propose_policy(ProposePolicyRequest {
+            unit: unit_id.into(),
+            policy: policy.to_string(),
+            reason: "e2e held-out policy".into(),
+        })
+        .unwrap()
+        .proposal;
+    let digest_str = proposal.artifact().to_owned();
+    let reviewed = runtime
+        .api()
+        .proposal(ProposalRequest {
+            proposal: proposal.id.clone(),
+        })
+        .unwrap();
+    runtime
+        .api()
+        .decide(DecideRequest {
+            proposal: proposal.id,
+            proposal_digest: reviewed.proposal_digest,
+            approve: true,
+        })
+        .unwrap();
+    digest_str
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_files(&path, out);
+        } else if path.is_file() {
+            out.push(path);
+        }
+    }
+}
+
+const VERIFIER_SCRIPT_OK: &str = r#"
+import json, pathlib, sys
+req = json.load(sys.stdin)
+cap = req["slots"].get("capture")
+if cap:
+    pathlib.Path(cap).write_text(json.dumps(req, sort_keys=True), encoding="utf-8")
+print(json.dumps({"ok": {"claim": "port verified", "status": "pass"}}))
+"#;
+
+#[test]
+fn held_out_and_configured_verifier_pass_with_disk_level_secrecy() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    let capture = fixture._temp.path().join("verifier-request.json");
+    install_verifier_fixture(&fixture, VERIFIER_SCRIPT_OK, Some(&capture));
+
+    let mut runtime = fixture.runtime("rust-pyo3");
+    let rec = runtime
+        .api()
+        .record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+    let baseline_digest = rec.recorded[0].baseline.clone();
+    let baseline = runtime.api().baseline(unit("textkit")).unwrap();
+    assert_eq!(baseline.scenarios.len(), 5);
+    let mut all_ids: Vec<String> = baseline
+        .scenarios
+        .iter()
+        .map(|s| s.scenario_id.clone())
+        .collect();
+    all_ids.sort();
+
+    let policy = json!({
+        "schema": "urn:ata-protocol:schema:policy:0",
+        "scope": "textkit",
+        "version": 1,
+        "held_out": 2,
+        "checks": {
+            "port-check": {
+                "kind": "x-port-check",
+                "verifier": "port-checker",
+                "scenarios": "selection",
+                "bound": ["manifest", "baseline-set", "prepared.words"]
+            }
+        }
+    });
+    let policy_digest = approve_policy(&mut runtime, "textkit", &policy);
+
+    let gate = runtime.api().gate(unit("textkit")).unwrap();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+    assert_eq!(gate.event.policy.as_deref(), Some(policy_digest.as_str()));
+    assert_eq!(gate.event.counts["match"], 5);
+
+    let status = runtime
+        .api()
+        .status(StatusRequest {
+            unit: Some("textkit".into()),
+        })
+        .unwrap();
+    assert_eq!(status.units[0].status, UnitStatus::Verified);
+    assert_eq!(
+        status.units[0].policy.as_deref(),
+        Some(policy_digest.as_str())
+    );
+
+    // Check verifier received exact verifier-request:0 with all 5 sorted scenario_ids and no arm membership.
+    let captured = parse_strict(&fs::read_to_string(&capture).unwrap()).unwrap();
+    assert_eq!(
+        captured["schema"],
+        "urn:ata-protocol:schema:verifier-request:0"
+    );
+    assert_eq!(captured["check"], "port-check");
+    assert_eq!(captured["kind"], "x-port-check");
+    assert_eq!(captured["scenario_ids"], json!(all_ids));
+    assert!(captured.get("arm").is_none());
+    assert!(captured.get("held_out").is_none());
+    assert_eq!(captured["bound"]["baseline-set"], baseline_digest);
+    let manifest_bytes = fs::read(fixture.tools.join(TOOL).join(MANIFEST_FILE)).unwrap();
+    let manifest_json = parse_strict(std::str::from_utf8(&manifest_bytes).unwrap()).unwrap();
+    let manifest_digest = digest(canonical_json(&manifest_json).unwrap());
+    assert_eq!(captured["bound"]["manifest"], manifest_digest);
+    let words_bytes = fs::read(fixture.out.join("python/textkit/words.py")).unwrap();
+    assert_eq!(captured["bound"]["prepared.words"], digest(words_bytes));
+    assert_eq!(
+        captured["bindings"]["artifacts"]["words"],
+        fixture
+            .out
+            .join("python/textkit/words.py")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
+    );
+    assert!(captured["bindings"]["files"].get("verifier").is_some());
+
+    // Check public evidence report in .ata/objects/.
+    let report_digest = gate.event.report.as_deref().unwrap();
+    let report_hex = &report_digest[7..];
+    let public_report_text =
+        fs::read_to_string(fixture.root.join(".ata/objects").join(report_hex)).unwrap();
+    let public_report = parse_strict(&public_report_text).unwrap();
+    assert_eq!(public_report["independence"]["held_out"]["status"], "used");
+    let arms = public_report["arms"].as_array().unwrap();
+    assert_eq!(arms.len(), 2);
+    assert_eq!(arms[0]["kind"], "visible");
+    assert_eq!(arms[0]["counts"]["match"], 3);
+    assert_eq!(arms[0]["points"].as_array().unwrap().len(), 3);
+    assert_eq!(arms[1]["kind"], "held-out");
+    assert_eq!(arms[1]["counts"]["match"], 2);
+    assert_eq!(arms[1]["points"], json!([]));
+    let items = public_report["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["check"], "port-check");
+    assert_eq!(items[0]["kind"], "x-port-check");
+    assert_eq!(items[0]["verifier"], captured["verifier"]);
+    assert_eq!(items[0]["bound"], captured["bound"]);
+    assert_eq!(items[0]["status"], "pass");
+
+    // Disk-level secrecy scan: read private bundle from external key_dir/.private/<scope>/gate-<report_hex>.
+    let canonical_root = fixture.root.canonicalize().unwrap();
+    let scope_hash = digest(canonical_root.as_os_str().as_encoded_bytes());
+    let private_key = format!("gate-{report_hex}");
+    let private_path = fixture
+        .key
+        .join(".private")
+        .join(&scope_hash[7..])
+        .join(&private_key);
+    assert!(
+        private_path.is_file(),
+        "expected external private bundle at {}",
+        private_path.display()
+    );
+    assert!(!private_path.starts_with(&canonical_root));
+    let bundle = parse_strict(&fs::read_to_string(&private_path).unwrap()).unwrap();
+    let held_out_ids: Vec<String> = bundle["held_out_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(held_out_ids.len(), 2);
+    assert_eq!(
+        bundle["full_report"]["arms"][1]["points"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&private_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // Scan every file under <repo>/.ata/ (excluding the baseline object itself).
+    let baseline_obj_path = fixture
+        .root
+        .join(".ata/objects")
+        .join(&baseline_digest[7..]);
+    let mut ata_files = Vec::new();
+    collect_files(&fixture.root.join(".ata"), &mut ata_files);
+    assert!(!ata_files.is_empty());
+    let key_dir_str = fixture.key.to_str().unwrap();
+    for path in ata_files {
+        if path == baseline_obj_path {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        for withheld in &held_out_ids {
+            assert!(
+                !text.contains(withheld),
+                "withheld scenario_id {withheld} leaked into {}",
+                path.display()
+            );
+        }
+        assert!(
+            !text.contains(".private"),
+            "private path leaked into {}",
+            path.display()
+        );
+        assert!(
+            !text.contains(&private_key),
+            "private key {private_key} leaked into {}",
+            path.display()
+        );
+        assert!(
+            !text.contains(key_dir_str),
+            "key_dir leaked into {}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn failing_external_check_rejects_matching_port() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    install_verifier_fixture(
+        &fixture,
+        r#"
+import json, sys
+sys.stdin.read()
+print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
+"#,
+        None,
+    );
+    let mut runtime = fixture.runtime("rust-pyo3");
+    runtime
+        .api()
+        .record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+    let policy = json!({
+        "schema": "urn:ata-protocol:schema:policy:0",
+        "scope": "textkit",
+        "version": 1,
+        "held_out": 2,
+        "checks": {
+            "lint": {
+                "kind": "x-lint",
+                "verifier": "port-checker",
+                "scenarios": "selection",
+                "bound": ["manifest", "prepared.words"]
+            }
+        }
+    });
+    approve_policy(&mut runtime, "textkit", &policy);
+
+    let gate = runtime.api().gate(unit("textkit")).unwrap();
+    assert!(!gate.event.passed);
+    let status = runtime
+        .api()
+        .status(StatusRequest {
+            unit: Some("textkit".into()),
+        })
+        .unwrap();
+    assert_eq!(status.units[0].status, UnitStatus::Recorded);
+}
+
+#[test]
+fn passing_differential_external_check_never_clears_behavioral_mismatch() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    install_verifier_fixture(&fixture, VERIFIER_SCRIPT_OK, None);
+    let mut runtime = fixture.runtime("rust-pyo3");
+    runtime
+        .api()
+        .record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+    let policy = json!({
+        "schema": "urn:ata-protocol:schema:policy:0",
+        "scope": "textkit",
+        "version": 1,
+        "held_out": 1,
+        "checks": {
+            "ext-diff": {
+                "kind": "differential",
+                "verifier": "port-checker",
+                "scenarios": "selection",
+                "bound": ["manifest", "baseline-set"]
+            }
+        }
+    });
+    approve_policy(&mut runtime, "textkit", &policy);
+
+    let words = fixture.out.join("python/textkit/words.py");
+    let orig = fs::read_to_string(&words).unwrap();
+    fs::write(
+        &words,
+        format!("{orig}\ndef slugify(*args, **kwargs):\n    return 'mismatch'\n"),
+    )
+    .unwrap();
+
+    let gate = runtime.api().gate(unit("textkit")).unwrap();
+    assert!(!gate.event.passed);
+    let report_hex = &gate.event.report.as_deref().unwrap()[7..];
+    let report = parse_strict(
+        &fs::read_to_string(fixture.root.join(".ata/objects").join(report_hex)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["items"][0]["status"], "pass");
+    let status = runtime
+        .api()
+        .status(StatusRequest {
+            unit: Some("textkit".into()),
+        })
+        .unwrap();
+    assert_eq!(status.units[0].status, UnitStatus::Recorded);
+}
+
+#[test]
+fn invalid_verifier_fails_gate_and_mutated_verifier_invalidates_verified() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    install_verifier_fixture(
+        &fixture,
+        "import sys; sys.stdin.read(); print('{bad')\n",
+        None,
+    );
+    let mut runtime = fixture.runtime("rust-pyo3");
+    runtime
+        .api()
+        .record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+    let policy = json!({
+        "schema": "urn:ata-protocol:schema:policy:0",
+        "scope": "textkit",
+        "version": 1,
+        "held_out": 2,
+        "checks": {
+            "port-check": {
+                "kind": "x-port-check",
+                "verifier": "port-checker",
+                "scenarios": "selection",
+                "bound": ["manifest", "prepared.words"]
+            }
+        }
+    });
+    approve_policy(&mut runtime, "textkit", &policy);
+
+    // Invalid verifier output fails the gate cleanly.
+    let failed_gate = runtime.api().gate(unit("textkit")).unwrap();
+    assert!(!failed_gate.event.passed);
+    let report_hex = &failed_gate.event.report.as_deref().unwrap()[7..];
+    let failed_report = parse_strict(
+        &fs::read_to_string(fixture.root.join(".ata/objects").join(report_hex)).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(failed_report["items"][0]["status"], "not-run");
+
+    // Restore valid verifier and pass the gate.
+    let verifier_path = fixture.tools.join(TOOL).join("verifier.py");
+    fs::write(&verifier_path, VERIFIER_SCRIPT_OK).unwrap();
+    let passed_gate = runtime.api().gate(unit("textkit")).unwrap();
+    assert!(passed_gate.event.passed, "{:?}", passed_gate.event.reasons);
+    assert_eq!(
+        runtime
+            .api()
+            .status(StatusRequest {
+                unit: Some("textkit".into()),
+            })
+            .unwrap()
+            .units[0]
+            .status,
+        UnitStatus::Verified
+    );
+
+    let tool = Tool::load(fixture.tools.join(TOOL).join(MANIFEST_FILE), TOOL.into()).unwrap();
+    let target = tool.target(ToolSession {
+        root: fixture.root.clone(),
+        out: fixture.out.clone(),
+        original: "original".into(),
+        target: "rust-pyo3".into(),
+    });
+    let before_digest = target.verifiers().unwrap()[0].digest.clone();
+
+    // Mutating the verifier implementation file invalidates Verified and changes verifier digest.
+    fs::write(&verifier_path, format!("{VERIFIER_SCRIPT_OK}# modified\n")).unwrap();
+    let after_digest = target.verifiers().unwrap()[0].digest.clone();
+    assert_ne!(before_digest, after_digest);
+    let status = runtime
+        .api()
+        .status(StatusRequest {
+            unit: Some("textkit".into()),
+        })
+        .unwrap();
+    assert_eq!(status.units[0].status, UnitStatus::Recorded);
+    assert!(
+        status.units[0]
+            .reasons
+            .iter()
+            .any(|r| r.contains("target revision changed since gate")),
+        "{:?}",
+        status.units[0].reasons
+    );
+}
+
+#[test]
+fn policy_update_invalidates_prior_passing_gate() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    install_verifier_fixture(&fixture, VERIFIER_SCRIPT_OK, None);
+    let mut runtime = fixture.runtime("rust-pyo3");
+    runtime
+        .api()
+        .record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+    let v1 = json!({
+        "schema": "urn:ata-protocol:schema:policy:0",
+        "scope": "textkit",
+        "version": 1,
+        "held_out": 2
+    });
+    approve_policy(&mut runtime, "textkit", &v1);
+    assert!(runtime.api().gate(unit("textkit")).unwrap().event.passed);
+    assert_eq!(
+        runtime
+            .api()
+            .status(StatusRequest {
+                unit: Some("textkit".into()),
+            })
+            .unwrap()
+            .units[0]
+            .status,
+        UnitStatus::Verified
+    );
+
+    let v2 = json!({
+        "schema": "urn:ata-protocol:schema:policy:0",
+        "scope": "textkit",
+        "version": 2,
+        "held_out": 1
+    });
+    approve_policy(&mut runtime, "textkit", &v2);
+    let status = runtime
+        .api()
+        .status(StatusRequest {
+            unit: Some("textkit".into()),
+        })
+        .unwrap();
+    assert_eq!(status.units[0].status, UnitStatus::Recorded);
+    assert!(
+        status.units[0]
+            .reasons
+            .iter()
+            .any(|r| r.contains("policy changed since gate")),
+        "{:?}",
+        status.units[0].reasons
     );
 }
