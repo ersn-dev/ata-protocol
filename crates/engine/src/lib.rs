@@ -39,7 +39,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use ata_types::{
     json::serde_json::{Value as Json, json},
-    protocol::{Check, Recording, RoleError, RoleIdentity, SourceRole, TargetRole},
+    protocol::{
+        Check, ComponentIdentity, EvidenceItem, Recording, RoleError, RoleIdentity, SourceRole,
+        TargetRole, VerifierCheckRequest,
+    },
     scenario::{ExecutionReply, Scenario},
 };
 
@@ -257,6 +260,20 @@ impl TargetRole for ToolTarget {
     fn check(&mut self, _unit: String, _revision: String) -> Result<Vec<Check>, RoleError> {
         Ok(Vec::new())
     }
+
+    fn verifiers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
+        self.manifest.verifiers().map_err(failure)
+    }
+
+    fn run_check(
+        &mut self,
+        unit: String,
+        revision: String,
+        request: VerifierCheckRequest,
+    ) -> Result<EvidenceItem, RoleError> {
+        self.execute_check(unit, revision, &request)
+            .map_err(failure)
+    }
 }
 
 impl ToolTarget {
@@ -308,6 +325,29 @@ impl ToolTarget {
             return Err("target revision changed after prepare".into());
         }
         Ok(())
+    }
+
+    fn execute_check(
+        &self,
+        unit: String,
+        revision: String,
+        request: &VerifierCheckRequest,
+    ) -> Result<EvidenceItem, String> {
+        let prepared = self
+            .prepared
+            .as_ref()
+            .filter(|p| p.unit == unit && p.revision == revision)
+            .ok_or("target revision was not prepared for this unit")?;
+        self.ensure_revision(prepared)?;
+        let item =
+            self.manifest
+                .run_verifier(&unit, &self.session.out, &prepared.output, request)?;
+        // Reinspect the prebuilt workspace: a file added or changed during verifier
+        // execution invalidates the run, just as during replay.
+        if self.inspect(unit)?.revision != prepared.revision {
+            return Err("target revision changed after prepare".into());
+        }
+        Ok(item)
     }
 }
 

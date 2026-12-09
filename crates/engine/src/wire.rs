@@ -27,6 +27,19 @@ pub(crate) fn name(value: &str) -> bool {
     bytes.next().is_some_and(initial) && bytes.all(|byte| initial(byte) || b"._-".contains(&byte))
 }
 
+pub(crate) fn is_extension_name(value: &str) -> bool {
+    value.strip_prefix("x-").is_some_and(name)
+}
+
+pub(crate) fn is_digest(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
 pub(crate) fn fields<'a>(
     json: &'a Json,
     required: &[&str],
@@ -42,7 +55,7 @@ pub(crate) fn fields<'a>(
     for key in object.keys() {
         if !(required.contains(&key.as_str())
             || optional.contains(&key.as_str())
-            || extensions && key.strip_prefix("x-").is_some_and(name))
+            || extensions && is_extension_name(key))
         {
             return Err(format!("unexpected member {key:?}"));
         }
