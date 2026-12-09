@@ -16,7 +16,7 @@ use ata_store_fs::FsStore;
 use ata_types::{
     api::{
         DecideRequest, ErrorCode, GateResponse, InitRequest, KernelApi, ProposalRequest,
-        ProposeRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
+        ProposeRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus, UserDecisionApi,
     },
     compare::{DiffKind, Status},
     contract::Category,

@@ -1034,3 +1034,52 @@ fn open_plan_and_failed_init_do_not_create_state_directory() {
     );
     assert!(!fixture.root.join(".ata").exists());
 }
+
+#[test]
+fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    fixture.install_tool(false);
+    let mut runtime = fixture.runtime("rust-pyo3");
+    runtime.api().record(RecordRequest { units: None }).unwrap();
+
+    // Propose a contract so the unit enters review.
+    let baseline = runtime.api().baseline(unit("textkit")).unwrap();
+    let sid = baseline.scenarios[0].scenario_id.clone();
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:0",
+        "scope": "textkit",
+        "version": 1,
+        "compare": {"key_order": true, "messages": true},
+        "rules": {
+            "allow": {
+                "category": "may-differ",
+                "selector": {"scenario": sid, "path": "after-call:$.result.ok"}
+            }
+        }
+    });
+    runtime
+        .api()
+        .propose(ProposeRequest {
+            unit: "textkit".into(),
+            contract: contract.to_string(),
+            reason: "trigger review phase".into(),
+        })
+        .unwrap();
+
+    // `into_api()` must hand the orchestrator an agent-restricted handle that enforces review guards.
+    let mut api = runtime.into_api();
+    assert_eq!(api.discover().unwrap_err().code, ErrorCode::ReviewRequired);
+    assert_eq!(
+        api.record(RecordRequest {
+            units: Some(vec!["textkit".into()])
+        })
+        .unwrap_err()
+        .code,
+        ErrorCode::ReviewRequired
+    );
+    assert_eq!(
+        api.gate(unit("textkit")).unwrap_err().code,
+        ErrorCode::ReviewRequired
+    );
+}

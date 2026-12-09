@@ -160,14 +160,6 @@ impl KernelApi for MemoryKernel {
         panic!("the orchestrator does not review decisions")
     }
 
-    fn decide(&mut self, _: DecideRequest) -> Result<DecideResponse, ApiError> {
-        panic!("the orchestrator must never decide")
-    }
-
-    fn recover(&mut self) -> Result<RecoverResponse, ApiError> {
-        panic!("the orchestrator must never recover")
-    }
-
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError> {
         let mut repo = self.repo.borrow_mut();
         let actual = repo.ports[&request.unit];

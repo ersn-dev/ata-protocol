@@ -2303,3 +2303,103 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
     );
     assert_eq!(h.status().status, UnitStatus::Discovered);
 }
+
+#[test]
+fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_decisions() {
+    let mut h = Harness::new();
+    let baseline = h.record().recorded.remove(0).baseline;
+    let id = h.propose(&contract(1, json!({}))).unwrap();
+
+    // Even a Kernel constructed directly for the agent channel refuses user-only decide/recover.
+    let mut agent = Kernel::new_agent(
+        Box::new(Source {
+            revision: h.source_revision.clone(),
+            values: h.original.clone(),
+            rejected: h.original_rejected.clone(),
+            received: h.original_received.clone(),
+            scenario_change: h.scenario_change.clone(),
+        }),
+        Box::new(Target {
+            prepare_fails: h.prepare_fails.clone(),
+            revision: h.target_revision.clone(),
+            values: h.ported.clone(),
+            extra_port: h.extra_port.clone(),
+            port: h.port.clone(),
+            check: None,
+        }),
+        Box::new(BuiltinComparator),
+        Box::new(h.store.clone()),
+        Box::new(|| AT.to_owned()),
+    );
+
+    let reviewed = agent
+        .proposal(ProposalRequest {
+            proposal: id.clone(),
+        })
+        .unwrap();
+    assert_eq!(
+        agent
+            .decide(DecideRequest {
+                proposal: id.clone(),
+                proposal_digest: reviewed.proposal_digest,
+                approve: true,
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(agent.recover().unwrap_err().code, ErrorCode::InvalidRequest);
+
+    // During pending review, AgentKernelApi work methods enforce ReviewRequired.
+    assert_eq!(
+        agent.agent_discover().unwrap_err().code,
+        ErrorCode::ReviewRequired
+    );
+    assert_eq!(
+        agent
+            .agent_record(RecordRequest { units: None })
+            .unwrap_err()
+            .code,
+        ErrorCode::ReviewRequired
+    );
+    assert_eq!(
+        agent.agent_scaffold(request()).unwrap_err().code,
+        ErrorCode::ReviewRequired
+    );
+    assert_eq!(
+        agent.agent_gate(request()).unwrap_err().code,
+        ErrorCode::ReviewRequired
+    );
+
+    // AgentKernelApi::agent_propose and agent_status remain available in review without leaking digests.
+    let summary = agent
+        .agent_propose(ProposeRequest {
+            unit: UNIT.into(),
+            contract: contract(1, json!({})),
+            reason: "agent proposal in review".into(),
+        })
+        .unwrap();
+    assert_eq!(summary.action, Action::SetContract);
+    let statuses = agent.agent_status(StatusRequest { unit: None }).unwrap();
+    assert!(statuses[0].review);
+
+    // Approve via the user channel, then verify sanitized errors and redacted gate responses.
+    h.approve(&id);
+    h.prepare_fails.set(true);
+    let err = agent.agent_verify(request()).unwrap_err();
+    assert_eq!(err.code, ErrorCode::RoleFailure);
+    assert!(!err.message.contains("build failed"));
+    assert!(!agent.agent_gate(request()).unwrap().passed);
+
+    h.prepare_fails.set(false);
+    h.store.0.borrow_mut().objects.remove(&baseline);
+    let err = agent.agent_verify(request()).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidStateFile);
+    assert!(!err.message.contains(&baseline));
+
+    h.store.0.borrow_mut().locked = true;
+    let err = agent.agent_gate(request()).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Locked);
+    assert!(!err.message.contains("held"));
+    h.store.0.borrow_mut().locked = false;
+}
