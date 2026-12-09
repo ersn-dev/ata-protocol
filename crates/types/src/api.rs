@@ -161,8 +161,8 @@ pub struct ScaffoldResponse {
 pub struct VerifyResponse {
     /// Revision prepared and run.
     pub target_revision: String,
-    /// The baseline set compared against.
-    pub baseline: String,
+    /// The baseline set compared against, absent for purely baseline-free scopes.
+    pub baseline: Option<String>,
     /// The active approved contract, absent for the implicit all-preserve contract.
     pub contract: Option<String>,
     /// Point-keyed comparison.

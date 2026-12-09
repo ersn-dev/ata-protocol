@@ -1,0 +1,286 @@
+{
+  "$comment": "Conformance vectors for the Scenario Engine request and reply protocol (ADR-018, urn:ata-protocol:schema:engine-request:0). Requests must exclude baselines, expectations, held-out labels, and comparison policy. Replies must be either an ok object with observations/failures (no unassigned/duplicate failure IDs and no scenario with both observations and a failure) or a structured command error.",
+  "requests": [
+    {
+      "name": "valid batch request on original side",
+      "valid": true,
+      "request": {
+        "schema": "urn:ata-protocol:schema:engine-request:0",
+        "side": "original",
+        "scenarios": [
+          {
+            "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "body": {
+              "steps": [{"action": "call", "input": 1}],
+              "points": {"after-call": {"after_step": 0, "components": ["result"]}}
+            }
+          }
+        ],
+        "slots": {},
+        "bindings": {"files": {"engine": "/tools/calc/engine.py"}, "lock_files": {}, "artifacts": {}},
+        "driver": {
+          "name": "python-function",
+          "version": "0.1.0",
+          "execution": "batch",
+          "command": ["/usr/bin/python3", "/drivers/python-function/driver.py"],
+          "cwd": "/tools/calc",
+          "root": "/repo",
+          "slots": {"observations": ["result"]},
+          "bindings": {"files": {"driver": "/drivers/python-function/driver.py"}, "lock_files": {}, "artifacts": {}}
+        }
+      }
+    },
+    {
+      "name": "valid sequence request on port side with x- extension",
+      "valid": true,
+      "request": {
+        "schema": "urn:ata-protocol:schema:engine-request:0",
+        "side": "port",
+        "scenarios": [
+          {
+            "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "body": {
+              "steps": [{"action": "http", "method": "GET", "path": "/health"}],
+              "points": {"after-get": {"after_step": 0, "components": ["result"]}}
+            }
+          }
+        ],
+        "slots": {"timeout_ms": 5000},
+        "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
+        "driver": {
+          "name": "http-sequence",
+          "version": "0.1.0",
+          "execution": "sequence",
+          "command": ["/usr/bin/python3", "/drivers/http-sequence/driver.py"],
+          "cwd": "/tools/http",
+          "root": "/repo/out",
+          "slots": {"observations": ["result"]},
+          "bindings": {"files": {}, "lock_files": {}, "artifacts": {"bin": "/repo/out/server"}}
+        },
+        "x-trace": "engine-conformance"
+      }
+    },
+    {
+      "name": "invalid schema identifier",
+      "valid": false,
+      "request": {
+        "schema": "urn:ata-protocol:schema:engine-request:draft-0",
+        "side": "original",
+        "scenarios": [],
+        "slots": {},
+        "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
+        "driver": {
+          "name": "python-function",
+          "version": "0.1.0",
+          "execution": "batch",
+          "command": ["/usr/bin/python3"],
+          "cwd": "/tools/calc",
+          "root": "/repo",
+          "slots": {},
+          "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
+        }
+      }
+    },
+    {
+      "name": "invalid side value",
+      "valid": false,
+      "request": {
+        "schema": "urn:ata-protocol:schema:engine-request:0",
+        "side": "target",
+        "scenarios": [],
+        "slots": {},
+        "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
+        "driver": {
+          "name": "python-function",
+          "version": "0.1.0",
+          "execution": "batch",
+          "command": ["/usr/bin/python3"],
+          "cwd": "/tools/calc",
+          "root": "/repo",
+          "slots": {},
+          "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
+        }
+      }
+    },
+    {
+      "name": "empty driver command is rejected",
+      "valid": false,
+      "request": {
+        "schema": "urn:ata-protocol:schema:engine-request:0",
+        "side": "port",
+        "scenarios": [],
+        "slots": {},
+        "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
+        "driver": {
+          "name": "python-function",
+          "version": "0.1.0",
+          "execution": "batch",
+          "command": [],
+          "cwd": "/tools/calc",
+          "root": "/repo/out",
+          "slots": {},
+          "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
+        }
+      }
+    },
+    {
+      "name": "confidentiality violation: baseline member forbidden in engine request",
+      "valid": false,
+      "request": {
+        "schema": "urn:ata-protocol:schema:engine-request:0",
+        "side": "port",
+        "scenarios": [],
+        "slots": {},
+        "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
+        "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "driver": {
+          "name": "python-function",
+          "version": "0.1.0",
+          "execution": "batch",
+          "command": ["/usr/bin/python3"],
+          "cwd": "/tools/calc",
+          "root": "/repo/out",
+          "slots": {},
+          "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
+        }
+      }
+    }
+  ],
+  "replies": [
+    {
+      "name": "valid ok reply with observation",
+      "valid": true,
+      "assigned": [
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      ],
+      "reply": {
+        "ok": {
+          "observations": [
+            {
+              "schema": "urn:ata-protocol:schema:scenario:0",
+              "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "point": "after-call",
+              "observation": {"result": {"ok": 2}}
+            }
+          ],
+          "failures": []
+        }
+      }
+    },
+    {
+      "name": "valid ok reply with disjoint observation and scenario failure",
+      "valid": true,
+      "assigned": [
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      ],
+      "reply": {
+        "ok": {
+          "observations": [
+            {
+              "schema": "urn:ata-protocol:schema:scenario:0",
+              "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "point": "after-call",
+              "observation": {"result": {"ok": 2}}
+            }
+          ],
+          "failures": [
+            {
+              "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+              "reason": "connection reset"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "valid structured command error reply",
+      "valid": true,
+      "assigned": [
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      ],
+      "reply": {
+        "error": {
+          "code": "driver-crashed",
+          "message": "driver exited unexpectedly"
+        }
+      }
+    },
+    {
+      "name": "invalid reply containing both ok and error",
+      "valid": false,
+      "assigned": [
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      ],
+      "reply": {
+        "ok": {"observations": [], "failures": []},
+        "error": {"code": "conflict", "message": "both branches"}
+      }
+    },
+    {
+      "name": "invalid reply with failure for unassigned scenario",
+      "valid": false,
+      "assigned": [
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      ],
+      "reply": {
+        "ok": {
+          "observations": [],
+          "failures": [
+            {
+              "scenario_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "reason": "unassigned"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "invalid reply with duplicate failure id",
+      "valid": false,
+      "assigned": [
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      ],
+      "reply": {
+        "ok": {
+          "observations": [],
+          "failures": [
+            {
+              "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "reason": "first"
+            },
+            {
+              "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "reason": "second"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "invalid reply with both observation and failure for same scenario",
+      "valid": false,
+      "assigned": [
+        "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      ],
+      "reply": {
+        "ok": {
+          "observations": [
+            {
+              "schema": "urn:ata-protocol:schema:scenario:0",
+              "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "point": "after-call",
+              "observation": {"result": {"ok": 2}}
+            }
+          ],
+          "failures": [
+            {
+              "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "reason": "conflicting"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

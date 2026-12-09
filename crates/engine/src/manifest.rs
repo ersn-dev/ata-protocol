@@ -22,7 +22,8 @@ use crate::{
     wire::{self, Argv},
 };
 
-const SCHEMA: &str = "urn:ata-protocol:schema:manifest:draft-0";
+const SCHEMA: &str = "urn:ata-protocol:schema:manifest:0";
+const DRAFT_SCHEMA: &str = "urn:ata-protocol:schema:manifest:draft-0";
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(300);
 const CONTEXT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -84,6 +85,12 @@ pub(crate) struct Engine {
 
 type Bindings = BTreeMap<String, PathBuf>;
 
+/// Validated `prepare` operation output: workspace-relative artifacts and optional `port_artifact`.
+pub(crate) struct PreparedOutput {
+    pub(crate) artifacts: Bindings,
+    pub(crate) port_artifact: Option<String>,
+}
+
 impl Manifest {
     pub(crate) fn read(path: PathBuf, expected: &str) -> Result<Self, String> {
         let json = wire::parse(&wire::read(&path)?)?;
@@ -101,7 +108,7 @@ impl Manifest {
             &["lock_files", "required_commands"],
             true,
         )?;
-        if fields["schema"] != SCHEMA {
+        if fields["schema"] != SCHEMA && fields["schema"] != DRAFT_SCHEMA {
             return Err("unsupported tool manifest schema".into());
         }
         if fields["name"] != expected || !wire::name(expected) {
@@ -211,14 +218,32 @@ impl Manifest {
         Ok(reply)
     }
 
-    pub(crate) fn prepare(&self, session: &Json, unit: &str) -> Result<Bindings, String> {
+    pub(crate) fn prepare(&self, session: &Json, unit: &str) -> Result<PreparedOutput, String> {
         let reply = self.invoke("prepare", &self.prepare, session, Some(unit))?;
-        let result = wire::fields(&reply, &["artifacts"], &[], true)?;
+        let result = wire::fields(&reply, &["artifacts"], &["port_artifact"], true)?;
         let artifacts = bindings(&result["artifacts"], None)?;
         if artifacts.is_empty() {
             return Err("prepare must return artifact file paths relative to out".into());
         }
-        Ok(artifacts)
+        let port_artifact = match result.get("port_artifact") {
+            None => None,
+            Some(value) => {
+                let key = wire::text(value, "prepare port_artifact")?;
+                if !wire::name(key) {
+                    return Err(format!("invalid prepare port_artifact name {key:?}"));
+                }
+                if !artifacts.contains_key(key) {
+                    return Err(format!(
+                        "prepare port_artifact {key:?} does not name a prepared artifact"
+                    ));
+                }
+                Some(key.to_owned())
+            }
+        };
+        Ok(PreparedOutput {
+            artifacts,
+            port_artifact,
+        })
     }
 
     /// Run the tool's `plan` operation and return its validated `ok` payload.
@@ -390,13 +415,13 @@ impl Manifest {
     pub(crate) fn target_revision(
         &self,
         out: &Path,
-        artifacts: &Bindings,
+        prepared: &PreparedOutput,
     ) -> Result<String, String> {
         let mut bound = BTreeMap::new();
         hash_bindings(&mut bound, &self.files, None, "file.")?;
         hash_bindings(&mut bound, &self.locks, None, "lock.")?;
         let base = canonicalize(out)?;
-        for (key, relative) in artifacts {
+        for (key, relative) in &prepared.artifacts {
             let path = canonicalize(&base.join(relative))?;
             if !path.starts_with(&base) {
                 return Err(format!(
@@ -406,8 +431,17 @@ impl Manifest {
             }
             bound.insert(format!("prepared.{key}"), byte_digest(&path)?);
         }
+        if let Some(key) = &prepared.port_artifact {
+            let digest = bound
+                .get(&format!("prepared.{key}"))
+                .cloned()
+                .ok_or_else(|| {
+                    format!("prepare port_artifact {key:?} does not name a prepared artifact")
+                })?;
+            bound.insert("port-artifact".into(), digest);
+        }
         wire::json_digest(
-            &json!({"engine":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact-paths":artifacts}),
+            &json!({"engine":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact-paths":prepared.artifacts}),
         )
     }
 }

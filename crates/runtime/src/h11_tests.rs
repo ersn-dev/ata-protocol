@@ -226,7 +226,9 @@ fn d2_fabricated_value_fails_comparison_and_spares_other_tools() {
         // Attempts match the reply; only the comparison can see the wrong value.
         assert_eq!(reasons(&event), MISMATCH);
     }
+    // Reset both repository state and local enrollment to start a fresh session on the same files.
     fs::remove_dir_all(fixture.root.join(".ata")).unwrap();
+    fs::remove_dir_all(&fixture.key).unwrap();
     assert_eq!(passed(&fixture.gate("h11-calc-builtin")), [true, true]);
 }
 

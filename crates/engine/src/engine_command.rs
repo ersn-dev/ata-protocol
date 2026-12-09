@@ -87,21 +87,22 @@ impl Invocation<'_> {
         let label = format!("engine {}", engine.name);
         let output = operation::run(&mut process, &label, request, TIMEOUT, None)?;
         let mut reply = manifest::reply(&label, &output)?;
-        // The engine forwards the driver's `initialize` result verbatim, and the host applies
-        // the built-in exchange's negotiation check to it. A forged result passes; a driver
-        // the manifest does not describe is refused as it would be without an engine.
-        let negotiated = reply
+        // When the engine forwards the driver's `initialize` result (`x-driver-initialize`),
+        // apply the built-in exchange's negotiation check to it. The accepted ADR-018 protocol
+        // does not require this extension member, so compliant engines omitting it are accepted.
+        if let Some(negotiated) = reply
             .as_object_mut()
             .and_then(|members| members.remove(NEGOTIATION))
-            .ok_or_else(|| format!("{label} reply must forward the driver's {NEGOTIATION}"))?;
-        driver::negotiation(
-            &negotiated,
-            &driver.name,
-            &driver.version,
-            &driver.execution,
-            &driver.observations,
-        )
-        .map_err(|err| format!("{label}: driver initialize: {err}"))?;
+        {
+            driver::negotiation(
+                &negotiated,
+                &driver.name,
+                &driver.version,
+                &driver.execution,
+                &driver.observations,
+            )
+            .map_err(|err| format!("{label}: driver initialize: {err}"))?;
+        }
         let reply = decode(reply).map_err(|err| format!("{label} reply: {err}"))?;
         if let Some(log) = log {
             log.check(scenarios, &reply)?;
@@ -248,5 +249,32 @@ mod tests {
                 .unwrap_err()
                 .contains("unassigned scenario other was attempted")
         );
+    }
+
+    #[test]
+    fn engine_reply_conformance_vectors_agree_with_decoder() {
+        let fixtures =
+            wire::parse(include_str!("../../../conformance/engine/cases.json").as_bytes()).unwrap();
+        for case in fixtures["replies"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let valid = case["valid"].as_bool().unwrap();
+            let assigned: BTreeSet<&str> = case["assigned"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_str().unwrap())
+                .collect();
+            let raw = case["reply"].to_string();
+            let is_error_envelope = case["reply"].get("error").is_some()
+                && case["reply"].get("ok").is_none()
+                && case["reply"].as_object().unwrap().len() == 1;
+            let result = manifest::reply("engine", raw.as_bytes())
+                .and_then(|ok| crate::batch::decode(ok, &assigned));
+            if valid && !is_error_envelope {
+                assert!(result.is_ok(), "{name}: {:?}", result.err());
+            } else {
+                assert!(result.is_err(), "{name}: expected error");
+            }
+        }
     }
 }

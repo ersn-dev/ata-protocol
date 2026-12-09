@@ -1,5 +1,5 @@
 {
-  "schema": "urn:ata-protocol:schema:manifest:draft-0",
+  "schema": "urn:ata-protocol:schema:manifest:0",
   "name": "inc-fixture",
   "version": "0.1.0",
   "operations": {

@@ -876,3 +876,93 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
     assert_eq!(gate.counts["differs-as-allowed"], 1);
     assert_eq!(gate.counts["meets-requirement"], 1);
 }
+
+#[test]
+fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    fixture.install_tool(true);
+    let mut runtime = fixture.runtime("rust-pyo3");
+    // Do NOT call `record`: the unit stays at `Discovered` with zero baseline.
+    let new_req = Scenario::from_body(json!({
+        "steps": [{
+            "action": "call",
+            "input": {"$map": [["fn", "slugify"], ["args", ["brand-new"]]]}
+        }],
+        "points": {
+            "after-call": {
+                "after_step": 0,
+                "components": ["result", "args_after", "stdout", "x-kwargs-after"]
+            }
+        }
+    }))
+    .unwrap();
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:0",
+        "scope": "textkit",
+        "version": 1,
+        "compare": {"key_order": true, "messages": true},
+        "x-scenarios": [new_req.to_json()],
+        "rules": {
+            "brand-new-req": {
+                "category": "new-requirement",
+                "selector": {"scenario": new_req.scenario_id, "path": "after-call:$"},
+                "expected": {
+                    "result": {"ok": "brand-new"},
+                    "args_after": ["brand-new"],
+                    "stdout": {"$bytes": ""},
+                    "x-kwargs-after": {"$map": []}
+                }
+            }
+        }
+    });
+    let proposal = runtime
+        .api()
+        .propose(ProposeRequest {
+            unit: "textkit".into(),
+            contract: contract.to_string(),
+            reason: "zero-baseline requirement".into(),
+        })
+        .unwrap()
+        .proposal;
+    let reviewed = runtime
+        .api()
+        .proposal(ProposalRequest {
+            proposal: proposal.id.clone(),
+        })
+        .unwrap();
+    runtime
+        .api()
+        .decide(DecideRequest {
+            proposal: proposal.id,
+            proposal_digest: reviewed.proposal_digest,
+            approve: true,
+        })
+        .unwrap();
+
+    // Context and verify work without any baseline recorded.
+    let ctx = runtime.context(unit("textkit")).unwrap();
+    assert_eq!(ctx["status"], "discovered");
+    assert!(ctx["items"].as_array().unwrap().iter().any(|item| {
+        item["category"] == "ata/contract"
+            && item["contract"]
+                == json!({"category": "new-requirement", "result": "meets-requirement"})
+    }));
+    let verify = runtime.api().verify(unit("textkit")).unwrap();
+    assert!(verify.baseline.is_none());
+    assert!(verify.report.no_mismatch());
+
+    // Gate passes without baseline and transitions unit directly from Discovered -> Verified.
+    let gate = runtime.api().gate(unit("textkit")).unwrap().event;
+    assert!(gate.passed, "{:?}", gate.reasons);
+    assert!(gate.baseline.is_none());
+    assert!(gate.source_revision.is_none());
+    assert_eq!(gate.counts["meets-requirement"], 1);
+    let status = runtime
+        .api()
+        .status(StatusRequest {
+            unit: Some("textkit".into()),
+        })
+        .unwrap();
+    assert_eq!(status.units[0].status, UnitStatus::Verified);
+}

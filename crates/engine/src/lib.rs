@@ -83,7 +83,7 @@ pub struct ToolTarget {
 struct Prepared {
     unit: String,
     revision: String,
-    artifacts: std::collections::BTreeMap<String, PathBuf>,
+    output: manifest::PreparedOutput,
 }
 
 impl Tool {
@@ -218,6 +218,7 @@ impl TargetRole for ToolTarget {
         self.inspect(unit)
             .map(|prepared| {
                 prepared
+                    .output
                     .artifacts
                     .into_values()
                     .map(|path| {
@@ -260,16 +261,14 @@ impl TargetRole for ToolTarget {
 
 impl ToolTarget {
     fn inspect(&self, unit: String) -> Result<Prepared, String> {
-        let artifacts = self
+        let output = self
             .manifest
             .prepare(&self.session.operation_input()?, &unit)?;
-        let revision = self
-            .manifest
-            .target_revision(&self.session.out, &artifacts)?;
+        let revision = self.manifest.target_revision(&self.session.out, &output)?;
         Ok(Prepared {
             unit,
             revision,
-            artifacts,
+            output,
         })
     }
 
@@ -304,7 +303,7 @@ impl ToolTarget {
         self.manifest.ensure_current()?;
         let actual = self
             .manifest
-            .target_revision(&self.session.out, &prepared.artifacts)?;
+            .target_revision(&self.session.out, &prepared.output)?;
         if actual != prepared.revision {
             return Err("target revision changed after prepare".into());
         }

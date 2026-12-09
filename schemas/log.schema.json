@@ -131,7 +131,14 @@
       },
       "if": { "properties": { "passed": { "const": true } } },
       "then": {
-        "required": ["baseline", "source_revision", "target_revision", "plan", "observations", "report"],
+        "required": ["target_revision", "plan", "observations", "report"],
+        "oneOf": [
+          { "required": ["baseline", "source_revision"] },
+          {
+            "required": ["contract"],
+            "not": { "anyOf": [{ "required": ["baseline"] }, { "required": ["source_revision"] }] }
+          }
+        ],
         "properties": { "reasons": { "maxItems": 0 } }
       },
       "else": { "properties": { "reasons": { "minItems": 1 } } }

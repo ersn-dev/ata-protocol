@@ -9,6 +9,7 @@
     {"path": "state/cases.json", "class": "normative", "adrs": ["ADR-019", "ADR-021"]},
     {"path": "state/api.json", "class": "reference-transcript", "adrs": ["ADR-022"], "schema": "schemas/api.schema.json"},
     {"path": "agent-context/cases.json", "class": "reference-transcript", "adrs": ["ADR-028"], "schema": "schemas/agent-context.schema.json"},
+    {"path": "engine/cases.json", "class": "normative", "adrs": ["ADR-018"]},
     {"path": "e2e/", "class": "reference-transcript", "adrs": ["ADR-019", "ADR-021", "ADR-022"]}
   ]
 }

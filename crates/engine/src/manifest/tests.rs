@@ -307,3 +307,94 @@ fn lexical_command_file_is_the_one_bound_and_executed() {
         json!({"text": ["bound"]})
     );
 }
+
+#[test]
+fn prepare_port_artifact_is_validated_and_bound_in_target_revision() {
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("out");
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("a.bin"), b"artifact-a").unwrap();
+    fs::write(out.join("b.bin"), b"artifact-b").unwrap();
+
+    let path = temp.path().join(MANIFEST_FILE);
+    let mut manifest =
+        wire::parse(include_str!("../../../../tools/h11-calc/ata-tool.json").as_bytes()).unwrap();
+    manifest["files"]["prep"] = json!("prep.py");
+    manifest["operations"]["prepare"]["command"] = json!(["python3", "prep.py"]);
+    for relative in manifest["files"].as_object().unwrap().values() {
+        let rel = relative.as_str().unwrap();
+        if !rel.starts_with("..") {
+            let file = temp.path().join(rel);
+            if let Some(parent) = file.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(&file, b"stub").unwrap();
+        }
+    }
+    manifest["files"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|_, v| !v.as_str().unwrap().starts_with(".."));
+    // Point drivers/engine at the local stub file so target_revision can hash every bound file.
+    manifest["components"]["drivers"]["original"]["files"] = json!(["prep"]);
+    manifest["components"]["drivers"]["original"]["command"] = json!(["python3", "prep.py"]);
+    manifest["components"]["drivers"]["port"]["files"] = json!(["prep"]);
+    manifest["components"]["drivers"]["port"]["command"] = json!(["python3", "prep.py"]);
+    manifest["components"]["drivers"]["port"]["slots"] = json!({"observations": ["result"]});
+    manifest["components"]["drivers"]["original"]["slots"] = json!({"observations": ["result"]});
+    manifest["components"]
+        .as_object_mut()
+        .unwrap()
+        .remove("engine");
+    manifest["components"]
+        .as_object_mut()
+        .unwrap()
+        .remove("engines");
+    fs::write(&path, manifest.to_string()).unwrap();
+
+    let prep = temp.path().join("prep.py");
+    let run_prepare = |reply: &str| {
+        fs::write(
+            &prep,
+            format!("import sys; sys.stdin.read(); print({reply:?})\n"),
+        )
+        .unwrap();
+        let tool = Tool::load(path.clone(), "h11-calc".into()).unwrap();
+        tool.0.prepare(&json!({}), "calc").map(|prepared| {
+            let rev = tool.0.target_revision(&out, &prepared).unwrap();
+            (prepared.port_artifact, rev)
+        })
+    };
+
+    let (none_port, rev_none) =
+        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin","b":"b.bin"}}}"#).unwrap();
+    assert_eq!(none_port, None);
+
+    let (port_a, rev_a) =
+        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin","b":"b.bin"},"port_artifact":"a"}}"#)
+            .unwrap();
+    assert_eq!(port_a.as_deref(), Some("a"));
+
+    let (port_b, rev_b) =
+        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin","b":"b.bin"},"port_artifact":"b"}}"#)
+            .unwrap();
+    assert_eq!(port_b.as_deref(), Some("b"));
+
+    // Designating port_artifact binds `port-artifact` into the target revision.
+    assert_ne!(rev_none, rev_a);
+    assert_ne!(rev_a, rev_b);
+
+    // Unknown or invalid port_artifact designations are refused.
+    assert!(
+        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin"},"port_artifact":"missing"}}"#)
+            .unwrap_err()
+            .contains("does not name a prepared artifact")
+    );
+    assert!(
+        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin"},"port_artifact":"BAD NAME"}}"#)
+            .unwrap_err()
+            .contains("invalid prepare port_artifact name")
+    );
+}
