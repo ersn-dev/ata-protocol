@@ -17,7 +17,7 @@ use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::{Comparator, CompareReport, CompareRequest};
 use ata_types::contract::Contract;
-use ata_types::json::digest;
+use ata_types::json::{digest, parse_strict, serde_json::Value as Json};
 use ata_types::policy::GatePolicy;
 use ata_types::protocol::{Recording, RoleError, SourceRole, TargetRole};
 use ata_types::scenario::Scenario;
@@ -28,7 +28,21 @@ use ata_types::state::{
 
 pub use agent::sanitize_agent_error;
 use context::Context;
-use gate::{Attempt, record_text};
+use gate::{Attempt, is_digest, record_text, record_texts};
+
+enum AgentHeldOut {
+    None,
+    Partitioned(BTreeSet<String>),
+    Unpartitioned,
+}
+
+struct ReplayOutcome {
+    status: Result<(), String>,
+    full_records: Option<String>,
+    public_records: Option<String>,
+    visible_report: CompareReport,
+    held_out_report: Option<CompareReport>,
+}
 use ledger::Ledger;
 use scope::{combined_plan, combined_scenarios, validate_contract_in_scope};
 
@@ -97,6 +111,7 @@ impl Kernel {
         &mut self,
         ctx: &Context,
         unit: &str,
+        filter_for_agent: bool,
         metadata: impl FnOnce(Option<&BaselineSet>, &Contract, &str) -> T,
     ) -> Result<(T, CompareReport), ApiError> {
         let contract = ctx.active_contract(unit)?;
@@ -120,6 +135,16 @@ impl Kernel {
             }
         };
         validate_contract_in_scope(&contract, baseline.as_ref())?;
+        let held_out = if filter_for_agent {
+            self.resolve_agent_held_out(
+                ctx,
+                unit,
+                baseline.as_ref().map(BaselineSet::digest).as_deref(),
+                &contract,
+            )?
+        } else {
+            AgentHeldOut::None
+        };
         let scenarios = combined_scenarios(baseline.as_ref(), &contract);
         self.check_observes(&scenarios)?;
         let revision = self
@@ -127,16 +152,89 @@ impl Kernel {
             .prepare(unit.to_owned())
             .map_err(|err| role("target.prepare", err))?;
         let metadata = metadata(baseline.as_ref(), &contract, &revision);
-        let (run, _, report) = self.replay(
+        let held_out_filter = match &held_out {
+            AgentHeldOut::Partitioned(ids) => ids.clone(),
+            _ => BTreeSet::new(),
+        };
+        let outcome = self.replay(
             unit,
             revision,
             &scenarios,
             baseline.as_ref(),
             contract,
             false,
+            &held_out_filter,
         );
-        run.map_err(|err| error(ErrorCode::RoleFailure, err))?;
+        outcome
+            .status
+            .map_err(|err| error(ErrorCode::RoleFailure, err))?;
+        let report = match held_out {
+            AgentHeldOut::None | AgentHeldOut::Partitioned(_) => outcome.visible_report,
+            AgentHeldOut::Unpartitioned => CompareReport {
+                arm_kind: "visible".into(),
+                points: Vec::new(),
+                unexpected: Vec::new(),
+                failures: Vec::new(),
+                unapplied: Vec::new(),
+                warnings: Vec::new(),
+            },
+        };
         Ok((metadata, report))
+    }
+
+    fn resolve_agent_held_out(
+        &self,
+        ctx: &Context,
+        unit: &str,
+        baseline_digest: Option<&str>,
+        contract: &Contract,
+    ) -> Result<AgentHeldOut, ApiError> {
+        let policy = ctx.active_policy(unit)?;
+        if policy.held_out == 0 {
+            return Ok(AgentHeldOut::None);
+        }
+        let Some((_, gate)) = ctx.ledger.gate(unit) else {
+            return Ok(AgentHeldOut::Unpartitioned);
+        };
+        if gate.policy != policy.digest()
+            || gate.contract != contract.digest()
+            || gate.baseline.as_deref() != baseline_digest
+        {
+            return Ok(AgentHeldOut::Unpartitioned);
+        }
+        let Some(report_digest) = gate.report.as_deref() else {
+            return Ok(AgentHeldOut::Unpartitioned);
+        };
+        let Some(hex) = report_digest.strip_prefix("sha256:") else {
+            return Err(invalid("invalid gate report digest"));
+        };
+        let Some(bundle_text) = ctx.tx.get_private(format!("gate-{hex}"))? else {
+            return Ok(AgentHeldOut::Unpartitioned);
+        };
+        let bundle = parse_strict(&bundle_text)
+            .map_err(|err| invalid(format!("invalid private gate bundle: {err}")))?;
+        let Some(ids) = bundle.get("held_out_ids").and_then(Json::as_array) else {
+            return Err(invalid("invalid private gate bundle: missing held_out_ids"));
+        };
+        let mut held_out_ids = BTreeSet::new();
+        for item in ids {
+            let Some(id) = item.as_str().filter(|s| is_digest(s)) else {
+                return Err(invalid(
+                    "invalid private gate bundle: malformed held_out_ids entry",
+                ));
+            };
+            if !held_out_ids.insert(id.to_owned()) {
+                return Err(invalid(
+                    "invalid private gate bundle: duplicate held_out_ids entry",
+                ));
+            }
+        }
+        if held_out_ids.len() as u64 != policy.held_out {
+            return Err(invalid(
+                "invalid private gate bundle: held_out_ids count does not match policy",
+            ));
+        }
+        Ok(AgentHeldOut::Partitioned(held_out_ids))
     }
 
     fn open(&self) -> Result<Context, ApiError> {
@@ -252,6 +350,7 @@ impl Kernel {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn replay(
         &mut self,
         unit: &str,
@@ -260,38 +359,65 @@ impl Kernel {
         baseline: Option<&BaselineSet>,
         contract: Contract,
         capture: bool,
-    ) -> (Result<(), String>, Option<String>, CompareReport) {
+        held_out_ids: &BTreeSet<String>,
+    ) -> ReplayOutcome {
         let run = self
             .target
             .run(unit.to_owned(), revision, scenarios.to_vec());
-        let (status, records, reply) = match run {
+        let (status, full_records, public_records, reply) = match run {
             Ok(mut reply) => {
                 let records = if capture {
-                    record_text(&mut reply).map(Some)
+                    record_texts(&mut reply, held_out_ids)
+                        .map(|(full, public)| (Some(full), Some(public)))
                 } else {
                     reply
                         .observations
                         .iter_mut()
                         .try_for_each(|record| record.take_received_canonical().map(drop))
-                        .map(|()| None)
+                        .map(|()| (None, None))
                 };
                 match records {
-                    Ok(records) => (Ok(()), records, Some(reply)),
+                    Ok((full, public)) => (Ok(()), full, public, Some(reply)),
                     Err(err) => (
                         Err(format!("invalid port replay record: {err}")),
+                        None,
                         None,
                         None,
                     ),
                 }
             }
-            Err(err) => (Err(format!("target.run: {}", err.message)), None, None),
+            Err(err) => (
+                Err(format!("target.run: {}", err.message)),
+                None,
+                None,
+                None,
+            ),
         };
-        let report = self.comparator.compare(CompareRequest {
-            plan: combined_plan(baseline, &contract),
-            contract,
-            reply,
-        });
-        (status, records, report)
+        let plan = combined_plan(baseline, &contract);
+        if held_out_ids.is_empty() {
+            let visible_report = self.comparator.compare(CompareRequest {
+                plan,
+                contract,
+                reply,
+            });
+            ReplayOutcome {
+                status,
+                full_records,
+                public_records,
+                visible_report,
+                held_out_report: None,
+            }
+        } else {
+            let (visible_report, held_out_report) =
+                self.compare_arms(plan, &contract, reply, held_out_ids);
+            ReplayOutcome {
+                status,
+                full_records,
+                public_records,
+                visible_report,
+                held_out_report: Some(held_out_report),
+            }
+        }
     }
 
     fn unit_status(
@@ -620,14 +746,19 @@ impl KernelApi for Kernel {
         let ctx = self.open()?;
         ctx.unit(&request.unit)?;
         self.require_agent_work(&ctx, |unit| unit == request.unit)?;
-        let ((target_revision, baseline, contract), report) =
-            self.verify_in(&ctx, &request.unit, |baseline, contract, revision| {
+        let filter_for_agent = self.agent_channel;
+        let ((target_revision, baseline, contract), report) = self.verify_in(
+            &ctx,
+            &request.unit,
+            filter_for_agent,
+            |baseline, contract, revision| {
                 (
                     revision.to_owned(),
                     baseline.map(BaselineSet::digest),
                     contract.digest(),
                 )
-            })?;
+            },
+        )?;
         Ok(VerifyResponse {
             target_revision,
             baseline,
@@ -800,7 +931,15 @@ impl KernelApi for Kernel {
             ctx.ledger.contract_state(&unit),
         );
         self.gate_checks(&unit, &ctx, &mut attempt);
-        let (event, objects, report) = attempt.finish(self.clock.now());
+        let (event, objects, report, private_bundle) = attempt.finish(self.clock.now());
+        if let Some(bundle) = private_bundle {
+            let report_digest = event
+                .report
+                .as_deref()
+                .expect("gate report digest is always assigned");
+            let private_key = format!("gate-{}", &report_digest[7..]);
+            ctx.tx.put_private(private_key, bundle)?;
+        }
         ctx.tx.commit(Event::Gate(event.clone()), objects)?;
         Ok(GateResponse { event, report })
     }
