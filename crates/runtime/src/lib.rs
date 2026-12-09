@@ -7,11 +7,14 @@ use std::{
 
 use ata_compare::BuiltinComparator;
 use ata_engine::{MANIFEST_FILE, Tool, ToolSession};
-use ata_kernel::Kernel;
+use ata_kernel::{Kernel, sanitize_agent_error};
 use ata_store_fs::FsStore;
 use ata_types::{
     api::{
-        AgentUnitState, ApiError, ErrorCode, InitRequest, KernelApi, StatusRequest, UnitRequest,
+        AgentGateResponse, AgentKernelApi, AgentProposalSummary, AgentRecordResponse,
+        AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, InitRequest,
+        KernelApi, ProposeRequest, RecordRequest, ScaffoldResponse, StatusRequest, UnitRequest,
+        UserDecisionApi,
     },
     compare::CompareReport,
     json::{parse_strict, serde_json::Value as Json},
@@ -38,27 +41,9 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    /// Access the kernel's migration operations.
-    pub fn api(&mut self) -> &mut dyn KernelApi {
+    /// Access the kernel's user-channel migration and decision operations.
+    pub fn api(&mut self) -> &mut dyn UserDecisionApi {
         &mut self.kernel
-    }
-
-    /// Bind this front end to the agent channel before serving any requests.
-    pub fn restrict_to_agent(&mut self) {
-        self.kernel.restrict_to_agent();
-    }
-
-    /// Read the kernel's agent-facing unit status without private diagnostics.
-    pub fn agent_status(
-        &mut self,
-        request: StatusRequest,
-    ) -> Result<Vec<AgentUnitState>, ApiError> {
-        self.kernel.agent_status(request)
-    }
-
-    /// Replay the current port and return the kernel's agent-facing comparison.
-    pub fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
-        self.kernel.agent_verify(request)
     }
 
     /// Build the ATA context for a unit and add the selected original tool's contribution.
@@ -85,8 +70,9 @@ impl Runtime {
         Ok(envelope)
     }
 
-    /// Transfer ownership of the kernel to a client.
-    pub fn into_api(self) -> Box<dyn KernelApi> {
+    /// Transfer ownership of the kernel as an agent-restricted non-deciding API handle.
+    pub fn into_api(mut self) -> Box<dyn KernelApi> {
+        self.kernel.restrict_to_agent();
         Box::new(self.kernel)
     }
 
@@ -106,11 +92,65 @@ impl Runtime {
     }
 }
 
+/// An embedded runtime bound to the agent channel, exposing only redacted views and
+/// non-deciding kernel operations.
+pub struct AgentRuntime {
+    runtime: Runtime,
+}
+
+impl AgentRuntime {
+    /// Build the sanitized ATA context envelope and merge the original tool's contribution.
+    pub fn agent_context(&mut self, request: UnitRequest) -> Result<Json, ApiError> {
+        self.runtime.context(request).map_err(sanitize_agent_error)
+    }
+}
+
+impl AgentKernelApi for AgentRuntime {
+    fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError> {
+        self.runtime.kernel.agent_discover()
+    }
+
+    fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError> {
+        self.runtime.kernel.agent_record(request)
+    }
+
+    fn agent_scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
+        self.runtime.kernel.agent_scaffold(request)
+    }
+
+    fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
+        self.runtime.kernel.agent_verify(request)
+    }
+
+    fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError> {
+        self.runtime.kernel.agent_snapshot(request)
+    }
+
+    fn agent_propose(&mut self, request: ProposeRequest) -> Result<AgentProposalSummary, ApiError> {
+        self.runtime.kernel.agent_propose(request)
+    }
+
+    fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
+        self.runtime.kernel.agent_gate(request)
+    }
+
+    fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
+        self.runtime.kernel.agent_status(request)
+    }
+}
+
+/// Open the repository's saved session bound strictly to the agent channel.
+pub fn open_agent(repo: PathBuf) -> Result<AgentRuntime, ApiError> {
+    let mut runtime = open(repo).map_err(sanitize_agent_error)?;
+    runtime.kernel.restrict_to_agent();
+    Ok(AgentRuntime { runtime })
+}
+
 /// Bind the requested roles and initialize a session through the kernel.
 pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
     let root = repository(repo)?;
     let store = FsStore::new(root.clone());
-    if store.lock()?.session()?.is_some() {
+    if store.peek_session()?.is_some() {
         return Err(ApiError {
             code: ErrorCode::AlreadyInitialized,
             message: "session already exists".into(),
@@ -138,7 +178,7 @@ pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
 pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
     let root = repository(repo)?;
     let store = FsStore::new(root.clone());
-    let session = store.lock()?.session()?.ok_or_else(|| ApiError {
+    let session = store.peek_session()?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
         message: "initialize a session first".into(),
     })?;
@@ -180,7 +220,7 @@ fn plan_in(
     roots: &[PathBuf],
     allow_direct: bool,
 ) -> Result<Json, ApiError> {
-    let session = store.lock()?.session()?.ok_or_else(|| ApiError {
+    let session = store.peek_session()?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
         message: "initialize a session first".into(),
     })?;

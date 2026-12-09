@@ -2,9 +2,10 @@
 
 use ata_types::{
     api::{
-        ApiError, DecideResponse, DiscoverResponse, GateResponse, ProposalResponse,
-        ProposeResponse, RecordResponse, RecoverResponse, ScaffoldResponse, StatusResponse,
-        UnitStatus, VerifyResponse,
+        AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
+        DecideResponse, DiscoverResponse, GateResponse, ProposalResponse, ProposeResponse,
+        RecordResponse, RecoverResponse, ScaffoldResponse, StatusResponse, UnitStatus,
+        VerifyResponse,
     },
     baseline::BaselineSet,
     compare::CompareReport,
@@ -104,6 +105,47 @@ pub fn status(response: &StatusResponse) -> Value {
 /// Encode a typed API error.
 pub fn error(error: &ApiError) -> Value {
     json!({ "code": error.code.as_str(), "message": error.message })
+}
+
+/// Encode agent-redacted record summary without evidence digests.
+pub fn agent_record(response: &AgentRecordResponse) -> Value {
+    let recorded: Vec<_> = response
+        .recorded
+        .iter()
+        .map(|unit| json!({ "unit": unit }))
+        .collect();
+    let pending: Vec<_> = response
+        .pending
+        .iter()
+        .map(|entry| json!({ "unit": entry.unit, "proposal": entry.proposal }))
+        .collect();
+    json!({ "recorded": recorded, "pending": pending })
+}
+
+/// Encode agent-redacted proposal summary.
+pub fn agent_propose(response: &AgentProposalSummary) -> Value {
+    json!({ "proposal": { "id": response.id, "action": response.action } })
+}
+
+/// Encode agent-redacted gate verdict.
+pub fn agent_gate(response: &AgentGateResponse) -> Value {
+    json!({ "passed": response.passed })
+}
+
+/// Encode agent-facing unit status projections.
+pub fn agent_status(states: &[AgentUnitState]) -> Value {
+    let units: Vec<_> = states
+        .iter()
+        .map(|state| {
+            json!({
+                "unit": state.unit,
+                "status": unit_status(state.status),
+                "phase": if state.review { "review" } else { "work" },
+                "last_gate": state.last_gate,
+            })
+        })
+        .collect();
+    json!({ "units": units })
 }
 
 /// Encode a comparison as an evidence arm with warnings.

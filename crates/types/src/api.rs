@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::baseline::BaselineSet;
 use crate::compare::CompareReport;
-use crate::state::{Decision, GateEvent, Proposal, RecoveryReason, RoleBinding, Session};
+use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, RoleBinding, Session};
 
 /// Stable error identifiers for all clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,7 +301,41 @@ pub struct AgentSnapshot {
     pub comparison: Option<Result<CompareReport, ApiError>>,
 }
 
-/// Common API shared by the orchestrator, CLI and MCP.
+/// Agent-facing pending re-record item without candidate baseline digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPendingUnit {
+    /// Unit the candidate belongs to.
+    pub unit: String,
+    /// The `re-record` proposal id awaiting review.
+    pub proposal: String,
+}
+
+/// Agent-facing record summary without evidence addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRecordResponse {
+    /// Units whose baselines were published.
+    pub recorded: Vec<String>,
+    /// Units whose candidates await user approval.
+    pub pending: Vec<AgentPendingUnit>,
+}
+
+/// Agent-facing proposal summary without contract digests or timestamps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentProposalSummary {
+    /// Allocated proposal id.
+    pub id: String,
+    /// Proposal action (`set-contract` or `re-record`).
+    pub action: Action,
+}
+
+/// Agent-facing gate outcome without report or evidence addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentGateResponse {
+    /// Whether the gate passed.
+    pub passed: bool,
+}
+
+/// Common API shared by the orchestrator and CLI without user decision authority.
 pub trait KernelApi {
     /// Start a new session.
     fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError>;
@@ -320,13 +354,36 @@ pub trait KernelApi {
     fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError>;
     /// Read a proposal and its digest for review, without writing evidence.
     fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError>;
-    /// Append a signed decision. Only the user channel may call this, after interactive
-    /// confirmation; MCP and the orchestrator must never expose or call it.
-    fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError>;
-    /// Start a new trusted suffix after authority was lost. User channel only, like `decide`.
-    fn recover(&mut self) -> Result<RecoverResponse, ApiError>;
     /// Reproduce the baseline, verify the target, run checks and commit a signed result.
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError>;
     /// Compute status from committed evidence and current role revisions.
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError>;
+}
+
+/// Local user decision channel extending [`KernelApi`] with `decide` and `recover`.
+pub trait UserDecisionApi: KernelApi {
+    /// Append a signed decision after interactive user confirmation.
+    fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError>;
+    /// Start a new trusted suffix after authority was lost.
+    fn recover(&mut self) -> Result<RecoverResponse, ApiError>;
+}
+
+/// Agent-restricted kernel operations returning sanitized errors and redacted projections.
+pub trait AgentKernelApi {
+    /// Discover units and commit their ids.
+    fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError>;
+    /// Record baselines for units and return redacted status.
+    fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError>;
+    /// Scaffold a unit in the target workspace.
+    fn agent_scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError>;
+    /// Replay the current port and return the kernel's agent-facing comparison.
+    fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
+    /// Read progress and visible findings from the same repository transaction.
+    fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError>;
+    /// Submit a candidate contract and return redacted proposal metadata.
+    fn agent_propose(&mut self, request: ProposeRequest) -> Result<AgentProposalSummary, ApiError>;
+    /// Run the verification gate and return only the pass/fail verdict.
+    fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError>;
+    /// Read the kernel's agent-facing unit status without private diagnostics.
+    fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError>;
 }

@@ -966,3 +966,120 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
         .unwrap();
     assert_eq!(status.units[0].status, UnitStatus::Verified);
 }
+
+#[test]
+fn open_plan_and_failed_init_do_not_create_state_directory() {
+    let fixture = Fixture::new();
+    assert!(!fixture.root.join(".ata").exists());
+
+    let store = FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone());
+    assert_eq!(
+        plan_in(
+            store,
+            &fixture.root,
+            "textkit".into(),
+            std::slice::from_ref(&fixture.tools),
+            false,
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::NoSession
+    );
+    assert!(!fixture.root.join(".ata").exists());
+
+    let bad_binding = RoleBinding {
+        plugin: "missing-plugin".into(),
+        role: "original".into(),
+    };
+    let good_binding = RoleBinding {
+        plugin: TOOL.into(),
+        role: "original".into(),
+    };
+    assert_eq!(
+        workspace::resolve(
+            &fixture.root,
+            &good_binding,
+            &good_binding,
+            ".ata/out",
+            ErrorCode::InvalidRequest,
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+    assert!(!fixture.root.join(".ata").exists());
+
+    let resolved = workspace::resolve(
+        &fixture.root,
+        &bad_binding,
+        &good_binding,
+        "out",
+        ErrorCode::InvalidRequest,
+    )
+    .unwrap();
+    assert_eq!(
+        bind_in(
+            FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone()),
+            &fixture.root,
+            &bad_binding,
+            &good_binding,
+            &resolved,
+            std::slice::from_ref(&fixture.tools),
+            false,
+        )
+        .err()
+        .unwrap()
+        .code,
+        ErrorCode::RoleFailure
+    );
+    assert!(!fixture.root.join(".ata").exists());
+}
+
+#[test]
+fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    fixture.install_tool(false);
+    let mut runtime = fixture.runtime("rust-pyo3");
+    runtime.api().record(RecordRequest { units: None }).unwrap();
+
+    // Propose a contract so the unit enters review.
+    let baseline = runtime.api().baseline(unit("textkit")).unwrap();
+    let sid = baseline.scenarios[0].scenario_id.clone();
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:0",
+        "scope": "textkit",
+        "version": 1,
+        "compare": {"key_order": true, "messages": true},
+        "rules": {
+            "allow": {
+                "category": "may-differ",
+                "selector": {"scenario": sid, "path": "after-call:$.result.ok"}
+            }
+        }
+    });
+    runtime
+        .api()
+        .propose(ProposeRequest {
+            unit: "textkit".into(),
+            contract: contract.to_string(),
+            reason: "trigger review phase".into(),
+        })
+        .unwrap();
+
+    // `into_api()` must hand the orchestrator an agent-restricted handle that enforces review guards.
+    let mut api = runtime.into_api();
+    assert_eq!(api.discover().unwrap_err().code, ErrorCode::ReviewRequired);
+    assert_eq!(
+        api.record(RecordRequest {
+            units: Some(vec!["textkit".into()])
+        })
+        .unwrap_err()
+        .code,
+        ErrorCode::ReviewRequired
+    );
+    assert_eq!(
+        api.gate(unit("textkit")).unwrap_err().code,
+        ErrorCode::ReviewRequired
+    );
+}

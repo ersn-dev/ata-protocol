@@ -11,8 +11,8 @@ use std::{
 use ata_runtime::wire;
 use ata_types::{
     api::{
-        ApiError, DecideRequest, ErrorCode, InitRequest, KernelApi, ProposalRequest,
-        ProposeRequest, RecordRequest, StatusRequest, UnitRequest,
+        ApiError, DecideRequest, ErrorCode, InitRequest, ProposalRequest, ProposeRequest,
+        RecordRequest, StatusRequest, UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
     json::{canonical_json, serde_json::Value},
@@ -327,7 +327,7 @@ fn show_comparison(report: &CompareReport) {
 }
 
 fn decide(
-    api: &mut dyn KernelApi,
+    api: &mut dyn UserDecisionApi,
     proposal: String,
     approve: bool,
     input: &io::Stdin,

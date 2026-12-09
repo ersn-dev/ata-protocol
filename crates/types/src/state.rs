@@ -380,6 +380,8 @@ impl SigningKey {
 
 /// Repository store; operations must be serialized even across independent handles.
 pub trait Store {
+    /// Read the persisted session without creating `.ata/` or `.ata/lock`.
+    fn peek_session(&self) -> Result<Option<Session>, ApiError>;
     /// Try to acquire an exclusive transaction. Contention returns `locked` without waiting.
     fn lock(&self) -> Result<Box<dyn StoreTransaction>, ApiError>;
 }

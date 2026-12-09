@@ -1,17 +1,24 @@
 //! Exercise the real MCP binary over stdio with an installed draft tool.
 
+use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
 use ata_testkit::{INC_PROGRAM, fake_repo, install_test_tool};
-use ata_types::json::{canonical_json, digest};
+use ata_types::{
+    api::InitRequest,
+    json::{canonical_json, digest},
+    state::RoleBinding,
+};
 use serde_json::{Value as Json, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ata-mcp");
+const INIT_REPO_ENV: &str = "ATA_MCP_TEST_INIT_REPO";
 
 struct Client {
     child: Child,
@@ -137,18 +144,39 @@ fn rejects_duplicate_json_members_without_losing_framing() {
 
 #[test]
 fn migrates_through_proposal_but_never_approves_it() {
+    // Only the isolated child re-exec reads environment overrides to initialize via the user channel.
+    if let Some(repo) = env::var_os(INIT_REPO_ENV) {
+        ata_runtime::init(
+            PathBuf::from(repo),
+            InitRequest {
+                source: RoleBinding {
+                    plugin: "inc-fixture".into(),
+                    role: "original".into(),
+                },
+                target: RoleBinding {
+                    plugin: "inc-fixture".into(),
+                    role: "port".into(),
+                },
+                out: "port".into(),
+            },
+        )
+        .unwrap();
+        return;
+    }
+
     let repo = fake_repo(INC_PROGRAM);
     let environment = tempfile::tempdir().unwrap();
     let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
     let deliveries = environment.path().join("context.jsonl");
+    let data_home = environment.path().join("data");
     let mut client = Client::spawn(
         Command::new(BIN)
             .arg("--repo")
             .arg(repo.path())
             .current_dir(environment.path())
-            .env("ATA_PLUGIN_PATH", tool)
+            .env("ATA_PLUGIN_PATH", &tool)
             .env("ATA_CONTEXT_DELIVERY_LOG", &deliveries)
-            .env("XDG_DATA_HOME", environment.path().join("data")),
+            .env("XDG_DATA_HOME", &data_home),
     );
     client.initialize("2025-06-18", "2025-06-18");
 
@@ -166,7 +194,6 @@ fn migrates_through_proposal_but_never_approves_it() {
             "ata_context",
             "ata_discover",
             "ata_gate",
-            "ata_init",
             "ata_propose",
             "ata_record",
             "ata_scaffold",
@@ -175,18 +202,40 @@ fn migrates_through_proposal_but_never_approves_it() {
         ]
     );
 
+    // Agents cannot initialize a session over MCP, and calling status before init creates no `.ata/`.
+    let denied_init = client.request(
+        "tools/call",
+        json!({
+            "name": "ata_init",
+            "arguments": {
+                "source": {"plugin": "inc-fixture", "role": "original"},
+                "target": {"plugin": "inc-fixture", "role": "port"},
+                "out": "port",
+            },
+        }),
+    );
+    assert_eq!(denied_init["error"]["code"], -32602, "{denied_init}");
+    assert!(
+        denied_init["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown tool")
+    );
+
     let error = client.tool("ata_status", json!({}), true);
     assert_eq!(error["code"], "no_session");
-    let init = client.tool(
-        "ata_init",
-        json!({
-            "source":{"plugin":"inc-fixture", "role":"original"},
-            "target":{"plugin":"inc-fixture", "role":"port"},
-            "out":"port",
-        }),
-        false,
-    );
-    assert_eq!(init["session"]["out"], "port");
+    assert!(!repo.path().join(".ata").exists());
+
+    // Initialize via the local user channel in a clean child process.
+    let status = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "migrates_through_proposal_but_never_approves_it"])
+        .env(INIT_REPO_ENV, repo.path())
+        .env("ATA_PLUGIN_PATH", &tool)
+        .env("XDG_DATA_HOME", &data_home)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
     let discovery = client.tool("ata_discover", json!({}), false);
     assert_eq!(discovery["units"][0], "inc");
     let record = client.tool("ata_record", json!({}), false);
