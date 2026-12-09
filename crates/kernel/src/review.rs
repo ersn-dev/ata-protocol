@@ -1,0 +1,244 @@
+use std::collections::BTreeMap;
+
+use ata_types::api::ApiError;
+use ata_types::baseline::BaselineSet;
+use ata_types::contract::{Category, CompareSettings, Rule, Segment};
+use ata_types::json::canonical_json;
+use ata_types::state::Proposal;
+
+use crate::context::Context;
+use crate::{Kernel, invalid};
+
+impl Kernel {
+    pub(super) fn contract_review(
+        &self,
+        ctx: &Context,
+        proposal: &Proposal,
+    ) -> Result<Vec<String>, ApiError> {
+        let candidate = ctx.contract_object(proposal.artifact())?;
+        let prior = match proposal.prior_contract_digest.clone().flatten() {
+            Some(digest) => Some(ctx.contract_object(&digest)?),
+            None => None,
+        };
+        let mut review = vec![
+            format!("scope: {}", proposal.unit),
+            format!(
+                "old contract: {}",
+                proposal
+                    .prior_contract_digest
+                    .clone()
+                    .flatten()
+                    .unwrap_or_else(|| "none (initial adoption)".into())
+            ),
+            format!("new contract: {}", proposal.artifact()),
+            format!("proposal: {}", proposal.digest()),
+        ];
+        let settings = candidate.compare;
+        let old = prior
+            .as_ref()
+            .map_or(CompareSettings::default(), |p| p.compare);
+        review.push(format!(
+            "compare settings: key_order {} -> {}, messages {} -> {}",
+            old.key_order, settings.key_order, old.messages, settings.messages
+        ));
+        if old.key_order && !settings.key_order {
+            review.push("relaxed: map key order is no longer compared".into());
+        }
+        if old.messages && !settings.messages {
+            review.push("relaxed: error messages are no longer compared".into());
+        }
+        let before: BTreeMap<&str, &Rule> = prior
+            .iter()
+            .flat_map(|p| p.rules.iter().map(|r| (r.id.as_str(), r)))
+            .collect();
+        let describe = |rule: &Rule| {
+            format!(
+                "{} {}{}{}",
+                rule.category.as_str(),
+                rule.path.render(),
+                rule.scenario.as_ref().map_or_else(
+                    || " (every scenario declaring this point)".into(),
+                    |s| format!(" in {s}")
+                ),
+                rule.expected_json
+                    .as_ref()
+                    .map_or_else(String::new, |e| format!(
+                        " expecting {}",
+                        canonical_json(e).expect("expectations are canonicalizable")
+                    ))
+            )
+        };
+        for rule in &candidate.rules {
+            let change = match before.get(rule.id.as_str()) {
+                None => "added",
+                Some(old)
+                    if old.path == rule.path
+                        && old.scenario == rule.scenario
+                        && old.category == rule.category
+                        && old.expected_json == rule.expected_json =>
+                {
+                    continue;
+                }
+                Some(_) => "changed",
+            };
+            match before.get(rule.id.as_str()) {
+                Some(old) => {
+                    review.push(format!("changed rule {:?}:", rule.id));
+                    review.push(format!("  old: {}", describe(old)));
+                    review.push(format!("  new: {}", describe(rule)));
+                    if old.category == Category::MustChange
+                        && matches!(rule.category, Category::OutOfScope | Category::MayDiffer)
+                    {
+                        review.push(format!(
+                            "weakened: rule {:?} turns an assertion into {}",
+                            rule.id,
+                            if rule.category == Category::OutOfScope {
+                                "an exclusion"
+                            } else {
+                                "a permission"
+                            }
+                        ));
+                    }
+                    if old.category == Category::NewRequirement
+                        && rule.category == Category::OutOfScope
+                    {
+                        review.push(format!(
+                            "weakened: rule {:?} turns a requirement into an exclusion",
+                            rule.id
+                        ));
+                    }
+                    if rule.path.covers(&old.path) && rule.path != old.path {
+                        review.push(format!(
+                            "widened: rule {:?} now selects an ancestor",
+                            rule.id
+                        ));
+                    }
+                    if old.scenario.is_some() && rule.scenario.is_none() {
+                        review.push(format!(
+                            "widened: rule {:?} no longer names one scenario",
+                            rule.id
+                        ));
+                    }
+                }
+                None => review.push(format!("{change} rule {:?}: {}", rule.id, describe(rule))),
+            }
+            if matches!(rule.category, Category::OutOfScope | Category::MayDiffer) {
+                let is_exclusion = rule.category == Category::OutOfScope;
+                if is_exclusion {
+                    review.push(format!(
+                        "warning: rule {:?} also exempts its selected locations from baseline reproduction",
+                        rule.id
+                    ));
+                }
+                match rule.path.segments.as_slice() {
+                    [] => review.push(format!(
+                        "warning: rule {:?} excludes a whole point",
+                        rule.id
+                    )),
+                    [Segment::Component(_)]
+                    | [Segment::Component(_), Segment::Ok | Segment::Error] => {
+                        review.push(format!(
+                            "warning: rule {:?} {} a whole component or result branch",
+                            rule.id,
+                            if is_exclusion {
+                                "excludes"
+                            } else {
+                                "permits differences across"
+                            }
+                        ))
+                    }
+                    _ => {}
+                }
+                if rule.scenario.is_none() {
+                    review.push(format!(
+                        "warning: rule {:?} {} every scenario at point {:?}",
+                        rule.id,
+                        if is_exclusion {
+                            "covers"
+                        } else {
+                            "permits differences across"
+                        },
+                        rule.path.point
+                    ));
+                }
+            }
+        }
+        for (id, old) in before
+            .iter()
+            .filter(|(id, _)| !candidate.rules.iter().any(|r| r.id == **id))
+        {
+            review.push(format!(
+                "removed rule {id:?}: {}{}",
+                describe(old),
+                match old.category {
+                    Category::MustChange =>
+                        " (weakened: the assertion is removed and the point returns to preserve)",
+                    Category::NewRequirement => " (weakened: the requirement is removed)",
+                    _ => "",
+                }
+            ));
+        }
+        if !candidate.scenarios.is_empty() {
+            review.push(format!(
+                "baseline-free scenarios: {}",
+                candidate.scenarios.len()
+            ));
+        }
+        if prior.is_none() {
+            review.push(format!("full document: {}", candidate.to_canonical()));
+        }
+        Ok(review)
+    }
+
+    pub(super) fn rerecord_review(
+        &self,
+        ctx: &Context,
+        proposal: &Proposal,
+    ) -> Result<Vec<String>, ApiError> {
+        let mut review = Vec::new();
+        let candidate: BaselineSet = ctx
+            .object(proposal.artifact())?
+            .parse()
+            .map_err(|err| invalid(format!("staged candidate: {err}")))?;
+        review.push(format!(
+            "candidate {}: {} scenarios, {} points, original revision {}",
+            proposal.artifact(),
+            candidate.scenarios.len(),
+            candidate.observations.len(),
+            candidate.revision
+        ));
+        match ctx.ledger.record(&proposal.unit) {
+            Some((_, former)) => {
+                let former = ctx.baseline_set(former)?;
+                let old: BTreeMap<_, _> = former
+                    .observations
+                    .iter()
+                    .map(|o| {
+                        (
+                            (o.scenario_id.clone(), o.point.clone()),
+                            o.observation.to_json(),
+                        )
+                    })
+                    .collect();
+                let changed = candidate
+                    .observations
+                    .iter()
+                    .filter(|o| {
+                        old.get(&(o.scenario_id.clone(), o.point.clone()))
+                            != Some(&o.observation.to_json())
+                    })
+                    .count();
+                review.push(format!(
+                    "former baseline {}: {} points; {changed} candidate points differ or are new",
+                    former.digest(),
+                    former.observations.len()
+                ));
+            }
+            None if ctx.ledger.untrusted_record(&proposal.unit) => review.push(
+                "former baseline: present only in unauthenticated history (not trusted)".into(),
+            ),
+            None => review.push("former baseline: unavailable".into()),
+        }
+        Ok(review)
+    }
+}

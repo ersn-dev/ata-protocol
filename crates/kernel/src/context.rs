@@ -1,0 +1,179 @@
+use ata_types::api::{ApiError, ErrorCode, StatusRequest};
+use ata_types::baseline::BaselineSet;
+use ata_types::contract::Contract;
+use ata_types::json::{canonical_json, parse_strict, validate_plain};
+use ata_types::state::{
+    Event, GateEvent, History, Session, StoreTransaction, original_observations,
+};
+
+use crate::gate::validate_replay_records;
+use crate::ledger::Ledger;
+use crate::{error, invalid, unknown, unverifiable_history};
+
+pub(super) struct Context {
+    pub(super) tx: Box<dyn StoreTransaction>,
+    pub(super) session: Session,
+    pub(super) history: History,
+    pub(super) ledger: Ledger,
+}
+
+impl Context {
+    pub(super) fn require_trusted(&self) -> Result<(), ApiError> {
+        self.history
+            .trusted_from
+            .map(|_| ())
+            .ok_or_else(unverifiable_history)
+    }
+
+    /// Units of the latest trusted discovery. Read-only callers may fall back to the latest
+    /// discovery in unauthenticated history (labelled through status reasons).
+    pub(super) fn units(&self, trusted_only: bool) -> Vec<String> {
+        self.history
+            .events
+            .iter()
+            .rev()
+            .find_map(|line| match &line.event {
+                Event::Discover(event)
+                    if self.history.trusts(line.seq)
+                        || (!trusted_only && self.history.trusted_from.is_none()) =>
+                {
+                    Some(event.units.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+    }
+
+    pub(super) fn unit(&self, id: &str) -> Result<(), ApiError> {
+        if self.units(false).iter().any(|unit| unit == id) {
+            Ok(())
+        } else {
+            Err(unknown(id))
+        }
+    }
+
+    pub(super) fn status_units(&self, request: StatusRequest) -> Result<Vec<String>, ApiError> {
+        match request.unit {
+            Some(id) => {
+                self.unit(&id)?;
+                Ok(vec![id])
+            }
+            None => Ok(self.units(false)),
+        }
+    }
+
+    pub(super) fn object(&self, address: &str) -> Result<String, ApiError> {
+        self.tx
+            .object(address.to_owned())?
+            .ok_or_else(|| invalid(format!("committed object {address} is missing")))
+    }
+
+    pub(super) fn baseline_set(&self, address: &str) -> Result<BaselineSet, ApiError> {
+        let set: BaselineSet = self
+            .object(address)?
+            .parse()
+            .map_err(|err| invalid(format!("invalid baseline set {address}: {err}")))?;
+        Ok(set)
+    }
+
+    pub(super) fn contract_object(&self, address: &str) -> Result<Contract, ApiError> {
+        let text = self.object(address)?;
+        let contract = Contract::parse(&text)
+            .map_err(|err| invalid(format!("invalid stored contract {address}: {err}")))?;
+        if contract.to_canonical() != text {
+            return Err(invalid(format!(
+                "stored contract {address} is not canonical"
+            )));
+        }
+        Ok(contract)
+    }
+
+    /// Resolve the remaining evidence after status has checked the baseline.
+    pub(super) fn gate_evidence(&self, gate: &GateEvent) -> Result<(), String> {
+        fn address(address: &Option<String>) -> Result<&str, String> {
+            address
+                .as_deref()
+                .ok_or_else(|| "a passing gate does not address all of its evidence".into())
+        }
+        let object = |address: &str| {
+            self.object(address)
+                .map_err(|err| format!("gate evidence {address} cannot be resolved: {err}"))
+        };
+        if let Some(contract) = &gate.contract {
+            self.contract_object(contract)
+                .map_err(|err| err.to_string())?;
+        }
+        let plan = object(address(&gate.plan)?)?;
+        let json = parse_strict(&plan).map_err(|err| err.to_string())?;
+        validate_plain(&json)?;
+        if canonical_json(&json)? != plan {
+            return Err("gate plan is not canonical".into());
+        }
+        validate_replay_records(&object(address(&gate.observations)?)?)?;
+        let report = gate
+            .report
+            .as_deref()
+            .ok_or("a passing gate does not address its report")?;
+        let text = object(report)?;
+        let original = original_observations(&text).map_err(|err| err.to_string())?;
+        if gate.baseline.is_some() {
+            let original =
+                original.ok_or("a passing gate does not address its original replay records")?;
+            validate_replay_records(&object(&original)?)?;
+        } else {
+            if gate.contract.is_none() {
+                return Err("a baseline-free passing gate must bind an approved contract".into());
+            }
+            if original.is_some() {
+                return Err(
+                    "a baseline-free passing gate must not address original replay records".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_baseline_free_eligible(&self, unit: &str) -> bool {
+        self.history.trusted_from.is_some()
+            && self.history.recovery.is_none()
+            && self.ledger.record(unit).is_none()
+            && !self.ledger.untrusted_record(unit)
+            && self
+                .active_contract(unit)
+                .is_ok_and(|c| c.digest().is_some() && !c.scenarios.is_empty())
+    }
+
+    pub(super) fn trusted_baseline(&self, unit: &str) -> Result<BaselineSet, ApiError> {
+        match self.ledger.record(unit) {
+            Some((_, digest)) => {
+                let set = self.baseline_set(digest)?;
+                if set.scope != unit {
+                    return Err(invalid(
+                        "baseline set scope disagrees with its record event",
+                    ));
+                }
+                Ok(set)
+            }
+            None if self.ledger.untrusted_record(unit) => Err(unverifiable_history()),
+            None => Err(error(
+                ErrorCode::NotRecorded,
+                format!("no trusted baseline for {unit:?}"),
+            )),
+        }
+    }
+
+    pub(super) fn active_contract(&self, unit: &str) -> Result<Contract, ApiError> {
+        match self.ledger.contract(unit) {
+            None => Ok(Contract::implicit(unit)),
+            Some((address, _)) => {
+                let contract = self.contract_object(address)?;
+                if contract.scope != unit {
+                    return Err(invalid(
+                        "approved contract scope disagrees with its proposal",
+                    ));
+                }
+                Ok(contract)
+            }
+        }
+    }
+}
