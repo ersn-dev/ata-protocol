@@ -67,6 +67,7 @@ ADR-024 makes evidence items the gate input and prevents external checks from ov
 ## 5. Held-Out Publication (ADR-029)
 
 - Keep the full report, frozen plan, and any revealing artifacts kernel-private while held-out evidence is withheld by policy.
+- Persist withheld held-out artifacts only in kernel-private external storage outside `.ata/`, never under `.ata/objects/` or addressed from `.ata/log.jsonl`.
 - The public report exposes only counts, the held-out commitment digest, and reached or `not-run` status for that arm, with non-revealing reasons if needed.
 - Never expose withheld `scenario_id`s, point-level details, or object addresses that allow a caller to resolve withheld items through another view. An agent-facing view may omit even counts and show only a general held-out failure.
 - An early abort does not release the held-out set.
