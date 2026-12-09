@@ -201,8 +201,25 @@
       "if": { "properties": { "passed": { "const": false } } },
       "then": { "required": ["reasons"] },
       "else": {
-        "required": ["arm_plan", "port_observations", "original_observations"],
-        "properties": { "bound": { "required": ["baseline-set"] } }
+        "required": ["arm_plan", "port_observations"],
+        "oneOf": [
+          {
+            "required": ["original_observations"],
+            "properties": { "bound": { "required": ["baseline-set"] } }
+          },
+          {
+            "not": { "required": ["original_observations"] },
+            "properties": {
+              "bound": {
+                "required": ["contract"],
+                "not": { "required": ["baseline-set"] }
+              },
+              "kernel_checks": {
+                "properties": { "baseline_reproduction": { "const": "not-applicable" } }
+              }
+            }
+          }
+        ]
       },
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
       "additionalProperties": false

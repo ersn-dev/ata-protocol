@@ -323,8 +323,10 @@ impl GateEvent {
         require(
             if self.passed {
                 self.reasons.is_empty()
-                    && self.baseline.is_some()
-                    && self.source_revision.is_some()
+                    && ((self.baseline.is_some() && self.source_revision.is_some())
+                        || (self.baseline.is_none()
+                            && self.source_revision.is_none()
+                            && self.contract.is_some()))
                     && self.target_revision.is_some()
                     && self.plan.is_some()
                     && self.observations.is_some()

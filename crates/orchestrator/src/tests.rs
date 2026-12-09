@@ -127,7 +127,7 @@ impl KernelApi for MemoryKernel {
         let set = baseline(&request.unit);
         Ok(VerifyResponse {
             target_revision: actual.to_string(),
-            baseline: set.digest(),
+            baseline: Some(set.digest()),
             contract: None,
             report: CompareReport {
                 points: vec![PointReport {

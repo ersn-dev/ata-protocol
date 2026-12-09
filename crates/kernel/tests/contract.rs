@@ -330,6 +330,29 @@ impl TargetRole for Target {
         scenarios: Vec<Scenario>,
     ) -> Result<ExecutionReply, RoleError> {
         let extra = self.extra_port.borrow();
+        let has_baseline = scenarios
+            .first()
+            .is_some_and(|s| s.scenario_id == multi_id());
+        if !has_baseline {
+            let mut out = ExecutionReply {
+                observations: Vec::new(),
+                failures: Vec::new(),
+            };
+            for scenario in &scenarios {
+                for point in scenario.points() {
+                    if let Some(obs) =
+                        extra.get(&(scenario.scenario_id.clone(), point.name.clone()))
+                    {
+                        out.observations.push(PointObservation::new(
+                            scenario.scenario_id.clone(),
+                            point.name,
+                            obs.clone(),
+                        ));
+                    }
+                }
+            }
+            return Ok(out);
+        }
         if extra.is_empty() {
             assert_eq!(scenarios.len(), 2, "inputs only, whole selection");
         }
@@ -401,6 +424,7 @@ struct Harness {
     extra_port: Rc<RefCell<BTreeMap<(String, String), Observation>>>,
     port: Rc<RefCell<Port>>,
     source_revision: Rc<Cell<u8>>,
+    target_revision: Rc<Cell<u8>>,
     prepare_fails: Rc<Cell<bool>>,
     original_received: Rc<RefCell<Option<PointObservation>>>,
     scenario_change: Rc<Cell<ScenarioChange>>,
@@ -419,6 +443,7 @@ impl Harness {
         let extra_port = Rc::new(RefCell::new(BTreeMap::new()));
         let port = Rc::new(RefCell::new(Port::Values));
         let source_revision = Rc::new(Cell::new(1));
+        let target_revision = Rc::new(Cell::new(1));
         let prepare_fails = Rc::new(Cell::new(false));
         let original_received = Rc::new(RefCell::new(None));
         let scenario_change = Rc::new(Cell::new(ScenarioChange::default()));
@@ -432,7 +457,7 @@ impl Harness {
             }),
             Box::new(Target {
                 prepare_fails: prepare_fails.clone(),
-                revision: Rc::new(Cell::new(1)),
+                revision: target_revision.clone(),
                 values: ported.clone(),
                 extra_port: extra_port.clone(),
                 port: port.clone(),
@@ -451,6 +476,7 @@ impl Harness {
             extra_port,
             port,
             source_revision,
+            target_revision,
             prepare_fails,
             original_received,
             scenario_change,
@@ -661,7 +687,7 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
     assert_eq!(diff.expected.as_deref(), Some("500"));
     assert_eq!(diff.actual.as_deref(), Some("422"));
     let text = agent.to_json().to_string();
-    assert!(!text.contains(&user.baseline));
+    assert!(!text.contains(user.baseline.as_deref().unwrap()));
     assert!(!text.contains(user.contract.as_deref().unwrap()));
 
     *h.port.borrow_mut() = Port::Fail;
@@ -2136,4 +2162,140 @@ fn contract_schema_agrees_with_may_differ_and_new_requirement_rules() {
             "reader accepted {text}"
         );
     }
+}
+
+#[test]
+fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requirement() {
+    let validator = evidence_validator();
+    let mut h = Harness::new();
+    // Never call h.record(): the unit starts in `Discovered` with zero baseline.
+    assert_eq!(h.status().status, UnitStatus::Discovered);
+
+    let extra = Scenario::from_body(json!({
+        "steps": [{"action": "zero-baseline-op"}],
+        "points": {
+            "added": {"after_step": 0, "components": ["result"]},
+            "ignored": {"after_step": 0, "components": ["result"]}
+        }
+    }))
+    .unwrap();
+    let extra_id = extra.scenario_id.clone();
+
+    let mut doc: serde_json::Value = serde_json::from_str(&contract(
+        1,
+        json!({
+            "req": {
+                "category": "new-requirement",
+                "selector": {"scenario": extra_id, "path": "added:$"},
+                "expected": {"result": {"ok": 77}}
+            },
+            "ign": {
+                "category": "out-of-scope",
+                "selector": {"scenario": extra_id, "path": "ignored:$"}
+            }
+        }),
+    ))
+    .unwrap();
+    doc["x-scenarios"] = json!([extra.to_json()]);
+    let id = h.propose(&doc.to_string()).unwrap();
+    h.approve(&id);
+
+    // 1. Before passing the gate, verify and agent_snapshot evaluate the baseline-free contract.
+    h.extra_port.borrow_mut().insert(
+        (extra_id.clone(), "added".into()),
+        Observation::from_json(&json!({"result": {"ok": 88}})).unwrap(),
+    );
+    h.extra_port.borrow_mut().insert(
+        (extra_id.clone(), "ignored".into()),
+        Observation::from_json(&json!({"result": {"ok": "ignored-val"}})).unwrap(),
+    );
+    let verify = h.kernel.verify(UnitRequest { unit: UNIT.into() }).unwrap();
+    assert!(verify.baseline.is_none());
+    assert!(verify.contract.is_some());
+    assert!(!verify.report.no_mismatch());
+    let snap = h
+        .kernel
+        .agent_snapshot(UnitRequest { unit: UNIT.into() })
+        .unwrap();
+    assert_eq!(snap.state.status, UnitStatus::Discovered);
+    assert!(snap.comparison.is_some());
+
+    // 2. Port meets requirement -> gate passes and unit transitions Discovered -> Verified.
+    h.extra_port.borrow_mut().insert(
+        (extra_id.clone(), "added".into()),
+        Observation::from_json(&json!({"result": {"ok": 77}})).unwrap(),
+    );
+    let gate = h.gate();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+    assert!(gate.event.baseline.is_none());
+    assert!(gate.event.source_revision.is_none());
+    assert!(gate.event.contract.is_some());
+    assert_eq!(gate.event.counts["meets-requirement"], 1);
+    assert_eq!(gate.event.counts["out-of-scope"], 1);
+    let object = report_object(&h, &gate.event);
+    assert!(
+        validator.is_valid(&object),
+        "{:?}",
+        validator.iter_errors(&object).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        object["kernel_checks"]["baseline_reproduction"],
+        "not-applicable"
+    );
+    assert!(object.get("original_observations").is_none());
+    assert!(object["bound"].get("baseline-set").is_none());
+    assert_eq!(h.status().status, UnitStatus::Verified);
+
+    // 3. Changing target revision invalidates Verified back to Discovered.
+    h.target_revision.set(2);
+    let status = h.status();
+    assert_eq!(status.status, UnitStatus::Discovered);
+    assert!(
+        status
+            .reasons
+            .iter()
+            .any(|r| r.contains("target revision changed since gate"))
+    );
+
+    // 4. Out-of-scope alone on a zero-baseline scenario is refused at proposal time.
+    let mut vacuous_h = Harness::new();
+    let mut vacuous_doc: serde_json::Value = serde_json::from_str(&contract(
+        1,
+        json!({
+            "ign_added": {
+                "category": "out-of-scope",
+                "selector": {"scenario": extra_id, "path": "added:$"}
+            },
+            "ign_ignored": {
+                "category": "out-of-scope",
+                "selector": {"scenario": extra_id, "path": "ignored:$"}
+            }
+        }),
+    ))
+    .unwrap();
+    vacuous_doc["x-scenarios"] = json!([extra.to_json()]);
+    assert_eq!(
+        vacuous_h
+            .propose(&vacuous_doc.to_string())
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+
+    // 5. After history recovery, baseline-free verification is refused (missing baseline is not absent).
+    h.store.0.borrow_mut().log.pop();
+    h.kernel.recover().unwrap();
+    h.kernel.discover().unwrap();
+    let id2 = h.propose(&doc.to_string()).unwrap();
+    h.approve(&id2);
+    let post_recovery_gate = h.gate();
+    assert!(!post_recovery_gate.event.passed);
+    assert!(
+        post_recovery_gate
+            .event
+            .reasons
+            .iter()
+            .any(|r| r.contains("recovery"))
+    );
+    assert_eq!(h.status().status, UnitStatus::Discovered);
 }

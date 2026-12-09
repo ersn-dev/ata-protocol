@@ -118,8 +118,9 @@ impl Kernel {
         let ctx = self.open().map_err(agent_error)?;
         ctx.unit(&request.unit).map_err(agent_error)?;
         let state = self.agent_state(&ctx, request.unit);
-        let comparison =
-            (state.status != UnitStatus::Discovered).then(|| self.agent_compare(&ctx, &state.unit));
+        let comparison = (state.status != UnitStatus::Discovered
+            || ctx.is_baseline_free_eligible(&state.unit))
+        .then(|| self.agent_compare(&ctx, &state.unit));
         Ok(AgentSnapshot { state, comparison })
     }
 
@@ -161,19 +162,44 @@ impl Kernel {
         &mut self,
         ctx: &Context,
         unit: &str,
-        metadata: impl FnOnce(&BaselineSet, &Contract, &str) -> T,
+        metadata: impl FnOnce(Option<&BaselineSet>, &Contract, &str) -> T,
     ) -> Result<(T, CompareReport), ApiError> {
-        let baseline = ctx.trusted_baseline(unit)?;
         let contract = ctx.active_contract(unit)?;
-        validate_contract_in_scope(&contract, Some(&baseline))?;
-        let scenarios = combined_scenarios(&baseline, &contract);
+        let baseline = match ctx.ledger.record(unit) {
+            Some(_) => Some(ctx.trusted_baseline(unit)?),
+            None if ctx.ledger.untrusted_record(unit) => return Err(unverifiable_history()),
+            None if ctx.history.recovery.is_some() => {
+                return Err(error(
+                    ErrorCode::NotRecorded,
+                    format!(
+                        "no trusted baseline for {unit:?}; baseline-free verification is not eligible after recovery"
+                    ),
+                ));
+            }
+            None if contract.digest().is_some() && !contract.scenarios.is_empty() => None,
+            None => {
+                return Err(error(
+                    ErrorCode::NotRecorded,
+                    format!("no trusted baseline for {unit:?}"),
+                ));
+            }
+        };
+        validate_contract_in_scope(&contract, baseline.as_ref())?;
+        let scenarios = combined_scenarios(baseline.as_ref(), &contract);
         self.check_observes(&scenarios)?;
         let revision = self
             .target
             .prepare(unit.to_owned())
             .map_err(|err| role("target.prepare", err))?;
-        let metadata = metadata(&baseline, &contract, &revision);
-        let (run, _, report) = self.replay(unit, revision, &scenarios, &baseline, contract, false);
+        let metadata = metadata(baseline.as_ref(), &contract, &revision);
+        let (run, _, report) = self.replay(
+            unit,
+            revision,
+            &scenarios,
+            baseline.as_ref(),
+            contract,
+            false,
+        );
         run.map_err(|err| error(ErrorCode::RoleFailure, err))?;
         Ok((metadata, report))
     }
@@ -296,7 +322,7 @@ impl Kernel {
         unit: &str,
         revision: String,
         scenarios: &[Scenario],
-        baseline: &BaselineSet,
+        baseline: Option<&BaselineSet>,
         contract: Contract,
         capture: bool,
     ) -> (Result<(), String>, Option<String>, CompareReport) {
@@ -342,77 +368,98 @@ impl Kernel {
             }
         };
         attempt.event.contract = contract.digest();
-        let Some((_, baseline_digest)) = ctx.ledger.record(unit) else {
-            attempt.reason("no trusted baseline for this scope");
-            return;
+        let baseline = match ctx.ledger.record(unit) {
+            Some((_, baseline_digest)) => match ctx.baseline_set(baseline_digest) {
+                Ok(set) => {
+                    attempt.event.baseline = Some(baseline_digest.to_owned());
+                    Some(set)
+                }
+                Err(err) => return attempt.reason(err.to_string()),
+            },
+            None if ctx.ledger.untrusted_record(unit) => {
+                return attempt
+                    .reason("historical baseline is unauthenticated; restore or adopt it instead");
+            }
+            None if ctx.history.recovery.is_some() => {
+                return attempt.reason(
+                    "baseline-free verification requires explicit confirmation after recovery",
+                );
+            }
+            None if contract.digest().is_some() && !contract.scenarios.is_empty() => None,
+            None => {
+                attempt.reason("no trusted baseline for this scope");
+                return;
+            }
         };
-        let baseline = match ctx.baseline_set(baseline_digest) {
-            Ok(set) => set,
-            Err(err) => return attempt.reason(err.to_string()),
-        };
-        attempt.event.baseline = Some(baseline_digest.to_owned());
-        if let Err(err) = validate_contract_in_scope(&contract, Some(&baseline)) {
+        if let Err(err) = validate_contract_in_scope(&contract, baseline.as_ref()) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
         }
-        let scenarios = combined_scenarios(&baseline, &contract);
+        let scenarios = combined_scenarios(baseline.as_ref(), &contract);
         if let Err(err) = self.check_observes(&scenarios) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
         }
-        let source_revision = match self.source.revision(unit.to_owned()) {
-            Ok(revision) => revision,
-            Err(err) => return attempt.reason(role("source.revision", err).to_string()),
-        };
-        attempt.event.source_revision = Some(source_revision.clone());
-        if source_revision != baseline.revision {
-            attempt.checks.bindings = "fail";
-            return attempt.reason("stale original revision");
-        }
-        attempt.checks.bindings = "pass";
-
-        // Bind the same original inputs; only approved exclusions relax observation equality.
-        let mut sets = match self.record_original(
-            vec![unit.to_owned()],
-            Some(&mut attempt.original_observations),
-        ) {
-            Ok(sets) => sets,
-            Err(err) => {
-                attempt.checks.baseline_reproduction = "fail";
-                return attempt.reason(err.to_string());
+        let source_revision = if let Some(baseline) = &baseline {
+            let source_revision = match self.source.revision(unit.to_owned()) {
+                Ok(revision) => revision,
+                Err(err) => return attempt.reason(role("source.revision", err).to_string()),
+            };
+            attempt.event.source_revision = Some(source_revision.clone());
+            if source_revision != baseline.revision {
+                attempt.checks.bindings = "fail";
+                return attempt.reason("stale original revision");
             }
-        };
-        let original = sets.pop().expect("one recording for one unit");
-        if original.scope != baseline.scope
-            || original.revision != baseline.revision
-            || !original
-                .scenarios
-                .iter()
-                .map(|scenario| &scenario.scenario_id)
-                .eq(baseline
+            attempt.checks.bindings = "pass";
+
+            // Bind the same original inputs; only approved exclusions relax observation equality.
+            let mut sets = match self.record_original(
+                vec![unit.to_owned()],
+                Some(&mut attempt.original_observations),
+            ) {
+                Ok(sets) => sets,
+                Err(err) => {
+                    attempt.checks.baseline_reproduction = "fail";
+                    return attempt.reason(err.to_string());
+                }
+            };
+            let original = sets.pop().expect("one recording for one unit");
+            if original.scope != baseline.scope
+                || original.revision != baseline.revision
+                || !original
                     .scenarios
                     .iter()
-                    .map(|scenario| &scenario.scenario_id))
-        {
-            attempt.checks.baseline_reproduction = "fail";
-            return attempt.reason("original recording does not reproduce the baseline");
-        }
-        let reproduced = self.comparator.reproduce(CompareRequest {
-            plan: baseline.plan(),
-            contract: contract.clone(),
-            reply: Some(ExecutionReply {
-                observations: original.observations,
-                failures: Vec::new(),
-            }),
-        });
-        if !reproduced.complete() || !reproduced.no_mismatch() {
-            attempt.checks.baseline_reproduction = "fail";
-            attempt.warnings = reproduced.warnings;
-            return attempt.reason("original recording does not reproduce the baseline");
-        }
-        attempt.checks.baseline_reproduction = "pass";
+                    .map(|scenario| &scenario.scenario_id)
+                    .eq(baseline
+                        .scenarios
+                        .iter()
+                        .map(|scenario| &scenario.scenario_id))
+            {
+                attempt.checks.baseline_reproduction = "fail";
+                return attempt.reason("original recording does not reproduce the baseline");
+            }
+            let reproduced = self.comparator.reproduce(CompareRequest {
+                plan: baseline.plan(),
+                contract: contract.clone(),
+                reply: Some(ExecutionReply {
+                    observations: original.observations,
+                    failures: Vec::new(),
+                }),
+            });
+            if !reproduced.complete() || !reproduced.no_mismatch() {
+                attempt.checks.baseline_reproduction = "fail";
+                attempt.warnings = reproduced.warnings;
+                return attempt.reason("original recording does not reproduce the baseline");
+            }
+            attempt.checks.baseline_reproduction = "pass";
+            Some(source_revision)
+        } else {
+            attempt.checks.bindings = "pass";
+            attempt.checks.baseline_reproduction = "not-applicable";
+            None
+        };
 
-        let plan_points = combined_plan(&baseline, &contract);
+        let plan_points = combined_plan(baseline.as_ref(), &contract);
         let plan = json!({"arms": [{"kind": "visible", "points": plan_points.iter().map(|p| json!({
             "scenario_id": p.scenario_id, "point": p.point, "components": p.components,
         })).collect::<Vec<_>>()}]});
@@ -434,7 +481,7 @@ impl Kernel {
             unit,
             revision.clone(),
             &scenarios,
-            &baseline,
+            baseline.as_ref(),
             contract,
             true,
         );
@@ -493,10 +540,12 @@ impl Kernel {
         if !attempt.reasons().is_empty() {
             return;
         }
-        match self.source.revision(unit.to_owned()) {
-            Ok(after) if after == source_revision => {}
-            Ok(_) => attempt.reason("original revision changed during gate"),
-            Err(err) => attempt.reason(role("source.revision", err).to_string()),
+        if let Some(source_revision) = source_revision {
+            match self.source.revision(unit.to_owned()) {
+                Ok(after) if after == source_revision => {}
+                Ok(_) => attempt.reason("original revision changed during gate"),
+                Err(err) => attempt.reason(role("source.revision", err).to_string()),
+            }
         }
         match self.target.revision(unit.to_owned()) {
             Ok(after) if after == revision => {}
@@ -527,9 +576,47 @@ impl Kernel {
         let Some((record_seq, baseline_digest)) = ctx.ledger.record(unit) else {
             if ctx.ledger.untrusted_record(unit) {
                 reason(format_args!("historical baseline is unauthenticated"));
-            } else {
-                reason(format_args!("no trusted baseline"));
+                return UnitStatus::Discovered;
             }
+            let gate = ctx.ledger.gate(unit);
+            if ctx.history.recovery.is_none()
+                && let Some((seq, gate)) = gate
+                && gate.baseline.is_none()
+            {
+                if !gate.passed {
+                    if let Some(reasons) = reasons {
+                        reasons.extend(gate.reasons.iter().cloned());
+                    }
+                    return UnitStatus::Discovered;
+                }
+                let contract = ctx.ledger.contract(unit);
+                if contract.is_none()
+                    || contract.is_some_and(|(_, approved)| *approved >= seq)
+                    || contract.map(|(digest, _)| digest) != gate.contract.as_ref()
+                {
+                    reason(format_args!("contract changed since gate"));
+                }
+                if let Err(detail) = ctx.gate_evidence(gate) {
+                    reason(format_args!("{detail}"));
+                }
+                if gate.context != self.context_digest(&ctx.session, unit) {
+                    reason(format_args!("verification context changed since gate"));
+                }
+                match self.target.revision(unit.to_owned()) {
+                    Ok(revision) if gate.target_revision.as_deref() == Some(&revision) => {}
+                    Ok(_) => reason(format_args!("target revision changed since gate")),
+                    Err(err) => reason(format_args!(
+                        "{}: target.revision: {}",
+                        ErrorCode::RoleFailure.as_str(),
+                        err.message
+                    )),
+                }
+                if clean {
+                    return UnitStatus::Verified;
+                }
+                return UnitStatus::Discovered;
+            }
+            reason(format_args!("no trusted baseline"));
             return UnitStatus::Discovered;
         };
         let baseline = match ctx.baseline_set(baseline_digest) {
@@ -947,7 +1034,11 @@ impl KernelApi for Kernel {
         self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let ((target_revision, baseline, contract), report) =
             self.verify_in(&ctx, &request.unit, |baseline, contract, revision| {
-                (revision.to_owned(), baseline.digest(), contract.digest())
+                (
+                    revision.to_owned(),
+                    baseline.map(BaselineSet::digest),
+                    contract.digest(),
+                )
             })?;
         Ok(VerifyResponse {
             target_revision,
@@ -1463,11 +1554,32 @@ impl Context {
             .as_deref()
             .ok_or("a passing gate does not address its report")?;
         let text = object(report)?;
-        let original = original_observations(&text)
-            .map_err(|err| err.to_string())?
-            .ok_or("a passing gate does not address its original replay records")?;
-        validate_replay_records(&object(&original)?)?;
+        let original = original_observations(&text).map_err(|err| err.to_string())?;
+        if gate.baseline.is_some() {
+            let original =
+                original.ok_or("a passing gate does not address its original replay records")?;
+            validate_replay_records(&object(&original)?)?;
+        } else {
+            if gate.contract.is_none() {
+                return Err("a baseline-free passing gate must bind an approved contract".into());
+            }
+            if original.is_some() {
+                return Err(
+                    "a baseline-free passing gate must not address original replay records".into(),
+                );
+            }
+        }
         Ok(())
+    }
+
+    fn is_baseline_free_eligible(&self, unit: &str) -> bool {
+        self.history.trusted_from.is_some()
+            && self.history.recovery.is_none()
+            && self.ledger.record(unit).is_none()
+            && !self.ledger.untrusted_record(unit)
+            && self
+                .active_contract(unit)
+                .is_ok_and(|c| c.digest().is_some() && !c.scenarios.is_empty())
     }
 
     fn trusted_baseline(&self, unit: &str) -> Result<BaselineSet, ApiError> {
@@ -1822,10 +1934,10 @@ fn role(method: &str, err: RoleError) -> ApiError {
     error(ErrorCode::RoleFailure, format!("{method}: {}", err.message))
 }
 
-fn combined_scenarios(baseline: &BaselineSet, contract: &Contract) -> Vec<Scenario> {
+fn combined_scenarios(baseline: Option<&BaselineSet>, contract: &Contract) -> Vec<Scenario> {
     baseline
-        .scenarios
-        .iter()
+        .into_iter()
+        .flat_map(|b| b.scenarios.iter())
         .chain(contract.scenarios.iter())
         .cloned()
         .collect()
@@ -1845,8 +1957,8 @@ fn contract_plan(scenarios: &[Scenario]) -> Vec<PlannedPoint> {
         .collect()
 }
 
-fn combined_plan(baseline: &BaselineSet, contract: &Contract) -> Vec<PlannedPoint> {
-    let mut plan = baseline.plan();
+fn combined_plan(baseline: Option<&BaselineSet>, contract: &Contract) -> Vec<PlannedPoint> {
+    let mut plan = baseline.map_or_else(Vec::new, BaselineSet::plan);
     plan.extend(contract_plan(&contract.scenarios));
     plan
 }

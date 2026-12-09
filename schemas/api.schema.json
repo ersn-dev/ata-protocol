@@ -501,7 +501,14 @@
           "type": "string"
         },
         "baseline": {
-          "$ref": "#/$defs/digest"
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/digest"
+            }
+          ]
         },
         "contract": {
           "oneOf": [

@@ -120,7 +120,10 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || wire::verify(&response),
                 || {
                     println!("Target revision {:?}", response.target_revision);
-                    println!("Baseline {}", response.baseline);
+                    match &response.baseline {
+                        Some(baseline) => println!("Baseline {baseline}"),
+                        None => println!("No baseline: evaluating contract requirements only"),
+                    }
                     match &response.contract {
                         Some(contract) => println!("Contract {contract}"),
                         None => println!("No approved contract: every point is preserved"),
