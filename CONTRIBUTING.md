@@ -65,6 +65,9 @@ The sign-off is the contributor's statement; only a person gives it. Enable it o
 with `git config core.hooksPath .githooks`: the `commit-msg` hook then adds your sign-off to
 every commit.
 
+Contributions are licensed under the [Apache License, Version 2.0](LICENSE), as its section 5
+states; contributors keep the copyright to their contributions.
+
 Commit with your GitHub noreply address (`<id>+<login>@users.noreply.github.com`, shown under
 GitHub's e-mail settings), set with `git config user.email`. GitHub links a commit to whichever
 account has verified its e-mail, so another address can credit another account, and every

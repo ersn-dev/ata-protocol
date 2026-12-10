@@ -504,3 +504,7 @@ Both should be able to work with the same system.
 We do not know what all of those tools will look like yet. That is part of the reason for making the architecture extensible and the standard independent.
 
 The project will be successful if developers can use it for transformations that we never anticipated, without needing us to implement those transformations ourselves.
+
+## License
+
+ATA is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE). The license does not grant rights to the "ATA" name or other trademarks.
