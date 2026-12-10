@@ -227,6 +227,8 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 ### 6.2 Held-Out Partition
 
 - If the gate policy requires a held-out subset, the kernel samples the required number uniformly from the distinct eligible `scenario_id`s without replacement, using a kernel-private random seed. The remaining selected scenarios constitute the visible arm.
+- Draw the partition once per binding of scope, active policy digest, active contract digest (or its absence), trusted baseline set digest (or its absence), and the set of eligible `scenario_id`s. Persist it in kernel-private storage (Section 6.5) and reuse it for every later gate and agent-facing view under the same binding.
+- Only a change to one of those bound inputs (a user-approved policy or contract, a different trusted baseline set, or a changed eligible set) may draw a new partition. A repeated gate, a failed or aborted attempt, or a held-out failure never does, so repeated gating cannot reveal a different visible complement each time. A persisted partition that cannot be read or validated is a state error, never a reason to draw again.
 - An unsatisfiable partition fails the gate.
 - All observation points of a scenario belong to the same arm.
 - Commit the digest of the canonical array of sorted distinct held-out `scenario_id`s before port replay begins. Producer seeds are provenance only, never partition seeds.
@@ -275,5 +277,6 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - Persist withheld held-out artifacts only in kernel-private external storage outside `.ata/`, never under `.ata/objects/` or addressed from `.ata/log.jsonl`.
 - The public report exposes only counts, the held-out commitment digest, and reached or `not-run` status for that arm, with non-revealing reasons if needed.
 - Never expose withheld `scenario_id`s, point-level details, or object addresses that allow a caller to resolve withheld items through another view. An agent-facing view may omit even counts and show only a general held-out failure.
+- An agent-facing diagnostic view withholds the partition persisted for the current binding; while no partition has been drawn for that binding, it shows no point.
 - An early abort does not release the held-out set.
 - A public scenario body or baseline can be used to test withheld membership, not secret inputs. If policy requires secret inputs, select only eligible inputs that have not been disclosed, and withhold revealing baseline, contract, and proposal artifacts as well as gate and status details.

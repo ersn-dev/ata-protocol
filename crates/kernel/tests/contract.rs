@@ -2550,6 +2550,33 @@ fn policy_doc(version: u64, held_out: u64, checks: serde_json::Value) -> String 
     .to_string()
 }
 
+fn approve_policy(h: &mut Harness, version: u64, held_out: u64) {
+    let proposal = h
+        .propose_policy(&policy_doc(version, held_out, json!({})))
+        .unwrap();
+    h.approve(&proposal);
+}
+
+fn held_out_ids(bundle: &serde_json::Value) -> Vec<String> {
+    bundle["held_out_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn partition_keys(h: &Harness) -> Vec<String> {
+    h.store
+        .0
+        .borrow()
+        .private
+        .keys()
+        .filter(|key| key.starts_with("held-out-"))
+        .cloned()
+        .collect()
+}
+
 #[test]
 fn gate_policy_approval_lifecycle_review_and_invalidation() {
     let mut h = Harness::new();
@@ -2991,10 +3018,12 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
 
     // 3. held_out = 1 of 2: single target.run with all scenarios in original order,
     //    multi-point scenario kept in one arm, commitment computed before prepare, random sampling.
-    let p_one = h.propose_policy(&policy_doc(3, 1, json!({}))).unwrap();
-    h.approve(&p_one);
+    //    Each approved policy revision draws a fresh partition.
+    let mut version = 3;
     let mut seen_held_out = std::collections::BTreeSet::new();
     for _ in 0..8 {
+        approve_policy(&mut h, version, 1);
+        version += 1;
         h.run_calls.borrow_mut().clear();
         let gate = h.gate();
         assert!(gate.event.passed, "{:?}", gate.event.reasons);
@@ -3006,12 +3035,7 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
         assert_eq!(report_json["independence"]["held_out"]["status"], "used");
 
         let bundle = h.private_bundle(&gate.event);
-        let held_ids: Vec<String> = bundle["held_out_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap().to_owned())
-            .collect();
+        let held_ids = held_out_ids(&bundle);
         assert_eq!(held_ids.len(), 1);
         let expected_commitment = digest(canonical_json(&json!(held_ids)).unwrap());
         assert_eq!(
@@ -3046,12 +3070,12 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     assert_eq!(
         seen_held_out.len(),
         2,
-        "random_bytes should sample both scenarios over repeated gates"
+        "random_bytes should sample both scenarios over policy revisions"
     );
 
     // 4. held_out == n (2 of 2): passes with empty visible points and empty public observations.
-    let p_all = h.propose_policy(&policy_doc(4, 2, json!({}))).unwrap();
-    h.approve(&p_all);
+    approve_policy(&mut h, version, 2);
+    version += 1;
     let gate_all = h.gate();
     assert!(gate_all.event.passed, "{:?}", gate_all.event.reasons);
     assert!(gate_all.report.as_ref().unwrap().points.is_empty());
@@ -3100,15 +3124,11 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     h.approve(&c1);
     let mut subsets = std::collections::BTreeSet::new();
     for _ in 0..8 {
+        approve_policy(&mut h, version, 2);
+        version += 1;
         let gate = h.gate();
         assert!(gate.event.passed, "{:?}", gate.event.reasons);
-        let bundle = h.private_bundle(&gate.event);
-        let ids: Vec<String> = bundle["held_out_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap().to_owned())
-            .collect();
+        let ids = held_out_ids(&h.private_bundle(&gate.event));
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1]);
         subsets.insert(ids);
@@ -3644,9 +3664,10 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
         .unwrap();
         *h.port.borrow_mut() = Port::Observation("pong", dup_obs);
 
-        // Gate until single_id() is selected as the held-out arm.
+        // Re-draw through policy revisions until single_id() is selected as the held-out arm.
         let mut saw_single_held_out = false;
-        for _ in 0..8 {
+        for version in 2..10 {
+            approve_policy(&mut h, version, 1);
             let gate = h.gate();
             let bundle = h.private_bundle(&gate.event);
             let held_id = bundle["held_out_ids"][0].as_str().unwrap();
@@ -3681,30 +3702,43 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
         assert!(saw_single_held_out);
     }
 
-    // 3. Corrupted private bundle held_out_ids fails closed in agent_verify/agent_snapshot.
+    // 3. A corrupted partition record fails closed in agent_verify, agent_snapshot, and gate,
+    //    and is never replaced by a new draw.
     {
         let mut h = Harness::new();
         h.record();
-        let p = h.propose_policy(&policy_doc(1, 1, json!({}))).unwrap();
-        h.approve(&p);
-        let gate = h.gate();
-        let report_digest = gate.event.report.as_deref().unwrap().to_owned();
-        let key = format!("gate-{}", &report_digest[7..]);
+        approve_policy(&mut h, 1, 1);
+        assert!(h.gate().event.passed);
+        let [key] = partition_keys(&h).try_into().unwrap();
+        let original: serde_json::Value =
+            serde_json::from_str(&h.store.0.borrow().private[&key]).unwrap();
 
-        for bad_ids in [
+        let mut variants: Vec<serde_json::Value> = [
             json!([]),
             json!(["not-a-digest"]),
             json!([single_id(), single_id()]),
             json!([single_id(), multi_id()]),
+            json!([digest("not in scope")]),
             json!("bad-type"),
-        ] {
-            let mut bundle = h.private_bundle(&gate.event);
-            bundle["held_out_ids"] = bad_ids;
+        ]
+        .into_iter()
+        .map(|bad_ids| {
+            let mut record = original.clone();
+            record["held_out_ids"] = bad_ids;
+            record
+        })
+        .collect();
+        let mut rebound = original.clone();
+        rebound["binding"]["scope"] = json!("other-unit");
+        variants.push(rebound);
+
+        for record in variants {
+            let text = canonical_json(&record).unwrap();
             h.store
                 .0
                 .borrow_mut()
                 .private
-                .insert(key.clone(), canonical_json(&bundle).unwrap());
+                .insert(key.clone(), text.clone());
             assert_eq!(
                 h.kernel.agent_verify(request()).unwrap_err().code,
                 ErrorCode::InvalidStateFile
@@ -3719,6 +3753,67 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
                     .code,
                 ErrorCode::InvalidStateFile
             );
+            let gate = h.gate();
+            assert!(!gate.event.passed);
+            assert_eq!(
+                public_report_json(&h, &gate.event)["kernel_checks"]["bindings"],
+                "fail"
+            );
+            assert_eq!(h.store.0.borrow().private[&key], text);
+            assert_eq!(partition_keys(&h), vec![key.clone()]);
         }
     }
+}
+
+#[test]
+fn held_out_partition_persists_across_gates_until_bound_inputs_change() {
+    let mut h = Harness::new();
+    h.record();
+    approve_policy(&mut h, 1, 1);
+    // Before the first gate draws the partition, the agent sees no point at all.
+    assert!(h.kernel.agent_verify(request()).unwrap().points.is_empty());
+
+    let first = h.gate();
+    assert!(first.event.passed, "{:?}", first.event.reasons);
+    let commitment =
+        public_report_json(&h, &first.event)["independence"]["held_out"]["commitment"].clone();
+    let [held] = held_out_ids(&h.private_bundle(&first.event))
+        .try_into()
+        .unwrap();
+
+    // Fail the held-out arm on every later gate: a held-out failure never re-draws.
+    let held_point = if held == single_id() {
+        "pong"
+    } else {
+        "created"
+    };
+    *h.port.borrow_mut() = Port::Observation(held_point, observation(500, "wrong"));
+    let mut agent_seen = std::collections::BTreeSet::new();
+    for _ in 0..8 {
+        let gate = h.gate();
+        assert!(!gate.event.passed);
+        assert!(
+            gate.event
+                .reasons
+                .iter()
+                .any(|r| r == "held-out arm failed comparison")
+        );
+        assert_eq!(
+            public_report_json(&h, &gate.event)["independence"]["held_out"]["commitment"],
+            commitment
+        );
+        let report = h.kernel.agent_verify(request()).unwrap();
+        agent_seen.extend(report.points.iter().map(|p| p.scenario_id.clone()));
+    }
+    assert!(!agent_seen.is_empty());
+    assert!(
+        !agent_seen.contains(&held),
+        "agent verify views must never cover the held-out scenario"
+    );
+    assert_eq!(partition_keys(&h).len(), 1);
+
+    // A user-approved policy revision binds new inputs and draws its own partition.
+    approve_policy(&mut h, 2, 1);
+    h.gate();
+    assert_eq!(partition_keys(&h).len(), 2);
 }

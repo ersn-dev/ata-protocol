@@ -9,7 +9,9 @@ use ata_types::json::{
 };
 use ata_types::policy::{CheckScenarios, GatePolicy};
 use ata_types::protocol::{ComponentIdentity, EvidenceItem, EvidenceStatus, VerifierCheckRequest};
-use ata_types::scenario::{ExecutionReply, PointObservation, canonical_observation, is_name};
+use ata_types::scenario::{
+    ExecutionReply, PointObservation, Scenario, canonical_observation, is_name,
+};
 use ata_types::state::{GateEvent, StagedObject, StoreTransaction};
 
 use crate::context::Context;
@@ -17,7 +19,7 @@ use crate::scope::{combined_plan, combined_scenarios, validate_contract_in_scope
 use crate::{EVIDENCE_SCHEMA, Kernel, error, role};
 
 impl Kernel {
-    pub(super) fn gate_checks(&mut self, unit: &str, ctx: &Context, attempt: &mut Attempt) {
+    pub(super) fn gate_checks(&mut self, unit: &str, ctx: &mut Context, attempt: &mut Attempt) {
         let contract = match ctx.active_contract(unit) {
             Ok(contract) => contract,
             Err(err) => {
@@ -125,12 +127,7 @@ impl Kernel {
             None
         };
 
-        let eligible_ids: Vec<String> = scenarios
-            .iter()
-            .map(|scenario| scenario.scenario_id.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let eligible_ids = eligible_ids(&scenarios);
         let eligible_set: BTreeSet<&str> = eligible_ids.iter().map(String::as_str).collect();
         for (check_id, spec) in &policy.checks {
             if let CheckScenarios::Explicit(ids) = &spec.scenarios
@@ -152,18 +149,25 @@ impl Kernel {
         }
 
         if policy.held_out > 0 {
-            let held_out =
-                match sample_held_out(ctx.tx.as_ref(), &eligible_ids, policy.held_out as usize) {
-                    Ok(ids) => ids,
-                    Err(err) => {
-                        attempt.checks.bindings = "fail";
-                        return attempt.reason(err.to_string());
-                    }
-                };
+            let held_out = match held_out_partition(
+                ctx.tx.as_mut(),
+                unit,
+                attempt.event.policy.as_deref(),
+                attempt.event.contract.as_deref(),
+                attempt.event.baseline.as_deref(),
+                &eligible_ids,
+                policy.held_out,
+            ) {
+                Ok(ids) => ids,
+                Err(err) => {
+                    attempt.checks.bindings = "fail";
+                    return attempt.reason(err.to_string());
+                }
+            };
             let commitment = digest(
                 canonical_json(&json!(held_out)).expect("held-out ids array is canonicalizable"),
             );
-            attempt.held_out_ids = held_out.into_iter().collect();
+            attempt.held_out_ids = held_out;
             attempt.held_out_commitment = Some(commitment);
             attempt.held_out_status = "not-run";
             attempt.full_original_observations = attempt.original_observations.clone();
@@ -835,6 +839,122 @@ fn sample_held_out(
     Ok(pool)
 }
 
+/// Distinct eligible scenario ids in canonical order.
+pub(super) fn eligible_ids(scenarios: &[Scenario]) -> Vec<String> {
+    scenarios
+        .iter()
+        .map(|scenario| scenario.scenario_id.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Kernel-private key and binding of the held-out partition for one set of bound inputs.
+///
+/// The partition is drawn once per binding and reused by every later gate and agent view,
+/// so repeated gating cannot expose a different visible complement each time.
+fn partition_binding(
+    unit: &str,
+    policy: Option<&str>,
+    contract: Option<&str>,
+    baseline: Option<&str>,
+    eligible_ids: &[String],
+) -> (String, Json) {
+    let eligible = digest(canonical_json(&json!(eligible_ids)).expect("ids are canonicalizable"));
+    let binding = json!({
+        "scope": unit,
+        "policy": policy,
+        "contract": contract,
+        "baseline": baseline,
+        "eligible": eligible,
+    });
+    let key = digest(canonical_json(&binding).expect("binding is canonicalizable"));
+    (format!("held-out-{}", &key[7..]), binding)
+}
+
+/// The persisted partition for this binding, if one was drawn; a malformed record is a state
+/// error, never a reason to draw again.
+pub(super) fn persisted_partition(
+    tx: &dyn StoreTransaction,
+    unit: &str,
+    policy: Option<&str>,
+    contract: Option<&str>,
+    baseline: Option<&str>,
+    eligible_ids: &[String],
+    k: u64,
+) -> Result<Option<BTreeSet<String>>, ApiError> {
+    let (key, binding) = partition_binding(unit, policy, contract, baseline, eligible_ids);
+    read_partition(tx, key, &binding, eligible_ids, k)
+}
+
+fn read_partition(
+    tx: &dyn StoreTransaction,
+    key: String,
+    binding: &Json,
+    eligible_ids: &[String],
+    k: u64,
+) -> Result<Option<BTreeSet<String>>, ApiError> {
+    let Some(text) = tx.get_private(key)? else {
+        return Ok(None);
+    };
+    let malformed = || {
+        error(
+            ErrorCode::InvalidStateFile,
+            "invalid held-out partition record",
+        )
+    };
+    let record = parse_strict(&text).map_err(|_| malformed())?;
+    if record.get("binding") != Some(binding) {
+        return Err(malformed());
+    }
+    let ids = record
+        .get("held_out_ids")
+        .and_then(Json::as_array)
+        .ok_or_else(malformed)?;
+    let mut held_out = BTreeSet::new();
+    for id in ids {
+        let id = id.as_str().ok_or_else(malformed)?;
+        let canonical_next = held_out
+            .last()
+            .is_none_or(|last: &String| last.as_str() < id);
+        if !canonical_next
+            || eligible_ids
+                .binary_search_by(|e| e.as_str().cmp(id))
+                .is_err()
+        {
+            return Err(malformed());
+        }
+        held_out.insert(id.to_owned());
+    }
+    if held_out.len() as u64 != k {
+        return Err(malformed());
+    }
+    Ok(Some(held_out))
+}
+
+/// Reuse the partition persisted for these bound inputs, or draw and persist it first.
+fn held_out_partition(
+    tx: &mut dyn StoreTransaction,
+    unit: &str,
+    policy: Option<&str>,
+    contract: Option<&str>,
+    baseline: Option<&str>,
+    eligible_ids: &[String],
+    k: u64,
+) -> Result<BTreeSet<String>, ApiError> {
+    let (key, binding) = partition_binding(unit, policy, contract, baseline, eligible_ids);
+    if let Some(ids) = read_partition(tx, key.clone(), &binding, eligible_ids, k)? {
+        return Ok(ids);
+    }
+    let ids = sample_held_out(tx, eligible_ids, k as usize)?;
+    let record = json!({"binding": binding, "held_out_ids": ids});
+    tx.put_private(
+        key,
+        canonical_json(&record).expect("partition record is canonicalizable"),
+    )?;
+    Ok(ids.into_iter().collect())
+}
+
 fn build_arm_plans(
     plan_points: &[PlannedPoint],
     held_out_ids: &BTreeSet<String>,
@@ -1051,7 +1171,7 @@ pub(super) fn original_observations(report: &str) -> Result<Option<String>, Stri
         .transpose()
 }
 
-pub(super) fn is_digest(text: &str) -> bool {
+fn is_digest(text: &str) -> bool {
     text.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex
