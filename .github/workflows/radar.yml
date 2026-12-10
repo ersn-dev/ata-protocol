@@ -39,5 +39,8 @@ jobs:
         run: python3 scripts/radar.py exclusive "$ISSUE" "$LABEL"
       - name: Sync status:active and closed issues
         run: python3 scripts/radar.py sync
+      # Event runs race each other (a merge closes the pull request and its issue at once),
+      # so only the weekly and manual runs judge the settled state.
       - name: Audit
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: python3 scripts/radar.py audit

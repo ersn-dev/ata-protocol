@@ -25,8 +25,13 @@ for c in $(git rev-list --reverse --no-merges "$range"); do
     adrs=$(grep -oE '^Refs: ADR-[0-9]{3}$' <<<"$trailers" | grep -oE '[0-9]{3}' || true)
     [ -n "$issues" ] || [ -n "$adrs" ] || err "touches the spec; add a 'Refs: #N' or 'Refs: ADR-NNN' trailer"
     for n in $adrs; do
-      git ls-tree -r --name-only "$c" docs/adr | grep -q "^docs/adr/$n-" \
-        || err "Refs: ADR-$n has no docs/adr/$n-*.md at this commit"
+      if git cat-file -e "$c:docs/decisions.md" 2>/dev/null; then
+        git show "$c:docs/decisions.md" | grep -qF "<a id=\"adr-$n\"></a>" \
+          || err "Refs: ADR-$n is not in docs/decisions.md at this commit"
+      else
+        git ls-tree -r --name-only "$c" docs/adr | grep -q "^docs/adr/$n-" \
+          || err "Refs: ADR-$n has no docs/adr/$n-*.md at this commit"
+      fi
     done
   fi
 done

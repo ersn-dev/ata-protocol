@@ -58,7 +58,7 @@ shows on both issues. When urgent work is blocked, raise the blocker to `priorit
 `status:active` means an open pull request (draft included) closes or references the issue
 (`Closes #N` / `Refs #N` in its body). Open a draft pull request when work starts. The `radar`
 workflow derives `status:active` from open pull requests, removes radar labels from closed
-issues, keeps one priority label per issue, and fails on rule violations. Run
+issues, keeps one priority label per issue, and fails its weekly run on rule violations. Run
 `python3 scripts/radar.py audit` locally to check the same rules.
 
 Issue bodies hold living context (current state, scope, open questions). Use comments only for
