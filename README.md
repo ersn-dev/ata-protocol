@@ -1,14 +1,27 @@
-# ATA — Anything To Anything
+<h1 align="center">ATA — Anything To Anything</h1>
+
+<p align="center">
+  <b>Shared infrastructure for verified software migrations: record what the original does, check what the port does, and let only evidence decide.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ersn-dev/ata-protocol/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ersn-dev/ata-protocol/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
+  <img alt="Status: experimental" src="https://img.shields.io/badge/status-experimental-orange.svg">
+</p>
+
+<p align="center">
+  <a href="docs/STATUS.md">Status</a> · <a href="docs/spec/">Specification</a> · <a href="docs/decisions.md">Decisions</a> · <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
 ATA is a general-purpose software migration toolkit built for developers, coding agents, and independent migration tools.
 
-It provides common infrastructure for recording behavior, executing scenarios, comparing implementations, managing migrations, and verifying results against user-defined requirements. The underlying standard is independent of programming languages, technologies, and agent harnesses.
+- **For coding agents:** a migration loop with recorded baselines, precise mismatch evidence, and a gate the agent cannot talk its way past.
+- **For tool authors:** build your own *Go Anything* or *Java Anything* on top of ATA instead of rebuilding recording, replay, comparison, and state.
+- **For everyone:** language-neutral formats and protocols. ATA is written in Rust; the tools built on it do not have to be.
 
-ATA is written in Rust, but the tools built on top of it do not have to be.
-
-[Status](docs/STATUS.md) · [Specification](docs/spec/) · [Decisions](docs/decisions.md) · [Contributing](CONTRIBUTING.md)
-
-> ATA is under active development. The reference runtime is functional, but its interfaces and supported workflows are still evolving.
+> [!NOTE]
+> ATA is under active development. The reference runtime works end to end, but its interfaces are drafts and change without notice. This README separates what works **today** from where the project is **going**.
 
 ## Why Anything To Anything?
 
@@ -16,313 +29,173 @@ The idea for ATA came from [rust-anything](https://github.com/erkamyaman/rust-an
 
 While looking at its approach, a question came up: how much of the infrastructure behind a Rust migration is actually specific to Rust?
 
-Recording behavior, generating test cases, replaying inputs, comparing outputs, managing state, and coordinating agents are problems that appear in many kinds of migrations.
+Recording behavior, generating test cases, replaying inputs, comparing outputs, managing state, and coordinating agents are problems that appear in many kinds of migrations. A developer migrating Java to Go needs much of the same infrastructure as someone migrating Python to Rust, replacing a database, or changing a web framework.
 
-A developer migrating Java to Go needs much of the same infrastructure as someone migrating Python to Rust. The same is true for someone replacing a database, changing a web framework, or modernizing a legacy system.
-
-Rather than building another migration tool with a different destination, ATA takes the common parts of these workflows and makes them reusable.
+Rather than building another migration tool with a different destination, ATA takes the common parts of these workflows and makes them reusable, so that a *Go Anything*, a *Java Anything*, or a one-off migration does not have to rebuild them.
 
 Hence the name: **Anything To Anything.**
 
-The project is not intended to support every possible transformation by itself. It is intended to provide a foundation on which those transformations can be supported independently.
-
-## What can ATA be used for?
-
-The following are examples of transformations that motivate ATA's design:
-
-| From | To | Motivation |
-|---|---|---|
-| Python | Rust | Performance |
-| Java | Go | Deployment and portability |
-| JavaScript | TypeScript | Type safety |
-| Express | FastAPI | Framework migration |
-| Pandas | Polars | Data processing performance |
-| Oracle | PostgreSQL | Database modernization |
-| WPF | React | Desktop to web |
-| Solidity | Move | Smart contract modernization |
-| RSA | Post-quantum cryptography | Security |
-| CUDA | WebGPU | Compute portability |
-| Unity | Godot | Game engine migration |
-| Terraform | Pulumi | Infrastructure management |
-| English code identifiers | Turkish code identifiers | Localization |
-| Existing implementation | Refactored implementation | Maintainability |
-| Old dependency version | New dependency version | Upgrades |
-
-These are not supported integrations listed in a compatibility matrix. Some are relatively straightforward to express with existing capabilities; others will require additional execution, observation, or verification mechanisms.
-
-There is no predefined list of migration pairs in ATA's architecture.
+ATA is not intended to support every transformation by itself. It is a foundation on which transformations can be supported independently.
 
 ## How it works
 
-A typical migration involves two implementations: an original and a port.
+A migration involves two implementations: an original and a port.
 
-ATA runs scenarios against the original, records the relevant observations, and uses them to evaluate the port. The observations can include return values, errors, mutations, output, or other effects exposed by an execution driver.
+ATA runs scenarios against the original, records the relevant observations, and uses them to evaluate the port. Observations can include return values, errors, mutations, output, or other effects exposed by an execution driver.
 
-```text
-                    Scenarios
-                   /         \
-                  v           v
-              Original       Port
-                  |           |
-                  v           v
-               Baseline   Observations
-                  |           |
-                  +-----+-----+
-                        |
-                Migration contract
-                        |
-                    Comparison
-                        |
-                Verification gate
+```mermaid
+flowchart LR
+    S([Scenarios]) --> O
+    S --> P
+    subgraph rec [Record once]
+        O[Original] --> B[(Baseline)]
+    end
+    subgraph rep [Replay every attempt]
+        P[Port] --> Obs[Observations]
+    end
+    B --> C{Compare under the<br/>migration contract}
+    Obs --> C
+    C --> G{{Verification gate}}
+    G -->|pass| V([verified])
+    G -->|fail| E[Mismatch evidence<br/>for the next attempt]
 ```
 
-The actual transformation is performed by an agent, a developer, or a specialized tool.
+The transformation itself is performed by an agent, a developer, or a specialized tool. When a discrepancy is found, the agent uses the evidence to investigate and try again. ATA maintains the migration state and decides whether the requirements are met.
 
-When a discrepancy is found, the agent can use the resulting evidence to investigate the problem and try again. ATA maintains the migration state and evaluates whether the requirements have been satisfied.
+For example, Python's `round` rounds halves to even, while JavaScript's `Math.round` rounds them up. A TypeScript port that uses `Math.round` compiles and passes ordinary tests, but a recorded scenario exposes the difference:
 
-### An example
-
-Suppose we are migrating a Python function to C#.
-
-One of its behaviors is Python's rounding convention:
-
-```python
-round(2.5)  # 2
-round(3.5)  # 4
-```
-
-An implementation that uses a different midpoint rounding strategy may compile successfully and pass ordinary tests, while still producing different results for certain inputs.
-
-A recorded scenario containing those inputs would expose the difference:
-
-| Input | Original | Port | Result |
+| Input | Original (`round`) | Port (`Math.round`) | Result |
 |---|---:|---:|---|
 | 2.4 | 2 | 2 | Match |
 | 2.5 | 2 | 3 | Mismatch |
 | 3.5 | 4 | 4 | Match |
 
-This is a small illustrative example. In a real application, discrepancies can involve database state, Unicode handling, serialization, error semantics, filesystem changes, or interactions between multiple operations.
+In real applications, discrepancies involve database state, Unicode handling, serialization, error semantics, filesystem changes, or interactions between operations. The mechanism for finding them should not be reinvented for every language pair.
 
-The mechanism for evaluating them should not have to be reinvented for every language pair.
+### What a run looks like
 
-## Features
-
-The project is organized around the following capabilities:
-
-- **Recording and replay.** Capture observations from an original implementation and evaluate a target against the same scenarios.
-- **Execution drivers.** Support different languages and execution shapes without introducing their semantics into the kernel.
-- **Scenario management.** Work with recorded, supplied, and generated inputs through a common representation.
-- **Migration contracts.** Express which behaviors should be preserved and which changes are intentional.
-- **Verification.** Evaluate completeness, comparison results, contract requirements, evidence freshness, user-approved gate policies, kernel-private held-out partitioning, and manifest-configured external verifiers before accepting a migration.
-- **Migration state.** Maintain baselines, decisions, revisions, and verification status across sessions.
-- **Agent integration.** Provide CLI and MCP interfaces, along with orchestration for external coding agents.
-- **Extensibility.** Allow independent tools and reusable components to participate without a language-specific SDK.
-- **Conformance.** Define shared behavior through schemas and implementation-independent fixtures.
-
-Some of these capabilities are implemented in the reference runtime; others are partially implemented or defined in the standard. See [STATUS.md](docs/STATUS.md) for the distinction.
-
-## Using ATA
-
-There are several ways to work with ATA. They use the same underlying architecture.
-
-### One-off migrations
-
-You should not need a dedicated Python-to-C# migration product just because you want to migrate one application.
-
-The intended ad-hoc workflow allows an agent to configure ATA's existing capabilities, write whatever small adapters are missing, and carry out the migration.
-
-The resulting configuration and scripts can remain local to that project. If they turn out to be useful elsewhere, they can be developed into a reusable tool later.
-
-A permanent integration is not a prerequisite for a single migration.
-
-### Building a migration tool
-
-Suppose you want to build something like Go Anything.
-
-There are problems that are specific to your tool:
-
-- Understanding the source language.
-- Mapping types and interfaces to Go.
-- Choosing appropriate Go implementations.
-- Handling language-specific differences.
-- Providing migration strategies and guidance.
-
-There are also problems that other migration tools have already encountered.
-
-ATA is intended to handle the latter as far as possible, leaving you to concentrate on the former.
-
-Your tool can live in its own repository, have its own dependencies, and provide its own user experience.
-
-It does not have to become part of ATA's source tree.
-
-### Integrating an existing tool
-
-An existing migration tool does not have to adopt the entire ATA workflow.
-
-Individual capabilities are accessible through shared interfaces. A tool may reuse execution infrastructure, recording, comparison, or verification without replacing the rest of its implementation.
-
-### Building reusable components
-
-You do not need to build an entire migration tool to contribute something useful.
-
-A driver for a programming language, a generator for OpenAPI requests, or an observer for filesystem changes may be useful across several otherwise unrelated migrations.
-
-## Architecture
-
-ATA has two main architectural responsibilities:
-
-1. Provide reusable migration infrastructure.
-2. Maintain a controlled verification boundary.
-
-The distinction is important. Supporting a new programming language should not require changing the rules by which evidence is evaluated.
-
-```text
-    Migration tools             Agents and harnesses
-           |                            |
-           +------------+---------------+
-                        |
-                  ATA interfaces
-                        |
-    +-----------------------------------------+
-    |                  ATA                    |
-    |                                         |
-    |  Discovery, recording, scenario engine  |
-    |  Execution, comparison, orchestration   |
-    |                                         |
-    |       +-------------------------+       |
-    |       |   Verification kernel   |       |
-    |       |                         |       |
-    |       |   State                 |       |
-    |       |   Contracts             |       |
-    |       |   Evidence evaluation   |       |
-    |       |   Gate and status       |       |
-    |       +-------------------------+       |
-    +-----------------------------------------+
-                        |
-              Independent components
-                        |
-      +---------+-------+-------+---------+
-      |         |               |         |
-    Drivers   Codecs        Generators  Verifiers
+```mermaid
+sequenceDiagram
+    actor User
+    participant ATA
+    participant Agent
+    User->>ATA: ata init, discover, record
+    User->>ATA: ata run -- <agent launcher>
+    loop each attempt
+        ATA->>Agent: unit, workspace, MCP access
+        Agent->>ATA: ata_context (findings, contract, tool hints)
+        Agent->>Agent: write the port
+        ATA->>ATA: replay scenarios, compare, gate
+    end
+    ATA-->>User: verified, or the exact mismatches
+    Note over User,ATA: Only the user approves contracts and policies
 ```
 
-This diagram describes responsibilities, not a required physical module hierarchy.
+A real gate on a deliberately wrong port, written by the repository's test launcher `ata-fake-agent` (output abridged):
 
-The kernel works with scenarios, observations, contracts, and evidence. It has no knowledge of Python, Rust, HTTP, SQL, or any specific migration strategy.
-
-Technology-specific behavior lives outside the kernel.
-
-Tools may contribute observations and additional evidence, but they cannot directly mark a migration as verified, approve contract changes, or override a mismatch found by the kernel.
-
-Here, a closed kernel refers to its authority boundary, not the visibility of its source code.
-
-See [ADR-023](docs/decisions.md#adr-023) and [ADR-024](docs/decisions.md#adr-024) for the architectural decisions.
-
-## Extending ATA
-
-One of the ideas behind ATA is borrowed from the way projects such as Linux grow.
-
-A relatively small set of maintainers should not be responsible for every application, driver, and use case in an ecosystem. Independent developers should be able to introduce capabilities that the original developers did not anticipate.
-
-For ATA, this means keeping the common infrastructure independent of the technologies that use it.
-
-Consider a Java execution driver:
-
-```text
-                        Java driver
-                             |
-           +-----------------+-----------------+
-           |                 |                 |
-       Java to Go       Java to Rust      Java to Kotlin
+```console
+$ ata run --attempts 1 -- ata-fake-agent --wrong
+"inc": 1 agent attempts
+  Attempt 1: finished
+  sha256:e399166d… after-call: preserve match
+  sha256:69760727… after-call: preserve mismatch
+    after-call:$.result.ok: type
+      expected: 2
+      actual: null
+Gate failed for "inc": 1 match, 1 mismatch
+  mismatches outside the approved contract
 ```
 
-A developer building a Java-to-Go migration tool could contribute a driver that other Java-related migrations subsequently reuse.
+With a correct port, the same command ends in `Gate passed for "inc": 2 match` and `ata status` reports `"inc": verified`.
 
-Now consider an OpenAPI scenario generator:
+## Who ATA is for
 
-```text
-                  OpenAPI scenario generator
-                             |
-           +-----------------+-----------------+
-           |                 |                 |
-     Express/FastAPI     Django/Go        Spring/.NET
-```
+ATA serves three kinds of users. For each, the table shows the goal, what works today, and the open work that closes the gap.
 
-That generator does not need to understand how any of those migrations are performed. Its job is to produce useful request scenarios.
+| You want to… | Goal | Today | Open work |
+|---|---|---|---|
+| **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works with a small harness that you or your agent write: see [Migrating one project today](#migrating-one-project-today). The agent loop, recording, comparison, and gate are ready. | [#38](https://github.com/ersn-dev/ata-protocol/issues/38) |
+| **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, drivers are referenced by path, and one manifest describes one source/target pair. | [#33](https://github.com/ersn-dev/ata-protocol/issues/33), [#37](https://github.com/ersn-dev/ata-protocol/issues/37), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
+| **Write a reusable component** | Write a driver, scenario generator, or verifier once and have unrelated tools reuse it. | Drivers, scenario engines, and verifiers work. Other tools reference them by path. Scenario generators are not supported yet. | [#46](https://github.com/ersn-dev/ata-protocol/issues/46), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
 
-The two contributions are independent, but they can become part of the same workflow.
+Whatever you build, some things are not yours to change: comparison, contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
 
-This is how we would like ATA to grow: not by adding every possible migration to the core, but by increasing what independent tools can accomplish with shared components.
+## Migrating one project today
 
-### Tools
+You do not need a dedicated *Python-to-Node* product to migrate one Node.js service. Today, a one-off migration uses a small **harness**: an ATA tool that lives next to the project and is never published.
 
-An ATA tool is defined by a manifest, rather than a particular programming language, class hierarchy, or package structure.
+Why a harness at all, if an agent does the work? Because it is the measurement the agent must pass. ATA's kernel knows no languages, so the harness says how to find units, how to build the port, and how to run each side; and because you pin it at `ata init`, the agent porting the code cannot quietly rewrite its own checks.
 
-A tool may consist of configuration alone where suitable implementations exist, or it may provide its own operation commands and components.
+1. **Write the harness** (or ask your agent to) in a directory outside the port's workspace: an `ata-tool.json` that reuses a shipped driver such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/), a `discover` and a `prepare` script, and the scenarios to record.
+2. **Pin it and record the original:**
+   ```sh
+   export ATA_PLUGIN_PATH=$PWD/harness
+   ata init --source notes:original --target notes:port --out port
+   ata discover && ata record
+   ```
+3. **Hand the port to an agent**, through `ata run -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_PLUGIN_PATH`). It reads the findings with `ata_context`, writes the port, and calls `ata_verify` and `ata_gate` until the gate passes.
+4. **Review and decide.** Intentional differences become contract proposals that only you approve, with `ata decide`.
 
-The following is an excerpt from the existing `textkit-pyo3` tool:
+The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a harness is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). If a harness proves useful beyond one project, it grows into an *X Anything* tool.
+
+## Building an *X Anything* tool today
+
+A tool is a directory with an `ata-tool.json` manifest and the commands it names. It does not import ATA or link against its Rust code: every operation is a command that reads one JSON request on stdin and writes one JSON reply on stdout. [`tools/textkit-pyo3`](tools/textkit-pyo3/) is a complete example that verifies rust-anything's PyO3 port of a Python module.
+
+**1. Describe both sides in a manifest.** One manifest covers one migration pair: how to find units, how to build the port, and how to execute each side. The sketch below is abridged; a real manifest also binds its files and scenario inputs, as in `textkit-pyo3`.
 
 ```json
 {
   "schema": "urn:ata-protocol:schema:manifest:0",
-  "name": "textkit-pyo3",
+  "name": "go-anything",
   "version": "0.1.0",
   "operations": {
-    "discover": {
-      "mode": "own",
-      "command": ["python3", "discover.py"]
-    },
-    "prepare": {
-      "mode": "own",
-      "command": ["python3", "prepare.py"]
+    "discover": {"mode": "own", "command": ["python3", "discover.py"]},
+    "prepare":  {"mode": "own", "command": ["python3", "prepare.py"]}
+  },
+  "components": {
+    "drivers": {
+      "original": {"name": "python-function", "version": "0.1.0", "execution": "batch",
+                   "command": ["python3", "drivers/python-function/driver.py"], "slots": {"module": "calc"}},
+      "port":     {"name": "go-function", "version": "0.1.0", "execution": "batch",
+                   "command": ["go-function-driver"], "slots": {"package": "calc"}}
     }
   }
 }
 ```
 
-The complete manifest also defines the execution drivers, their configuration, scenario inputs, and relevant files.
+**2. Write the two required operations.**
 
-Operation commands receive JSON on standard input and return JSON on standard output. Persistent execution drivers use a JSON-RPC interface.
+| Operation | Receives | Returns |
+|---|---|---|
+| `discover` | The session (`root`, `out`, side IDs) | `{"ok": {"units": ["calc", …]}}`: the units to migrate |
+| `prepare` | The session and one `unit` | `{"ok": {"artifacts": {…}, "port_artifact": …}}`: the built port's files under the target workspace |
 
-The scripts do not have to import ATA or link against its Rust implementation.
+Everything specific to your tool stays inside these commands and your own code: type mapping, bridge generation, migration strategy.
 
-The tool model defines three ways to provide an operation:
+**3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Reuse [`drivers/python-function`](drivers/python-function/) (Python callables) or [`drivers/http-sequence`](drivers/http-sequence/) (stateful HTTP services), or write one for your target language; once written, it serves every tool for that language.
 
-| Mode | Description |
-|---|---|
-| `default` | Select an existing implementation. |
-| `refine` | Adapt an existing implementation's output. |
-| `own` | Provide a custom implementation. |
+**4. Optionally guide the agent.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `operations.plan`, a selected scenario engine, and `components.verifiers` (extra required checks such as a type checker) are also available.
 
-The intention is to make configuration the normal path and custom code the path for requirements that are not already covered. Implementation support for these modes is still evolving.
+**5. Install and run.** Put the tool directory under `~/.config/ata/plugins/<name>/` (or a directory listed in `ATA_PLUGIN_PATH`), then, in the repository to migrate:
 
-See the [tool specification](docs/spec/tool-protocol.md) and the existing [`tools/`](tools/) directory.
+```sh
+ata init --source go-anything:original --target go-anything:port --out port
+ata discover
+ata record                    # baseline from the original
+ata run -- my-agent-launcher  # agent ports each unit; ATA verifies and gates it
+ata status
+```
 
-### Components
+`ata run` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
 
-Some examples of components that could be developed independently:
-
-| Component | Example |
-|---|---|
-| Driver | Execute Java methods or CLI programs. |
-| Generator | Produce scenarios from OpenAPI, existing tests, or fuzzing. |
-| Observer | Capture database state, files, network effects, or UI state. |
-| Codec | Represent domain-specific values in a common format. |
-| Verifier | Check a security property or an additional requirement. |
-| Agent integration | Connect an existing coding-agent workflow to ATA. |
-| Review tool | Display migration evidence in a pull request. |
-
-These are examples of responsibilities, not a fixed extension taxonomy.
-
-New components should be introduced where they solve a concrete problem. Not every tool needs one of each, and not every component boundary needs to become part of the public standard.
+**Current limits for tool authors:** manifest keys and scenario inputs (`x-scenario-pools`) are drafts; drivers are referenced by file path, with no packaging yet; a manifest describes one source/target pair, and a recorded baseline cannot yet be reused for a second target ([#37](https://github.com/ersn-dev/ata-protocol/issues/37)). See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
 ## Migration contracts
 
-Preserving every behavior is not always desirable.
+Preserving every behavior is not always desirable. If a migration is meant to fix a bug, exact comparison with the original rejects the correct implementation.
 
-If a migration is intended to fix a bug, an exact comparison with the original may reject the correct implementation.
-
-For example, suppose an API returns HTTP 500 for invalid input. During a framework migration, we want to change this to HTTP 422 without affecting unrelated behavior.
+Suppose an API returns HTTP 500 for invalid input, and the migration should change it to 422 without affecting anything else:
 
 | Scenario | Original | Expected | Port |
 |---|---|---|---|
@@ -330,9 +203,7 @@ For example, suppose an API returns HTTP 500 for invalid input. During a framewo
 | Invalid input | 500 | 422 | 422 |
 | Missing resource | 404 | Preserve | 200 |
 
-The second row is an intentional improvement. The third is a regression.
-
-ATA represents this distinction in a migration contract.
+The second row is an intentional improvement; the third is a regression. A migration contract records the difference:
 
 | Category | Meaning |
 |---|---|
@@ -342,113 +213,91 @@ ATA represents this distinction in a migration contract.
 | `out-of-scope` | Exclude behavior from the verification claim. |
 | `new-requirement` | Satisfy a requirement without an original baseline. |
 
-Contracts are approved by the user. Agents and tools may propose changes, but they cannot authorize them.
+Contracts are approved by the user. Agents and tools may propose changes; they cannot authorize them. All five categories work today.
 
-The current runtime supports all five categories (`preserve`, `may-differ`, `must-change`, `out-of-scope`, and baseline-free `new-requirement`).
+## Architecture
 
-## Why not write a migration script?
+ATA sits between two ends that can each be anything. Drivers are the connectors: a driver for a language or runtime plugs that end in, and every migration from or to it can reuse it. ATA in the middle stays the same.
 
-For many small migrations, a script and some tests are perfectly adequate.
+```mermaid
+flowchart LR
+    subgraph from [" Original: anything "]
+        direction TB
+        f1[Python library] ~~~ f2[Java service] ~~~ f3[Express API] ~~~ f4[(Oracle schema)]
+    end
+    d1[/driver\]
+    core{{"<b>ATA</b><br/>record · replay<br/>compare · gate"}}
+    d2[/driver\]
+    subgraph to [" Port: anything "]
+        direction TB
+        t1[Rust crate] ~~~ t2[Go service] ~~~ t3[FastAPI app] ~~~ t4[(PostgreSQL schema)]
+    end
+    from <==> d1 <==> core <==> d2 <==> to
+    ag([Agent · X Anything tool]) -.->|MCP · CLI| core
+```
 
-ATA becomes interesting when the same engineering problems appear repeatedly.
+The ends shown are illustrations of the design; the drivers that exist today cover Python functions and HTTP services.
 
-A comparison script may be easy to generate, but it is less obvious whether that script observes all the relevant behavior, handles errors correctly, or silently ignores a discrepancy.
+Inside, ATA separates reusable migration infrastructure from a closed verification kernel. Supporting a new language should never change the rules by which evidence is evaluated.
 
-These problems tend to recur across independent migration tools.
+The kernel works with scenarios, observations, contracts, and evidence; it knows nothing about Python, Rust, HTTP, or any migration strategy. "Closed" refers to its authority, not to the visibility of its source.
 
-With shared infrastructure, a bug found in one integration can become a regression test that benefits others. A reusable scenario generator can be improved without changing every tool that uses it. Verification semantics can be tested separately from the code being migrated.
+| Extension point | Today | Planned |
+|---|---|---|
+| `discover`, `prepare` | Required; the tool supplies the command | Ready-made default operations ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)) |
+| `context`, `plan` | Optional tool commands | — |
+| Drivers (one per side) | Required; reusable by path | Packaging and reuse across tools ([#47](https://github.com/ersn-dev/ata-protocol/issues/47)) |
+| Scenario engine | Optional | — |
+| Verifiers | Optional, required per check by the user's gate policy | — |
+| Scenario generators | Not supported | [#46](https://github.com/ersn-dev/ata-protocol/issues/46) |
+| `diagnose`, `switch` | Not supported | Under review ([#48](https://github.com/ersn-dev/ata-protocol/issues/48)) |
 
-This is one of the main reasons for developing ATA.
-
-We also intend to evaluate this premise experimentally by comparing migrations performed by:
-
-- An ordinary coding agent.
-- An agent writing its own differential testing scripts.
-- An agent using ATA.
-
-The results of these experiments will help determine which capabilities are worth providing and which are better left to the agent.
-
-## The ATA standard
-
-The reference implementation and the standard are separate things.
-
-The runtime provides an integrated migration workflow. The standard describes the common formats, operation contracts, and verification semantics through which independent implementations can work together.
-
-A developer should be able to write an ATA-compatible component without using Rust or depending on the reference implementation's internal architecture.
-
-The standard also makes it possible to develop independent implementations, evidence consumers, and integrations.
-
-MCP is one way for agents to access ATA. It is not a requirement for implementing the migration protocol.
-
-The standard is currently evolving. Interfaces should not be assumed stable merely because they are documented.
-
-See [`schemas/`](schemas/), [`conformance/`](conformance/), and the [decision records](docs/decisions.md).
+See [ADR-023](docs/decisions.md#adr-023) and [ADR-024](docs/decisions.md#adr-024) for the decisions behind this split, and the [specification](docs/spec/) for the standard that independent implementations can follow without Rust.
 
 ## Current results
 
-The initial experiments use Python function execution, an existing PyO3 port from rust-anything, and multi-step HTTP applications.
+The experiments so far use Python function execution, an existing PyO3 port from rust-anything, and multi-step HTTP applications.
 
 | Experiment | Result |
 |---|---|
 | Text processing recordings | 1,053 matching rows |
 | Side-effect recordings | 1,286 matching rows |
 | Existing PyO3 port | 1,053 recorded and 397 held-out cases evaluated |
-| Planted incorrect implementations | 11 of 12 detected |
-| Warm verification of 1,053 rows | 0.26 seconds |
+| Planted incorrect implementations | 11 of 12 detected, the same verdicts as rust-anything's own driver |
+| Warm verification of 1,053 rows | 0.26 seconds on the author's machine |
 
-The incorrect implementation verdicts matched those of rust-anything's own verification driver, including the incorrect implementation that neither detected.
+The HTTP prototype exercises multi-step scenarios, multiple observation points, and intentional behavior changes. Tests also cover incomplete execution, fabricated observations, stale evidence, state recovery, and independent conformance.
 
-The timing was measured on the author's machine and is not intended as a general performance benchmark.
-
-The HTTP prototype exercises multi-step scenarios, multiple observation points, and intentional behavior changes.
-
-There are also tests for incomplete execution, fabricated observations, stale evidence, state recovery, and independent conformance.
-
-These experiments establish parts of the verification infrastructure. They do not yet establish that ATA improves the overall migration performance of coding agents.
-
-See [STATUS.md](docs/STATUS.md) for the full results and limitations.
+These results establish parts of the verification infrastructure. They do not yet show that ATA improves how well coding agents migrate software; that comparison is planned ([#24](https://github.com/ersn-dev/ata-protocol/issues/24)). See [STATUS.md](docs/STATUS.md) for the full evidence.
 
 ## Limitations
 
-ATA cannot establish equivalence over every possible input from a finite collection of scenarios.
-
-The quality of verification depends on the quality of the scenarios, observations, execution components, and comparison rules.
-
-The current runtime does not provide security isolation. A component that can access recorded baselines may fabricate matching observations.
-
-In addition, several parts of the accepted standard are not implemented yet, and turnkey ad-hoc migration workflows are still under development.
+- A finite set of scenarios cannot establish equivalence over every input; verification is only as good as its scenarios, observations, and comparison rules.
+- The runtime is not a sandbox. A component that can read recorded baselines can fabricate matching observations.
+- Several parts of the accepted standard are not implemented yet (see the tables above and [STATUS.md](docs/STATUS.md)).
 
 ATA's goal is to make the basis and boundaries of verification explicit, not to make unconditional correctness guarantees.
 
-## Building from source
+## Getting started
 
-The repository currently contains the reference runtime and experimental integrations.
+Build with the repository's pinned Rust toolchain:
 
 ```sh
 git clone https://github.com/ersn-dev/ata-protocol.git
 cd ata-protocol
 cargo build --locked --workspace
-```
-
-Use the repository's pinned Rust toolchain.
-
-To inspect the CLI:
-
-```sh
 cargo run --bin ata -- --help
 ```
 
-The CLI provides commands for initializing sessions, discovering migration units, recording baselines, scaffolding ports, verifying implementations, proposing contract and gate-policy changes, and invoking external agents.
+To let an MCP-capable agent drive a migration, register `ata-mcp` in its configuration:
 
-Configured source and target tool bindings are required to run a migration.
-
-Python and Node.js are also required for the complete development checks:
-
-```sh
-python3 scripts/check.py
+```json
+{"mcpServers": {"ata": {"command": "ata-mcp", "args": ["--repo", "/path/to/repository"]}}}
 ```
 
-See [AGENTS.md](AGENTS.md) for development requirements.
+The MCP server exposes discovery, recording, scaffolding, verification, proposals, context, gate, and status. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
+
+The full development checks also need Python and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 
 ## Project layout
 
@@ -461,12 +310,12 @@ crates/
     runtime/        Runtime composition
     store-fs/       Filesystem state store
     orchestrator/   Migration and agent orchestration
-    cli/            Command-line interface
-    mcp/            MCP interface
+    cli/            Command-line interface (ata)
+    mcp/            MCP interface (ata-mcp)
     testkit/        Shared integration test fixtures
 
 drivers/            Reusable execution drivers
-tools/              Reference tool implementations
+tools/              Reference tools and prototype fixtures
 schemas/            Shared data schemas
 conformance/        Implementation-independent fixtures
 conformance-js/     Independent JavaScript checks
@@ -475,35 +324,19 @@ docs/               Specification, decisions, pitfalls, and project status
 
 ## Contributing
 
-There are two ways to contribute to the project.
+The most valuable contributions often live outside this repository: a driver for a language, a scenario generator, a verifier, or an *X Anything* tool built on ATA. They test whether the infrastructure really is general, which the project's own examples cannot.
 
-You can improve ATA itself, or you can build something that uses ATA.
+Inside this repository, see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [AGENTS.md](AGENTS.md) for checks and invariants.
 
-The latter is particularly important. A general-purpose migration toolkit cannot be designed adequately using only the examples its own developers think of.
+## Direction
 
-If you are interested in a particular technology, consider what it would take to migrate an existing application into or away from that technology.
+ATA should eventually serve two very different developers with the same system: one who wants to perform a single migration without building migration tools, and one who wants to build an entirely new kind of migration tool without reinventing the infrastructure underneath it.
 
-Perhaps the missing piece is a driver, a scenario generator, a different observation mechanism, or a way of expressing an intentional behavior change.
+The model is how ecosystems such as Linux grow: a small core whose maintainers do not own every driver and use case. A Java driver written for a Java-to-Go tool should serve Java-to-Rust and Java-to-Kotlin as well; an OpenAPI scenario generator should serve any HTTP framework migration without knowing how those migrations are performed.
 
-Those contributions are useful even if they never become complete migration products.
+For many small migrations, a script and some tests are enough. ATA becomes worthwhile when the same problems recur: whether a comparison observes all relevant behavior, handles errors correctly, or silently ignores a discrepancy. Shared infrastructure turns a bug found in one integration into a regression test for all of them.
 
-The open stress-test issues and [STATUS.md](docs/STATUS.md) describe some of the transformations being investigated and the architectural questions behind them.
-
-For changes to the reference implementation, read [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Where this is going
-
-ATA should eventually be useful in two very different situations:
-
-A developer who wants to perform one migration and has no interest in building migration tools.
-
-A developer who wants to build an entirely new kind of migration tool and does not want to reinvent the infrastructure underneath it.
-
-Both should be able to work with the same system.
-
-We do not know what all of those tools will look like yet. That is part of the reason for making the architecture extensible and the standard independent.
-
-The project will be successful if developers can use it for transformations that we never anticipated, without needing us to implement those transformations ourselves.
+The transformations that motivate the design range from Python to Rust and Java to Go, through framework, database, and dependency upgrades, to refactors within one language. There is no predefined list of migration pairs; the project succeeds if developers use it for transformations nobody anticipated, without waiting for the core to implement them.
 
 ## License
 
