@@ -4,6 +4,23 @@ Read [`AGENTS.md`](AGENTS.md) first: it holds the checks, code rules and invaria
 holds the workflow, commit and pull request rules. `scripts/check-commits.sh <range>` enforces
 the mechanical commit rules and CI runs it on every pull request.
 
+## What to contribute
+
+ATA is only as general as the migrations people try with it, so work outside this repository
+counts as much as work inside it.
+
+| You want to… | Where it lives | Start with |
+| --- | --- | --- |
+| Migrate a project and report what was missing | Your project, with a local harness | [Migrating one project today](README.md#migrating-one-project-today); open an issue for each friction point |
+| Build an *X Anything* tool | Your own repository | [Writing a tool](tools/README.md#writing-a-tool) |
+| Support a language or runtime | A driver, in your repository or proposed for [`drivers/`](drivers/) | The [driver protocol](docs/spec/tool-protocol.md#4-scenario-engine-and-driver-protocol-adr-002-adr-018) and the existing drivers |
+| Add a check such as a type checker or linter | A verifier in your tool | `components.verifiers` in [Writing a tool](tools/README.md#6-optional-guide-the-agent-and-add-checks) |
+| Improve the runtime, kernel, or standard | This repository | Issues labeled `priority:current` or `priority:planned`, then the workflow below |
+
+A driver or verifier proposed for this repository should be reusable beyond one migration and
+come with its own tests. Changes to what the kernel accepts as evidence are spec changes and
+follow the RFC tier below.
+
 ## Workflow
 
 ATA uses an adaptive 3-tier workflow:
@@ -13,9 +30,9 @@ ATA uses an adaptive 3-tier workflow:
 2. **Standard:** feature work, bug fixes, tests, or refactoring within existing contracts.
    Open or claim a GitHub Issue, then open a pull request referencing it.
 3. **Spec / Architecture:** any change to `docs/spec/`, `schemas/`, `conformance/`, or system
-   invariants. Open an RFC GitHub Issue with the `type:arch` label, obtain explicit user approval,
-   and land the pull request updating `docs/spec/`, `docs/decisions.md`, and `schemas/` /
-   `conformance/` together.
+   invariants. Open an RFC GitHub Issue with the `type:arch` label, obtain explicit maintainer
+   approval, and land the pull request updating `docs/spec/`, `docs/decisions.md`, and
+   `schemas/` / `conformance/` together.
 
 Keep an issue's body updated as its living context (scope, current state, open questions, exit
 criteria), and use comments for decisions, milestones, and review summaries rather than session
