@@ -30,17 +30,36 @@ contract only when a concrete use requires it.
 
 ## Project Radar (GitHub Issues)
 
-Run these two queries on cold start to see active work and immediate priorities:
+Run these queries on cold start to see active work and what comes next:
 
 ```text
 gh issue list --state open --label status:active
-gh issue list --state open --label priority:now
+gh issue list --state open --label priority:urgent
+gh issue list --state open --label priority:current
 ```
 
 Canonical labels: type (`type:impl`, `type:arch`, `type:research`, `type:audit`, `type:probe`),
-status (`status:active`, `status:blocked`), priority (`priority:now`, `priority:next`), and
-PR-only `trivial`. Issue templates under `.github/ISSUE_TEMPLATE/` apply the matching `type:*`
-label automatically.
+priority, `status:active`, and PR-only `trivial`. Issue templates under `.github/ISSUE_TEMPLATE/`
+apply the matching `type:*` label automatically.
+
+Each open issue carries at most one priority label, named for when it is done:
+
+| Label | Meaning |
+| --- | --- |
+| `priority:urgent` | Before anything else: a correctness or trust-boundary bug, or the blocker of current work. At most 3, never blocked. |
+| `priority:current` | Part of the current goal. |
+| `priority:planned` | Queued for the next goal. |
+| `priority:someday` | An idea that is not actively planned. |
+| (none) | Not triaged yet. |
+
+Record "X waits for Y" as a native GitHub issue dependency (*blocked by*), not as a label; it
+shows on both issues. When urgent work is blocked, raise the blocker to `priority:urgent`.
+
+`status:active` means an open pull request (draft included) closes or references the issue
+(`Closes #N` / `Refs #N` in its body). Open a draft pull request when work starts. The `radar`
+workflow derives `status:active` from open pull requests, removes radar labels from closed
+issues, keeps one priority label per issue, and fails on rule violations. Run
+`python3 scripts/radar.py audit` locally to check the same rules.
 
 Issue bodies hold living context (current state, scope, open questions). Use comments only for
 decisions, milestones, and review summaries—never as session diaries.

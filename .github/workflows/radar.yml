@@ -1,0 +1,43 @@
+name: radar
+
+# Keeps the issue radar consistent with AGENTS.md ("Project Radar"). Runs only the
+# default-branch copy of scripts/radar.py; pull request code is never checked out.
+on:
+  issues:
+    types: [opened, closed, reopened, labeled]
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: radar
+  cancel-in-progress: false
+
+jobs:
+  radar:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Keep one priority label
+        if: github.event_name == 'issues' && github.event.action == 'labeled' && startsWith(github.event.label.name, 'priority:')
+        env:
+          ISSUE: ${{ github.event.issue.number }}
+          LABEL: ${{ github.event.label.name }}
+        run: python3 scripts/radar.py exclusive "$ISSUE" "$LABEL"
+      - name: Sync status:active and closed issues
+        run: python3 scripts/radar.py sync
+      - name: Audit
+        run: python3 scripts/radar.py audit
