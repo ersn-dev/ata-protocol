@@ -17,7 +17,7 @@ use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::{Comparator, CompareReport, CompareRequest};
 use ata_types::contract::Contract;
-use ata_types::json::{digest, parse_strict, serde_json::Value as Json};
+use ata_types::json::digest;
 use ata_types::policy::GatePolicy;
 use ata_types::protocol::{Recording, RoleError, SourceRole, TargetRole};
 use ata_types::scenario::Scenario;
@@ -28,7 +28,7 @@ use ata_types::state::{
 
 pub use agent::sanitize_agent_error;
 use context::Context;
-use gate::{Attempt, is_digest, record_text, record_texts};
+use gate::{Attempt, eligible_ids, persisted_partition, record_text, record_texts};
 
 enum AgentHeldOut {
     None,
@@ -135,17 +135,18 @@ impl Kernel {
             }
         };
         validate_contract_in_scope(&contract, baseline.as_ref())?;
+        let scenarios = combined_scenarios(baseline.as_ref(), &contract);
         let held_out = if filter_for_agent {
-            self.resolve_agent_held_out(
+            Self::resolve_agent_held_out(
                 ctx,
                 unit,
                 baseline.as_ref().map(BaselineSet::digest).as_deref(),
                 &contract,
+                &scenarios,
             )?
         } else {
             AgentHeldOut::None
         };
-        let scenarios = combined_scenarios(baseline.as_ref(), &contract);
         self.check_observes(&scenarios)?;
         let revision = self
             .target
@@ -182,59 +183,33 @@ impl Kernel {
         Ok((metadata, report))
     }
 
+    /// The agent view withholds the partition persisted for the current bound inputs; before the
+    /// first gate draws it, the agent sees no point at all.
     fn resolve_agent_held_out(
-        &self,
         ctx: &Context,
         unit: &str,
         baseline_digest: Option<&str>,
         contract: &Contract,
+        scenarios: &[Scenario],
     ) -> Result<AgentHeldOut, ApiError> {
         let policy = ctx.active_policy(unit)?;
         if policy.held_out == 0 {
             return Ok(AgentHeldOut::None);
         }
-        let Some((_, gate)) = ctx.ledger.gate(unit) else {
-            return Ok(AgentHeldOut::Unpartitioned);
-        };
-        if gate.policy != policy.digest()
-            || gate.contract != contract.digest()
-            || gate.baseline.as_deref() != baseline_digest
-        {
-            return Ok(AgentHeldOut::Unpartitioned);
-        }
-        let Some(report_digest) = gate.report.as_deref() else {
-            return Ok(AgentHeldOut::Unpartitioned);
-        };
-        let Some(hex) = report_digest.strip_prefix("sha256:") else {
-            return Err(invalid("invalid gate report digest"));
-        };
-        let Some(bundle_text) = ctx.tx.get_private(format!("gate-{hex}"))? else {
-            return Ok(AgentHeldOut::Unpartitioned);
-        };
-        let bundle = parse_strict(&bundle_text)
-            .map_err(|err| invalid(format!("invalid private gate bundle: {err}")))?;
-        let Some(ids) = bundle.get("held_out_ids").and_then(Json::as_array) else {
-            return Err(invalid("invalid private gate bundle: missing held_out_ids"));
-        };
-        let mut held_out_ids = BTreeSet::new();
-        for item in ids {
-            let Some(id) = item.as_str().filter(|s| is_digest(s)) else {
-                return Err(invalid(
-                    "invalid private gate bundle: malformed held_out_ids entry",
-                ));
-            };
-            if !held_out_ids.insert(id.to_owned()) {
-                return Err(invalid(
-                    "invalid private gate bundle: duplicate held_out_ids entry",
-                ));
-            }
-        }
-        if held_out_ids.len() as u64 != policy.held_out {
-            return Err(invalid(
-                "invalid private gate bundle: held_out_ids count does not match policy",
-            ));
-        }
-        Ok(AgentHeldOut::Partitioned(held_out_ids))
+        Ok(
+            match persisted_partition(
+                ctx.tx.as_ref(),
+                unit,
+                policy.digest().as_deref(),
+                contract.digest().as_deref(),
+                baseline_digest,
+                &eligible_ids(scenarios),
+                policy.held_out,
+            )? {
+                Some(ids) => AgentHeldOut::Partitioned(ids),
+                None => AgentHeldOut::Unpartitioned,
+            },
+        )
     }
 
     fn open(&self) -> Result<Context, ApiError> {
@@ -930,7 +905,7 @@ impl KernelApi for Kernel {
             },
             ctx.ledger.contract_state(&unit),
         );
-        self.gate_checks(&unit, &ctx, &mut attempt);
+        self.gate_checks(&unit, &mut ctx, &mut attempt);
         let (event, objects, report, private_bundle) = attempt.finish(self.clock.now());
         if let Some(bundle) = private_bundle {
             let report_digest = event
