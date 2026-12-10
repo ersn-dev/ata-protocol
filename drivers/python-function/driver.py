@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ATA Python function driver: `ata-driver/0` over NDJSON JSON-RPC 2.0 on stdin/stdout.
 
-Protocol: ADR-018 (`docs/adr/018-plugin-protocol.md`); scenario and observation records: ADR-016;
+Protocol: ADR-018 (`docs/spec/tool-protocol.md`); scenario and observation records: ADR-016;
 usage and slots: README.md. Standard library only.
 """
 

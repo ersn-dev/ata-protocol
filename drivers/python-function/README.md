@@ -1,8 +1,8 @@
 # Python function driver
 
 Runs one Python callable per scenario for ATA's Scenario Engine. Protocol `ata-driver/0`
-(JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Specification: ADR-018
-([`docs/adr/018-plugin-protocol.md`](../../docs/adr/018-plugin-protocol.md)); scenario and
+(JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Specification:
+[tool protocol](../../docs/spec/tool-protocol.md) ([ADR-018](../../docs/decisions.md#adr-018)); scenario and
 observation records: ADR-016. Standard library only, Python ≥ 3.11.
 The driver imports the program under test in the same interpreter, so this also sets the
 minimum Python version for programs migrated with this driver.
