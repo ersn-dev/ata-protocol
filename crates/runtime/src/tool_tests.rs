@@ -404,13 +404,14 @@ fn textkit_tool_binds_an_available_native_port() {
     const NATIVE_FILES: [&str; 2] = ["__init__.py", "_native.abi3.so"];
     let _serial = PROCESS_TEST.lock().unwrap();
 
-    let package = env::var_os("HOME")
-        .map(PathBuf::from)
-        .map(|home| home.join(".cache/ata-r0/ra-src/demo/fixtures/r0-base/python/textkit_rs"));
+    // A locally built PyO3 `textkit_rs` package (rust-anything 47d5302's port); CI has none.
+    let package = env::var_os("ATA_TEXTKIT_NATIVE").map(PathBuf::from);
     let Some(package) =
         package.filter(|path| NATIVE_FILES.iter().all(|name| path.join(name).is_file()))
     else {
-        eprintln!("skipping native textkit port: r0-base files not present under ~/.cache/ata-r0");
+        eprintln!(
+            "skipping native textkit port: set ATA_TEXTKIT_NATIVE to a built textkit_rs package"
+        );
         return;
     };
     let native = Fixture::new();

@@ -9,16 +9,16 @@ What this is
 
 Tool
   rust-anything 5.1.1, source commit 47d5302d73c93391483101efcb39f47876e97264
-  binary ~/.cache/ata-r0/ra-target/release/rust-anything
+  binary <rust-anything build>/release/rust-anything
   binary sha256 1f2c2e6ea0220ddc30a28314b1f7771d93e4c07273d6a12e54597e9142769b69
   Python 3.14.10 (python3 on PATH), Linux x86_64
   Date 2026-12-05 (UTC)
 
-Commands (scratch repository ~/.cache/ata-r0/p0-effects/repo, holding only src/effects/)
+Commands (empty scratch repository holding only src/effects/)
   export RUSTUP_TOOLCHAIN=stable
   export PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1
-  B=~/.cache/ata-r0/ra-target/release/rust-anything
-  cd ~/.cache/ata-r0/p0-effects/repo
+  B=<rust-anything build>/release/rust-anything
+  cd <scratch repository>
   git init -q .
   $B analyze .                     # 1 unit, src/effects/, ready, bridge PyO3
   $B bridge . src/effects/         # -> rust/effects-rs (all 7 functions bridged, none kept)
