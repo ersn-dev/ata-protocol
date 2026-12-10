@@ -189,6 +189,7 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 - All digests use `sha256:` followed by 64 lowercase hexadecimal digits.
 - Hash JSON artifacts over the canonical text defined in ADR-015 item 9, and hash non-JSON files over their raw bytes.
 - A component's `{name, version, digest}` identity uses the declared driver `name` or the named component's map key. Compute its `digest` over the canonical JSON map from the component's listed `files` binding keys to their file digests (even when there is only one file), including both implementations and active extensions.
+- A verifier's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its components.verifiers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a verifier whose command, slots, inputs, extensions or files changed cannot satisfy a check approved for the old one.
 - Bind evidence to the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components.
 - Binding role names project as follows:
   - File bindings: `file.<key>`

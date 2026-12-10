@@ -34,13 +34,22 @@ pub enum CheckScenarios {
     Explicit(Vec<String>),
 }
 
+/// The verifier a [`CheckPolicy`] requires, pinned by name and identity digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedVerifier {
+    /// Key under `components.verifiers`, matching the shared name pattern.
+    pub name: String,
+    /// The verifier's identity digest; evidence from any other identity cannot satisfy the check.
+    pub digest: String,
+}
+
 /// One required verifier check in a [`GatePolicy`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckPolicy {
     /// Evidence kind (`"differential"` or an `x-` extension kind).
     pub kind: String,
-    /// Required verifier name matching the shared name pattern.
-    pub verifier: String,
+    /// Required verifier, pinned by name and identity digest.
+    pub verifier: PinnedVerifier,
     /// Required scenario coverage for the check.
     pub scenarios: CheckScenarios,
     /// Required binding keys the evidence item must carry.
@@ -170,9 +179,9 @@ fn parse_check(json: &Json) -> Result<CheckPolicy, String> {
         .ok_or_else(|| "kind must be \"differential\" or an x- extension name".to_owned())?;
     let verifier = members
         .get("verifier")
-        .and_then(Json::as_str)
-        .filter(|v| is_name(v))
-        .ok_or_else(|| "verifier must be a valid component name".to_owned())?;
+        .ok_or_else(|| "missing verifier".to_owned())
+        .and_then(parse_verifier)
+        .map_err(|reason| format!("verifier: {reason}"))?;
     let scenarios = match members.get("scenarios") {
         Some(Json::String(s)) if s == "selection" => CheckScenarios::Selection,
         Some(Json::Array(items)) if !items.is_empty() => {
@@ -215,9 +224,34 @@ fn parse_check(json: &Json) -> Result<CheckPolicy, String> {
     }
     Ok(CheckPolicy {
         kind: kind.to_owned(),
-        verifier: verifier.to_owned(),
+        verifier,
         scenarios,
         bound,
+    })
+}
+
+fn parse_verifier(json: &Json) -> Result<PinnedVerifier, String> {
+    let members = json
+        .as_object()
+        .ok_or_else(|| "must be an object with name and digest".to_owned())?;
+    for name in members.keys() {
+        if !matches!(name.as_str(), "name" | "digest") && !is_extension_member(name) {
+            return Err(format!("unexpected member {name:?}"));
+        }
+    }
+    let name = members
+        .get("name")
+        .and_then(Json::as_str)
+        .filter(|v| is_name(v))
+        .ok_or_else(|| "name must be a valid component name".to_owned())?;
+    let digest = members
+        .get("digest")
+        .and_then(Json::as_str)
+        .filter(|d| is_digest(d))
+        .ok_or_else(|| "digest must be a sha256 digest".to_owned())?;
+    Ok(PinnedVerifier {
+        name: name.to_owned(),
+        digest: digest.to_owned(),
     })
 }
 
@@ -234,6 +268,10 @@ mod tests {
 
     fn digest(ch: char) -> String {
         format!("sha256:{}", ch.to_string().repeat(64))
+    }
+
+    fn pin(name: &str) -> Json {
+        json!({"name": name, "digest": digest('f')})
     }
 
     #[test]
@@ -273,14 +311,14 @@ mod tests {
             "checks": {
                 "diff": {
                     "kind": "differential",
-                    "verifier": "external-diff",
+                    "verifier": pin("external-diff"),
                     "scenarios": "selection",
                     "bound": ["policy", "baseline-set", "prepared.target", "file.src", "lock.cargo"],
                     "x-note": "required"
                 },
                 "custom": {
                     "kind": "x-fuzz",
-                    "verifier": "fuzzer.v1",
+                    "verifier": pin("fuzzer.v1"),
                     "scenarios": [digest('a'), digest('b')],
                     "bound": ["manifest", "contract", "port-artifact", "scenario-pool"]
                 }
@@ -292,6 +330,13 @@ mod tests {
         assert_eq!(parsed.held_out, 3);
         assert_eq!(parsed.checks.len(), 2);
         assert_eq!(parsed.checks["diff"].scenarios, CheckScenarios::Selection);
+        assert_eq!(
+            parsed.checks["diff"].verifier,
+            PinnedVerifier {
+                name: "external-diff".into(),
+                digest: digest('f')
+            }
+        );
         assert_eq!(
             parsed.checks["custom"].scenarios,
             CheckScenarios::Explicit(vec![digest('a'), digest('b')])
@@ -309,31 +354,45 @@ mod tests {
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "held_out": -1}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "extra": true}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"BadName": {
+                "kind": "differential", "verifier": pin("v"), "scenarios": "selection", "bound": []
+            }}}),
+            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+                "kind": "unknown", "verifier": pin("v"), "scenarios": "selection", "bound": []
+            }}}),
+            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+                "kind": "differential", "verifier": pin("BadVerifier"), "scenarios": "selection", "bound": []
+            }}}),
+            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+                "kind": "differential", "verifier": pin("v"), "scenarios": [], "bound": []
+            }}}),
+            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+                "kind": "differential", "verifier": pin("v"), "scenarios": [digest('a'), digest('a')], "bound": []
+            }}}),
+            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+                "kind": "differential", "verifier": pin("v"), "scenarios": ["not-a-digest"], "bound": []
+            }}}),
+            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+                "kind": "differential", "verifier": pin("v"), "scenarios": "selection", "bound": ["unknown-key"]
+            }}}),
+            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+                "kind": "differential", "verifier": pin("v"), "scenarios": "selection", "bound": ["policy", "policy"]
+            }}}),
+            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+                "kind": "differential", "verifier": pin("v"), "scenarios": "selection", "bound": [], "extra": 1
+            }}}),
+            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "verifier": "v", "scenarios": "selection", "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "unknown", "verifier": "v", "scenarios": "selection", "bound": []
+                "kind": "differential", "verifier": {"name": "v"}, "scenarios": "selection", "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": "BadVerifier", "scenarios": "selection", "bound": []
+                "kind": "differential", "verifier": {"name": "v", "digest": "sha256:ab"},
+                "scenarios": "selection", "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": "v", "scenarios": [], "bound": []
-            }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": "v", "scenarios": [digest('a'), digest('a')], "bound": []
-            }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": "v", "scenarios": ["not-a-digest"], "bound": []
-            }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": "v", "scenarios": "selection", "bound": ["unknown-key"]
-            }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": "v", "scenarios": "selection", "bound": ["policy", "policy"]
-            }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": "v", "scenarios": "selection", "bound": [], "extra": 1
+                "kind": "differential", "verifier": {"name": "v", "digest": digest('f'), "version": "1"},
+                "scenarios": "selection", "bound": []
             }}}),
         ];
         for case in bad_cases {

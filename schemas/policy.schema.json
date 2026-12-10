@@ -35,7 +35,17 @@
             { "type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])" }
           ]
         },
-        "verifier": { "$ref": "#/$defs/name" },
+        "verifier": {
+          "description": "The required verifier: a key under components.verifiers and its identity digest. Evidence from any other identity cannot satisfy the check.",
+          "type": "object",
+          "required": ["name", "digest"],
+          "properties": {
+            "name": { "$ref": "#/$defs/name" },
+            "digest": { "$ref": "#/$defs/digest" }
+          },
+          "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true },
+          "additionalProperties": false
+        },
         "scenarios": {
           "oneOf": [
             { "const": "selection" },

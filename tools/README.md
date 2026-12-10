@@ -96,7 +96,8 @@ a list of calls.
   contribution is stamped with your tool's name and cannot change ATA's own findings.
 - `operations.plan`: propose a porting plan; there is no standard plan language.
 - `components.verifiers`: an extra check, such as a type checker, that runs at the gate when the
-  user's gate policy requires it.
+  user's gate policy requires it. The policy pins the verifier's identity digest, which covers
+  its manifest entry and files, so changing either needs a new policy revision.
 
 None of these can approve a contract, mark a unit verified, or override a mismatch.
 

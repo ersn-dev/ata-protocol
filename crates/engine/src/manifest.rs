@@ -97,6 +97,8 @@ pub(crate) struct Verifier {
     input_locks: BTreeSet<String>,
     input_artifacts: BTreeSet<String>,
     pub(crate) slots: Json,
+    /// The `components.verifiers` entry as declared; part of the identity digest.
+    entry: Json,
 }
 
 type Bindings = BTreeMap<String, PathBuf>;
@@ -832,15 +834,18 @@ impl Verifier {
             input_locks: inputs.lock_files,
             input_artifacts: inputs.artifacts,
             slots,
+            entry: json.clone(),
         })
     }
 
+    /// `{name, version, digest}` with `digest` over the declared entry and the digests of the
+    /// verifier's `files`, so editing its command, slots, inputs or extensions changes it.
     pub(crate) fn identity(&self, files: &Bindings) -> Result<ComponentIdentity, String> {
         let mut map = BTreeMap::new();
         for key in &self.files {
             map.insert(key.clone(), byte_digest(&files[key])?);
         }
-        let digest = wire::json_digest(&json!(map))?;
+        let digest = wire::json_digest(&json!({"entry": self.entry, "files": map}))?;
         Ok(ComponentIdentity {
             name: self.name.clone(),
             version: self.version.clone(),

@@ -248,11 +248,11 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - Resolve the `scenarios` scope, the verifier's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
 - The gate policy's `checks` map uses check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`) as keys. Each check entry specifies:
   - `kind`
-  - `verifier`: a key under `components.verifiers`
+  - `verifier`: `{name, digest}`, the key under `components.verifiers` and the identity digest the user approves. The identity covers the verifier's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the verifier and the check fails; using a changed verifier requires a new policy revision. `version` is not pinned.
   - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the verifier never reveal the held-out complement.
   - `bound`: binding role keys ([Tool Protocol](tool-protocol.md)).
 - The host invokes each configured check once, stamps the resulting item's `check` field with its check ID, and records the result for that invocation.
-- Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, `verifier` identity, `scenarios` scope, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
+- Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, pinned `verifier` identity, `scenarios` scope, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
 - Items whose scope includes withheld scenarios follow the held-out publication rules in Section 6.5.
 - Report `pass`, `fail`, or `not-run` for configured checks.
 - Tool-specific evidence uses `x-` kinds and adds claims only, never comparison semantics or authority. `differential` denotes baseline comparison under the approved contract; an external claim of kind `differential` never substitutes for the kernel's own built-in comparison.
