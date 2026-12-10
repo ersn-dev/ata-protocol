@@ -4,6 +4,13 @@ title: "[Task]: "
 labels: ["type:impl"]
 body:
   - type: textarea
+    id: decision
+    attributes:
+      label: Decision needed
+      description: Choices the maintainer must make before or during the work, their options, and which ones change the spec. Leave empty if none.
+    validations:
+      required: false
+  - type: textarea
     id: goal
     attributes:
       label: Goal

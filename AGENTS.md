@@ -22,11 +22,21 @@ contract only when a concrete use requires it.
 
 ## Read first
 
-1. [`docs/spec/`](docs/spec/): open standard specifications (architecture, data model, tool protocol, state & trust, verification).
-2. [`docs/decisions.md`](docs/decisions.md): append-only architecture decision log (`ADR-001`..`ADR-029`). Do not contradict an accepted decision; propose a revision via a `type:arch` issue for approval rather than treating a proposal as accepted.
-3. [`CONTRIBUTING.md`](CONTRIBUTING.md): 3-tier workflow, commit rules, and trailers (`scripts/check-commits.sh` enforces mechanical checks).
-4. [`docs/pitfalls.md`](docs/pitfalls.md): mistakes already made here, each with its rule.
-5. [`docs/STATUS.md`](docs/STATUS.md): what works, how it was checked, and architectural coverage/limits.
+Every session: this file, [`CONTRIBUTING.md`](CONTRIBUTING.md) (workflow, commit rules and
+trailers; `scripts/check-commits.sh` enforces the mechanical ones), [`docs/pitfalls.md`](docs/pitfalls.md)
+(mistakes already made here, each with its rule), and the radar below.
+
+On demand, only what the task touches:
+
+| Working on | Read |
+| --- | --- |
+| Product scope, kernel boundary, crate roles | [`docs/spec/architecture.md`](docs/spec/architecture.md) |
+| Values, scenarios, observations, contracts | [`docs/spec/data-model.md`](docs/spec/data-model.md) |
+| Manifests, operations, drivers, engines, verifiers, agent context | [`docs/spec/tool-protocol.md`](docs/spec/tool-protocol.md) |
+| Store, sessions, approvals, recovery, trust | [`docs/spec/state-and-trust.md`](docs/spec/state-and-trust.md) |
+| Comparison, gate, gate policy, held-out, kernel API | [`docs/spec/verification.md`](docs/spec/verification.md) |
+| Why a rule exists, or changing one | [`docs/decisions.md`](docs/decisions.md) (`ADR-001`..`ADR-029`): do not contradict an accepted decision; propose a revision via a `type:arch` issue |
+| What works and how it was checked | [`docs/STATUS.md`](docs/STATUS.md) |
 
 ## Project Radar (GitHub Issues)
 
@@ -62,7 +72,10 @@ issues, keeps one priority label per issue, and fails its weekly run on rule vio
 `python3 scripts/radar.py audit` locally to check the same rules.
 
 Issue bodies hold living context (current state, scope, open questions). Use comments only for
-decisions, milestones, and review summaries—never as session diaries.
+decisions, milestones, and review summaries—never as session diaries. When an issue needs a
+choice from the maintainer before or during the work, open its body with a **Decision needed**
+section listing the options and which of them change the spec; the work waits for the answer.
+Refer to code by symbol (`Tool::source`, `wire::terminate`), not by line number, which drifts.
 
 `scripts/fetch-reference.sh` checks out `rust-anything`, the first tool to integrate, into
 `.reference/rust-anything`.
