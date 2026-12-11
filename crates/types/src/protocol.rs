@@ -16,7 +16,7 @@ pub struct RoleError {
     pub message: String,
 }
 
-/// A role's identity and declared verification capabilities.
+/// A side's identity and supported observations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleIdentity {
     /// The installed tool name.
@@ -25,8 +25,6 @@ pub struct RoleIdentity {
     pub version: String,
     /// The selected side identifier.
     pub role: String,
-    /// Required check ids; empty for the original side.
-    pub checks: Vec<String>,
     /// Supported observation component names; empty for the original side.
     pub observes: Vec<String>,
 }
@@ -40,17 +38,6 @@ pub fn is_selector(name: &str) -> bool {
 pub(crate) fn is_extension_member(name: &str) -> bool {
     name.strip_prefix("x-")
         .is_some_and(crate::scenario::is_name)
-}
-
-/// One target check result.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Check {
-    /// Check id, as declared in the manifest.
-    pub id: String,
-    /// Whether it passed.
-    pub passed: bool,
-    /// Why it failed, or other detail.
-    pub detail: Option<String>,
 }
 
 /// Identity of an external verification component (verifier or generator).
@@ -178,8 +165,6 @@ pub trait TargetRole {
         revision: String,
         scenarios: Vec<Scenario>,
     ) -> Result<ExecutionReply, RoleError>;
-    /// Target checks at `revision`.
-    fn check(&mut self, unit: String, revision: String) -> Result<Vec<Check>, RoleError>;
     /// Declared verifier component identities available on this target.
     fn verifiers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
         Ok(Vec::new())

@@ -160,21 +160,18 @@ fn verification_context_digest_is_independent_of_capability_order() {
         plugin: "fake".into(),
         version: "0.1.0".into(),
         role: "fake-src".into(),
-        checks: vec![],
         observes: vec![],
     };
     let mut target = RoleIdentity {
         role: "fake-dst".into(),
-        checks: vec!["lint".into(), "format".into()],
         observes: vec!["stdout".into(), "args_after".into()],
         ..source.clone()
     };
     let digest = verification_context("a/λ", &session, source.clone(), target.clone());
     assert_eq!(
         digest,
-        "sha256:f7473af44e969ea24a9a404d774e3b1e978094b3ae0a65c05e3983cccd3e2edc"
+        "sha256:4da706920ca4b86f92676a2da798379dfde258bf5331d6b2c1e9fa5fd9d065ad"
     );
-    target.checks.reverse();
     target.observes.reverse();
     assert_eq!(
         verification_context("a/λ", &session, source, target),

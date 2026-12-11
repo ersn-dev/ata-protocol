@@ -345,25 +345,19 @@ pub fn verification_context(
     source: RoleIdentity,
     target: RoleIdentity,
 ) -> String {
-    fn role(mut identity: RoleIdentity, target: bool) -> serde_json::Value {
+    fn role(mut identity: RoleIdentity) -> serde_json::Value {
         identity.observes.sort_unstable();
         identity.observes.dedup();
-        let mut json = serde_json::json!({
+        serde_json::json!({
             "plugin": identity.plugin, "version": identity.version, "role": identity.role,
             "observes": identity.observes,
-        });
-        if target {
-            identity.checks.sort_unstable();
-            identity.checks.dedup();
-            json["checks"] = serde_json::json!(identity.checks);
-        }
-        json
+        })
     }
     let json = serde_json::json!({
         "unit": unit,
         "session": session,
-        "source": role(source, false),
-        "target": role(target, true),
+        "source": role(source),
+        "target": role(target),
     });
     digest(canonical_json(&json).expect("verification context is canonicalizable"))
 }
