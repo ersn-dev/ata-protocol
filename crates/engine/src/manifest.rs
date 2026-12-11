@@ -83,7 +83,7 @@ pub(crate) struct Driver {
     config_digest: String,
 }
 
-/// A scenario engine component (`components.engines` entry), invoked as a command.
+/// A scenario engine component (`components.x-engines` entry), invoked as a command.
 pub(crate) struct Engine {
     pub(crate) name: String,
     pub(crate) version: String,
@@ -179,24 +179,23 @@ impl Manifest {
         let components = wire::fields(
             &fields["components"],
             &["drivers"],
-            &["generators", "verifiers", "engines", "engine"],
+            &["verifiers", "x-engines", "x-engine"],
             true,
         )?;
-        require_empty(components.get("generators"), "components.generators")?;
         let verifiers = components
             .get("verifiers")
             .map(|entries| read_verifiers(entries, &directory, &files, &locks))
             .transpose()?
             .unwrap_or_default();
-        let engine = match (components.get("engines"), components.get("engine")) {
+        let engine = match (components.get("x-engines"), components.get("x-engine")) {
             (None, None) => None,
             (Some(engines), Some(selected)) => Some(select_engine(
                 engines,
-                wire::text(selected, "components.engine")?,
+                wire::text(selected, "components.x-engine")?,
                 &directory,
                 &files,
             )?),
-            _ => return Err("components.engines and components.engine occur together".into()),
+            _ => return Err("components.x-engines and components.x-engine occur together".into()),
         };
         let drivers = wire::fields(&components["drivers"], &["original", "port"], &[], true)?;
         let original = Driver::read(&drivers["original"], &directory, &files, &locks)
@@ -831,7 +830,7 @@ fn select_engine(
     let mut chosen = None;
     for (name, entry) in engines
         .as_object()
-        .ok_or("components.engines must be an object")?
+        .ok_or("components.x-engines must be an object")?
     {
         let engine = Engine::read(name, entry, directory, files)
             .map_err(|err| format!("engine {name:?}: {err}"))?;
@@ -839,7 +838,7 @@ fn select_engine(
             chosen = Some(engine);
         }
     }
-    chosen.ok_or_else(|| format!("selected engine {selected:?} is not in components.engines"))
+    chosen.ok_or_else(|| format!("selected engine {selected:?} is not in components.x-engines"))
 }
 
 impl Verifier {

@@ -32,12 +32,14 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
 | `operations` | Required `discover` and `prepare`; optional `context`, `diagnose`, `plan`, `switch`. Each entry declares its composition `mode` and how it runs. |
 | `components.drivers` | How to execute scenarios on `original` and `port`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the engine and driver) in addition to the shared component entry fields. |
-| `components.generators`, `components.verifiers` | Named component entries for scenario inputs or additional checks. Neither can select scenarios, approve decisions, or issue verdicts. |
-| `components.engines`, `components.engine` | Named execution implementations and the key of the selected engine; specify both or neither. |
+| `components.verifiers` | Named component entries for additional checks. A verifier cannot select scenarios, approve decisions, or issue verdicts. |
+| `components.x-engines`, `components.x-engine` | Experimental: named execution implementations that replace the host's built-in engine, and the key of the selected one; specify both or neither. Not part of the stable tool model. |
 | `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring at most one final LF or CRLF. Use the exact same resolved executable for the check and subsequent calls. |
 
 ### 2.2 Component Entries and Bindings
+
+A tool author composes three kinds of parts: the tool itself (manifest and operations), reusable drivers, and optional verifiers. A value codec is driver-internal configuration selected through a driver slot (§5.1), not a component. Scenario production is open to any producer (ADR-026) and needs no manifest component.
 
 Entries under `components` carry `version`, `command`, `files`, optional `inputs`, and optional `slots`:
 

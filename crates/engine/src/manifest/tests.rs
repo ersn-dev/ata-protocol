@@ -149,7 +149,7 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
 }
 
 #[test]
-fn binding_refuses_declared_components_the_engine_cannot_run() {
+fn manifest_components_are_drivers_verifiers_and_extensions_only() {
     let prototype = include_str!("../../../../tools/textkit-pyo3/ata-tool.json");
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
@@ -159,12 +159,10 @@ fn binding_refuses_declared_components_the_engine_cannot_run() {
     }});
     std::fs::write(&path, manifest.to_string()).unwrap();
     let Err(error) = Tool::load(path, "textkit-pyo3".into()) else {
-        panic!("manifest with unsupported generators was accepted");
+        panic!("manifest with a generators component was accepted");
     };
     assert!(
-        error
-            .message
-            .contains("components.generators are not supported"),
+        error.message.contains("unexpected member \"generators\""),
         "{}",
         error.message
     );
@@ -347,11 +345,11 @@ fn prepare_port_artifact_is_validated_and_bound_in_target_revision() {
     manifest["components"]
         .as_object_mut()
         .unwrap()
-        .remove("engine");
+        .remove("x-engine");
     manifest["components"]
         .as_object_mut()
         .unwrap()
-        .remove("engines");
+        .remove("x-engines");
     fs::write(&path, manifest.to_string()).unwrap();
 
     let prep = temp.path().join("prep.py");
