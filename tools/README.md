@@ -83,7 +83,7 @@ of the tool.
 
 To support a new language or runtime, write a driver: it answers `initialize`, then `execute`
 (batch) or `begin`/`step` (sequence), then `shutdown`. See the
-[driver protocol](../docs/spec/tool-protocol.md#4-scenario-engine-and-driver-protocol-adr-002-adr-018).
+[driver protocol](../docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
 A driver serves every tool for that language, so it is the most reusable thing you can write.
 
 ### 5. Scenarios
@@ -102,7 +102,7 @@ a list of calls.
   user's gate policy requires it. The policy pins the checker's identity digest, which covers
   its manifest entry and files, so changing either needs a new policy revision.
 
-None of these can approve a contract, mark a unit verified, or override a mismatch.
+None of these can approve a migration contract, mark a unit verified, or override a mismatch.
 
 ### 7. Install and bind
 
@@ -124,7 +124,7 @@ the hypotheses they tested; [STATUS.md](../docs/STATUS.md) records the results.
 | --- | --- | --- |
 | [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 port of five `textkit` functions, verified through `drivers/python-function` (P1a). |
 | [`textkit-go`](textkit-go/) | Prototype integration | A Go port of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and source revision) through a tool-local Go driver that calls the binary `prepare` builds (P3). |
-| [`http-drafts`](http-drafts/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` contracts and frozen ports `k`, `p1`–`p6` (P4). |
+| [`http-drafts`](http-drafts/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` migration contracts and frozen ports `k`, `p1`–`p6` (P4). |
 | [`h11-calc`](h11-calc/) | Prototype fixture | The smallest complete tool: experimental pluggable scenario engines (`components.x-engines`), `plan`, `port_artifact` binding, and dishonest-engine controls (P2a/H11). |
 | [`p1b-behaviors`](p1b-behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement` (P1b). |
 | [`h12-calendar`](h12-calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec (P2a/H12). |

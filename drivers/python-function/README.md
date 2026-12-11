@@ -1,6 +1,6 @@
 # Python function driver
 
-Runs one Python callable per scenario for ATA's Scenario Engine. Protocol `ata-driver/0`
+Runs one Python callable per scenario for ATA's runner. Protocol `ata-driver/0`
 (JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Specification:
 [tool protocol](../../docs/spec/tool-protocol.md) ([ADR-018](../../docs/decisions.md#adr-018)); scenario and
 observation records: ADR-016. Standard library only, Python ≥ 3.11.
@@ -25,7 +25,7 @@ The launcher sets both environment variables. One process serves one side of one
   `protocol`, `name`, `version`, `execution`, `observations` (`result`, `args_after`,
   `x-kwargs-after`, `stdout`) and `x-pid`.
 - `execute` returns `observations` (records with `schema`, `scenario_id`, `point`,
-  `observation`; in request order, point order within a scenario) and `failures`
+  `observation`; in request order, observation point order within a scenario) and `failures`
   (`{scenario_id, reason}`). `scenario_id` is echoed, never recomputed.
 - `shutdown` replies `null` and exits 0. Input ending without `shutdown` exits 1.
 
@@ -45,13 +45,13 @@ Other slot names are refused unless they start with `x-`.
 ## Bindings
 
 `bindings` is required and has exactly `files`, `lock_files` and `artifacts`, each a map from
-the manifest-local binding key to a resolved absolute path. The engine passes only this driver's
+the manifest-local binding key to a resolved absolute path. The runner passes only this driver's
 bindings. The driver reads only the file that `value_codec` names.
 
 ## Calls
 
 A body has exactly one step, action `call`, whose `input` is a `$map` with `fn` (string),
-`args` (list) and optional `kwargs` (`$map` with string keys). Every point has
+`args` (list) and optional `kwargs` (`$map` with string keys). Every observation point has
 `after_step: 0`. The driver decodes the input with the codec, resolves `fn` on the module and
 calls it once with `sys.stdout` redirected to a fresh buffer. It then captures, whether the call
 returned or raised, exactly the declared components:
@@ -121,19 +121,19 @@ Codecs in this directory:
 If the environment variable `ATA_X_ATTEMPT_LOG` names an existing file when the driver starts,
 `execute` appends one canonical line `{"pid":…,"scenario_id":…}` to it before running each
 assigned scenario, including scenarios that become failures. A host that selects a separate
-scenario engine can compare these attempts with the engine's reply (more attempts than reports:
+runner can compare these attempts with its reply (more attempts than reports:
 a hidden retry; an observation without an attempt: a fabrication). The record is only as
-trustworthy as the processes that can write the file: an engine or program can forge it.
+trustworthy as the processes that can write the file: the runner or program can forge it.
 
 ## Limits
 
-- One step, points after step 0; no sequence execution.
+- One step, observation points after step 0; no sequence execution.
 - Program writes to `sys.stdout` are captured; writes to file descriptor 1 or by child processes
   go to stderr (the log), never to the channel, and are not observed. `sys.stdout.buffer` does
   not exist during a call.
 - The program cannot read stdin (fd 0 is `/dev/null`).
 - Module state persists across scenarios of a session; calls run sequentially in one process.
-- No timeouts inside the driver; the engine enforces them by ending the session.
+- No timeouts inside the driver; the runner enforces them by ending the session.
 - Codecs are responsible for valid ADR-015 values. The driver checks the plain JSON number and
   string limits, including inside opaque extension payloads.
 - No binding keyword renames (port side, P1a).

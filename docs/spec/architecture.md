@@ -21,7 +21,7 @@ Design principles following from this product scope:
 
 - **Configuration before extension.** ATA ships reusable capabilities and an integrated workflow so common migrations work through configuration rather than custom extension code. Tool authors own language-, technology-, and migration-specific logic; the shared runtime solves common migration infrastructure problems as completely as possible.
 - **Optional, language-neutral adoption.** Developers can reuse individual capabilities or the full workflow without adopting a language-specific SDK or binding their tools to one implementation language. The same design applies to unfamiliar migrations lacking a ready-made tool: ATA carries as much of the common work as possible, and capabilities built for one project can become reusable for the next.
-- **Method neutrality.** Record/replay, differential testing, and the Scenario Engine are defaults, not limits on supported migration, execution, or verification methods. Replacing or omitting a method preserves unrelated capabilities where applicable without requiring a public extension point for every internal boundary. Using capabilities in a custom workflow does not confer gate authority.
+- **Method neutrality.** Record/replay, differential testing, and the runner are defaults, not limits on supported migration, execution, or verification methods. Replacing or omitting a method preserves unrelated capabilities where applicable without requiring a public extension point for every internal boundary. Using capabilities in a custom workflow does not confer gate authority.
 - **Runtime independence.** The open standard (schemas, operation semantics, behavior guarantees, and conformance fixtures) is independent of the reference runtime's implementation choices. Any independent runtime that passes the normative conformance fixtures is equally valid.
 - **Honest applicability.** A single-pair tool that needs neither an independent verdict nor reusable recording infrastructure can integrate directly with agents without ATA.
 
@@ -35,7 +35,7 @@ Common migration infrastructure provides language- and domain-neutral capabiliti
 
 - In the shipped workflow, these capabilities work together through public interfaces.
 - Users may instead invoke individual capabilities through language-neutral interfaces in custom workflows.
-- Recording and replay share the same Scenario Engine using the original and port drivers, respectively. The engine–driver contract handles execution shape (e.g., batch vs. sequence). Neither the engine nor the workflow is a separate architectural responsibility.
+- Recording and replay share the same runner using the original and port drivers, respectively. The runner–driver contract handles execution shape (e.g., batch vs. sequence). Neither the runner nor the workflow is a separate architectural responsibility.
 
 ### 2.2 Minimal, Closed Verification Kernel
 
@@ -80,7 +80,7 @@ Five architectural invariants govern all callers and implementations:
 ATA reuses existing, standard transports rather than inventing a new transport layer:
 
 - **Tool operations:** One-shot commands exchanging JSON over `stdin`/`stdout` (no RPC server or SDK required).
-- **Driver sessions:** Persistent engine-to-driver connections use JSON-RPC.
+- **Driver sessions:** Persistent runner-to-driver connections use JSON-RPC.
 - **Agent front-end:** Agents interact with ATA workflows and operations over MCP; orchestrators and programmatic workflows can call the public kernel API directly.
 
-Neither tool command `stdin`/`stdout` streams nor engine–driver JSON-RPC traffic constitutes kernel-to-tool communication; protocol details for manifests, operations, drivers, and the agent context envelope are specified in [tool-protocol.md](tool-protocol.md).
+Neither tool command `stdin`/`stdout` streams nor runner–driver JSON-RPC traffic constitutes kernel-to-tool communication; protocol details for manifests, operations, drivers, and the agent context envelope are specified in [tool-protocol.md](tool-protocol.md).

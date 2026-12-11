@@ -35,7 +35,7 @@ Any other JSON object shape in a value position is invalid.
 | `string` | JSON string | `{"$string": "..."}` | Must be a sequence of Unicode scalar values. Non-scalar source values (such as unpaired UTF-16 surrogates or surrogate escapes) are not `string` values and must be recorded as extension values. Strings and member names are never Unicode-normalized. |
 | `bytes` | None | `{"$bytes": "<base64>"}` | RFC 4648 §4 standard alphabet (`[A-Za-z0-9+/]`), required `=` / `==` padding, and zero unused trailing bits. |
 | `list` | JSON array | `{"$list": [...]}` | Elements are recursively encoded canonical values. |
-| `map` | None | `{"$map": [[key, value], ...]}` | Keys and values are any canonical values. No two keys in the same map may be equal. Preserves source-observed entry order; whether order affects equality is controlled by contract comparison settings (`key_order`). |
+| `map` | None | `{"$map": [[key, value], ...]}` | Keys and values are any canonical values. No two keys in the same map may be equal. Preserves source-observed entry order; whether order affects equality is controlled by migration contract comparison settings (`key_order`). |
 
 ### 1.3 Readers, Writers & Canonical Form
 
@@ -68,7 +68,7 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 
 ### 2.1 Naming & Extension Rules
 
-- **Standard name pattern:** Action names, point names, component names, and producer names match `[a-z0-9][a-z0-9._-]*` over the entire string (no trailing newline).
+- **Standard name pattern:** Action names, observation point names, component names, and producer names match `[a-z0-9][a-z0-9._-]*` over the entire string (no trailing newline).
 - **Extension metadata (`x-`):** Objects with fixed fields reject unlisted members except `x-<name>` members (matching `^x-[a-z0-9][a-z0-9._-]*$` over the whole string). `x-` members carry metadata rather than program data and do not affect comparison. Entries in `points` and `observation` maps are declarations and components, not `x-` metadata.
 
 ### 2.2 Record Shapes
@@ -95,7 +95,7 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 
 - **`scenario_id`:** The `sha256:` digest of the canonical text of `body` alone, including any `x-` extensions inside `body` and preserving array order and canonical map entry order. `schema`, `provenance`, observations, partition assignment, and target identity are **excluded** from `scenario_id`.
 - **Record address vs. scenario ID:** A stored scenario or pool entry record's content address hashes the entire canonical record, not just `body`.
-- **Kernel requests:** The kernel passes the canonical `body` in execution requests to the engine.
+- **Kernel requests:** The kernel passes the canonical `body` in execution requests to the runner.
 - **Merging provenance:** Contributions from multiple producers with the same `scenario_id` merge without discarding origin provenance records. Archive links may be attached to provenance without changing `scenario_id`.
 - **Producer identity (`{name, version, digest}`):**
   - `version` is an opaque nonempty string.
@@ -106,9 +106,9 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 ### 2.5 Validation, Pairing & Evidence Separation
 
 - Conforming readers reject duplicate JSON object members, enforce canonical value lexical and map-key rules, enforce the 1024-level nesting floor, validate schema shape, and recompute `scenario_id` from `body`.
-- Execution engines verify that `after_step` is in range and capture each declared point after its step and before the next step begins.
+- Execution runners check that `after_step` is in range and capture each declared point after its step and before the next step begins.
 - **Stream completeness & pairing:** For each applicable original or port capture stream, the kernel requires **exactly one** usable record per expected `(scenario_id, point)` with **exact** declared components. Missing, repeated, malformed, or unexpected records fail completeness. The kernel pairs records solely by `(scenario_id, point)` and component name—never by step index or arrival order.
-- **Evidence separation (ADR-026, ADR-027):** Original observations (baseline), user expectations, and port observations remain three distinct evidence sources and are never merged. A baseline's identity is source-only (original inputs/revision, source-side driver/codec/config, scenario and point declarations, original observations, and recording provenance)—excluding target, port, contract, and any whole two-sided manifest. **Reproduced** baselines (re-executable on the original) and **observed** baselines (passively captured, not re-executable) are kept distinct and reported as such.
+- **Evidence separation (ADR-026, ADR-027):** Original observations (baseline), user expectations, and port observations remain three distinct evidence sources and are never merged. A baseline's identity is source-only (original inputs/revision, source-side driver/codec/config, scenario and point declarations, original observations, and recording provenance)—excluding target, port, migration contract, and any whole two-sided manifest. **Reproduced** baselines (re-executable on the original) and **observed** baselines (passively captured, not re-executable) are kept distinct and reported as such.
 
 ## 3. Optional Neutral Interface Description (IDL) (ADR-005, ADR-017)
 
@@ -165,7 +165,7 @@ A **migration contract** is one user-approved, signed, immutable, versioned docu
 | `rules` | Map keyed by stable rule IDs matching `[a-z0-9][a-z0-9._-]*` over the whole string. Entries are rule objects, not `x-` metadata. |
 | `x-<name>` | Optional opaque metadata on the contract root, `compare`, `rule`, or `selector`. Included in the canonical contract digest, but carries no policy meaning. |
 
-When no approved contract is active in trusted history for a unit, comparison defaults to an empty rule set with `key_order: true` and `messages: true` (every point is `preserve`, nothing is permitted to differ or excluded). This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
+When no approved contract is active in trusted history for a unit, comparison defaults to an empty rule set with `key_order: true` and `messages: true` (every observation point is `preserve`, nothing is permitted to differ or excluded). This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
 
 ### 4.2 Contract Categories
 

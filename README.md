@@ -116,9 +116,9 @@ ATA serves three kinds of users. For each, the table shows the goal, what works 
 |---|---|---|---|
 | **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works with a small harness that you or your agent write: see [Migrating one project today](#migrating-one-project-today). The agent loop, recording, comparison, and gate are ready. | [#38](https://github.com/ersn-dev/ata-protocol/issues/38) |
 | **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, drivers are referenced by path, and one manifest describes one source/target pair. | [#33](https://github.com/ersn-dev/ata-protocol/issues/33), [#37](https://github.com/ersn-dev/ata-protocol/issues/37), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
-| **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers, scenario engines, and checkers work. Other tools reference them by path. Scenario generators are not supported yet. | [#46](https://github.com/ersn-dev/ata-protocol/issues/46), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
+| **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers, alternative runners, and checkers work. Other tools reference them by path. Scenario generators are not supported yet. | [#46](https://github.com/ersn-dev/ata-protocol/issues/46), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
 
-Whatever you build, some things are not yours to change: comparison, contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
+Whatever you build, some things are not yours to change: comparison, migration contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
 
 ## Migrating one project today
 
@@ -134,7 +134,7 @@ Why a harness at all, if an agent does the work? Because it is the measurement t
    ata discover && ata record
    ```
 3. **Hand the port to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the port, and calls `ata_compare` and `ata_gate` until the gate passes.
-4. **Review and decide.** Intentional differences become contract proposals that only you approve, with `ata decide`.
+4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`.
 
 The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a harness is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). If a harness proves useful beyond one project, it grows into an *X Anything* tool.
 
@@ -175,7 +175,7 @@ Everything specific to your tool stays inside these commands and your own code: 
 
 **3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Reuse [`drivers/python-function`](drivers/python-function/) (Python callables) or [`drivers/http-sequence`](drivers/http-sequence/) (stateful HTTP services), or write one for your target language; once written, it serves every tool for that language.
 
-**4. Optionally guide the agent.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `operations.plan`, a selected scenario engine, and `components.checkers` (extra required checks such as a type checker) are also available.
+**4. Optionally guide the agent.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `operations.plan`, a selected runner, and `components.checkers` (extra required checks such as a type checker) are also available.
 
 **5. Install and run.** Put the tool directory under `~/.config/ata/tools/<name>/` (or a directory listed in `ATA_TOOL_PATH`), then, in the repository to migrate:
 
@@ -240,14 +240,14 @@ The ends shown are illustrations of the design; the drivers that exist today cov
 
 Inside, ATA separates reusable migration infrastructure from a closed verification kernel. Supporting a new language should never change the rules by which evidence is evaluated.
 
-The kernel works with scenarios, observations, contracts, and evidence; it knows nothing about Python, Rust, HTTP, or any migration strategy. "Closed" refers to its authority, not to the visibility of its source.
+The kernel works with scenarios, observations, migration contracts, and evidence; it knows nothing about Python, Rust, HTTP, or any migration strategy. "Closed" refers to its authority, not to the visibility of its source.
 
 | Extension point | Today | Planned |
 |---|---|---|
 | `discover`, `prepare` | Required; the tool supplies the command | Ready-made default operations ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)) |
 | `context`, `plan` | Optional tool commands | — |
 | Drivers (one per side) | Required; reusable by path | Packaging and reuse across tools ([#47](https://github.com/ersn-dev/ata-protocol/issues/47)) |
-| Scenario engine | Optional | — |
+| Runner | Optional | — |
 | Checkers | Optional, required per check by the user's gate policy | — |
 | Scenario generators | Not supported | [#46](https://github.com/ersn-dev/ata-protocol/issues/46) |
 | `diagnose`, `switch` | Not supported | Under review ([#48](https://github.com/ersn-dev/ata-protocol/issues/48)) |
@@ -309,7 +309,7 @@ crates/
     types/          Shared data types
     kernel/         State and verification authority
     compare/        Observation comparison
-    engine/         Scenario execution
+    engine/         Runner (scenario execution)
     runtime/        Runtime composition
     store-fs/       Filesystem state store
     orchestrator/   Migration and agent orchestration

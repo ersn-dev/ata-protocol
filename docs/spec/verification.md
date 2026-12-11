@@ -23,7 +23,7 @@ This specification defines cooperative scenario management, authoritative kernel
 | Pool and provenance | ATA; every scenario carries its producer's identity, version, and seed. |
 | Selection | A project or user policy; the tool proposes, the user pins. |
 | Partition into visible and hidden | The kernel only, from a kernel-private secret seed, committing a digest of the hidden set. |
-| Execution | Scenario Engine and drivers. |
+| Execution | The runner and drivers. |
 | Baseline acceptance and verification | The kernel, with user-approved exceptions in the migration contract. |
 
 ### 2.1 Scenarios, Translators, and Baseline Kinds
@@ -43,7 +43,7 @@ This specification defines cooperative scenario management, authoritative kernel
 
 ### 3.1 Contract Document
 
-The kernel validates the exact same JSON contract document at proposal ([State and Trust](state-and-trust.md)) and comparison:
+The kernel validates the exact same JSON migration contract document at proposal ([State and Trust](state-and-trust.md)) and comparison:
 
 - `schema`: `"urn:ata-protocol:schema:contract:1"`
 - `unit`: opaque unit ID; must equal the proposal unit and, at comparison, the gated unit.
@@ -57,7 +57,7 @@ The kernel validates the exact same JSON contract document at proposal ([State a
 
 ### 3.2 Absence or Untrusted State of a Contract
 
-- **No approved contract active:** When trusted history has activated no contract for the unit, the kernel compares as under a contract with empty `rules`, `key_order: true`, and `messages: true` — every point is `preserve`, and nothing is permitted or excluded. The report must state that no contract is active.
+- **No approved contract active:** When trusted history has activated no contract for the unit, the kernel compares as under a contract with empty `rules`, `key_order: true`, and `messages: true` — every observation point is `preserve`, and nothing is permitted or excluded. The report must state that no contract is active.
 - **No fallback for errors or lost trust:**
   - A pending, rejected, or stale proposal never takes effect.
   - A contract approved only in unauthenticated history has no authority; the report must mark it unauthenticated, not absent.
@@ -68,7 +68,7 @@ The kernel validates the exact same JSON contract document at proposal ([State a
 - The kernel's frozen plan supplies the expected `(scenario_id, point)` pairs and their declared components.
 - Compare usable port observations at those pairs — never records paired by arrival order, execution step index, or IDL parameter.
 - **Missing vs. not-run:**
-  - `not-run`: no valid engine reply covered the point's scenario (not assigned, arm not reached, or engine invocation failed).
+  - `not-run`: no valid runner reply covered the point's scenario (not assigned, arm not reached, or runner invocation failed).
   - `missing`: the scenario was assigned to an invocation that returned a valid reply, but that reply contains no usable record for the point — including every point of a scenario omitted from the reply or reported in `failures`.
 - Extra, duplicate, and unusable observation records are completeness failures, not behavioral differences that a contract can waive.
 
@@ -137,7 +137,7 @@ Only the kernel can establish that a migration unit is `verified`.
 
 ### 4.1 Binding the Attempt
 
-- The kernel resolves the enrolled unit, the active user-approved contract (if any), and any baseline publications trusted under [State and Trust](state-and-trust.md).
+- The kernel resolves the enrolled unit, the active user-approved migration contract (if any), and any baseline publications trusted under [State and Trust](state-and-trust.md).
 - Running a gate never recovers history or adopts a baseline. Apply baseline-free eligibility rules strictly (including after recovery); no missing baseline may be silently reclassified as absent.
 - Baseline set identity is source-only; contract `unit` must equal the gated unit. Without an active approved contract, compare under the strict default (Section 3.2), state that no contract is active, and mark any contract approved only in unauthenticated history as unauthenticated rather than absent.
 - **Gate context digest:** Compute the `sha256:` canonical digest (ADR-015 item 9 for JSON; raw bytes for files) binding:
@@ -152,9 +152,9 @@ Only the kernel can establish that a migration unit is `verified`.
 ### 4.2 Freezing Selection
 
 - Select from the deduplicated scenario pool under the user-pinned policy, including any fresh cases generated for this gate.
-- Hidden partitioning follows the kernel policy rules (Section 6); all points of a scenario belong to the same arm.
+- Hidden partitioning follows the kernel policy rules (Section 6); all observation points of a scenario belong to the same arm.
 - Freeze the point and component plan before port replay. Producer seeds are provenance only, never partition seeds.
-- Engines and drivers receive scenario inputs and capture declarations only — never arm labels, baseline observations, expectations, or pool provenance links.
+- The runner and drivers receive scenario inputs and capture declarations only — never arm labels, baseline observations, expectations, or pool provenance links.
 - Report the independence layers required by policy and, separately, those actually used; a gate cannot pass without every policy-required layer.
 
 ### 4.3 Mandatory Kernel Checks
@@ -167,7 +167,7 @@ External evidence items and policy checks add claims; they never replace or clea
    - The exclusion covers only value comparison: reproduction still requires exactly one usable record for each baseline `(scenario_id, point)` with its exact declared components.
    - Keep both baseline and reproduced records unmodified (exclusions edit no record, and values remain in canonical form).
    - Report each baseline's kind (`reproduced` vs. `observed`) separately from the reproduction check. Reproduction does not apply to passive `observed` captures, and an `observed` baseline cannot substitute after a reproduction failure.
-3. **Port completeness:** Require exactly one valid port observation for each planned `(scenario_id, point)` with its exact declared components, including excluded points. No missing, duplicate, unexpected, or unusable observation may pass. Reject an engine reply reporting both failure and observations for the same scenario, or reporting a failure for an unassigned scenario. Execution failures are not behavior mismatches; failed scenarios render their points `missing`.
+3. **Port completeness:** Require exactly one valid port observation for each planned `(scenario_id, point)` with its exact declared components, including excluded points. No missing, duplicate, unexpected, or unusable observation may pass. Reject a runner reply reporting both failure and observations for the same scenario, or reporting a failure for an unassigned scenario. Execution failures are not behavior mismatches; failed scenarios render their points `missing`.
 4. **Built-in comparison:** Perform authoritative comparison under the approved contract (or strict default). Comparing usable pairs may diagnose an incomplete attempt, but cannot make it pass.
 
 **Verdict and non-vacuity:** Only the kernel issues the gate verdict. All applicable kernel checks, required arms, and policy-required checks must succeed. Under the non-vacuity rule, a gate report that evaluates no behavioral assertion (`preserve`, `must-change`, or `new-requirement` on a selected point) cannot pass.
@@ -201,10 +201,10 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 **Shared API invariants:**
 - One-point and multi-point scenarios share the exact same observation keys and report structure.
 - Reports keep baseline, expectation, and port observations strictly separate.
-- Missing observations, unrun points, and execution failures are never reported as behavior mismatches; an `out-of-scope` exclusion is never a verified match.
+- Missing observations, unrun observation points, and execution failures are never reported as behavior mismatches; an `out-of-scope` exclusion is never a verified match.
 - There are no case-level waivers: all approved exceptions belong to the migration contract.
 - API views return only artifact references and projections permitted by hidden publication policy.
-- This defines operational semantics rather than a frozen wire schema or error-precedence table for operations outside the core verification slice; it does not prescribe engine–driver execution, tool commands, or `ata.agent-context/0`.
+- This defines operational semantics rather than a frozen wire schema or error-precedence table for operations outside the core verification slice; it does not prescribe runner–driver execution, tool commands, or `ata.agent-context/0`.
 
 ---
 

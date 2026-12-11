@@ -21,17 +21,17 @@ Only the kernel writes migration state. Every kernel write or validation-and-pub
 | `.ata/objects/<64 hex>` | Immutable canonical JSON | Content-addressed JSON objects. Wire digests use `sha256:` plus 64 lowercase hex digits; the filename is the 64-digit hex part. Store and hash the canonical text of ADR-015 item 9. On read, an object whose bytes are not its canonical text, or whose SHA-256 differs from its address, fails with `invalid_state_file`. |
 | `.ata/log.jsonl` | `urn:ata-protocol:schema:log:0` | Append-only LF-delimited log and the sole authoritative history. Commit `.ata/session.json`, `.ata/log.jsonl`, and public `.ata/objects/` files with the port; never commit `.ata/lock` or temporary files. |
 
-**Hidden arm confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, contract, proposal, or object reads. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
+**Hidden arm confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, migration contract, proposal, or object reads. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
 
 ---
 
 ## 2. Evidence Addressing and Separation (ADR-019)
 
-The kernel addresses scenario, baseline, contract, plan, port observation, and report artifacts by canonical digest:
+The kernel addresses scenario, baseline, migration contract, plan, port observation, and report artifacts by canonical digest:
 
 - A stored scenario record's object address hashes the full record; `scenario_id` hashes only its body (ADR-016).
 - Observations are keyed strictly by `(scenario_id, point)`, never by capture order, step index, or an IDL parameter.
-- **Source-only baseline identity:** Baselines bind only original inputs and revision, original-side recording configuration and dependencies, scenario and point declarations, original observations, and recording provenance ([Tool Protocol](tool-protocol.md) §5.3 lists the bound inputs). Neither the target, the port, the contract, nor the whole two-sided manifest is part of a baseline's identity, so the same original inputs yield the same baseline identity in every target's session; each gate binds its own target revision.
+- **Source-only baseline identity:** Baselines bind only original inputs and revision, original-side recording configuration and dependencies, scenario and observation point declarations, original observations, and recording provenance ([Tool Protocol](tool-protocol.md) §5.3 lists the bound inputs). Neither the target, the port, the contract, nor the whole two-sided manifest is part of a baseline's identity, so the same original inputs yield the same baseline identity in every target's session; each gate binds its own target revision.
 - **Separation of evidence sources:** Baseline observations, contract expectations, and port observations remain distinct records at all times.
 - **Report addressing:** A signed `gate` event addresses its canonical report by digest. The report in turn addresses the plan, full port observation records, baseline set, and approved contract as applicable ([Verification](verification.md)). Evidence items stored in or addressed by that report are claims, not authority ([Verification](verification.md)).
 - Any object not reachable from a log event is not committed evidence. A content digest verifies byte integrity only — not provenance, authorization, or a verdict.
@@ -95,7 +95,7 @@ History trust is lost when any of the following occurs:
 - Only the user may explicitly authorize recovery through the local decision channel.
 - The kernel appends a signed `recover` event naming the reason (`unknown_key`, `rollback`, or `fork`) and the replaced pin (or `null`), starting a new trusted suffix.
 - A `recover` event can finish an interrupted pin update only if it verifies for this enrollment and names the still-held pin.
-- Recovery neither activates any contract nor elects any baseline.
+- Recovery neither activates any migration contract nor elects any baseline.
 
 ---
 
@@ -117,7 +117,7 @@ History trust is lost when any of the following occurs:
 
 - An unavailable or untrusted baseline is **not** an absent baseline for `new-requirement`. After recovery, absence of a baseline from the remaining trusted log is also insufficient on its own.
 - For each scenario proposed as baseline-free in a recovered unit:
-  - That exact scenario must have a `new-requirement` rule in the candidate contract.
+  - That exact scenario must have a `new-requirement` rule in the candidate migration contract.
   - When approving that exact contract, the user must explicitly confirm treating the named scenario as baseline-free despite incomplete history.
 - If a historical baseline for the scenario is known to exist but is unavailable or unauthenticated, restore or adopt it instead; never reclassify it as absent.
 - Contract exclusions (`out-of-scope`) never authorize baseline-free eligibility.
@@ -128,9 +128,9 @@ History trust is lost when any of the following occurs:
 
 ### 6.1 Proposal and Scoping
 
-- Any user, tool, or agent may submit a candidate contract. The kernel validates the document, stores it immutably, and appends a `propose` event for `set-contract` containing `unit`, `reason`, `prior_contract_digest` (`null` on first adoption), and `contract_digest`.
+- Any user, tool, or agent may submit a candidate migration contract. The kernel validates the document, stores it immutably, and appends a `propose` event for `set-contract` containing `unit`, `reason`, `prior_contract_digest` (`null` on first adoption), and `contract_digest`.
 - The `unit` is the opaque ID of the selected unit under the pinned session; the candidate contract's `unit` must equal it.
-- An exact scenario selector (`selector.scenario`) must resolve against the scenario and point declarations of either the unit's trusted baseline set or a stored scenario record whose address the proposal lists in `scenarios`; nothing else is in scope ([Verification](verification.md)).
+- An exact scenario selector (`selector.scenario`) must resolve against the scenario and observation point declarations of either the unit's trusted baseline set or a stored scenario record whose address the proposal lists in `scenarios`; nothing else is in scope ([Verification](verification.md)).
 - **Versioning:** First adoption in a trusted history has `prior_contract_digest: null` and may use any positive integer version. Every subsequent revision must increment the active version by exactly `1`. Changing comparison settings (`key_order`, `messages`) is a contract change just like changing a rule.
 
 ### 6.2 Local Review Requirements
@@ -163,9 +163,9 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 | --- | --- |
 | `discovered` | Known unit (in latest trusted `discover`) without an active trusted baseline. |
 | `recorded` | Known unit with a trusted active baseline. |
-| `verified` | Only when the **latest** trusted `gate` event for the unit passed and still binds the current inputs, selection, baseline publications, and active approved contract (if any). |
+| `verified` | Only when the **latest** trusted `gate` event for the unit passed and still binds the current inputs, selection, baseline publications, and active approved migration contract (if any). |
 
-- **Non-vacuity:** A gate whose report evaluates no behavioral assertion (a `preserve` comparison against a baseline, a `must-change` expectation, or a `new-requirement` on a selected point) cannot pass.
+- **Non-vacuity:** A gate whose report evaluates no behavioral assertion (a `preserve` comparison against a baseline, a `must-change` expectation, or a `new-requirement` on a selected observation point) cannot pass.
 - An eligible baseline-free unit can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` permissions and `out-of-scope` exclusions alone do not qualify.
 - Unverifiable history, loss of trust in the contract a gate bound, a later failed gate, a replaced baseline, or any changed input binding prevents a unit from remaining `verified`.
 - Status outputs must report reasons, including when historical baselines or contracts exist on disk but are untrusted.
@@ -174,7 +174,7 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 
 ## 8. Trust Boundaries and Security Assumptions (ADR-019)
 
-- **Authority split:** The kernel evaluates evidence and owns state; the user makes decisions. Tool code (drivers, engines, codecs, translators, harnesses) holds zero decision-making authority within ATA. It affects evidence, and that evidence is only as sound as the code that produced it.
+- **Authority split:** The kernel evaluates evidence and owns state; the user makes decisions. Tool code (drivers, runners, codecs, translators, harnesses) holds zero decision-making authority within ATA. It affects evidence, and that evidence is only as sound as the code that produced it.
 - **Five independent trust properties:**
   1. **Provenance:** where the tool code came from.
   2. **Review:** whether anyone reviewed the code.
@@ -182,6 +182,6 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
   4. **Integrity:** whether the history recording it is intact.
   5. **Isolation:** whether execution ran isolated from the baseline and the original implementation.
   None of these properties implies another, and neither pre-installing code nor writing it during the session settles any of them.
-- **Limits of digest binding:** Binding declared implementations and inputs by digest does not attest what an unconfined engine actually executed, nor whether it observed completely or honestly. A report whose digest matches a locally trusted `gate` event establishes what the kernel evaluated in that attempt, not that an unconfined engine ran every input without fabrication or hidden retries.
+- **Limits of digest binding:** Binding declared implementations and inputs by digest does not attest what an unconfined runner actually executed, nor whether it observed completely or honestly. A report whose digest matches a locally trusted `gate` event establishes what the kernel evaluated in that attempt, not that an unconfined runner ran every input without fabrication or hidden retries.
 - **Local key protection and isolation:** An agent running with unrestricted access as the same OS user can read the local HMAC key, edit the external pin, or impersonate the user; keep agents away from those capabilities when the guarantee matters. Session scope ([Tool Protocol](tool-protocol.md)) separates configuration, not privilege — it is not security isolation.
 - **Sensitive data:** Captured observations can contain sensitive values; review recorded objects before committing them to version control.
