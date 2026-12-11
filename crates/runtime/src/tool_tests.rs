@@ -227,9 +227,9 @@ print(json.dumps({'ok': {'artifacts': {
         assert!(
             matches!(&baseline.observations[1].observation.result, Some(Outcome::Error(info)) if info.kind == "x-python-56616c75654572726f72")
         );
-        let verify = kernel.verify(unit("textkit")).unwrap();
+        let compare = kernel.compare(unit("textkit")).unwrap();
         assert_eq!(
-            verify
+            compare
                 .report
                 .points
                 .iter()
@@ -243,10 +243,10 @@ print(json.dumps({'ok': {'artifacts': {
             assert_eq!(event.counts["match"], 3);
             assert_eq!(
                 event.target_revision.as_deref(),
-                Some(verify.target_revision.as_str())
+                Some(compare.target_revision.as_str())
             );
         }
-        verify.target_revision
+        compare.target_revision
     }
 }
 
@@ -461,7 +461,7 @@ fn textkit_tool_binds_an_available_native_port() {
     };
     let changed = native
         .open(&source, &target)
-        .verify(unit("textkit"))
+        .compare(unit("textkit"))
         .unwrap();
     assert_ne!(changed.target_revision, original_revision);
     assert!(
@@ -967,7 +967,7 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
         })
         .unwrap();
 
-    // Context and verify work without any baseline recorded.
+    // Context and compare work without any baseline recorded.
     let ctx = runtime.context(unit("textkit")).unwrap();
     assert_eq!(ctx["status"], "discovered");
     assert!(ctx["items"].as_array().unwrap().iter().any(|item| {
@@ -975,9 +975,9 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
             && item["contract"]
                 == json!({"category": "new-requirement", "result": "meets-requirement"})
     }));
-    let verify = runtime.api().verify(unit("textkit")).unwrap();
-    assert!(verify.baseline.is_none());
-    assert!(verify.report.no_mismatch());
+    let compare = runtime.api().compare(unit("textkit")).unwrap();
+    assert!(compare.baseline.is_none());
+    assert!(compare.report.no_mismatch());
 
     // Gate passes without baseline and transitions unit directly from Discovered -> Verified.
     let gate = runtime.api().gate(unit("textkit")).unwrap().event;

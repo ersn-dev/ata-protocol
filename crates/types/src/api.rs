@@ -175,7 +175,7 @@ impl From<&BaselineSet> for BaselineResponse {
 
 /// A diagnostic comparison of one target build; never a verdict.
 #[derive(Debug, Clone)]
-pub struct VerifyResponse {
+pub struct CompareResponse {
     /// Revision prepared and run.
     pub target_revision: String,
     /// The baseline set compared against, absent for purely baseline-free scopes.
@@ -380,7 +380,7 @@ pub trait KernelApi {
     /// List the port files of a unit in the target workspace; creates none.
     fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Build, run and compare without writing migration state.
-    fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError>;
+    fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError>;
     /// Submit a candidate contract; the log signature is not user approval.
     fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError>;
     /// Submit a candidate gate policy; the log signature is not user approval.
@@ -413,7 +413,7 @@ pub trait AgentKernelApi {
     /// List the port files of a unit in the target workspace; creates none.
     fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Replay the current port and return the kernel's agent-facing comparison.
-    fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
+    fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
     /// Read progress and visible findings from the same repository transaction.
     fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError>;
     /// Submit a candidate contract and return redacted proposal metadata.

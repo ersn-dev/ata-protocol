@@ -110,12 +110,12 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
-        Command::Verify { unit } => {
+        Command::Compare { unit } => {
             let response = ata_runtime::open(repo)?
                 .api()
-                .verify(UnitRequest { unit })?;
+                .compare(UnitRequest { unit })?;
             output.emit(
-                || wire::verify(&response),
+                || wire::compare(&response),
                 || {
                     println!("Target revision {:?}", response.target_revision);
                     match &response.baseline {

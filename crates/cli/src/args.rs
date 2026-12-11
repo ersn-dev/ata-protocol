@@ -38,7 +38,7 @@ pub(crate) enum Command {
     /// List the port files of a unit in the target workspace.
     Files { unit: String },
     /// Build and compare the port against the recorded baseline.
-    Verify { unit: String },
+    Compare { unit: String },
     /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.
     #[command(group(ArgGroup::new("document").required(true).args(["contract", "policy"])))]
     Propose {

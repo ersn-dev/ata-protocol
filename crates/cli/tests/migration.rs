@@ -243,8 +243,8 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
         INC_PROGRAM.replace("return n + 1", "return 8 if n == 1 else n + 1"),
     )
     .unwrap();
-    let verify = fixture.json(&["verify", "inc"], 1);
-    let point = &verify["report"]["points"][0];
+    let compare = fixture.json(&["compare", "inc"], 1);
+    let point = &compare["report"]["points"][0];
     assert_eq!(point["outcomes"][0]["status"], "mismatch");
     let contract = ata_types::json::serde_json::json!({
         "schema": "urn:ata-protocol:schema:contract:0",

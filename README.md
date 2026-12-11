@@ -133,7 +133,7 @@ Why a harness at all, if an agent does the work? Because it is the measurement t
    ata init --source notes:original --target notes:port --out port
    ata discover && ata record
    ```
-3. **Hand the port to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the port, and calls `ata_verify` and `ata_gate` until the gate passes.
+3. **Hand the port to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the port, and calls `ata_compare` and `ata_gate` until the gate passes.
 4. **Review and decide.** Intentional differences become contract proposals that only you approve, with `ata decide`.
 
 The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a harness is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). If a harness proves useful beyond one project, it grows into an *X Anything* tool.

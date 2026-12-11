@@ -144,7 +144,7 @@ impl Orchestrator {
                 unit: unit.clone(),
                 workspace: self.workspace.clone(),
             })?);
-            let report = self.kernel.verify(request())?.report;
+            let report = self.kernel.compare(request())?.report;
             let matched = report.complete() && report.no_mismatch();
             comparison = Some(report);
             if matched {

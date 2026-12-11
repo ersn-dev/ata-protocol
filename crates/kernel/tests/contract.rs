@@ -785,9 +785,9 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
     let approved = h.propose(&contract(1, p4_rules(500))).unwrap();
     h.approve(&approved);
     h.set_port("rejected", 422, "port-2");
-    let user = h.kernel.verify(request()).unwrap();
+    let user = h.kernel.compare(request()).unwrap();
     assert!(!user.report.warnings.is_empty());
-    let agent = h.kernel.agent_verify(request()).unwrap();
+    let agent = h.kernel.agent_compare(request()).unwrap();
     assert!(agent.warnings.is_empty());
     let point = agent.points.iter().find(|p| p.point == "rejected").unwrap();
     assert_eq!(point.scenario_id, multi_id());
@@ -806,10 +806,10 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
 
     *h.port.borrow_mut() = Port::Fail;
     assert_eq!(
-        h.kernel.verify(request()).unwrap().report.failures[0].1,
+        h.kernel.compare(request()).unwrap().report.failures[0].1,
         "connection dropped"
     );
-    let agent = h.kernel.agent_verify(request()).unwrap();
+    let agent = h.kernel.agent_compare(request()).unwrap();
     assert_eq!(
         statuses(&agent, "rejected"),
         ["missing", "missing", "missing"]
@@ -822,7 +822,7 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
         "rejected".into(),
         observation(422, "port-2"),
     ));
-    let agent = h.kernel.agent_verify(request()).unwrap();
+    let agent = h.kernel.agent_compare(request()).unwrap();
     assert_eq!(
         agent.unexpected[0].kind,
         ata_types::compare::UnexpectedKind::Extra
@@ -840,17 +840,17 @@ fn agent_projection_preserves_error_codes_without_disclosing_role_or_object_deta
         *h.port.borrow_mut() = Port::Crash;
         assert!(
             h.kernel
-                .verify(request())
+                .compare(request())
                 .unwrap_err()
                 .message
                 .contains(diagnostic)
         );
-        let err = h.kernel.agent_verify(request()).unwrap_err();
+        let err = h.kernel.agent_compare(request()).unwrap_err();
         assert_eq!(err.code, ErrorCode::RoleFailure);
         assert!(!err.message.contains(diagnostic));
     }
     h.store.0.borrow_mut().objects.remove(&baseline);
-    let err = h.kernel.agent_verify(request()).unwrap_err();
+    let err = h.kernel.agent_compare(request()).unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidStateFile);
     assert!(!err.message.contains(&baseline));
 }
@@ -1333,7 +1333,7 @@ fn an_unreadable_approved_contract_is_a_state_failure_not_the_default() {
             h.store.0.borrow_mut().objects.remove(&address);
         }
         assert_eq!(
-            h.kernel.verify(request()).unwrap_err().code,
+            h.kernel.compare(request()).unwrap_err().code,
             ErrorCode::InvalidStateFile
         );
         let gate = h.gate();
@@ -2304,7 +2304,7 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
     let id = h.propose(&doc.to_string()).unwrap();
     h.approve(&id);
 
-    // 1. Before passing the gate, verify and agent_snapshot evaluate the baseline-free contract.
+    // 1. Before passing the gate, compare and agent_snapshot evaluate the baseline-free contract.
     h.extra_port.borrow_mut().insert(
         (extra_id.clone(), "added".into()),
         Observation::from_json(&json!({"result": {"ok": 88}})).unwrap(),
@@ -2313,10 +2313,10 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
         (extra_id.clone(), "ignored".into()),
         Observation::from_json(&json!({"result": {"ok": "ignored-val"}})).unwrap(),
     );
-    let verify = h.kernel.verify(UnitRequest { unit: UNIT.into() }).unwrap();
-    assert!(verify.baseline.is_none());
-    assert!(verify.contract.is_some());
-    assert!(!verify.report.no_mismatch());
+    let compare = h.kernel.compare(UnitRequest { unit: UNIT.into() }).unwrap();
+    assert!(compare.baseline.is_none());
+    assert!(compare.contract.is_some());
+    assert!(!compare.report.no_mismatch());
     let snap = h
         .kernel
         .agent_snapshot(UnitRequest { unit: UNIT.into() })
@@ -2491,14 +2491,14 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
     // Approve via the user channel, then verify sanitized errors and redacted gate responses.
     h.approve(&id);
     h.prepare_fails.set(true);
-    let err = agent.agent_verify(request()).unwrap_err();
+    let err = agent.agent_compare(request()).unwrap_err();
     assert_eq!(err.code, ErrorCode::RoleFailure);
     assert!(!err.message.contains("build failed"));
     assert!(!agent.agent_gate(request()).unwrap().passed);
 
     h.prepare_fails.set(false);
     h.store.0.borrow_mut().objects.remove(&baseline);
-    let err = agent.agent_verify(request()).unwrap_err();
+    let err = agent.agent_compare(request()).unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidStateFile);
     assert!(!err.message.contains(&baseline));
 
@@ -2904,12 +2904,12 @@ fn assert_zero_held_out_leak(
         );
     }
 
-    let agent_ver = h.kernel.agent_verify(request()).unwrap();
+    let agent_ver = h.kernel.agent_compare(request()).unwrap();
     let ver_text = agent_ver.to_json().to_string();
     for needle in &forbidden {
         assert!(
             !ver_text.contains(needle),
-            "agent_verify leaked {needle:?}: {ver_text}"
+            "agent_compare leaked {needle:?}: {ver_text}"
         );
     }
 }
@@ -3138,7 +3138,7 @@ fn held_out_early_abort_sets_not_run_and_keeps_secrecy() {
         if prepare_fails {
             assert!(bundle["full_port_observations"].is_null());
             h.prepare_fails.set(false);
-            // Reset port so agent_verify doesn't hit Crash before checking zero leak
+            // Reset port so agent_compare doesn't hit Crash before checking zero leak
         } else {
             *h.port.borrow_mut() = Port::Values;
         }
@@ -3682,8 +3682,8 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
                         .iter()
                         .any(|w| w.as_str().unwrap().contains("pong-wild"))
                 );
-                // agent_verify also reports pong-wild in unapplied (matching visible arm only) and no warnings.
-                let agent_ver = h.kernel.agent_verify(request()).unwrap();
+                // agent_compare also reports pong-wild in unapplied (matching visible arm only) and no warnings.
+                let agent_ver = h.kernel.agent_compare(request()).unwrap();
                 assert_eq!(agent_ver.unapplied, vec!["pong-wild"]);
                 assert!(agent_ver.warnings.is_empty());
                 break;
@@ -3692,7 +3692,7 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
         assert!(saw_single_held_out);
     }
 
-    // 3. A corrupted partition record fails closed in agent_verify, agent_snapshot, and gate,
+    // 3. A corrupted partition record fails closed in agent_compare, agent_snapshot, and gate,
     //    and is never replaced by a new draw.
     {
         let mut h = Harness::new();
@@ -3730,7 +3730,7 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
                 .private
                 .insert(key.clone(), text.clone());
             assert_eq!(
-                h.kernel.agent_verify(request()).unwrap_err().code,
+                h.kernel.agent_compare(request()).unwrap_err().code,
                 ErrorCode::InvalidStateFile
             );
             assert_eq!(
@@ -3761,7 +3761,7 @@ fn held_out_partition_persists_across_gates_until_bound_inputs_change() {
     h.record();
     approve_policy(&mut h, 1, 1);
     // Before the first gate draws the partition, the agent sees no point at all.
-    assert!(h.kernel.agent_verify(request()).unwrap().points.is_empty());
+    assert!(h.kernel.agent_compare(request()).unwrap().points.is_empty());
 
     let first = h.gate();
     assert!(first.event.passed, "{:?}", first.event.reasons);
@@ -3792,13 +3792,13 @@ fn held_out_partition_persists_across_gates_until_bound_inputs_change() {
             public_report_json(&h, &gate.event)["independence"]["held_out"]["commitment"],
             commitment
         );
-        let report = h.kernel.agent_verify(request()).unwrap();
+        let report = h.kernel.agent_compare(request()).unwrap();
         agent_seen.extend(report.points.iter().map(|p| p.scenario_id.clone()));
     }
     assert!(!agent_seen.is_empty());
     assert!(
         !agent_seen.contains(&held),
-        "agent verify views must never cover the held-out scenario"
+        "agent compare views must never cover the held-out scenario"
     );
     assert_eq!(partition_keys(&h).len(), 1);
 

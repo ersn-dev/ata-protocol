@@ -202,6 +202,7 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert_eq!(
         names,
         [
+            "ata_compare",
             "ata_context",
             "ata_discover",
             "ata_files",
@@ -209,7 +210,6 @@ fn migrates_through_proposal_but_never_approves_it() {
             "ata_propose",
             "ata_record",
             "ata_status",
-            "ata_verify",
         ]
     );
 
@@ -253,8 +253,8 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert!(target.is_file());
     fs::write(&target, "def inc(n):\n    return n + 2\n").unwrap();
 
-    let verify = client.tool("ata_verify", json!({"unit":"inc"}), false);
-    let mismatch = &verify["report"]["points"][0];
+    let compare = client.tool("ata_compare", json!({"unit":"inc"}), false);
+    let mismatch = &compare["report"]["points"][0];
     let response = client.request(
         "tools/call",
         json!({"name":"ata_context", "arguments":{"unit":"inc"}}),
@@ -331,7 +331,7 @@ fn migrates_through_proposal_but_never_approves_it() {
     fs::remove_file(&target).unwrap();
     for (tool, args) in [
         ("ata_gate", json!({"unit":"inc"})),
-        ("ata_verify", json!({"unit":"inc"})),
+        ("ata_compare", json!({"unit":"inc"})),
         ("ata_files", json!({"unit":"inc"})),
         ("ata_record", json!({"units":["inc"]})),
         ("ata_discover", json!({})),

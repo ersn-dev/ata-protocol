@@ -105,7 +105,7 @@ impl KernelApi for MemoryKernel {
         })
     }
 
-    fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError> {
+    fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
         let actual = self.repo.borrow().ports[&request.unit];
         let (status, differences) = if actual == 2 {
             (Status::Match, vec![])
@@ -121,7 +121,7 @@ impl KernelApi for MemoryKernel {
             )
         };
         let set = baseline(&request.unit);
-        Ok(VerifyResponse {
+        Ok(CompareResponse {
             target_revision: actual.to_string(),
             baseline: Some(set.digest()),
             contract: None,

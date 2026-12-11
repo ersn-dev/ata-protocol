@@ -94,7 +94,7 @@
     },
     {
       "argv": [
-        "verify",
+        "compare",
         "inc",
         "--json"
       ],
@@ -382,7 +382,7 @@
     },
     {
       "argv": [
-        "verify",
+        "compare",
         "inc",
         "--json"
       ],

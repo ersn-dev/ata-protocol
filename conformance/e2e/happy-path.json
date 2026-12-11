@@ -102,7 +102,7 @@
     },
     {
       "argv": [
-        "verify",
+        "compare",
         "inc",
         "--json"
       ],

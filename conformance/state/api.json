@@ -89,10 +89,10 @@
       }
     },
     {
-      "name": "verify",
+      "name": "compare",
       "valid": true,
       "exchange": {
-        "operation": "verify",
+        "operation": "compare",
         "request": {
           "unit": "a"
         },
@@ -516,10 +516,10 @@
       }
     },
     {
-      "name": "verify with may-differ and baseline-free new-requirement",
+      "name": "compare with may-differ and baseline-free new-requirement",
       "valid": true,
       "exchange": {
-        "operation": "verify",
+        "operation": "compare",
         "request": {
           "unit": "a"
         },
@@ -826,10 +826,10 @@
       }
     },
     {
-      "name": "verify with may-differ differs-as-allowed missing differences",
+      "name": "compare with may-differ differs-as-allowed missing differences",
       "valid": false,
       "exchange": {
-        "operation": "verify",
+        "operation": "compare",
         "request": {
           "unit": "a"
         },
@@ -863,10 +863,10 @@
       }
     },
     {
-      "name": "verify with may-differ carrying expectation",
+      "name": "compare with may-differ carrying expectation",
       "valid": false,
       "exchange": {
-        "operation": "verify",
+        "operation": "compare",
         "request": {
           "unit": "a"
         },
@@ -905,10 +905,10 @@
       }
     },
     {
-      "name": "verify with new-requirement meets-requirement carrying differences",
+      "name": "compare with new-requirement meets-requirement carrying differences",
       "valid": false,
       "exchange": {
-        "operation": "verify",
+        "operation": "compare",
         "request": {
           "unit": "a"
         },
@@ -955,10 +955,10 @@
       }
     },
     {
-      "name": "verify with baseline missing baseline_kind",
+      "name": "compare with baseline missing baseline_kind",
       "valid": false,
       "exchange": {
-        "operation": "verify",
+        "operation": "compare",
         "request": {
           "unit": "a"
         },

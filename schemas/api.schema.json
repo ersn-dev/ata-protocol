@@ -16,7 +16,7 @@
         "record",
         "baseline",
         "files",
-        "verify",
+        "compare",
         "propose",
         "propose_policy",
         "proposal",
@@ -60,7 +60,7 @@
       "$ref": "#/$defs/filesExchange"
     },
     {
-      "$ref": "#/$defs/verifyExchange"
+      "$ref": "#/$defs/compareExchange"
     },
     {
       "$ref": "#/$defs/proposeExchange"
@@ -180,11 +180,11 @@
         }
       }
     },
-    "verifyExchange": {
+    "compareExchange": {
       "if": {
         "properties": {
           "operation": {
-            "const": "verify"
+            "const": "compare"
           }
         }
       },
@@ -194,7 +194,7 @@
             "$ref": "#/$defs/unitRequest"
           },
           "response": {
-            "$ref": "#/$defs/verifyResponse"
+            "$ref": "#/$defs/compareResponse"
           }
         }
       }
@@ -511,7 +511,7 @@
       },
       "additionalProperties": false
     },
-    "verifyResponse": {
+    "compareResponse": {
       "type": "object",
       "required": [
         "target_revision",

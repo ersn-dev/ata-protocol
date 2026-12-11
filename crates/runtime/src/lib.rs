@@ -123,8 +123,8 @@ impl AgentKernelApi for AgentRuntime {
         self.runtime.kernel.agent_files(request)
     }
 
-    fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
-        self.runtime.kernel.agent_verify(request)
+    fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
+        self.runtime.kernel.agent_compare(request)
     }
 
     fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError> {

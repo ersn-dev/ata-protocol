@@ -57,9 +57,9 @@ impl Kernel {
         }
     }
 
-    fn agent_compare(&mut self, ctx: &Context, unit: &str) -> Result<CompareReport, ApiError> {
+    fn agent_compare_in(&mut self, ctx: &Context, unit: &str) -> Result<CompareReport, ApiError> {
         let ((), mut report) = self
-            .verify_in(ctx, unit, true, |_, _, _| ())
+            .compare_in(ctx, unit, true, |_, _, _| ())
             .map_err(sanitize_agent_error)?;
         report.failures.clear();
         report.warnings.clear();
@@ -112,12 +112,12 @@ impl AgentKernelApi for Kernel {
         self.as_agent(|kernel| kernel.files(request))
     }
 
-    fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
+    fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
         self.as_agent(|kernel| {
             let ctx = kernel.open()?;
             ctx.unit(&request.unit)?;
             kernel.require_agent_work(&ctx, |unit| unit == request.unit)?;
-            kernel.agent_compare(&ctx, &request.unit)
+            kernel.agent_compare_in(&ctx, &request.unit)
         })
     }
 
@@ -128,7 +128,7 @@ impl AgentKernelApi for Kernel {
             let state = kernel.agent_state(&ctx, request.unit);
             let comparison = (state.status != UnitStatus::Discovered
                 || ctx.is_baseline_free_eligible(&state.unit))
-            .then(|| kernel.agent_compare(&ctx, &state.unit));
+            .then(|| kernel.agent_compare_in(&ctx, &state.unit));
             Ok(AgentSnapshot { state, comparison })
         })
     }

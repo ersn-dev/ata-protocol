@@ -107,7 +107,7 @@ impl Kernel {
             agent_channel: true,
         }
     }
-    fn verify_in<T>(
+    fn compare_in<T>(
         &mut self,
         ctx: &Context,
         unit: &str,
@@ -717,12 +717,12 @@ impl KernelApi for Kernel {
         Ok(FilesResponse { files })
     }
 
-    fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError> {
+    fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
         let ctx = self.open()?;
         ctx.unit(&request.unit)?;
         self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let filter_for_agent = self.agent_channel;
-        let ((target_revision, baseline, contract), report) = self.verify_in(
+        let ((target_revision, baseline, contract), report) = self.compare_in(
             &ctx,
             &request.unit,
             filter_for_agent,
@@ -734,7 +734,7 @@ impl KernelApi for Kernel {
                 )
             },
         )?;
-        Ok(VerifyResponse {
+        Ok(CompareResponse {
             target_revision,
             baseline,
             contract,

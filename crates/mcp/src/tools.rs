@@ -15,7 +15,7 @@ enum Tool {
     Discover,
     Record,
     Files,
-    Verify,
+    Compare,
     Context,
     Propose,
     Gate,
@@ -27,7 +27,7 @@ impl Tool {
         Self::Discover,
         Self::Record,
         Self::Files,
-        Self::Verify,
+        Self::Compare,
         Self::Context,
         Self::Propose,
         Self::Gate,
@@ -39,7 +39,7 @@ impl Tool {
             Self::Discover => "ata_discover",
             Self::Record => "ata_record",
             Self::Files => "ata_files",
-            Self::Verify => "ata_verify",
+            Self::Compare => "ata_compare",
             Self::Propose => "ata_propose",
             Self::Context => "ata_context",
             Self::Gate => "ata_gate",
@@ -63,7 +63,7 @@ impl Tool {
                 "List the port files of a unit in the target workspace; creates no files.",
                 unit(),
             ),
-            Self::Verify => (
+            Self::Compare => (
                 "Replay a unit's baseline and report any differences.",
                 unit(),
             ),
@@ -105,7 +105,7 @@ impl Tool {
                 units: args.optional("units")?,
             }),
             Self::Files => Request::Files(args.unit()?),
-            Self::Verify => Request::Verify(args.unit()?),
+            Self::Compare => Request::Compare(args.unit()?),
             Self::Context => Request::Context(args.unit()?),
             Self::Propose => Request::Propose(ProposeRequest {
                 unit: args.required("unit")?,
@@ -133,7 +133,7 @@ enum Request {
     Discover,
     Record(RecordRequest),
     Files(UnitRequest),
-    Verify(UnitRequest),
+    Compare(UnitRequest),
     Context(UnitRequest),
     Propose(ProposeRequest),
     Gate(UnitRequest),
@@ -155,8 +155,8 @@ fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<
         Request::Discover => wire::discover(&api.agent_discover()?),
         Request::Record(request) => wire::agent_record(&api.agent_record(request)?),
         Request::Files(request) => wire::files(&api.agent_files(request)?),
-        Request::Verify(request) => {
-            json!({"report": wire::comparison(&api.agent_verify(request)?)})
+        Request::Compare(request) => {
+            json!({"report": wire::comparison(&api.agent_compare(request)?)})
         }
         Request::Context(_) => unreachable!("context requires runtime envelope composition"),
         Request::Propose(request) => wire::agent_propose(&api.agent_propose(request)?),
@@ -265,7 +265,7 @@ mod tests {
             })
         }
 
-        fn agent_verify(&mut self, _: UnitRequest) -> Result<CompareReport, ApiError> {
+        fn agent_compare(&mut self, _: UnitRequest) -> Result<CompareReport, ApiError> {
             Err(ApiError {
                 code: ErrorCode::RoleFailure,
                 message: "A tool operation failed. See the user-facing ATA diagnostics.".into(),
@@ -327,7 +327,8 @@ mod tests {
             execute(&mut api, Request::Status(StatusRequest { unit: None })).unwrap(),
             json!({"units": [{"unit": "u", "status": "recorded", "phase": "review", "last_gate": false}]})
         );
-        let err = execute(&mut api, Request::Verify(UnitRequest { unit: "u".into() })).unwrap_err();
+        let err =
+            execute(&mut api, Request::Compare(UnitRequest { unit: "u".into() })).unwrap_err();
         assert_eq!(err.code, ErrorCode::RoleFailure);
         assert_eq!(
             err.message,

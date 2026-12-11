@@ -128,20 +128,20 @@ class Session:
             self.approved_contract = self.approve_ledger_contract()
         else:
             self.approved_contract = None
-        self.verify = {}
+        self.compare = {}
         for unit in self.ids["units"]:
-            proc = self.ata_cmd("--json", "verify", unit)
+            proc = self.ata_cmd("--json", "compare", unit)
             # The JSON report is printed whether or not the cases match.
-            self.verify[unit] = json.loads(proc.stdout) if proc.stdout.startswith("{") else None
-            if self.verify[unit] is not None:
+            self.compare[unit] = json.loads(proc.stdout) if proc.stdout.startswith("{") else None
+            if self.compare[unit] is not None:
                 expected = self.approved_contract if unit == "ledger" else None
-                check(self.verify[unit]["contract"] == expected,
+                check(self.compare[unit]["contract"] == expected,
                       f"{self.tool}: {unit} did not use the expected contract {expected}")
         self.gate = {unit: self.ata_cmd("gate", unit) for unit in gate_units}
         return self
 
     def points(self, unit):
-        report = self.verify.get(unit)
+        report = self.compare.get(unit)
         return report["report"]["points"] if report else None
 
     def statuses(self, unit):
@@ -260,7 +260,7 @@ def main():
             summary["same_evidence_sequential_and_concurrent"][tool] = same
             check(same, f"{tool}: evidence differs beyond its session context")
             for unit in TOOL_IDS[tool]["units"]:
-                check(seq.verify[unit]["target_revision"] == con.verify[unit]["target_revision"],
+                check(seq.compare[unit]["target_revision"] == con.compare[unit]["target_revision"],
                       f"{tool}: {unit} target revision differs between sequential and concurrent runs")
 
         summary["ledger_boundary"] = sequential["h12-ledger"].points("ledger-boundary")

@@ -3,9 +3,9 @@
 use ata_types::{
     api::{
         AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
-        BaselineResponse, DecideResponse, DiscoverResponse, FilesResponse, GateResponse,
-        ProposalResponse, ProposeResponse, RecordResponse, RecoverResponse, StatusResponse,
-        UnitStatus, VerifyResponse,
+        BaselineResponse, CompareResponse, DecideResponse, DiscoverResponse, FilesResponse,
+        GateResponse, ProposalResponse, ProposeResponse, RecordResponse, RecoverResponse,
+        StatusResponse, UnitStatus,
     },
     compare::CompareReport,
     json::serde_json,
@@ -44,7 +44,7 @@ pub fn files(response: &FilesResponse) -> Value {
 }
 
 /// Encode the target build revision and its point-keyed comparison.
-pub fn verify(response: &VerifyResponse) -> Value {
+pub fn compare(response: &CompareResponse) -> Value {
     json!({
         "target_revision": response.target_revision,
         "baseline": response.baseline,
@@ -172,10 +172,10 @@ mod tests {
     use ata_types::{
         api::{
             AgentGateResponse, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
-            AgentUnitState, ApiError, BaselineResponse, DecideResponse, DiscoverResponse,
-            ErrorCode, FilesResponse, GateResponse, PendingUnit, ProposalResponse, ProposeResponse,
-            RecordResponse, RecordedUnit, RecoverResponse, StatusEntry, StatusResponse, UnitStatus,
-            VerifyResponse,
+            AgentUnitState, ApiError, BaselineResponse, CompareResponse, DecideResponse,
+            DiscoverResponse, ErrorCode, FilesResponse, GateResponse, PendingUnit,
+            ProposalResponse, ProposeResponse, RecordResponse, RecordedUnit, RecoverResponse,
+            StatusEntry, StatusResponse, UnitStatus,
         },
         compare::{CompareReport, Outcome as CompareOutcome, PointReport, Status as CompareStatus},
         contract::Category,
@@ -378,9 +378,9 @@ mod tests {
                 }),
             ),
             (
-                "verify",
+                "compare",
                 json!({ "unit": "calc" }),
-                verify(&VerifyResponse {
+                compare(&CompareResponse {
                     target_revision: "t1".into(),
                     baseline: Some(digest('2')),
                     contract: None,
