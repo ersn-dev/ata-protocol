@@ -149,23 +149,23 @@ An IDL describes native representations only, never program data; step inputs an
 
 ## 4. Migration Contracts & Path Selectors (ADR-027, ADR-020)
 
-- **Schema:** `urn:ata-protocol:schema:contract:0` ([contract.schema.json](../../schemas/contract.schema.json))
+- **Schema:** `urn:ata-protocol:schema:contract:1` ([contract.schema.json](../../schemas/contract.schema.json))
 - **Conformance:** [selector/cases.json](../../conformance/selector/cases.json)
 
-A **migration contract** is one user-approved, signed, immutable, versioned document per migration scope. Tools may propose contract templates and agents may propose changes, but **only the user approves** through the local decision channel. The verification gate binds the contract's canonical digest; any change invalidates prior verdicts, loosening changes are presented as diffs, and broad rules trigger warnings.
+A **migration contract** is one user-approved, signed, immutable, versioned document per migration unit. Tools may propose contract templates and agents may propose changes, but **only the user approves** through the local decision channel. The verification gate binds the contract's canonical digest; any change invalidates prior verdicts, loosening changes are presented as diffs, and broad rules trigger warnings.
 
 ### 4.1 Contract Document Structure
 
 | Member | Type & Semantics |
 | --- | --- |
-| `schema` | `"urn:ata-protocol:schema:contract:0"` |
-| `scope` | Nonempty string identifying the enrolled/gated unit scope; must equal the proposal scope and gated scope. |
+| `schema` | `"urn:ata-protocol:schema:contract:1"` |
+| `unit` | Nonempty string identifying the enrolled/gated unit; must equal the proposal unit and gated unit. |
 | `version` | Positive JSON safe integer (`1..9007199254740991`). |
 | `compare` | Object with required booleans `key_order` (whether relative order of paired map entries matters) and `messages` (whether `result.error.message` is compared). |
 | `rules` | Map keyed by stable rule IDs matching `[a-z0-9][a-z0-9._-]*` over the whole string. Entries are rule objects, not `x-` metadata. |
 | `x-<name>` | Optional opaque metadata on the contract root, `compare`, `rule`, or `selector`. Included in the canonical contract digest, but carries no policy meaning. |
 
-When no approved contract is active in trusted history for a scope, comparison defaults to an empty rule set with `key_order: true` and `messages: true` (every point is `preserve`, nothing is permitted to differ or excluded). This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
+When no approved contract is active in trusted history for a unit, comparison defaults to an empty rule set with `key_order: true` and `messages: true` (every point is `preserve`, nothing is permitted to differ or excluded). This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
 
 ### 4.2 Contract Categories
 

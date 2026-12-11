@@ -17,16 +17,16 @@ mod log;
 pub use log::*;
 
 /// Session document schema id.
-pub const SESSION_SCHEMA: &str = "urn:ata-protocol:schema:session:0";
+pub const SESSION_SCHEMA: &str = "urn:ata-protocol:schema:session:1";
 
 /// One session side: the installed tool that serves it and the side's opaque ID.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RoleBinding {
+pub struct SideBinding {
     /// Installed tool whose manifest serves this side.
-    pub plugin: String,
+    pub tool: String,
     /// Opaque side ID pinned at enrollment; never compared to a fixed value.
-    pub role: String,
+    pub side: String,
 }
 
 /// Persistent configuration and repository identity.
@@ -38,9 +38,9 @@ pub struct Session {
     /// Random repository id, 32 lowercase hexadecimal digits.
     pub repo_id: String,
     /// Original side binding.
-    pub source: RoleBinding,
+    pub original: SideBinding,
     /// Target side binding; a session pins exactly one target.
-    pub target: RoleBinding,
+    pub target: SideBinding,
     /// Slash-separated directory relative to the repository root.
     pub out: String,
 }
@@ -61,14 +61,14 @@ impl FromStr for Session {
         require(hex(&value.repo_id, 32), "invalid repository id")?;
         require(
             [
-                &value.source.plugin,
-                &value.source.role,
-                &value.target.plugin,
-                &value.target.role,
+                &value.original.tool,
+                &value.original.side,
+                &value.target.tool,
+                &value.target.side,
             ]
             .into_iter()
             .all(|name| is_selector(name)),
-            "invalid plugin or role selector",
+            "invalid tool or side selector",
         )?;
         require(
             !value.out.contains(['\\', ':', '\0'])
@@ -99,7 +99,7 @@ pub struct Proposal {
     pub id: String,
     /// RFC 3339 UTC time.
     pub at: String,
-    /// Scope (unit id).
+    /// The unit id.
     pub unit: String,
     /// What the proposal asks to permit.
     pub action: Action,
@@ -223,7 +223,7 @@ pub struct Decision {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordEntry {
-    /// Scope (unit id).
+    /// The unit id.
     pub unit: String,
     /// Digest of the canonical baseline set.
     pub baseline: String,
@@ -236,7 +236,7 @@ pub struct RecordEntry {
     pub approval: Option<String>,
 }
 
-/// One atomic batch of baseline publications with distinct scopes.
+/// One atomic batch of baseline publications with distinct units.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordEvent {
@@ -266,7 +266,7 @@ pub struct GateEvent {
     pub at: String,
     /// The kernel verdict.
     pub passed: bool,
-    /// Digest of the scope, session and role identities.
+    /// Digest of the unit, session and role identities.
     pub context: String,
     /// Trusted baseline set used, if resolved.
     #[serde(
@@ -445,8 +445,8 @@ pub trait StoreTransaction {
     /// Generate a repository id and key, and persist the session.
     fn initialize(
         &mut self,
-        source: RoleBinding,
-        target: RoleBinding,
+        original: SideBinding,
+        target: SideBinding,
         out: String,
     ) -> Result<Session, ApiError>;
     /// Read an immutable object by its expected `sha256:` digest.

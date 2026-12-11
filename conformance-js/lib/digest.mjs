@@ -67,10 +67,10 @@ function observation(document) {
 }
 
 function contract(document) {
-  fixed(document, ['schema', 'scope', 'version', 'compare', 'rules']);
+  fixed(document, ['schema', 'unit', 'version', 'compare', 'rules']);
   document.version = plain(document.version);
-  requireThat(document.schema === 'urn:ata-protocol:schema:contract:0'
-    && isString(document.scope) && document.scope.length > 0
+  requireThat(document.schema === 'urn:ata-protocol:schema:contract:1'
+    && isString(document.unit) && document.unit.length > 0
     && Number.isSafeInteger(document.version) && document.version >= 1, 'invalid contract');
   fixed(document.compare, ['key_order', 'messages']);
   requireThat(isBoolean(document.compare.key_order) && isBoolean(document.compare.messages),

@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ata-protocol:schema:session:0",
+  "$id": "urn:ata-protocol:schema:session:1",
   "title": "ATA migration session",
   "type": "object",
-  "required": ["schema", "repo_id", "source", "target", "out"],
+  "required": ["schema", "repo_id", "original", "target", "out"],
   "properties": {
-    "schema": { "const": "urn:ata-protocol:schema:session:0" },
+    "schema": { "const": "urn:ata-protocol:schema:session:1" },
     "repo_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
-    "source": { "$ref": "#/$defs/role" },
-    "target": { "$ref": "#/$defs/role" },
+    "original": { "$ref": "#/$defs/side" },
+    "target": { "$ref": "#/$defs/side" },
     "out": {
       "type": "string",
       "pattern": "^(?:(?![.][.](?:/|$))[^/\\\\:\u0000]+/)*(?![.][.]$)[^/\\\\:\u0000]+$"
@@ -16,12 +16,12 @@
   },
   "additionalProperties": false,
   "$defs": {
-    "role": {
+    "side": {
       "type": "object",
-      "required": ["plugin", "role"],
+      "required": ["tool", "side"],
       "properties": {
-        "plugin": { "$ref": "#/$defs/selector" },
-        "role": { "$ref": "#/$defs/selector" }
+        "tool": { "$ref": "#/$defs/selector" },
+        "side": { "$ref": "#/$defs/selector" }
       },
       "additionalProperties": false
     },

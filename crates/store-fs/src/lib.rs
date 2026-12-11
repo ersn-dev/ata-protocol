@@ -10,8 +10,8 @@ use std::str::FromStr;
 use ata_types::api::{ApiError, ErrorCode};
 use ata_types::json::digest;
 use ata_types::state::{
-    Event, Head, History, LogEvent, RecoveryEvent, RecoveryReason, RoleBinding, SESSION_SCHEMA,
-    Session, SigningKey, StagedObject, Store, StoreTransaction,
+    Event, Head, History, LogEvent, RecoveryEvent, RecoveryReason, SESSION_SCHEMA, Session,
+    SideBinding, SigningKey, StagedObject, Store, StoreTransaction,
 };
 
 /// Filesystem implementation of the state store for one repository root.
@@ -123,8 +123,8 @@ impl StoreTransaction for Transaction {
 
     fn initialize(
         &mut self,
-        source: RoleBinding,
-        target: RoleBinding,
+        original: SideBinding,
+        target: SideBinding,
         out: String,
     ) -> Result<Session, ApiError> {
         if self.session()?.is_some() {
@@ -137,7 +137,7 @@ impl StoreTransaction for Transaction {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             repo_id: random_hex::<16>()?,
-            source,
+            original,
             target,
             out,
         };

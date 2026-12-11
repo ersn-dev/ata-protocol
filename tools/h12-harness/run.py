@@ -13,7 +13,7 @@ repository: first one after the other, then both at once. For every session it c
   the custom types; the tolerant type's rounding-boundary unit (`ledger-boundary`) mismatches.
 
 Experiment setup: approve an all-preserve contract for `ledger` that compares error classes,
-not messages. The ledger implementations format one error differently. All other scopes
+not messages. The ledger implementations format one error differently. All other units
 use the strict default; neither port is changed for the approval. The concurrent run
 rendezvouses on the first codec loads during `record` so driver overlap is not timing luck.
 
@@ -41,7 +41,7 @@ TOOL_IDS = {
                      "tag": "$x-h12-calendar-", "units": ["calendar"]},
 }
 LEDGER_CONTRACT = {
-    "schema": "urn:ata-protocol:schema:contract:0", "scope": "ledger", "version": 1,
+    "schema": "urn:ata-protocol:schema:contract:1", "unit": "ledger", "version": 1,
     "compare": {"key_order": True, "messages": False}, "rules": {},
 }
 LEDGER_REASON = "H12 ledger: compare error classes, not implementation-specific messages"
@@ -120,7 +120,7 @@ class Session:
         return proposal["contract_digest"]
 
     def run(self, gate_units, rendezvous=None):
-        for args in (("init", "--source", f"{self.tool}:original", "--target", f"{self.tool}:python",
+        for args in (("init", "--original", f"{self.tool}:original", "--target", f"{self.tool}:python",
                       "--out", "out"), ("discover",), ("record",)):
             proc = self.ata_cmd(*args, rendezvous=rendezvous if args[0] == "record" else None)
             check(proc.returncode == 0, f"{self.tool}: ata {args[0]} failed: {proc.stderr[-500:]}")

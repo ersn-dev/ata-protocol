@@ -70,14 +70,14 @@ impl StoreTransaction for Transaction {
 
     fn initialize(
         &mut self,
-        source: RoleBinding,
-        target: RoleBinding,
+        original: SideBinding,
+        target: SideBinding,
         out: String,
     ) -> Result<Session, ApiError> {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             repo_id: "1".repeat(32),
-            source,
+            original,
             target,
             out,
         };
@@ -273,7 +273,7 @@ enum ScenarioChange {
 impl SourceRole for Source {
     fn identity(&self) -> RoleIdentity {
         RoleIdentity {
-            plugin: "test".into(),
+            tool: "test".into(),
             version: "1".into(),
             role: "original".into(),
             observes: Vec::new(),
@@ -355,7 +355,7 @@ struct Target {
 impl TargetRole for Target {
     fn identity(&self) -> RoleIdentity {
         RoleIdentity {
-            plugin: "test".into(),
+            tool: "test".into(),
             version: "1".into(),
             role: "port".into(),
             observes: vec!["result".into()],
@@ -581,13 +581,13 @@ impl Harness {
         harness
             .kernel
             .init(InitRequest {
-                source: RoleBinding {
-                    plugin: "test".into(),
-                    role: "original".into(),
+                original: SideBinding {
+                    tool: "test".into(),
+                    side: "original".into(),
                 },
-                target: RoleBinding {
-                    plugin: "test".into(),
-                    role: "port".into(),
+                target: SideBinding {
+                    tool: "test".into(),
+                    side: "port".into(),
                 },
                 out: "out".into(),
             })
@@ -681,8 +681,8 @@ fn request() -> UnitRequest {
 
 fn contract(version: u64, rules: serde_json::Value) -> String {
     json!({
-        "schema": "urn:ata-protocol:schema:contract:0",
-        "scope": UNIT,
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": UNIT,
         "version": version,
         "compare": {"key_order": true, "messages": false},
         "rules": rules,
@@ -1427,7 +1427,7 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
         h.kernel.recover().unwrap_err().code,
         ErrorCode::InvalidRequest
     );
-    // Recovery neither keeps the scope list, nor elects a baseline, nor activates a contract.
+    // Recovery neither keeps the unit list, nor elects a baseline, nor activates a contract.
     assert_eq!(
         h.kernel
             .record(RecordRequest {
@@ -1736,7 +1736,7 @@ fn evidence_validator() -> jsonschema::Validator {
 fn signed_reports_validate_against_the_evidence_schema_for_pass_and_preflight_failure() {
     let validator = evidence_validator();
     let mut h = Harness::new();
-    // Preflight failure: a discovered scope without a baseline.
+    // Preflight failure: a discovered unit without a baseline.
     let failed = h.gate().event;
     assert!(!failed.passed && failed.plan.is_none() && failed.baseline.is_none());
     let object = report_object(&h, &failed);
@@ -2509,26 +2509,26 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
     h.store.0.borrow_mut().locked = false;
 }
 
-fn policy_doc(version: u64, held_out: u64, checks: serde_json::Value) -> String {
+fn policy_doc(version: u64, hidden: u64, checks: serde_json::Value) -> String {
     json!({
         "schema": "urn:ata-protocol:schema:policy:1",
-        "scope": UNIT,
+        "unit": UNIT,
         "version": version,
-        "held_out": held_out,
+        "hidden": hidden,
         "checks": checks,
     })
     .to_string()
 }
 
-fn approve_policy(h: &mut Harness, version: u64, held_out: u64) {
+fn approve_policy(h: &mut Harness, version: u64, hidden: u64) {
     let proposal = h
-        .propose_policy(&policy_doc(version, held_out, json!({})))
+        .propose_policy(&policy_doc(version, hidden, json!({})))
         .unwrap();
     h.approve(&proposal);
 }
 
-fn held_out_ids(bundle: &serde_json::Value) -> Vec<String> {
-    bundle["held_out_ids"]
+fn hidden_ids(bundle: &serde_json::Value) -> Vec<String> {
+    bundle["hidden_ids"]
         .as_array()
         .unwrap()
         .iter()
@@ -2542,7 +2542,7 @@ fn partition_keys(h: &Harness) -> Vec<String> {
         .borrow()
         .private
         .keys()
-        .filter(|key| key.starts_with("held-out-"))
+        .filter(|key| key.starts_with("hidden-"))
         .cloned()
         .collect()
 }
@@ -2555,10 +2555,10 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
     assert_eq!(h.status().status, UnitStatus::Verified);
     assert_eq!(h.status().policy, None);
 
-    // Wrong scope and invalid JSON are rejected.
-    let bad_scope = json!({
+    // Wrong unit and invalid JSON are rejected.
+    let bad_unit = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
-        "scope": "other-unit",
+        "unit": "other-unit",
         "version": 1
     })
     .to_string();
@@ -2566,8 +2566,8 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
         h.kernel
             .propose_policy(ProposePolicyRequest {
                 unit: UNIT.into(),
-                policy: bad_scope,
-                reason: "wrong scope".into(),
+                policy: bad_unit,
+                reason: "wrong unit".into(),
             })
             .unwrap_err()
             .code,
@@ -2578,7 +2578,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
             .propose_policy(ProposePolicyRequest {
                 unit: UNIT.into(),
                 policy:
-                    r#"{"schema":"urn:ata-protocol:schema:policy:1","scope":"drafts","version":0}"#
+                    r#"{"schema":"urn:ata-protocol:schema:policy:1","unit":"drafts","version":0}"#
                         .into(),
                 reason: "bad version".into(),
             })
@@ -2587,7 +2587,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
         ErrorCode::InvalidRequest
     );
 
-    // Propose initial policy v1 with held_out = 2 and two checks.
+    // Propose initial policy v1 with hidden = 2 and two checks.
     let v1 = policy_doc(
         1,
         2,
@@ -2637,12 +2637,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
             .any(|l| l.contains("old policy: none (initial adoption)"))
     );
     assert!(review1.review.iter().any(|l| l.contains(&p1_digest)));
-    assert!(
-        review1
-            .review
-            .iter()
-            .any(|l| l.contains("held_out: 0 -> 2"))
-    );
+    assert!(review1.review.iter().any(|l| l.contains("hidden: 0 -> 2")));
     assert!(
         review1
             .review
@@ -2719,7 +2714,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
         ErrorCode::InvalidRequest
     );
 
-    // Revision v2 weakens held_out, drops a bound key, narrows scenarios, and removes a check.
+    // Revision v2 weakens hidden, drops a bound key, narrows scenarios, and removes a check.
     let v2 = policy_doc(
         2,
         1,
@@ -2752,7 +2747,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
         review2
             .review
             .iter()
-            .any(|l| l.contains("weakened: held-out count reduced")),
+            .any(|l| l.contains("weakened: hidden count reduced")),
         "{:?}",
         review2.review
     );
@@ -2819,7 +2814,7 @@ fn public_report_json(h: &Harness, gate: &GateEvent) -> serde_json::Value {
     serde_json::from_str(&raw).unwrap()
 }
 
-fn assert_zero_held_out_leak(
+fn assert_zero_hidden_leak(
     h: &mut Harness,
     baseline_digest: &str,
     contract_digest: Option<&str>,
@@ -2829,15 +2824,15 @@ fn assert_zero_held_out_leak(
     let report_digest = gate_resp.event.report.as_deref().unwrap();
     let private_key = format!("gate-{}", &report_digest[7..]);
     let bundle = h.private_bundle(&gate_resp.event);
-    let held_out_ids: Vec<String> = bundle["held_out_ids"]
+    let hidden_ids: Vec<String> = bundle["hidden_ids"]
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_str().unwrap().to_owned())
         .collect();
-    assert!(!held_out_ids.is_empty());
+    assert!(!hidden_ids.is_empty());
 
-    let mut forbidden: Vec<String> = held_out_ids;
+    let mut forbidden: Vec<String> = hidden_ids;
     forbidden.extend(secret_needles.iter().map(|s| (*s).to_owned()));
     forbidden.push(private_key.clone());
 
@@ -2937,12 +2932,12 @@ fn gate_policy_rejection_allows_reproposal_and_regating_restores_verified() {
 }
 
 #[test]
-fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
+fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     let validator = evidence_validator();
     let mut h = Harness::new();
     h.record();
 
-    // 1. Unsatisfiable held_out > eligible scenarios fails before target.prepare.
+    // 1. Unsatisfiable hidden > eligible scenarios fails before target.prepare.
     let p_unsat = h.propose_policy(&policy_doc(1, 3, json!({}))).unwrap();
     h.approve(&p_unsat);
     h.prepare_calls.set(0);
@@ -2958,7 +2953,7 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
             .event
             .reasons
             .iter()
-            .any(|r| r.contains("held-out"))
+            .any(|r| r.contains("hidden"))
     );
 
     // 2. Explicit check scenario not eligible in scope fails bindings before target.prepare.
@@ -2986,11 +2981,11 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     assert!(validator.is_valid(&bad_scen_report));
     assert_eq!(bad_scen_report["kernel_checks"]["bindings"], "fail");
 
-    // 3. held_out = 1 of 2: single target.run with all scenarios in original order,
+    // 3. hidden = 1 of 2: single target.run with all scenarios in original order,
     //    multi-point scenario kept in one arm, commitment computed before prepare, random sampling.
     //    Each approved policy revision draws a fresh partition.
     let mut version = 3;
-    let mut seen_held_out = std::collections::BTreeSet::new();
+    let mut seen_hidden = std::collections::BTreeSet::new();
     for _ in 0..8 {
         approve_policy(&mut h, version, 1);
         version += 1;
@@ -3002,21 +2997,21 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
 
         let report_json = public_report_json(&h, &gate.event);
         assert!(validator.is_valid(&report_json));
-        assert_eq!(report_json["independence"]["held_out"]["status"], "used");
+        assert_eq!(report_json["independence"]["hidden"]["status"], "used");
 
         let bundle = h.private_bundle(&gate.event);
-        let held_ids = held_out_ids(&bundle);
+        let held_ids = hidden_ids(&bundle);
         assert_eq!(held_ids.len(), 1);
         let expected_commitment = digest(canonical_json(&json!(held_ids)).unwrap());
         assert_eq!(
-            report_json["independence"]["held_out"]["commitment"],
+            report_json["independence"]["hidden"]["commitment"],
             expected_commitment
         );
-        assert_eq!(bundle["held_out_commitment"], expected_commitment);
+        assert_eq!(bundle["hidden_commitment"], expected_commitment);
 
         let visible_report = gate.report.as_ref().unwrap();
         let held_arm = &report_json["arms"][1];
-        assert_eq!(held_arm["kind"], "held-out");
+        assert_eq!(held_arm["kind"], "hidden");
         assert!(held_arm["points"].as_array().unwrap().is_empty());
         if held_ids[0] == multi_id() {
             assert_eq!(visible_report.points.len(), 1);
@@ -3032,18 +3027,18 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
             );
             assert_eq!(held_arm["counts"]["match"], 1);
         }
-        seen_held_out.insert(held_ids.into_iter().next().unwrap());
-        if seen_held_out.len() == 2 {
+        seen_hidden.insert(held_ids.into_iter().next().unwrap());
+        if seen_hidden.len() == 2 {
             break;
         }
     }
     assert_eq!(
-        seen_held_out.len(),
+        seen_hidden.len(),
         2,
         "random_bytes should sample both scenarios over policy revisions"
     );
 
-    // 4. held_out == n (2 of 2): passes with empty visible points and empty public observations.
+    // 4. hidden == n (2 of 2): passes with empty visible points and empty public observations.
     approve_policy(&mut h, version, 2);
     version += 1;
     let gate_all = h.gate();
@@ -3071,8 +3066,8 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
         .borrow_mut()
         .insert((x2.scenario_id.clone(), "pong".into()), ok_obs.clone());
     let contract_4 = json!({
-        "schema": "urn:ata-protocol:schema:contract:0",
-        "scope": UNIT,
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": UNIT,
         "version": 1,
         "compare": {"key_order": true, "messages": false},
         "rules": {
@@ -3098,7 +3093,7 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
         version += 1;
         let gate = h.gate();
         assert!(gate.event.passed, "{:?}", gate.event.reasons);
-        let ids = held_out_ids(&h.private_bundle(&gate.event));
+        let ids = hidden_ids(&h.private_bundle(&gate.event));
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1]);
         subsets.insert(ids);
@@ -3107,7 +3102,7 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
 }
 
 #[test]
-fn held_out_early_abort_sets_not_run_and_keeps_secrecy() {
+fn hidden_early_abort_sets_not_run_and_keeps_secrecy() {
     let validator = evidence_validator();
     for prepare_fails in [true, false] {
         let mut h = Harness::new();
@@ -3125,8 +3120,8 @@ fn held_out_early_abort_sets_not_run_and_keeps_secrecy() {
         assert!(!gate.event.passed);
         let report_json = public_report_json(&h, &gate.event);
         assert!(validator.is_valid(&report_json));
-        assert_eq!(report_json["independence"]["held_out"]["status"], "not-run");
-        assert_eq!(report_json["arms"][1]["kind"], "held-out");
+        assert_eq!(report_json["independence"]["hidden"]["status"], "not-run");
+        assert_eq!(report_json["arms"][1]["kind"], "hidden");
         assert!(
             report_json["arms"][1]["reason"]
                 .as_str()
@@ -3142,15 +3137,15 @@ fn held_out_early_abort_sets_not_run_and_keeps_secrecy() {
         } else {
             *h.port.borrow_mut() = Port::Values;
         }
-        assert_zero_held_out_leak(&mut h, &baseline_digest, None, &gate, &[]);
+        assert_zero_hidden_leak(&mut h, &baseline_digest, None, &gate, &[]);
     }
 }
 
 #[test]
-fn held_out_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() {
+fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() {
     let validator = evidence_validator();
 
-    // 1. Mismatch in held-out arm (held_out == 2 so both scenarios are held out).
+    // 1. Mismatch in hidden arm (hidden == 2 so both scenarios are hidden).
     {
         let mut h = Harness::new();
         let baseline_digest = h.record().recorded.remove(0).baseline;
@@ -3164,24 +3159,24 @@ fn held_out_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied(
             gate.event
                 .reasons
                 .iter()
-                .any(|r| r == "held-out arm failed comparison")
+                .any(|r| r == "hidden arm failed comparison")
         );
         let report_json = public_report_json(&h, &gate.event);
         assert!(validator.is_valid(&report_json));
-        assert_eq!(report_json["independence"]["held_out"]["status"], "used");
+        assert_eq!(report_json["independence"]["hidden"]["status"], "used");
         assert_eq!(
             report_json["arms"][1]["reason"],
-            "held-out arm failed comparison"
+            "hidden arm failed comparison"
         );
         let bundle = h.private_bundle(&gate.event);
         assert!(bundle.to_string().contains(secret_val));
-        assert_zero_held_out_leak(&mut h, &baseline_digest, None, &gate, &[secret_val]);
+        assert_zero_hidden_leak(&mut h, &baseline_digest, None, &gate, &[secret_val]);
         // agent_gate returns only { passed: false }.
         let agent_gate_resp = h.kernel.agent_gate(request()).unwrap();
         assert!(!agent_gate_resp.passed);
     }
 
-    // 2. Missing point in held-out arm.
+    // 2. Missing point in hidden arm.
     {
         let mut h = Harness::new();
         let baseline_digest = h.record().recorded.remove(0).baseline;
@@ -3194,14 +3189,14 @@ fn held_out_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied(
             gate.event
                 .reasons
                 .iter()
-                .any(|r| r == "held-out observations are incomplete")
+                .any(|r| r == "hidden observations are incomplete")
         );
         let report_json = public_report_json(&h, &gate.event);
         assert!(validator.is_valid(&report_json));
-        assert_zero_held_out_leak(&mut h, &baseline_digest, None, &gate, &[]);
+        assert_zero_hidden_leak(&mut h, &baseline_digest, None, &gate, &[]);
     }
 
-    // 3. Failure reported for held-out scenario.
+    // 3. Failure reported for hidden scenario.
     {
         let mut h = Harness::new();
         let baseline_digest = h.record().recorded.remove(0).baseline;
@@ -3214,7 +3209,7 @@ fn held_out_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied(
         assert!(validator.is_valid(&report_json));
         let bundle = h.private_bundle(&gate.event);
         assert!(bundle.to_string().contains("connection dropped"));
-        assert_zero_held_out_leak(
+        assert_zero_hidden_leak(
             &mut h,
             &baseline_digest,
             None,
@@ -3223,7 +3218,7 @@ fn held_out_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied(
         );
     }
 
-    // 4. Unapplied rule & rule warning on held-out scenario stay in private bundle only.
+    // 4. Unapplied rule & rule warning on hidden scenario stay in private bundle only.
     {
         let mut h = Harness::new();
         let baseline_digest = h.record().recorded.remove(0).baseline;
@@ -3251,7 +3246,7 @@ fn held_out_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied(
             bundle["full_report"]["arms"][1]["unapplied"],
             json!([rule_id])
         );
-        assert_zero_held_out_leak(
+        assert_zero_hidden_leak(
             &mut h,
             &baseline_digest,
             Some(&contract_digest),
@@ -3270,10 +3265,10 @@ fn configured_checks_verification_and_negative_controls() {
         digest: digest("ext-diff-binary"),
     };
 
-    let make_policy = |version: u64, held_out: u64, bound: serde_json::Value| {
+    let make_policy = |version: u64, hidden: u64, bound: serde_json::Value| {
         policy_doc(
             version,
-            held_out,
+            hidden,
             json!({
                 "diff-check": {
                     "kind": "differential",
@@ -3285,7 +3280,7 @@ fn configured_checks_verification_and_negative_controls() {
         )
     };
 
-    // 1. Passing check with held_out > 0: checker receives ALL eligible_ids, item stamped & redacted.
+    // 1. Passing check with hidden > 0: checker receives ALL eligible_ids, item stamped & redacted.
     let mut h = Harness::new();
     let baseline_digest = h.record().recorded.remove(0).baseline;
     *h.checkers.borrow_mut() = vec![checker_id.clone()];
@@ -3304,7 +3299,7 @@ fn configured_checks_verification_and_negative_controls() {
         *h.run_check.borrow_mut() = Some(Box::new(move |req| {
             let mut bound = req.kernel_bound.clone();
             bound.insert("prepared.target".into(), prep.clone());
-            // Chatty checker claim mentions every scenario id (including held-out!).
+            // Chatty checker claim mentions every scenario id (including hidden!).
             let claim = format!("verified scenarios {}", req.scenario_ids.join(", "));
             Ok(EvidenceItem {
                 schema: "urn:ata-protocol:schema:evidence:1".into(),
@@ -3340,7 +3335,7 @@ fn configured_checks_verification_and_negative_controls() {
             .unwrap()
             .contains(&expected_ids[0])
     );
-    assert_zero_held_out_leak(&mut h, &baseline_digest, None, &gate, &[]);
+    assert_zero_hidden_leak(&mut h, &baseline_digest, None, &gate, &[]);
 
     // 2. Failing check (EvidenceStatus::Fail) fails gate even when behavioral points match 100%,
     //    and redacts chatty claim in both public items and GateEvent.reasons.
@@ -3393,7 +3388,7 @@ fn configured_checks_verification_and_negative_controls() {
                 .unwrap()
                 .contains("secret-claim-99")
         );
-        assert_zero_held_out_leak(
+        assert_zero_hidden_leak(
             &mut h,
             &baseline_digest,
             None,
@@ -3426,7 +3421,7 @@ fn configured_checks_verification_and_negative_controls() {
         assert!(validator.is_valid(&err_report));
         assert_eq!(err_report["items"][0]["status"], "not-run");
         assert_eq!(err_report["items"][0]["claim"], "configured check not run");
-        assert_zero_held_out_leak(&mut h, &baseline_digest, None, &err_gate, &["crashed on"]);
+        assert_zero_hidden_leak(&mut h, &baseline_digest, None, &err_gate, &["crashed on"]);
     }
 
     // 4. target.prepare failing emits not-run item when checker exists.
@@ -3595,10 +3590,10 @@ fn configured_checks_verification_and_negative_controls() {
 }
 
 #[test]
-fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unapplied() {
+fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unapplied() {
     let validator = evidence_validator();
 
-    // 1. target.run error without a 71-char scenario_id is still unconditionally redacted when held_out > 0.
+    // 1. target.run error without a 71-char scenario_id is still unconditionally redacted when hidden > 0.
     {
         let mut h = Harness::new();
         let baseline_digest = h.record().recorded.remove(0).baseline;
@@ -3619,11 +3614,11 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
                 .any(|r| r.as_str().unwrap().contains("driver crashed"))
         );
         *h.port.borrow_mut() = Port::Values;
-        assert_zero_held_out_leak(&mut h, &baseline_digest, None, &gate, &["driver crashed"]);
+        assert_zero_hidden_leak(&mut h, &baseline_digest, None, &gate, &["driver crashed"]);
     }
 
     // 2. Wildcard rule (scenario omitted) targeting pong:$.result.ok{"status"} must NOT leak
-    //    into visible warnings or unapplied when single_id() is held out.
+    //    into visible warnings or unapplied when single_id() is hidden.
     {
         let mut h = Harness::new();
         h.record();
@@ -3654,21 +3649,21 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
         .unwrap();
         *h.port.borrow_mut() = Port::Observation("pong", dup_obs);
 
-        // Re-draw through policy revisions until single_id() is selected as the held-out arm.
-        let mut saw_single_held_out = false;
+        // Re-draw through policy revisions until single_id() is selected as the hidden arm.
+        let mut saw_single_hidden = false;
         for version in 2..10 {
             approve_policy(&mut h, version, 1);
             let gate = h.gate();
             let bundle = h.private_bundle(&gate.event);
-            let held_id = bundle["held_out_ids"][0].as_str().unwrap();
+            let held_id = bundle["hidden_ids"][0].as_str().unwrap();
             if held_id == single_id() {
-                saw_single_held_out = true;
+                saw_single_hidden = true;
                 assert!(!gate.event.passed);
                 let report_json = public_report_json(&h, &gate.event);
                 assert!(validator.is_valid(&report_json));
                 assert!(
                     report_json["warnings"].as_array().unwrap().is_empty(),
-                    "wildcard warning on held-out arm must not leak into public warnings: {report_json}"
+                    "wildcard warning on hidden arm must not leak into public warnings: {report_json}"
                 );
                 assert_eq!(
                     report_json["arms"][0]["unapplied"],
@@ -3689,7 +3684,7 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
                 break;
             }
         }
-        assert!(saw_single_held_out);
+        assert!(saw_single_hidden);
     }
 
     // 3. A corrupted partition record fails closed in agent_compare, agent_snapshot, and gate,
@@ -3714,12 +3709,12 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
         .into_iter()
         .map(|bad_ids| {
             let mut record = original.clone();
-            record["held_out_ids"] = bad_ids;
+            record["hidden_ids"] = bad_ids;
             record
         })
         .collect();
         let mut rebound = original.clone();
-        rebound["binding"]["scope"] = json!("other-unit");
+        rebound["binding"]["unit"] = json!("other-unit");
         variants.push(rebound);
 
         for record in variants {
@@ -3756,7 +3751,7 @@ fn held_out_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_un
 }
 
 #[test]
-fn held_out_partition_persists_across_gates_until_bound_inputs_change() {
+fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
     let mut h = Harness::new();
     h.record();
     approve_policy(&mut h, 1, 1);
@@ -3766,12 +3761,12 @@ fn held_out_partition_persists_across_gates_until_bound_inputs_change() {
     let first = h.gate();
     assert!(first.event.passed, "{:?}", first.event.reasons);
     let commitment =
-        public_report_json(&h, &first.event)["independence"]["held_out"]["commitment"].clone();
-    let [held] = held_out_ids(&h.private_bundle(&first.event))
+        public_report_json(&h, &first.event)["independence"]["hidden"]["commitment"].clone();
+    let [held] = hidden_ids(&h.private_bundle(&first.event))
         .try_into()
         .unwrap();
 
-    // Fail the held-out arm on every later gate: a held-out failure never re-draws.
+    // Fail the hidden arm on every later gate: a hidden failure never re-draws.
     let held_point = if held == single_id() {
         "pong"
     } else {
@@ -3786,10 +3781,10 @@ fn held_out_partition_persists_across_gates_until_bound_inputs_change() {
             gate.event
                 .reasons
                 .iter()
-                .any(|r| r == "held-out arm failed comparison")
+                .any(|r| r == "hidden arm failed comparison")
         );
         assert_eq!(
-            public_report_json(&h, &gate.event)["independence"]["held_out"]["commitment"],
+            public_report_json(&h, &gate.event)["independence"]["hidden"]["commitment"],
             commitment
         );
         let report = h.kernel.agent_compare(request()).unwrap();
@@ -3798,7 +3793,7 @@ fn held_out_partition_persists_across_gates_until_bound_inputs_change() {
     assert!(!agent_seen.is_empty());
     assert!(
         !agent_seen.contains(&held),
-        "agent compare views must never cover the held-out scenario"
+        "agent compare views must never cover the hidden scenario"
     );
     assert_eq!(partition_keys(&h).len(), 1);
 

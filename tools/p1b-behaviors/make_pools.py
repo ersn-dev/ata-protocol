@@ -19,7 +19,7 @@ POINTS = {
     }
 }
 SCENARIO_SCHEMA = "urn:ata-protocol:schema:scenario:0"
-CONTRACT_SCHEMA = "urn:ata-protocol:schema:contract:0"
+CONTRACT_SCHEMA = "urn:ata-protocol:schema:contract:1"
 
 
 def load_codec():
@@ -61,7 +61,7 @@ def build_artifacts(codec):
         ("h7_change", "build_report", ["Alpha", 10], None),
         ("h7_may_match", "build_report", ["Beta", 20, "fixed"], None),
     ]
-    heldout_specs = [
+    hidden_specs = [
         ("h_err", "parse_pair", [" Region = eu-west "], None),
         ("h_mut", "mutate_batch", [[" X ", " Y "], {"count": 0}], {"prefix": "h"}),
         ("h_coll", "transform_records", [[{"id": 99, "tag": " Held ", "labels": ["Z"], "rank": 5}]], None),
@@ -74,18 +74,18 @@ def build_artifacts(codec):
         ids[name] = sid
         visible_lines.append(line + "\n")
 
-    heldout_lines = []
-    for name, fn, args, kwargs in heldout_specs:
+    hidden_lines = []
+    for name, fn, args, kwargs in hidden_specs:
         sid, line = make_scenario(codec, fn, args, kwargs)
         ids[name] = sid
-        heldout_lines.append(line + "\n")
+        hidden_lines.append(line + "\n")
 
     new_sid, new_line = make_scenario(codec, "health_check", [["a", "b"]], None)
     ids["new_req"] = new_sid
 
     contract = {
         "schema": CONTRACT_SCHEMA,
-        "scope": "behaviors",
+        "unit": "behaviors",
         "version": 1,
         "compare": {"key_order": True, "messages": True},
         "x-scenarios": [json.loads(new_line)],
@@ -160,7 +160,7 @@ def build_artifacts(codec):
     }
     return {
         HERE / "pools" / "behaviors.jsonl": "".join(visible_lines),
-        HERE / "pools" / "behaviors-heldout.jsonl": "".join(heldout_lines),
+        HERE / "pools" / "behaviors-hidden.jsonl": "".join(hidden_lines),
         HERE / "contract.json": codec.canonical_text(contract) + "\n",
     }
 

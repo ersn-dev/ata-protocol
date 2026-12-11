@@ -63,7 +63,7 @@ impl Fixture {
         let response = self.json(
             &[
                 "init",
-                "--source",
+                "--original",
                 "inc-fixture:original",
                 "--target",
                 "inc-fixture:port",
@@ -113,13 +113,13 @@ fn rejects_invalid_selectors_and_workspaces() {
             "../inc-fixture:original",
             "inc-fixture:port",
             "port",
-            "source plugin",
+            "original tool",
         ),
         (
             "not-installed:original",
             "inc-fixture:../port",
             "port",
-            "target role",
+            "target side",
         ),
         (
             "inc-fixture:original",
@@ -147,7 +147,15 @@ fn rejects_invalid_selectors_and_workspaces() {
         ),
     ] {
         let error = fixture.json(
-            &["init", "--source", source, "--target", target, "--out", out],
+            &[
+                "init",
+                "--original",
+                source,
+                "--target",
+                target,
+                "--out",
+                out,
+            ],
             2,
         );
         assert_eq!(error["code"], "invalid_request");
@@ -178,7 +186,7 @@ fn resolves_symlinks_at_init_and_reopen() {
         fixture.json(
             &[
                 "init",
-                "--source",
+                "--original",
                 "inc-fixture:original",
                 "--target",
                 "inc-fixture:port",
@@ -247,8 +255,8 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
     let point = &compare["report"]["points"][0];
     assert_eq!(point["outcomes"][0]["status"], "mismatch");
     let contract = ata_types::json::serde_json::json!({
-        "schema": "urn:ata-protocol:schema:contract:0",
-        "scope": "inc",
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "inc",
         "version": 1,
         "compare": {"key_order": true, "messages": false},
         "rules": {"new-value": {

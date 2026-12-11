@@ -34,7 +34,7 @@ On demand, only what the task touches:
 | Values, scenarios, observations, contracts | [`docs/spec/data-model.md`](docs/spec/data-model.md) |
 | Manifests, operations, drivers, engines, checkers, agent context | [`docs/spec/tool-protocol.md`](docs/spec/tool-protocol.md) |
 | Store, sessions, approvals, recovery, trust | [`docs/spec/state-and-trust.md`](docs/spec/state-and-trust.md) |
-| Comparison, gate, gate policy, held-out, kernel API | [`docs/spec/verification.md`](docs/spec/verification.md) |
+| Comparison, gate, gate policy, hidden, kernel API | [`docs/spec/verification.md`](docs/spec/verification.md) |
 | Why a rule exists, or changing one | [`docs/decisions.md`](docs/decisions.md) (`ADR-001`..`ADR-029`): do not contradict an accepted decision; propose a revision via a `type:arch` issue |
 | What works and how it was checked | [`docs/STATUS.md`](docs/STATUS.md) |
 
@@ -138,7 +138,7 @@ Rules at existing block boundaries:
 - Agents and tools may propose decisions and contract changes; only the user approves them.
 - The kernel knows no language, domain or execution shape; that knowledge lives in tools and
   their components.
-- Only the kernel partitions scenarios into visible and held-out; external checkers add
+- Only the kernel partitions scenarios into visible and hidden; external checkers add
   evidence but never clear a mismatch the kernel found.
 
 ## Spec work

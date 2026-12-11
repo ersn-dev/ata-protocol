@@ -61,7 +61,7 @@ fn comparator_contract(comparator: &dyn Comparator) {
             .iter()
             .map(|s| Scenario::from_json(s).expect("valid scenario"))
             .collect();
-        let _scope = case["contract"]["scope"].as_str().expect("contract scope");
+        let _unit = case["contract"]["unit"].as_str().expect("contract unit");
         let plan = plan_for(&scenarios, records(&case["baseline"], false));
         let contract = Contract::from_json(&case["contract"]).expect("valid contract");
         let reply = (!case["reply"].is_null()).then(|| ExecutionReply {

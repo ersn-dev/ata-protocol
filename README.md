@@ -130,7 +130,7 @@ Why a harness at all, if an agent does the work? Because it is the measurement t
 2. **Pin it and record the original:**
    ```sh
    export ATA_TOOL_PATH=$PWD/harness
-   ata init --source notes:original --target notes:port --out port
+   ata init --original notes:original --target notes:port --out port
    ata discover && ata record
    ```
 3. **Hand the port to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the port, and calls `ata_compare` and `ata_gate` until the gate passes.
@@ -180,7 +180,7 @@ Everything specific to your tool stays inside these commands and your own code: 
 **5. Install and run.** Put the tool directory under `~/.config/ata/tools/<name>/` (or a directory listed in `ATA_TOOL_PATH`), then, in the repository to migrate:
 
 ```sh
-ata init --source go-anything:original --target go-anything:port --out port
+ata init --original go-anything:original --target go-anything:port --out port
 ata discover
 ata record                    # baseline from the original
 ata port -- my-agent-launcher  # agent ports each unit; ATA verifies and gates it
@@ -262,7 +262,7 @@ The experiments so far use Python function execution, an existing PyO3 port from
 |---|---|
 | Text processing recordings | 1,053 matching rows |
 | Side-effect recordings | 1,286 matching rows |
-| Existing PyO3 port | 1,053 recorded and 397 held-out cases evaluated |
+| Existing PyO3 port | 1,053 recorded and 397 hidden cases evaluated |
 | Planted incorrect implementations | 11 of 12 detected, the same verdicts as rust-anything's own driver |
 | Warm verification of 1,053 rows | 0.26 seconds on the author's machine |
 
@@ -274,7 +274,7 @@ These results establish parts of the verification infrastructure. They do not ye
 
 - A finite set of scenarios cannot establish equivalence over every input; verification is only as good as its scenarios, observations, and comparison rules.
 - The runtime is not a sandbox. A component that can read recorded baselines can fabricate matching observations.
-- Held-out scenarios withhold the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)) is in place.
+- Hidden scenarios hide the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)) is in place.
 - Several parts of the accepted standard are not implemented yet (see the tables above and [STATUS.md](docs/STATUS.md)).
 
 ATA's goal is to make the basis and boundaries of verification explicit, not to make unconditional correctness guarantees.

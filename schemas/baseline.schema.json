@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ata-protocol:schema:baseline:0",
+  "$id": "urn:ata-protocol:schema:baseline:1",
   "title": "ATA baseline set (provisional)",
-  "$comment": "Source-only original evidence of one scope: no target, port or contract data. Readers also check distinct scenario ids, recompute each scenario_id, require exactly one observation per declared (scenario_id, point) with exactly its declared components, in scenario order then point name order, and canonical text. The canonical digest is the baseline set's identity.",
+  "$comment": "Source-only original evidence of one unit: no target, port or contract data. Readers also check distinct scenario ids, recompute each scenario_id, require exactly one observation per declared (scenario_id, point) with exactly its declared components, in scenario order then point name order, and canonical text. The canonical digest is the baseline set's identity.",
   "type": "object",
-  "required": ["schema", "scope", "revision", "scenarios", "observations"],
+  "required": ["schema", "unit", "revision", "scenarios", "observations"],
   "properties": {
-    "schema": { "const": "urn:ata-protocol:schema:baseline:0" },
-    "scope": { "type": "string", "minLength": 1 },
+    "schema": { "const": "urn:ata-protocol:schema:baseline:1" },
+    "unit": { "type": "string", "minLength": 1 },
     "revision": { "type": "string", "$comment": "The original side's opaque revision of everything the recording depends on." },
     "scenarios": {
       "type": "array",

@@ -206,7 +206,7 @@ Separates scenario production (open to tools, users, generators, and captures) f
 - **Status:** Accepted
 - **Spec:** [data-model.md](spec/data-model.md)
 
-Defines a signed, versioned per-scope contract with five distinct categories (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`) that keep original baselines, user expectations, and port observations separate. Rejects ad-hoc case-by-case waivers and a general contract DSL so intentional changes scale without inflating verified preservation claims.
+Defines a signed, versioned per-unit contract with five distinct categories (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`) that keep original baselines, user expectations, and port observations separate. Rejects ad-hoc case-by-case waivers and a general contract DSL so intentional changes scale without inflating verified preservation claims.
 
 ### <a id="adr-028"></a>ADR-028: Agent context envelope
 - **Status:** Accepted

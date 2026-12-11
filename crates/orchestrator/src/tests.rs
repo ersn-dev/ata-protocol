@@ -42,7 +42,7 @@ fn baseline(unit: &str) -> BaselineSet {
         Observation::from_json(&json!({"result": {"ok": 2}})).unwrap(),
     );
     BaselineSet {
-        scope: unit.into(),
+        unit: unit.into(),
         revision: "r1".into(),
         scenarios: vec![scenario],
         observations: vec![observation],

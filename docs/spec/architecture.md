@@ -44,7 +44,7 @@ The verification kernel evaluates evidence and owns:
 - Migration state and repository history ([state-and-trust.md](state-and-trust.md))
 - Baseline acceptance
 - Migration contract revisions ([data-model.md](data-model.md))
-- Enforcement of scenario selection policy and held-out partitioning ([verification.md](verification.md))
+- Enforcement of scenario selection policy and hidden partitioning ([verification.md](verification.md))
 - The verification gate and derived unit status
 
 Kernel boundary rules:
@@ -53,7 +53,7 @@ Kernel boundary rules:
 - **Domain and execution ignorance.** The kernel knows neither languages, domains, nor execution shapes—only scenario and observation-point IDs, canonical observations, and bound evidence. New domains and new execution shapes must never require kernel changes.
 - **Gate inputs and mandatory checks.** Gate inputs consist of evidence items carrying `{kind, claim, scenarios, checker, bound, status}` (wire details in [verification.md](verification.md)). Baseline reproduction (when applicable), completeness, and built-in canonical comparison are mandatory. External checks add evidence; they cannot overrule a kernel mismatch. Replacing the workflow or execution capability never bypasses user approval or applicable kernel checks.
 - **Execution outside, comparison inside (ADR-006).** When recording or replay is applicable, execution runs outside the kernel on either side and emits canonical observations. Converting native values to canonical form is not comparison. The kernel alone applies authoritative comparison and comparison-time normalization; diagnostic results and additional evidence do not replace it.
-- **Meaning of "immutable kernel."** Plugins, tools, and agents cannot modify the verification authority or its invariants. The kernel specification itself evolves through versioned standard changes backed by conformance fixtures (for example, to introduce a new evidence kind).
+- **Meaning of "immutable kernel."** Tools and agents cannot modify the verification authority or its invariants. The kernel specification itself evolves through versioned standard changes backed by conformance fixtures (for example, to introduce a new evidence kind).
 
 ### 2.3 Microkernel & Boundary Extraction (ADR-012, ADR-024)
 
@@ -83,4 +83,4 @@ ATA reuses existing, standard transports rather than inventing a new transport l
 - **Driver sessions:** Persistent engine-to-driver connections use JSON-RPC.
 - **Agent front-end:** Agents interact with ATA workflows and operations over MCP; orchestrators and programmatic workflows can call the public kernel API directly.
 
-Neither tool command `stdin`/`stdout` streams nor engine–driver JSON-RPC traffic constitutes kernel-to-plugin communication; protocol details for manifests, operations, drivers, and the agent context envelope are specified in [tool-protocol.md](tool-protocol.md).
+Neither tool command `stdin`/`stdout` streams nor engine–driver JSON-RPC traffic constitutes kernel-to-tool communication; protocol details for manifests, operations, drivers, and the agent context envelope are specified in [tool-protocol.md](tool-protocol.md).

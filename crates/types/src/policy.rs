@@ -1,4 +1,4 @@
-//! Gate policies (ADR-029): held-out selection counts and required checker checks.
+//! Gate policies (ADR-029): hidden selection counts and required checker checks.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,24 +59,24 @@ pub struct CheckPolicy {
 /// A validated gate policy document (ADR-029).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatePolicy {
-    /// The opaque unit scope.
-    pub scope: String,
+    /// The opaque unit id.
+    pub unit: String,
     /// Revision number (`0` for the implicit policy; positive for approved documents).
     pub version: u64,
-    /// Number of scenarios held out from the visible pool (`0` when omitted).
-    pub held_out: u64,
+    /// Number of scenarios hidden from the visible pool (`0` when omitted).
+    pub hidden: u64,
     /// Required checker checks keyed by check name.
     pub checks: BTreeMap<String, CheckPolicy>,
     canonical: Option<String>,
 }
 
 impl GatePolicy {
-    /// The implicit gate policy used when a scope has no approved policy (`held_out = 0`, no checks).
-    pub fn implicit(scope: impl Into<String>) -> Self {
+    /// The implicit gate policy used when a unit has no approved policy (`hidden = 0`, no checks).
+    pub fn implicit(unit: impl Into<String>) -> Self {
         Self {
-            scope: scope.into(),
+            unit: unit.into(),
             version: 0,
-            held_out: 0,
+            hidden: 0,
             checks: BTreeMap::new(),
             canonical: None,
         }
@@ -112,7 +112,7 @@ impl GatePolicy {
         for name in members.keys() {
             if !matches!(
                 name.as_str(),
-                "schema" | "scope" | "version" | "held_out" | "checks"
+                "schema" | "unit" | "version" | "hidden" | "checks"
             ) && !is_extension_member(name)
             {
                 return Err(format!("unexpected gate policy member {name:?}"));
@@ -121,20 +121,20 @@ impl GatePolicy {
         if members.get("schema").and_then(Json::as_str) != Some(POLICY_SCHEMA) {
             return Err("schema must be urn:ata-protocol:schema:policy:1".into());
         }
-        let scope = members
-            .get("scope")
+        let unit = members
+            .get("unit")
             .and_then(Json::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| "scope must be a non-empty string".to_owned())?;
+            .ok_or_else(|| "unit must be a non-empty string".to_owned())?;
         let version = members
             .get("version")
             .and_then(safe_uint)
             .filter(|&n| n >= 1)
             .ok_or_else(|| "version must be a positive safe integer".to_owned())?;
-        let held_out = match members.get("held_out") {
+        let hidden = match members.get("hidden") {
             None => 0,
             Some(value) => safe_uint(value)
-                .ok_or_else(|| "held_out must be a nonnegative safe integer".to_owned())?,
+                .ok_or_else(|| "hidden must be a nonnegative safe integer".to_owned())?,
         };
         let mut checks = BTreeMap::new();
         if let Some(raw_checks) = members.get("checks") {
@@ -152,9 +152,9 @@ impl GatePolicy {
         }
         let canonical = canonical_json(json)?;
         Ok(Self {
-            scope: scope.to_owned(),
+            unit: unit.to_owned(),
             version,
-            held_out,
+            hidden,
             checks,
             canonical: Some(canonical),
         })
@@ -278,9 +278,9 @@ mod tests {
     fn implicit_policy_defaults_are_empty() {
         let policy = GatePolicy::implicit("calc");
         assert!(policy.is_implicit());
-        assert_eq!(policy.scope, "calc");
+        assert_eq!(policy.unit, "calc");
         assert_eq!(policy.version, 0);
-        assert_eq!(policy.held_out, 0);
+        assert_eq!(policy.hidden, 0);
         assert!(policy.checks.is_empty());
         assert_eq!(policy.to_canonical(), "");
         assert_eq!(policy.digest(), None);
@@ -291,23 +291,23 @@ mod tests {
         let validator = schema_validator();
         let minimal = json!({
             "schema": POLICY_SCHEMA,
-            "scope": "calc",
+            "unit": "calc",
             "version": 1
         });
         assert!(validator.is_valid(&minimal));
         let parsed = GatePolicy::parse(&minimal.to_string()).unwrap();
         assert!(!parsed.is_implicit());
-        assert_eq!(parsed.scope, "calc");
+        assert_eq!(parsed.unit, "calc");
         assert_eq!(parsed.version, 1);
-        assert_eq!(parsed.held_out, 0);
+        assert_eq!(parsed.hidden, 0);
         assert!(parsed.checks.is_empty());
         assert_eq!(parsed.digest(), Some(json::digest(parsed.to_canonical())));
 
         let full = json!({
             "schema": POLICY_SCHEMA,
-            "scope": "calc",
+            "unit": "calc",
             "version": 2,
-            "held_out": 3,
+            "hidden": 3,
             "checks": {
                 "diff": {
                     "kind": "differential",
@@ -327,7 +327,7 @@ mod tests {
         });
         assert!(validator.is_valid(&full));
         let parsed = GatePolicy::parse(&full.to_string()).unwrap();
-        assert_eq!(parsed.held_out, 3);
+        assert_eq!(parsed.hidden, 3);
         assert_eq!(parsed.checks.len(), 2);
         assert_eq!(parsed.checks["diff"].scenarios, CheckScenarios::Selection);
         assert_eq!(
@@ -347,50 +347,50 @@ mod tests {
     fn invalid_policies_are_rejected_by_parser_and_schema() {
         let validator = schema_validator();
         let bad_cases = [
-            json!({"schema": "urn:ata-protocol:schema:policy:0", "scope": "u", "version": 1}),
-            json!({"schema": POLICY_SCHEMA, "scope": "", "version": 1}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 0}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": -1}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "held_out": -1}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "extra": true}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"BadName": {
+            json!({"schema": "urn:ata-protocol:schema:policy:0", "unit": "u", "version": 1}),
+            json!({"schema": POLICY_SCHEMA, "unit": "", "version": 1}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 0}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": -1}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "hidden": -1}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "extra": true}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"BadName": {
                 "kind": "differential", "checker": pin("v"), "scenarios": "selection", "bound": []
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "unknown", "checker": pin("v"), "scenarios": "selection", "bound": []
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": pin("BadChecker"), "scenarios": "selection", "bound": []
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": pin("v"), "scenarios": [], "bound": []
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": pin("v"), "scenarios": [digest('a'), digest('a')], "bound": []
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": pin("v"), "scenarios": ["not-a-digest"], "bound": []
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": pin("v"), "scenarios": "selection", "bound": ["unknown-key"]
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": pin("v"), "scenarios": "selection", "bound": ["policy", "policy"]
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": pin("v"), "scenarios": "selection", "bound": [], "extra": 1
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": "v", "scenarios": "selection", "bound": []
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": {"name": "v"}, "scenarios": "selection", "bound": []
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": {"name": "v", "digest": "sha256:ab"},
                 "scenarios": "selection", "bound": []
             }}}),
-            json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "version": 1, "checks": {"c": {
                 "kind": "differential", "checker": {"name": "v", "digest": digest('f'), "version": "1"},
                 "scenarios": "selection", "bound": []
             }}}),
@@ -405,11 +405,11 @@ mod tests {
 
         // Duplicate JSON keys rejected by strict parser.
         let dup =
-            r#"{"schema":"urn:ata-protocol:schema:policy:1","scope":"u","version":1,"version":2}"#;
+            r#"{"schema":"urn:ata-protocol:schema:policy:1","unit":"u","version":1,"version":2}"#;
         assert!(GatePolicy::parse(dup).is_err());
 
         // Unsafe integer rejected.
-        let huge = r#"{"schema":"urn:ata-protocol:schema:policy:1","scope":"u","version":9007199254740992}"#;
+        let huge = r#"{"schema":"urn:ata-protocol:schema:policy:1","unit":"u","version":9007199254740992}"#;
         assert!(GatePolicy::parse(huge).is_err());
     }
 }

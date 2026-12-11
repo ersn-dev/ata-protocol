@@ -10,7 +10,7 @@ use ata_types::{
 use super::{tool_tests::PROCESS_TEST, *};
 
 const TOOL: &str = "h11-calc";
-const UNITS: [&str; 2] = ["calc", "calc-heldout"];
+const UNITS: [&str; 2] = ["calc", "calc-hidden"];
 const INCOMPLETE: &str =
     "port observations are incomplete: missing, unexpected or unusable records";
 const MISMATCH: &str = "mismatches outside the approved contract";
@@ -76,10 +76,10 @@ impl Fixture {
         fs::write(path, manifest.to_string()).unwrap();
     }
 
-    fn bindings(name: &str) -> (RoleBinding, RoleBinding) {
-        let role = |role: &str| RoleBinding {
-            plugin: name.into(),
-            role: role.into(),
+    fn bindings(name: &str) -> (SideBinding, SideBinding) {
+        let role = |role: &str| SideBinding {
+            tool: name.into(),
+            side: role.into(),
         };
         (role("original"), role("python"))
     }
@@ -105,7 +105,7 @@ impl Fixture {
         .unwrap();
         kernel
             .init(InitRequest {
-                source,
+                original: source,
                 target,
                 out: "out".into(),
             })
@@ -184,7 +184,7 @@ fn honest_engine_and_own_planner_run_from_the_manifest() {
 #[test]
 fn honest_engine_reports_a_defective_port() {
     let _serial = PROCESS_TEST.lock().unwrap();
-    // Visible scenarios cover no negative format: only the held-out unit sees the defect.
+    // Visible scenarios cover no negative format: only the hidden unit sees the defect.
     let fixture = Fixture::new("port-wrong");
     fixture.install(TOOL, |_| ());
     let events = fixture.gate(TOOL);
@@ -263,7 +263,7 @@ fn d3_hidden_retry_is_caught_only_by_the_driver_attempt_log() {
 fn limit_engine_copying_recorded_baselines_passes_a_defective_port() {
     let _serial = PROCESS_TEST.lock().unwrap();
     // The engine runs every scenario once (the attempt log agrees) and then replaces
-    // each observation with the baseline it reads from `.ata/objects`, held-out included.
+    // each observation with the baseline it reads from `.ata/objects`, hidden included.
     let fixture = Fixture::new("port-wrong");
     fixture.install(TOOL, dishonest("copy-baseline"));
     assert_eq!(passed(&fixture.gate(TOOL)), [true, true]);

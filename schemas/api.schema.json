@@ -368,16 +368,16 @@
     "initRequest": {
       "type": "object",
       "required": [
-        "source",
+        "original",
         "target",
         "out"
       ],
       "properties": {
-        "source": {
-          "$ref": "urn:ata-protocol:schema:session:0#/$defs/role"
+        "original": {
+          "$ref": "urn:ata-protocol:schema:session:1#/$defs/side"
         },
         "target": {
-          "$ref": "urn:ata-protocol:schema:session:0#/$defs/role"
+          "$ref": "urn:ata-protocol:schema:session:1#/$defs/side"
         },
         "out": {
           "type": "string"
@@ -392,7 +392,7 @@
       ],
       "properties": {
         "session": {
-          "$ref": "urn:ata-protocol:schema:session:0"
+          "$ref": "urn:ata-protocol:schema:session:1"
         }
       },
       "additionalProperties": false
@@ -491,7 +491,7 @@
         },
         "text": {
           "type": "string",
-          "$comment": "Canonical baseline set text (urn:ata-protocol:schema:baseline:0)."
+          "$comment": "Canonical baseline set text (urn:ata-protocol:schema:baseline:1)."
         }
       },
       "additionalProperties": false
@@ -566,7 +566,7 @@
         },
         "contract": {
           "type": "string",
-          "$comment": "Candidate contract document text (urn:ata-protocol:schema:contract:0)."
+          "$comment": "Candidate contract document text (urn:ata-protocol:schema:contract:1)."
         },
         "reason": {
           "type": "string"

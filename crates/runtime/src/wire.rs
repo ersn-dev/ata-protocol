@@ -180,8 +180,8 @@ mod tests {
         compare::{CompareReport, Outcome as CompareOutcome, PointReport, Status as CompareStatus},
         contract::Category,
         state::{
-            Action, Decision, GateEvent, Proposal, RecoveryReason, RoleBinding, SESSION_SCHEMA,
-            Session,
+            Action, Decision, GateEvent, Proposal, RecoveryReason, SESSION_SCHEMA, Session,
+            SideBinding,
         },
     };
     use serde_json::{Value, json};
@@ -272,13 +272,13 @@ mod tests {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             repo_id: "0".repeat(32),
-            source: RoleBinding {
-                plugin: "src".into(),
-                role: "source".into(),
+            original: SideBinding {
+                tool: "src".into(),
+                side: "source".into(),
             },
-            target: RoleBinding {
-                plugin: "dst".into(),
-                role: "target".into(),
+            target: SideBinding {
+                tool: "dst".into(),
+                side: "target".into(),
             },
             out: "out".into(),
         };
@@ -334,8 +334,8 @@ mod tests {
             (
                 "init",
                 json!({
-                    "source": {"plugin": "src", "role": "source"},
-                    "target": {"plugin": "dst", "role": "target"},
+                    "original": {"tool": "src", "side": "source"},
+                    "target": {"tool": "dst", "side": "target"},
                     "out": "out",
                 }),
                 init(&session),
@@ -391,7 +391,7 @@ mod tests {
                 "propose",
                 json!({
                     "unit": "calc",
-                    "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:0\"}",
+                    "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:1\"}",
                     "reason": "refresh baseline",
                 }),
                 propose(&ProposeResponse {
@@ -402,7 +402,7 @@ mod tests {
                 "propose_policy",
                 json!({
                     "unit": "calc",
-                    "policy": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"scope\":\"calc\",\"version\":1}",
+                    "policy": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1}",
                     "reason": "adopt gate policy",
                 }),
                 propose(&ProposeResponse {

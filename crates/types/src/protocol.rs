@@ -20,7 +20,7 @@ pub struct RoleError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleIdentity {
     /// The installed tool name.
-    pub plugin: String,
+    pub tool: String,
     /// The tool version.
     pub version: String,
     /// The selected side identifier.
@@ -29,7 +29,7 @@ pub struct RoleIdentity {
     pub observes: Vec<String>,
 }
 
-/// Whether a plugin name or role id is a valid selector.
+/// Whether a tool name or side id is a valid selector.
 pub fn is_selector(name: &str) -> bool {
     !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
 }
@@ -120,11 +120,11 @@ pub struct CheckerCheckRequest {
     pub bound_keys: Vec<String>,
 }
 
-/// One original-side recording of a scope: the scenarios executed and the raw reply.
+/// One original-side recording of a unit: the scenarios executed and the raw reply.
 /// The kernel, not the role, checks completeness and builds the baseline set.
 #[derive(Debug, Clone)]
 pub struct Recording {
-    /// The scope recorded.
+    /// The unit recorded.
     pub unit: String,
     /// The original side's revision of everything the recording depends on.
     pub revision: String,

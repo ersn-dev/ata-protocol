@@ -46,7 +46,7 @@ and the side IDs chosen at `ata init`. `prepare` also receives the `unit`.
 
 ```python
 # discover.py: reply with the units, or refuse explicitly
-print(json.dumps({"ok": {"units": ["calc", "calc-heldout"]}}))
+print(json.dumps({"ok": {"units": ["calc", "calc-hidden"]}}))
 
 # prepare.py: build or locate the port under session.out and name its files
 print(json.dumps({"ok": {"artifacts": {"port": "calc/calc.py"}}}))
@@ -108,7 +108,7 @@ None of these can approve a contract, mark a unit verified, or override a mismat
 
 ```sh
 export ATA_TOOL_PATH=/path/to/my-tool          # or install under ~/.config/ata/tools/my-tool/
-ata init --source my-tool:original --target my-tool:port --out port
+ata init --original my-tool:original --target my-tool:port --out port
 ata discover && ata record
 ```
 

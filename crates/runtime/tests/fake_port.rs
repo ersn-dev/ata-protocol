@@ -8,7 +8,7 @@ use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_repo, install_test_tool};
 use ata_types::{
     api::{InitRequest, StatusRequest, UnitStatus},
     compare::Status,
-    state::{Event, LogEvent, RoleBinding},
+    state::{Event, LogEvent, SideBinding},
 };
 
 const CHILD_AGENT: &str = "ATA_ORCHESTRATOR_E2E_AGENT";
@@ -16,7 +16,7 @@ const CHILD_AGENT: &str = "ATA_ORCHESTRATOR_E2E_AGENT";
 #[test]
 fn gates_failed_and_corrected_fake_ports() {
     // Only the isolated subprocess reads environment overrides. Other tests and the
-    // user's plugin installation and signing keys are untouched.
+    // user's tool installation and signing keys are untouched.
     if let Some(agent) = env::var_os(CHILD_AGENT) {
         exercise_runtime(agent.into());
         return;
@@ -53,13 +53,13 @@ fn exercise_runtime(agent: PathBuf) {
     let runtime = ata_runtime::init(
         root.clone(),
         InitRequest {
-            source: RoleBinding {
-                plugin: "inc-fixture".into(),
-                role: "original".into(),
+            original: SideBinding {
+                tool: "inc-fixture".into(),
+                side: "original".into(),
             },
-            target: RoleBinding {
-                plugin: "inc-fixture".into(),
-                role: "port".into(),
+            target: SideBinding {
+                tool: "inc-fixture".into(),
+                side: "port".into(),
             },
             out: "port".into(),
         },

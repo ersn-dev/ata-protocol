@@ -7,28 +7,28 @@
       "exchange": {
         "operation": "init",
         "request": {
-          "source": {
-            "plugin": "fake",
-            "role": "fake-src"
+          "original": {
+            "tool": "fake",
+            "side": "fake-src"
           },
           "target": {
-            "plugin": "fake",
-            "role": "fake-dst"
+            "tool": "fake",
+            "side": "fake-dst"
           },
           "out": "port"
         },
         "response": {
           "session": {
+            "original": {
+              "tool": "fake",
+              "side": "fake-src"
+            },
             "out": "port",
             "repo_id": "0123456789abcdef0123456789abcdef",
-            "schema": "urn:ata-protocol:schema:session:0",
-            "source": {
-              "plugin": "fake",
-              "role": "fake-src"
-            },
+            "schema": "urn:ata-protocol:schema:session:1",
             "target": {
-              "plugin": "fake",
-              "role": "fake-dst"
+              "tool": "fake",
+              "side": "fake-dst"
             }
           }
         }
@@ -84,7 +84,7 @@
         },
         "response": {
           "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-          "text": "{\"schema\":\"urn:ata-protocol:schema:baseline:0\"}"
+          "text": "{\"schema\":\"urn:ata-protocol:schema:baseline:1\"}"
         }
       }
     },
@@ -201,7 +201,7 @@
         "operation": "propose",
         "request": {
           "unit": "a/λ",
-          "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:0\"}",
+          "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:1\"}",
           "reason": "Reviewed difference"
         },
         "response": {
@@ -237,7 +237,7 @@
           },
           "proposal_digest": "sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5",
           "review": [
-            "scope: a/λ"
+            "unit: a/λ"
           ]
         }
       }
@@ -411,7 +411,7 @@
             "report": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "counts": {},
             "reasons": [
-              "no trusted baseline for this scope"
+              "no trusted baseline for this unit"
             ]
           },
           "report": null

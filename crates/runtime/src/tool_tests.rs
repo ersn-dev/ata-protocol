@@ -78,7 +78,7 @@ impl Fixture {
             .join("\n");
         fs::write(tool.join("small.jsonl"), small).unwrap();
         manifest["files"]["textkit-pool"] = json!("small.jsonl");
-        manifest["files"]["textkit-heldout-pool"] = json!("small.jsonl");
+        manifest["files"]["textkit-hidden-pool"] = json!("small.jsonl");
         if python_port {
             // Exercise the actual tool's discovery and real driver with the standard
             // value codec, not an imitation of the native port or an engine fallback.
@@ -122,18 +122,18 @@ print(json.dumps({'ok': {'artifacts': {
     }
 
     fn bind(&self, target_role: &str) -> Kernel {
-        let source = RoleBinding {
-            plugin: TOOL.into(),
-            role: "original".into(),
+        let source = SideBinding {
+            tool: TOOL.into(),
+            side: "original".into(),
         };
-        let target = RoleBinding {
-            plugin: TOOL.into(),
-            role: target_role.into(),
+        let target = SideBinding {
+            tool: TOOL.into(),
+            side: target_role.into(),
         };
         let mut kernel = self.open(&source, &target);
         kernel
             .init(InitRequest {
-                source,
+                original: source,
                 target,
                 out: "out".into(),
             })
@@ -141,7 +141,7 @@ print(json.dumps({'ok': {'artifacts': {
         kernel
     }
 
-    fn open(&self, source: &RoleBinding, target: &RoleBinding) -> Kernel {
+    fn open(&self, source: &SideBinding, target: &SideBinding) -> Kernel {
         let store = FsStore::with_key_dir(self.root.clone(), self.key.clone());
         bind_in(
             store,
@@ -157,13 +157,13 @@ print(json.dumps({'ok': {'artifacts': {
     }
 
     fn runtime(&self, target_role: &str) -> Runtime {
-        let source = RoleBinding {
-            plugin: TOOL.into(),
-            role: "original".into(),
+        let source = SideBinding {
+            tool: TOOL.into(),
+            side: "original".into(),
         };
-        let target = RoleBinding {
-            plugin: TOOL.into(),
-            role: target_role.into(),
+        let target = SideBinding {
+            tool: TOOL.into(),
+            side: target_role.into(),
         };
         let (mut kernel, original) = bind_in(
             FsStore::with_key_dir(self.root.clone(), self.key.clone()),
@@ -177,7 +177,7 @@ print(json.dumps({'ok': {'artifacts': {
         .unwrap();
         let session = kernel
             .init(InitRequest {
-                source,
+                original: source,
                 target,
                 out: "out".into(),
             })
@@ -198,7 +198,7 @@ print(json.dumps({'ok': {'artifacts': {
         let (kernel, original) = bind_in(
             FsStore::with_key_dir(self.root.clone(), self.key.clone()),
             &self.root,
-            &session.source,
+            &session.original,
             &session.target,
             &self.out,
             std::slice::from_ref(&self.tools),
@@ -217,7 +217,7 @@ print(json.dumps({'ok': {'artifacts': {
     fn run(&self) -> String {
         let mut kernel = self.bind("rust-pyo3");
         let units = kernel.discover().unwrap().units;
-        assert_eq!(units, ["textkit", "textkit-heldout"]);
+        assert_eq!(units, ["textkit", "textkit-hidden"]);
         kernel.record(RecordRequest { units: None }).unwrap();
         let baseline = kernel.baseline(unit("textkit")).unwrap();
         assert_eq!(baseline.observations.len(), 3);
@@ -237,7 +237,7 @@ print(json.dumps({'ok': {'artifacts': {
                 .collect::<Vec<_>>(),
             [Status::Match; 3]
         );
-        for id in ["textkit", "textkit-heldout"] {
+        for id in ["textkit", "textkit-hidden"] {
             let event = kernel.gate(unit(id)).unwrap().event;
             assert!(event.passed, "{id}: {:?}", event.reasons);
             assert_eq!(event.counts["match"], 3);
@@ -308,13 +308,13 @@ print(json.dumps({'ok': {
     let (mut kernel, original) = bind_in(
         FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone()),
         &fixture.root,
-        &RoleBinding {
-            plugin: TOOL.into(),
-            role: "original".into(),
+        &SideBinding {
+            tool: TOOL.into(),
+            side: "original".into(),
         },
-        &RoleBinding {
-            plugin: TOOL.into(),
-            role: "rust-pyo3".into(),
+        &SideBinding {
+            tool: TOOL.into(),
+            side: "rust-pyo3".into(),
         },
         &fixture.out,
         std::slice::from_ref(&fixture.tools),
@@ -323,13 +323,13 @@ print(json.dumps({'ok': {
     .unwrap();
     let session = kernel
         .init(InitRequest {
-            source: RoleBinding {
-                plugin: TOOL.into(),
-                role: "original".into(),
+            original: SideBinding {
+                tool: TOOL.into(),
+                side: "original".into(),
             },
-            target: RoleBinding {
-                plugin: TOOL.into(),
-                role: "rust-pyo3".into(),
+            target: SideBinding {
+                tool: TOOL.into(),
+                side: "rust-pyo3".into(),
             },
             out: "out".into(),
         })
@@ -379,7 +379,7 @@ print(json.dumps({'ok': {
         .propose(ProposeRequest {
             unit: "textkit".into(),
             contract: json!({
-                "schema":"urn:ata-protocol:schema:contract:0", "scope":"textkit",
+                "schema":"urn:ata-protocol:schema:contract:1", "unit":"textkit",
                 "version":1, "compare":{"key_order":true, "messages":true}, "rules":{},
             })
             .to_string(),
@@ -451,13 +451,13 @@ fn textkit_tool_binds_an_available_native_port() {
         .unwrap()
         .write_all(b"\n")
         .unwrap();
-    let source = RoleBinding {
-        plugin: TOOL.into(),
-        role: "original".into(),
+    let source = SideBinding {
+        tool: TOOL.into(),
+        side: "original".into(),
     };
-    let target = RoleBinding {
-        plugin: TOOL.into(),
-        role: "rust-pyo3".into(),
+    let target = SideBinding {
+        tool: TOOL.into(),
+        side: "rust-pyo3".into(),
     };
     let changed = native
         .open(&source, &target)
@@ -484,9 +484,9 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
     fs::write(named.join(MANIFEST_FILE), "{}").unwrap();
     let direct_tool = fixture.tools.join(TOOL);
     fs::copy(direct_tool.join(MANIFEST_FILE), earlier.join(MANIFEST_FILE)).unwrap();
-    let binding = RoleBinding {
-        plugin: TOOL.into(),
-        role: "original".into(),
+    let binding = SideBinding {
+        tool: TOOL.into(),
+        side: "original".into(),
     };
     for roots in [
         vec![earlier, direct_tool.clone()],
@@ -606,13 +606,13 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
     let session = Session {
         schema: SESSION_SCHEMA.into(),
         repo_id: "0".repeat(32),
-        source: RoleBinding {
-            plugin: "p".into(),
-            role: "original".into(),
+        original: SideBinding {
+            tool: "p".into(),
+            side: "original".into(),
         },
-        target: RoleBinding {
-            plugin: "p".into(),
-            role: "port".into(),
+        target: SideBinding {
+            tool: "p".into(),
+            side: "port".into(),
         },
         out: "out".into(),
     };
@@ -707,13 +707,13 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
             },
         ],
         unexpected: Vec::new(),
-        failures: vec![("held-out-id".into(), "secret internal failure".into())],
+        failures: vec![("hidden-id".into(), "secret internal failure".into())],
         unapplied: Vec::new(),
         warnings: vec!["internal warning".into()],
     };
     let envelope = context::envelope(&session, state, Some(Ok(report))).unwrap();
     let canonical = canonical_json(&envelope).unwrap();
-    assert!(!canonical.contains("held-out-id"));
+    assert!(!canonical.contains("hidden-id"));
     assert!(!canonical.contains("secret internal failure"));
     assert!(!canonical.contains("internal warning"));
 
@@ -791,8 +791,8 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
     }))
     .unwrap();
     let contract = json!({
-        "schema": "urn:ata-protocol:schema:contract:0",
-        "scope": "textkit",
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "textkit",
         "version": 1,
         "compare": {"key_order": true, "messages": true},
         "x-scenarios": [new_req.to_json()],
@@ -925,8 +925,8 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
     }))
     .unwrap();
     let contract = json!({
-        "schema": "urn:ata-protocol:schema:contract:0",
-        "scope": "textkit",
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "textkit",
         "version": 1,
         "compare": {"key_order": true, "messages": true},
         "x-scenarios": [new_req.to_json()],
@@ -1014,13 +1014,13 @@ fn open_plan_and_failed_init_do_not_create_state_directory() {
     );
     assert!(!fixture.root.join(".ata").exists());
 
-    let bad_binding = RoleBinding {
-        plugin: "missing-plugin".into(),
-        role: "original".into(),
+    let bad_binding = SideBinding {
+        tool: "missing-tool".into(),
+        side: "original".into(),
     };
-    let good_binding = RoleBinding {
-        plugin: TOOL.into(),
-        role: "original".into(),
+    let good_binding = SideBinding {
+        tool: TOOL.into(),
+        side: "original".into(),
     };
     assert_eq!(
         workspace::resolve(
@@ -1074,8 +1074,8 @@ fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
     let baseline = runtime.api().baseline(unit("textkit")).unwrap();
     let sid = baseline.scenarios[0].scenario_id.clone();
     let contract = json!({
-        "schema": "urn:ata-protocol:schema:contract:0",
-        "scope": "textkit",
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "textkit",
         "version": 1,
         "compare": {"key_order": true, "messages": true},
         "rules": {
@@ -1167,7 +1167,7 @@ fn approve_policy(
         .propose_policy(ProposePolicyRequest {
             unit: unit_id.into(),
             policy: policy.to_string(),
-            reason: "e2e held-out policy".into(),
+            reason: "e2e hidden policy".into(),
         })
         .unwrap()
         .proposal;
@@ -1210,7 +1210,7 @@ print(json.dumps({"ok": {"claim": "port verified", "status": "pass"}}))
 "#;
 
 #[test]
-fn held_out_and_configured_checker_pass_with_disk_level_secrecy() {
+fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
     let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     let capture = fixture._temp.path().join("checker-request.json");
@@ -1235,9 +1235,9 @@ fn held_out_and_configured_checker_pass_with_disk_level_secrecy() {
 
     let policy = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
-        "scope": "textkit",
+        "unit": "textkit",
         "version": 1,
-        "held_out": 2,
+        "hidden": 2,
         "checks": {
             "port-check": {
                 "kind": "x-port-check",
@@ -1276,7 +1276,7 @@ fn held_out_and_configured_checker_pass_with_disk_level_secrecy() {
     assert_eq!(captured["kind"], "x-port-check");
     assert_eq!(captured["scenario_ids"], json!(all_ids));
     assert!(captured.get("arm").is_none());
-    assert!(captured.get("held_out").is_none());
+    assert!(captured.get("hidden").is_none());
     assert_eq!(captured["bound"]["baseline-set"], baseline_digest);
     let manifest_bytes = fs::read(fixture.tools.join(TOOL).join(MANIFEST_FILE)).unwrap();
     let manifest_json = parse_strict(std::str::from_utf8(&manifest_bytes).unwrap()).unwrap();
@@ -1302,13 +1302,13 @@ fn held_out_and_configured_checker_pass_with_disk_level_secrecy() {
     let public_report_text =
         fs::read_to_string(fixture.root.join(".ata/objects").join(report_hex)).unwrap();
     let public_report = parse_strict(&public_report_text).unwrap();
-    assert_eq!(public_report["independence"]["held_out"]["status"], "used");
+    assert_eq!(public_report["independence"]["hidden"]["status"], "used");
     let arms = public_report["arms"].as_array().unwrap();
     assert_eq!(arms.len(), 2);
     assert_eq!(arms[0]["kind"], "visible");
     assert_eq!(arms[0]["counts"]["match"], 3);
     assert_eq!(arms[0]["points"].as_array().unwrap().len(), 3);
-    assert_eq!(arms[1]["kind"], "held-out");
+    assert_eq!(arms[1]["kind"], "hidden");
     assert_eq!(arms[1]["counts"]["match"], 2);
     assert_eq!(arms[1]["points"], json!([]));
     let items = public_report["items"].as_array().unwrap();
@@ -1335,13 +1335,13 @@ fn held_out_and_configured_checker_pass_with_disk_level_secrecy() {
     );
     assert!(!private_path.starts_with(&canonical_root));
     let bundle = parse_strict(&fs::read_to_string(&private_path).unwrap()).unwrap();
-    let held_out_ids: Vec<String> = bundle["held_out_ids"]
+    let hidden_ids: Vec<String> = bundle["hidden_ids"]
         .as_array()
         .unwrap()
         .iter()
         .map(|v| v.as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(held_out_ids.len(), 2);
+    assert_eq!(hidden_ids.len(), 2);
     assert_eq!(
         bundle["full_report"]["arms"][1]["points"]
             .as_array()
@@ -1370,10 +1370,10 @@ fn held_out_and_configured_checker_pass_with_disk_level_secrecy() {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap();
-        for withheld in &held_out_ids {
+        for hidden_id in &hidden_ids {
             assert!(
-                !text.contains(withheld),
-                "withheld scenario_id {withheld} leaked into {}",
+                !text.contains(hidden_id),
+                "hidden scenario_id {hidden_id} leaked into {}",
                 path.display()
             );
         }
@@ -1417,9 +1417,9 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
         .unwrap();
     let policy = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
-        "scope": "textkit",
+        "unit": "textkit",
         "version": 1,
-        "held_out": 2,
+        "hidden": 2,
         "checks": {
             "lint": {
                 "kind": "x-lint",
@@ -1456,9 +1456,9 @@ fn passing_differential_external_check_never_clears_behavioral_mismatch() {
         .unwrap();
     let policy = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
-        "scope": "textkit",
+        "unit": "textkit",
         "version": 1,
-        "held_out": 1,
+        "hidden": 1,
         "checks": {
             "ext-diff": {
                 "kind": "differential",
@@ -1514,9 +1514,9 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
     let policy = |version: u64| {
         json!({
             "schema": "urn:ata-protocol:schema:policy:1",
-            "scope": "textkit",
+            "unit": "textkit",
             "version": version,
-            "held_out": 2,
+            "hidden": 2,
             "checks": {
                 "port-check": {
                     "kind": "x-port-check",
@@ -1614,9 +1614,9 @@ fn policy_update_invalidates_prior_passing_gate() {
         .unwrap();
     let v1 = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
-        "scope": "textkit",
+        "unit": "textkit",
         "version": 1,
-        "held_out": 2
+        "hidden": 2
     });
     approve_policy(&mut runtime, "textkit", &v1);
     assert!(runtime.api().gate(unit("textkit")).unwrap().event.passed);
@@ -1634,9 +1634,9 @@ fn policy_update_invalidates_prior_passing_gate() {
 
     let v2 = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
-        "scope": "textkit",
+        "unit": "textkit",
         "version": 2,
-        "held_out": 1
+        "hidden": 1
     });
     approve_policy(&mut runtime, "textkit", &v2);
     let status = runtime
@@ -1678,7 +1678,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
         .unwrap();
     let policy = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
-        "scope": "textkit",
+        "unit": "textkit",
         "version": 1,
         "checks": {
             "lint": {

@@ -131,7 +131,7 @@ fn replay(path: &Path) {
 
 #[test]
 fn transcript_runtime_decision() {
-    // The parent sets plugin and key paths only in the child process, never process-globally.
+    // The parent sets tool and key paths only in the child process, never process-globally.
     let Ok(proposal) = env::var(DECISION) else {
         return;
     };

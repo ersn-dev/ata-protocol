@@ -406,7 +406,7 @@ fn run_check_passes_request_and_stamps_evidence_item() {
         })
     );
     assert!(captured.get("arm").is_none());
-    assert!(captured.get("held_out").is_none());
+    assert!(captured.get("hidden").is_none());
 }
 
 #[test]

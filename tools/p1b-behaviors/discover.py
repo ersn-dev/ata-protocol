@@ -5,7 +5,7 @@ import sys
 
 target = json.load(sys.stdin)["session"]["target"]
 if target == "python":
-    print(json.dumps({"ok": {"units": ["behaviors", "behaviors-heldout"]}}))
+    print(json.dumps({"ok": {"units": ["behaviors", "behaviors-hidden"]}}))
 else:
     print(json.dumps({
         "error": {

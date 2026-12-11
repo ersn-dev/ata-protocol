@@ -15,7 +15,7 @@ use ata_types::scenario::{
 use ata_types::state::{GateEvent, StagedObject, StoreTransaction};
 
 use crate::context::Context;
-use crate::scope::{combined_plan, combined_scenarios, validate_contract_in_scope};
+use crate::plan::{combined_plan, combined_scenarios, validate_contract_for_unit};
 use crate::{EVIDENCE_SCHEMA, Kernel, error, role};
 
 impl Kernel {
@@ -55,11 +55,11 @@ impl Kernel {
             }
             None if contract.digest().is_some() && !contract.scenarios.is_empty() => None,
             None => {
-                attempt.reason("no trusted baseline for this scope");
+                attempt.reason("no trusted baseline for this unit");
                 return;
             }
         };
-        if let Err(err) = validate_contract_in_scope(&contract, baseline.as_ref()) {
+        if let Err(err) = validate_contract_for_unit(&contract, baseline.as_ref()) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
         }
@@ -92,7 +92,7 @@ impl Kernel {
                 }
             };
             let original = sets.pop().expect("one recording for one unit");
-            if original.scope != baseline.scope
+            if original.unit != baseline.unit
                 || original.revision != baseline.revision
                 || !original
                     .scenarios
@@ -107,7 +107,7 @@ impl Kernel {
                 return attempt.reason("original recording does not reproduce the baseline");
             }
             let reproduced = self.comparator.reproduce(CompareRequest {
-                plan: crate::scope::baseline_plan(baseline),
+                plan: crate::plan::baseline_plan(baseline),
                 contract: contract.clone(),
                 reply: Some(ExecutionReply {
                     observations: original.observations,
@@ -135,28 +135,28 @@ impl Kernel {
             {
                 attempt.checks.bindings = "fail";
                 return attempt.reason(format!(
-                    "check {check_id:?} references scenario {missing} which is not eligible in this scope"
+                    "check {check_id:?} references scenario {missing} which is not eligible in this unit"
                 ));
             }
         }
-        if policy.held_out > eligible_ids.len() as u64 {
+        if policy.hidden > eligible_ids.len() as u64 {
             attempt.checks.bindings = "fail";
             return attempt.reason(format!(
-                "gate policy requires {} held-out scenarios, but only {} are eligible",
-                policy.held_out,
+                "gate policy requires {} hidden scenarios, but only {} are eligible",
+                policy.hidden,
                 eligible_ids.len()
             ));
         }
 
-        if policy.held_out > 0 {
-            let held_out = match held_out_partition(
+        if policy.hidden > 0 {
+            let hidden = match hidden_partition(
                 ctx.tx.as_mut(),
                 unit,
                 attempt.event.policy.as_deref(),
                 attempt.event.contract.as_deref(),
                 attempt.event.baseline.as_deref(),
                 &eligible_ids,
-                policy.held_out,
+                policy.hidden,
             ) {
                 Ok(ids) => ids,
                 Err(err) => {
@@ -165,14 +165,14 @@ impl Kernel {
                 }
             };
             let commitment = digest(
-                canonical_json(&json!(held_out)).expect("held-out ids array is canonicalizable"),
+                canonical_json(&json!(hidden)).expect("hidden ids array is canonicalizable"),
             );
-            attempt.held_out_ids = held_out;
-            attempt.held_out_commitment = Some(commitment);
-            attempt.held_out_status = "not-run";
+            attempt.hidden_ids = hidden;
+            attempt.hidden_commitment = Some(commitment);
+            attempt.hidden_status = "not-run";
             attempt.full_original_observations = attempt.original_observations.clone();
             if let Some(full_original) = attempt.full_original_observations.as_deref() {
-                match filter_replay_records(full_original, &attempt.held_out_ids) {
+                match filter_replay_records(full_original, &attempt.hidden_ids) {
                     Ok(public_original) => attempt.original_observations = Some(public_original),
                     Err(err) => {
                         attempt.checks.bindings = "fail";
@@ -185,8 +185,8 @@ impl Kernel {
         let plan_points = combined_plan(baseline.as_ref(), &contract);
         let (public_plan, full_plan) = build_arm_plans(
             &plan_points,
-            &attempt.held_out_ids,
-            attempt.held_out_commitment.as_deref(),
+            &attempt.hidden_ids,
+            attempt.hidden_commitment.as_deref(),
         );
         attempt.plan = Some(public_plan);
         attempt.full_plan = full_plan;
@@ -195,12 +195,12 @@ impl Kernel {
             Ok(revision) => revision,
             Err(err) => {
                 // The plan is frozen: report every planned point as not-run.
-                if attempt.held_out_commitment.is_some() {
-                    let (visible_report, held_out_report) =
-                        self.compare_arms(plan_points, &contract, None, &attempt.held_out_ids);
+                if attempt.hidden_commitment.is_some() {
+                    let (visible_report, hidden_report) =
+                        self.compare_arms(plan_points, &contract, None, &attempt.hidden_ids);
                     attempt.report = Some(visible_report);
-                    attempt.held_out_report = Some(held_out_report);
-                    attempt.held_out_reason = Some("held-out arm was not run".into());
+                    attempt.hidden_report = Some(hidden_report);
+                    attempt.hidden_reason = Some("hidden arm was not run".into());
                 } else {
                     attempt.report = Some(self.comparator.compare(CompareRequest {
                         plan: plan_points,
@@ -218,7 +218,7 @@ impl Kernel {
             full_records,
             public_records,
             visible_report,
-            held_out_report,
+            hidden_report,
         } = self.replay(
             unit,
             revision.clone(),
@@ -226,9 +226,9 @@ impl Kernel {
             baseline.as_ref(),
             contract.clone(),
             true,
-            &attempt.held_out_ids,
+            &attempt.hidden_ids,
         );
-        attempt.full_observations = if attempt.held_out_commitment.is_some() {
+        attempt.full_observations = if attempt.hidden_commitment.is_some() {
             Some(full_records.unwrap_or_else(|| "[]".into()))
         } else {
             None
@@ -236,22 +236,22 @@ impl Kernel {
         attempt.observations = Some(public_records.unwrap_or_else(|| "[]".into()));
         let reached = run.is_ok();
         if let Err(err) = run {
-            if attempt.held_out_ids.is_empty() {
+            if attempt.hidden_ids.is_empty() {
                 attempt.reason(err);
             } else {
                 attempt.reason_split("target.run failed", err);
             }
         }
 
-        if let Some(held_out_report) = held_out_report {
-            attempt.held_out_status = if reached { "used" } else { "not-run" };
+        if let Some(hidden_report) = hidden_report {
+            attempt.hidden_status = if reached { "used" } else { "not-run" };
             let visible_complete = visible_report.complete();
-            let held_out_complete = held_out_report.complete();
+            let hidden_complete = hidden_report.complete();
             let visible_no_mismatch = visible_report.no_mismatch();
-            let held_out_no_mismatch = held_out_report.no_mismatch();
-            let total_assertions = visible_report.assertions() + held_out_report.assertions();
+            let hidden_no_mismatch = hidden_report.no_mismatch();
+            let total_assertions = visible_report.assertions() + hidden_report.assertions();
 
-            if visible_complete && held_out_complete {
+            if visible_complete && hidden_complete {
                 attempt.checks.completeness = "pass";
             } else {
                 attempt.checks.completeness = "fail";
@@ -260,11 +260,11 @@ impl Kernel {
                         "port observations are incomplete: missing, unexpected or unusable records",
                     );
                 }
-                if !held_out_complete {
-                    attempt.reason("held-out observations are incomplete");
+                if !hidden_complete {
+                    attempt.reason("hidden observations are incomplete");
                 }
             }
-            attempt.checks.comparison = if !(visible_no_mismatch && held_out_no_mismatch) {
+            attempt.checks.comparison = if !(visible_no_mismatch && hidden_no_mismatch) {
                 "fail"
             } else if reached {
                 "pass"
@@ -274,23 +274,23 @@ impl Kernel {
             if !visible_no_mismatch {
                 attempt.reason("mismatches outside the approved contract");
             }
-            if !held_out_no_mismatch {
-                attempt.reason("held-out arm failed comparison");
+            if !hidden_no_mismatch {
+                attempt.reason("hidden arm failed comparison");
             }
             if total_assertions == 0 {
                 attempt.reason("the report evaluates no behavioral assertion");
             }
-            attempt.held_out_reason = if !reached {
-                Some("held-out arm was not run".into())
-            } else if !held_out_complete {
-                Some("held-out observations are incomplete".into())
-            } else if !held_out_no_mismatch {
-                Some("held-out arm failed comparison".into())
+            attempt.hidden_reason = if !reached {
+                Some("hidden arm was not run".into())
+            } else if !hidden_complete {
+                Some("hidden observations are incomplete".into())
+            } else if !hidden_no_mismatch {
+                Some("hidden arm failed comparison".into())
             } else {
                 None
             };
             attempt.report = Some(visible_report);
-            attempt.held_out_report = Some(held_out_report);
+            attempt.hidden_report = Some(hidden_report);
         } else {
             if visible_report.complete() {
                 attempt.checks.completeness = "pass";
@@ -403,10 +403,10 @@ impl Kernel {
                 canonical_json(&json!(scenario_ids))
                     .expect("check scenario ids are canonicalizable"),
             );
-            let overlaps_held_out = !attempt.held_out_ids.is_empty()
+            let overlaps_hidden = !attempt.hidden_ids.is_empty()
                 && scenario_ids
                     .iter()
-                    .any(|id| attempt.held_out_ids.contains(id));
+                    .any(|id| attempt.hidden_ids.contains(id));
             let Some(expected_identity) = known_checkers.get(&spec.checker.name) else {
                 if prepared {
                     attempt.reason(format!(
@@ -444,7 +444,7 @@ impl Kernel {
                     bound: not_run_bound(),
                     status: EvidenceStatus::NotRun,
                 };
-                let public_item = redact_evidence_item(&full_item, overlaps_held_out);
+                let public_item = redact_evidence_item(&full_item, overlaps_hidden);
                 attempt.full_items.push(full_item);
                 attempt.public_items.push(public_item);
                 continue;
@@ -463,7 +463,7 @@ impl Kernel {
             {
                 Err(err) => {
                     let full_reason = format!("check {check_id:?} failed: {}", err.message);
-                    if overlaps_held_out {
+                    if overlaps_hidden {
                         attempt.reason_split(format!("check {check_id:?} failed"), full_reason);
                     } else {
                         attempt.reason(full_reason);
@@ -478,7 +478,7 @@ impl Kernel {
                         bound: not_run_bound(),
                         status: EvidenceStatus::NotRun,
                     };
-                    let public_item = redact_evidence_item(&full_item, overlaps_held_out);
+                    let public_item = redact_evidence_item(&full_item, overlaps_hidden);
                     attempt.full_items.push(full_item);
                     attempt.public_items.push(public_item);
                 }
@@ -509,10 +509,10 @@ impl Kernel {
                             "check {check_id:?} returned invalid or mismatched evidence item"
                         ));
                     } else {
-                        let public_item = redact_evidence_item(&item, overlaps_held_out);
+                        let public_item = redact_evidence_item(&item, overlaps_hidden);
                         if item.status != EvidenceStatus::Pass {
                             let full_reason = format!("check {check_id:?} failed: {}", item.claim);
-                            if overlaps_held_out {
+                            if overlaps_hidden {
                                 attempt.reason_split(
                                     format!("check {check_id:?} failed"),
                                     full_reason,
@@ -563,11 +563,11 @@ pub(super) struct Attempt {
     contract_state: Json,
     warnings: Vec<String>,
     report: Option<CompareReport>,
-    held_out_report: Option<CompareReport>,
-    held_out_reason: Option<String>,
-    held_out_ids: BTreeSet<String>,
-    held_out_commitment: Option<String>,
-    held_out_status: &'static str,
+    hidden_report: Option<CompareReport>,
+    hidden_reason: Option<String>,
+    hidden_ids: BTreeSet<String>,
+    hidden_commitment: Option<String>,
+    hidden_status: &'static str,
     public_items: Vec<EvidenceItem>,
     full_items: Vec<EvidenceItem>,
     full_reasons: Vec<String>,
@@ -592,11 +592,11 @@ impl Attempt {
             contract_state,
             warnings: Vec::new(),
             report: None,
-            held_out_report: None,
-            held_out_reason: None,
-            held_out_ids: BTreeSet::new(),
-            held_out_commitment: None,
-            held_out_status: "not-run",
+            hidden_report: None,
+            hidden_reason: None,
+            hidden_ids: BTreeSet::new(),
+            hidden_commitment: None,
+            hidden_status: "not-run",
             public_items: Vec::new(),
             full_items: Vec::new(),
             full_reasons: Vec::new(),
@@ -645,27 +645,27 @@ impl Attempt {
         }
         let mut independence =
             json!({"fresh": false, "independent_generators": [], "execution_isolation": false});
-        if let Some(commitment) = &self.held_out_commitment {
-            independence["held_out"] = json!({
+        if let Some(commitment) = &self.hidden_commitment {
+            independence["hidden"] = json!({
                 "commitment": commitment,
-                "status": self.held_out_status,
+                "status": self.hidden_status,
             });
         }
         let mut arms = Vec::new();
         if let Some(visible) = &self.report {
             arms.push(visible.to_json());
         }
-        if let Some(held_out) = &self.held_out_report {
-            let mut held_out_arm = json!({
-                "kind": "held-out",
-                "counts": held_out.counts(),
+        if let Some(hidden) = &self.hidden_report {
+            let mut hidden_arm = json!({
+                "kind": "hidden",
+                "counts": hidden.counts(),
                 "points": [],
                 "unapplied": [],
             });
-            if let Some(reason) = &self.held_out_reason {
-                held_out_arm["reason"] = json!(reason);
+            if let Some(reason) = &self.hidden_reason {
+                hidden_arm["reason"] = json!(reason);
             }
-            arms.push(held_out_arm);
+            arms.push(hidden_arm);
         }
         let checks = &self.checks;
         let mut report = json!({
@@ -697,9 +697,9 @@ impl Attempt {
         if !event.reasons.is_empty() {
             report["reasons"] = json!(event.reasons);
         }
-        if self.report.is_some() || self.held_out_report.is_some() {
+        if self.report.is_some() || self.hidden_report.is_some() {
             let mut combined: BTreeMap<String, u64> = BTreeMap::new();
-            for arm in self.report.iter().chain(self.held_out_report.iter()) {
+            for arm in self.report.iter().chain(self.hidden_report.iter()) {
                 for (status, n) in arm.counts() {
                     *combined.entry(status.to_owned()).or_default() += n as u64;
                 }
@@ -717,8 +717,8 @@ impl Attempt {
             if let Some(visible) = &self.report {
                 full_arms.push(visible.to_json());
             }
-            if let Some(held_out) = &self.held_out_report {
-                full_arms.push(held_out.to_json());
+            if let Some(hidden) = &self.hidden_report {
+                full_arms.push(hidden.to_json());
             }
             let mut full_report = json!({
                 "schema": EVIDENCE_SCHEMA,
@@ -747,19 +747,19 @@ impl Attempt {
                 full_report["reasons"] = json!(self.full_reasons);
             }
             let mut full_warnings = self.warnings;
-            if self.report.is_some() || self.held_out_report.is_some() || !full_warnings.is_empty() {
+            if self.report.is_some() || self.hidden_report.is_some() || !full_warnings.is_empty() {
                 full_warnings.extend(
                     self.report
                         .iter()
-                        .chain(self.held_out_report.iter())
+                        .chain(self.hidden_report.iter())
                         .flat_map(|r| r.warnings.iter().cloned()),
                 );
                 full_report["warnings"] = json!(full_warnings);
             }
-            let held_out_list: Vec<&str> = self.held_out_ids.iter().map(String::as_str).collect();
+            let hidden_list: Vec<&str> = self.hidden_ids.iter().map(String::as_str).collect();
             let bundle = json!({
-                "held_out_commitment": self.held_out_commitment,
-                "held_out_ids": held_out_list,
+                "hidden_commitment": self.hidden_commitment,
+                "hidden_ids": hidden_list,
                 "full_plan": parse_strict(full_plan).expect("full plan is valid JSON"),
                 "full_port_observations": self.full_observations.as_deref().map(|s| parse_strict(s).expect("full port observations are valid JSON")),
                 "full_original_observations": self.full_original_observations.as_deref().map(|s| parse_strict(s).expect("full original observations are valid JSON")),
@@ -806,7 +806,7 @@ fn sample_index(tx: &dyn StoreTransaction, bound: usize) -> Result<usize, ApiErr
     }
 }
 
-fn sample_held_out(
+fn sample_hidden(
     tx: &dyn StoreTransaction,
     eligible_ids: &[String],
     k: usize,
@@ -832,7 +832,7 @@ pub(super) fn eligible_ids(scenarios: &[Scenario]) -> Vec<String> {
         .collect()
 }
 
-/// Kernel-private key and binding of the held-out partition for one set of bound inputs.
+/// Kernel-private key and binding of the hidden partition for one set of bound inputs.
 ///
 /// The partition is drawn once per binding and reused by every later gate and agent view,
 /// so repeated gating cannot expose a different visible complement each time.
@@ -845,14 +845,14 @@ fn partition_binding(
 ) -> (String, Json) {
     let eligible = digest(canonical_json(&json!(eligible_ids)).expect("ids are canonicalizable"));
     let binding = json!({
-        "scope": unit,
+        "unit": unit,
         "policy": policy,
         "contract": contract,
         "baseline": baseline,
         "eligible": eligible,
     });
     let key = digest(canonical_json(&binding).expect("binding is canonicalizable"));
-    (format!("held-out-{}", &key[7..]), binding)
+    (format!("hidden-{}", &key[7..]), binding)
 }
 
 /// The persisted partition for this binding, if one was drawn; a malformed record is a state
@@ -883,7 +883,7 @@ fn read_partition(
     let malformed = || {
         error(
             ErrorCode::InvalidStateFile,
-            "invalid held-out partition record",
+            "invalid hidden partition record",
         )
     };
     let record = parse_strict(&text).map_err(|_| malformed())?;
@@ -891,15 +891,13 @@ fn read_partition(
         return Err(malformed());
     }
     let ids = record
-        .get("held_out_ids")
+        .get("hidden_ids")
         .and_then(Json::as_array)
         .ok_or_else(malformed)?;
-    let mut held_out = BTreeSet::new();
+    let mut hidden = BTreeSet::new();
     for id in ids {
         let id = id.as_str().ok_or_else(malformed)?;
-        let canonical_next = held_out
-            .last()
-            .is_none_or(|last: &String| last.as_str() < id);
+        let canonical_next = hidden.last().is_none_or(|last: &String| last.as_str() < id);
         if !canonical_next
             || eligible_ids
                 .binary_search_by(|e| e.as_str().cmp(id))
@@ -907,16 +905,16 @@ fn read_partition(
         {
             return Err(malformed());
         }
-        held_out.insert(id.to_owned());
+        hidden.insert(id.to_owned());
     }
-    if held_out.len() as u64 != k {
+    if hidden.len() as u64 != k {
         return Err(malformed());
     }
-    Ok(Some(held_out))
+    Ok(Some(hidden))
 }
 
 /// Reuse the partition persisted for these bound inputs, or draw and persist it first.
-fn held_out_partition(
+fn hidden_partition(
     tx: &mut dyn StoreTransaction,
     unit: &str,
     policy: Option<&str>,
@@ -929,8 +927,8 @@ fn held_out_partition(
     if let Some(ids) = read_partition(tx, key.clone(), &binding, eligible_ids, k)? {
         return Ok(ids);
     }
-    let ids = sample_held_out(tx, eligible_ids, k as usize)?;
-    let record = json!({"binding": binding, "held_out_ids": ids});
+    let ids = sample_hidden(tx, eligible_ids, k as usize)?;
+    let record = json!({"binding": binding, "hidden_ids": ids});
     tx.put_private(
         key,
         canonical_json(&record).expect("partition record is canonicalizable"),
@@ -940,7 +938,7 @@ fn held_out_partition(
 
 fn build_arm_plans(
     plan_points: &[PlannedPoint],
-    held_out_ids: &BTreeSet<String>,
+    hidden_ids: &BTreeSet<String>,
     commitment: Option<&str>,
 ) -> (String, Option<String>) {
     let point_json = |p: &PlannedPoint| {
@@ -963,25 +961,25 @@ fn build_arm_plans(
         );
     };
     let mut visible_points = Vec::new();
-    let mut held_out_points = Vec::new();
+    let mut hidden_points = Vec::new();
     for point in plan_points {
-        if held_out_ids.contains(&point.scenario_id) {
-            held_out_points.push(point_json(point));
+        if hidden_ids.contains(&point.scenario_id) {
+            hidden_points.push(point_json(point));
         } else {
             visible_points.push(point_json(point));
         }
     }
-    let held_out_count = held_out_points.len();
+    let hidden_count = hidden_points.len();
     let full_plan = json!({
         "arms": [
             {"kind": "visible", "points": visible_points},
-            {"kind": "held-out", "points": held_out_points},
+            {"kind": "hidden", "points": hidden_points},
         ]
     });
     let public_plan = json!({
         "arms": [
             {"kind": "visible", "points": visible_points},
-            {"kind": "held-out", "commitment": commitment, "count": held_out_count},
+            {"kind": "hidden", "commitment": commitment, "count": hidden_count},
         ]
     });
     (
@@ -1020,20 +1018,20 @@ impl Kernel {
         plan: Vec<PlannedPoint>,
         contract: &Contract,
         reply: Option<ExecutionReply>,
-        held_out_ids: &BTreeSet<String>,
+        hidden_ids: &BTreeSet<String>,
     ) -> (CompareReport, CompareReport) {
         let mut visible_plan = Vec::new();
-        let mut held_out_plan = Vec::new();
+        let mut hidden_plan = Vec::new();
         for point in plan {
-            if held_out_ids.contains(&point.scenario_id) {
-                held_out_plan.push(point);
+            if hidden_ids.contains(&point.scenario_id) {
+                hidden_plan.push(point);
             } else {
                 visible_plan.push(point);
             }
         }
-        let (visible_reply, held_out_reply) = match reply {
+        let (visible_reply, hidden_reply) = match reply {
             Some(reply) => {
-                let (v, h) = split_reply(reply, held_out_ids);
+                let (v, h) = split_reply(reply, hidden_ids);
                 (Some(v), Some(h))
             }
             None => (None, None),
@@ -1042,47 +1040,42 @@ impl Kernel {
             self.compare_arm(visible_plan, contract, visible_reply, "visible", |rule| {
                 rule.scenario
                     .as_ref()
-                    .is_some_and(|id| held_out_ids.contains(id))
+                    .is_some_and(|id| hidden_ids.contains(id))
             });
         visible_report
             .warnings
-            .retain(|warning| !held_out_ids.iter().any(|id| warning.contains(id.as_str())));
-        let held_out_report = self.compare_arm(
-            held_out_plan,
-            contract,
-            held_out_reply,
-            "held-out",
-            |rule| {
+            .retain(|warning| !hidden_ids.iter().any(|id| warning.contains(id.as_str())));
+        let hidden_report =
+            self.compare_arm(hidden_plan, contract, hidden_reply, "hidden", |rule| {
                 rule.scenario
                     .as_ref()
-                    .is_some_and(|id| !held_out_ids.contains(id))
-            },
-        );
-        (visible_report, held_out_report)
+                    .is_some_and(|id| !hidden_ids.contains(id))
+            });
+        (visible_report, hidden_report)
     }
 }
 
 pub(super) fn split_reply(
     reply: ExecutionReply,
-    held_out_ids: &BTreeSet<String>,
+    hidden_ids: &BTreeSet<String>,
 ) -> (ExecutionReply, ExecutionReply) {
     let mut visible = ExecutionReply::default();
-    let mut held_out = ExecutionReply::default();
+    let mut hidden = ExecutionReply::default();
     for obs in reply.observations {
-        if held_out_ids.contains(&obs.scenario_id) {
-            held_out.observations.push(obs);
+        if hidden_ids.contains(&obs.scenario_id) {
+            hidden.observations.push(obs);
         } else {
             visible.observations.push(obs);
         }
     }
     for failure in reply.failures {
-        if held_out_ids.contains(&failure.scenario_id) {
-            held_out.failures.push(failure);
+        if hidden_ids.contains(&failure.scenario_id) {
+            hidden.failures.push(failure);
         } else {
             visible.failures.push(failure);
         }
     }
-    (visible, held_out)
+    (visible, hidden)
 }
 
 fn canonicalize_observation(value: &mut Json) -> Result<(), String> {
@@ -1179,19 +1172,19 @@ pub(super) fn record_text(
 
 pub(super) fn record_texts(
     reply: &mut ExecutionReply,
-    held_out_ids: &BTreeSet<String>,
+    hidden_ids: &BTreeSet<String>,
 ) -> Result<(String, String), ata_types::value::DecodeError> {
     let mut full = String::from("[");
     let mut public = String::from("[");
     let mut first_public = true;
     for (index, record) in reply.observations.iter_mut().enumerate() {
-        let is_held_out = held_out_ids.contains(&record.scenario_id);
+        let is_hidden = hidden_ids.contains(&record.scenario_id);
         let canonical = record.take_received_canonical()?;
         if index != 0 {
             full.push(',');
         }
         full.push_str(&canonical);
-        if !is_held_out {
+        if !is_hidden {
             if !first_public {
                 public.push(',');
             }
@@ -1204,8 +1197,8 @@ pub(super) fn record_texts(
     Ok((full, public))
 }
 
-fn filter_replay_records(text: &str, held_out_ids: &BTreeSet<String>) -> Result<String, String> {
-    let (_, filtered) = canonicalize_replay_records(text, Some(held_out_ids))?;
+fn filter_replay_records(text: &str, hidden_ids: &BTreeSet<String>) -> Result<String, String> {
+    let (_, filtered) = canonicalize_replay_records(text, Some(hidden_ids))?;
     Ok(filtered)
 }
 
@@ -1219,7 +1212,7 @@ pub(super) fn validate_replay_records(text: &str) -> Result<(), String> {
 
 fn canonicalize_replay_records(
     text: &str,
-    held_out_ids: Option<&BTreeSet<String>>,
+    hidden_ids: Option<&BTreeSet<String>>,
 ) -> Result<(String, String), String> {
     let json = parse_strict(text).map_err(|err| err.to_string())?;
     let records = json.as_array().ok_or("replay records must be an array")?;
@@ -1236,7 +1229,7 @@ fn canonicalize_replay_records(
             None => PointObservation::from_json(record, false),
         };
         let mut decoded = decoded.map_err(|err| err.to_string())?;
-        let is_held_out = held_out_ids.is_some_and(|ids| ids.contains(&decoded.scenario_id));
+        let is_hidden = hidden_ids.is_some_and(|ids| ids.contains(&decoded.scenario_id));
         let entry = decoded
             .take_received_canonical()
             .map_err(|err| err.to_string())?;
@@ -1244,7 +1237,7 @@ fn canonicalize_replay_records(
             canonical.push(',');
         }
         canonical.push_str(&entry);
-        if held_out_ids.is_some() && !is_held_out {
+        if hidden_ids.is_some() && !is_hidden {
             if !first_filtered {
                 filtered.push(',');
             }

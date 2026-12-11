@@ -5,6 +5,6 @@ import sys
 
 target = json.load(sys.stdin)["session"]["target"]
 if target == "python":
-    print(json.dumps({"ok": {"units": ["calc", "calc-heldout"]}}))
+    print(json.dumps({"ok": {"units": ["calc", "calc-hidden"]}}))
 else:
     print(json.dumps({"error": {"code": "unsupported-target", "message": f"h11-calc supports python only; got {target!r}"}}))

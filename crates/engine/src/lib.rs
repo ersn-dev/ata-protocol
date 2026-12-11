@@ -447,7 +447,7 @@ fn failure(message: impl Into<String>) -> RoleError {
 
 fn identity(manifest: &Manifest, role: &str, observes: Vec<String>) -> RoleIdentity {
     RoleIdentity {
-        plugin: manifest.name.clone(),
+        tool: manifest.name.clone(),
         version: manifest.version.clone(),
         role: role.to_owned(),
         observes,

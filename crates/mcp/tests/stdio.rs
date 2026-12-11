@@ -13,7 +13,7 @@ use ata_testkit::{INC_PROGRAM, fake_repo, install_test_tool};
 use ata_types::{
     api::InitRequest,
     json::{canonical_json, digest},
-    state::RoleBinding,
+    state::SideBinding,
 };
 use serde_json::{Value as Json, json};
 
@@ -160,13 +160,13 @@ fn migrates_through_proposal_but_never_approves_it() {
         ata_runtime::init(
             PathBuf::from(repo),
             InitRequest {
-                source: RoleBinding {
-                    plugin: "inc-fixture".into(),
-                    role: "original".into(),
+                original: SideBinding {
+                    tool: "inc-fixture".into(),
+                    side: "original".into(),
                 },
-                target: RoleBinding {
-                    plugin: "inc-fixture".into(),
-                    role: "port".into(),
+                target: SideBinding {
+                    tool: "inc-fixture".into(),
+                    side: "port".into(),
                 },
                 out: "port".into(),
             },
@@ -219,8 +219,8 @@ fn migrates_through_proposal_but_never_approves_it() {
         json!({
             "name": "ata_init",
             "arguments": {
-                "source": {"plugin": "inc-fixture", "role": "original"},
-                "target": {"plugin": "inc-fixture", "role": "port"},
+                "original": {"tool": "inc-fixture", "side": "original"},
+                "target": {"tool": "inc-fixture", "side": "port"},
                 "out": "port",
             },
         }),
@@ -293,7 +293,7 @@ fn migrates_through_proposal_but_never_approves_it() {
         json!({"passed":true})
     );
     let contract = json!({
-        "schema": "urn:ata-protocol:schema:contract:0", "scope": "inc", "version": 1,
+        "schema": "urn:ata-protocol:schema:contract:1", "unit": "inc", "version": 1,
         "compare": {"key_order": true, "messages": false},
         "rules": {"changed": {
             "category": "must-change",

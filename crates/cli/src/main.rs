@@ -48,14 +48,14 @@ fn execute(args: Args) -> Result<bool, ApiError> {
     let output = Output { json };
     match command {
         Command::Init {
-            source,
+            original,
             target,
             out,
         } => {
             let runtime = ata_runtime::init(
                 repo,
                 InitRequest {
-                    source,
+                    original,
                     target,
                     out,
                 },
@@ -205,7 +205,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             let mut prompt = prompt.lock();
             writeln!(
                 prompt,
-                "Recovery starts a new trusted history. Earlier proposals, decisions, baselines and gates lose authority; the first baseline of each scope will need approval."
+                "Recovery starts a new trusted history. Earlier proposals, decisions, baselines and gates lose authority; the first baseline of each unit will need approval."
             )
             .map_err(io_failure)?;
             write!(prompt, "Type recover to continue: ").map_err(io_failure)?;

@@ -22,11 +22,11 @@ use ata_types::{
     contract::Category,
     json::{parse_strict, serde_json::Value as Json, serde_json::json},
     protocol::TargetRole as _,
-    state::{RoleBinding, Store},
+    state::{SideBinding, Store},
 };
 
 const TOOL: &str = "p1b-behaviors";
-const UNITS: [&str; 2] = ["behaviors", "behaviors-heldout"];
+const UNITS: [&str; 2] = ["behaviors", "behaviors-hidden"];
 
 fn checkout() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -88,10 +88,10 @@ impl Fixture {
         }
     }
 
-    fn bindings() -> (RoleBinding, RoleBinding) {
-        let role = |role: &str| RoleBinding {
-            plugin: TOOL.into(),
-            role: role.into(),
+    fn bindings() -> (SideBinding, SideBinding) {
+        let role = |role: &str| SideBinding {
+            tool: TOOL.into(),
+            side: role.into(),
         };
         (role("original"), role("python"))
     }
@@ -101,20 +101,20 @@ impl Fixture {
     }
 
     fn open_kernel(&self, target_role: &str) -> Kernel {
-        let source = RoleBinding {
-            plugin: TOOL.into(),
-            role: "original".into(),
+        let source = SideBinding {
+            tool: TOOL.into(),
+            side: "original".into(),
         };
-        let target = RoleBinding {
-            plugin: TOOL.into(),
-            role: target_role.into(),
+        let target = SideBinding {
+            tool: TOOL.into(),
+            side: target_role.into(),
         };
         let tool = Tool::load(self.tool_dir.join(MANIFEST_FILE), TOOL.into()).unwrap();
         let session = ToolSession {
             root: self.root.clone(),
             out: self.out.clone(),
-            original: source.role.clone(),
-            target: target.role.clone(),
+            original: source.side.clone(),
+            target: target.side.clone(),
         };
         let source_role = tool.source(session.clone());
         let target_role = tool.target(session);
@@ -132,7 +132,7 @@ impl Fixture {
         let mut kernel = self.open_kernel("python");
         kernel
             .init(InitRequest {
-                source,
+                original: source,
                 target,
                 out: "out".into(),
             })
@@ -280,13 +280,13 @@ fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
     let mut rejected_kernel = rejected.open_kernel("go");
     rejected_kernel
         .init(InitRequest {
-            source: RoleBinding {
-                plugin: TOOL.into(),
-                role: "original".into(),
+            original: SideBinding {
+                tool: TOOL.into(),
+                side: "original".into(),
             },
-            target: RoleBinding {
-                plugin: TOOL.into(),
-                role: "go".into(),
+            target: SideBinding {
+                tool: TOOL.into(),
+                side: "go".into(),
             },
             out: "out".into(),
         })
@@ -444,10 +444,10 @@ fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
         Status::Match
     );
 
-    // Held-out unit also passes with all-preserve.
-    let heldout = kernel.gate(unit("behaviors-heldout")).unwrap();
-    assert!(heldout.event.passed, "{:?}", heldout.event.reasons);
-    assert_eq!(heldout.event.counts, BTreeMap::from([("match".into(), 3)]));
+    // Hidden unit also passes with all-preserve.
+    let hidden = kernel.gate(unit("behaviors-hidden")).unwrap();
+    assert!(hidden.event.passed, "{:?}", hidden.event.reasons);
+    assert_eq!(hidden.event.counts, BTreeMap::from([("match".into(), 3)]));
 
     let status = kernel.status(StatusRequest { unit: None }).unwrap();
     assert!(
@@ -753,8 +753,8 @@ fn p1b_new_requirement_rejects_baseline_conflict() {
     let ids = scenario_ids();
     let baseline_sid = &ids["err_ok"];
     let conflicting = json!({
-        "schema": "urn:ata-protocol:schema:contract:0",
-        "scope": "behaviors",
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "behaviors",
         "version": 1,
         "compare": {"key_order": true, "messages": true},
         "rules": {

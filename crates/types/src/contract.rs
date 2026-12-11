@@ -20,7 +20,7 @@ use crate::value::{
 };
 
 /// Schema id of a migration contract document.
-pub const SCHEMA: &str = "urn:ata-protocol:schema:contract:0";
+pub const SCHEMA: &str = "urn:ata-protocol:schema:contract:1";
 
 const SCENARIO_BODY: Shape = Shape::Object(
     &[(
@@ -57,7 +57,7 @@ pub struct CompareSettings {
 }
 
 impl Default for CompareSettings {
-    /// The settings used when a scope has no approved contract: the strictest ones (entry
+    /// The settings used when a unit has no approved contract: the strictest ones (entry
     /// order and error messages compared). Only an approved contract can relax them.
     fn default() -> Self {
         Self {
@@ -400,8 +400,8 @@ impl Rule {
 /// A validated contract document.
 #[derive(Debug, Clone)]
 pub struct Contract {
-    /// The opaque unit scope.
-    pub scope: String,
+    /// The opaque unit id.
+    pub unit: String,
     /// Positive revision number.
     pub version: u64,
     /// Comparison settings.
@@ -414,10 +414,10 @@ pub struct Contract {
 }
 
 impl Contract {
-    /// The implicit all-preserve contract used when a scope has no approved contract.
-    pub fn implicit(scope: &str) -> Self {
+    /// The implicit all-preserve contract used when a unit has no approved contract.
+    pub fn implicit(unit: &str) -> Self {
         Self {
-            scope: scope.to_owned(),
+            unit: unit.to_owned(),
             version: 0,
             compare: CompareSettings::default(),
             rules: Vec::new(),
@@ -452,15 +452,15 @@ impl Contract {
         let members = object(json)?;
         fields(
             members,
-            &["schema", "scope", "version", "compare", "rules"],
+            &["schema", "unit", "version", "compare", "rules"],
             true,
         )?;
         if members.get("schema").and_then(Json::as_str) != Some(SCHEMA) {
             return Err(error("$.schema", "not an ADR-020 contract"));
         }
-        let scope = string(members, "scope")?;
-        if scope.is_empty() {
-            return Err(error("$.scope", "scope must not be empty"));
+        let unit = string(members, "unit")?;
+        if unit.is_empty() {
+            return Err(error("$.unit", "unit must not be empty"));
         }
         let version = members
             .get("version")
@@ -537,7 +537,7 @@ impl Contract {
             }
         }
         Ok(Self {
-            scope: scope.to_owned(),
+            unit: unit.to_owned(),
             version,
             compare,
             rules,

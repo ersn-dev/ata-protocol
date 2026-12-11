@@ -124,8 +124,8 @@ def contract_text():
             "x-reason": "Request ids are per-request correlation tokens; their format is not behavior.",
         }
     contract = {
-        "schema": "urn:ata-protocol:schema:contract:0",
-        "scope": UNIT,
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": UNIT,
         "version": 1,
         "compare": {"key_order": True, "messages": False},
         "rules": rules,

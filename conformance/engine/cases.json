@@ -1,5 +1,5 @@
 {
-  "$comment": "Conformance vectors for the Scenario Engine request and reply protocol (ADR-018, urn:ata-protocol:schema:engine-request:0). Requests must exclude baselines, expectations, held-out labels, and comparison policy. Replies must be either an ok object with observations/failures (no unassigned/duplicate failure IDs and no scenario with both observations and a failure) or a structured command error.",
+  "$comment": "Conformance vectors for the Scenario Engine request and reply protocol (ADR-018, urn:ata-protocol:schema:engine-request:0). Requests must exclude baselines, expectations, hidden labels, and comparison policy. Replies must be either an ok object with observations/failures (no unassigned/duplicate failure IDs and no scenario with both observations and a failure) or a structured command error.",
   "requests": [
     {
       "name": "valid batch request on original side",

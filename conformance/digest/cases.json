@@ -81,58 +81,58 @@
     {
       "name": "contract version and expectation normalize; metadata stays opaque",
       "format": "contract",
-      "input": "{\"version\":1e0,\"scope\":\"unit\",\"schema\":\"urn:ata-protocol:schema:contract:0\",\"rules\":{\"rule\":{\"selector\":{\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"path\":\"done:$.result.ok\"},\"expected\":{\"result\":{\"ok\":{\"$bool\":true},\"x-note\":{\"$int\":\"07\"}}},\"category\":\"must-change\"}},\"compare\":{\"messages\":true,\"key_order\":true},\"x-contract\":{\"expected\":{\"$bool\":true}}}",
-      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":true},\"rules\":{\"rule\":{\"category\":\"must-change\",\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$.result.ok\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1,\"x-contract\":{\"expected\":{\"$bool\":true}}}",
-      "digest": "sha256:789c590303708fd9143605427bcaaa16aecdf01b9d298eb1c0027cefa11b8055"
+      "input": "{\"version\":1e0,\"unit\":\"unit\",\"schema\":\"urn:ata-protocol:schema:contract:1\",\"rules\":{\"rule\":{\"selector\":{\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"path\":\"done:$.result.ok\"},\"expected\":{\"result\":{\"ok\":{\"$bool\":true},\"x-note\":{\"$int\":\"07\"}}},\"category\":\"must-change\"}},\"compare\":{\"messages\":true,\"key_order\":true},\"x-contract\":{\"expected\":{\"$bool\":true}}}",
+      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":true},\"rules\":{\"rule\":{\"category\":\"must-change\",\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$.result.ok\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1,\"x-contract\":{\"expected\":{\"$bool\":true}}}",
+      "digest": "sha256:af7a7d525767952d77e13d6205addd3e0ae7a9de081692aad8401ac9fc33eeb7"
     },
     {
       "name": "opaque rule metadata must use plain numbers",
       "format": "contract",
-      "input": "{\"version\":1,\"scope\":\"unit\",\"schema\":\"urn:ata-protocol:schema:contract:0\",\"rules\":{\"rule\":{\"selector\":{\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"path\":\"done:$.result.ok\"},\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"category\":\"must-change\",\"x-extra\":{\"expected\":{\"$float\":1e22}}}},\"compare\":{\"messages\":true,\"key_order\":true}}",
+      "input": "{\"version\":1,\"unit\":\"unit\",\"schema\":\"urn:ata-protocol:schema:contract:1\",\"rules\":{\"rule\":{\"selector\":{\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"path\":\"done:$.result.ok\"},\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"category\":\"must-change\",\"x-extra\":{\"expected\":{\"$float\":1e22}}}},\"compare\":{\"messages\":true,\"key_order\":true}}",
       "valid": false
     },
     {
       "name": "may-differ rule with non-root path and no expected",
       "format": "contract",
-      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"note\":{\"category\":\"may-differ\",\"selector\":{\"path\":\"done:$.result.ok{\\\"note\\\"}\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1.0}",
-      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"note\":{\"category\":\"may-differ\",\"selector\":{\"path\":\"done:$.result.ok{\\\"note\\\"}\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
-      "digest": "sha256:a0a2349663570ac69db0402ddf179a2adf6c9ab8ee5e1ecf3bc91c73df15af4c"
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"note\":{\"category\":\"may-differ\",\"selector\":{\"path\":\"done:$.result.ok{\\\"note\\\"}\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1.0}",
+      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"note\":{\"category\":\"may-differ\",\"selector\":{\"path\":\"done:$.result.ok{\\\"note\\\"}\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1}",
+      "digest": "sha256:a73074e64e8805918fc2c0f1ad6799925f89d6d0f9753ad7880b9ae40170112a"
     },
     {
       "name": "may-differ rule with root path is rejected",
       "format": "contract",
-      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"may-differ\",\"selector\":{\"path\":\"done:$\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"may-differ\",\"selector\":{\"path\":\"done:$\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1}",
       "valid": false
     },
     {
       "name": "may-differ rule carrying expected is rejected",
       "format": "contract",
-      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"may-differ\",\"expected\":{\"result\":{\"ok\":1}},\"selector\":{\"path\":\"done:$.result.ok\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"may-differ\",\"expected\":{\"result\":{\"ok\":1}},\"selector\":{\"path\":\"done:$.result.ok\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1}",
       "valid": false
     },
     {
       "name": "new-requirement rule with scenario, root path and normalized expectation",
       "format": "contract",
-      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"req\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":{\"$bool\":true},\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
-      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"req\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
-      "digest": "sha256:07eaeb58ff096856778ae2c22ee015a9f3d27a961781eb6436503ad1c2e6db67"
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"req\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":{\"$bool\":true},\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1}",
+      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"req\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":true,\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1}",
+      "digest": "sha256:5cabeebd4d81f6a34f8c6b4f065f42003c35c6d0d16d8ebb12c5d639945c0bc6"
     },
     {
       "name": "new-requirement rule without scenario is rejected",
       "format": "contract",
-      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":true}},\"selector\":{\"path\":\"done:$\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":true}},\"selector\":{\"path\":\"done:$\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1}",
       "valid": false
     },
     {
       "name": "new-requirement rule with non-root path is rejected",
       "format": "contract",
-      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":true}},\"selector\":{\"path\":\"done:$.result.ok\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":true}},\"selector\":{\"path\":\"done:$.result.ok\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1}",
       "valid": false
     },
     {
       "name": "new-requirement rule without expected is rejected",
       "format": "contract",
-      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"new-requirement\",\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:0\",\"scope\":\"unit\",\"version\":1}",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"bad\":{\"category\":\"new-requirement\",\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"version\":1}",
       "valid": false
     }
   ]

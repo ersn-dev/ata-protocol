@@ -14,7 +14,7 @@ A tool is a logical unit defined by a manifest, not a single process. Its compon
 | Channel | Transport | Purpose |
 | --- | --- | --- |
 | Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, context contributions, diagnostics, planning, switching, and scenario engine / checker invocations. Requires no JSON-RPC server or SDK. |
-| Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by a Scenario Engine for scenario execution (`batch` or `sequence`). This is engine–driver traffic, not kernel-to-plugin traffic. |
+| Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by a Scenario Engine for scenario execution (`batch` or `sequence`). This is engine–driver traffic, not kernel-to-tool traffic. |
 | Agent front-end | MCP (Model Context Protocol) | Exposes read-only context (`ata_context`) and non-deciding migration operations to AI agents. Workflows may also call the public kernel and runtime APIs directly. |
 
 ---
@@ -139,7 +139,7 @@ The host invokes the selected engine once per side and scenario selection, using
   - Reject replies containing unassigned or repeated failure IDs, or any failure accompanied by observations for the same scenario.
   - A failed engine invocation leaves all its assigned points `not-run` ([Verification](verification.md)).
   - A valid reply covers every assigned scenario, but is not itself a completeness claim: every planned point of an assigned scenario without a usable record in that reply is `missing` (carrying the failure reason when the reply reports that scenario as failed).
-- **Confidentiality:** Engine requests must exclude baselines, expectations, held-out arm labels, pool provenance, and comparison policy.
+- **Confidentiality:** Engine requests must exclude baselines, expectations, hidden arm labels, pool provenance, and comparison policy.
 
 ### 4.2 Driver JSON-RPC 2.0 Transport
 
@@ -226,7 +226,7 @@ Workflows and MCP clients deliver migration context as a harness-independent JSO
 | `data` | Object keyed by source namespace (`"ata"` or `"tool:<name>"`). |
 
 - **Locations:** An observation `location` identifies the `scenario` (`scenario_id`), `observation` (point name), and `path` using the point-qualified path syntax in [Verification](verification.md). File locations and references are relative to the repository root.
-- **Projection and confidentiality:** ATA builds its portion of the envelope from the kernel's read-only visible projection and the relevant target workspace state after partitioning. Context and other agent-facing results must never expose unreleased held-out inputs, held-out observations, or references that resolve to them.
+- **Projection and confidentiality:** ATA builds its portion of the envelope from the kernel's read-only visible projection and the relevant target workspace state after partitioning. Context and other agent-facing results must never expose unreleased hidden inputs, hidden observations, or references that resolve to them.
 - **Tool integration:** When configured, the tool's `context` operation receives this ATA-constructed envelope as `context` and returns a contribution (Section 3.4). Tool contributions are merged into `items`, `text`, and `data` under `tool:<name>`; no tool contribution can replace or alter ATA's fields or items.
 - **Cross-harness determinism:** Identical logical inputs must produce the exact same canonical envelope bytes across harnesses. Harness identity, wall-clock timestamps, process IDs, and invocation details are never inputs to the envelope.
 

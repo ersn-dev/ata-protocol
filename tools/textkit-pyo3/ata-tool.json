@@ -45,7 +45,7 @@
     "default-codec": "../../drivers/python-function/codecs/default.py",
     "rust-anything-codec": "../../drivers/python-function/codecs/rust_anything.py",
     "textkit-pool": "pools/textkit.jsonl",
-    "textkit-heldout-pool": "pools/textkit-heldout.jsonl"
+    "textkit-hidden-pool": "pools/textkit-hidden.jsonl"
   },
   "x-original-files": {
     "textkit-init": "src/textkit/__init__.py",
@@ -54,6 +54,6 @@
   },
   "x-scenario-pools": {
     "textkit": "textkit-pool",
-    "textkit-heldout": "textkit-heldout-pool"
+    "textkit-hidden": "textkit-hidden-pool"
   }
 }

@@ -25,7 +25,7 @@ A corpus directory written by `write_corpus` holds:
 Standard library only. Usage:
 
     import_rust_anything.py CASES OUT_DIR --module NAME --import-root DIR [--source LABEL]
-    import_rust_anything.py --check-examples EXAMPLES_DIR CASES_1053 HELDOUT_DRAW
+    import_rust_anything.py --check-examples EXAMPLES_DIR CASES_1053 HIDDEN_DRAW
 """
 
 import argparse
@@ -471,7 +471,7 @@ def check_examples(examples_dir, cases, draw):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--check-examples", nargs=3, metavar=("EXAMPLES_DIR", "CASES_1053", "HELDOUT_DRAW"))
+    parser.add_argument("--check-examples", nargs=3, metavar=("EXAMPLES_DIR", "CASES_1053", "HIDDEN_DRAW"))
     parser.add_argument("cases", nargs="?")
     parser.add_argument("out_dir", nargs="?")
     parser.add_argument("--module")

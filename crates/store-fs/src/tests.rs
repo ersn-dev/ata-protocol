@@ -29,9 +29,9 @@ impl Workspace {
     }
 
     fn init(&self) -> Session {
-        let binding = |id: &str| RoleBinding {
-            plugin: "test".into(),
-            role: id.into(),
+        let binding = |id: &str| SideBinding {
+            tool: "test".into(),
+            side: id.into(),
         };
         self.store()
             .lock()
@@ -361,9 +361,9 @@ fn reinitializing_after_deleting_state_requires_removing_the_enrollment() {
     let local = ws.store().transaction().unwrap().local_paths().unwrap();
     fs::remove_dir_all(ws.root.join(".ata")).unwrap();
 
-    let binding = |id: &str| RoleBinding {
-        plugin: "test".into(),
-        role: id.into(),
+    let binding = |id: &str| SideBinding {
+        tool: "test".into(),
+        side: id.into(),
     };
     let err = ws
         .store()
@@ -421,9 +421,9 @@ fn altered_or_removed_session_cannot_bypass_enrollment_pin() {
         ws.store().lock().unwrap().session().unwrap_err().code,
         ErrorCode::InvalidStateFile
     );
-    let binding = |id: &str| RoleBinding {
-        plugin: "test".into(),
-        role: id.into(),
+    let binding = |id: &str| SideBinding {
+        tool: "test".into(),
+        side: id.into(),
     };
     assert_eq!(
         ws.store()
@@ -509,7 +509,7 @@ fn private_artifacts_persist_outside_checkout_and_reject_invalid_keys() {
     let local = tx.local_paths().unwrap();
 
     // Missing key returns None before the private directory even exists.
-    assert_eq!(tx.get_private("held-out.unit1".into()).unwrap(), None);
+    assert_eq!(tx.get_private("hidden.unit1".into()).unwrap(), None);
 
     // Random bytes produce requested lengths.
     let r1 = tx.random_bytes(32).unwrap();
@@ -520,11 +520,11 @@ fn private_artifacts_persist_outside_checkout_and_reject_invalid_keys() {
     assert!(tx.random_bytes(0).unwrap().is_empty());
 
     // Store private artifact and verify it lives outside .ata/ and never inside .ata/ or .ata/objects/.
-    let payload = r#"{"secret":"held-out-seed"}"#;
-    tx.put_private("held-out.unit_1".into(), payload.into())
+    let payload = r#"{"secret":"hidden-seed"}"#;
+    tx.put_private("hidden.unit_1".into(), payload.into())
         .unwrap();
     assert_eq!(
-        tx.get_private("held-out.unit_1".into()).unwrap().as_deref(),
+        tx.get_private("hidden.unit_1".into()).unwrap().as_deref(),
         Some(payload)
     );
     drop(tx);
@@ -532,12 +532,10 @@ fn private_artifacts_persist_outside_checkout_and_reject_invalid_keys() {
     // Persists across transactions and lives under local.private (outside the checkout).
     let tx2 = store.lock().unwrap();
     assert_eq!(
-        tx2.get_private("held-out.unit_1".into())
-            .unwrap()
-            .as_deref(),
+        tx2.get_private("hidden.unit_1".into()).unwrap().as_deref(),
         Some(payload)
     );
-    let stored_path = local.private.join("held-out.unit_1");
+    let stored_path = local.private.join("hidden.unit_1");
     assert!(stored_path.is_file());
     assert!(!stored_path.starts_with(&ws.root));
     #[cfg(unix)]
@@ -554,7 +552,7 @@ fn private_artifacts_persist_outside_checkout_and_reject_invalid_keys() {
     }
 
     // Nothing under .ata/ or .ata/objects/ contains the private artifact or its key.
-    assert!(!ws.path("held-out.unit_1").exists());
+    assert!(!ws.path("hidden.unit_1").exists());
     assert!(!ws.path("private").exists());
     assert!(!ws.path("objects").exists());
 

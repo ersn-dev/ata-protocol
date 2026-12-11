@@ -17,11 +17,11 @@ Only the kernel writes migration state. Every kernel write or validation-and-pub
 | --- | --- | --- |
 | `.ata/lock` | Advisory / OS lock file | Exclusive repository lock held during every kernel operation. Never commit to Git. |
 | `.ata/.gitattributes` | `* -text` | Written on initialization so checkouts on every platform preserve state file bytes without line-ending conversion. |
-| `.ata/session.json` | `urn:ata-protocol:schema:session:0` | Pins `repo_id` (128 random bits as 32 lowercase hex digits), the `source` and `target` side bindings, and target workspace `out`, all fixed at enrollment before discovery. Each side binding is `{plugin, role}`: `plugin` names the installed tool whose manifest serves that side, and `role` is the side's opaque ID, sent to tool operations as `session.original` and `session.target`. Hosts and tools never compare a side ID to a fixed value. A session pins exactly one target; another target is another session. `out` is repository-relative; after resolving symbolic links it must remain inside the repository and outside `.ata/`. An IDL is optional (ADR-017). Tool operations receive these pinned values ([Tool Protocol](tool-protocol.md)). |
+| `.ata/session.json` | `urn:ata-protocol:schema:session:1` | Pins `repo_id` (128 random bits as 32 lowercase hex digits), the `original` and `target` side bindings, and target workspace `out`, all fixed at enrollment before discovery. Each side binding is `{tool, side}`: `tool` names the installed tool whose manifest serves that side, and `side` is the side's opaque ID, sent to tool operations as `session.original` and `session.target`. Hosts and tools never compare a side ID to a fixed value. A session pins exactly one target; another target is another session. `out` is repository-relative; after resolving symbolic links it must remain inside the repository and outside `.ata/`. An IDL is optional (ADR-017). Tool operations receive these pinned values ([Tool Protocol](tool-protocol.md)). |
 | `.ata/objects/<64 hex>` | Immutable canonical JSON | Content-addressed JSON objects. Wire digests use `sha256:` plus 64 lowercase hex digits; the filename is the 64-digit hex part. Store and hash the canonical text of ADR-015 item 9. On read, an object whose bytes are not its canonical text, or whose SHA-256 differs from its address, fails with `invalid_state_file`. |
 | `.ata/log.jsonl` | `urn:ata-protocol:schema:log:0` | Append-only LF-delimited log and the sole authoritative history. Commit `.ata/session.json`, `.ata/log.jsonl`, and public `.ata/objects/` files with the port; never commit `.ata/lock` or temporary files. |
 
-**Withheld arm confidentiality:** Data that reveals a withheld arm must stay kernel-private, including artifacts reachable through baseline, contract, proposal, or object reads. Public inputs may have withheld membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
+**Hidden arm confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, contract, proposal, or object reads. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
 
 ---
 
@@ -62,8 +62,8 @@ The kernel addresses scenario, baseline, contract, plan, port observation, and r
 
 | Event | Semantics |
 | --- | --- |
-| `discover` | Commits the complete set of distinct opaque unit IDs returned for the pinned session, without an IDL. The latest trusted `discover` event determines the known scopes after restart. Rediscovery may remove a scope from that set, but does not erase its prior evidence. |
-| `record` | Publishes original evidence for one scope or a batch of distinct scopes (`unit`, `baseline` digest, and `approval` proposal ID when required). |
+| `discover` | Commits the complete set of distinct opaque unit IDs returned for the pinned session, without an IDL. The latest trusted `discover` event determines the known units after restart. Rediscovery may remove a unit from that set, but does not erase its prior evidence. |
+| `record` | Publishes original evidence for one unit or a batch of distinct units (`unit`, `baseline` digest, and `approval` proposal ID when required). |
 | `propose` | Records a `re-record`, `set-contract`, or `set-policy` proposal. The kernel allocates unique proposal IDs (`d-<n>`) under the lock. |
 | `approve` / `reject` | Records a user decision naming the proposal ID (`d-<n>`) and the canonical proposal-body digest (excluding `seq`, `prev`, and `sig`). |
 | `gate` | Records a verification gate attempt and its canonical report digest. |
@@ -103,11 +103,11 @@ History trust is lost when any of the following occurs:
 
 ### 5.1 Baseline Publication Rules
 
-- In a fresh enrollment, a scope's first baseline may be recorded without a separate approval.
-- After recovery, **the first baseline publication in each scope requires explicit user approval**, even if the damaged or truncated log shows no earlier baseline.
+- In a fresh enrollment, a unit's first baseline may be recorded without a separate approval.
+- After recovery, **the first baseline publication in each unit requires explicit user approval**, even if the damaged or truncated log shows no earlier baseline.
 - For any approval-required recording:
   1. The kernel stages the exact candidate baseline object without activating it.
-  2. A `re-record` proposal binds the scope, candidate digest, and the trusted `record` event `seq` being replaced (or `null` if none exists in the trusted suffix after recovery).
+  2. A `re-record` proposal binds the unit, candidate digest, and the trusted `record` event `seq` being replaced (or `null` if none exists in the trusted suffix after recovery).
   3. The local review displays the candidate and any available former baseline, clearly marking untrusted data or an unavailable former baseline.
   4. The subsequent `record` event must cite and consume that approval; under the lock, the kernel rechecks both the candidate digest and the previous `record` reference.
 - Every later replacement of a baseline uses the same approval rule, even when the candidate bytes are identical. No replay or passing comparison can substitute for this approval.
@@ -116,7 +116,7 @@ History trust is lost when any of the following occurs:
 ### 5.2 Baseline-Free Eligibility
 
 - An unavailable or untrusted baseline is **not** an absent baseline for `new-requirement`. After recovery, absence of a baseline from the remaining trusted log is also insufficient on its own.
-- For each scenario proposed as baseline-free in a recovered scope:
+- For each scenario proposed as baseline-free in a recovered unit:
   - That exact scenario must have a `new-requirement` rule in the candidate contract.
   - When approving that exact contract, the user must explicitly confirm treating the named scenario as baseline-free despite incomplete history.
 - If a historical baseline for the scenario is known to exist but is unavailable or unauthenticated, restore or adopt it instead; never reclassify it as absent.
@@ -128,20 +128,20 @@ History trust is lost when any of the following occurs:
 
 ### 6.1 Proposal and Scoping
 
-- Any user, tool, or agent may submit a candidate contract. The kernel validates the document, stores it immutably, and appends a `propose` event for `set-contract` containing `unit` (scope), `reason`, `prior_contract_digest` (`null` on first adoption), and `contract_digest`.
-- The `unit` is the opaque ID of the selected unit under the pinned session; the candidate contract's `scope` must equal it.
-- An exact scenario selector (`selector.scenario`) must resolve against the scenario and point declarations of either the scope's trusted baseline set or a stored scenario record whose address the proposal lists in `scenarios`; nothing else is in scope ([Verification](verification.md)).
+- Any user, tool, or agent may submit a candidate contract. The kernel validates the document, stores it immutably, and appends a `propose` event for `set-contract` containing `unit`, `reason`, `prior_contract_digest` (`null` on first adoption), and `contract_digest`.
+- The `unit` is the opaque ID of the selected unit under the pinned session; the candidate contract's `unit` must equal it.
+- An exact scenario selector (`selector.scenario`) must resolve against the scenario and point declarations of either the unit's trusted baseline set or a stored scenario record whose address the proposal lists in `scenarios`; nothing else is in scope ([Verification](verification.md)).
 - **Versioning:** First adoption in a trusted history has `prior_contract_digest: null` and may use any positive integer version. Every subsequent revision must increment the active version by exactly `1`. Changing comparison settings (`key_order`, `messages`) is a contract change just like changing a rule.
 
 ### 6.2 Local Review Requirements
 
 The local review presentation must show:
-- The scope, old and new contract digests, proposal digest, and field/rule diff.
+- The unit, old and new contract digests, proposal digest, and field/rule diff.
 - Flagged relaxations: relaxed comparison settings, added or widened `may-differ` permissions and `out-of-scope` exclusions, and removals or replacements that weaken assertions where detectable; show all assertion changes.
 - Warnings for: selectors covering every scenario at a point (omitting `scenario`), whole-point exclusions, permissions or exclusions covering a whole component or whole `result` branch, and selectors widened to an ancestor path.
 - Explicit notice that an `out-of-scope` exclusion also exempts its locations from baseline reproduction at the gate.
 - For initial adoption: the full contract document, all exceptions, and any disabled comparisons.
-- Public projections must never reveal held-out scenario IDs or grant access to private artifacts.
+- Public projections must never reveal hidden scenario IDs or grant access to private artifacts.
 
 ### 6.3 Decision Authority and Lifecycle
 
@@ -155,19 +155,19 @@ The local review presentation must show:
 
 ---
 
-## 7. Derived Scope Status (ADR-019)
+## 7. Derived Unit Status (ADR-019)
 
-Scope status is always derived from `.ata/log.jsonl` and current bindings, never read from a stored status field:
+Unit status is always derived from `.ata/log.jsonl` and current bindings, never read from a stored status field:
 
 | Status | Derivation Rule |
 | --- | --- |
-| `discovered` | Known scope (in latest trusted `discover`) without an active trusted baseline. |
-| `recorded` | Known scope with a trusted active baseline. |
-| `verified` | Only when the **latest** trusted `gate` event for the scope passed and still binds the current inputs, selection, baseline publications, and active approved contract (if any). |
+| `discovered` | Known unit (in latest trusted `discover`) without an active trusted baseline. |
+| `recorded` | Known unit with a trusted active baseline. |
+| `verified` | Only when the **latest** trusted `gate` event for the unit passed and still binds the current inputs, selection, baseline publications, and active approved contract (if any). |
 
 - **Non-vacuity:** A gate whose report evaluates no behavioral assertion (a `preserve` comparison against a baseline, a `must-change` expectation, or a `new-requirement` on a selected point) cannot pass.
-- An eligible baseline-free scope can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` permissions and `out-of-scope` exclusions alone do not qualify.
-- Unverifiable history, loss of trust in the contract a gate bound, a later failed gate, a replaced baseline, or any changed input binding prevents a scope from remaining `verified`.
+- An eligible baseline-free unit can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` permissions and `out-of-scope` exclusions alone do not qualify.
+- Unverifiable history, loss of trust in the contract a gate bound, a later failed gate, a replaced baseline, or any changed input binding prevents a unit from remaining `verified`.
 - Status outputs must report reasons, including when historical baselines or contracts exist on disk but are untrusted.
 
 ---

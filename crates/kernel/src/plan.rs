@@ -8,16 +8,16 @@ use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
 
 use crate::error;
 
-/// Build a baseline set from an original capture stream, requiring non-empty scope,
+/// Build a baseline set from an original capture stream, requiring non-empty unit,
 /// at least one scenario, no failures, and one usable observation per declared point.
 pub(super) fn build_baseline(
-    scope: String,
+    unit: String,
     revision: String,
     scenarios: Vec<Scenario>,
     reply: ExecutionReply,
 ) -> Result<BaselineSet, String> {
-    if scope.is_empty() {
-        return Err("baseline scope must not be empty".into());
+    if unit.is_empty() {
+        return Err("baseline unit must not be empty".into());
     }
     if scenarios.is_empty() {
         return Err("a baseline set needs at least one scenario".into());
@@ -66,7 +66,7 @@ pub(super) fn build_baseline(
         ));
     }
     Ok(BaselineSet {
-        scope,
+        unit,
         revision,
         scenarios,
         observations,
@@ -177,7 +177,7 @@ fn validate_x_scenarios(rules: &[Rule], scenarios: &[Scenario]) -> Result<(), St
     Ok(())
 }
 
-pub(super) fn validate_contract_in_scope(
+pub(super) fn validate_contract_for_unit(
     candidate: &Contract,
     baseline: Option<&BaselineSet>,
 ) -> Result<(), ApiError> {

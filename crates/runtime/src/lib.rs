@@ -19,7 +19,7 @@ use ata_types::{
     compare::CompareReport,
     json::{parse_strict, serde_json::Value as Json},
     protocol::RoleError,
-    state::{RoleBinding, Session, Store},
+    state::{Session, SideBinding, Store},
 };
 
 mod agent;
@@ -58,7 +58,7 @@ impl Runtime {
         let session = tool_session(
             &self.root,
             &self.workspace,
-            &self.session.source,
+            &self.session.original,
             &self.session.target,
         );
         if let Some(contribution) = self
@@ -68,7 +68,7 @@ impl Runtime {
                 envelope["unit"].as_str().expect("unit id").to_owned(),
                 envelope.clone(),
             )
-            .map_err(|err| role_error(&self.session.source, err))?
+            .map_err(|err| role_error(&self.session.original, err))?
         {
             context::merge(&mut envelope, contribution);
         }
@@ -163,12 +163,13 @@ pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
     }
     let workspace = workspace::resolve(
         &root,
-        &request.source,
+        &request.original,
         &request.target,
         &request.out,
         ErrorCode::InvalidRequest,
     )?;
-    let (mut kernel, original) = bind(store, &root, &request.source, &request.target, &workspace)?;
+    let (mut kernel, original) =
+        bind(store, &root, &request.original, &request.target, &workspace)?;
     let session = kernel.init(request)?.session;
     Ok(Runtime {
         kernel,
@@ -189,12 +190,12 @@ pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
     })?;
     let workspace = workspace::resolve(
         &root,
-        &session.source,
+        &session.original,
         &session.target,
         &session.out,
         ErrorCode::InvalidStateFile,
     )?;
-    let (kernel, original) = bind(store, &root, &session.source, &session.target, &workspace)?;
+    let (kernel, original) = bind(store, &root, &session.original, &session.target, &workspace)?;
     Ok(Runtime {
         kernel,
         original,
@@ -231,17 +232,17 @@ fn plan_in(
     })?;
     let out = workspace::resolve(
         root,
-        &session.source,
+        &session.original,
         &session.target,
         &session.out,
         ErrorCode::InvalidStateFile,
     )?;
-    let tool = load(&session.source, roots, allow_direct)?;
+    let tool = load(&session.original, roots, allow_direct)?;
     tool.plan(
-        tool_session(root, &out, &session.source, &session.target),
+        tool_session(root, &out, &session.original, &session.target),
         unit,
     )
-    .map_err(|err| role_error(&session.source, err))
+    .map_err(|err| role_error(&session.original, err))
 }
 
 fn repository(repo: PathBuf) -> Result<PathBuf, ApiError> {
@@ -254,32 +255,32 @@ fn repository(repo: PathBuf) -> Result<PathBuf, ApiError> {
 fn bind(
     store: FsStore,
     root: &Path,
-    source: &RoleBinding,
-    target: &RoleBinding,
+    original: &SideBinding,
+    target: &SideBinding,
     out: &Path,
 ) -> Result<(Kernel, Tool), ApiError> {
     let (roots, allow_direct) = tool_roots();
-    bind_in(store, root, source, target, out, &roots, allow_direct)
+    bind_in(store, root, original, target, out, &roots, allow_direct)
 }
 
 fn bind_in(
     store: FsStore,
     root: &Path,
-    source: &RoleBinding,
-    target: &RoleBinding,
+    original_binding: &SideBinding,
+    target: &SideBinding,
     out: &Path,
     roots: &[PathBuf],
     allow_direct: bool,
 ) -> Result<(Kernel, Tool), ApiError> {
-    let original = load(source, roots, allow_direct)?;
+    let original = load(original_binding, roots, allow_direct)?;
     let port;
-    let installed_target = if target.plugin == source.plugin {
+    let installed_target = if target.tool == original_binding.tool {
         &original
     } else {
         port = load(target, roots, allow_direct)?;
         &port
     };
-    let session = || tool_session(root, out, source, target);
+    let session = || tool_session(root, out, original_binding, target);
     let source_role = original.source(session());
     let target_role = installed_target.target(session());
     Ok((
@@ -297,14 +298,14 @@ fn bind_in(
 fn tool_session(
     root: &Path,
     out: &Path,
-    source: &RoleBinding,
-    target: &RoleBinding,
+    original: &SideBinding,
+    target: &SideBinding,
 ) -> ToolSession {
     ToolSession {
         root: root.to_owned(),
         out: out.to_owned(),
-        original: source.role.clone(),
-        target: target.role.clone(),
+        original: original.side.clone(),
+        target: target.side.clone(),
     }
 }
 
@@ -377,27 +378,27 @@ fn manifest_error(path: &Path, err: impl std::fmt::Display) -> RoleError {
     }
 }
 
-fn load(binding: &RoleBinding, roots: &[PathBuf], allow_direct: bool) -> Result<Tool, ApiError> {
-    let name = &binding.plugin;
+fn load(binding: &SideBinding, roots: &[PathBuf], allow_direct: bool) -> Result<Tool, ApiError> {
+    let name = &binding.tool;
     let path = find_manifest(name, roots, allow_direct)
         .map_err(|err| role_error(binding, err))?
         .ok_or_else(|| {
             role_error(
                 binding,
                 RoleError {
-                    message: format!("plugin {name:?} is not installed"),
+                    message: format!("tool {name:?} is not installed"),
                 },
             )
         })?;
     Tool::load(path, name.clone()).map_err(|err| role_error(binding, err))
 }
 
-fn role_error(binding: &RoleBinding, err: RoleError) -> ApiError {
+fn role_error(binding: &SideBinding, err: RoleError) -> ApiError {
     ApiError {
         code: ErrorCode::RoleFailure,
         message: format!(
-            "plugin {:?}, role {:?}: {}",
-            binding.plugin, binding.role, err.message
+            "tool {:?}, side {:?}: {}",
+            binding.tool, binding.side, err.message
         ),
     }
 }

@@ -1,6 +1,6 @@
 use std::{ffi::OsString, num::NonZeroU32, path::PathBuf};
 
-use ata_types::state::RoleBinding;
+use ata_types::state::SideBinding;
 use clap::{ArgGroup, Parser, Subcommand};
 
 #[derive(Parser)]
@@ -20,12 +20,12 @@ pub(crate) struct Args {
 pub(crate) enum Command {
     /// Set up a migration session.
     Init {
-        /// Installed source binding (PLUGIN:ROLE).
-        #[arg(long, value_parser = role_binding)]
-        source: RoleBinding,
-        /// Installed target binding (PLUGIN:ROLE).
-        #[arg(long, value_parser = role_binding)]
-        target: RoleBinding,
+        /// Installed original binding (TOOL:SIDE).
+        #[arg(long, value_parser = side_binding)]
+        original: SideBinding,
+        /// Installed target binding (TOOL:SIDE).
+        #[arg(long, value_parser = side_binding)]
+        target: SideBinding,
         /// Repository-relative target workspace.
         #[arg(long)]
         out: String,
@@ -83,13 +83,13 @@ pub(crate) enum Command {
     },
 }
 
-fn role_binding(input: &str) -> Result<RoleBinding, &'static str> {
-    let (plugin, role) = input
+fn side_binding(input: &str) -> Result<SideBinding, &'static str> {
+    let (tool, side) = input
         .split_once(':')
-        .filter(|(plugin, role)| !plugin.is_empty() && !role.is_empty())
-        .ok_or("expected PLUGIN:ROLE")?;
-    Ok(RoleBinding {
-        plugin: plugin.into(),
-        role: role.into(),
+        .filter(|(tool, side)| !tool.is_empty() && !side.is_empty())
+        .ok_or("expected TOOL:SIDE")?;
+    Ok(SideBinding {
+        tool: tool.into(),
+        side: side.into(),
     })
 }

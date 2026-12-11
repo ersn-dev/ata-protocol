@@ -2,20 +2,20 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { digestText, isDigest } from './digest.mjs';
 import { canonicalJSON, fields, isBoolean, isObject, isString, own, parse, plain, requireThat, unique } from './json.mjs';
 
-const sessionVersion = 'urn:ata-protocol:schema:session:0';
+const sessionVersion = 'urn:ata-protocol:schema:session:1';
 const seqNumber = (value) => Number.isSafeInteger(value) && value >= 1;
 const proposal = (value) => isString(value) && /^d-[1-9][0-9]*(?![\s\S])/u.test(value);
 const signature = (value) => isString(value) && /^hmac-sha256:[0-9a-f]{64}(?![\s\S])/u.test(value);
 const isPathPart = (part) => part !== '' && part !== '..' && !/[\\:\u0000/]/u.test(part);
 
 function session(record) {
-  fields(record, ['schema', 'repo_id', 'source', 'target', 'out']);
+  fields(record, ['schema', 'repo_id', 'original', 'target', 'out']);
   requireThat(record.schema === sessionVersion && isString(record.repo_id)
     && /^[a-f0-9]{32}(?![\s\S])/u.test(record.repo_id), 'invalid session identity');
-  for (const role of [record.source, record.target]) {
-    fields(role, ['plugin', 'role']);
-    requireThat(Object.values(role).every((value) => isString(value) && value !== '.' && isPathPart(value)),
-      'invalid plugin/role selector');
+  for (const side of [record.original, record.target]) {
+    fields(side, ['tool', 'side']);
+    requireThat(Object.values(side).every((value) => isString(value) && value !== '.' && isPathPart(value)),
+      'invalid tool/side selector');
   }
   requireThat(isString(record.out), 'invalid out path');
   const parts = record.out.split('/');
