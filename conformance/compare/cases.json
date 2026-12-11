@@ -157,7 +157,8 @@
     "version": 1,
     "compare": {
      "key_order": false,
-     "messages": false
+     "messages": false,
+     "error_native": false
     },
     "rules": {}
    },
@@ -1121,7 +1122,8 @@
     "version": 1,
     "compare": {
      "key_order": false,
-     "messages": true
+     "messages": true,
+     "error_native": false
     },
     "rules": {}
    },
@@ -3771,6 +3773,239 @@
     "unapplied": [
      "unused"
     ],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "error native names default to compared and accept may-differ",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         2
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         3
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "error": {
+        "kind": "error",
+        "native": "ValueError"
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "error": {
+        "kind": "error",
+        "native": "ValueError"
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "error": {
+        "kind": "error",
+        "native": "ValueError"
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
+    "version": 1,
+    "compare": {
+     "key_order": true,
+     "messages": true
+    },
+    "rules": {
+     "allow-go-native": {
+      "category": "may-differ",
+      "selector": {
+       "scenario": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+       "path": "after-call:$.result.error.native"
+      }
+     }
+    }
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "error": {
+         "kind": "error",
+         "native": "TypeError"
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "error": {
+         "kind": "error"
+        }
+       }
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "error": {
+         "kind": "error",
+         "native": "*main.pyErr"
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.error.native",
+          "kind": "error_kind",
+          "expected": "\"ValueError\"",
+          "actual": "\"TypeError\""
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.error.native",
+          "kind": "error_kind",
+          "expected": "\"ValueError\""
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:fe9198f0b2131b98224ce238a695b763202e94494abef17654c1d7afe1a09ac3",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "may-differ",
+        "rule_id": "allow-go-native",
+        "path": "after-call:$.result.error.native",
+        "status": "differs-as-allowed",
+        "differences": [
+         {
+          "path": "after-call:$.result.error.native",
+          "kind": "error_kind",
+          "expected": "\"ValueError\"",
+          "actual": "\"*main.pyErr\""
+         }
+        ]
+       },
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
     "warnings": 0
    }
   }

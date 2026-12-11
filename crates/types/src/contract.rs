@@ -54,15 +54,19 @@ pub struct CompareSettings {
     pub key_order: bool,
     /// Whether error messages are compared.
     pub messages: bool,
+    /// Whether `result.error.native` is compared.
+    pub error_native: bool,
 }
 
 impl Default for CompareSettings {
     /// The settings used when a unit has no approved contract: the strictest ones (entry
-    /// order and error messages compared). Only an approved contract can relax them.
+    /// order, error native names, and error messages compared). Only an approved contract can
+    /// relax them.
     fn default() -> Self {
         Self {
             key_order: true,
             messages: true,
+            error_native: true,
         }
     }
 }
@@ -106,6 +110,8 @@ pub enum Segment {
     Error,
     /// `.kind` below `.error`.
     Kind,
+    /// `.native` below `.error`.
+    Native,
     /// `.message` below `.error`.
     Message,
     /// `[n]`: a list index.
@@ -175,6 +181,7 @@ pub fn push_segment(out: &mut String, segment: &Segment) {
         Segment::Ok => out.push_str(".ok"),
         Segment::Error => out.push_str(".error"),
         Segment::Kind => out.push_str(".kind"),
+        Segment::Native => out.push_str(".native"),
         Segment::Message => out.push_str(".message"),
         Segment::Index(index) => write!(out, "[{index}]").expect("writing to a string"),
         Segment::Key(key) => {
@@ -216,6 +223,7 @@ fn next_segment<'a>(before: &[Segment], rest: &'a str) -> Result<(Segment, &'a s
                 let end = tail.find(['.', '[', '{']).unwrap_or(tail.len());
                 match &tail[..end] {
                     "kind" => Ok((Segment::Kind, &tail[end..])),
+                    "native" => Ok((Segment::Native, &tail[end..])),
                     "message" => Ok((Segment::Message, &tail[end..])),
                     other => Err(format!("error has no member {other:?}")),
                 }
@@ -268,6 +276,8 @@ pub(crate) enum Node<'a> {
     Value(&'a Value),
     /// An error kind.
     Kind(&'a str),
+    /// A native error name, possibly absent on that error.
+    Native(Option<&'a str>),
     /// An error message, possibly absent on that error.
     Message(Option<&'a str>),
 }
@@ -283,6 +293,8 @@ pub enum Selected {
     Value(Value),
     /// An error kind.
     Kind(String),
+    /// A native error name; `None` when that error has no `native` field.
+    Native(Option<String>),
     /// An error message; `None` when that error has no message (absent, not empty).
     Message(Option<String>),
 }
@@ -307,6 +319,7 @@ pub fn select(
         Node::Outcome(outcome) => Selected::Outcome(outcome.clone()),
         Node::Value(value) => Selected::Value(value.clone()),
         Node::Kind(kind) => Selected::Kind(kind.to_owned()),
+        Node::Native(native) => Selected::Native(native.map(str::to_owned)),
         Node::Message(message) => Selected::Message(message.map(str::to_owned)),
     }))
 }
@@ -342,6 +355,7 @@ pub(crate) fn resolve<'a>(observation: &'a Observation, segments: &[Segment]) ->
         return match rest {
             [] => Some(Node::Outcome(outcome)),
             [Segment::Kind] => Some(Node::Kind(&info.kind)),
+            [Segment::Native] => Some(Node::Native(info.native.as_deref())),
             [Segment::Message] => Some(Node::Message(info.message.as_deref())),
             _ => None,
         };
@@ -472,16 +486,23 @@ impl Contract {
                 .get("compare")
                 .ok_or_else(|| error("$", "missing compare"))?,
         )?;
-        fields(compare, &["key_order", "messages"], true)?;
+        fields(compare, &["key_order", "messages", "error_native"], true)?;
         let flag = |name: &str| {
             compare
                 .get(name)
                 .and_then(Json::as_bool)
                 .ok_or_else(|| error("$.compare", format!("{name} must be a boolean")))
         };
+        let error_native = match compare.get("error_native") {
+            None => true,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| error("$.compare", "error_native must be a boolean"))?,
+        };
         let compare = CompareSettings {
             key_order: flag("key_order")?,
             messages: flag("messages")?,
+            error_native,
         };
         let mut rules = Vec::new();
         for (id, rule) in object(
@@ -587,6 +608,9 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
     if path.segments.last() == Some(&Segment::Message) && !settings.messages {
         return Err("a message selector is invalid while messages are not compared".into());
     }
+    if path.segments.last() == Some(&Segment::Native) && !settings.error_native {
+        return Err("a native selector is invalid while error_native is not compared".into());
+    }
     if category == Category::MayDiffer && path.segments.is_empty() {
         return Err("may-differ cannot select a whole point root".into());
     }
@@ -603,7 +627,7 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
                 return Err("expected observation must not be empty".into());
             }
             match select(&observation, &path.segments) {
-                Ok(Some(Selected::Message(None))) | Ok(None) => {
+                Ok(Some(Selected::Native(None) | Selected::Message(None))) | Ok(None) => {
                     return Err("the asserted path does not resolve in expected".into());
                 }
                 Err(ambiguous) => {

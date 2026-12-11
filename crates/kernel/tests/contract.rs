@@ -3802,3 +3802,44 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
     h.gate();
     assert_eq!(partition_keys(&h).len(), 2);
 }
+
+#[test]
+fn contract_review_notes_error_native_relaxation_and_rejects_native_selector_when_disabled() {
+    let mut h = Harness::new();
+    h.record();
+
+    let invalid = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": UNIT,
+        "version": 1,
+        "compare": {"key_order": true, "messages": true, "error_native": false},
+        "rules": {
+            "native-rule": {
+                "category": "may-differ",
+                "selector": {"path": "rejected:$.result.error.native"}
+            }
+        }
+    });
+    let err = h.propose(&invalid.to_string()).unwrap_err();
+    assert!(err.message.contains("native selector"), "{err:?}");
+
+    let relaxed = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": UNIT,
+        "version": 1,
+        "compare": {"key_order": true, "messages": true, "error_native": false},
+        "rules": {}
+    });
+    let id = h.propose(&relaxed.to_string()).unwrap();
+    let review = h
+        .kernel
+        .proposal(ProposalRequest { proposal: id })
+        .unwrap()
+        .review
+        .join("\n");
+    assert!(review.contains("error_native true -> false"), "{review}");
+    assert!(
+        review.contains("relaxed: native error names are no longer compared"),
+        "{review}"
+    );
+}

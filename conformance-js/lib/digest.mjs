@@ -72,9 +72,13 @@ function contract(document) {
   requireThat(document.schema === 'urn:ata-protocol:schema:contract:1'
     && isString(document.unit) && document.unit.length > 0
     && Number.isSafeInteger(document.version) && document.version >= 1, 'invalid contract');
-  fixed(document.compare, ['key_order', 'messages']);
-  requireThat(isBoolean(document.compare.key_order) && isBoolean(document.compare.messages),
-    'invalid comparison settings');
+  fixed(document.compare, ['key_order', 'messages'], ['error_native']);
+  requireThat(
+    isBoolean(document.compare.key_order)
+      && isBoolean(document.compare.messages)
+      && (!own(document.compare, 'error_native') || isBoolean(document.compare.error_native)),
+    'invalid comparison settings',
+  );
   requireThat(isObject(document.rules), 'expected contract rules');
   for (const [id, rule] of Object.entries(document.rules)) {
     requireThat(name(id), 'invalid rule id');

@@ -24,7 +24,8 @@
       "required": ["key_order", "messages"],
       "properties": {
         "key_order": {"type": "boolean"},
-        "messages": {"type": "boolean"}
+        "messages": {"type": "boolean"},
+        "error_native": {"type": "boolean"}
       },
       "patternProperties": {"^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true},
       "additionalProperties": false

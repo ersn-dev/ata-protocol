@@ -23,6 +23,7 @@ fn selector_cases() {
                     Segment::Ok => json!({"member": "ok"}),
                     Segment::Error => json!({"member": "error"}),
                     Segment::Kind => json!({"member": "kind"}),
+                    Segment::Native => json!({"member": "native"}),
                     Segment::Message => json!({"member": "message"}),
                     Segment::Index(n) => json!({"index": n}),
                     Segment::Key(text) => json!({"key": text}),

@@ -215,7 +215,7 @@ fn approve_kind_only_contract(kernel: &mut Kernel, unit: &str) {
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": unit,
         "version": 1,
-        "compare": {"key_order": true, "messages": false},
+        "compare": {"key_order": true, "messages": false, "error_native": false},
         "rules": {}
     });
     let proposal = api
