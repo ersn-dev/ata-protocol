@@ -12,7 +12,7 @@ use ata_kernel::Kernel;
 use ata_types::api::*;
 use ata_types::json::{canonical_json, digest, serde_json::json};
 use ata_types::protocol::{
-    Check, ComponentIdentity, EvidenceItem, EvidenceStatus, Recording, RoleError, RoleIdentity,
+    ComponentIdentity, EvidenceItem, EvidenceStatus, Recording, RoleError, RoleIdentity,
     SourceRole, TargetRole, VerifierCheckRequest,
 };
 use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
@@ -276,7 +276,6 @@ impl SourceRole for Source {
             plugin: "test".into(),
             version: "1".into(),
             role: "original".into(),
-            checks: Vec::new(),
             observes: Vec::new(),
         }
     }
@@ -346,7 +345,6 @@ struct Target {
     values: Rc<RefCell<Values>>,
     extra_port: Rc<RefCell<BTreeMap<(String, String), Observation>>>,
     port: Rc<RefCell<Port>>,
-    check: Option<Check>,
     run_calls: Rc<RefCell<Vec<Vec<String>>>>,
     verifiers: Rc<RefCell<Vec<ComponentIdentity>>>,
     verifiers_error: Rc<RefCell<Option<String>>>,
@@ -360,7 +358,6 @@ impl TargetRole for Target {
             plugin: "test".into(),
             version: "1".into(),
             role: "port".into(),
-            checks: self.check.iter().map(|check| check.id.clone()).collect(),
             observes: vec!["result".into()],
         }
     }
@@ -472,9 +469,6 @@ impl TargetRole for Target {
         }
         Ok(out)
     }
-    fn check(&mut self, _unit: String, _revision: String) -> Result<Vec<Check>, RoleError> {
-        Ok(self.check.iter().cloned().collect())
-    }
     fn verifiers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
         if let Some(message) = self.verifiers_error.borrow().as_ref() {
             return Err(RoleError {
@@ -522,10 +516,6 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
-        Self::with_target_check(None)
-    }
-
-    fn with_target_check(check: Option<Check>) -> Self {
         let store = MemoryStore::default();
         let original = Rc::new(RefCell::new(original_values()));
         let original_rejected = Rc::new(RefCell::new(None));
@@ -558,7 +548,6 @@ impl Harness {
                 values: ported.clone(),
                 extra_port: extra_port.clone(),
                 port: port.clone(),
-                check,
                 run_calls: run_calls.clone(),
                 verifiers: verifiers.clone(),
                 verifiers_error: verifiers_error.clone(),
@@ -876,24 +865,6 @@ fn one_and_multi_point_scenarios_share_the_gate_and_status_path() {
     assert_eq!(report.points.len(), 4);
     assert_eq!(report.assertions(), 4);
     assert_eq!(h.status().status, UnitStatus::Verified);
-}
-
-#[test]
-fn failed_named_target_check_refuses_an_otherwise_matching_port() {
-    let mut h = Harness::with_target_check(Some(Check {
-        id: "format".into(),
-        passed: false,
-        detail: Some("duplicate member in target output".into()),
-    }));
-    h.record();
-    let gate = h.gate();
-    assert_eq!(gate.event.counts["match"], 4);
-    assert!(!gate.event.passed);
-    assert_eq!(
-        gate.event.reasons,
-        ["check \"format\" failed: duplicate member in target output"]
-    );
-    assert_eq!(h.status().status, UnitStatus::Recorded);
 }
 
 #[test]
@@ -2455,7 +2426,6 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
             values: h.ported.clone(),
             extra_port: h.extra_port.clone(),
             port: h.port.clone(),
-            check: None,
             run_calls: h.run_calls.clone(),
             verifiers: h.verifiers.clone(),
             verifiers_error: h.verifiers_error.clone(),

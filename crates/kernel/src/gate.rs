@@ -320,33 +320,6 @@ impl Kernel {
         if !attempt.reasons().is_empty() {
             return;
         }
-
-        let mut required = self.target.identity().checks;
-        if !required.is_empty() {
-            match self.target.check(unit.to_owned(), revision.clone()) {
-                Err(err) => return attempt.reason(role("target.check", err).to_string()),
-                Ok(mut checks) => {
-                    required.sort_unstable();
-                    checks.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-                    if required.windows(2).any(|pair| pair[0] == pair[1])
-                        || !checks.iter().map(|check| &check.id).eq(required.iter())
-                    {
-                        attempt.reason("target checks did not match the required check ids");
-                    } else {
-                        for check in checks.into_iter().filter(|check| !check.passed) {
-                            let detail = check
-                                .detail
-                                .as_deref()
-                                .map_or_else(String::new, |detail| format!(": {detail}"));
-                            attempt.reason(format!("check {:?} failed{detail}", check.id));
-                        }
-                    }
-                }
-            }
-        }
-        if !attempt.reasons().is_empty() {
-            return;
-        }
         if let Some(source_revision) = source_revision {
             match self.source.revision(unit.to_owned()) {
                 Ok(after) if after == source_revision => {}

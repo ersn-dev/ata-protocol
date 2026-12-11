@@ -41,7 +41,7 @@ use std::{path::PathBuf, sync::Arc};
 use ata_types::{
     json::serde_json::{Value as Json, json},
     protocol::{
-        Check, ComponentIdentity, EvidenceItem, Recording, RoleError, RoleIdentity, SourceRole,
+        ComponentIdentity, EvidenceItem, Recording, RoleError, RoleIdentity, SourceRole,
         TargetRole, VerifierCheckRequest,
     },
     scenario::{ExecutionReply, Scenario},
@@ -258,10 +258,6 @@ impl TargetRole for ToolTarget {
         self.replay(unit, revision, &scenarios).map_err(failure)
     }
 
-    fn check(&mut self, _unit: String, _revision: String) -> Result<Vec<Check>, RoleError> {
-        Ok(Vec::new())
-    }
-
     fn verifiers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
         self.manifest.verifiers().map_err(failure)
     }
@@ -454,7 +450,6 @@ fn identity(manifest: &Manifest, role: &str, observes: Vec<String>) -> RoleIdent
         plugin: manifest.name.clone(),
         version: manifest.version.clone(),
         role: role.to_owned(),
-        checks: Vec::new(),
         observes,
     }
 }
