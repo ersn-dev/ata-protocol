@@ -224,7 +224,7 @@ fn oversized_plan_reply_terminates_the_command() {
     .unwrap();
     let tool = Tool::load(path, "h11-calc".into()).unwrap();
     let plan = temp.path().join("plan.py");
-    let limit = crate::contribution::MAX_REPLY_BYTES;
+    let limit = crate::operation::MAX_REPLY_BYTES;
     let script = |extra| {
         format!(
             r#"

@@ -16,8 +16,6 @@ use ata_types::{
 
 use crate::wire;
 
-/// Raw stdout bound, including the wire envelope and any JSON whitespace/escaping.
-pub(crate) const MAX_REPLY_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_CONTEXT_BYTES: usize = 64 * 1024;
 
 const SEVERITIES: [&str; 3] = ["error", "warning", "info"];

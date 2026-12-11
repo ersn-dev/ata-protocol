@@ -42,6 +42,9 @@ use crate::{
 
 const SCHEMA: &str = "urn:ata-protocol:schema:engine-request:0";
 const TIMEOUT: Duration = Duration::from_secs(300);
+/// Raw stdout bound for one engine reply, which carries a whole selection's observations.
+/// Non-normative.
+pub(crate) const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const ATTEMPT_LOG_ENV: &str = "ATA_X_ATTEMPT_LOG";
 /// Reply member carrying the driver's `initialize` result (an `x-` extension of ADR-018).
 const NEGOTIATION: &str = "x-driver-initialize";
@@ -90,7 +93,7 @@ impl Invocation<'_> {
             None => process.env_remove(ATTEMPT_LOG_ENV),
         };
         let label = format!("engine {}", engine.name);
-        let output = operation::run(&mut process, &label, request, TIMEOUT, None)?;
+        let output = operation::run(&mut process, &label, request, TIMEOUT, MAX_REPLY_BYTES)?;
         let mut reply = manifest::reply(&label, &output)?;
         // When the engine forwards the driver's `initialize` result (`x-driver-initialize`),
         // apply the built-in exchange's negotiation check to it. The accepted ADR-018 protocol

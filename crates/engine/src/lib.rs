@@ -32,8 +32,11 @@ mod driver;
 mod engine_command;
 mod manifest;
 mod operation;
+mod process;
 mod sequence;
 mod wire;
+
+pub use process::ProcessTree;
 
 use std::{path::PathBuf, sync::Arc};
 

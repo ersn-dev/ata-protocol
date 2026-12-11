@@ -1,7 +1,7 @@
 use std::{
-    io::{BufRead, BufReader, BufWriter, Write},
+    io::{self, BufRead, BufReader, BufWriter, Write},
     path::Path,
-    process::{Child, Command},
+    process::Command,
     sync::mpsc::{self, Receiver, Sender},
     thread,
     time::{Duration, Instant},
@@ -15,7 +15,7 @@ use ata_types::{
     scenario::is_name,
 };
 
-use crate::wire;
+use crate::{ProcessTree, wire};
 
 /// The driver protocol negotiated for a declared execution shape.
 pub(crate) fn protocol(execution: &str) -> Option<&'static str> {
@@ -26,11 +26,15 @@ pub(crate) fn protocol(execution: &str) -> Option<&'static str> {
     }
 }
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// Bound on one JSON-RPC line from a driver, which may carry a whole batch's observations.
+/// Non-normative.
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+const POLL: Duration = Duration::from_millis(1);
 
 type Exchange = (Json, bool);
 
 pub(crate) struct Client {
-    child: Child,
+    tree: ProcessTree,
     requests: Sender<Exchange>,
     replies: Receiver<Result<Json, String>>,
     id: u64,
@@ -43,11 +47,10 @@ impl Client {
     }
 
     fn start_with_timeout(command: &mut Command, timeout: Duration) -> Result<Self, String> {
-        let mut child = command
-            .spawn()
+        let mut tree = ProcessTree::spawn(command)
             .map_err(|err| format!("cannot start driver {:?}: {err}", command.get_program()))?;
-        let mut stdin = BufWriter::new(child.stdin.take().expect("piped stdin"));
-        let mut stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let mut stdin = BufWriter::new(tree.stdin.take().expect("piped stdin"));
+        let mut stdout = BufReader::new(tree.stdout.take().expect("piped stdout"));
         let (requests, incoming) = mpsc::channel::<Exchange>();
         let (outgoing, replies) = mpsc::channel();
         if let Err(err) = thread::Builder::new()
@@ -63,11 +66,10 @@ impl Client {
                 }
             })
         {
-            wire::terminate(&mut child);
             return Err(format!("cannot start driver I/O: {err}"));
         }
         Ok(Self {
-            child,
+            tree,
             requests,
             replies,
             id: 0,
@@ -108,8 +110,8 @@ impl Client {
         })?;
         loop {
             match self
-                .child
-                .try_wait()
+                .tree
+                .try_finish()
                 .map_err(|err| format!("waiting for driver: {err}"))?
             {
                 Some(status) if status.success() => return Ok(()),
@@ -135,14 +137,14 @@ impl Client {
     }
 
     fn close(&mut self, method: &str, err: String) -> String {
-        wire::terminate(&mut self.child);
+        let _ = self.tree.terminate();
         format!("driver {method}: {err}")
     }
 
     fn exchange(&mut self, method: &str, params: Json) -> Result<Reply, String> {
         if self
-            .child
-            .try_wait()
+            .tree
+            .try_finish()
             .map_err(|err| err.to_string())?
             .is_some()
             && self.id != 0
@@ -155,15 +157,24 @@ impl Client {
         self.requests
             .send((request, method == "shutdown"))
             .map_err(|_| "driver I/O has closed".to_owned())?;
-        let reply = self
-            .replies
-            .recv_timeout(self.timeout)
-            .map_err(|err| match err {
-                mpsc::RecvTimeoutError::Timeout => {
-                    format!("driver call timed out after {:?}", self.timeout)
+        let start = Instant::now();
+        let reply = loop {
+            let left = self.timeout.saturating_sub(start.elapsed());
+            match self.replies.recv_timeout(left.min(POLL)) {
+                Ok(reply) => break reply?,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("driver I/O has closed".into());
                 }
-                mpsc::RecvTimeoutError::Disconnected => "driver I/O has closed".into(),
-            })??;
+                Err(mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
+                    return Err(format!("driver call timed out after {:?}", self.timeout));
+                }
+                // An exited driver's tree is killed, so a descendant holding stdout cannot
+                // keep the reply open until the deadline.
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    self.tree.try_finish().map_err(|err| err.to_string())?;
+                }
+            }
+        };
         decode_reply(reply, self.id)
     }
 }
@@ -214,12 +225,6 @@ pub(crate) fn negotiation(
     Ok(())
 }
 
-impl Drop for Client {
-    fn drop(&mut self) {
-        wire::terminate(&mut self.child);
-    }
-}
-
 fn exchange(
     stdin: &mut impl Write,
     stdout: &mut impl BufRead,
@@ -234,8 +239,7 @@ fn exchange(
         .and_then(|()| stdin.flush())
         .map_err(|err| format!("writing driver request: {err}"))?;
     line.clear();
-    if stdout
-        .read_until(b'\n', line)
+    if read_line(stdout, line, MAX_LINE_BYTES)
         .map_err(|err| format!("reading driver reply: {err}"))?
         == 0
     {
@@ -254,6 +258,28 @@ fn exchange(
         return Err("unexpected output after driver shutdown reply".into());
     }
     Ok(reply)
+}
+
+/// `read_until(b'\n')` that fails instead of buffering more than `limit` bytes.
+fn read_line(stdout: &mut impl BufRead, line: &mut Vec<u8>, limit: usize) -> io::Result<usize> {
+    loop {
+        let buffer = match stdout.fill_buf() {
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        let (take, done) = match buffer.iter().position(|&byte| byte == b'\n') {
+            Some(index) => (index + 1, true),
+            None => (buffer.len(), buffer.is_empty()),
+        };
+        if line.len() + take > limit {
+            return Err(io::Error::other(format!("line exceeds {limit} bytes")));
+        }
+        line.extend_from_slice(&buffer[..take]);
+        stdout.consume(take);
+        if done {
+            return Ok(line.len());
+        }
+    }
 }
 
 enum Reply {

@@ -112,6 +112,8 @@ fn port_json(report: &PortReport) -> Value {
                 "exit_code": exit_code,
                 "instruction_digest": attempt.instruction_digest,
                 "stderr": attempt.stderr,
+                "stderr_truncated": attempt.stderr_truncated,
+                "stderr_dropped_bytes": attempt.stderr_dropped_bytes,
             });
             if let Some(p) = provenance {
                 record["agent"] = json!({
@@ -158,6 +160,12 @@ fn show_port(report: &PortReport) {
                 "    stderr: {}",
                 String::from_utf8_lossy(&attempt.stderr).escape_debug()
             );
+            if attempt.stderr_truncated {
+                println!(
+                    "    stderr truncated: {} earlier bytes dropped",
+                    attempt.stderr_dropped_bytes
+                );
+            }
         }
     }
     show_comparison(&report.comparison);
