@@ -434,15 +434,25 @@ impl Kernel {
                 && scenario_ids
                     .iter()
                     .any(|id| attempt.held_out_ids.contains(id));
-            let Some(expected_identity) = known_verifiers.get(&spec.verifier) else {
+            let Some(expected_identity) = known_verifiers.get(&spec.verifier.name) else {
                 if prepared {
                     attempt.reason(format!(
                         "check {check_id:?} references unknown verifier {:?}",
-                        spec.verifier
+                        spec.verifier.name
                     ));
                 }
                 continue;
             };
+            // Never run a verifier the approved policy does not pin: an edited command could pass.
+            if expected_identity.digest != spec.verifier.digest {
+                if prepared {
+                    attempt.reason(format!(
+                        "check {check_id:?} pins verifier {:?} at {}, but the target declares {}",
+                        spec.verifier.name, spec.verifier.digest, expected_identity.digest
+                    ));
+                }
+                continue;
+            }
             let not_run_bound = || -> BTreeMap<String, String> {
                 kernel_bound
                     .iter()
@@ -469,7 +479,7 @@ impl Kernel {
             let request = VerifierCheckRequest {
                 check: check_id.clone(),
                 kind: spec.kind.clone(),
-                verifier: spec.verifier.clone(),
+                verifier: spec.verifier.name.clone(),
                 scenario_ids,
                 kernel_bound: kernel_bound.clone(),
                 bound_keys: spec.bound.clone(),

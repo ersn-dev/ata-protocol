@@ -193,6 +193,27 @@ print(json.dumps({'ok': {'artifacts': {
         }
     }
 
+    /// Rebind the saved session to the installed tools, as a new `ata` process does.
+    fn reopen(&self, session: Session) -> Runtime {
+        let (kernel, original) = bind_in(
+            FsStore::with_key_dir(self.root.clone(), self.key.clone()),
+            &self.root,
+            &session.source,
+            &session.target,
+            &self.out,
+            std::slice::from_ref(&self.tools),
+            false,
+        )
+        .unwrap();
+        Runtime {
+            kernel,
+            original,
+            session,
+            root: self.root.clone(),
+            workspace: self.out.clone(),
+        }
+    }
+
     fn run(&self) -> String {
         let mut kernel = self.bind("rust-pyo3");
         let units = kernel.discover().unwrap().units;
@@ -1119,6 +1140,23 @@ fn install_verifier_fixture(fixture: &Fixture, script_body: &str, capture: Optio
     fs::write(manifest_path, canonical_json(&manifest).unwrap()).unwrap();
 }
 
+/// The installed `port-checker` verifier pinned as a gate policy expects it.
+fn port_checker_pin(fixture: &Fixture) -> ata_types::json::serde_json::Value {
+    let tool = Tool::load(fixture.tools.join(TOOL).join(MANIFEST_FILE), TOOL.into()).unwrap();
+    let identity = tool
+        .target(ToolSession {
+            root: fixture.root.clone(),
+            out: fixture.out.clone(),
+            original: "original".into(),
+            target: "rust-pyo3".into(),
+        })
+        .verifiers()
+        .unwrap()
+        .remove(0);
+    assert_eq!(identity.name, "port-checker");
+    json!({"name": identity.name, "digest": identity.digest})
+}
+
 fn approve_policy(
     runtime: &mut Runtime,
     unit_id: &str,
@@ -1203,7 +1241,7 @@ fn held_out_and_configured_verifier_pass_with_disk_level_secrecy() {
         "checks": {
             "port-check": {
                 "kind": "x-port-check",
-                "verifier": "port-checker",
+                "verifier": port_checker_pin(&fixture),
                 "scenarios": "selection",
                 "bound": ["manifest", "baseline-set", "prepared.words"]
             }
@@ -1385,7 +1423,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
         "checks": {
             "lint": {
                 "kind": "x-lint",
-                "verifier": "port-checker",
+                "verifier": port_checker_pin(&fixture),
                 "scenarios": "selection",
                 "bound": ["manifest", "prepared.words"]
             }
@@ -1424,7 +1462,7 @@ fn passing_differential_external_check_never_clears_behavioral_mismatch() {
         "checks": {
             "ext-diff": {
                 "kind": "differential",
-                "verifier": "port-checker",
+                "verifier": port_checker_pin(&fixture),
                 "scenarios": "selection",
                 "bound": ["manifest", "baseline-set"]
             }
@@ -1473,21 +1511,23 @@ fn invalid_verifier_fails_gate_and_mutated_verifier_invalidates_verified() {
             units: Some(vec!["textkit".into()]),
         })
         .unwrap();
-    let policy = json!({
-        "schema": "urn:ata-protocol:schema:policy:0",
-        "scope": "textkit",
-        "version": 1,
-        "held_out": 2,
-        "checks": {
-            "port-check": {
-                "kind": "x-port-check",
-                "verifier": "port-checker",
-                "scenarios": "selection",
-                "bound": ["manifest", "prepared.words"]
+    let policy = |version: u64| {
+        json!({
+            "schema": "urn:ata-protocol:schema:policy:0",
+            "scope": "textkit",
+            "version": version,
+            "held_out": 2,
+            "checks": {
+                "port-check": {
+                    "kind": "x-port-check",
+                    "verifier": port_checker_pin(&fixture),
+                    "scenarios": "selection",
+                    "bound": ["manifest", "prepared.words"]
+                }
             }
-        }
-    });
-    approve_policy(&mut runtime, "textkit", &policy);
+        })
+    };
+    approve_policy(&mut runtime, "textkit", &policy(1));
 
     // Invalid verifier output fails the gate cleanly.
     let failed_gate = runtime.api().gate(unit("textkit")).unwrap();
@@ -1499,9 +1539,23 @@ fn invalid_verifier_fails_gate_and_mutated_verifier_invalidates_verified() {
     .unwrap();
     assert_eq!(failed_report["items"][0]["status"], "not-run");
 
-    // Restore valid verifier and pass the gate.
+    // Replacing the verifier after approval fails the gate without running it.
     let verifier_path = fixture.tools.join(TOOL).join("verifier.py");
     fs::write(&verifier_path, VERIFIER_SCRIPT_OK).unwrap();
+    let swapped_gate = runtime.api().gate(unit("textkit")).unwrap();
+    assert!(!swapped_gate.event.passed);
+    assert!(
+        swapped_gate
+            .event
+            .reasons
+            .iter()
+            .any(|r| r.starts_with("check \"port-check\" pins verifier \"port-checker\" at ")),
+        "{:?}",
+        swapped_gate.event.reasons
+    );
+
+    // Approving the new verifier identity passes the gate.
+    approve_policy(&mut runtime, "textkit", &policy(2));
     let passed_gate = runtime.api().gate(unit("textkit")).unwrap();
     assert!(passed_gate.event.passed, "{:?}", passed_gate.event.reasons);
     assert_eq!(
@@ -1599,5 +1653,66 @@ fn policy_update_invalidates_prior_passing_gate() {
             .any(|r| r.contains("policy changed since gate")),
         "{:?}",
         status.units[0].reasons
+    );
+}
+
+#[test]
+fn editing_verifier_command_after_approval_fails_gate() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new();
+    install_verifier_fixture(
+        &fixture,
+        r#"
+import json, sys
+sys.stdin.read()
+print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
+"#,
+        None,
+    );
+    let mut runtime = fixture.runtime("rust-pyo3");
+    runtime
+        .api()
+        .record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+    let policy = json!({
+        "schema": "urn:ata-protocol:schema:policy:0",
+        "scope": "textkit",
+        "version": 1,
+        "checks": {
+            "lint": {
+                "kind": "x-lint",
+                "verifier": port_checker_pin(&fixture),
+                "scenarios": "selection",
+                "bound": ["prepared.words"]
+            }
+        }
+    });
+    approve_policy(&mut runtime, "textkit", &policy);
+    assert!(!runtime.api().gate(unit("textkit")).unwrap().event.passed);
+    let session = runtime.session().clone();
+    drop(runtime);
+
+    // Swap the approved command for one that always passes; its files stay untouched.
+    let manifest_path = fixture.tools.join(TOOL).join(MANIFEST_FILE);
+    let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["components"]["verifiers"]["port-checker"]["command"] = json!([
+        "python3",
+        "-c",
+        "import sys; sys.stdin.read(); print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')"
+    ]);
+    fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
+
+    let mut runtime = fixture.reopen(session);
+    let gate = runtime.api().gate(unit("textkit")).unwrap();
+    assert!(!gate.event.passed);
+    assert!(
+        gate.event
+            .reasons
+            .iter()
+            .any(|r| r.starts_with("check \"lint\" pins verifier \"port-checker\" at ")),
+        "{:?}",
+        gate.event.reasons
     );
 }

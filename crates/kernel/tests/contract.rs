@@ -2624,13 +2624,13 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
         json!({
             "diff": {
                 "kind": "differential",
-                "verifier": "ext-diff",
+                "verifier": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
                 "scenarios": "selection",
                 "bound": ["policy", "baseline-set"]
             },
             "audit": {
                 "kind": "x-audit",
-                "verifier": "auditor",
+                "verifier": {"name": "auditor", "digest": digest("auditor-binary")},
                 "scenarios": [multi_id()],
                 "bound": ["policy"]
             }
@@ -2756,7 +2756,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
         json!({
             "diff": {
                 "kind": "differential",
-                "verifier": "ext-diff",
+                "verifier": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
                 "scenarios": [multi_id()],
                 "bound": ["policy"]
             }
@@ -3000,7 +3000,7 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
             json!({
                 "bad": {
                     "kind": "differential",
-                    "verifier": "ext-diff",
+                    "verifier": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
                     "scenarios": [missing_id],
                     "bound": ["policy"]
                 }
@@ -3307,7 +3307,7 @@ fn configured_checks_verification_and_negative_controls() {
             json!({
                 "diff-check": {
                     "kind": "differential",
-                    "verifier": "ext-diff",
+                    "verifier": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
                     "scenarios": "selection",
                     "bound": bound
                 }
@@ -3602,6 +3602,26 @@ fn configured_checks_verification_and_negative_controls() {
             .iter()
             .any(|r| r.contains("unknown verifier"))
     );
+
+    // 9. A verifier whose identity changed after approval is never run and fails the gate.
+    *h.verifiers.borrow_mut() = vec![ComponentIdentity {
+        digest: digest("always-pass-binary"),
+        ..verifier_id.clone()
+    }];
+    h.check_requests.borrow_mut().clear();
+    let swapped_gate = h.gate();
+    assert!(!swapped_gate.event.passed);
+    assert!(
+        swapped_gate.event.reasons.iter().any(|r| r
+            == &format!(
+                "check \"diff-check\" pins verifier \"ext-diff\" at {}, but the target declares {}",
+                verifier_id.digest,
+                digest("always-pass-binary")
+            )),
+        "{:?}",
+        swapped_gate.event.reasons
+    );
+    assert!(h.check_requests.borrow().is_empty());
 }
 
 #[test]

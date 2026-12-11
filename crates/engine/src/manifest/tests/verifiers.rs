@@ -189,17 +189,45 @@ fn verifiers_manifest_parsing_validation_and_sorted_identities() {
     assert_eq!(ids[1].name, "zeta");
     assert_eq!(ids[1].version, "1.0.0");
     let root = fixture.root();
+    let components = &base["components"]["verifiers"];
     assert_eq!(
         ids[0].digest,
-        wire::json_digest(&json!({"stub": byte_digest(&root.join("stub.py")).unwrap()})).unwrap()
+        wire::json_digest(&json!({
+            "entry": components["alpha"],
+            "files": {"stub": byte_digest(&root.join("stub.py")).unwrap()}
+        }))
+        .unwrap()
     );
     assert_eq!(
         ids[1].digest,
-        wire::json_digest(
-            &json!({"verifier-script": byte_digest(&root.join("verify.py")).unwrap()})
-        )
+        wire::json_digest(&json!({
+            "entry": components["zeta"],
+            "files": {"verifier-script": byte_digest(&root.join("verify.py")).unwrap()}
+        }))
         .unwrap()
     );
+
+    // Editing a verifier's configuration changes its identity digest and no other verifier's.
+    let edits: [(&str, Json); 5] = [
+        ("command", json!(["python3", "verify.py", "other.json"])),
+        ("slots", json!({"strict": false})),
+        ("inputs", json!({"files": ["helper"]})),
+        ("version", json!("1.0.1")),
+        ("x-owner", json!("other")),
+    ];
+    for (member, value) in edits {
+        let mut edited = base.clone();
+        edited["components"]["verifiers"]["zeta"][member] = value;
+        let edited_ids = fixture
+            .load(&edited)
+            .unwrap()
+            .target(fixture.session())
+            .verifiers()
+            .unwrap();
+        assert_eq!(edited_ids[0].digest, ids[0].digest, "{member}");
+        assert_ne!(edited_ids[1].digest, ids[1].digest, "{member}");
+    }
+    let target = fixture.load(&base).unwrap().target(fixture.session());
 
     // Changing a verifier's implementation file changes its identity digest.
     fixture.write(

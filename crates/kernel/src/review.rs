@@ -236,8 +236,8 @@ impl Kernel {
                 check.bound.join(", ")
             };
             format!(
-                "kind {} verifier {:?} scenarios {} bound [{}]",
-                check.kind, check.verifier, scenarios, bound
+                "kind {} verifier {:?} at {} scenarios {} bound [{}]",
+                check.kind, check.verifier.name, check.verifier.digest, scenarios, bound
             )
         };
         let before: BTreeMap<&str, &CheckPolicy> = prior
