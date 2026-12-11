@@ -30,6 +30,8 @@ mod workspace;
 pub use agent::CommandAgent;
 
 #[cfg(test)]
+mod go_tests;
+#[cfg(test)]
 mod h11_tests;
 #[cfg(test)]
 mod tool_tests;

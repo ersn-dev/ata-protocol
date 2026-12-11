@@ -121,6 +121,7 @@ the hypotheses they tested; [STATUS.md](../docs/STATUS.md) records the results.
 | Directory | Kind | Purpose |
 | --- | --- | --- |
 | [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 port of five `textkit` functions, verified through `drivers/python-function` (P1a). |
+| [`textkit-go`](textkit-go/) | Prototype integration | A Go port of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and source revision) through a tool-local Go driver that calls the binary `prepare` builds (P3). |
 | [`http-drafts`](http-drafts/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` contracts and frozen ports `k`, `p1`–`p6` (P4). |
 | [`h11-calc`](h11-calc/) | Prototype fixture | The smallest complete tool: pluggable scenario engines, `plan`, `port_artifact` binding, and dishonest-engine controls (P2a/H11). |
 | [`p1b-behaviors`](p1b-behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement` (P1b). |
