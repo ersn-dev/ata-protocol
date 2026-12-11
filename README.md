@@ -274,7 +274,7 @@ These results establish parts of the verification infrastructure. They do not ye
 
 - A finite set of scenarios cannot establish equivalence over every input; verification is only as good as its scenarios, observations, and comparison rules.
 - The runtime is not a sandbox. A component that can read recorded baselines can fabricate matching observations.
-- Held-out scenarios withhold the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#49](https://github.com/ersn-dev/ata-protocol/issues/49)) is in place.
+- Held-out scenarios withhold the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)) is in place.
 - Several parts of the accepted standard are not implemented yet (see the tables above and [STATUS.md](docs/STATUS.md)).
 
 ATA's goal is to make the basis and boundaries of verification explicit, not to make unconditional correctness guarantees.
@@ -289,6 +289,8 @@ cd ata-protocol
 cargo build --locked --workspace
 cargo run --bin ata -- --help
 ```
+
+`ata init` enrolls the checkout in a local authority directory outside it: `$XDG_DATA_HOME/ata`, by default `~/.local/share/ata`. The signing key, pinned history head, session pin and private gate data live in its `keys/`, `heads/`, `sessions/` and `private/` directories, each under the checkout's enrollment ID (the hex SHA-256 of the canonical checkout path). A moved or cloned checkout goes through `ata recover`. If `.ata/` was deleted, `ata` refuses to start a new session at the same path and names the enrollment: restore `.ata/`, or delete that enrollment's entries to start over.
 
 To let an MCP-capable agent drive a migration, register `ata-mcp` in its configuration:
 
