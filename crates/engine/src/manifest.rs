@@ -37,10 +37,10 @@ pub(crate) struct Manifest {
     path: PathBuf,
     directory: PathBuf,
     canonical_digest: String,
-    discover: Argv,
-    prepare: Argv,
-    plan: Option<Argv>,
-    context: Option<ContextOperation>,
+    discover: Operation,
+    prepare: Operation,
+    plan: Option<Operation>,
+    context: Option<Operation>,
     pub(crate) original: Driver,
     pub(crate) port: Driver,
     /// The selected scenario engine; `None` runs the built-in exchange.
@@ -52,7 +52,8 @@ pub(crate) struct Manifest {
     pools: BTreeMap<String, String>,
 }
 
-enum ContextOperation {
+/// A tool operation's composition mode (tool protocol §3.2). `Append` is valid for `context` only.
+enum Operation {
     Command(Argv),
     Refine { base: Argv, command: Argv },
     Append { base: Argv, path: PathBuf },
@@ -66,10 +67,15 @@ pub(crate) struct Driver {
     /// Observation components declared in the `observations` slot.
     pub(crate) observations: Vec<String>,
     command: Argv,
+    /// Implementation and input `files` keys; their bytes bind the side's revision.
     files: BTreeSet<String>,
+    /// Input `lock_files` keys.
+    locks: BTreeSet<String>,
+    /// Input prepared `artifacts` keys, resolved after `prepare` (port side only).
+    artifacts: BTreeSet<String>,
     pub(crate) slots: Json,
-    /// `initialize` bindings: this driver's files, resolved to absolute paths.
-    pub(crate) bindings: Json,
+    /// `initialize` bindings: resolved `files` and `lock_files`; `artifacts` are added at launch.
+    bindings: Json,
     env: BTreeMap<String, String>,
     /// `x-attempt-log`: the driver appends one record per scenario attempt to the file
     /// named by `ATA_X_ATTEMPT_LOG`, and a selected engine's reply is checked against it.
@@ -152,17 +158,24 @@ impl Manifest {
             &["context", "diagnose", "plan", "switch"],
             true,
         )?;
-        let discover = operation(&operations["discover"], &directory, &files, &locks)?;
-        let prepare = operation(&operations["prepare"], &directory, &files, &locks)?;
-        let plan = operations
-            .get("plan")
-            .map(|plan| operation(plan, &directory, &files, &locks))
-            .transpose()?;
-        let context = operations
-            .get("context")
-            .map(|entry| context_operation(entry, &directory, &files, &locks))
-            .transpose()
-            .map_err(|err| format!("context operation: {err}"))?;
+        for unsupported in ["diagnose", "switch"] {
+            if operations.contains_key(unsupported) {
+                return Err(format!(
+                    "operation {unsupported:?} is not implemented by this runtime"
+                ));
+            }
+        }
+        let operation = |name: &str| {
+            operations
+                .get(name)
+                .map(|entry| operation(entry, name == "context", &directory, &files, &locks))
+                .transpose()
+                .map_err(|err| format!("{name} operation: {err}"))
+        };
+        let discover = operation("discover")?.expect("required operation");
+        let prepare = operation("prepare")?.expect("required operation");
+        let plan = operation("plan")?;
+        let context = operation("context")?;
         let components = wire::fields(
             &fields["components"],
             &["drivers"],
@@ -186,13 +199,17 @@ impl Manifest {
             _ => return Err("components.engines and components.engine occur together".into()),
         };
         let drivers = wire::fields(&components["drivers"], &["original", "port"], &[], true)?;
-        let original = Driver::read(&drivers["original"], &directory, &files)
+        let original = Driver::read(&drivers["original"], &directory, &files, &locks)
             .map_err(|err| format!("original driver: {err}"))?;
-        let port = Driver::read(&drivers["port"], &directory, &files)
-            .map_err(|err| format!("port driver: {err}"))?;
-        if engine.is_some() && (original.execution != "batch" || port.execution != "batch") {
-            return Err("a selected engine requires batch execution on both drivers".into());
+        if !original.artifacts.is_empty() {
+            return Err("original driver: inputs cannot name prepared artifacts".into());
         }
+        // The baseline does not bind lock files yet, so the original driver cannot take any.
+        if !original.locks.is_empty() {
+            return Err("original driver: inputs cannot name lock_files".into());
+        }
+        let port = Driver::read(&drivers["port"], &directory, &files, &locks)
+            .map_err(|err| format!("port driver: {err}"))?;
         let originals = fields
             .get("x-original-files")
             .map(|value| bindings(value, None))
@@ -234,49 +251,35 @@ impl Manifest {
     }
 
     pub(crate) fn discover(&self, session: &Json) -> Result<Json, String> {
-        let reply = self.invoke("discover", &self.discover, session, None)?;
-        let result = wire::fields(&reply, &["units"], &[], true)?;
-        for unit in wire::list(&result["units"], "discovered units")? {
-            self.pool(wire::text(unit, "unit id")?)?;
-        }
+        let check = |reply: &Json| {
+            let result = wire::fields(reply, &["units"], &[], true)?;
+            for unit in wire::list(&result["units"], "discovered units")? {
+                self.pool(wire::text(unit, "unit id")?)?;
+            }
+            Ok(())
+        };
+        let request = operation_request("discover", session, None);
+        let reply = self.compose("discover", &self.discover, request, check)?;
+        check(&reply)?;
         Ok(reply)
     }
 
     pub(crate) fn prepare(&self, session: &Json, unit: &str) -> Result<PreparedOutput, String> {
-        let reply = self.invoke("prepare", &self.prepare, session, Some(unit))?;
-        let result = wire::fields(&reply, &["artifacts"], &["port_artifact"], true)?;
-        let artifacts = bindings(&result["artifacts"], None)?;
-        if artifacts.is_empty() {
-            return Err("prepare must return artifact file paths relative to out".into());
-        }
-        let port_artifact = match result.get("port_artifact") {
-            None => None,
-            Some(value) => {
-                let key = wire::text(value, "prepare port_artifact")?;
-                if !is_name(key) {
-                    return Err(format!("invalid prepare port_artifact name {key:?}"));
-                }
-                if !artifacts.contains_key(key) {
-                    return Err(format!(
-                        "prepare port_artifact {key:?} does not name a prepared artifact"
-                    ));
-                }
-                Some(key.to_owned())
-            }
-        };
-        Ok(PreparedOutput {
-            artifacts,
-            port_artifact,
-        })
+        let request = operation_request("prepare", session, Some(unit));
+        let check = |reply: &Json| prepared_output(reply).map(drop);
+        prepared_output(&self.compose("prepare", &self.prepare, request, check)?)
     }
 
-    /// Run the tool's `plan` operation and return its validated `ok` payload.
+    /// Run the tool's `plan` operation and return its `ok` payload, which the caller stamps.
     pub(crate) fn plan(&self, session: &Json, unit: &str) -> Result<Json, String> {
-        let command = self
+        let operation = self
             .plan
             .as_ref()
             .ok_or_else(|| format!("tool {:?} offers no plan operation", self.name))?;
-        self.invoke("plan", command, session, Some(unit))
+        let request = operation_request("plan", session, Some(unit));
+        self.compose("plan", operation, request, |output| {
+            contribution::validate("plan", output)
+        })
     }
 
     pub(crate) fn context(
@@ -291,22 +294,37 @@ impl Manifest {
         let session = session.operation_input()?;
         let request =
             json!({"operation":"context", "session":session, "unit":unit, "context":envelope});
-        let run = |command, request| self.invoke_request("context", command, request);
-        let payload = match context {
-            ContextOperation::Command(command) => run(command, request)?,
-            ContextOperation::Refine { base, command } => {
+        let payload = self.compose("context", context, request, |output| {
+            contribution::check_context_size(output)?;
+            contribution::validate("context", output)
+        })?;
+        contribution::check_context_size(&payload)?;
+        contribution::stamp(&self.name, "context", payload).map(Some)
+    }
+
+    /// Run an operation in its composition mode. `check` validates the default stage's
+    /// output before a refinement sees it; the caller validates the returned payload.
+    fn compose(
+        &self,
+        name: &str,
+        operation: &Operation,
+        request: Json,
+        check: impl Fn(&Json) -> Result<(), String>,
+    ) -> Result<Json, String> {
+        let run = |command, request| self.invoke_request(name, command, request);
+        match operation {
+            Operation::Command(command) => run(command, request),
+            Operation::Refine { base, command } => {
                 let output = run(base, request.clone())?;
-                contribution::check_context_size(&output)?;
-                contribution::validate_context(&output)?;
+                check(&output)?;
                 let mut refinement = request;
                 refinement["default_output"] = output;
-                run(command, refinement)?
+                run(command, refinement)
             }
-            ContextOperation::Append { base, path } => {
+            Operation::Append { base, path } => {
                 let body = read_append(path)?;
                 let mut output = run(base, request)?;
-                contribution::check_context_size(&output)?;
-                contribution::validate_context(&output)?;
+                check(&output)?;
                 output
                     .as_object_mut()
                     .expect("validated contribution")
@@ -315,25 +333,9 @@ impl Manifest {
                     .as_array_mut()
                     .expect("validated text array")
                     .push(body);
-                output
+                Ok(output)
             }
-        };
-        contribution::check_context_size(&payload)?;
-        contribution::stamp(&self.name, "context", payload).map(Some)
-    }
-
-    fn invoke(
-        &self,
-        operation: &str,
-        command: &Argv,
-        session: &Json,
-        unit: Option<&str>,
-    ) -> Result<Json, String> {
-        let mut request = json!({"operation":operation,"session":session});
-        if let Some(unit) = unit {
-            request["unit"] = json!(unit);
         }
-        self.invoke_request(operation, command, request)
     }
 
     fn invoke_request(
@@ -405,6 +407,32 @@ impl Manifest {
             .map(utf8)
             .collect::<Result<_, _>>()?;
         Ok((argv, utf8(self.directory.as_os_str())?))
+    }
+
+    /// The driver's `initialize` bindings, with its input artifacts resolved in `out`.
+    /// Only the port side has prepared artifacts; the original driver cannot declare any.
+    pub(crate) fn driver_bindings(
+        &self,
+        driver: &Driver,
+        prepared: Option<(&Path, &PreparedOutput)>,
+    ) -> Result<Json, String> {
+        let mut bindings = driver.bindings.clone();
+        if driver.artifacts.is_empty() {
+            return Ok(bindings);
+        }
+        let (out, prepared) = prepared.ok_or("driver input artifacts need a prepared port")?;
+        let base = canonicalize(out)?;
+        for key in &driver.artifacts {
+            let path = resolve_prepared_artifact(&base, prepared, key)?;
+            if !path.is_file() {
+                return Err(format!(
+                    "prepared artifact {} is missing or not a regular file",
+                    path.display()
+                ));
+            }
+            bindings["artifacts"][key] = json!(utf8_path(&path, key)?);
+        }
+        Ok(bindings)
     }
 
     pub(crate) fn ensure_current(&self) -> Result<(), String> {
@@ -650,11 +678,16 @@ fn require_empty(value: Option<&Json>, field: &str) -> Result<(), String> {
 }
 
 impl Driver {
-    fn read(json: &Json, directory: &Path, files: &Bindings) -> Result<Self, String> {
+    fn read(
+        json: &Json,
+        directory: &Path,
+        files: &Bindings,
+        locks: &Bindings,
+    ) -> Result<Self, String> {
         let fields = wire::fields(
             json,
-            &["name", "version", "execution", "command", "files", "slots"],
-            &[],
+            &["name", "version", "execution", "command", "files"],
+            &["slots", "inputs"],
             true,
         )?;
         let name = wire::text(&fields["name"], "driver name")?.to_owned();
@@ -663,13 +696,25 @@ impl Driver {
             return Err("expected a named driver with batch or sequence execution".into());
         }
         let version = wire::text(&fields["version"], "driver version")?.to_owned();
-        let (bound, resolved) = component_files(&fields["files"], files, "driver")?;
+        let (mut bound, mut resolved) = component_files(&fields["files"], files, "driver")?;
+        let inputs = match fields.get("inputs") {
+            None => Inputs::default(),
+            Some(inputs) => read_inputs(inputs, files, locks, "driver")?,
+        };
+        for key in inputs.files {
+            resolved.insert(key.clone(), json!(utf8_path(&files[&key], &key)?));
+            bound.insert(key);
+        }
+        let mut resolved_locks = Map::new();
+        for key in &inputs.lock_files {
+            resolved_locks.insert(key.clone(), json!(utf8_path(&locks[key], key)?));
+        }
         let command = Argv::read(
             &fields["command"],
             directory,
             bound.iter().map(|key| &files[key]),
         )?;
-        let slots = fields["slots"].clone();
+        let slots = fields.get("slots").cloned().unwrap_or_else(|| json!({}));
         let slots_map = slots.as_object().ok_or("driver slots must be an object")?;
         let mut observations = BTreeSet::new();
         if let Some(supported) = slots_map.get("observations") {
@@ -722,8 +767,10 @@ impl Driver {
             observations: observations.into_iter().map(str::to_owned).collect(),
             command,
             files: bound,
+            locks: inputs.lock_files,
+            artifacts: inputs.artifacts,
             slots,
-            bindings: json!({"files": resolved, "lock_files": {}, "artifacts": {}}),
+            bindings: json!({"files": resolved, "lock_files": resolved_locks, "artifacts": {}}),
             env,
             attempt_log,
             config_digest: wire::json_digest(json)?,
@@ -814,8 +861,8 @@ impl Verifier {
         let version = wire::text(&fields["version"], "verifier version")?.to_owned();
         let (bound, _) = component_files(&fields["files"], files, "verifier")?;
         let inputs = match fields.get("inputs") {
-            None => VerifierInputs::default(),
-            Some(inputs) => read_verifier_inputs(inputs, files, locks)?,
+            None => Inputs::default(),
+            Some(inputs) => read_inputs(inputs, files, locks, "verifier")?,
         };
         let command = Argv::read(
             &fields["command"],
@@ -855,8 +902,9 @@ impl Verifier {
     }
 }
 
+/// A component's declared `inputs` (tool protocol §2.2).
 #[derive(Default)]
-struct VerifierInputs {
+struct Inputs {
     files: BTreeSet<String>,
     lock_files: BTreeSet<String>,
     artifacts: BTreeSet<String>,
@@ -880,28 +928,21 @@ fn read_verifiers(
     Ok(map)
 }
 
-fn read_verifier_inputs(
+fn read_inputs(
     inputs: &Json,
     files: &Bindings,
     locks: &Bindings,
-) -> Result<VerifierInputs, String> {
+    component: &str,
+) -> Result<Inputs, String> {
     let fields = wire::fields(inputs, &[], &["files", "lock_files", "artifacts"], true)?;
-    let input_files = match fields.get("files") {
-        None => BTreeSet::new(),
-        Some(list) => input_names(list, "verifier input file binding", Some(files))?,
+    let names = |member: &str, what: &str, known: Option<&Bindings>| match fields.get(member) {
+        None => Ok(BTreeSet::new()),
+        Some(list) => input_names(list, &format!("{component} input {what} binding"), known),
     };
-    let input_locks = match fields.get("lock_files") {
-        None => BTreeSet::new(),
-        Some(list) => input_names(list, "verifier input lock_file binding", Some(locks))?,
-    };
-    let input_artifacts = match fields.get("artifacts") {
-        None => BTreeSet::new(),
-        Some(list) => input_names(list, "verifier input artifact binding", None)?,
-    };
-    Ok(VerifierInputs {
-        files: input_files,
-        lock_files: input_locks,
-        artifacts: input_artifacts,
+    Ok(Inputs {
+        files: names("files", "file", Some(files))?,
+        lock_files: names("lock_files", "lock_file", Some(locks))?,
+        artifacts: names("artifacts", "artifact", None)?,
     })
 }
 
@@ -1036,30 +1077,20 @@ fn bindings(value: &Json, directory: Option<&Path>) -> Result<Bindings, String> 
         .collect()
 }
 
+/// Parse an operation entry; `append` admits the context-only `refine` with `append`.
 fn operation(
     value: &Json,
+    append: bool,
     directory: &Path,
     files: &Bindings,
     locks: &Bindings,
-) -> Result<Argv, String> {
-    let fields = wire::fields(value, &["mode", "command"], &[], true)?;
-    if !matches!(fields["mode"].as_str(), Some("own" | "default")) {
-        return Err("draft tool operations require own or default command mode".into());
-    }
-    Argv::read(
-        &fields["command"],
-        directory,
-        files.values().chain(locks.values()),
-    )
-}
-
-fn context_operation(
-    value: &Json,
-    directory: &Path,
-    files: &Bindings,
-    locks: &Bindings,
-) -> Result<ContextOperation, String> {
-    let fields = wire::fields(value, &["mode"], &["command", "base", "append"], true)?;
+) -> Result<Operation, String> {
+    let optional: &[&str] = if append {
+        &["command", "base", "append"]
+    } else {
+        &["command", "base"]
+    };
+    let fields = wire::fields(value, &["mode"], optional, true)?;
     let bound = || files.values().chain(locks.values());
     let command = |value| Argv::read(value, directory, bound());
     match (
@@ -1069,9 +1100,9 @@ fn context_operation(
         fields.get("append"),
     ) {
         (Some("default" | "own"), None, Some(argv), None) => {
-            Ok(ContextOperation::Command(command(argv)?))
+            Ok(Operation::Command(command(argv)?))
         }
-        (Some("refine"), Some(base), Some(argv), None) => Ok(ContextOperation::Refine {
+        (Some("refine"), Some(base), Some(argv), None) => Ok(Operation::Refine {
             base: command(base)?,
             command: command(argv)?,
         }),
@@ -1081,13 +1112,50 @@ fn context_operation(
             if !bound().any(|bound_path| *bound_path == path) {
                 return Err(format!("append file {append:?} has no file binding"));
             }
-            Ok(ContextOperation::Append {
+            Ok(Operation::Append {
                 base: command(base)?,
                 path,
             })
         }
-        _ => Err("expected own/default with command, or refine with base and exactly one of command or append".into()),
+        _ if append => Err("expected own/default with command, or refine with base and exactly one of command or append".into()),
+        _ => Err("expected own/default with command, or refine with base and command".into()),
     }
+}
+
+fn operation_request(operation: &str, session: &Json, unit: Option<&str>) -> Json {
+    let mut request = json!({"operation":operation,"session":session});
+    if let Some(unit) = unit {
+        request["unit"] = json!(unit);
+    }
+    request
+}
+
+/// Validate a `prepare` payload: workspace-relative artifacts and an optional `port_artifact`.
+fn prepared_output(reply: &Json) -> Result<PreparedOutput, String> {
+    let result = wire::fields(reply, &["artifacts"], &["port_artifact"], true)?;
+    let artifacts = bindings(&result["artifacts"], None)?;
+    if artifacts.is_empty() {
+        return Err("prepare must return artifact file paths relative to out".into());
+    }
+    let port_artifact = match result.get("port_artifact") {
+        None => None,
+        Some(value) => {
+            let key = wire::text(value, "prepare port_artifact")?;
+            if !is_name(key) {
+                return Err(format!("invalid prepare port_artifact name {key:?}"));
+            }
+            if !artifacts.contains_key(key) {
+                return Err(format!(
+                    "prepare port_artifact {key:?} does not name a prepared artifact"
+                ));
+            }
+            Some(key.to_owned())
+        }
+    };
+    Ok(PreparedOutput {
+        artifacts,
+        port_artifact,
+    })
 }
 
 fn read_append(path: &Path) -> Result<Json, String> {

@@ -3,8 +3,9 @@
 //! A tool can select one of its `components.engines` with `components.engine`. The host
 //! then invokes that engine once per side and selection with one engine request on stdin
 //! and reads one `{"ok":{"observations":[...],"failures":[...],...}}` reply. The engine
-//! launches the driver; the host decodes the reply just like a batch driver's `execute`
-//! result, including the rules for scenario failures. The engine also
+//! launches the driver and drives it in the driver's declared `execution` shape; the host
+//! decodes the reply just like a batch driver's `execute` result, including the rules for
+//! scenario failures. The engine also
 //! forwards `x-driver-initialize`, which the host checks like a built-in negotiation. The
 //! reply is neither a completeness claim nor a verdict: the kernel still pairs and compares
 //! its own point list.
@@ -49,12 +50,15 @@ pub(crate) struct Invocation<'a> {
     pub(crate) manifest: &'a Manifest,
     pub(crate) engine: &'a Engine,
     pub(crate) driver: &'a Driver,
+    /// The driver's resolved `initialize` bindings, input artifacts included.
+    pub(crate) bindings: &'a Json,
     pub(crate) side: &'a str,
     pub(crate) root: &'a Path,
 }
 
 impl Invocation<'_> {
-    /// Run the engine on the batch driver's `execute` parameters and decode its reply.
+    /// Run the engine on the selection's `execute` parameters and decode its reply. The
+    /// engine drives the driver in its declared execution shape.
     pub(crate) fn run(
         &self,
         scenarios: &[Scenario],
@@ -65,6 +69,7 @@ impl Invocation<'_> {
             manifest,
             engine,
             driver,
+            bindings,
             side,
             root,
         } = *self;
@@ -73,9 +78,9 @@ impl Invocation<'_> {
         let root = root.to_str().ok_or("driver root must be UTF-8")?;
         let mut request = json!({
             "schema": SCHEMA, "side": side, "slots": engine.slots, "bindings": engine.bindings,
-            "driver": {"name": driver.name, "version": driver.version, "execution": "batch",
-                "command": command, "cwd": cwd, "root": root,
-                "slots": driver.slots, "bindings": driver.bindings},
+            "driver": {"name": driver.name, "version": driver.version,
+                "execution": driver.execution, "command": command, "cwd": cwd, "root": root,
+                "slots": driver.slots, "bindings": bindings},
         });
         request["scenarios"] = params["scenarios"].take();
         let mut process = manifest.engine_command(engine, driver)?;

@@ -31,11 +31,7 @@ pub(crate) fn check_context_size(payload: &Json) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn validate_context(payload: &Json) -> Result<(), String> {
-    validate("context", payload)
-}
-
-fn validate(operation: &str, payload: &Json) -> Result<(), String> {
+pub(crate) fn validate(operation: &str, payload: &Json) -> Result<(), String> {
     let fields = wire::fields(payload, &[], &["items", "text", "data"], false)?;
     if let Some(items) = fields.get("items") {
         for (index, item) in wire::list(items, "items")?.iter().enumerate() {

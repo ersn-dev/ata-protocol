@@ -116,7 +116,7 @@ impl Fixture {
             original: source.role.clone(),
             target: target.role.clone(),
         };
-        let source_role = tool.source(session.clone()).unwrap();
+        let source_role = tool.source(session.clone());
         let target_role = tool.target(session);
         Kernel::new(
             Box::new(source_role),

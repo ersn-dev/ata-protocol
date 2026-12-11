@@ -278,9 +278,7 @@ fn bind_in(
         &port
     };
     let session = || tool_session(root, out, source, target);
-    let source_role = original
-        .source(session())
-        .map_err(|err| role_error(source, err))?;
+    let source_role = original.source(session());
     let target_role = installed_target.target(session());
     Ok((
         Kernel::new(
