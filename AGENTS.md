@@ -72,7 +72,9 @@ issues, keeps one priority label per issue, and fails its weekly run on rule vio
 `python3 scripts/radar.py audit` locally to check the same rules.
 
 Issue bodies hold living context (current state, scope, open questions). Use comments only for
-decisions, milestones, and review summaries—never as session diaries. When an issue needs a
+decisions, milestones, and review summaries—never as session diaries. Read an issue with
+`gh issue view <N> --comments` before starting work so decisions and review summaries in comments
+are not missed. When an issue needs a
 choice from the maintainer before or during the work, open its body with a **Decision needed**
 section listing the options and which of them change the spec; the work waits for the answer.
 Refer to code by symbol (`Tool::source`, `wire::terminate`), not by line number, which drifts.
