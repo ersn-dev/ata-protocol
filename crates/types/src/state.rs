@@ -19,13 +19,13 @@ pub use log::*;
 /// Session document schema id.
 pub const SESSION_SCHEMA: &str = "urn:ata-protocol:schema:session:0";
 
-/// Reference to one user-installed plugin role.
+/// One session side: the installed tool that serves it and the side's opaque ID.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoleBinding {
-    /// Installed plugin name.
+    /// Installed tool whose manifest serves this side.
     pub plugin: String,
-    /// Role id within the plugin.
+    /// Opaque side ID pinned at enrollment; never compared to a fixed value.
     pub role: String,
 }
 
@@ -37,9 +37,9 @@ pub struct Session {
     pub schema: String,
     /// Random repository id, 32 lowercase hexadecimal digits.
     pub repo_id: String,
-    /// Source plugin and role.
+    /// Original side binding.
     pub source: RoleBinding,
-    /// Target plugin and role.
+    /// Target side binding; a session pins exactly one target.
     pub target: RoleBinding,
     /// Slash-separated directory relative to the repository root.
     pub out: String,
