@@ -55,6 +55,8 @@ The kernel addresses scenario, baseline, contract, plan, port observation, and r
 - Local enrollment lookup is bound to the canonical checkout path, never chosen by the repository's current `repo_id`.
 - Enrollment also pins the canonical digest of `.ata/session.json`. An altered session is invalid, and removing session metadata cannot bypass an existing pin.
 - Initializing without prior state requires explicit user confirmation. A move or clone with existing state follows recovery, not fresh initialization.
+- Initializing at an enrolled checkout path whose session metadata is missing fails with `invalid_state_file` and names the enrollment. The user either restores the metadata or removes that enrollment from the local authority first; implementations document where enrollments live.
+- The local authority directory must resolve outside the checkout. Symbolic links in it are resolved as the operating system would resolve them when creating it, so `..` after a link leaves the link's target.
 
 ### 3.3 Event Types
 

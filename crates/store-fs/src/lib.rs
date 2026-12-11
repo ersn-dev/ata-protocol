@@ -22,6 +22,10 @@ pub struct FsStore {
 
 impl FsStore {
     /// Use the repository root and the user's XDG data directory.
+    ///
+    /// The local authority lives in `$XDG_DATA_HOME/ata` (by default `~/.local/share/ata`).
+    /// Its `keys/`, `heads/`, `sessions/` and `private/` directories hold one entry per enrolled
+    /// checkout, named by its enrollment ID: the hex SHA-256 of the canonical checkout path.
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
@@ -105,6 +109,7 @@ struct Snapshot {
 }
 
 struct LocalPaths {
+    enrollment: String,
     key: PathBuf,
     head: PathBuf,
     session: PathBuf,
@@ -453,6 +458,7 @@ fn local_paths_for(canonical_root: &Path, key_dir: Option<&Path>) -> Result<Loca
         head: heads.join(scope),
         session: sessions.join(scope),
         private: private_root.join(scope),
+        enrollment: scope.to_owned(),
     })
 }
 
@@ -475,23 +481,28 @@ fn read_verified_session(dir: &Path, local: &LocalPaths) -> Result<Option<Sessio
                 ));
             }
         }
-        (None, Some(_)) => {
-            return Err(invalid_at(
-                &path,
-                "session metadata is missing for an enrolled checkout",
-            ));
-        }
+        (None, Some(_)) => return Err(missing_session(&path, local)),
         (None, None) => {
             if read_bytes(&local.key)?.is_some() || read_bytes(&local.head)?.is_some() {
-                return Err(invalid_at(
-                    &path,
-                    "session metadata is missing for an enrolled checkout",
-                ));
+                return Err(missing_session(&path, local));
             }
         }
         (Some(_), None) => {}
     }
     Ok(session)
+}
+
+/// The checkout is enrolled but its session is gone: deleting `.ata/` never starts over silently.
+fn missing_session(path: &Path, local: &LocalPaths) -> ApiError {
+    invalid_at(
+        path,
+        &format!(
+            "session metadata is missing for enrolled checkout {}; restore .ata/ (for example \
+             from version control), or delete this enrollment from the local authority \
+             directory to start a new session here",
+            local.enrollment
+        ),
+    )
 }
 
 fn error(code: ErrorCode, message: impl Into<String>) -> ApiError {
@@ -611,36 +622,7 @@ fn ensure_outside_checkout(authority: &Path, canonical_root: &Path) -> Result<()
             .map_err(|err| io_error(authority, err))?
             .join(authority)
     };
-    let normalized = normalize_lexical(&absolute);
-    let mut ancestor = normalized.as_path();
-    let resolved_ancestor = loop {
-        match fs::canonicalize(ancestor) {
-            Ok(resolved) => break resolved,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                match fs::symlink_metadata(ancestor) {
-                    Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
-                        let Some(parent) = ancestor.parent() else {
-                            return Err(io_error(authority, err));
-                        };
-                        if parent == ancestor {
-                            return Err(io_error(authority, err));
-                        }
-                        ancestor = parent;
-                    }
-                    _ => return Err(io_error(ancestor, err)),
-                }
-            }
-            Err(err) => return Err(io_error(ancestor, err)),
-        }
-    };
-    let suffix = normalized
-        .strip_prefix(ancestor)
-        .expect("normalized path contains its ancestor");
-    let resolved = if suffix.as_os_str().is_empty() {
-        resolved_ancestor
-    } else {
-        resolved_ancestor.join(suffix)
-    };
+    let resolved = resolve_as_created(&absolute)?;
     if resolved.starts_with(canonical_root) {
         return Err(error(
             ErrorCode::InvalidRequest,
@@ -654,20 +636,37 @@ fn ensure_outside_checkout(authority: &Path, canonical_root: &Path) -> Result<()
     Ok(())
 }
 
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
+/// Resolve an absolute path to where creating it would land, one component at a time:
+/// existing components resolve their symbolic links, and `..` then leaves the resolved
+/// directory, so `<link>/..` is the link target's parent rather than the link's.
+fn resolve_as_created(path: &Path) -> Result<PathBuf, ApiError> {
+    let mut resolved = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
-            Component::RootDir => out.push(component.as_os_str()),
+            Component::Prefix(_) | Component::RootDir => resolved.push(component.as_os_str()),
             Component::CurDir => {}
             Component::ParentDir => {
-                out.pop();
+                resolved.pop();
             }
-            Component::Normal(part) => out.push(part),
+            Component::Normal(part) => {
+                let next = resolved.join(part);
+                resolved = match fs::canonicalize(&next) {
+                    Ok(real) => real,
+                    // A dangling symbolic link would redirect creation to an unchecked place.
+                    Err(err)
+                        if err.kind() == io::ErrorKind::NotFound
+                            && fs::symlink_metadata(&next).is_err_and(|missing| {
+                                missing.kind() == io::ErrorKind::NotFound
+                            }) =>
+                    {
+                        next
+                    }
+                    Err(err) => return Err(io_error(&next, err)),
+                };
+            }
         }
     }
-    out
+    Ok(resolved)
 }
 
 fn entropy(bytes: &mut [u8]) -> Result<(), ApiError> {

@@ -331,7 +331,67 @@ fn local_authority_directory_must_be_outside_the_checkout() {
         let store = FsStore::with_key_dir(ws.root.clone(), link.join("keys"));
         let err = store.lock().unwrap().session().unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidRequest);
+
+        // `..` leaves a symbolic link's target, not the link: lexically outside, really inside.
+        fs::create_dir_all(ws.root.join("nested/deeper")).unwrap();
+        let into_checkout = ws.temp.join("nested-link");
+        symlink(ws.root.join("nested/deeper"), &into_checkout).unwrap();
+        let store = FsStore::with_key_dir(ws.root.clone(), into_checkout.join("../keys"));
+        let err = store.lock().unwrap().session().unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidRequest);
+
+        // And the reverse: lexically inside the checkout, really outside it.
+        fs::create_dir_all(ws.temp.join("elsewhere/deeper")).unwrap();
+        let out_of_checkout = ws.root.join("outside-link");
+        symlink(ws.temp.join("elsewhere/deeper"), &out_of_checkout).unwrap();
+        let store = FsStore::with_key_dir(ws.root.clone(), out_of_checkout.join("../keys"));
+        assert!(store.lock().unwrap().session().unwrap().is_none());
     }
+}
+
+#[test]
+fn reinitializing_after_deleting_state_requires_removing_the_enrollment() {
+    let ws = Workspace::new();
+    ws.init();
+    ws.store()
+        .lock()
+        .unwrap()
+        .commit(publish("first"), vec![staged("first")])
+        .unwrap();
+    let local = ws.store().transaction().unwrap().local_paths().unwrap();
+    fs::remove_dir_all(ws.root.join(".ata")).unwrap();
+
+    let binding = |id: &str| RoleBinding {
+        plugin: "test".into(),
+        role: id.into(),
+    };
+    let err = ws
+        .store()
+        .lock()
+        .unwrap()
+        .initialize(binding("source"), binding("target"), "out".into())
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidStateFile);
+    assert!(err.message.contains(&local.enrollment), "{}", err.message);
+    assert!(
+        !err.message.contains(&*ws.keys.to_string_lossy()),
+        "{}",
+        err.message
+    );
+
+    // The named enrollment is the documented recovery step: its entries share one name.
+    for dir in ["", ".heads", ".sessions", ".private"] {
+        let entry = ws.keys.join(dir).join(&local.enrollment);
+        if entry.is_dir() {
+            fs::remove_dir_all(entry).unwrap();
+        } else if entry.exists() {
+            fs::remove_file(entry).unwrap();
+        }
+    }
+    ws.init();
+    let mut tx = ws.store().transaction().unwrap();
+    assert!(tx.history().unwrap().recovery.is_none());
+    tx.commit(publish("again"), vec![staged("again")]).unwrap();
 }
 
 #[test]
