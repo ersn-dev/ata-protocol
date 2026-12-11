@@ -8,11 +8,11 @@
     "plan": {"mode": "own", "command": ["python3", "plan.py"]}
   },
   "components": {
-    "engines": {
+    "x-engines": {
       "honest": {"version": "0.1.0", "command": ["python3", "engines/honest.py"], "files": ["honest-engine", "engine-client"]},
       "dishonest": {"version": "0.1.0", "command": ["python3", "engines/dishonest.py"], "files": ["dishonest-engine", "engine-client"], "slots": {"behaviour": "skip"}}
     },
-    "engine": "honest",
+    "x-engine": "honest",
     "drivers": {
       "original": {
         "name": "python-function",

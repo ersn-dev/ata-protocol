@@ -189,10 +189,12 @@ Frames ATA as both an independent verification authority and ready-to-use migrat
 Separates ATA into reusable, language-neutral migration infrastructure and a minimal, closed verification kernel that sees only scenario/point IDs, canonical observations, and bound evidence. Rejects putting execution shapes or domain rules into the kernel or turning it into a passive attestation hub so new domains never touch kernel trust logic.
 
 ### <a id="adr-025"></a>ADR-025: Tool protocol, configuration and session scope
-- **Status:** Accepted (revised 2026-12-06)
+- **Status:** Accepted (revised 2026-12-06, 2026-12-11)
 - **Spec:** [tool-protocol.md](spec/tool-protocol.md)
 
 Makes a manifest-defined tool the logical integration unit with `default`/`refine`/`own` operation modes, per-tool session-scoped composition, and tool-managed ecosystem dependencies, superseding [ADR-003](#adr-003) and [ADR-014](#adr-014). Rejects target-blind role splits, language-specific SDKs, an ATA package manager, and a universal hook system; trade-off: session scope separates configuration, not security privileges.
+
+Revised 2026-12-11 ([#87](https://github.com/ersn-dev/ata-protocol/issues/87)): the parts a tool author composes are the tool, reusable drivers and optional verifiers. `components.generators` is removed (never implemented; scenario production stays open per ADR-026), tool-selected engines move to the experimental `components.x-engines`/`components.x-engine` until a real tool needs one, and a value codec is driver-internal configuration, not a component. Rejects keeping declared-but-refused components, which promise configurability the runtime does not deliver.
 
 ### <a id="adr-026"></a>ADR-026: Cooperative scenario management
 - **Status:** Accepted

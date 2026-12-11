@@ -20,7 +20,7 @@
 //! not builds. Their bytes are bound in the target revision. A prepared path
 //! may refer to a symlink in `out`; these processes are not a sandbox.
 //!
-//! A tool may select one of its `components.engines` with `components.engine`
+//! A tool may select one of its `components.x-engines` with `components.x-engine`
 //! (see `engine_command`); both sides then run through that engine command
 //! instead of the built-in exchange, and the engine's identity enters the
 //! source revision. Operations run in `default`, `own` or `refine` mode; a `plan` operation

@@ -31,7 +31,6 @@ in any language; each reads one JSON request on stdin and writes one JSON reply 
 | `operations.discover`, `operations.prepare` | Required, `{"mode": "own", "command": [...]}` |
 | `operations.context`, `operations.plan` | Optional, see step 6 |
 | `components.drivers.original`, `components.drivers.port` | Required: how each side executes scenarios |
-| `components.engines` + `components.engine` | Optional: a custom scenario engine |
 | `components.verifiers` | Optional: extra checks a gate policy can require |
 | `files`, `lock_files` | Every file that affects execution or evidence, by binding name |
 | `x-scenario-pools` | Draft: unit → binding name of its scenario pool |
@@ -78,6 +77,10 @@ Reference a driver from the manifest by path and bind its files; `slots` configu
 }
 ```
 
+How a driver converts native values to ATA values is a driver setting: `python-function` takes
+a *value codec* through `slots.value_codec`. A codec is part of its driver, not a separate part
+of the tool.
+
 To support a new language or runtime, write a driver: it answers `initialize`, then `execute`
 (batch) or `begin`/`step` (sequence), then `shutdown`. See the
 [driver protocol](../docs/spec/tool-protocol.md#4-scenario-engine-and-driver-protocol-adr-002-adr-018).
@@ -110,8 +113,7 @@ ata discover && ata record
 ```
 
 `ATA_PLUGIN_PATH` may name a tool directory directly or a directory of tools. The part after `:`
-is the side ID your operations receive; the source side is `original` today
-([#33](https://github.com/ersn-dev/ata-protocol/issues/33)).
+is the side ID your operations receive; side IDs are opaque, so any name works on either side.
 
 ## Tools in this repository
 
@@ -123,7 +125,7 @@ the hypotheses they tested; [STATUS.md](../docs/STATUS.md) records the results.
 | [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 port of five `textkit` functions, verified through `drivers/python-function` (P1a). |
 | [`textkit-go`](textkit-go/) | Prototype integration | A Go port of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and source revision) through a tool-local Go driver that calls the binary `prepare` builds (P3). |
 | [`http-drafts`](http-drafts/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` contracts and frozen ports `k`, `p1`–`p6` (P4). |
-| [`h11-calc`](h11-calc/) | Prototype fixture | The smallest complete tool: pluggable scenario engines, `plan`, `port_artifact` binding, and dishonest-engine controls (P2a/H11). |
+| [`h11-calc`](h11-calc/) | Prototype fixture | The smallest complete tool: experimental pluggable scenario engines (`components.x-engines`), `plan`, `port_artifact` binding, and dishonest-engine controls (P2a/H11). |
 | [`p1b-behaviors`](p1b-behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement` (P1b). |
 | [`h12-calendar`](h12-calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec (P2a/H12). |
 | [`h12-ledger`](h12-ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding-boundary scope (P2a/H12). |

@@ -1,6 +1,6 @@
 //! The scenario engine command boundary (ADR-018 "Scenario Engine and drivers").
 //!
-//! A tool can select one of its `components.engines` with `components.engine`. The host
+//! A tool can select one of its `components.x-engines` with `components.x-engine`. The host
 //! then invokes that engine once per side and selection with one engine request on stdin
 //! and reads one `{"ok":{"observations":[...],"failures":[...],...}}` reply. The engine
 //! launches the driver and drives it in the driver's declared `execution` shape; the host

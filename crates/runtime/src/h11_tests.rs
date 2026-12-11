@@ -129,8 +129,8 @@ impl Fixture {
 fn dishonest(behaviour: &str) -> impl FnOnce(&mut Json) {
     let behaviour = behaviour.to_owned();
     move |manifest| {
-        manifest["components"]["engine"] = json!("dishonest");
-        manifest["components"]["engines"]["dishonest"]["slots"]["behaviour"] = json!(behaviour);
+        manifest["components"]["x-engine"] = json!("dishonest");
+        manifest["components"]["x-engines"]["dishonest"]["slots"]["behaviour"] = json!(behaviour);
     }
 }
 
@@ -218,8 +218,8 @@ fn d2_fabricated_value_fails_comparison_and_spares_other_tools() {
     // built-in exchange on the same repository files.
     fixture.install("h11-calc-builtin", |manifest| {
         let components = manifest["components"].as_object_mut().unwrap();
-        components.remove("engine");
-        components.remove("engines");
+        components.remove("x-engine");
+        components.remove("x-engines");
     });
     for event in fixture.gate(TOOL) {
         assert!(!event.passed);
@@ -276,19 +276,19 @@ fn engine_selection_needs_both_members_and_a_known_engine() {
     let path = fixture.tools.join(TOOL).join(MANIFEST_FILE);
     for (edit, message) in [
         (
-            json!({"engine": null}),
-            "components.engines and components.engine occur together",
+            json!({"x-engine": null}),
+            "components.x-engines and components.x-engine occur together",
         ),
         (
-            json!({"engine": "missing"}),
-            "selected engine \"missing\" is not in components.engines",
+            json!({"x-engine": "missing"}),
+            "selected engine \"missing\" is not in components.x-engines",
         ),
     ] {
         fixture.install(TOOL, |manifest| {
             let components = manifest["components"].as_object_mut().unwrap();
-            match &edit["engine"] {
-                Json::Null => drop(components.remove("engine")),
-                selected => drop(components.insert("engine".into(), selected.clone())),
+            match &edit["x-engine"] {
+                Json::Null => drop(components.remove("x-engine")),
+                selected => drop(components.insert("x-engine".into(), selected.clone())),
             }
         });
         let Err(err) = Tool::load(path.clone(), TOOL.into()) else {
@@ -348,8 +348,8 @@ fn engine_selection_keeps_the_built_in_driver_negotiation_check() {
             manifest["files"]["shady"] = json!("shady.py");
             if name != TOOL {
                 let components = manifest["components"].as_object_mut().unwrap();
-                components.remove("engine");
-                components.remove("engines");
+                components.remove("x-engine");
+                components.remove("x-engines");
             }
         });
         fs::write(fixture.tools.join(name).join("shady.py"), SHADY_DRIVER).unwrap();
@@ -390,11 +390,11 @@ fn engine_and_driver_resolve_commands_on_the_effective_path() {
                 driver["x-env"]["PATH"] = json!(path.to_str().unwrap());
             }
             if name == TOOL {
-                manifest["components"]["engines"]["honest"]["command"][0] = json!("tool-python");
+                manifest["components"]["x-engines"]["honest"]["command"][0] = json!("tool-python");
             } else {
                 let components = manifest["components"].as_object_mut().unwrap();
-                components.remove("engine");
-                components.remove("engines");
+                components.remove("x-engine");
+                components.remove("x-engines");
             }
         });
         for (dir, mode, script) in [
