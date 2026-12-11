@@ -47,7 +47,7 @@ fn validate(operation: &str, payload: &Json) -> Result<(), String> {
             )?;
             let severity = wire::text(&members["severity"], "item severity")?;
             let category = wire::text(&members["category"], "item category")?;
-            if !SEVERITIES.contains(&severity) || !wire::name(category) {
+            if !SEVERITIES.contains(&severity) || !is_name(category) {
                 return Err(format!(
                     "{operation} item {index}: invalid severity or category"
                 ));

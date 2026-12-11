@@ -16,6 +16,7 @@ use ata_types::{
         validate_plain,
     },
     protocol::{ComponentIdentity, EvidenceItem, EvidenceStatus, VerifierCheckRequest},
+    scenario::is_name,
 };
 
 use crate::{
@@ -129,7 +130,7 @@ impl Manifest {
         if fields["schema"] != SCHEMA && fields["schema"] != DRAFT_SCHEMA {
             return Err("unsupported tool manifest schema".into());
         }
-        if fields["name"] != expected || !wire::name(expected) {
+        if fields["name"] != expected || !is_name(expected) {
             return Err(format!(
                 "manifest name must match the installed name {expected:?}"
             ));
@@ -204,7 +205,7 @@ impl Manifest {
             .ok_or("expected an x-scenario-pools map of unit ids to file bindings")?
         {
             let binding = wire::text(binding, "scenario pool file binding")?;
-            if !wire::name(unit) || !files.contains_key(binding) {
+            if !is_name(unit) || !files.contains_key(binding) {
                 return Err(format!(
                     "invalid unit or unknown pool binding for {unit:?}: {binding:?}"
                 ));
@@ -252,7 +253,7 @@ impl Manifest {
             None => None,
             Some(value) => {
                 let key = wire::text(value, "prepare port_artifact")?;
-                if !wire::name(key) {
+                if !is_name(key) {
                     return Err(format!("invalid prepare port_artifact name {key:?}"));
                 }
                 if !artifacts.contains_key(key) {
@@ -281,29 +282,29 @@ impl Manifest {
     pub(crate) fn context(
         &self,
         session: &ToolSession,
-        unit: &str,
-        envelope: &Json,
+        unit: String,
+        envelope: Json,
     ) -> Result<Option<Json>, String> {
         let Some(context) = &self.context else {
             return Ok(None);
         };
         let session = session.operation_input()?;
         let request =
-            || json!({"operation":"context", "session":session, "unit":unit, "context":envelope});
+            json!({"operation":"context", "session":session, "unit":unit, "context":envelope});
         let run = |command, request| self.invoke_request("context", command, request);
         let payload = match context {
-            ContextOperation::Command(command) => run(command, request())?,
+            ContextOperation::Command(command) => run(command, request)?,
             ContextOperation::Refine { base, command } => {
-                let output = run(base, request())?;
+                let output = run(base, request.clone())?;
                 contribution::check_context_size(&output)?;
                 contribution::validate_context(&output)?;
-                let mut refinement = request();
+                let mut refinement = request;
                 refinement["default_output"] = output;
                 run(command, refinement)?
             }
             ContextOperation::Append { base, path } => {
                 let body = read_append(path)?;
-                let mut output = run(base, request())?;
+                let mut output = run(base, request)?;
                 contribution::check_context_size(&output)?;
                 contribution::validate_context(&output)?;
                 output
@@ -478,7 +479,7 @@ impl Manifest {
         request: &VerifierCheckRequest,
     ) -> Result<EvidenceItem, String> {
         self.ensure_current()?;
-        if !wire::name(&request.check) {
+        if !is_name(&request.check) {
             return Err(format!("invalid verifier check name {:?}", request.check));
         }
         if request.kind != "differential" && !wire::is_extension_name(&request.kind) {
@@ -605,7 +606,7 @@ impl Manifest {
                     }
                     value.clone()
                 }
-                _ if key.strip_prefix("file.").is_some_and(wire::name) => {
+                _ if key.strip_prefix("file.").is_some_and(is_name) => {
                     let k = &key["file.".len()..];
                     let path = self
                         .files
@@ -613,7 +614,7 @@ impl Manifest {
                         .ok_or_else(|| format!("unknown bound file key {key:?}"))?;
                     byte_digest(path)?
                 }
-                _ if key.strip_prefix("lock.").is_some_and(wire::name) => {
+                _ if key.strip_prefix("lock.").is_some_and(is_name) => {
                     let k = &key["lock.".len()..];
                     let path = self
                         .locks
@@ -621,7 +622,7 @@ impl Manifest {
                         .ok_or_else(|| format!("unknown bound lock key {key:?}"))?;
                     byte_digest(path)?
                 }
-                _ if key.strip_prefix("prepared.").is_some_and(wire::name) => {
+                _ if key.strip_prefix("prepared.").is_some_and(is_name) => {
                     let k = &key["prepared.".len()..];
                     let path = resolve_prepared_artifact(base, prepared, k)?;
                     byte_digest(&path)?
@@ -658,7 +659,7 @@ impl Driver {
         )?;
         let name = wire::text(&fields["name"], "driver name")?.to_owned();
         let execution = wire::text(&fields["execution"], "driver execution")?.to_owned();
-        if !wire::name(&name) || crate::driver::protocol(&execution).is_none() {
+        if !is_name(&name) || crate::driver::protocol(&execution).is_none() {
             return Err("expected a named driver with batch or sequence execution".into());
         }
         let version = wire::text(&fields["version"], "driver version")?.to_owned();
@@ -745,7 +746,7 @@ impl Engine {
             &["slots", "inputs"],
             true,
         )?;
-        if !wire::name(name) {
+        if !is_name(name) {
             return Err("invalid engine name".into());
         }
         require_empty(fields.get("inputs"), "engine inputs")?;
@@ -801,7 +802,7 @@ impl Verifier {
         files: &Bindings,
         locks: &Bindings,
     ) -> Result<Self, String> {
-        if !wire::name(name) {
+        if !is_name(name) {
             return Err("invalid verifier name".into());
         }
         let fields = wire::fields(
@@ -912,7 +913,7 @@ fn input_names(
     let mut names = BTreeSet::new();
     for item in wire::list(list, what)? {
         let key = wire::text(item, what)?;
-        if !wire::name(key) {
+        if !is_name(key) {
             return Err(format!("invalid {what} name {key:?}"));
         }
         if let Some(known) = known
@@ -1004,7 +1005,7 @@ pub(crate) fn reply(operation: &str, output: &[u8]) -> Result<Json, String> {
             let error = wire::fields(error, &["code", "message"], &[], true)?;
             validate_plain(&members["error"])?;
             let code = wire::text(&error["code"], "operation error code")?;
-            if !wire::name(code) {
+            if !is_name(code) {
                 return Err(format!("invalid {operation} error code {code:?}"));
             }
             let msg = wire::text(&error["message"], "operation error message")?;
@@ -1022,7 +1023,7 @@ fn bindings(value: &Json, directory: Option<&Path>) -> Result<Bindings, String> 
         .ok_or("file bindings must be an object")?
         .iter()
         .map(|(name, value)| {
-            if !wire::name(name) {
+            if !is_name(name) {
                 return Err(format!("invalid file binding name {name:?}"));
             }
             let text = wire::text(value, name)?;

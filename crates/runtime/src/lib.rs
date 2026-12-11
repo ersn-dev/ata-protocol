@@ -63,8 +63,8 @@ impl Runtime {
             .original
             .context(
                 session,
-                envelope["unit"].as_str().expect("unit id"),
-                &envelope,
+                envelope["unit"].as_str().expect("unit id").to_owned(),
+                envelope.clone(),
             )
             .map_err(|err| role_error(&self.session.source, err))?
         {

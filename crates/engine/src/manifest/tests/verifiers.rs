@@ -269,7 +269,7 @@ fn verifiers_manifest_parsing_validation_and_sorted_identities() {
             "duplicate verifier file binding",
         ),
         (
-            json!({"v": {"version": "1", "command": ["python3", "verify.py"], "files": ["stub"]}}),
+            json!({"v": {"version": "1", "command": ["python3", "bin/verify.py"], "files": ["stub"]}}),
             "has no file binding",
         ),
         (

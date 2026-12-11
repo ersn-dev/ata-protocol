@@ -133,8 +133,8 @@ impl Tool {
     pub fn context(
         &self,
         session: ToolSession,
-        unit: &str,
-        envelope: &Json,
+        unit: String,
+        envelope: Json,
     ) -> Result<Option<Json>, RoleError> {
         self.0
             .context(&session, unit, envelope)
