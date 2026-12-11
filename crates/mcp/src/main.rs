@@ -35,7 +35,7 @@ impl RpcError {
     }
 }
 
-type RpcResult = Result<Json, RpcError>;
+type RpcResult = Result<tools::CallOutput, RpcError>;
 
 struct Client {
     version: &'static str,
@@ -43,26 +43,35 @@ struct Client {
 }
 
 impl Client {
-    fn log_delivery(&self, path: &Path, reply: &Json) -> io::Result<()> {
-        if let Some(context) = reply.pointer("/result/structuredContent") {
-            let text = reply["result"]["content"][0]["text"]
-                .as_str()
-                .expect("context results have a canonical text representation");
-            let delivery = json!({
-                "unit":context["unit"],
-                "envelope_digest":digest(text),
-                "protocol_version":self.version,
-                "clientInfo":self.info,
-            });
-            let mut log = OpenOptions::new().create(true).append(true).open(path)?;
-            writeln!(log, "{delivery}")?;
-        }
+    fn log_delivery(&self, path: &Path, delivery: &tools::ContextDelivery) -> io::Result<()> {
+        let record = json!({
+            "unit":delivery.unit,
+            "envelope_digest":digest(&delivery.text),
+            "protocol_version":self.version,
+            "clientInfo":self.info,
+        });
+        let mut log = OpenOptions::new().create(true).append(true).open(path)?;
+        writeln!(log, "{record}")?;
         Ok(())
     }
 }
 
+fn plain(result: Json) -> RpcResult {
+    Ok(tools::CallOutput {
+        result,
+        delivery: None,
+    })
+}
+
+pub(crate) enum RepoMode {
+    /// Strict single-repository lock when `--repo <path>` is passed.
+    Pinned(PathBuf),
+    /// Multi-repo mode when started without `--repo`: resolves per-call `repo` or defaults to CWD.
+    Dynamic(PathBuf),
+}
+
 fn dispatch(
-    repo: &Path,
+    mode: &RepoMode,
     client: &mut Option<Client>,
     method: &str,
     params: Option<Json>,
@@ -92,7 +101,7 @@ fn dispatch(
                 version,
                 info: json!({"name":name,"version":client_version}),
             });
-            Ok(json!({
+            plain(json!({
                 "protocolVersion":version,
                 "capabilities":{"tools":{}},
                 "serverInfo":{"name":"ata-mcp", "version":env!("CARGO_PKG_VERSION")},
@@ -100,29 +109,46 @@ fn dispatch(
         }
         "notifications/initialized" | "ping" => {
             params()?;
-            Ok(json!({}))
+            plain(json!({}))
         }
         "tools/list" | "tools/call" if client.is_none() => {
             Err(RpcError::new(-32002, "Initialize MCP before using tools"))
         }
         "tools/list" => {
             params()?;
-            Ok(tools::list())
+            plain(tools::list(mode))
         }
-        "tools/call" => tools::call(repo, params()?),
+        "tools/call" => tools::call(mode, params()?),
         _ => Err(RpcError::new(-32601, format!("unknown method {method:?}"))),
     }
 }
 
-fn reply(repo: &Path, client: &mut Option<Client>, line: &[u8]) -> Option<Json> {
-    let request = line
-        .strip_suffix(b"\n")
-        .and_then(|line| std::str::from_utf8(line).ok())
+struct Reply {
+    message: Json,
+    delivery: Option<tools::ContextDelivery>,
+}
+
+impl Reply {
+    fn plain(message: Json) -> Self {
+        Self {
+            message,
+            delivery: None,
+        }
+    }
+}
+
+fn reply(mode: &RepoMode, client: &mut Option<Client>, line: &[u8]) -> Option<Reply> {
+    let trimmed = line.strip_suffix(b"\n").unwrap_or(line);
+    let request = std::str::from_utf8(trimmed)
+        .ok()
         .and_then(|line| parse_strict(line).ok());
     let Some(request) = request else {
-        return Some(RpcError::new(-32700, "invalid JSON message").reply(Json::Null));
+        return Some(Reply::plain(
+            RpcError::new(-32700, "invalid JSON message").reply(Json::Null),
+        ));
     };
-    let invalid = || RpcError::new(-32600, "invalid JSON-RPC request").reply(Json::Null);
+    let invalid =
+        || Reply::plain(RpcError::new(-32600, "invalid JSON-RPC request").reply(Json::Null));
     let Json::Object(mut request) = request else {
         return Some(invalid());
     };
@@ -142,14 +168,34 @@ fn reply(repo: &Path, client: &mut Option<Client>, line: &[u8]) -> Option<Json> 
     // Notifications get no reply and cannot invoke request-only operations.
     let id = id?;
     Some(
-        match dispatch(repo, client, &method, request.remove("params")) {
-            Ok(result) => json!({"jsonrpc":"2.0", "id":id, "result":result}),
-            Err(error) => error.reply(id),
+        match dispatch(mode, client, &method, request.remove("params")) {
+            Ok(output) => Reply {
+                message: json!({"jsonrpc":"2.0", "id":id, "result":output.result}),
+                delivery: output.delivery,
+            },
+            Err(error) => Reply::plain(error.reply(id)),
         },
     )
 }
 
-fn serve(repo: &Path, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+fn write_reply(
+    output: &mut impl Write,
+    delivery_log: Option<&Path>,
+    client: Option<&Client>,
+    reply: &Reply,
+) -> io::Result<()> {
+    serde_json::to_writer(&mut *output, &reply.message)?;
+    output.write_all(b"\n")?;
+    output.flush()?;
+    if let (Some(path), Some(client), Some(delivery)) = (delivery_log, client, &reply.delivery)
+        && let Err(error) = client.log_delivery(path, delivery)
+    {
+        eprintln!("ata-mcp: delivery log warning: {error}");
+    }
+    Ok(())
+}
+
+fn serve(mode: &RepoMode, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut client = None;
     let delivery_log = std::env::var_os("ATA_CONTEXT_DELIVERY_LOG").map(PathBuf::from);
     let mut line = Vec::new();
@@ -158,32 +204,30 @@ fn serve(repo: &Path, mut input: impl BufRead, mut output: impl Write) -> io::Re
         if input.read_until(b'\n', &mut line)? == 0 {
             return Ok(());
         }
-        if let Some(reply) = reply(repo, &mut client, &line) {
-            serde_json::to_writer(&mut output, &reply)?;
-            output.write_all(b"\n")?;
-            output.flush()?;
-            if let (Some(path), Some(client)) = (&delivery_log, &client)
-                && let Err(error) = client.log_delivery(path, &reply)
-            {
-                eprintln!("ata-mcp: delivery log warning: {error}");
-            }
+        if let Some(reply) = reply(mode, &mut client, &line) {
+            write_reply(
+                &mut output,
+                delivery_log.as_deref(),
+                client.as_ref(),
+                &reply,
+            )?;
         }
     }
 }
 
 enum Startup {
     Version,
-    Serve(PathBuf),
+    Serve(RepoMode),
 }
 
 fn startup(args: impl IntoIterator<Item = OsString>) -> Result<Startup, ExitCode> {
     let mut args = args.into_iter();
     let first = args.next();
     match first.as_deref().and_then(|arg| arg.to_str()) {
-        None if first.is_none() => Ok(Startup::Serve(PathBuf::from("."))),
+        None if first.is_none() => Ok(Startup::Serve(RepoMode::Dynamic(PathBuf::from(".")))),
         Some("--version") if args.next().is_none() => Ok(Startup::Version),
         Some("--repo") => match (args.next(), args.next()) {
-            (Some(path), None) => Ok(Startup::Serve(path.into())),
+            (Some(path), None) => Ok(Startup::Serve(RepoMode::Pinned(path.into()))),
             _ => Err(ExitCode::from(2)),
         },
         _ => Err(ExitCode::from(2)),
@@ -196,7 +240,7 @@ fn main() -> ExitCode {
             println!("ata-mcp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Ok(Startup::Serve(repo)) => match serve(&repo, io::stdin().lock(), io::stdout().lock()) {
+        Ok(Startup::Serve(mode)) => match serve(&mode, io::stdin().lock(), io::stdout().lock()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("ata-mcp: {error}");
@@ -207,5 +251,33 @@ fn main() -> ExitCode {
             eprintln!("usage: ata-mcp [--repo <path>] | ata-mcp --version");
             code
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_context_reply_with_structured_content_does_not_log_or_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("delivery.jsonl");
+        let client = Client {
+            version: LATEST,
+            info: json!({"name":"test", "version":"1"}),
+        };
+        // Carries structuredContent with no content[0].text; previously this panicked.
+        let reply = Reply::plain(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"structuredContent": {"unit": "inc"}, "isError": false},
+        }));
+        let mut out = Vec::new();
+        write_reply(&mut out, Some(&log), Some(&client), &reply).unwrap();
+        assert!(!out.is_empty());
+        assert!(
+            !log.exists(),
+            "non-context reply must not write delivery log"
+        );
     }
 }

@@ -378,3 +378,243 @@ fn unwritable_delivery_log_warns_without_aborting_server() {
     let status = client.tool("ata_status", json!({"unit":"inc"}), false);
     assert_eq!(status["units"][0]["status"], "recorded");
 }
+
+#[test]
+fn handles_unterminated_and_truncated_final_lines_at_eof() {
+    // 1. Complete final request at EOF without a trailing newline is processed normally.
+    let mut child = Command::new(BIN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "eof-test", "version": "1"},
+                }
+            })
+        )
+        .unwrap();
+        // No trailing newline on the final request.
+        write!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {}})
+        )
+        .unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let replies: Vec<Json> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    assert_eq!(replies[1]["id"], 2);
+    assert_eq!(replies[1]["result"], json!({}));
+
+    // 2. Truncated final line at EOF returns -32700 with id: null.
+    let mut child = Command::new(BIN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        write!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"pi"#).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let replies: Vec<Json> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_eq!(replies[0]["id"], Json::Null);
+    assert_eq!(replies[0]["error"]["code"], -32700);
+}
+
+#[test]
+fn delivery_log_ignores_non_context_and_error_context_replies() {
+    let repo = fake_repo(INC_PROGRAM);
+    let environment = tempfile::tempdir().unwrap();
+    let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
+    let data_home = environment.path().join("data");
+    let deliveries = environment.path().join("delivery.jsonl");
+    init_via_user_channel(repo.path(), &tool, &data_home);
+    let mut client = Client::spawn(
+        Command::new(BIN)
+            .arg("--repo")
+            .arg(repo.path())
+            .current_dir(environment.path())
+            .env("ATA_TOOL_PATH", &tool)
+            .env("ATA_CONTEXT_DELIVERY_LOG", &deliveries)
+            .env("XDG_DATA_HOME", &data_home),
+    );
+    client.initialize("2025-11-25", "2025-11-25");
+    client.tool("ata_discover", json!({}), false);
+    client.tool("ata_status", json!({}), false);
+    let err = client.tool("ata_context", json!({"unit": "missing"}), true);
+    assert_eq!(err["code"], "unknown_unit");
+    client.request("ping", json!({}));
+    assert!(
+        !deliveries.exists(),
+        "only successful ata_context calls may write delivery records"
+    );
+}
+
+#[test]
+fn serves_multiple_enrolled_repos_without_pinned_flag() {
+    let repo_a = fake_repo(INC_PROGRAM);
+    let repo_b = fake_repo(INC_PROGRAM);
+    let environment = tempfile::tempdir().unwrap();
+    let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
+    let data_home = environment.path().join("data");
+    init_via_user_channel(repo_a.path(), &tool, &data_home);
+    init_via_user_channel(repo_b.path(), &tool, &data_home);
+
+    let mut client = Client::spawn(
+        Command::new(BIN)
+            .current_dir(repo_a.path())
+            .env("ATA_TOOL_PATH", &tool)
+            .env("XDG_DATA_HOME", &data_home),
+    );
+    client.initialize("2025-11-25", "2025-11-25");
+
+    let list = client.request("tools/list", json!({}));
+    for tool in list["result"]["tools"].as_array().unwrap() {
+        assert_eq!(tool["inputSchema"]["properties"]["repo"]["type"], "string");
+    }
+
+    // Default CWD selects repo_a.
+    let disc_a = client.tool("ata_discover", json!({}), false);
+    assert_eq!(disc_a["units"][0], "inc");
+
+    // Explicit `repo` selects repo_b without restarting ata-mcp.
+    let repo_b_str = repo_b.path().to_str().unwrap();
+    let disc_b = client.tool("ata_discover", json!({"repo": repo_b_str}), false);
+    assert_eq!(disc_b["units"][0], "inc");
+    let rec_b = client.tool("ata_record", json!({"repo": repo_b_str}), false);
+    assert_eq!(rec_b["recorded"][0]["unit"], "inc");
+
+    // State remains strictly isolated per repository.
+    let status_a = client.tool("ata_status", json!({}), false);
+    assert_eq!(status_a["units"][0]["status"], "discovered");
+    let status_b = client.tool("ata_status", json!({"repo": repo_b_str}), false);
+    assert_eq!(status_b["units"][0]["status"], "recorded");
+
+    // Explicit path back to repo_a works as well.
+    let repo_a_str = repo_a.path().to_str().unwrap();
+    let rec_a = client.tool("ata_record", json!({"repo": repo_a_str}), false);
+    assert_eq!(rec_a["recorded"][0]["unit"], "inc");
+    let status_a = client.tool("ata_status", json!({"repo": repo_a_str}), false);
+    assert_eq!(status_a["units"][0]["status"], "recorded");
+}
+
+#[test]
+fn rejects_uninitialized_traversal_and_pinned_repo_override() {
+    let workspace = tempfile::tempdir().unwrap();
+    let enrolled_dir = workspace.path().join("enrolled");
+    let other_enrolled_dir = workspace.path().join("other-enrolled");
+    let uninit_dir = workspace.path().join("uninit-secret-name");
+    fs::create_dir_all(&enrolled_dir).unwrap();
+    fs::create_dir_all(&other_enrolled_dir).unwrap();
+    fs::create_dir_all(&uninit_dir).unwrap();
+    fs::write(enrolled_dir.join("inc.py"), INC_PROGRAM).unwrap();
+    fs::write(other_enrolled_dir.join("inc.py"), INC_PROGRAM).unwrap();
+    let tool = install_test_tool(workspace.path().join("inc-fixture"), &[1], &["result"]);
+    let data_home = workspace.path().join("data");
+    init_via_user_channel(&enrolled_dir, &tool, &data_home);
+    init_via_user_channel(&other_enrolled_dir, &tool, &data_home);
+
+    // 1. Dynamic mode negative controls.
+    let mut dynamic = Client::spawn(
+        Command::new(BIN)
+            .current_dir(&enrolled_dir)
+            .env("ATA_TOOL_PATH", &tool)
+            .env("XDG_DATA_HOME", &data_home),
+    );
+    dynamic.initialize("2025-11-25", "2025-11-25");
+
+    let uninit_err = dynamic.tool(
+        "ata_status",
+        json!({"repo": uninit_dir.to_str().unwrap()}),
+        true,
+    );
+    assert_eq!(uninit_err["code"], "no_session");
+    assert!(!uninit_dir.join(".ata").exists());
+    assert!(
+        !uninit_err["message"]
+            .as_str()
+            .unwrap()
+            .contains("uninit-secret-name")
+    );
+
+    // Relative path traversal to existing unenrolled sibling.
+    let sibling_err = dynamic.tool("ata_status", json!({"repo": "../uninit-secret-name"}), true);
+    assert_eq!(sibling_err["code"], "no_session");
+    assert!(!uninit_dir.join(".ata").exists());
+    assert!(
+        !sibling_err["message"]
+            .as_str()
+            .unwrap()
+            .contains("uninit-secret-name")
+    );
+
+    // Relative path traversal to nonexistent path.
+    let missing_err = dynamic.tool(
+        "ata_status",
+        json!({"repo": "../../ata-nonexistent-secret-target"}),
+        true,
+    );
+    assert_eq!(missing_err["code"], "storage_failure");
+    assert!(
+        !missing_err["message"]
+            .as_str()
+            .unwrap()
+            .contains("ata-nonexistent-secret-target")
+    );
+
+    // Empty repo argument.
+    let empty_err = dynamic.tool("ata_status", json!({"repo": ""}), true);
+    assert_eq!(empty_err["code"], "invalid_request");
+
+    // 2. Pinned mode (`--repo`) strictly refuses `repo` overrides.
+    let mut pinned = Client::spawn(
+        Command::new(BIN)
+            .arg("--repo")
+            .arg(&enrolled_dir)
+            .current_dir(workspace.path())
+            .env("ATA_TOOL_PATH", &tool)
+            .env("XDG_DATA_HOME", &data_home),
+    );
+    pinned.initialize("2025-11-25", "2025-11-25");
+
+    let list = pinned.request("tools/list", json!({}));
+    for tool in list["result"]["tools"].as_array().unwrap() {
+        assert!(tool["inputSchema"]["properties"].get("repo").is_none());
+    }
+
+    let override_err = pinned.tool(
+        "ata_status",
+        json!({"repo": other_enrolled_dir.to_str().unwrap()}),
+        true,
+    );
+    assert_eq!(override_err["code"], "invalid_request");
+    let msg = override_err["message"].as_str().unwrap();
+    assert!(!msg.contains(enrolled_dir.to_str().unwrap()), "{msg}");
+    assert!(!msg.contains(other_enrolled_dir.to_str().unwrap()), "{msg}");
+
+    // Without `repo`, the pinned repository continues to work normally.
+    let status = pinned.tool("ata_status", json!({}), false);
+    assert_eq!(status["units"], json!([]));
+}
