@@ -532,7 +532,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
 
     let mut kernel = fixture.bind("rust-pyo3");
     kernel.discover().unwrap();
-    let mut paths = kernel.scaffold(unit("textkit")).unwrap().files;
+    let mut paths = kernel.files(unit("textkit")).unwrap().files;
     paths.sort();
     assert_eq!(
         paths,
@@ -594,7 +594,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     }
 
     fs::write(package.join(&native[1]), []).unwrap();
-    let err = kernel.scaffold(unit("textkit")).unwrap_err();
+    let err = kernel.files(unit("textkit")).unwrap_err();
     assert_eq!(err.code, ErrorCode::RoleFailure);
     for expected in ["ambiguous-native", &native[0], &native[1]] {
         assert!(err.message.contains(expected), "{}", err.message);

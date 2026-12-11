@@ -1,4 +1,4 @@
-"""Discover inc, provide its test context and scaffold its port once."""
+"""Discover inc, provide its test context and files its port once."""
 
 import json
 from pathlib import Path

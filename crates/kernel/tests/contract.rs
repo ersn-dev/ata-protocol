@@ -361,7 +361,7 @@ impl TargetRole for Target {
             observes: vec!["result".into()],
         }
     }
-    fn scaffold(&mut self, _unit: String) -> Result<Vec<String>, RoleError> {
+    fn files(&mut self, _unit: String) -> Result<Vec<String>, RoleError> {
         Ok(Vec::new())
     }
     fn revision(&mut self, _unit: String) -> Result<String, RoleError> {
@@ -2468,7 +2468,7 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
         ErrorCode::ReviewRequired
     );
     assert_eq!(
-        agent.agent_scaffold(request()).unwrap_err().code,
+        agent.agent_files(request()).unwrap_err().code,
         ErrorCode::ReviewRequired
     );
     assert_eq!(

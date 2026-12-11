@@ -706,15 +706,15 @@ impl KernelApi for Kernel {
         ctx.trusted_baseline(&request.unit)
     }
 
-    fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
+    fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
         let ctx = self.open()?;
         ctx.unit(&request.unit)?;
         self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let files = self
             .target
-            .scaffold(request.unit)
-            .map_err(|err| role("target.scaffold", err))?;
-        Ok(ScaffoldResponse { files })
+            .files(request.unit)
+            .map_err(|err| role("target.files", err))?;
+        Ok(FilesResponse { files })
     }
 
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError> {

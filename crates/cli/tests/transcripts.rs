@@ -54,7 +54,7 @@ fn replay(path: &Path) {
         let mut command = Command::new(exe);
         command
             .current_dir(repo.path())
-            .env("ATA_PLUGIN_PATH", &tool)
+            .env("ATA_TOOL_PATH", &tool)
             .env("XDG_DATA_HOME", config.path());
         command
     };

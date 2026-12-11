@@ -218,7 +218,7 @@ impl TargetRole for ToolTarget {
         )
     }
 
-    fn scaffold(&mut self, unit: String) -> Result<Vec<String>, RoleError> {
+    fn files(&mut self, unit: String) -> Result<Vec<String>, RoleError> {
         self.inspect(unit)
             .map(|prepared| {
                 prepared

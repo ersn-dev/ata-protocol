@@ -12,8 +12,8 @@ use ata_store_fs::FsStore;
 use ata_types::{
     api::{
         AgentGateResponse, AgentKernelApi, AgentProposalSummary, AgentRecordResponse,
-        AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, InitRequest,
-        KernelApi, ProposeRequest, RecordRequest, ScaffoldResponse, StatusRequest, UnitRequest,
+        AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, FilesResponse,
+        InitRequest, KernelApi, ProposeRequest, RecordRequest, StatusRequest, UnitRequest,
         UserDecisionApi,
     },
     compare::CompareReport,
@@ -119,8 +119,8 @@ impl AgentKernelApi for AgentRuntime {
         self.runtime.kernel.agent_record(request)
     }
 
-    fn agent_scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
-        self.runtime.kernel.agent_scaffold(request)
+    fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
+        self.runtime.kernel.agent_files(request)
     }
 
     fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
@@ -208,7 +208,7 @@ pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
 /// agent-context contribution. Tools without a `plan` operation refuse.
 pub fn plan(repo: PathBuf, unit: String) -> Result<Json, ApiError> {
     let root = repository(repo)?;
-    let (roots, allow_direct) = plugin_roots();
+    let (roots, allow_direct) = tool_roots();
     plan_in(
         FsStore::new(root.clone()),
         &root,
@@ -258,7 +258,7 @@ fn bind(
     target: &RoleBinding,
     out: &Path,
 ) -> Result<(Kernel, Tool), ApiError> {
-    let (roots, allow_direct) = plugin_roots();
+    let (roots, allow_direct) = tool_roots();
     bind_in(store, root, source, target, out, &roots, allow_direct)
 }
 
@@ -308,8 +308,8 @@ fn tool_session(
     }
 }
 
-fn plugin_roots() -> (Vec<PathBuf>, bool) {
-    if let Some(paths) = env::var_os("ATA_PLUGIN_PATH") {
+fn tool_roots() -> (Vec<PathBuf>, bool) {
+    if let Some(paths) = env::var_os("ATA_TOOL_PATH") {
         let roots = env::split_paths(&paths)
             .filter(|path| !path.as_os_str().is_empty())
             .collect();
@@ -327,7 +327,7 @@ fn plugin_roots() -> (Vec<PathBuf>, bool) {
     (
         config
             .into_iter()
-            .map(|path| path.join("ata/plugins"))
+            .map(|path| path.join("ata/tools"))
             .collect(),
         false,
     )

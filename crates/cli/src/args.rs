@@ -36,7 +36,7 @@ pub(crate) enum Command {
     /// first publications after recovery are staged as proposals for `decide`.
     Record { units: Vec<String> },
     /// List the port files of a unit in the target workspace.
-    Scaffold { unit: String },
+    Files { unit: String },
     /// Build and compare the port against the recorded baseline.
     Verify { unit: String },
     /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.
@@ -69,7 +69,7 @@ pub(crate) enum Command {
     /// Show verification status and its reasons for one or all units.
     Status { unit: Option<String> },
     /// Run an external porting agent and gate one or all discovered units.
-    Run {
+    Port {
         unit: Option<String>,
         /// Maximum porting attempts per unit.
         #[arg(long, default_value_t = 3)]

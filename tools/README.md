@@ -107,12 +107,12 @@ None of these can approve a contract, mark a unit verified, or override a mismat
 ### 7. Install and bind
 
 ```sh
-export ATA_PLUGIN_PATH=/path/to/my-tool          # or install under ~/.config/ata/plugins/my-tool/
+export ATA_TOOL_PATH=/path/to/my-tool          # or install under ~/.config/ata/tools/my-tool/
 ata init --source my-tool:original --target my-tool:port --out port
 ata discover && ata record
 ```
 
-`ATA_PLUGIN_PATH` may name a tool directory directly or a directory of tools. The part after `:`
+`ATA_TOOL_PATH` may name a tool directory directly or a directory of tools. The part after `:`
 is the side ID your operations receive; side IDs are opaque, so any name works on either side.
 
 ## Tools in this repository

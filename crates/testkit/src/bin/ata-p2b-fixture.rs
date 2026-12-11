@@ -36,13 +36,13 @@ fn checkpoint() -> Result<(), Box<dyn Error>> {
         ][..],
         &["discover"],
         &["record", "inc"],
-        &["scaffold", "inc"],
+        &["files", "inc"],
     ] {
         let status = Command::new(&ata)
             .arg("--repo")
             .arg(&root)
             .args(args)
-            .env("ATA_PLUGIN_PATH", &plugin)
+            .env("ATA_TOOL_PATH", &plugin)
             .status()?;
         if !status.success() {
             return Err(format!("ata {} failed ({status})", args[0]).into());

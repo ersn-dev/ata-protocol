@@ -80,7 +80,7 @@ sequenceDiagram
     participant ATA
     participant Agent
     User->>ATA: ata init, discover, record
-    User->>ATA: ata run -- <agent launcher>
+    User->>ATA: ata port -- <agent launcher>
     loop each attempt
         ATA->>Agent: unit, workspace, MCP access
         Agent->>ATA: ata_context (findings, contract, tool hints)
@@ -94,7 +94,7 @@ sequenceDiagram
 A real gate on a deliberately wrong port, written by the repository's test launcher `ata-fake-agent` (output abridged):
 
 ```console
-$ ata run --attempts 1 -- ata-fake-agent --wrong
+$ ata port --attempts 1 -- ata-fake-agent --wrong
 "inc": 1 agent attempts
   Attempt 1: finished
   sha256:e399166d… after-call: preserve match
@@ -129,11 +129,11 @@ Why a harness at all, if an agent does the work? Because it is the measurement t
 1. **Write the harness** (or ask your agent to) in a directory outside the port's workspace: an `ata-tool.json` that reuses a shipped driver such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/), a `discover` and a `prepare` script, and the scenarios to record.
 2. **Pin it and record the original:**
    ```sh
-   export ATA_PLUGIN_PATH=$PWD/harness
+   export ATA_TOOL_PATH=$PWD/harness
    ata init --source notes:original --target notes:port --out port
    ata discover && ata record
    ```
-3. **Hand the port to an agent**, through `ata run -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_PLUGIN_PATH`). It reads the findings with `ata_context`, writes the port, and calls `ata_verify` and `ata_gate` until the gate passes.
+3. **Hand the port to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the port, and calls `ata_verify` and `ata_gate` until the gate passes.
 4. **Review and decide.** Intentional differences become contract proposals that only you approve, with `ata decide`.
 
 The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a harness is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). If a harness proves useful beyond one project, it grows into an *X Anything* tool.
@@ -177,17 +177,17 @@ Everything specific to your tool stays inside these commands and your own code: 
 
 **4. Optionally guide the agent.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `operations.plan`, a selected scenario engine, and `components.verifiers` (extra required checks such as a type checker) are also available.
 
-**5. Install and run.** Put the tool directory under `~/.config/ata/plugins/<name>/` (or a directory listed in `ATA_PLUGIN_PATH`), then, in the repository to migrate:
+**5. Install and run.** Put the tool directory under `~/.config/ata/tools/<name>/` (or a directory listed in `ATA_TOOL_PATH`), then, in the repository to migrate:
 
 ```sh
 ata init --source go-anything:original --target go-anything:port --out port
 ata discover
 ata record                    # baseline from the original
-ata run -- my-agent-launcher  # agent ports each unit; ATA verifies and gates it
+ata port -- my-agent-launcher  # agent ports each unit; ATA verifies and gates it
 ata status
 ```
 
-`ata run` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
+`ata port` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
 
 **Current limits for tool authors:** manifest keys and scenario inputs (`x-scenario-pools`) are drafts; drivers are referenced by file path, with no packaging yet; a manifest describes one source/target pair, and a recorded baseline cannot yet be reused for a second target ([#37](https://github.com/ersn-dev/ata-protocol/issues/37)). See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
@@ -298,7 +298,7 @@ To let an MCP-capable agent drive a migration, register `ata-mcp` in its configu
 {"mcpServers": {"ata": {"command": "ata-mcp", "args": ["--repo", "/path/to/repository"]}}}
 ```
 
-The MCP server exposes discovery, recording, port file listing (`ata_scaffold`), verification, proposals, context, gate, and status. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
+The MCP server exposes discovery, recording, port file listing (`ata_files`), verification, proposals, context, gate, and status. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
 
 The full development checks also need Python, Go and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 

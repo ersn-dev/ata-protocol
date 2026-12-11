@@ -3,8 +3,8 @@
 use ata_types::{
     api::{
         AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
-        BaselineResponse, DecideResponse, DiscoverResponse, GateResponse, ProposalResponse,
-        ProposeResponse, RecordResponse, RecoverResponse, ScaffoldResponse, StatusResponse,
+        BaselineResponse, DecideResponse, DiscoverResponse, FilesResponse, GateResponse,
+        ProposalResponse, ProposeResponse, RecordResponse, RecoverResponse, StatusResponse,
         UnitStatus, VerifyResponse,
     },
     compare::CompareReport,
@@ -38,8 +38,8 @@ pub fn record(response: &RecordResponse) -> Value {
     json!({ "recorded": recorded, "pending": pending })
 }
 
-/// Encode the target workspace's scaffold paths.
-pub fn scaffold(response: &ScaffoldResponse) -> Value {
+/// Encode the target workspace's files paths.
+pub fn files(response: &FilesResponse) -> Value {
     json!({ "files": response.files })
 }
 
@@ -173,9 +173,9 @@ mod tests {
         api::{
             AgentGateResponse, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
             AgentUnitState, ApiError, BaselineResponse, DecideResponse, DiscoverResponse,
-            ErrorCode, GateResponse, PendingUnit, ProposalResponse, ProposeResponse,
-            RecordResponse, RecordedUnit, RecoverResponse, ScaffoldResponse, StatusEntry,
-            StatusResponse, UnitStatus, VerifyResponse,
+            ErrorCode, FilesResponse, GateResponse, PendingUnit, ProposalResponse, ProposeResponse,
+            RecordResponse, RecordedUnit, RecoverResponse, StatusEntry, StatusResponse, UnitStatus,
+            VerifyResponse,
         },
         compare::{CompareReport, Outcome as CompareOutcome, PointReport, Status as CompareStatus},
         contract::Category,
@@ -371,9 +371,9 @@ mod tests {
                 }),
             ),
             (
-                "scaffold",
+                "files",
                 json!({ "unit": "calc" }),
-                scaffold(&ScaffoldResponse {
+                files(&FilesResponse {
                     files: vec!["out/calc.rs".into()],
                 }),
             ),

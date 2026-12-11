@@ -8,7 +8,7 @@ tests on its own fixtures. Anything else is not claimed.
 | Part | State | Evidence |
 | --- | --- | --- |
 | Workspace skeleton (crates, lints, layering) | Tested | `python scripts/check.py` runs formatting, lint, Rust and Python tests, and fixture checks |
-| `ata` CLI, `ata-mcp` | Tested | End-to-end tests drive the real binaries with a test-only draft tool and the Python function driver: manual loop, evidence invalidation after a port or baseline edit, `decide` refused without a terminal, automatic `ata run` with retry; MCP negotiation, no decide tool, and an unapproved mismatch fails the gate |
+| `ata` CLI, `ata-mcp` | Tested | End-to-end tests drive the real binaries with a test-only draft tool and the Python function driver: manual loop, evidence invalidation after a port or baseline edit, `decide` refused without a terminal, automatic `ata port` with retry; MCP negotiation, no decide tool, and an unapproved mismatch fails the gate |
 | Value encoding ([data-model](spec/data-model.md), [ADR-015](decisions.md#adr-015)): `schemas/value.schema.json`, reader and canonical writer in `ata-types` | Tested | `conformance/value/cases.json` covers reader, writer, schema and 1024-deep input; `conformance/digest/` checks canonical identity independently of input spelling |
 | Optional neutral IDL ([data-model](spec/data-model.md), [ADR-017](decisions.md#adr-017)) | Tested | `conformance/idl` exercises the reader, canonical writer and schema; the runtime does not require an IDL |
 | Comparison ([verification](spec/verification.md), [ADR-020](decisions.md#adr-020)): `ata-compare` | Tested | `conformance/compare` fixtures and the `Comparator` contract test |

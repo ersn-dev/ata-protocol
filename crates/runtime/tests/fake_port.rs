@@ -35,7 +35,7 @@ fn gates_failed_and_corrected_fake_ports() {
             "--nocapture",
         ])
         .current_dir(repo.path())
-        .env("ATA_PLUGIN_PATH", tool)
+        .env("ATA_TOOL_PATH", tool)
         .env("XDG_DATA_HOME", local.path().join("data"))
         .env(CHILD_AGENT, fake_agent_bin())
         .output()

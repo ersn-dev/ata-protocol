@@ -18,7 +18,7 @@ use super::*;
 #[derive(Default)]
 struct Repo {
     records: Vec<String>,
-    scaffolds: Vec<String>,
+    file_lists: Vec<String>,
     gates: Vec<String>,
     ports: BTreeMap<String, i32>,
     invocations: Vec<String>,
@@ -96,11 +96,11 @@ impl KernelApi for MemoryKernel {
         Ok(baseline(&request.unit))
     }
 
-    fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
+    fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
         let mut repo = self.repo.borrow_mut();
         assert!(repo.records.contains(&request.unit));
-        repo.scaffolds.push(request.unit);
-        Ok(ScaffoldResponse {
+        repo.file_lists.push(request.unit);
+        Ok(FilesResponse {
             files: vec!["port.json".into()],
         })
     }
@@ -205,7 +205,7 @@ struct ScriptedAgent {
 impl AgentInvoker for ScriptedAgent {
     fn invoke(&mut self, task: AgentTask) -> Result<AgentOutcome, AgentError> {
         let mut repo = self.repo.borrow_mut();
-        assert!(repo.scaffolds.contains(&task.unit));
+        assert!(repo.file_lists.contains(&task.unit));
         let new_port = self.edits.pop_front().expect("unexpected agent attempt");
         repo.ports.insert(task.unit.clone(), new_port);
         repo.invocations.push(task.unit);

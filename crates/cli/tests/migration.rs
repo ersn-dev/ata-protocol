@@ -16,19 +16,19 @@ use tempfile::TempDir;
 struct Fixture {
     repo: TempDir,
     config: TempDir,
-    plugin_dir: PathBuf,
+    tool_dir: PathBuf,
 }
 
 impl Fixture {
     fn new() -> Self {
         let repo = fake_repo(INC_PROGRAM);
         let config = tempfile::tempdir().unwrap();
-        let plugin_dir =
+        let tool_dir =
             install_test_tool(config.path().join("inc-fixture"), &[1, 2, -1], &["result"]);
         Self {
             repo,
             config,
-            plugin_dir,
+            tool_dir,
         }
     }
 
@@ -40,7 +40,7 @@ impl Fixture {
         let mut command = Command::new(path.as_ref());
         command
             .current_dir(self.root())
-            .env("ATA_PLUGIN_PATH", &self.plugin_dir)
+            .env("ATA_TOOL_PATH", &self.tool_dir)
             .env("XDG_DATA_HOME", self.config.path());
         command
     }
@@ -75,12 +75,12 @@ impl Fixture {
         assert_eq!(response["session"]["out"], "port");
     }
 
-    fn scaffold(&self) -> PathBuf {
+    fn files(&self) -> PathBuf {
         let discovered = self.json(&["discover"], 0);
         assert_eq!(discovered["units"][0], "inc");
         let recorded = self.json(&["record"], 0);
         assert_eq!(recorded["recorded"][0]["unit"], "inc");
-        let response = self.json(&["scaffold", "inc"], 0);
+        let response = self.json(&["files", "inc"], 0);
         self.root()
             .join("port")
             .join(response["files"][0].as_str().unwrap())
@@ -199,15 +199,15 @@ fn resolves_symlinks_at_init_and_reopen() {
     symlink(root.join("inside"), root.join("port")).unwrap();
     init("port/new/work", 0);
     fixture.json(&["discover"], 0);
-    let scaffold = fixture.json(&["scaffold", "inc"], 0);
-    let file = scaffold["files"][0].as_str().unwrap();
+    let files = fixture.json(&["files", "inc"], 0);
+    let file = files["files"][0].as_str().unwrap();
     assert!(root.join("inside/new/work").join(file).is_file());
 
     // A saved session may become invalid without changing session.json itself.
     fs::remove_file(root.join("port")).unwrap();
     symlink(outside.path(), root.join("port")).unwrap();
     assert_eq!(
-        fixture.json(&["scaffold", "inc"], 2)["code"],
+        fixture.json(&["files", "inc"], 2)["code"],
         "invalid_state_file"
     );
     assert!(!outside.path().join("new").exists());
@@ -237,7 +237,7 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
 
     let fixture = Fixture::new();
     fixture.init();
-    let port = fixture.scaffold();
+    let port = fixture.files();
     fs::write(
         port,
         INC_PROGRAM.replace("return n + 1", "return 8 if n == 1 else n + 1"),
@@ -307,7 +307,7 @@ fn automatic_mode_retries_and_reports_the_gate() {
     let wrong = fixture
         .ata()
         .args([
-            "run",
+            "port",
             "inc",
             "--attempts",
             "2",
@@ -334,7 +334,7 @@ fn automatic_mode_retries_and_reports_the_gate() {
 
     let right = fixture
         .ata()
-        .args(["run", "--json", "--"])
+        .args(["port", "--json", "--"])
         .arg(&agent)
         .output()
         .unwrap();

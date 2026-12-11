@@ -73,7 +73,7 @@ class Session:
     def __init__(self, ata, tool, base, port_edit=None):
         self.ata, self.tool, self.ids = ata, tool, TOOL_IDS[tool]
         self.repo = base / tool / "repo"
-        self.env = dict(os.environ, ATA_PLUGIN_PATH=str(TOOLS), XDG_DATA_HOME=str(base / tool / "data"))
+        self.env = dict(os.environ, ATA_TOOL_PATH=str(TOOLS), XDG_DATA_HOME=str(base / tool / "data"))
         project = TOOLS / tool / "project"
         module = self.ids["module"] + ".py"
         (self.repo / "src").mkdir(parents=True)

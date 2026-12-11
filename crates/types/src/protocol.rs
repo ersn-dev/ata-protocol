@@ -153,7 +153,7 @@ pub trait TargetRole {
     fn identity(&self) -> RoleIdentity;
 
     /// List the unit's port files, relative to `out`, without creating any.
-    fn scaffold(&mut self, unit: String) -> Result<Vec<String>, RoleError>;
+    fn files(&mut self, unit: String) -> Result<Vec<String>, RoleError>;
     /// The target revision of one unit.
     fn revision(&mut self, unit: String) -> Result<String, RoleError>;
     /// Prepare (build), returning the revision prepared.

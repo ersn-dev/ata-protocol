@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ata-protocol:schema:api:0",
+  "$id": "urn:ata-protocol:schema:api:1",
   "title": "ATA kernel API exchange",
   "$comment": "One exchange: the operation, its request, and either its response or an error (ADR-022). Front ends emit `response` or `error` alone; the envelope names which shape applies.",
   "type": "object",
@@ -15,7 +15,7 @@
         "discover",
         "record",
         "baseline",
-        "scaffold",
+        "files",
         "verify",
         "propose",
         "propose_policy",
@@ -57,7 +57,7 @@
       "$ref": "#/$defs/baselineExchange"
     },
     {
-      "$ref": "#/$defs/scaffoldExchange"
+      "$ref": "#/$defs/filesExchange"
     },
     {
       "$ref": "#/$defs/verifyExchange"
@@ -161,11 +161,11 @@
         }
       }
     },
-    "scaffoldExchange": {
+    "filesExchange": {
       "if": {
         "properties": {
           "operation": {
-            "const": "scaffold"
+            "const": "files"
           }
         }
       },
@@ -175,7 +175,7 @@
             "$ref": "#/$defs/unitRequest"
           },
           "response": {
-            "$ref": "#/$defs/scaffoldResponse"
+            "$ref": "#/$defs/filesResponse"
           }
         }
       }
@@ -496,7 +496,7 @@
       },
       "additionalProperties": false
     },
-    "scaffoldResponse": {
+    "filesResponse": {
       "type": "object",
       "required": [
         "files"

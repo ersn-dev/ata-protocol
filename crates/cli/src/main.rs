@@ -98,14 +98,12 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
-        Command::Scaffold { unit } => {
-            let response = ata_runtime::open(repo)?
-                .api()
-                .scaffold(UnitRequest { unit })?;
+        Command::Files { unit } => {
+            let response = ata_runtime::open(repo)?.api().files(UnitRequest { unit })?;
             output.emit(
-                || wire::scaffold(&response),
+                || wire::files(&response),
                 || {
-                    println!("Scaffolded {} files", response.files.len());
+                    println!("Listed {} files", response.files.len());
                     for path in &response.files {
                         println!("  {path:?}");
                     }
@@ -264,7 +262,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
-        Command::Run {
+        Command::Port {
             unit,
             attempts,
             deadline_s,

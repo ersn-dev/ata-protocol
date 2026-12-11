@@ -214,7 +214,7 @@ fn d2_fabricated_value_fails_comparison_and_spares_other_tools() {
     let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port");
     fixture.install(TOOL, dishonest("fabricate"));
-    // A second tool in the same plugin root, without engine selection, uses the
+    // A second tool in the same tool root, without engine selection, uses the
     // built-in exchange on the same repository files.
     fixture.install("h11-calc-builtin", |manifest| {
         let components = manifest["components"].as_object_mut().unwrap();

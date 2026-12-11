@@ -136,7 +136,7 @@ impl Orchestrator {
     ) -> Result<PortReport, PortError> {
         let request = || UnitRequest { unit: unit.clone() };
         self.ensure_recorded(&unit)?;
-        self.kernel.scaffold(request())?;
+        self.kernel.files(request())?;
         let mut attempts = Vec::new();
         let mut comparison = None;
         for _ in 0..max_attempts {

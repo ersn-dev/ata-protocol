@@ -151,7 +151,7 @@ pub struct UnitRequest {
 
 /// The port files the target lists for a unit; none are created.
 #[derive(Debug, Clone)]
-pub struct ScaffoldResponse {
+pub struct FilesResponse {
     /// Paths relative to the target workspace.
     pub files: Vec<String>,
 }
@@ -378,7 +378,7 @@ pub trait KernelApi {
     /// Read the trusted baseline set without running a role or writing evidence.
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError>;
     /// List the port files of a unit in the target workspace; creates none.
-    fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError>;
+    fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Build, run and compare without writing migration state.
     fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError>;
     /// Submit a candidate contract; the log signature is not user approval.
@@ -411,7 +411,7 @@ pub trait AgentKernelApi {
     /// Record baselines for units and return redacted status.
     fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError>;
     /// List the port files of a unit in the target workspace; creates none.
-    fn agent_scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError>;
+    fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Replay the current port and return the kernel's agent-facing comparison.
     fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
     /// Read progress and visible findings from the same repository transaction.

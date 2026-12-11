@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use ata_types::api::{
     AgentGateResponse, AgentKernelApi, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
-    AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, KernelApi,
-    ProposeRequest, RecordRequest, ScaffoldResponse, StatusRequest, UnitRequest, UnitStatus,
+    AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, FilesResponse, KernelApi,
+    ProposeRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
 };
 use ata_types::compare::CompareReport;
 
@@ -108,8 +108,8 @@ impl AgentKernelApi for Kernel {
         })
     }
 
-    fn agent_scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
-        self.as_agent(|kernel| kernel.scaffold(request))
+    fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
+        self.as_agent(|kernel| kernel.files(request))
     }
 
     fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {

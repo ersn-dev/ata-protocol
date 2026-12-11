@@ -14,7 +14,7 @@ use crate::{RpcError, RpcResult};
 enum Tool {
     Discover,
     Record,
-    Scaffold,
+    Files,
     Verify,
     Context,
     Propose,
@@ -26,7 +26,7 @@ impl Tool {
     const ALL: [Self; 8] = [
         Self::Discover,
         Self::Record,
-        Self::Scaffold,
+        Self::Files,
         Self::Verify,
         Self::Context,
         Self::Propose,
@@ -38,7 +38,7 @@ impl Tool {
         match self {
             Self::Discover => "ata_discover",
             Self::Record => "ata_record",
-            Self::Scaffold => "ata_scaffold",
+            Self::Files => "ata_files",
             Self::Verify => "ata_verify",
             Self::Propose => "ata_propose",
             Self::Context => "ata_context",
@@ -59,7 +59,7 @@ impl Tool {
                 "Record the named units, or all discovered units if omitted.",
                 object(json!({"units":{"type":"array", "items":string()}}), &[]),
             ),
-            Self::Scaffold => (
+            Self::Files => (
                 "List the port files of a unit in the target workspace; creates no files.",
                 unit(),
             ),
@@ -104,7 +104,7 @@ impl Tool {
             Self::Record => Request::Record(RecordRequest {
                 units: args.optional("units")?,
             }),
-            Self::Scaffold => Request::Scaffold(args.unit()?),
+            Self::Files => Request::Files(args.unit()?),
             Self::Verify => Request::Verify(args.unit()?),
             Self::Context => Request::Context(args.unit()?),
             Self::Propose => Request::Propose(ProposeRequest {
@@ -132,7 +132,7 @@ fn object(properties: Json, required: &[&str]) -> Json {
 enum Request {
     Discover,
     Record(RecordRequest),
-    Scaffold(UnitRequest),
+    Files(UnitRequest),
     Verify(UnitRequest),
     Context(UnitRequest),
     Propose(ProposeRequest),
@@ -154,7 +154,7 @@ fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<
     Ok(match request {
         Request::Discover => wire::discover(&api.agent_discover()?),
         Request::Record(request) => wire::agent_record(&api.agent_record(request)?),
-        Request::Scaffold(request) => wire::scaffold(&api.agent_scaffold(request)?),
+        Request::Files(request) => wire::files(&api.agent_files(request)?),
         Request::Verify(request) => {
             json!({"report": wire::comparison(&api.agent_verify(request)?)})
         }
@@ -232,7 +232,7 @@ mod tests {
     use ata_types::{
         api::{
             AgentGateResponse, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
-            AgentSnapshot, AgentUnitState, DiscoverResponse, ScaffoldResponse, UnitStatus,
+            AgentSnapshot, AgentUnitState, DiscoverResponse, FilesResponse, UnitStatus,
         },
         compare::CompareReport,
         state::Action,
@@ -259,8 +259,8 @@ mod tests {
             })
         }
 
-        fn agent_scaffold(&mut self, _: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
-            Ok(ScaffoldResponse {
+        fn agent_files(&mut self, _: UnitRequest) -> Result<FilesResponse, ApiError> {
+            Ok(FilesResponse {
                 files: vec!["u.py".into()],
             })
         }
