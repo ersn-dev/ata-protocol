@@ -378,3 +378,96 @@ fn unwritable_delivery_log_warns_without_aborting_server() {
     let status = client.tool("ata_status", json!({"unit":"inc"}), false);
     assert_eq!(status["units"][0]["status"], "recorded");
 }
+
+#[test]
+fn handles_unterminated_and_truncated_final_lines_at_eof() {
+    // 1. Complete final request at EOF without a trailing newline is processed normally.
+    let mut child = Command::new(BIN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "eof-test", "version": "1"},
+                }
+            })
+        )
+        .unwrap();
+        // No trailing newline on the final request.
+        write!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": 2, "method": "ping", "params": {}})
+        )
+        .unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let replies: Vec<Json> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    assert_eq!(replies[1]["id"], 2);
+    assert_eq!(replies[1]["result"], json!({}));
+
+    // 2. Truncated final line at EOF returns -32700 with id: null.
+    let mut child = Command::new(BIN)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        write!(stdin, r#"{{"jsonrpc":"2.0","id":1,"method":"pi"#).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let replies: Vec<Json> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_eq!(replies[0]["id"], Json::Null);
+    assert_eq!(replies[0]["error"]["code"], -32700);
+}
+
+#[test]
+fn delivery_log_ignores_non_context_and_error_context_replies() {
+    let repo = fake_repo(INC_PROGRAM);
+    let environment = tempfile::tempdir().unwrap();
+    let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
+    let data_home = environment.path().join("data");
+    let deliveries = environment.path().join("delivery.jsonl");
+    init_via_user_channel(repo.path(), &tool, &data_home);
+    let mut client = Client::spawn(
+        Command::new(BIN)
+            .arg("--repo")
+            .arg(repo.path())
+            .current_dir(environment.path())
+            .env("ATA_TOOL_PATH", &tool)
+            .env("ATA_CONTEXT_DELIVERY_LOG", &deliveries)
+            .env("XDG_DATA_HOME", &data_home),
+    );
+    client.initialize("2025-11-25", "2025-11-25");
+    client.tool("ata_discover", json!({}), false);
+    client.tool("ata_status", json!({}), false);
+    let err = client.tool("ata_context", json!({"unit": "missing"}), true);
+    assert_eq!(err["code"], "unknown_unit");
+    client.request("ping", json!({}));
+    assert!(
+        !deliveries.exists(),
+        "only successful ata_context calls may write delivery records"
+    );
+}

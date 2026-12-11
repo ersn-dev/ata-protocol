@@ -8,7 +8,17 @@ use ata_types::json::canonical_json;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value as Json, json};
 
-use crate::{RpcError, RpcResult};
+use crate::RpcError;
+
+pub(super) struct ContextDelivery {
+    pub(super) unit: String,
+    pub(super) text: String,
+}
+
+pub(super) struct CallOutput {
+    pub(super) result: Json,
+    pub(super) delivery: Option<ContextDelivery>,
+}
 
 #[derive(Clone, Copy)]
 enum Tool {
@@ -199,7 +209,7 @@ pub(super) fn list() -> Json {
     json!({"tools":Tool::ALL.map(Tool::describe)})
 }
 
-pub(super) fn call(repo: &Path, mut params: Map<String, Json>) -> RpcResult {
+pub(super) fn call(repo: &Path, mut params: Map<String, Json>) -> Result<CallOutput, RpcError> {
     let Some(Json::String(name)) = params.remove("name") else {
         return Err(RpcError::invalid_params("tool name must be a string"));
     };
@@ -212,19 +222,28 @@ pub(super) fn call(repo: &Path, mut params: Map<String, Json>) -> RpcResult {
         Some(Json::Object(args)) => args,
         Some(_) => return Err(RpcError::invalid_params("tool arguments must be an object")),
     });
+    let mut context_unit = None;
     let (data, is_error) = match tool.request(args) {
-        Ok(request) => match request.run(repo) {
-            Ok(data) => (data, false),
-            Err(error) => (wire::error(&error), true),
-        },
+        Ok(request) => {
+            if let Request::Context(ref req) = request {
+                context_unit = Some(req.unit.clone());
+            }
+            match request.run(repo) {
+                Ok(data) => (data, false),
+                Err(error) => (wire::error(&error), true),
+            }
+        }
         Err(error) => (wire::error(&error), true),
     };
     let text = canonical_json(&data).map_err(|error| RpcError::new(-32603, error))?;
     let mut result = json!({"content":[{"type":"text", "text":text}], "isError":is_error});
-    if matches!(tool, Tool::Context) && !is_error {
+    let delivery = if !is_error && let Some(unit) = context_unit {
         result["structuredContent"] = data;
-    }
-    Ok(result)
+        Some(ContextDelivery { unit, text })
+    } else {
+        None
+    };
+    Ok(CallOutput { result, delivery })
 }
 
 #[cfg(test)]
