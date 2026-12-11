@@ -88,7 +88,8 @@ implementations can be developed, shared and reused independently.
 
 ## Checks (all green before any commit)
 
-Use the pinned Rust toolchain, Python 3.11 or newer, and a maintained Node.js release.
+Use the pinned Rust toolchain, Python 3.11 or newer, Go 1.22 or newer, and a maintained Node.js
+release.
 Run from the checkout:
 
 ```text

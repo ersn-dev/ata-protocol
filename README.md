@@ -300,7 +300,7 @@ To let an MCP-capable agent drive a migration, register `ata-mcp` in its configu
 
 The MCP server exposes discovery, recording, port file listing (`ata_scaffold`), verification, proposals, context, gate, and status. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
 
-The full development checks also need Python and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
+The full development checks also need Python, Go and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 
 ## Project layout
 

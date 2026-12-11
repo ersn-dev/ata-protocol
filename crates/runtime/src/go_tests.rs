@@ -1,0 +1,319 @@
+//! The textkit Go port, gated through `tools/textkit-go` against the textkit-pyo3 baseline.
+
+use std::{collections::BTreeMap, process::Command};
+
+use ata_types::{
+    api::{DecideRequest, ProposalRequest, ProposeRequest, RecordRequest, UnitRequest},
+    compare::Status,
+    json::{canonical_json, parse_strict, serde_json::json},
+    protocol::SourceRole as _,
+};
+
+use super::*;
+use crate::tool_tests::PROCESS_TEST;
+
+const GO_TOOL: &str = "textkit-go";
+const PYO3_TOOL: &str = "textkit-pyo3";
+const ORIGINAL_FILES: [&str; 3] = ["__init__.py", "stack.py", "words.py"];
+/// A planted slugify porting mistake (see the port fixture's package doc comment).
+const SLUGIFY_MUTANT: &str = "mutant_m01";
+/// Pool rows kept per function, in pool order.
+const ROWS_PER_FUNCTION: usize = 12;
+
+fn checkout() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn unit(id: &str) -> UnitRequest {
+    UnitRequest { unit: id.into() }
+}
+
+fn copy_files(source: &Path, out: &Path, files: &[&str]) {
+    fs::create_dir_all(out).unwrap();
+    for file in files {
+        fs::copy(source.join(file), out.join(file)).unwrap();
+    }
+}
+
+fn copy_tree(source: &Path, out: &Path) {
+    fs::create_dir_all(out).unwrap();
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let target = out.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// A repository holding the frozen textkit original under `src/textkit`.
+fn original_repo(root: &Path) {
+    let original = checkout().join("drivers/python-function/tests/fixtures/textkit/src/textkit");
+    copy_files(&original, &root.join("src/textkit"), &ORIGINAL_FILES);
+    fs::create_dir_all(root.join("out")).unwrap();
+}
+
+fn canonical_manifest(tool: &str) -> String {
+    let path = checkout().join("tools").join(tool).join(MANIFEST_FILE);
+    canonical_json(&parse_strict(&fs::read_to_string(path).unwrap()).unwrap()).unwrap()
+}
+
+#[test]
+fn textkit_go_source_revision_equals_textkit_pyo3() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    original_repo(&root);
+    let revision = |tool: &str, target: &str, id: &str| {
+        let manifest = checkout().join("tools").join(tool).join(MANIFEST_FILE);
+        Tool::load(manifest, tool.into())
+            .unwrap()
+            .source(ToolSession {
+                root: root.clone(),
+                out: root.join("out"),
+                original: "original".into(),
+                target: target.into(),
+            })
+            .revision(id.into())
+            .unwrap()
+    };
+    for id in ["textkit", "textkit-heldout"] {
+        assert_eq!(
+            revision(GO_TOOL, "go", id),
+            revision(PYO3_TOOL, "rust-pyo3", id),
+            "{id}"
+        );
+    }
+    assert_ne!(canonical_manifest(GO_TOOL), canonical_manifest(PYO3_TOOL));
+}
+
+/// Installed copies of both textkit tools sharing one small pool and the Python driver.
+struct Install {
+    tools: PathBuf,
+    keys: PathBuf,
+    /// Scenario id to the function each pool row calls.
+    functions: BTreeMap<String, String>,
+    temp: tempfile::TempDir,
+}
+
+impl Install {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let source_tools = checkout().join("tools");
+        let driver = "drivers/python-function";
+        let driver_source = checkout().join(driver);
+        let driver_target = temp.path().join(driver);
+        copy_files(&driver_source, &driver_target, &["driver.py"]);
+        copy_files(
+            &driver_source.join("codecs"),
+            &driver_target.join("codecs"),
+            &["default.py", "rust_anything.py"],
+        );
+
+        let pool =
+            fs::read_to_string(source_tools.join("textkit-pyo3/pools/textkit.jsonl")).unwrap();
+        let mut kept = BTreeMap::<String, usize>::new();
+        let mut functions = BTreeMap::new();
+        let mut small = Vec::new();
+        for row in pool.split_terminator('\n') {
+            let json = parse_strict(row).unwrap();
+            let function = json["body"]["steps"][0]["input"]["$map"][0][1]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let count = kept.entry(function.clone()).or_default();
+            if *count < ROWS_PER_FUNCTION {
+                *count += 1;
+                functions.insert(json["scenario_id"].as_str().unwrap().to_owned(), function);
+                small.push(row);
+            }
+        }
+        assert_eq!(kept.len(), 5);
+        let small = small.join("\n");
+
+        let tools = temp.path().join("tools");
+        for tool in [GO_TOOL, PYO3_TOOL] {
+            let installed = tools.join(tool);
+            copy_files(
+                &source_tools.join(tool),
+                &installed,
+                &["discover.py", "prepare.py"],
+            );
+            if tool == GO_TOOL {
+                copy_tree(
+                    &source_tools.join(tool).join("driver"),
+                    &installed.join("driver"),
+                );
+            }
+            fs::write(installed.join("small.jsonl"), &small).unwrap();
+            let mut manifest = parse_strict(
+                &fs::read_to_string(source_tools.join(tool).join(MANIFEST_FILE)).unwrap(),
+            )
+            .unwrap();
+            manifest["files"]["textkit-pool"] = json!("small.jsonl");
+            manifest["files"]["textkit-heldout-pool"] = json!("small.jsonl");
+            fs::write(
+                installed.join(MANIFEST_FILE),
+                canonical_json(&manifest).unwrap(),
+            )
+            .unwrap();
+        }
+        Self {
+            tools,
+            keys: temp.path().join("keys"),
+            functions,
+            temp,
+        }
+    }
+
+    /// A recorded session of `tool`'s `target` side in a fresh repository named `repo`.
+    fn session(&self, repo: &str, tool: &str, target: &str) -> (Kernel, PathBuf) {
+        let root = self.temp.path().join(repo);
+        original_repo(&root);
+        let out = root.join("out");
+        let source = RoleBinding {
+            plugin: tool.into(),
+            role: "original".into(),
+        };
+        let target = RoleBinding {
+            plugin: tool.into(),
+            role: target.into(),
+        };
+        let mut kernel = bind_in(
+            FsStore::with_key_dir(root.clone(), self.keys.join(repo)),
+            &root,
+            &source,
+            &target,
+            &out,
+            std::slice::from_ref(&self.tools),
+            false,
+        )
+        .unwrap()
+        .0;
+        kernel
+            .init(InitRequest {
+                source,
+                target,
+                out: "out".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            kernel.discover().unwrap().units,
+            ["textkit", "textkit-heldout"]
+        );
+        kernel.record(RecordRequest { units: None }).unwrap();
+        (kernel, out)
+    }
+}
+
+/// Approve a rule-free contract for `scope` that compares error kinds but not messages.
+fn approve_kind_only_contract(kernel: &mut Kernel, scope: &str) {
+    let api: &mut dyn UserDecisionApi = kernel;
+    // CPython's exception message text varies by version and is not the Go port's contract.
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:0",
+        "scope": scope,
+        "version": 1,
+        "compare": {"key_order": true, "messages": false},
+        "rules": {}
+    });
+    let proposal = api
+        .propose(ProposeRequest {
+            unit: scope.into(),
+            contract: contract.to_string(),
+            reason: "compare Python exception kinds, not CPython message text".into(),
+        })
+        .unwrap()
+        .proposal;
+    let reviewed = api
+        .proposal(ProposalRequest {
+            proposal: proposal.id.clone(),
+        })
+        .unwrap();
+    api.decide(DecideRequest {
+        proposal: proposal.id,
+        proposal_digest: reviewed.proposal_digest,
+        approve: true,
+    })
+    .unwrap();
+}
+
+#[test]
+fn textkit_go_port_gates_and_mutant_is_caught() {
+    if !Command::new("go")
+        .arg("version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        eprintln!("skipping textkit Go port: no `go` on PATH");
+        return;
+    }
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let install = Install::new();
+    let rows = install.functions.len();
+
+    let (mut go, out) = install.session("go-repo", GO_TOOL, "go");
+    let port = out.join("go");
+    copy_tree(
+        &checkout().join("crates/testkit/fixtures/textkit-go-port"),
+        &port,
+    );
+    let baseline = go.baseline(unit("textkit")).unwrap();
+    assert_eq!(baseline.observations.len(), rows);
+    for id in ["textkit", "textkit-heldout"] {
+        approve_kind_only_contract(&mut go, id);
+    }
+
+    let verify = go.verify(unit("textkit")).unwrap();
+    let mismatched = verify
+        .report
+        .points
+        .iter()
+        .filter(|point| point.verdict() != Status::Match)
+        .map(|point| (&point.scenario_id, &point.point))
+        .collect::<Vec<_>>();
+    assert!(mismatched.is_empty(), "{mismatched:?}");
+    assert_eq!(verify.report.points.len(), rows);
+    for id in ["textkit", "textkit-heldout"] {
+        let event = go.gate(unit(id)).unwrap().event;
+        assert!(event.passed, "{id}: {:?}", event.reasons);
+        assert_eq!(event.counts["match"], rows as u64, "{id}");
+        assert_eq!(
+            event.target_revision.as_deref(),
+            Some(verify.target_revision.as_str())
+        );
+    }
+
+    // The same original and pool recorded through textkit-pyo3 is the same baseline.
+    let (mut pyo3, _) = install.session("pyo3-repo", PYO3_TOOL, "rust-pyo3");
+    for id in ["textkit", "textkit-heldout"] {
+        assert_eq!(
+            pyo3.baseline(unit(id)).unwrap().digest(),
+            go.baseline(unit(id)).unwrap().digest(),
+            "{id}"
+        );
+    }
+
+    fs::write(port.join("build-tags"), format!("{SLUGIFY_MUTANT}\n")).unwrap();
+    let mutant = go.verify(unit("textkit")).unwrap();
+    assert_ne!(mutant.target_revision, verify.target_revision);
+    let caught = mutant
+        .report
+        .points
+        .iter()
+        .filter(|point| point.verdict() == Status::Mismatch)
+        .collect::<Vec<_>>();
+    assert!(!caught.is_empty(), "{SLUGIFY_MUTANT} was not caught");
+    for point in &caught {
+        assert_eq!(point.point, "after-call");
+        assert_eq!(install.functions[&point.scenario_id], "slugify");
+    }
+    let gate = go.gate(unit("textkit")).unwrap().event;
+    assert!(!gate.passed);
+    assert_eq!(gate.counts["mismatch"], caught.len() as u64);
+    assert_eq!(
+        gate.target_revision.as_deref(),
+        Some(mutant.target_revision.as_str())
+    );
+}

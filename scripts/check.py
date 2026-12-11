@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the repository checks on any platform: `python scripts/check.py [full|core|cross]`.
 
-full   formatting, lint, the workspace tests, the Python suites, the JavaScript conformance
-       check and the spec and conformance indexes (default; what every commit must pass)
+full   formatting, lint, the workspace tests, the Python suites, the Go modules, the JavaScript
+       conformance check and the spec and conformance indexes (default; what every commit must pass)
 core   tests of the platform-independent crates and the JavaScript conformance check
 cross  lint for the other operating systems and architectures (`rustup target add` them first)
 """
@@ -24,6 +24,7 @@ CROSS_TARGETS = [
     "aarch64-apple-darwin",
 ]
 PYTHON_SUITES = ["drivers/python-function/tests", "drivers/http-sequence/tests", "tools/h12-harness"]
+GO_MODULES = ["tools/textkit-go/driver", "crates/testkit/fixtures/textkit-go-port"]
 
 
 def run(*argv):
@@ -45,6 +46,16 @@ def javascript_conformance():
     if not tests:
         sys.exit("conformance-js: no tests found")
     run("node", "--test", *(str(path.relative_to(ROOT)) for path in tests))
+
+
+def go_modules():
+    for module in GO_MODULES:
+        print(f"+ gofmt -l {module}", flush=True)
+        unformatted = subprocess.check_output(["gofmt", "-l", "."], cwd=ROOT / module, text=True)
+        if unformatted.strip():
+            sys.exit(f"check failed: gofmt {module}: {unformatted.split()}")
+        run("go", "-C", module, "vet", "./...")
+        run("go", "-C", module, "test", "./...")
 
 
 def spec_index():
@@ -135,6 +146,7 @@ def full():
     run("cargo", "test", "--workspace", "--locked")
     for suite in PYTHON_SUITES:
         run(sys.executable, "-m", "unittest", "discover", "-s", suite, "-p", "test_*.py")
+    go_modules()
     javascript_conformance()
     spec_index()
     conformance_index()
