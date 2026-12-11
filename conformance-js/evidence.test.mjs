@@ -29,7 +29,7 @@ function validateArm(arm) {
   fields(arm, ['kind', 'counts', 'points', 'unapplied'],
     ['kind', 'reason', 'counts', 'points', 'unexpected', 'unapplied', 'warnings'],
     extensionName);
-  requireThat(['visible', 'held-out'].includes(arm.kind), 'invalid arm kind');
+  requireThat(['visible', 'hidden'].includes(arm.kind), 'invalid arm kind');
   if (own(arm, 'reason')) requireThat(isString(arm.reason) && arm.reason.length > 0, 'invalid reason');
   requireThat(isObject(arm.counts), 'counts must be an object');
   for (const [key, value] of Object.entries(arm.counts)) {

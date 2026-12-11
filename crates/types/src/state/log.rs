@@ -338,7 +338,7 @@ fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::<T>::deserialize(deserializer)
 }
 
-/// Bind gate evidence to the exact scope, session, and negotiated roles.
+/// Bind gate evidence to the exact unit, session, and negotiated roles.
 pub fn verification_context(
     unit: &str,
     session: &Session,
@@ -349,7 +349,7 @@ pub fn verification_context(
         identity.observes.sort_unstable();
         identity.observes.dedup();
         serde_json::json!({
-            "plugin": identity.plugin, "version": identity.version, "role": identity.role,
+            "tool": identity.tool, "version": identity.version, "role": identity.role,
             "observes": identity.observes,
         })
     }

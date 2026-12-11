@@ -8,8 +8,8 @@ mod agent;
 mod context;
 mod gate;
 mod ledger;
+mod plan;
 mod review;
-mod scope;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,7 +30,7 @@ pub use agent::sanitize_agent_error;
 use context::Context;
 use gate::{Attempt, eligible_ids, persisted_partition, record_text, record_texts};
 
-enum AgentHeldOut {
+enum AgentHidden {
     None,
     Partitioned(BTreeSet<String>),
     Unpartitioned,
@@ -41,13 +41,13 @@ struct ReplayOutcome {
     full_records: Option<String>,
     public_records: Option<String>,
     visible_report: CompareReport,
-    held_out_report: Option<CompareReport>,
+    hidden_report: Option<CompareReport>,
 }
 use ledger::Ledger;
-use scope::{combined_plan, combined_scenarios, validate_contract_in_scope};
+use plan::{combined_plan, combined_scenarios, validate_contract_for_unit};
 
 /// Schema id of the gate report and evidence items.
-pub const EVIDENCE_SCHEMA: &str = "urn:ata-protocol:schema:evidence:0";
+pub const EVIDENCE_SCHEMA: &str = "urn:ata-protocol:schema:evidence:1";
 
 /// Supplies RFC 3339 UTC timestamps for logged events.
 pub trait Clock {
@@ -107,7 +107,7 @@ impl Kernel {
             agent_channel: true,
         }
     }
-    fn verify_in<T>(
+    fn compare_in<T>(
         &mut self,
         ctx: &Context,
         unit: &str,
@@ -134,10 +134,10 @@ impl Kernel {
                 ));
             }
         };
-        validate_contract_in_scope(&contract, baseline.as_ref())?;
+        validate_contract_for_unit(&contract, baseline.as_ref())?;
         let scenarios = combined_scenarios(baseline.as_ref(), &contract);
-        let held_out = if filter_for_agent {
-            Self::resolve_agent_held_out(
+        let hidden = if filter_for_agent {
+            Self::resolve_agent_hidden(
                 ctx,
                 unit,
                 baseline.as_ref().map(BaselineSet::digest).as_deref(),
@@ -145,7 +145,7 @@ impl Kernel {
                 &scenarios,
             )?
         } else {
-            AgentHeldOut::None
+            AgentHidden::None
         };
         self.check_observes(&scenarios)?;
         let revision = self
@@ -153,8 +153,8 @@ impl Kernel {
             .prepare(unit.to_owned())
             .map_err(|err| role("target.prepare", err))?;
         let metadata = metadata(baseline.as_ref(), &contract, &revision);
-        let held_out_filter = match &held_out {
-            AgentHeldOut::Partitioned(ids) => ids.clone(),
+        let hidden_filter = match &hidden {
+            AgentHidden::Partitioned(ids) => ids.clone(),
             _ => BTreeSet::new(),
         };
         let outcome = self.replay(
@@ -164,14 +164,14 @@ impl Kernel {
             baseline.as_ref(),
             contract,
             false,
-            &held_out_filter,
+            &hidden_filter,
         );
         outcome
             .status
             .map_err(|err| error(ErrorCode::RoleFailure, err))?;
-        let report = match held_out {
-            AgentHeldOut::None | AgentHeldOut::Partitioned(_) => outcome.visible_report,
-            AgentHeldOut::Unpartitioned => CompareReport {
+        let report = match hidden {
+            AgentHidden::None | AgentHidden::Partitioned(_) => outcome.visible_report,
+            AgentHidden::Unpartitioned => CompareReport {
                 arm_kind: "visible".into(),
                 points: Vec::new(),
                 unexpected: Vec::new(),
@@ -183,18 +183,18 @@ impl Kernel {
         Ok((metadata, report))
     }
 
-    /// The agent view withholds the partition persisted for the current bound inputs; before the
+    /// The agent view hides the partition persisted for the current bound inputs; before the
     /// first gate draws it, the agent sees no point at all.
-    fn resolve_agent_held_out(
+    fn resolve_agent_hidden(
         ctx: &Context,
         unit: &str,
         baseline_digest: Option<&str>,
         contract: &Contract,
         scenarios: &[Scenario],
-    ) -> Result<AgentHeldOut, ApiError> {
+    ) -> Result<AgentHidden, ApiError> {
         let policy = ctx.active_policy(unit)?;
-        if policy.held_out == 0 {
-            return Ok(AgentHeldOut::None);
+        if policy.hidden == 0 {
+            return Ok(AgentHidden::None);
         }
         Ok(
             match persisted_partition(
@@ -204,10 +204,10 @@ impl Kernel {
                 contract.digest().as_deref(),
                 baseline_digest,
                 &eligible_ids(scenarios),
-                policy.held_out,
+                policy.hidden,
             )? {
-                Some(ids) => AgentHeldOut::Partitioned(ids),
-                None => AgentHeldOut::Unpartitioned,
+                Some(ids) => AgentHidden::Partitioned(ids),
+                None => AgentHidden::Unpartitioned,
             },
         )
     }
@@ -290,7 +290,7 @@ impl Kernel {
                     *scenario = canonical;
                 }
                 self.check_observes(&scenarios)?;
-                scope::build_baseline(unit, revision, scenarios, reply)
+                plan::build_baseline(unit, revision, scenarios, reply)
                     .map_err(|err| error(ErrorCode::RoleFailure, err))
             })
             .collect()
@@ -334,7 +334,7 @@ impl Kernel {
         baseline: Option<&BaselineSet>,
         contract: Contract,
         capture: bool,
-        held_out_ids: &BTreeSet<String>,
+        hidden_ids: &BTreeSet<String>,
     ) -> ReplayOutcome {
         let run = self
             .target
@@ -342,7 +342,7 @@ impl Kernel {
         let (status, full_records, public_records, reply) = match run {
             Ok(mut reply) => {
                 let records = if capture {
-                    record_texts(&mut reply, held_out_ids)
+                    record_texts(&mut reply, hidden_ids)
                         .map(|(full, public)| (Some(full), Some(public)))
                 } else {
                     reply
@@ -369,7 +369,7 @@ impl Kernel {
             ),
         };
         let plan = combined_plan(baseline, &contract);
-        if held_out_ids.is_empty() {
+        if hidden_ids.is_empty() {
             let visible_report = self.comparator.compare(CompareRequest {
                 plan,
                 contract,
@@ -380,17 +380,17 @@ impl Kernel {
                 full_records,
                 public_records,
                 visible_report,
-                held_out_report: None,
+                hidden_report: None,
             }
         } else {
-            let (visible_report, held_out_report) =
-                self.compare_arms(plan, &contract, reply, held_out_ids);
+            let (visible_report, hidden_report) =
+                self.compare_arms(plan, &contract, reply, hidden_ids);
             ReplayOutcome {
                 status,
                 full_records,
                 public_records,
                 visible_report,
-                held_out_report: Some(held_out_report),
+                hidden_report: Some(hidden_report),
             }
         }
     }
@@ -539,7 +539,7 @@ impl Kernel {
 impl KernelApi for Kernel {
     fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError> {
         let mut tx = self.store.lock()?;
-        let session = tx.initialize(request.source, request.target, request.out)?;
+        let session = tx.initialize(request.original, request.target, request.out)?;
         Ok(InitResponse { session })
     }
 
@@ -668,7 +668,7 @@ impl KernelApi for Kernel {
                         reason: if current.is_some() {
                             "replace the trusted baseline".into()
                         } else {
-                            "first baseline publication in this scope after recovery".into()
+                            "first baseline publication in this unit after recovery".into()
                         },
                     };
                     let id = proposal.id.clone();
@@ -706,23 +706,23 @@ impl KernelApi for Kernel {
         ctx.trusted_baseline(&request.unit)
     }
 
-    fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
+    fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
         let ctx = self.open()?;
         ctx.unit(&request.unit)?;
         self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let files = self
             .target
-            .scaffold(request.unit)
-            .map_err(|err| role("target.scaffold", err))?;
-        Ok(ScaffoldResponse { files })
+            .files(request.unit)
+            .map_err(|err| role("target.files", err))?;
+        Ok(FilesResponse { files })
     }
 
-    fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError> {
+    fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
         let ctx = self.open()?;
         ctx.unit(&request.unit)?;
         self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let filter_for_agent = self.agent_channel;
-        let ((target_revision, baseline, contract), report) = self.verify_in(
+        let ((target_revision, baseline, contract), report) = self.compare_in(
             &ctx,
             &request.unit,
             filter_for_agent,
@@ -734,7 +734,7 @@ impl KernelApi for Kernel {
                 )
             },
         )?;
-        Ok(VerifyResponse {
+        Ok(CompareResponse {
             target_revision,
             baseline,
             contract,
@@ -752,10 +752,10 @@ impl KernelApi for Kernel {
                 format!("invalid contract: {err}"),
             )
         })?;
-        if candidate.scope != request.unit {
+        if candidate.unit != request.unit {
             return Err(error(
                 ErrorCode::InvalidRequest,
-                "contract scope must equal the proposal scope",
+                "contract unit must equal the proposal unit",
             ));
         }
         let baseline = ctx
@@ -765,7 +765,7 @@ impl KernelApi for Kernel {
         let baseline = baseline
             .map(|digest| ctx.baseline_set(&digest))
             .transpose()?;
-        validate_contract_in_scope(&candidate, baseline.as_ref())?;
+        validate_contract_for_unit(&candidate, baseline.as_ref())?;
         let prior = ctx
             .ledger
             .contract(&request.unit)
@@ -818,10 +818,10 @@ impl KernelApi for Kernel {
                 format!("invalid gate policy: {err}"),
             )
         })?;
-        if candidate.scope != request.unit {
+        if candidate.unit != request.unit {
             return Err(error(
                 ErrorCode::InvalidRequest,
-                "gate policy scope must equal the proposal scope",
+                "gate policy unit must equal the proposal unit",
             ));
         }
         let active = ctx.active_policy(&request.unit)?;

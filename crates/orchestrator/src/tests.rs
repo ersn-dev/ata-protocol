@@ -18,7 +18,7 @@ use super::*;
 #[derive(Default)]
 struct Repo {
     records: Vec<String>,
-    scaffolds: Vec<String>,
+    file_lists: Vec<String>,
     gates: Vec<String>,
     ports: BTreeMap<String, i32>,
     invocations: Vec<String>,
@@ -42,7 +42,7 @@ fn baseline(unit: &str) -> BaselineSet {
         Observation::from_json(&json!({"result": {"ok": 2}})).unwrap(),
     );
     BaselineSet {
-        scope: unit.into(),
+        unit: unit.into(),
         revision: "r1".into(),
         scenarios: vec![scenario],
         observations: vec![observation],
@@ -96,16 +96,16 @@ impl KernelApi for MemoryKernel {
         Ok(baseline(&request.unit))
     }
 
-    fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
+    fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
         let mut repo = self.repo.borrow_mut();
         assert!(repo.records.contains(&request.unit));
-        repo.scaffolds.push(request.unit);
-        Ok(ScaffoldResponse {
+        repo.file_lists.push(request.unit);
+        Ok(FilesResponse {
             files: vec!["port.json".into()],
         })
     }
 
-    fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError> {
+    fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
         let actual = self.repo.borrow().ports[&request.unit];
         let (status, differences) = if actual == 2 {
             (Status::Match, vec![])
@@ -121,7 +121,7 @@ impl KernelApi for MemoryKernel {
             )
         };
         let set = baseline(&request.unit);
-        Ok(VerifyResponse {
+        Ok(CompareResponse {
             target_revision: actual.to_string(),
             baseline: Some(set.digest()),
             contract: None,
@@ -205,7 +205,7 @@ struct ScriptedAgent {
 impl AgentInvoker for ScriptedAgent {
     fn invoke(&mut self, task: AgentTask) -> Result<AgentOutcome, AgentError> {
         let mut repo = self.repo.borrow_mut();
-        assert!(repo.scaffolds.contains(&task.unit));
+        assert!(repo.file_lists.contains(&task.unit));
         let new_port = self.edits.pop_front().expect("unexpected agent attempt");
         repo.ports.insert(task.unit.clone(), new_port);
         repo.invocations.push(task.unit);

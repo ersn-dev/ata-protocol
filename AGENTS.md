@@ -31,10 +31,10 @@ On demand, only what the task touches:
 | Working on | Read |
 | --- | --- |
 | Product scope, kernel boundary, crate roles | [`docs/spec/architecture.md`](docs/spec/architecture.md) |
-| Values, scenarios, observations, contracts | [`docs/spec/data-model.md`](docs/spec/data-model.md) |
-| Manifests, operations, drivers, engines, verifiers, agent context | [`docs/spec/tool-protocol.md`](docs/spec/tool-protocol.md) |
+| Values, scenarios, observations, migration contracts | [`docs/spec/data-model.md`](docs/spec/data-model.md) |
+| Manifests, operations, drivers, the runner, checkers, agent context | [`docs/spec/tool-protocol.md`](docs/spec/tool-protocol.md) |
 | Store, sessions, approvals, recovery, trust | [`docs/spec/state-and-trust.md`](docs/spec/state-and-trust.md) |
-| Comparison, gate, gate policy, held-out, kernel API | [`docs/spec/verification.md`](docs/spec/verification.md) |
+| Comparison, gate, gate policy, hidden, kernel API | [`docs/spec/verification.md`](docs/spec/verification.md) |
 | Why a rule exists, or changing one | [`docs/decisions.md`](docs/decisions.md) (`ADR-001`..`ADR-029`): do not contradict an accepted decision; propose a revision via a `type:arch` issue |
 | What works and how it was checked | [`docs/STATUS.md`](docs/STATUS.md) |
 
@@ -80,7 +80,7 @@ Refer to code by symbol (`Tool::source`, `wire::terminate`), not by line number,
 `scripts/fetch-reference.sh` checks out `rust-anything`, the first tool to integrate, into
 `.reference/rust-anything`.
 
-Where present, `drivers/` holds implementations of the engine–driver protocol, including the
+Where present, `drivers/` holds implementations of the runner–driver protocol, including the
 reusable Python function driver and its reference codecs. `tools/` holds tool manifests
 (`ata-tool.json`) and operation commands. The runtime accesses them through configuration and
 protocols, not as Cargo crates. These directories are not architectural layers; language-specific
@@ -135,10 +135,10 @@ Rules at existing block boundaries:
 
 - Only the kernel writes migration state.
 - A unit becomes `verified` only through the gate event.
-- Agents and tools may propose decisions and contract changes; only the user approves them.
+- Agents and tools may propose decisions and migration contract changes; only the user approves them.
 - The kernel knows no language, domain or execution shape; that knowledge lives in tools and
   their components.
-- Only the kernel partitions scenarios into visible and held-out; external verifiers add
+- Only the kernel partitions scenarios into visible and hidden; external checkers add
   evidence but never clear a mismatch the kernel found.
 
 ## Spec work

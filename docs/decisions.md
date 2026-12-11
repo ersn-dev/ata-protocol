@@ -196,6 +196,8 @@ Makes a manifest-defined tool the logical integration unit with `default`/`refin
 
 Revised 2026-12-11 ([#87](https://github.com/ersn-dev/ata-protocol/issues/87)): the parts a tool author composes are the tool, reusable drivers and optional verifiers. `components.generators` is removed (never implemented; scenario production stays open per ADR-026), tool-selected engines move to the experimental `components.x-engines`/`components.x-engine` until a real tool needs one, and a value codec is driver-internal configuration, not a component. Rejects keeping declared-but-refused components, which promise configurability the runtime does not deliver.
 
+Revised 2026-12-11 ([#87](https://github.com/ersn-dev/ata-protocol/issues/87), [#67](https://github.com/ersn-dev/ata-protocol/issues/67)): one term per concept. The non-authoritative comparison run is `compare` (only `gate` makes a unit verified). Verifier components are checkers, which gate policy checks pin. The migration unit is `unit` everywhere, replacing `scope`. The kernel-private partition is hidden, replacing held-out and withheld. Session sides are `original`/`target`, bound as `{tool, side}`. The built-in engine is the runner in prose. CLI `scaffold`/`run` become `files`/`port`, and `ATA_PLUGIN_PATH` becomes `ATA_TOOL_PATH`. `operations.diagnose` and `operations.switch` are removed: `diagnose` received no verify report, so it could add nothing `context` and kernel diffs do not; `switch` would put an unbound mutating action inside the trust boundary. Cutover is a tool-owned step after the gate. Changed schemas move to `:1` (`api`, `session`, `contract`, `baseline`, `policy`, `evidence`), and `verifier-request:0` becomes `checker-request:0`. Rejects renaming observation `components` to `fields`, which would change every `scenario_id`.
+
 ### <a id="adr-026"></a>ADR-026: Cooperative scenario management
 - **Status:** Accepted
 - **Spec:** [verification.md](spec/verification.md)
@@ -206,7 +208,7 @@ Separates scenario production (open to tools, users, generators, and captures) f
 - **Status:** Accepted
 - **Spec:** [data-model.md](spec/data-model.md)
 
-Defines a signed, versioned per-scope contract with five distinct categories (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`) that keep original baselines, user expectations, and port observations separate. Rejects ad-hoc case-by-case waivers and a general contract DSL so intentional changes scale without inflating verified preservation claims.
+Defines a signed, versioned per-unit contract with five distinct categories (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`) that keep original baselines, user expectations, and port observations separate. Rejects ad-hoc case-by-case waivers and a general contract DSL so intentional changes scale without inflating verified preservation claims.
 
 ### <a id="adr-028"></a>ADR-028: Agent context envelope
 - **Status:** Accepted

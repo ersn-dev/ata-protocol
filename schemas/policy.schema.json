@@ -1,15 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ata-protocol:schema:policy:0",
+  "$id": "urn:ata-protocol:schema:policy:1",
   "title": "ATA gate policy",
-  "description": "One immutable gate policy revision per migration scope (ADR-029). Approval, held-out selection, and verifier checks are enforced by the kernel.",
+  "description": "One immutable gate policy revision per migration unit (ADR-029). Approval, hidden selection, and checker checks are enforced by the kernel.",
   "type": "object",
-  "required": ["schema", "scope", "version"],
+  "required": ["schema", "unit", "version"],
   "properties": {
-    "schema": { "const": "urn:ata-protocol:schema:policy:0" },
-    "scope": { "type": "string", "minLength": 1 },
+    "schema": { "const": "urn:ata-protocol:schema:policy:1" },
+    "unit": { "type": "string", "minLength": 1 },
     "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-    "held_out": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "hidden": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
     "checks": {
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/name" },
@@ -27,7 +27,7 @@
     },
     "check": {
       "type": "object",
-      "required": ["kind", "verifier", "scenarios", "bound"],
+      "required": ["kind", "checker", "scenarios", "bound"],
       "properties": {
         "kind": {
           "anyOf": [
@@ -35,8 +35,8 @@
             { "type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])" }
           ]
         },
-        "verifier": {
-          "description": "The required verifier: a key under components.verifiers and its identity digest. Evidence from any other identity cannot satisfy the check.",
+        "checker": {
+          "description": "The required checker: a key under components.checkers and its identity digest. Evidence from any other identity cannot satisfy the check.",
           "type": "object",
           "required": ["name", "digest"],
           "properties": {

@@ -13,7 +13,7 @@ repository: first one after the other, then both at once. For every session it c
   the custom types; the tolerant type's rounding-boundary unit (`ledger-boundary`) mismatches.
 
 Experiment setup: approve an all-preserve contract for `ledger` that compares error classes,
-not messages. The ledger implementations format one error differently. All other scopes
+not messages. The ledger implementations format one error differently. All other units
 use the strict default; neither port is changed for the approval. The concurrent run
 rendezvouses on the first codec loads during `record` so driver overlap is not timing luck.
 
@@ -41,7 +41,7 @@ TOOL_IDS = {
                      "tag": "$x-h12-calendar-", "units": ["calendar"]},
 }
 LEDGER_CONTRACT = {
-    "schema": "urn:ata-protocol:schema:contract:0", "scope": "ledger", "version": 1,
+    "schema": "urn:ata-protocol:schema:contract:1", "unit": "ledger", "version": 1,
     "compare": {"key_order": True, "messages": False}, "rules": {},
 }
 LEDGER_REASON = "H12 ledger: compare error classes, not implementation-specific messages"
@@ -73,7 +73,7 @@ class Session:
     def __init__(self, ata, tool, base, port_edit=None):
         self.ata, self.tool, self.ids = ata, tool, TOOL_IDS[tool]
         self.repo = base / tool / "repo"
-        self.env = dict(os.environ, ATA_PLUGIN_PATH=str(TOOLS), XDG_DATA_HOME=str(base / tool / "data"))
+        self.env = dict(os.environ, ATA_TOOL_PATH=str(TOOLS), XDG_DATA_HOME=str(base / tool / "data"))
         project = TOOLS / tool / "project"
         module = self.ids["module"] + ".py"
         (self.repo / "src").mkdir(parents=True)
@@ -120,7 +120,7 @@ class Session:
         return proposal["contract_digest"]
 
     def run(self, gate_units, rendezvous=None):
-        for args in (("init", "--source", f"{self.tool}:original", "--target", f"{self.tool}:python",
+        for args in (("init", "--original", f"{self.tool}:original", "--target", f"{self.tool}:python",
                       "--out", "out"), ("discover",), ("record",)):
             proc = self.ata_cmd(*args, rendezvous=rendezvous if args[0] == "record" else None)
             check(proc.returncode == 0, f"{self.tool}: ata {args[0]} failed: {proc.stderr[-500:]}")
@@ -128,20 +128,20 @@ class Session:
             self.approved_contract = self.approve_ledger_contract()
         else:
             self.approved_contract = None
-        self.verify = {}
+        self.compare = {}
         for unit in self.ids["units"]:
-            proc = self.ata_cmd("--json", "verify", unit)
+            proc = self.ata_cmd("--json", "compare", unit)
             # The JSON report is printed whether or not the cases match.
-            self.verify[unit] = json.loads(proc.stdout) if proc.stdout.startswith("{") else None
-            if self.verify[unit] is not None:
+            self.compare[unit] = json.loads(proc.stdout) if proc.stdout.startswith("{") else None
+            if self.compare[unit] is not None:
                 expected = self.approved_contract if unit == "ledger" else None
-                check(self.verify[unit]["contract"] == expected,
+                check(self.compare[unit]["contract"] == expected,
                       f"{self.tool}: {unit} did not use the expected contract {expected}")
         self.gate = {unit: self.ata_cmd("gate", unit) for unit in gate_units}
         return self
 
     def points(self, unit):
-        report = self.verify.get(unit)
+        report = self.compare.get(unit)
         return report["report"]["points"] if report else None
 
     def statuses(self, unit):
@@ -170,7 +170,7 @@ def comparable_objects(evidence):
         if not name.startswith("objects/"):
             continue
         value = json.loads(content)
-        if isinstance(value, dict) and value.get("schema") == "urn:ata-protocol:schema:evidence:0":
+        if isinstance(value, dict) and value.get("schema") == "urn:ata-protocol:schema:evidence:1":
             del value["context"]
             # The report's digest (and therefore filename) also depends on its context.
             reports.append(json.dumps(value, sort_keys=True))
@@ -260,7 +260,7 @@ def main():
             summary["same_evidence_sequential_and_concurrent"][tool] = same
             check(same, f"{tool}: evidence differs beyond its session context")
             for unit in TOOL_IDS[tool]["units"]:
-                check(seq.verify[unit]["target_revision"] == con.verify[unit]["target_revision"],
+                check(seq.compare[unit]["target_revision"] == con.compare[unit]["target_revision"],
                       f"{tool}: {unit} target revision differs between sequential and concurrent runs")
 
         summary["ledger_boundary"] = sequential["h12-ledger"].points("ledger-boundary")

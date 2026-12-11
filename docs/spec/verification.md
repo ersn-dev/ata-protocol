@@ -19,11 +19,11 @@ This specification defines cooperative scenario management, authoritative kernel
 
 | Responsibility | Authority |
 | --- | --- |
-| Scenario production | Anyone: ATA generators, the tool, the user, existing tests, real usage capture, fuzzers, or verifiers. |
+| Scenario production | Anyone: ATA generators, the tool, the user, existing tests, real usage capture, fuzzers, or checkers. |
 | Pool and provenance | ATA; every scenario carries its producer's identity, version, and seed. |
 | Selection | A project or user policy; the tool proposes, the user pins. |
-| Partition into visible and held-out | The kernel only, from a kernel-private secret seed, committing a digest of the held-out set. |
-| Execution | Scenario Engine and drivers. |
+| Partition into visible and hidden | The kernel only, from a kernel-private secret seed, committing a digest of the hidden set. |
+| Execution | The runner and drivers. |
 | Baseline acceptance and verification | The kernel, with user-approved exceptions in the migration contract. |
 
 ### 2.1 Scenarios, Translators, and Baseline Kinds
@@ -35,7 +35,7 @@ This specification defines cooperative scenario management, authoritative kernel
   - `observed`: captured passively and not re-executable on the original.
   `reproduced` and `observed` baselines are distinct and must be reported as such.
 - **Target exclusion in baselines:** A baseline's identity excludes the target, whereas the gate context includes it. Reusing a baseline across targets is a capability, never a requirement; tools may record target-specific scenarios.
-- **Independence layers:** Verification independence comes in layers: a hidden subset (held-out), fresh cases generated at gate time, an independent generator, and execution isolation. Held-out partitioning is not mandatory for every migration; gate policy specifies which layers a unit requires, and the evidence report states which layers were actually used.
+- **Independence layers:** Verification independence comes in layers: a hidden subset, fresh cases generated at gate time, an independent generator, and execution isolation. Hidden partitioning is not mandatory for every migration; gate policy specifies which layers a unit requires, and the evidence report states which layers were actually used.
 
 ---
 
@@ -43,10 +43,10 @@ This specification defines cooperative scenario management, authoritative kernel
 
 ### 3.1 Contract Document
 
-The kernel validates the exact same JSON contract document at proposal ([State and Trust](state-and-trust.md)) and comparison:
+The kernel validates the exact same JSON migration contract document at proposal ([State and Trust](state-and-trust.md)) and comparison:
 
-- `schema`: `"urn:ata-protocol:schema:contract:0"`
-- `scope`: opaque unit ID; must equal the proposal scope and, at comparison, the gated scope.
+- `schema`: `"urn:ata-protocol:schema:contract:1"`
+- `unit`: opaque unit ID; must equal the proposal unit and, at comparison, the gated unit.
 - `version`: positive integer (`>= 1`).
 - `compare`: object with boolean `key_order` and boolean `messages`.
 - `rules`: map keyed by stable rule IDs using the shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
@@ -57,7 +57,7 @@ The kernel validates the exact same JSON contract document at proposal ([State a
 
 ### 3.2 Absence or Untrusted State of a Contract
 
-- **No approved contract active:** When trusted history has activated no contract for the scope, the kernel compares as under a contract with empty `rules`, `key_order: true`, and `messages: true` — every point is `preserve`, and nothing is permitted or excluded. The report must state that no contract is active.
+- **No approved contract active:** When trusted history has activated no contract for the unit, the kernel compares as under a contract with empty `rules`, `key_order: true`, and `messages: true` — every observation point is `preserve`, and nothing is permitted or excluded. The report must state that no contract is active.
 - **No fallback for errors or lost trust:**
   - A pending, rejected, or stale proposal never takes effect.
   - A contract approved only in unauthenticated history has no authority; the report must mark it unauthenticated, not absent.
@@ -68,7 +68,7 @@ The kernel validates the exact same JSON contract document at proposal ([State a
 - The kernel's frozen plan supplies the expected `(scenario_id, point)` pairs and their declared components.
 - Compare usable port observations at those pairs — never records paired by arrival order, execution step index, or IDL parameter.
 - **Missing vs. not-run:**
-  - `not-run`: no valid engine reply covered the point's scenario (not assigned, arm not reached, or engine invocation failed).
+  - `not-run`: no valid runner reply covered the point's scenario (not assigned, arm not reached, or runner invocation failed).
   - `missing`: the scenario was assigned to an invocation that returned a valid reply, but that reply contains no usable record for the point — including every point of a scenario omitted from the reply or reported in `failures`.
 - Extra, duplicate, and unusable observation records are completeness failures, not behavioral differences that a contract can waive.
 
@@ -92,8 +92,8 @@ Comparison operates by ADR-015 value type without implicit coercion:
 - Inside an ADR-015 value, only `[n]` (zero-based list index in canonical decimal, at most `2^53 - 1`; larger indices are malformed) and `{canonical key}` (map entry) are permitted, e.g., `after-call:$.result.ok{"k"}`.
 - Parse `{canonical key}` as JSON rather than scanning to the first `}`. Use a single whole-string semantic parser for selectors and diagnostics; reject noncanonical keys, malformed segments, and trailing characters. Selectors cannot address `native` notes or members inside opaque extension payloads.
 - **Scoping and uniqueness:**
-  - An exact `selector.scenario` must name a scenario and point in scope (at proposal: declared by the scope's trusted baseline set or by a scenario record listed in the proposal's `scenarios`; at gate: applies only if that scenario is selected).
-  - A selector omitting `scenario` covers every selected scenario declaring that point (including held-out scenarios), without itself selecting scenarios.
+  - An exact `selector.scenario` must name a scenario and point in scope (at proposal: declared by the unit's trusted baseline set or by a scenario record listed in the proposal's `scenarios`; at gate: applies only if that scenario is selected).
+  - A selector omitting `scenario` covers every selected scenario declaring that point (including hidden scenarios), without itself selecting scenarios.
   - Match parsed path segments, never string prefixes.
   - Reject overlapping rules and selectors that cannot resolve uniquely — including entry paths whose note-free key is not an ADR-015 key or occurs more than once in either observation or the expectation.
   - A `may-differ` permission or `out-of-scope` exclusion applies only when its location resolves in the baseline or the port observation; with no such location it grants nothing and is reported as unapplied.
@@ -133,15 +133,15 @@ Each difference entry contains `path`, `kind` (`type`, `value`, `missing`, `extr
 
 ## 4. Verification Gate Over Bound Evidence (ADR-021)
 
-Only the kernel can establish that a migration scope is `verified`.
+Only the kernel can establish that a migration unit is `verified`.
 
 ### 4.1 Binding the Attempt
 
-- The kernel resolves the enrolled scope, the active user-approved contract (if any), and any baseline publications trusted under [State and Trust](state-and-trust.md).
+- The kernel resolves the enrolled unit, the active user-approved migration contract (if any), and any baseline publications trusted under [State and Trust](state-and-trust.md).
 - Running a gate never recovers history or adopts a baseline. Apply baseline-free eligibility rules strictly (including after recovery); no missing baseline may be silently reclassified as absent.
-- Baseline set identity is source-only; contract `scope` must equal the gated scope. Without an active approved contract, compare under the strict default (Section 3.2), state that no contract is active, and mark any contract approved only in unauthenticated history as unauthenticated rather than absent.
+- Baseline set identity is source-only; contract `unit` must equal the gated unit. Without an active approved contract, compare under the strict default (Section 3.2), state that no contract is active, and mark any contract approved only in unauthenticated history as unauthenticated rather than absent.
 - **Gate context digest:** Compute the `sha256:` canonical digest (ADR-015 item 9 for JSON; raw bytes for files) binding:
-  - Enrolled scope and pinned session (including selected `target`),
+  - Enrolled unit and pinned session (including selected `target`),
   - Original and port revisions,
   - Component identities (`{name, version, digest}`),
   - User-pinned selection and gate policy,
@@ -152,9 +152,9 @@ Only the kernel can establish that a migration scope is `verified`.
 ### 4.2 Freezing Selection
 
 - Select from the deduplicated scenario pool under the user-pinned policy, including any fresh cases generated for this gate.
-- Held-out partitioning follows the kernel policy rules (Section 6); all points of a scenario belong to the same arm.
+- Hidden partitioning follows the kernel policy rules (Section 6); all observation points of a scenario belong to the same arm.
 - Freeze the point and component plan before port replay. Producer seeds are provenance only, never partition seeds.
-- Engines and drivers receive scenario inputs and capture declarations only — never arm labels, baseline observations, expectations, or pool provenance links.
+- The runner and drivers receive scenario inputs and capture declarations only — never arm labels, baseline observations, expectations, or pool provenance links.
 - Report the independence layers required by policy and, separately, those actually used; a gate cannot pass without every policy-required layer.
 
 ### 4.3 Mandatory Kernel Checks
@@ -167,7 +167,7 @@ External evidence items and policy checks add claims; they never replace or clea
    - The exclusion covers only value comparison: reproduction still requires exactly one usable record for each baseline `(scenario_id, point)` with its exact declared components.
    - Keep both baseline and reproduced records unmodified (exclusions edit no record, and values remain in canonical form).
    - Report each baseline's kind (`reproduced` vs. `observed`) separately from the reproduction check. Reproduction does not apply to passive `observed` captures, and an `observed` baseline cannot substitute after a reproduction failure.
-3. **Port completeness:** Require exactly one valid port observation for each planned `(scenario_id, point)` with its exact declared components, including excluded points. No missing, duplicate, unexpected, or unusable observation may pass. Reject an engine reply reporting both failure and observations for the same scenario, or reporting a failure for an unassigned scenario. Execution failures are not behavior mismatches; failed scenarios render their points `missing`.
+3. **Port completeness:** Require exactly one valid port observation for each planned `(scenario_id, point)` with its exact declared components, including excluded points. No missing, duplicate, unexpected, or unusable observation may pass. Reject a runner reply reporting both failure and observations for the same scenario, or reporting a failure for an unassigned scenario. Execution failures are not behavior mismatches; failed scenarios render their points `missing`.
 4. **Built-in comparison:** Perform authoritative comparison under the approved contract (or strict default). Comparing usable pairs may diagnose an incomplete attempt, but cannot make it pass.
 
 **Verdict and non-vacuity:** Only the kernel issues the gate verdict. All applicable kernel checks, required arms, and policy-required checks must succeed. Under the non-vacuity rule, a gate report that evaluates no behavioral assertion (`preserve`, `must-change`, or `new-requirement` on a selected point) cannot pass.
@@ -178,9 +178,9 @@ External evidence items and policy checks add claims; they never replace or clea
 - **Whole-record preservation:** Keep both sides' observation records whole — preserving every envelope member including `schema` and `x-` metadata, serialized per ADR-015 item 9. Neither side is projected for storage. Keep diagnostic projections separate from evidence sources, and never fill a missing replay record from a baseline or expectation.
 - **Check statuses and counts:** Report each kernel check as `pass`, `fail`, `not-run`, or `not-applicable` (`not-applicable` means the check did not apply, never that it was skipped). For each arm, report point outcomes in plan order (including `missing` and `not-run`), with counts broken down by contract category and outcome status — never a single verified count. Report unexpected and duplicate observation keys in receipt order. Failed attempts provide reasons; warnings do not alter the verdict.
 - **Admission vs. preflight failures:**
-  - Requests refused before admission (invalid request, unknown scope, unverifiable history) write no `gate` event.
-  - After admitting a valid request for a known scope in trusted history, publish all failures — including preflight failures such as an unsatisfiable partition or unresolved required binding — as failed `gate` events. If the plan could not be built, omit its digest and record that it was not built; report unreached checks as `not-run`, include only resolved bindings, omit an incomplete context digest, and leave port records empty if no replay was reached. Never invent a digest for an unresolved artifact or claim an unbuilt plan ran.
-  - A committed failed `gate` event supersedes any earlier pass; failure to publish the event is an operation error, not a committed verdict. Publication of withheld evidence follows held-out policy.
+  - Requests refused before admission (invalid request, unknown unit, unverifiable history) write no `gate` event.
+  - After admitting a valid request for a known unit in trusted history, publish all failures — including preflight failures such as an unsatisfiable partition or unresolved required binding — as failed `gate` events. If the plan could not be built, omit its digest and record that it was not built; report unreached checks as `not-run`, include only resolved bindings, omit an incomplete context digest, and leave port records empty if no replay was reached. Never invent a digest for an unresolved artifact or claim an unbuilt plan ran.
+  - A committed failed `gate` event supersedes any earlier pass; failure to publish the event is an operation error, not a committed verdict. Publication of hidden evidence follows the hidden publication rules (Section 6.5).
 - **Gate freshness:** Derive unit status per [State and Trust](state-and-trust.md). A passing gate remains current only while its report and evidence resolve by digest, its context matches current inputs, selection, and policy, and the baseline publications and contract approval it used remain current and trusted. Revalidate against the attempt's stored plan rather than resampling at status time. Any intervening baseline publication invalidates the gate, even if the bytes are identical. Diagnostic comparisons never publish a verdict.
 
 ---
@@ -192,48 +192,48 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 | Operation | Core Semantics |
 | --- | --- |
 | `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. |
-| `propose`, `propose_policy` | Submit a candidate migration contract (`set-contract`) or gate policy (`set-policy`) and review reason for a scope. The kernel validates the candidate and binds the current `prior_contract_digest` or `prior_policy_digest` and exact candidate digest to the stored proposal. |
+| `propose`, `propose_policy` | Submit a candidate migration contract (`set-contract`) or gate policy (`set-policy`) and review reason for a unit. The kernel validates the candidate and binds the current `prior_contract_digest` or `prior_policy_digest` and exact candidate digest to the stored proposal. |
 | `proposal`, `decide` | Retrieve a proposal and its digest for review; `approve` or `reject` that exact proposal through the local user decision channel only. Only a trusted, current approval activates the candidate. MCP and orchestrators may propose, never decide. |
-| `verify`, `gate` | Return or address a point-keyed report broken down by contract category (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any scoped evidence items and is the sole path that publishes a trusted verdict; diagnostic `verify` is not a gate. |
-| `status` | Return derived scope status (`discovered`, `recorded`, `verified`) and reasons, never an independent client verdict. |
+| `compare`, `gate` | Return or address a point-keyed report broken down by contract category (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any scoped evidence items and is the sole path that publishes a trusted verdict; diagnostic `verify` is not a gate. |
+| `status` | Return derived unit status (`discovered`, `recorded`, `verified`) and reasons, never an independent client verdict. |
 | `recover` | Start a new trusted history suffix after lost authority, through the local user decision channel only. MCP and orchestrators cannot recover. |
 
 **Shared API invariants:**
 - One-point and multi-point scenarios share the exact same observation keys and report structure.
 - Reports keep baseline, expectation, and port observations strictly separate.
-- Missing observations, unrun points, and execution failures are never reported as behavior mismatches; an `out-of-scope` exclusion is never a verified match.
+- Missing observations, unrun observation points, and execution failures are never reported as behavior mismatches; an `out-of-scope` exclusion is never a verified match.
 - There are no case-level waivers: all approved exceptions belong to the migration contract.
-- API views return only artifact references and projections permitted by held-out publication policy.
-- This defines operational semantics rather than a frozen wire schema or error-precedence table for operations outside the core verification slice; it does not prescribe engine–driver execution, tool commands, or `ata.agent-context/0`.
+- API views return only artifact references and projections permitted by hidden publication policy.
+- This defines operational semantics rather than a frozen wire schema or error-precedence table for operations outside the core verification slice; it does not prescribe runner–driver execution, tool commands, or `ata.agent-context/0`.
 
 ---
 
-## 6. Gate Policy, Evidence Items, and Held-Out Partition (ADR-029)
+## 6. Gate Policy, Evidence Items, and Hidden Partition (ADR-029)
 
 ### 6.1 Gate Policy Document and Approval (`set-policy`)
 
-- A gate policy document (`urn:ata-protocol:schema:policy:0`) declares:
-  - `schema`: `"urn:ata-protocol:schema:policy:0"`
-  - `scope`: opaque unit ID; must equal the proposal scope and, at gate time, the gated scope.
+- A gate policy document (`urn:ata-protocol:schema:policy:1`) declares:
+  - `schema`: `"urn:ata-protocol:schema:policy:1"`
+  - `unit`: opaque unit ID; must equal the proposal unit and, at gate time, the gated unit.
   - `version`: positive integer (`>= 1`).
-  - Optional `held_out`: non-negative integer count of scenarios to withhold (defaults to `0` when omitted or when no policy is active).
+  - Optional `hidden`: non-negative integer count of scenarios to hide (defaults to `0` when omitted or when no policy is active).
   - Optional `checks`: map of required external checks keyed by check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
   - Optional `x-` opaque extension metadata members.
 - Gate policy adoption (`set-policy`) follows the same local decision authority and lifecycle rules as migration contracts ([State and Trust](state-and-trust.md)):
   - Any caller may submit `propose_policy`, which validates the candidate policy, binds `prior_policy_digest` (`null` on first adoption) and `policy_digest`, and stores the proposal. Every subsequent revision must increment the active policy `version` by `1`.
   - Only a trusted `approve` through the local user decision channel activates the candidate policy.
-  - Any change to the active policy invalidates prior gate verdicts. When no approved policy is active, the kernel evaluates with `held_out: 0` and no configured checks.
+  - Any change to the active policy invalidates prior gate verdicts. When no approved policy is active, the kernel evaluates with `hidden: 0` and no configured checks.
 
-### 6.2 Held-Out Partition
+### 6.2 Hidden Partition
 
-- If the gate policy requires a held-out subset, the kernel samples the required number uniformly from the distinct eligible `scenario_id`s without replacement, using a kernel-private random seed. The remaining selected scenarios constitute the visible arm.
-- Draw the partition once per binding of scope, active policy digest, active contract digest (or its absence), trusted baseline set digest (or its absence), and the set of eligible `scenario_id`s. Persist it in kernel-private storage (Section 6.5) and reuse it for every later gate and agent-facing view under the same binding.
-- Only a change to one of those bound inputs (a user-approved policy or contract, a different trusted baseline set, or a changed eligible set) may draw a new partition. A repeated gate, a failed or aborted attempt, or a held-out failure never does, so repeated gating cannot reveal a different visible complement each time. A persisted partition that cannot be read or validated is a state error, never a reason to draw again.
+- If the gate policy requires a hidden subset, the kernel samples the required number uniformly from the distinct eligible `scenario_id`s without replacement, using a kernel-private random seed. The remaining selected scenarios constitute the visible arm.
+- Draw the partition once per binding of unit, active policy digest, active contract digest (or its absence), trusted baseline set digest (or its absence), and the set of eligible `scenario_id`s. Persist it in kernel-private storage (Section 6.5) and reuse it for every later gate and agent-facing view under the same binding.
+- Only a change to one of those bound inputs (a user-approved policy or contract, a different trusted baseline set, or a changed eligible set) may draw a new partition. A repeated gate, a failed or aborted attempt, or a hidden failure never does, so repeated gating cannot reveal a different visible complement each time. A persisted partition that cannot be read or validated is a state error, never a reason to draw again.
 - An unsatisfiable partition fails the gate.
 - All observation points of a scenario belong to the same arm.
-- Commit the digest of the canonical array of sorted distinct held-out `scenario_id`s before port replay begins. Producer seeds are provenance only, never partition seeds.
+- Commit the digest of the canonical array of sorted distinct hidden `scenario_id`s before port replay begins. Producer seeds are provenance only, never partition seeds.
 - Report the independence layers actually used separately from those required by policy (Section 2.1, Section 4):
-  - Whether the committed held-out arm was used or `not-run`;
+  - Whether the committed hidden arm was used or `not-run`;
   - Whether cases used were generated at gate time;
   - Which generators actually used are explicitly trusted by policy as independent of port production (none by default);
   - Whether execution isolation was used.
@@ -242,18 +242,18 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 
 ### 6.3 Evidence Items and Configured Checks
 
-- Gate input is a list of evidence items (`urn:ata-protocol:schema:evidence:0`), each carrying:
-  - `kind`, `claim` (descriptive, never executable policy), `scenarios` (addressing the canonical array of sorted distinct `scenario_id`s covered by the claim), `verifier`, `bound`, and `status`,
-  - Plus `check` on every item produced by an externally invoked verifier.
-- Resolve the `scenarios` scope, the verifier's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
+- Gate input is a list of evidence items (`urn:ata-protocol:schema:evidence:1`), each carrying:
+  - `kind`, `claim` (descriptive, never executable policy), `scenarios` (addressing the canonical array of sorted distinct `scenario_id`s covered by the claim), `checker`, `bound`, and `status`,
+  - Plus `check` on every item produced by an externally invoked checker.
+- Resolve the `scenarios` scope, the checker's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
 - The gate policy's `checks` map uses check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`) as keys. Each check entry specifies:
   - `kind`
-  - `verifier`: `{name, digest}`, the key under `components.verifiers` and the identity digest the user approves. The identity covers the verifier's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the verifier and the check fails; using a changed verifier requires a new policy revision. `version` is not pinned.
-  - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the verifier never reveal the held-out complement.
+  - `checker`: `{name, digest}`, the key under `components.checkers` and the identity digest the user approves. The identity covers the checker's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the checker and the check fails; using a changed checker requires a new policy revision. `version` is not pinned.
+  - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the checker never reveal the hidden complement.
   - `bound`: binding role keys ([Tool Protocol](tool-protocol.md)).
 - The host invokes each configured check once, stamps the resulting item's `check` field with its check ID, and records the result for that invocation.
-- Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, pinned `verifier` identity, `scenarios` scope, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
-- Items whose scope includes withheld scenarios follow the held-out publication rules in Section 6.5.
+- Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, pinned `checker` identity, `scenarios` scope, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
+- Items whose scope includes hidden scenarios follow the hidden publication rules in Section 6.5.
 - Report `pass`, `fail`, or `not-run` for configured checks.
 - Tool-specific evidence uses `x-` kinds and adds claims only, never comparison semantics or authority. `differential` denotes baseline comparison under the approved contract; an external claim of kind `differential` never substitutes for the kernel's own built-in comparison.
 
@@ -261,22 +261,22 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 
 - Invoke each check required by policy once using its pinned command and the one-shot operation command framing ([Tool Protocol](tool-protocol.md)).
 - Send on stdin:
-  - `schema`: `"urn:ata-protocol:schema:verifier-request:0"`
+  - `schema`: `"urn:ata-protocol:schema:checker-request:0"`
   - `check`: check ID
   - `kind`: check kind
-  - `verifier`: pinned `{name, version, digest}` identity
+  - `checker`: pinned `{name, version, digest}` identity
   - `scenario_ids`: authorized `scenario_id`s in canonical set order (never send arm/partition membership)
   - `bound`: required `bound` digest map
-  - `slots` and `bindings`: the verifier's configured slots and resolved bindings
+  - `slots` and `bindings`: the checker's configured slots and resolved bindings
 - The reply on stdout is `{"ok":{"claim":"…","status":"pass"}}` or status `"fail"`.
-- The host binds that single reply to this invocation's check ID, `kind`, `verifier` identity, scope digest, and input bindings. The invoked program cannot relabel its result; command errors fail the invocation and never satisfy the check.
+- The host binds that single reply to this invocation's check ID, `kind`, `checker` identity, scope digest, and input bindings. The invoked program cannot relabel its result; command errors fail the invocation and never satisfy the check.
 
-### 6.5 Held-Out Publication
+### 6.5 Hidden Publication
 
-- Keep the full report, frozen plan, and any revealing artifacts kernel-private while held-out evidence is withheld by policy.
-- Persist withheld held-out artifacts only in kernel-private external storage outside `.ata/`, never under `.ata/objects/` or addressed from `.ata/log.jsonl`.
-- The public report exposes only counts, the held-out commitment digest, and reached or `not-run` status for that arm, with non-revealing reasons if needed.
-- Never expose withheld `scenario_id`s, point-level details, or object addresses that allow a caller to resolve withheld items through another view. An agent-facing view may omit even counts and show only a general held-out failure.
-- An agent-facing diagnostic view withholds the partition persisted for the current binding; while no partition has been drawn for that binding, it shows no point.
-- An early abort does not release the held-out set.
-- A public scenario body or baseline can be used to test withheld membership, not secret inputs. If policy requires secret inputs, select only eligible inputs that have not been disclosed, and withhold revealing baseline, contract, and proposal artifacts as well as gate and status details.
+- Keep the full report, frozen plan, and any revealing artifacts kernel-private while hidden evidence stays unpublished by policy.
+- Persist hidden artifacts only in kernel-private external storage outside `.ata/`, never under `.ata/objects/` or addressed from `.ata/log.jsonl`.
+- The public report exposes only counts, the hidden commitment digest, and reached or `not-run` status for that arm, with non-revealing reasons if needed.
+- Never expose hidden `scenario_id`s, point-level details, or object addresses that allow a caller to resolve hidden items through another view. An agent-facing view may omit even counts and show only a general hidden failure.
+- An agent-facing diagnostic view hides the partition persisted for the current binding; while no partition has been drawn for that binding, it shows no point.
+- An early abort does not release the hidden set.
+- A public scenario body or baseline can be used to test hidden membership, not secret inputs. If policy requires secret inputs, select only eligible inputs that have not been disclosed, and withhold revealing baseline, contract, and proposal artifacts as well as gate and status details.

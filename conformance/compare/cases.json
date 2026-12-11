@@ -1,5 +1,5 @@
 {
- "$comment": "Point-keyed comparison fixtures for ADR-020. Each case gives scenarios, baseline point observations, an approved contract, the port reply ({observations, failures} or null for a failed invocation), and the expected result. The gated scope is the contract's `scope`; the plan is every declared (scenario_id, point) in scenario order, then point name. Revisions are not comparison inputs. `expected` holds `points` (outcomes in plan order), `unexpected` (invalid failures and extra, conflicting, duplicate or unusable observation records in their respective input orders), `unapplied` (rule ids not applied), and `warnings` (the reference projection's count for baseline-equal expectations and ambiguous selectors). Difference details are canonical JSON texts.",
+ "$comment": "Point-keyed comparison fixtures for ADR-020. Each case gives scenarios, baseline point observations, an approved contract, the port reply ({observations, failures} or null for a failed invocation), and the expected result. The gated unit is the contract's `unit`; the plan is every declared (scenario_id, point) in scenario order, then point name. Revisions are not comparison inputs. `expected` holds `points` (outcomes in plan order), `unexpected` (invalid failures and extra, conflicting, duplicate or unusable observation records in their respective input orders), `unapplied` (rule ids not applied), and `warnings` (the reference projection's count for baseline-equal expectations and ambiguous selectors). Difference details are canonical JSON texts.",
  "cases": [
   {
    "name": "strict values and opaque payloads",
@@ -152,8 +152,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "unit",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
     "version": 1,
     "compare": {
      "key_order": false,
@@ -514,8 +514,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "unit",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
     "version": 1,
     "compare": {
      "key_order": false,
@@ -828,8 +828,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "unit",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
     "version": 1,
     "compare": {
      "key_order": true,
@@ -1116,8 +1116,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "unit",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
     "version": 1,
     "compare": {
      "key_order": false,
@@ -1347,8 +1347,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "unit",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
     "version": 1,
     "compare": {
      "key_order": false,
@@ -1566,8 +1566,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "unit",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
     "version": 1,
     "compare": {
      "key_order": false,
@@ -1787,8 +1787,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "unit",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
     "version": 1,
     "compare": {
      "key_order": false,
@@ -2027,8 +2027,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "drafts",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "drafts",
     "version": 1,
     "compare": {
      "key_order": true,
@@ -2456,8 +2456,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "drafts",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "drafts",
     "version": 1,
     "compare": {
      "key_order": true,
@@ -2772,8 +2772,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "drafts",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "drafts",
     "version": 1,
     "compare": {
      "key_order": true,
@@ -3061,8 +3061,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "unit",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
     "version": 1,
     "compare": {
      "key_order": true,
@@ -3157,7 +3157,7 @@
   },
   {
    "name": "an unreached arm has only not-run outcomes and retains the baseline expectation warning",
-   "$comment": "This is also the no-reply comparison for a held-out arm whose replay was not reached.",
+   "$comment": "This is also the no-reply comparison for a hidden arm whose replay was not reached.",
    "scenarios": [
     {
      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
@@ -3344,8 +3344,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "drafts",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "drafts",
     "version": 1,
     "compare": {
      "key_order": true,
@@ -3602,8 +3602,8 @@
     }
    ],
    "contract": {
-    "schema": "urn:ata-protocol:schema:contract:0",
-    "scope": "unit",
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
     "version": 1,
     "compare": {
      "key_order": true,

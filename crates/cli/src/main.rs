@@ -48,14 +48,14 @@ fn execute(args: Args) -> Result<bool, ApiError> {
     let output = Output { json };
     match command {
         Command::Init {
-            source,
+            original,
             target,
             out,
         } => {
             let runtime = ata_runtime::init(
                 repo,
                 InitRequest {
-                    source,
+                    original,
                     target,
                     out,
                 },
@@ -98,26 +98,24 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
-        Command::Scaffold { unit } => {
-            let response = ata_runtime::open(repo)?
-                .api()
-                .scaffold(UnitRequest { unit })?;
+        Command::Files { unit } => {
+            let response = ata_runtime::open(repo)?.api().files(UnitRequest { unit })?;
             output.emit(
-                || wire::scaffold(&response),
+                || wire::files(&response),
                 || {
-                    println!("Scaffolded {} files", response.files.len());
+                    println!("Listed {} files", response.files.len());
                     for path in &response.files {
                         println!("  {path:?}");
                     }
                 },
             );
         }
-        Command::Verify { unit } => {
+        Command::Compare { unit } => {
             let response = ata_runtime::open(repo)?
                 .api()
-                .verify(UnitRequest { unit })?;
+                .compare(UnitRequest { unit })?;
             output.emit(
-                || wire::verify(&response),
+                || wire::compare(&response),
                 || {
                     println!("Target revision {:?}", response.target_revision);
                     match &response.baseline {
@@ -207,7 +205,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             let mut prompt = prompt.lock();
             writeln!(
                 prompt,
-                "Recovery starts a new trusted history. Earlier proposals, decisions, baselines and gates lose authority; the first baseline of each scope will need approval."
+                "Recovery starts a new trusted history. Earlier proposals, decisions, baselines and gates lose authority; the first baseline of each unit will need approval."
             )
             .map_err(io_failure)?;
             write!(prompt, "Type recover to continue: ").map_err(io_failure)?;
@@ -264,7 +262,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
-        Command::Run {
+        Command::Port {
             unit,
             attempts,
             deadline_s,

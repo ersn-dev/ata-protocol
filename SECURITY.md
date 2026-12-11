@@ -22,8 +22,8 @@ ATA has no releases yet. Only the latest commit on `main` is supported.
 - Reaching user-only operations (`decide`, `init`, `recover`) from the agent channel or MCP.
 - Producing a passing gate without the bound evidence: forged or replayed approvals, stale
   baselines, contracts or policies, or evidence that does not match its bindings.
-- Revealing withheld held-out scenarios or results through agent-facing views, logs, or files.
-- Satisfying a configured verifier check without running the pinned verifier.
+- Revealing hidden scenarios or results through agent-facing views, logs, or files.
+- Satisfying a configured checker check without running the pinned checker.
 - Bypassing state authentication, enrollment pinning, or the local authority directory.
 
 ## Out of scope

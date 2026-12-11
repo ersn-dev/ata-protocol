@@ -15,7 +15,7 @@ use ata_types::{
         serde_json::{Map, Value as Json, json},
         validate_plain,
     },
-    protocol::{ComponentIdentity, EvidenceItem, EvidenceStatus, VerifierCheckRequest},
+    protocol::{CheckerCheckRequest, ComponentIdentity, EvidenceItem, EvidenceStatus},
     scenario::is_name,
 };
 
@@ -45,7 +45,7 @@ pub(crate) struct Manifest {
     pub(crate) port: Driver,
     /// The selected scenario engine; `None` runs the built-in exchange.
     pub(crate) engine: Option<Engine>,
-    verifiers: BTreeMap<String, Verifier>,
+    checkers: BTreeMap<String, Checker>,
     files: Bindings,
     locks: Bindings,
     originals: Bindings,
@@ -94,8 +94,8 @@ pub(crate) struct Engine {
     config_digest: String,
 }
 
-/// A verifier component (`components.verifiers` entry), invoked as a one-shot command.
-pub(crate) struct Verifier {
+/// A checker component (`components.checkers` entry), invoked as a one-shot command.
+pub(crate) struct Checker {
     pub(crate) name: String,
     pub(crate) version: String,
     command: Argv,
@@ -104,7 +104,7 @@ pub(crate) struct Verifier {
     input_locks: BTreeSet<String>,
     input_artifacts: BTreeSet<String>,
     pub(crate) slots: Json,
-    /// The `components.verifiers` entry as declared; part of the identity digest.
+    /// The `components.checkers` entry as declared; part of the identity digest.
     entry: Json,
 }
 
@@ -155,16 +155,9 @@ impl Manifest {
         let operations = wire::fields(
             &fields["operations"],
             &["discover", "prepare"],
-            &["context", "diagnose", "plan", "switch"],
+            &["context", "plan"],
             true,
         )?;
-        for unsupported in ["diagnose", "switch"] {
-            if operations.contains_key(unsupported) {
-                return Err(format!(
-                    "operation {unsupported:?} is not implemented by this runtime"
-                ));
-            }
-        }
         let operation = |name: &str| {
             operations
                 .get(name)
@@ -179,12 +172,12 @@ impl Manifest {
         let components = wire::fields(
             &fields["components"],
             &["drivers"],
-            &["verifiers", "x-engines", "x-engine"],
+            &["checkers", "x-engines", "x-engine"],
             true,
         )?;
-        let verifiers = components
-            .get("verifiers")
-            .map(|entries| read_verifiers(entries, &directory, &files, &locks))
+        let checkers = components
+            .get("checkers")
+            .map(|entries| read_checkers(entries, &directory, &files, &locks))
             .transpose()?
             .unwrap_or_default();
         let engine = match (components.get("x-engines"), components.get("x-engine")) {
@@ -237,7 +230,7 @@ impl Manifest {
             original,
             port,
             engine,
-            verifiers,
+            checkers,
             files,
             locks,
             originals,
@@ -491,37 +484,37 @@ impl Manifest {
         )
     }
 
-    pub(crate) fn verifiers(&self) -> Result<Vec<ComponentIdentity>, String> {
+    pub(crate) fn checkers(&self) -> Result<Vec<ComponentIdentity>, String> {
         self.ensure_current()?;
-        self.verifiers
+        self.checkers
             .values()
-            .map(|verifier| verifier.identity(&self.files))
+            .map(|checker| checker.identity(&self.files))
             .collect()
     }
 
-    pub(crate) fn run_verifier(
+    pub(crate) fn run_checker(
         &self,
         unit: &str,
         out: &Path,
         prepared: &PreparedOutput,
-        request: &VerifierCheckRequest,
+        request: &CheckerCheckRequest,
     ) -> Result<EvidenceItem, String> {
         self.ensure_current()?;
         if !is_name(&request.check) {
-            return Err(format!("invalid verifier check name {:?}", request.check));
+            return Err(format!("invalid checker check name {:?}", request.check));
         }
         if request.kind != "differential" && !wire::is_extension_name(&request.kind) {
-            return Err(format!("invalid verifier check kind {:?}", request.kind));
+            return Err(format!("invalid checker check kind {:?}", request.kind));
         }
-        let verifier = self
-            .verifiers
-            .get(&request.verifier)
-            .ok_or_else(|| format!("unknown verifier {:?}", request.verifier))?;
-        let verifier_id = verifier.identity(&self.files)?;
+        let checker = self
+            .checkers
+            .get(&request.checker)
+            .ok_or_else(|| format!("unknown checker {:?}", request.checker))?;
+        let checker_id = checker.identity(&self.files)?;
         let base = canonicalize(out)?;
 
         let mut bound_files = Map::new();
-        for key in verifier.files.iter().chain(&verifier.input_files) {
+        for key in checker.files.iter().chain(&checker.input_files) {
             let path = &self.files[key];
             if !path.is_file() {
                 return Err(format!(
@@ -532,7 +525,7 @@ impl Manifest {
             bound_files.insert(key.clone(), json!(utf8_path(path, key)?));
         }
         let mut bound_locks = Map::new();
-        for key in &verifier.input_locks {
+        for key in &checker.input_locks {
             let path = &self.locks[key];
             if !path.is_file() {
                 return Err(format!(
@@ -543,7 +536,7 @@ impl Manifest {
             bound_locks.insert(key.clone(), json!(utf8_path(path, key)?));
         }
         let mut bound_artifacts = Map::new();
-        for key in &verifier.input_artifacts {
+        for key in &checker.input_artifacts {
             let path = resolve_prepared_artifact(&base, prepared, key)?;
             if !path.is_file() {
                 return Err(format!(
@@ -559,57 +552,57 @@ impl Manifest {
             "artifacts": bound_artifacts,
         });
 
-        let bound = self.resolve_verifier_bound(unit, &base, prepared, request)?;
+        let bound = self.resolve_checker_bound(unit, &base, prepared, request)?;
         let sorted_ids = canonical_scenario_ids(&request.scenario_ids)?;
         let scenarios_digest = wire::json_digest(&json!(sorted_ids))?;
 
         let req = json!({
-            "schema": "urn:ata-protocol:schema:verifier-request:0",
+            "schema": "urn:ata-protocol:schema:checker-request:0",
             "check": request.check,
             "kind": request.kind,
-            "verifier": verifier_id,
+            "checker": checker_id,
             "scenario_ids": sorted_ids,
             "bound": bound,
-            "slots": verifier.slots,
+            "slots": checker.slots,
             "bindings": bindings,
         });
         let output = operation::run(
-            &mut verifier
+            &mut checker
                 .command
                 .command(&self.directory, &env::var_os("PATH").unwrap_or_default())?,
-            "verifier",
+            "checker",
             req,
             OPERATION_TIMEOUT,
             Some(contribution::MAX_REPLY_BYTES),
         )?;
-        let ok = reply("verifier", &output)?;
+        let ok = reply("checker", &output)?;
         validate_plain(&ok)?;
         let fields = wire::fields(&ok, &["claim", "status"], &[], true)?;
         wire::validate_extensions(fields)?;
-        let claim = wire::text(&fields["claim"], "verifier claim")?.to_owned();
+        let claim = wire::text(&fields["claim"], "checker claim")?.to_owned();
         let status = match fields["status"].as_str() {
             Some("pass") => EvidenceStatus::Pass,
             Some("fail") => EvidenceStatus::Fail,
-            _ => return Err("verifier status must be \"pass\" or \"fail\"".into()),
+            _ => return Err("checker status must be \"pass\" or \"fail\"".into()),
         };
         Ok(EvidenceItem {
-            schema: "urn:ata-protocol:schema:evidence:0".to_owned(),
+            schema: "urn:ata-protocol:schema:evidence:1".to_owned(),
             check: Some(request.check.clone()),
             kind: request.kind.clone(),
             claim,
             scenarios: scenarios_digest,
-            verifier: verifier_id,
+            checker: checker_id,
             bound,
             status,
         })
     }
 
-    fn resolve_verifier_bound(
+    fn resolve_checker_bound(
         &self,
         unit: &str,
         base: &Path,
         prepared: &PreparedOutput,
-        request: &VerifierCheckRequest,
+        request: &CheckerCheckRequest,
     ) -> Result<BTreeMap<String, String>, String> {
         let mut bound = BTreeMap::new();
         for key in request.bound_keys.iter().collect::<BTreeSet<_>>() {
@@ -655,7 +648,7 @@ impl Manifest {
                     let path = resolve_prepared_artifact(base, prepared, k)?;
                     byte_digest(&path)?
                 }
-                _ => return Err(format!("unsupported verifier binding key {key:?}")),
+                _ => return Err(format!("unsupported checker binding key {key:?}")),
             };
             bound.insert(key.clone(), digest);
         }
@@ -841,7 +834,7 @@ fn select_engine(
     chosen.ok_or_else(|| format!("selected engine {selected:?} is not in components.x-engines"))
 }
 
-impl Verifier {
+impl Checker {
     fn read(
         name: &str,
         json: &Json,
@@ -850,7 +843,7 @@ impl Verifier {
         locks: &Bindings,
     ) -> Result<Self, String> {
         if !is_name(name) {
-            return Err("invalid verifier name".into());
+            return Err("invalid checker name".into());
         }
         let fields = wire::fields(
             json,
@@ -858,11 +851,11 @@ impl Verifier {
             &["slots", "inputs"],
             true,
         )?;
-        let version = wire::text(&fields["version"], "verifier version")?.to_owned();
-        let (bound, _) = component_files(&fields["files"], files, "verifier")?;
+        let version = wire::text(&fields["version"], "checker version")?.to_owned();
+        let (bound, _) = component_files(&fields["files"], files, "checker")?;
         let inputs = match fields.get("inputs") {
             None => Inputs::default(),
-            Some(inputs) => read_inputs(inputs, files, locks, "verifier")?,
+            Some(inputs) => read_inputs(inputs, files, locks, "checker")?,
         };
         let command = Argv::read(
             &fields["command"],
@@ -871,7 +864,7 @@ impl Verifier {
         )?;
         let slots = fields.get("slots").cloned().unwrap_or_else(|| json!({}));
         if !slots.is_object() {
-            return Err("verifier slots must be an object".into());
+            return Err("checker slots must be an object".into());
         }
         Ok(Self {
             name: name.to_owned(),
@@ -887,7 +880,7 @@ impl Verifier {
     }
 
     /// `{name, version, digest}` with `digest` over the declared entry and the digests of the
-    /// verifier's `files`, so editing its command, slots, inputs or extensions changes it.
+    /// checker's `files`, so editing its command, slots, inputs or extensions changes it.
     pub(crate) fn identity(&self, files: &Bindings) -> Result<ComponentIdentity, String> {
         let mut map = BTreeMap::new();
         for key in &self.files {
@@ -910,20 +903,20 @@ struct Inputs {
     artifacts: BTreeSet<String>,
 }
 
-fn read_verifiers(
-    verifiers: &Json,
+fn read_checkers(
+    checkers: &Json,
     directory: &Path,
     files: &Bindings,
     locks: &Bindings,
-) -> Result<BTreeMap<String, Verifier>, String> {
+) -> Result<BTreeMap<String, Checker>, String> {
     let mut map = BTreeMap::new();
-    for (name, entry) in verifiers
+    for (name, entry) in checkers
         .as_object()
-        .ok_or("components.verifiers must be an object")?
+        .ok_or("components.checkers must be an object")?
     {
-        let verifier = Verifier::read(name, entry, directory, files, locks)
-            .map_err(|err| format!("verifier {name:?}: {err}"))?;
-        map.insert(name.clone(), verifier);
+        let checker = Checker::read(name, entry, directory, files, locks)
+            .map_err(|err| format!("checker {name:?}: {err}"))?;
+        map.insert(name.clone(), checker);
     }
     Ok(map)
 }
@@ -990,12 +983,12 @@ fn resolve_prepared_artifact(
 
 fn canonical_scenario_ids(scenario_ids: &[String]) -> Result<Vec<String>, String> {
     if scenario_ids.is_empty() {
-        return Err("verifier scenario_ids must not be empty".into());
+        return Err("checker scenario_ids must not be empty".into());
     }
     let mut sorted = BTreeSet::new();
     for id in scenario_ids {
         if !wire::is_digest(id) {
-            return Err(format!("invalid verifier scenario_id {id:?}"));
+            return Err(format!("invalid checker scenario_id {id:?}"));
         }
         sorted.insert(id.clone());
     }

@@ -13,7 +13,7 @@ use ata_testkit::{INC_PROGRAM, fake_repo, install_test_tool};
 use ata_types::{
     api::InitRequest,
     json::{canonical_json, digest},
-    state::RoleBinding,
+    state::SideBinding,
 };
 use serde_json::{Value as Json, json};
 
@@ -146,7 +146,7 @@ fn init_via_user_channel(repo: &Path, tool: &Path, data_home: &Path) {
     let status = Command::new(env::current_exe().unwrap())
         .args(["--exact", "migrates_through_proposal_but_never_approves_it"])
         .env(INIT_REPO_ENV, repo)
-        .env("ATA_PLUGIN_PATH", tool)
+        .env("ATA_TOOL_PATH", tool)
         .env("XDG_DATA_HOME", data_home)
         .status()
         .unwrap();
@@ -160,13 +160,13 @@ fn migrates_through_proposal_but_never_approves_it() {
         ata_runtime::init(
             PathBuf::from(repo),
             InitRequest {
-                source: RoleBinding {
-                    plugin: "inc-fixture".into(),
-                    role: "original".into(),
+                original: SideBinding {
+                    tool: "inc-fixture".into(),
+                    side: "original".into(),
                 },
-                target: RoleBinding {
-                    plugin: "inc-fixture".into(),
-                    role: "port".into(),
+                target: SideBinding {
+                    tool: "inc-fixture".into(),
+                    side: "port".into(),
                 },
                 out: "port".into(),
             },
@@ -185,7 +185,7 @@ fn migrates_through_proposal_but_never_approves_it() {
             .arg("--repo")
             .arg(repo.path())
             .current_dir(environment.path())
-            .env("ATA_PLUGIN_PATH", &tool)
+            .env("ATA_TOOL_PATH", &tool)
             .env("ATA_CONTEXT_DELIVERY_LOG", &deliveries)
             .env("XDG_DATA_HOME", &data_home),
     );
@@ -202,14 +202,14 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert_eq!(
         names,
         [
+            "ata_compare",
             "ata_context",
             "ata_discover",
+            "ata_files",
             "ata_gate",
             "ata_propose",
             "ata_record",
-            "ata_scaffold",
             "ata_status",
-            "ata_verify",
         ]
     );
 
@@ -219,8 +219,8 @@ fn migrates_through_proposal_but_never_approves_it() {
         json!({
             "name": "ata_init",
             "arguments": {
-                "source": {"plugin": "inc-fixture", "role": "original"},
-                "target": {"plugin": "inc-fixture", "role": "port"},
+                "original": {"tool": "inc-fixture", "side": "original"},
+                "target": {"tool": "inc-fixture", "side": "port"},
                 "out": "port",
             },
         }),
@@ -245,16 +245,16 @@ fn migrates_through_proposal_but_never_approves_it() {
     let record = client.tool("ata_record", json!({}), false);
     assert_eq!(record["recorded"][0]["unit"], "inc");
 
-    let scaffold = client.tool("ata_scaffold", json!({"unit":"inc"}), false);
+    let files = client.tool("ata_files", json!({"unit":"inc"}), false);
     let target = repo
         .path()
         .join("port")
-        .join(scaffold["files"][0].as_str().unwrap());
+        .join(files["files"][0].as_str().unwrap());
     assert!(target.is_file());
     fs::write(&target, "def inc(n):\n    return n + 2\n").unwrap();
 
-    let verify = client.tool("ata_verify", json!({"unit":"inc"}), false);
-    let mismatch = &verify["report"]["points"][0];
+    let compare = client.tool("ata_compare", json!({"unit":"inc"}), false);
+    let mismatch = &compare["report"]["points"][0];
     let response = client.request(
         "tools/call",
         json!({"name":"ata_context", "arguments":{"unit":"inc"}}),
@@ -293,7 +293,7 @@ fn migrates_through_proposal_but_never_approves_it() {
         json!({"passed":true})
     );
     let contract = json!({
-        "schema": "urn:ata-protocol:schema:contract:0", "scope": "inc", "version": 1,
+        "schema": "urn:ata-protocol:schema:contract:1", "unit": "inc", "version": 1,
         "compare": {"key_order": true, "messages": false},
         "rules": {"changed": {
             "category": "must-change",
@@ -331,8 +331,8 @@ fn migrates_through_proposal_but_never_approves_it() {
     fs::remove_file(&target).unwrap();
     for (tool, args) in [
         ("ata_gate", json!({"unit":"inc"})),
-        ("ata_verify", json!({"unit":"inc"})),
-        ("ata_scaffold", json!({"unit":"inc"})),
+        ("ata_compare", json!({"unit":"inc"})),
+        ("ata_files", json!({"unit":"inc"})),
         ("ata_record", json!({"units":["inc"]})),
         ("ata_discover", json!({})),
     ] {
@@ -364,7 +364,7 @@ fn unwritable_delivery_log_warns_without_aborting_server() {
             .arg("--repo")
             .arg(repo.path())
             .current_dir(environment.path())
-            .env("ATA_PLUGIN_PATH", &tool)
+            .env("ATA_TOOL_PATH", &tool)
             .env("ATA_CONTEXT_DELIVERY_LOG", environment.path())
             .env("XDG_DATA_HOME", &data_home),
     );

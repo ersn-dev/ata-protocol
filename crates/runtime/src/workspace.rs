@@ -6,18 +6,18 @@ use std::{
 use ata_types::{
     api::{ApiError, ErrorCode},
     protocol::is_selector,
-    state::RoleBinding,
+    state::SideBinding,
 };
 
 pub(super) fn resolve(
     root: &Path,
-    source: &RoleBinding,
-    target: &RoleBinding,
+    original: &SideBinding,
+    target: &SideBinding,
     out: &str,
     code: ErrorCode,
 ) -> Result<PathBuf, ApiError> {
-    for (kind, binding) in [("source", source), ("target", target)] {
-        for (field, selector) in [("plugin", &binding.plugin), ("role", &binding.role)] {
+    for (kind, binding) in [("original", original), ("target", target)] {
+        for (field, selector) in [("tool", &binding.tool), ("side", &binding.side)] {
             if !is_selector(selector) {
                 return Err(ApiError {
                     code,

@@ -2,7 +2,7 @@
 
     python3 tools/http-drafts/run_ports.py [k p1 ...]
 
-A tool-side smoke check, not the verifier: this script drives the scenario pool step by step
+A tool-side smoke check, not the checker: this script drives the scenario pool step by step
 over `ata-driver-sequence/0` (as the engine does), runs the original twice to show its
 observations reproduce, and applies `contract.json` in the narrow form this tool needs
 (`must-change` at one status, `out-of-scope` headers) to list each port's differences. It exits

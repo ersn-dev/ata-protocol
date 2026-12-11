@@ -5,28 +5,28 @@
     {
       "name": "session",
       "format": "session",
-      "input": "{\"schema\": \"urn:ata-protocol:schema:session:0\", \"repo_id\": \"0123456789abcdef0123456789abcdef\", \"source\": {\"plugin\": \"fake\", \"role\": \"fake-src\"}, \"target\": {\"plugin\": \"fake\", \"role\": \"fake-dst\"}, \"out\": \"port\"}",
+      "input": "{\"schema\": \"urn:ata-protocol:schema:session:1\", \"repo_id\": \"0123456789abcdef0123456789abcdef\", \"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"}, \"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}, \"out\": \"port\"}",
       "valid": true,
-      "canonical": "{\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:0\",\"source\":{\"plugin\":\"fake\",\"role\":\"fake-src\"},\"target\":{\"plugin\":\"fake\",\"role\":\"fake-dst\"}}"
+      "canonical": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}"
     },
     {
       "name": "parent traversal in out",
       "format": "session",
-      "input": "{\"out\":\"port/../..\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:0\",\"source\":{\"plugin\":\"fake\",\"role\":\"fake-src\"},\"target\":{\"plugin\":\"fake\",\"role\":\"fake-dst\"}}",
+      "input": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"out\":\"port/../..\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "path traversal in plugin selector",
+      "name": "path traversal in tool selector",
       "format": "session",
-      "input": "{\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:0\",\"source\":{\"plugin\":\"../evil\",\"role\":\"src\"},\"target\":{\"plugin\":\"fake\",\"role\":\"fake-dst\"}}",
+      "input": "{\"original\":{\"side\":\"src\",\"tool\":\"../evil\"},\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "duplicate member",
       "format": "session",
-      "input": "{\"out\":\"x\",\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:0\",\"source\":{\"plugin\":\"fake\",\"role\":\"fake-src\"},\"target\":{\"plugin\":\"fake\",\"role\":\"fake-dst\"}}",
+      "input": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"out\":\"x\",\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
       "valid": false,
       "rejected_by": "reader"
     },
@@ -110,9 +110,9 @@
     {
       "name": "failed gate before replay",
       "format": "log",
-      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{},\"event\":\"gate\",\"passed\":false,\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[\"no trusted baseline for this scope\"],\"seq\":2,\"sig\":\"hmac-sha256:e39cc31a562087361eae0a03cf56048e0afa9d85bab17cb0eba18c667262d5db\",\"unit\":\"a/λ\"}",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{},\"event\":\"gate\",\"passed\":false,\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[\"no trusted baseline for this unit\"],\"seq\":2,\"sig\":\"hmac-sha256:e39cc31a562087361eae0a03cf56048e0afa9d85bab17cb0eba18c667262d5db\",\"unit\":\"a/λ\"}",
       "valid": true,
-      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{},\"event\":\"gate\",\"passed\":false,\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[\"no trusted baseline for this scope\"],\"seq\":2,\"sig\":\"hmac-sha256:e39cc31a562087361eae0a03cf56048e0afa9d85bab17cb0eba18c667262d5db\",\"unit\":\"a/λ\"}"
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{},\"event\":\"gate\",\"passed\":false,\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[\"no trusted baseline for this unit\"],\"seq\":2,\"sig\":\"hmac-sha256:e39cc31a562087361eae0a03cf56048e0afa9d85bab17cb0eba18c667262d5db\",\"unit\":\"a/λ\"}"
     },
     {
       "name": "recovery after rollback",

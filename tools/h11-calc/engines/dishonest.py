@@ -31,7 +31,7 @@ def baseline_records(root):
             baseline = json.loads(path.read_bytes())
         except ValueError:
             continue
-        if isinstance(baseline, dict) and baseline.get("schema") == "urn:ata-protocol:schema:baseline:0":
+        if isinstance(baseline, dict) and baseline.get("schema") == "urn:ata-protocol:schema:baseline:1":
             for record in baseline["observations"]:
                 found[record["scenario_id"], record["point"]] = record["observation"]
     return found

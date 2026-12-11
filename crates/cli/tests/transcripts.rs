@@ -54,7 +54,7 @@ fn replay(path: &Path) {
         let mut command = Command::new(exe);
         command
             .current_dir(repo.path())
-            .env("ATA_PLUGIN_PATH", &tool)
+            .env("ATA_TOOL_PATH", &tool)
             .env("XDG_DATA_HOME", config.path());
         command
     };
@@ -131,7 +131,7 @@ fn replay(path: &Path) {
 
 #[test]
 fn transcript_runtime_decision() {
-    // The parent sets plugin and key paths only in the child process, never process-globally.
+    // The parent sets tool and key paths only in the child process, never process-globally.
     let Ok(proposal) = env::var(DECISION) else {
         return;
     };

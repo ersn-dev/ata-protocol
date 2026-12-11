@@ -1,6 +1,6 @@
-//! Baseline sets: the source-only original evidence of one scope (ADR-019, provisional format).
+//! Baseline sets: the source-only original evidence of one unit (ADR-019, provisional format).
 //!
-//! A baseline set binds the scope, the original side's opaque revision, the scenarios in
+//! A baseline set binds the unit, the original side's opaque revision, the scenarios in
 //! recording order and exactly one original observation per declared `(scenario_id, point)`,
 //! ordered by scenario then point name. It contains no target, port or contract data.
 
@@ -15,13 +15,13 @@ use crate::scenario::{PointObservation, Scenario};
 use crate::value::{DecodeError, error};
 
 /// Schema id of a baseline set.
-pub const SCHEMA: &str = "urn:ata-protocol:schema:baseline:0";
+pub const SCHEMA: &str = "urn:ata-protocol:schema:baseline:1";
 
 /// A validated baseline set.
 #[derive(Debug, Clone)]
 pub struct BaselineSet {
-    /// The opaque unit scope.
-    pub scope: String,
+    /// The opaque unit id.
+    pub unit: String,
     /// The original side's revision of everything the recording depends on.
     pub revision: String,
     /// Scenarios in recording order, distinct ids.
@@ -35,7 +35,7 @@ impl BaselineSet {
     pub fn to_canonical(&self) -> String {
         let json = json!({
             "schema": SCHEMA,
-            "scope": self.scope,
+            "unit": self.unit,
             "revision": self.revision,
             "scenarios": self.scenarios.iter().map(Scenario::to_json).collect::<Vec<_>>(),
             "observations": self.observations.iter().map(PointObservation::embedded_json).collect::<Vec<_>>(),
@@ -111,15 +111,15 @@ impl FromStr for BaselineSet {
         let members = object(&json)?;
         fields(
             members,
-            &["schema", "scope", "revision", "scenarios", "observations"],
+            &["schema", "unit", "revision", "scenarios", "observations"],
             false,
         )?;
         if members.get("schema").and_then(Json::as_str) != Some(SCHEMA) {
             return Err(error("$.schema", "not a baseline set"));
         }
-        let scope = string(members, "scope")?;
-        if scope.is_empty() {
-            return Err(error("$.scope", "scope must not be empty"));
+        let unit = string(members, "unit")?;
+        if unit.is_empty() {
+            return Err(error("$.unit", "unit must not be empty"));
         }
         let revision = string(members, "revision")?;
         let scenarios = array(&json["scenarios"])?
@@ -133,7 +133,7 @@ impl FromStr for BaselineSet {
         let observations =
             canonical_observations(&scenarios, raw).map_err(|reason| error("$", reason))?;
         let set = Self {
-            scope: scope.to_owned(),
+            unit: unit.to_owned(),
             revision: revision.to_owned(),
             scenarios,
             observations,
@@ -150,7 +150,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn baseline_set_rejects_empty_scope() {
+    fn baseline_set_rejects_empty_unit() {
         let scenario = Scenario::from_body(json!({
             "steps": [{"action": "call"}],
             "points": {"after-call": {"after_step": 0, "components": ["result"]}}
@@ -165,10 +165,10 @@ mod tests {
             "revision": "r1",
             "scenarios": [scenario.to_json()],
             "schema": SCHEMA,
-            "scope": "",
+            "unit": "",
         });
         let canonical = json::canonical_json(&raw).unwrap();
         let err = canonical.parse::<BaselineSet>().unwrap_err();
-        assert_eq!(err.path, "$.scope");
+        assert_eq!(err.path, "$.unit");
     }
 }

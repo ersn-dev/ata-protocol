@@ -3,9 +3,9 @@
 use ata_types::{
     api::{
         AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
-        BaselineResponse, DecideResponse, DiscoverResponse, GateResponse, ProposalResponse,
-        ProposeResponse, RecordResponse, RecoverResponse, ScaffoldResponse, StatusResponse,
-        UnitStatus, VerifyResponse,
+        BaselineResponse, CompareResponse, DecideResponse, DiscoverResponse, FilesResponse,
+        GateResponse, ProposalResponse, ProposeResponse, RecordResponse, RecoverResponse,
+        StatusResponse, UnitStatus,
     },
     compare::CompareReport,
     json::serde_json,
@@ -38,13 +38,13 @@ pub fn record(response: &RecordResponse) -> Value {
     json!({ "recorded": recorded, "pending": pending })
 }
 
-/// Encode the target workspace's scaffold paths.
-pub fn scaffold(response: &ScaffoldResponse) -> Value {
+/// Encode the target workspace's files paths.
+pub fn files(response: &FilesResponse) -> Value {
     json!({ "files": response.files })
 }
 
 /// Encode the target build revision and its point-keyed comparison.
-pub fn verify(response: &VerifyResponse) -> Value {
+pub fn compare(response: &CompareResponse) -> Value {
     json!({
         "target_revision": response.target_revision,
         "baseline": response.baseline,
@@ -172,16 +172,16 @@ mod tests {
     use ata_types::{
         api::{
             AgentGateResponse, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
-            AgentUnitState, ApiError, BaselineResponse, DecideResponse, DiscoverResponse,
-            ErrorCode, GateResponse, PendingUnit, ProposalResponse, ProposeResponse,
-            RecordResponse, RecordedUnit, RecoverResponse, ScaffoldResponse, StatusEntry,
-            StatusResponse, UnitStatus, VerifyResponse,
+            AgentUnitState, ApiError, BaselineResponse, CompareResponse, DecideResponse,
+            DiscoverResponse, ErrorCode, FilesResponse, GateResponse, PendingUnit,
+            ProposalResponse, ProposeResponse, RecordResponse, RecordedUnit, RecoverResponse,
+            StatusEntry, StatusResponse, UnitStatus,
         },
         compare::{CompareReport, Outcome as CompareOutcome, PointReport, Status as CompareStatus},
         contract::Category,
         state::{
-            Action, Decision, GateEvent, Proposal, RecoveryReason, RoleBinding, SESSION_SCHEMA,
-            Session,
+            Action, Decision, GateEvent, Proposal, RecoveryReason, SESSION_SCHEMA, Session,
+            SideBinding,
         },
     };
     use serde_json::{Value, json};
@@ -272,13 +272,13 @@ mod tests {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             repo_id: "0".repeat(32),
-            source: RoleBinding {
-                plugin: "src".into(),
-                role: "source".into(),
+            original: SideBinding {
+                tool: "src".into(),
+                side: "source".into(),
             },
-            target: RoleBinding {
-                plugin: "dst".into(),
-                role: "target".into(),
+            target: SideBinding {
+                tool: "dst".into(),
+                side: "target".into(),
             },
             out: "out".into(),
         };
@@ -334,8 +334,8 @@ mod tests {
             (
                 "init",
                 json!({
-                    "source": {"plugin": "src", "role": "source"},
-                    "target": {"plugin": "dst", "role": "target"},
+                    "original": {"tool": "src", "side": "source"},
+                    "target": {"tool": "dst", "side": "target"},
                     "out": "out",
                 }),
                 init(&session),
@@ -371,16 +371,16 @@ mod tests {
                 }),
             ),
             (
-                "scaffold",
+                "files",
                 json!({ "unit": "calc" }),
-                scaffold(&ScaffoldResponse {
+                files(&FilesResponse {
                     files: vec!["out/calc.rs".into()],
                 }),
             ),
             (
-                "verify",
+                "compare",
                 json!({ "unit": "calc" }),
-                verify(&VerifyResponse {
+                compare(&CompareResponse {
                     target_revision: "t1".into(),
                     baseline: Some(digest('2')),
                     contract: None,
@@ -391,7 +391,7 @@ mod tests {
                 "propose",
                 json!({
                     "unit": "calc",
-                    "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:0\"}",
+                    "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:1\"}",
                     "reason": "refresh baseline",
                 }),
                 propose(&ProposeResponse {
@@ -402,7 +402,7 @@ mod tests {
                 "propose_policy",
                 json!({
                     "unit": "calc",
-                    "policy": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"scope\":\"calc\",\"version\":1}",
+                    "policy": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1}",
                     "reason": "adopt gate policy",
                 }),
                 propose(&ProposeResponse {

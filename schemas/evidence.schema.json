@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ata-protocol:schema:evidence:0",
+  "$id": "urn:ata-protocol:schema:evidence:1",
   "title": "ATA evidence item or gate report",
   "required": ["schema"],
   "oneOf": [{ "$ref": "#/$defs/item" }, { "$ref": "#/$defs/report" }],
   "$defs": {
-    "schemaId": { "const": "urn:ata-protocol:schema:evidence:0" },
+    "schemaId": { "const": "urn:ata-protocol:schema:evidence:1" },
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])" },
     "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])" },
     "note": { "type": "string", "minLength": 1 },
@@ -30,7 +30,7 @@
     },
     "item": {
       "type": "object",
-      "required": ["kind", "claim", "scenarios", "verifier", "bound", "status"],
+      "required": ["kind", "claim", "scenarios", "checker", "bound", "status"],
       "properties": {
         "schema": { "$ref": "#/$defs/schemaId" },
         "check": { "$ref": "#/$defs/name" },
@@ -42,7 +42,7 @@
         },
         "claim": { "$ref": "#/$defs/note" },
         "scenarios": { "$ref": "#/$defs/digest" },
-        "verifier": { "$ref": "#/$defs/identity" },
+        "checker": { "$ref": "#/$defs/identity" },
         "bound": { "$ref": "#/$defs/bound" },
         "status": { "enum": ["pass", "fail", "not-run"] }
       },
@@ -66,7 +66,7 @@
       "type": "object",
       "required": ["fresh", "independent_generators", "execution_isolation"],
       "properties": {
-        "held_out": {
+        "hidden": {
           "type": "object",
           "required": ["commitment", "status"],
           "properties": {
@@ -152,7 +152,7 @@
       "type": "object",
       "required": ["kind", "counts", "points", "unapplied"],
       "properties": {
-        "kind": { "enum": ["visible", "held-out"] },
+        "kind": { "enum": ["visible", "hidden"] },
         "reason": { "$ref": "#/$defs/note" },
         "counts": {
           "type": "object",

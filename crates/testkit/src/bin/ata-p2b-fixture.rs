@@ -7,19 +7,19 @@ use ata_testkit::{INC_PROGRAM, install_test_tool};
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
-        [flag, plugin] if flag == "--install-plugin" => {
-            fs::create_dir(plugin)?;
-            install_test_tool(plugin.into(), &[-1, 1], &["result"]);
+        [flag, tool] if flag == "--install-tool" => {
+            fs::create_dir(tool)?;
+            install_test_tool(tool.into(), &[-1, 1], &["result"]);
         }
         [] => checkpoint()?,
-        _ => return Err("usage: ata-p2b-fixture [--install-plugin DIRECTORY]".into()),
+        _ => return Err("usage: ata-p2b-fixture [--install-tool DIRECTORY]".into()),
     }
     Ok(())
 }
 
 fn checkpoint() -> Result<(), Box<dyn Error>> {
     let root = path("ATA_P2B_ROOT")?;
-    let plugin = path("ATA_P2B_PLUGIN")?;
+    let tool = path("ATA_P2B_TOOL")?;
     let ata = path("ATA_P2B_ATA")?;
     let src = root.join("src");
     fs::create_dir(&src)?;
@@ -27,7 +27,7 @@ fn checkpoint() -> Result<(), Box<dyn Error>> {
     for args in [
         &[
             "init",
-            "--source",
+            "--original",
             "inc-fixture:original",
             "--target",
             "inc-fixture:port",
@@ -36,13 +36,13 @@ fn checkpoint() -> Result<(), Box<dyn Error>> {
         ][..],
         &["discover"],
         &["record", "inc"],
-        &["scaffold", "inc"],
+        &["files", "inc"],
     ] {
         let status = Command::new(&ata)
             .arg("--repo")
             .arg(&root)
             .args(args)
-            .env("ATA_PLUGIN_PATH", &plugin)
+            .env("ATA_TOOL_PATH", &tool)
             .status()?;
         if !status.success() {
             return Err(format!("ata {} failed ({status})", args[0]).into());

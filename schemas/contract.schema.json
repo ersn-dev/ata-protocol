@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ata-protocol:schema:contract:0",
+  "$id": "urn:ata-protocol:schema:contract:1",
   "title": "ATA migration contract",
-  "description": "One immutable contract revision per migration scope. Approval, selector resolution, conflicts and baseline checks are enforced by the kernel.",
+  "description": "One immutable contract revision per migration unit. Approval, selector resolution, conflicts and baseline checks are enforced by the kernel.",
   "type": "object",
-  "required": ["schema", "scope", "version", "compare", "rules"],
+  "required": ["schema", "unit", "version", "compare", "rules"],
   "properties": {
-    "schema": {"const": "urn:ata-protocol:schema:contract:0"},
-    "scope": {"type": "string", "minLength": 1},
+    "schema": {"const": "urn:ata-protocol:schema:contract:1"},
+    "unit": {"type": "string", "minLength": 1},
     "version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
     "compare": {"$ref": "#/$defs/compare"},
     "rules": {

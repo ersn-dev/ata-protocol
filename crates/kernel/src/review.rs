@@ -22,7 +22,7 @@ impl Kernel {
             None => None,
         };
         let mut review = vec![
-            format!("scope: {}", proposal.unit),
+            format!("unit: {}", proposal.unit),
             format!(
                 "old contract: {}",
                 proposal
@@ -202,7 +202,7 @@ impl Kernel {
             None => None,
         };
         let mut review = vec![
-            format!("scope: {}", proposal.unit),
+            format!("unit: {}", proposal.unit),
             format!(
                 "old policy: {}",
                 proposal
@@ -214,15 +214,12 @@ impl Kernel {
             format!("new policy: {}", proposal.artifact()),
             format!("proposal: {}", proposal.digest()),
         ];
-        let old_held_out = prior.as_ref().map_or(0, |p| p.held_out);
-        review.push(format!(
-            "held_out: {} -> {}",
-            old_held_out, candidate.held_out
-        ));
-        if candidate.held_out < old_held_out {
+        let old_hidden = prior.as_ref().map_or(0, |p| p.hidden);
+        review.push(format!("hidden: {} -> {}", old_hidden, candidate.hidden));
+        if candidate.hidden < old_hidden {
             review.push(format!(
-                "weakened: held-out count reduced from {} to {}",
-                old_held_out, candidate.held_out
+                "weakened: hidden count reduced from {} to {}",
+                old_hidden, candidate.hidden
             ));
         }
         let describe = |check: &CheckPolicy| {
@@ -236,8 +233,8 @@ impl Kernel {
                 check.bound.join(", ")
             };
             format!(
-                "kind {} verifier {:?} at {} scenarios {} bound [{}]",
-                check.kind, check.verifier.name, check.verifier.digest, scenarios, bound
+                "kind {} checker {:?} at {} scenarios {} bound [{}]",
+                check.kind, check.checker.name, check.checker.digest, scenarios, bound
             )
         };
         let before: BTreeMap<&str, &CheckPolicy> = prior

@@ -44,7 +44,7 @@ pub(crate) fn envelope(
     let mut envelope = json!({
         "format": "ata.agent-context/0",
         "unit": state.unit,
-        "counterpart": {"original":session.source.role, "port":session.target.role},
+        "counterpart": {"original":session.original.side, "port":session.target.side},
         "phase": if state.review { "review" } else { "work" },
         "status": status,
         "items": [],

@@ -87,7 +87,7 @@
     "default-codec": "../../drivers/python-function/codecs/default.py",
     "shared-dep": "deps/shared_dep.py",
     "behaviors-pool": "pools/behaviors.jsonl",
-    "behaviors-heldout-pool": "pools/behaviors-heldout.jsonl",
+    "behaviors-hidden-pool": "pools/behaviors-hidden.jsonl",
     "behaviors-contract": "contract.json"
   },
   "x-original-files": {
@@ -95,6 +95,6 @@
   },
   "x-scenario-pools": {
     "behaviors": "behaviors-pool",
-    "behaviors-heldout": "behaviors-heldout-pool"
+    "behaviors-hidden": "behaviors-hidden-pool"
   }
 }

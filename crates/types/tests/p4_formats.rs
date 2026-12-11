@@ -111,7 +111,7 @@ fn point_observation_reader_and_schema_agree_and_preserve_received_evidence() {
 
 fn contract(rule: Json) -> Json {
     json!({
-        "schema": "urn:ata-protocol:schema:contract:0", "scope": "u", "version": 1,
+        "schema": "urn:ata-protocol:schema:contract:1", "unit": "u", "version": 1,
         "compare": {"key_order": true, "messages": true},
         "rules": {"r": rule},
     })

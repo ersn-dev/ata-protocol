@@ -203,7 +203,7 @@ pub struct CompareRequest {
 /// The comparison of one arm.
 #[derive(Debug, Clone)]
 pub struct CompareReport {
-    /// Evidence arm kind (`visible` or `held-out`).
+    /// Evidence arm kind (`visible` or `hidden`).
     pub arm_kind: String,
     /// One entry per planned point, in plan order.
     pub points: Vec<PointReport>,

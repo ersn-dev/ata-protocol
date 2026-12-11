@@ -1,6 +1,6 @@
 use std::{ffi::OsString, num::NonZeroU32, path::PathBuf};
 
-use ata_types::state::RoleBinding;
+use ata_types::state::SideBinding;
 use clap::{ArgGroup, Parser, Subcommand};
 
 #[derive(Parser)]
@@ -20,12 +20,12 @@ pub(crate) struct Args {
 pub(crate) enum Command {
     /// Set up a migration session.
     Init {
-        /// Installed source binding (PLUGIN:ROLE).
-        #[arg(long, value_parser = role_binding)]
-        source: RoleBinding,
-        /// Installed target binding (PLUGIN:ROLE).
-        #[arg(long, value_parser = role_binding)]
-        target: RoleBinding,
+        /// Installed original binding (TOOL:SIDE).
+        #[arg(long, value_parser = side_binding)]
+        original: SideBinding,
+        /// Installed target binding (TOOL:SIDE).
+        #[arg(long, value_parser = side_binding)]
+        target: SideBinding,
         /// Repository-relative target workspace.
         #[arg(long)]
         out: String,
@@ -36,9 +36,9 @@ pub(crate) enum Command {
     /// first publications after recovery are staged as proposals for `decide`.
     Record { units: Vec<String> },
     /// List the port files of a unit in the target workspace.
-    Scaffold { unit: String },
+    Files { unit: String },
     /// Build and compare the port against the recorded baseline.
-    Verify { unit: String },
+    Compare { unit: String },
     /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.
     #[command(group(ArgGroup::new("document").required(true).args(["contract", "policy"])))]
     Propose {
@@ -69,7 +69,7 @@ pub(crate) enum Command {
     /// Show verification status and its reasons for one or all units.
     Status { unit: Option<String> },
     /// Run an external porting agent and gate one or all discovered units.
-    Run {
+    Port {
         unit: Option<String>,
         /// Maximum porting attempts per unit.
         #[arg(long, default_value_t = 3)]
@@ -83,13 +83,13 @@ pub(crate) enum Command {
     },
 }
 
-fn role_binding(input: &str) -> Result<RoleBinding, &'static str> {
-    let (plugin, role) = input
+fn side_binding(input: &str) -> Result<SideBinding, &'static str> {
+    let (tool, side) = input
         .split_once(':')
-        .filter(|(plugin, role)| !plugin.is_empty() && !role.is_empty())
-        .ok_or("expected PLUGIN:ROLE")?;
-    Ok(RoleBinding {
-        plugin: plugin.into(),
-        role: role.into(),
+        .filter(|(tool, side)| !tool.is_empty() && !side.is_empty())
+        .ok_or("expected TOOL:SIDE")?;
+    Ok(SideBinding {
+        tool: tool.into(),
+        side: side.into(),
     })
 }

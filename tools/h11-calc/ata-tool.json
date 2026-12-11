@@ -45,8 +45,8 @@
     "python-function": "../../drivers/python-function/driver.py",
     "default-codec": "../../drivers/python-function/codecs/default.py",
     "calc-pool": "pools/calc.jsonl",
-    "calc-heldout-pool": "pools/calc-heldout.jsonl"
+    "calc-hidden-pool": "pools/calc-hidden.jsonl"
   },
   "x-original-files": {"calc": "src/calc.py"},
-  "x-scenario-pools": {"calc": "calc-pool", "calc-heldout": "calc-heldout-pool"}
+  "x-scenario-pools": {"calc": "calc-pool", "calc-hidden": "calc-hidden-pool"}
 }

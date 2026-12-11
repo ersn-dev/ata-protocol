@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks out rust-anything, the first plugin to adapt, at a pinned commit.
+# Checks out rust-anything, the first tool to adapt, at a pinned commit.
 set -euo pipefail
 
 REPO=https://github.com/erkamyaman/rust-anything.git

@@ -80,7 +80,7 @@ sequenceDiagram
     participant ATA
     participant Agent
     User->>ATA: ata init, discover, record
-    User->>ATA: ata run -- <agent launcher>
+    User->>ATA: ata port -- <agent launcher>
     loop each attempt
         ATA->>Agent: unit, workspace, MCP access
         Agent->>ATA: ata_context (findings, contract, tool hints)
@@ -94,7 +94,7 @@ sequenceDiagram
 A real gate on a deliberately wrong port, written by the repository's test launcher `ata-fake-agent` (output abridged):
 
 ```console
-$ ata run --attempts 1 -- ata-fake-agent --wrong
+$ ata port --attempts 1 -- ata-fake-agent --wrong
 "inc": 1 agent attempts
   Attempt 1: finished
   sha256:e399166d… after-call: preserve match
@@ -116,9 +116,9 @@ ATA serves three kinds of users. For each, the table shows the goal, what works 
 |---|---|---|---|
 | **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works with a small harness that you or your agent write: see [Migrating one project today](#migrating-one-project-today). The agent loop, recording, comparison, and gate are ready. | [#38](https://github.com/ersn-dev/ata-protocol/issues/38) |
 | **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, drivers are referenced by path, and one manifest describes one source/target pair. | [#33](https://github.com/ersn-dev/ata-protocol/issues/33), [#37](https://github.com/ersn-dev/ata-protocol/issues/37), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
-| **Write a reusable component** | Write a driver, scenario generator, or verifier once and have unrelated tools reuse it. | Drivers, scenario engines, and verifiers work. Other tools reference them by path. Scenario generators are not supported yet. | [#46](https://github.com/ersn-dev/ata-protocol/issues/46), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
+| **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers, alternative runners, and checkers work. Other tools reference them by path. Scenario generators are not supported yet. | [#46](https://github.com/ersn-dev/ata-protocol/issues/46), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
 
-Whatever you build, some things are not yours to change: comparison, contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
+Whatever you build, some things are not yours to change: comparison, migration contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
 
 ## Migrating one project today
 
@@ -129,12 +129,12 @@ Why a harness at all, if an agent does the work? Because it is the measurement t
 1. **Write the harness** (or ask your agent to) in a directory outside the port's workspace: an `ata-tool.json` that reuses a shipped driver such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/), a `discover` and a `prepare` script, and the scenarios to record.
 2. **Pin it and record the original:**
    ```sh
-   export ATA_PLUGIN_PATH=$PWD/harness
-   ata init --source notes:original --target notes:port --out port
+   export ATA_TOOL_PATH=$PWD/harness
+   ata init --original notes:original --target notes:port --out port
    ata discover && ata record
    ```
-3. **Hand the port to an agent**, through `ata run -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_PLUGIN_PATH`). It reads the findings with `ata_context`, writes the port, and calls `ata_verify` and `ata_gate` until the gate passes.
-4. **Review and decide.** Intentional differences become contract proposals that only you approve, with `ata decide`.
+3. **Hand the port to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the port, and calls `ata_compare` and `ata_gate` until the gate passes.
+4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`.
 
 The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a harness is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). If a harness proves useful beyond one project, it grows into an *X Anything* tool.
 
@@ -175,19 +175,19 @@ Everything specific to your tool stays inside these commands and your own code: 
 
 **3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Reuse [`drivers/python-function`](drivers/python-function/) (Python callables) or [`drivers/http-sequence`](drivers/http-sequence/) (stateful HTTP services), or write one for your target language; once written, it serves every tool for that language.
 
-**4. Optionally guide the agent.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `operations.plan`, a selected scenario engine, and `components.verifiers` (extra required checks such as a type checker) are also available.
+**4. Optionally guide the agent.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `operations.plan`, a selected runner, and `components.checkers` (extra required checks such as a type checker) are also available.
 
-**5. Install and run.** Put the tool directory under `~/.config/ata/plugins/<name>/` (or a directory listed in `ATA_PLUGIN_PATH`), then, in the repository to migrate:
+**5. Install and run.** Put the tool directory under `~/.config/ata/tools/<name>/` (or a directory listed in `ATA_TOOL_PATH`), then, in the repository to migrate:
 
 ```sh
-ata init --source go-anything:original --target go-anything:port --out port
+ata init --original go-anything:original --target go-anything:port --out port
 ata discover
 ata record                    # baseline from the original
-ata run -- my-agent-launcher  # agent ports each unit; ATA verifies and gates it
+ata port -- my-agent-launcher  # agent ports each unit; ATA verifies and gates it
 ata status
 ```
 
-`ata run` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
+`ata port` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
 
 **Current limits for tool authors:** manifest keys and scenario inputs (`x-scenario-pools`) are drafts; drivers are referenced by file path, with no packaging yet; a manifest describes one source/target pair, and a recorded baseline cannot yet be reused for a second target ([#37](https://github.com/ersn-dev/ata-protocol/issues/37)). See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
@@ -240,15 +240,15 @@ The ends shown are illustrations of the design; the drivers that exist today cov
 
 Inside, ATA separates reusable migration infrastructure from a closed verification kernel. Supporting a new language should never change the rules by which evidence is evaluated.
 
-The kernel works with scenarios, observations, contracts, and evidence; it knows nothing about Python, Rust, HTTP, or any migration strategy. "Closed" refers to its authority, not to the visibility of its source.
+The kernel works with scenarios, observations, migration contracts, and evidence; it knows nothing about Python, Rust, HTTP, or any migration strategy. "Closed" refers to its authority, not to the visibility of its source.
 
 | Extension point | Today | Planned |
 |---|---|---|
 | `discover`, `prepare` | Required; the tool supplies the command | Ready-made default operations ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)) |
 | `context`, `plan` | Optional tool commands | — |
 | Drivers (one per side) | Required; reusable by path | Packaging and reuse across tools ([#47](https://github.com/ersn-dev/ata-protocol/issues/47)) |
-| Scenario engine | Optional | — |
-| Verifiers | Optional, required per check by the user's gate policy | — |
+| Runner | Optional | — |
+| Checkers | Optional, required per check by the user's gate policy | — |
 | Scenario generators | Not supported | [#46](https://github.com/ersn-dev/ata-protocol/issues/46) |
 | `diagnose`, `switch` | Not supported | Under review ([#48](https://github.com/ersn-dev/ata-protocol/issues/48)) |
 
@@ -262,7 +262,7 @@ The experiments so far use Python function execution, an existing PyO3 port from
 |---|---|
 | Text processing recordings | 1,053 matching rows |
 | Side-effect recordings | 1,286 matching rows |
-| Existing PyO3 port | 1,053 recorded and 397 held-out cases evaluated |
+| Existing PyO3 port | 1,053 recorded and 397 hidden cases evaluated |
 | Planted incorrect implementations | 11 of 12 detected, the same verdicts as rust-anything's own driver |
 | Warm verification of 1,053 rows | 0.26 seconds on the author's machine |
 
@@ -274,7 +274,7 @@ These results establish parts of the verification infrastructure. They do not ye
 
 - A finite set of scenarios cannot establish equivalence over every input; verification is only as good as its scenarios, observations, and comparison rules.
 - The runtime is not a sandbox. A component that can read recorded baselines can fabricate matching observations.
-- Held-out scenarios withhold the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)) is in place.
+- Hidden scenarios hide the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)) is in place.
 - Several parts of the accepted standard are not implemented yet (see the tables above and [STATUS.md](docs/STATUS.md)).
 
 ATA's goal is to make the basis and boundaries of verification explicit, not to make unconditional correctness guarantees.
@@ -298,7 +298,7 @@ To let an MCP-capable agent drive a migration, register `ata-mcp` in its configu
 {"mcpServers": {"ata": {"command": "ata-mcp", "args": ["--repo", "/path/to/repository"]}}}
 ```
 
-The MCP server exposes discovery, recording, port file listing (`ata_scaffold`), verification, proposals, context, gate, and status. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
+The MCP server exposes discovery, recording, port file listing (`ata_files`), verification, proposals, context, gate, and status. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
 
 The full development checks also need Python, Go and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 
@@ -309,7 +309,7 @@ crates/
     types/          Shared data types
     kernel/         State and verification authority
     compare/        Observation comparison
-    engine/         Scenario execution
+    engine/         Runner (scenario execution)
     runtime/        Runtime composition
     store-fs/       Filesystem state store
     orchestrator/   Migration and agent orchestration
@@ -327,7 +327,7 @@ docs/               Specification, decisions, pitfalls, and project status
 
 ## Contributing
 
-The most valuable contributions often live outside this repository: a driver for a language, a scenario generator, a verifier, or an *X Anything* tool built on ATA. They test whether the infrastructure really is general, which the project's own examples cannot.
+The most valuable contributions often live outside this repository: a driver for a language, a scenario generator, a checker, or an *X Anything* tool built on ATA. They test whether the infrastructure really is general, which the project's own examples cannot.
 
 Inside this repository, see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [AGENTS.md](AGENTS.md) for checks and invariants.
 

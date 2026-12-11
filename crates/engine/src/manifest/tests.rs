@@ -3,8 +3,8 @@ use crate::{MANIFEST_FILE, Tool, wire};
 use ata_types::json::serde_json::json;
 use ata_types::scenario::Scenario;
 
+mod checkers;
 mod context;
-mod verifiers;
 
 #[test]
 fn draft_manifests_reject_invalid_commands_names_and_observations() {
@@ -149,7 +149,7 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
 }
 
 #[test]
-fn manifest_components_are_drivers_verifiers_and_extensions_only() {
+fn manifest_components_are_drivers_checkers_and_extensions_only() {
     let prototype = include_str!("../../../../tools/textkit-pyo3/ata-tool.json");
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
@@ -537,19 +537,15 @@ fn source_side_id_is_opaque_and_named_in_the_identity() {
 }
 
 #[test]
-fn unimplemented_operations_are_refused_not_ignored() {
+fn diagnose_and_switch_are_not_operations() {
     for operation in ["diagnose", "switch"] {
         let (_temp, tool) = inc_fixture(|manifest| {
             manifest["operations"][operation] =
                 json!({"mode": "own", "command": ["python3", "operation.py", operation]});
         });
-        let err = tool
-            .err()
-            .expect("manifest with an unimplemented operation");
-        assert!(
-            err.contains(&format!("operation {operation:?} is not implemented")),
-            "{err}"
-        );
+        let err = tool.err().expect("manifest with an unknown operation");
+        assert!(err.contains("unexpected member"), "{err}");
+        assert!(err.contains(operation), "{err}");
     }
 }
 

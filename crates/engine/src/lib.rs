@@ -24,8 +24,7 @@
 //! (see `engine_command`); both sides then run through that engine command
 //! instead of the built-in exchange, and the engine's identity enters the
 //! source revision. Operations run in `default`, `own` or `refine` mode; a `plan` operation
-//! is available through [`Tool::plan`]; without one, planning is unavailable. `diagnose`
-//! and `switch` are refused when declared.
+//! is available through [`Tool::plan`]; without one, planning is unavailable.
 
 mod batch;
 mod contribution;
@@ -41,8 +40,8 @@ use std::{path::PathBuf, sync::Arc};
 use ata_types::{
     json::serde_json::{Value as Json, json},
     protocol::{
-        ComponentIdentity, EvidenceItem, Recording, RoleError, RoleIdentity, SourceRole,
-        TargetRole, VerifierCheckRequest,
+        CheckerCheckRequest, ComponentIdentity, EvidenceItem, Recording, RoleError, RoleIdentity,
+        SourceRole, TargetRole,
     },
     scenario::{ExecutionReply, Scenario},
 };
@@ -218,7 +217,7 @@ impl TargetRole for ToolTarget {
         )
     }
 
-    fn scaffold(&mut self, unit: String) -> Result<Vec<String>, RoleError> {
+    fn files(&mut self, unit: String) -> Result<Vec<String>, RoleError> {
         self.inspect(unit)
             .map(|prepared| {
                 prepared
@@ -258,15 +257,15 @@ impl TargetRole for ToolTarget {
         self.replay(unit, revision, &scenarios).map_err(failure)
     }
 
-    fn verifiers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
-        self.manifest.verifiers().map_err(failure)
+    fn checkers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
+        self.manifest.checkers().map_err(failure)
     }
 
     fn run_check(
         &mut self,
         unit: String,
         revision: String,
-        request: VerifierCheckRequest,
+        request: CheckerCheckRequest,
     ) -> Result<EvidenceItem, RoleError> {
         self.execute_check(unit, revision, &request)
             .map_err(failure)
@@ -333,7 +332,7 @@ impl ToolTarget {
         &self,
         unit: String,
         revision: String,
-        request: &VerifierCheckRequest,
+        request: &CheckerCheckRequest,
     ) -> Result<EvidenceItem, String> {
         let prepared = self
             .prepared
@@ -343,8 +342,8 @@ impl ToolTarget {
         self.ensure_revision(prepared)?;
         let item =
             self.manifest
-                .run_verifier(&unit, &self.session.out, &prepared.output, request)?;
-        // Reinspect the prebuilt workspace: a file added or changed during verifier
+                .run_checker(&unit, &self.session.out, &prepared.output, request)?;
+        // Reinspect the prebuilt workspace: a file added or changed during checker
         // execution invalidates the run, just as during replay.
         if self.inspect(unit)?.revision != prepared.revision {
             return Err("target revision changed after prepare".into());
@@ -447,7 +446,7 @@ fn failure(message: impl Into<String>) -> RoleError {
 
 fn identity(manifest: &Manifest, role: &str, observes: Vec<String>) -> RoleIdentity {
     RoleIdentity {
-        plugin: manifest.name.clone(),
+        tool: manifest.name.clone(),
         version: manifest.version.clone(),
         role: role.to_owned(),
         observes,

@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::baseline::BaselineSet;
 use crate::compare::CompareReport;
-use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, RoleBinding, Session};
+use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, Session, SideBinding};
 
 /// Stable error identifiers for all clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub enum ErrorCode {
     UnknownUnit,
     /// This unit has no committed recording.
     NotRecorded,
-    /// The plugin failed or returned invalid data.
+    /// The tool failed or returned invalid data.
     RoleFailure,
     /// The target does not support an observation component the baseline declares.
     UnsupportedObservation,
@@ -84,10 +84,10 @@ impl std::error::Error for ApiError {}
 /// Set up a migration session.
 #[derive(Debug, Clone)]
 pub struct InitRequest {
-    /// Source plugin and role.
-    pub source: RoleBinding,
-    /// Target plugin and role.
-    pub target: RoleBinding,
+    /// Original tool and side.
+    pub original: SideBinding,
+    /// Target tool and side.
+    pub target: SideBinding,
     /// Repository-relative target workspace directory.
     pub out: String,
 }
@@ -151,7 +151,7 @@ pub struct UnitRequest {
 
 /// The port files the target lists for a unit; none are created.
 #[derive(Debug, Clone)]
-pub struct ScaffoldResponse {
+pub struct FilesResponse {
     /// Paths relative to the target workspace.
     pub files: Vec<String>,
 }
@@ -175,10 +175,10 @@ impl From<&BaselineSet> for BaselineResponse {
 
 /// A diagnostic comparison of one target build; never a verdict.
 #[derive(Debug, Clone)]
-pub struct VerifyResponse {
+pub struct CompareResponse {
     /// Revision prepared and run.
     pub target_revision: String,
-    /// The baseline set compared against, absent for purely baseline-free scopes.
+    /// The baseline set compared against, absent for purely baseline-free units.
     pub baseline: Option<String>,
     /// The active approved contract, absent for the implicit all-preserve contract.
     pub contract: Option<String>,
@@ -186,10 +186,10 @@ pub struct VerifyResponse {
     pub report: CompareReport,
 }
 
-/// Submit a candidate migration contract for a scope (`set-contract`).
+/// Submit a candidate migration contract for a unit (`set-contract`).
 #[derive(Debug, Clone)]
 pub struct ProposeRequest {
-    /// Scope (unit id).
+    /// The unit id.
     pub unit: String,
     /// The candidate contract document (JSON text).
     pub contract: String,
@@ -197,10 +197,10 @@ pub struct ProposeRequest {
     pub reason: String,
 }
 
-/// Submit a candidate gate policy for a scope (`set-policy`).
+/// Submit a candidate gate policy for a unit (`set-policy`).
 #[derive(Debug, Clone)]
 pub struct ProposePolicyRequest {
-    /// Scope (unit id).
+    /// The unit id.
     pub unit: String,
     /// The candidate gate policy document (JSON text).
     pub policy: String,
@@ -378,9 +378,9 @@ pub trait KernelApi {
     /// Read the trusted baseline set without running a role or writing evidence.
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError>;
     /// List the port files of a unit in the target workspace; creates none.
-    fn scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError>;
+    fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Build, run and compare without writing migration state.
-    fn verify(&mut self, request: UnitRequest) -> Result<VerifyResponse, ApiError>;
+    fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError>;
     /// Submit a candidate contract; the log signature is not user approval.
     fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError>;
     /// Submit a candidate gate policy; the log signature is not user approval.
@@ -411,9 +411,9 @@ pub trait AgentKernelApi {
     /// Record baselines for units and return redacted status.
     fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError>;
     /// List the port files of a unit in the target workspace; creates none.
-    fn agent_scaffold(&mut self, request: UnitRequest) -> Result<ScaffoldResponse, ApiError>;
+    fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Replay the current port and return the kernel's agent-facing comparison.
-    fn agent_verify(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
+    fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
     /// Read progress and visible findings from the same repository transaction.
     fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError>;
     /// Submit a candidate contract and return redacted proposal metadata.

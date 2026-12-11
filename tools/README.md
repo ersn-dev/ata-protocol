@@ -31,7 +31,7 @@ in any language; each reads one JSON request on stdin and writes one JSON reply 
 | `operations.discover`, `operations.prepare` | Required, `{"mode": "own", "command": [...]}` |
 | `operations.context`, `operations.plan` | Optional, see step 6 |
 | `components.drivers.original`, `components.drivers.port` | Required: how each side executes scenarios |
-| `components.verifiers` | Optional: extra checks a gate policy can require |
+| `components.checkers` | Optional: extra checks a gate policy can require |
 | `files`, `lock_files` | Every file that affects execution or evidence, by binding name |
 | `x-scenario-pools` | Draft: unit → binding name of its scenario pool |
 | `x-original-files` | Draft: original source files that make up the baseline revision |
@@ -46,7 +46,7 @@ and the side IDs chosen at `ata init`. `prepare` also receives the `unit`.
 
 ```python
 # discover.py: reply with the units, or refuse explicitly
-print(json.dumps({"ok": {"units": ["calc", "calc-heldout"]}}))
+print(json.dumps({"ok": {"units": ["calc", "calc-hidden"]}}))
 
 # prepare.py: build or locate the port under session.out and name its files
 print(json.dumps({"ok": {"artifacts": {"port": "calc/calc.py"}}}))
@@ -83,7 +83,7 @@ of the tool.
 
 To support a new language or runtime, write a driver: it answers `initialize`, then `execute`
 (batch) or `begin`/`step` (sequence), then `shutdown`. See the
-[driver protocol](../docs/spec/tool-protocol.md#4-scenario-engine-and-driver-protocol-adr-002-adr-018).
+[driver protocol](../docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
 A driver serves every tool for that language, so it is the most reusable thing you can write.
 
 ### 5. Scenarios
@@ -98,21 +98,21 @@ a list of calls.
 - `operations.context`: add hints to the context the agent reads through `ata_context`. Your
   contribution is stamped with your tool's name and cannot change ATA's own findings.
 - `operations.plan`: propose a porting plan; there is no standard plan language.
-- `components.verifiers`: an extra check, such as a type checker, that runs at the gate when the
-  user's gate policy requires it. The policy pins the verifier's identity digest, which covers
+- `components.checkers`: an extra check, such as a type checker, that runs at the gate when the
+  user's gate policy requires it. The policy pins the checker's identity digest, which covers
   its manifest entry and files, so changing either needs a new policy revision.
 
-None of these can approve a contract, mark a unit verified, or override a mismatch.
+None of these can approve a migration contract, mark a unit verified, or override a mismatch.
 
 ### 7. Install and bind
 
 ```sh
-export ATA_PLUGIN_PATH=/path/to/my-tool          # or install under ~/.config/ata/plugins/my-tool/
-ata init --source my-tool:original --target my-tool:port --out port
+export ATA_TOOL_PATH=/path/to/my-tool          # or install under ~/.config/ata/tools/my-tool/
+ata init --original my-tool:original --target my-tool:port --out port
 ata discover && ata record
 ```
 
-`ATA_PLUGIN_PATH` may name a tool directory directly or a directory of tools. The part after `:`
+`ATA_TOOL_PATH` may name a tool directory directly or a directory of tools. The part after `:`
 is the side ID your operations receive; side IDs are opaque, so any name works on either side.
 
 ## Tools in this repository
@@ -124,7 +124,7 @@ the hypotheses they tested; [STATUS.md](../docs/STATUS.md) records the results.
 | --- | --- | --- |
 | [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 port of five `textkit` functions, verified through `drivers/python-function` (P1a). |
 | [`textkit-go`](textkit-go/) | Prototype integration | A Go port of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and source revision) through a tool-local Go driver that calls the binary `prepare` builds (P3). |
-| [`http-drafts`](http-drafts/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` contracts and frozen ports `k`, `p1`–`p6` (P4). |
+| [`http-drafts`](http-drafts/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` migration contracts and frozen ports `k`, `p1`–`p6` (P4). |
 | [`h11-calc`](h11-calc/) | Prototype fixture | The smallest complete tool: experimental pluggable scenario engines (`components.x-engines`), `plan`, `port_artifact` binding, and dishonest-engine controls (P2a/H11). |
 | [`p1b-behaviors`](p1b-behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement` (P1b). |
 | [`h12-calendar`](h12-calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec (P2a/H12). |

@@ -2,18 +2,18 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use ata_types::{
     json::serde_json::{self, Value as Json, json},
-    protocol::{EvidenceStatus, TargetRole, VerifierCheckRequest},
+    protocol::{CheckerCheckRequest, EvidenceStatus, TargetRole},
 };
 
 use super::super::byte_digest;
 use crate::{MANIFEST_FILE, Tool, ToolSession, wire};
 
-struct VerifierFixture {
+struct CheckerFixture {
     dir: tempfile::TempDir,
     out: PathBuf,
 }
 
-impl VerifierFixture {
+impl CheckerFixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("out");
@@ -78,7 +78,7 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
             "prep": "prep.py",
             "pool": "pool.jsonl",
             "helper": "helper.txt",
-            "verifier-script": "verify.py"
+            "checker-script": "verify.py"
         });
         manifest["lock_files"] = json!({
             "cargo": "cargo.lock"
@@ -107,11 +107,11 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
                     "slots": {"observations": ["result"]}
                 }
             },
-            "verifiers": {
+            "checkers": {
                 "zeta": {
                     "version": "1.0.0",
                     "command": ["python3", "verify.py", "captured.json"],
-                    "files": ["verifier-script"],
+                    "files": ["checker-script"],
                     "inputs": {
                         "files": ["helper"],
                         "lock_files": ["cargo"],
@@ -149,11 +149,11 @@ fn digest(ch: char) -> String {
     format!("sha256:{}", ch.to_string().repeat(64))
 }
 
-fn sample_request(verifier: &str) -> VerifierCheckRequest {
-    VerifierCheckRequest {
+fn sample_request(checker: &str) -> CheckerCheckRequest {
+    CheckerCheckRequest {
         check: "ext-check".into(),
         kind: "x-custom".into(),
-        verifier: verifier.into(),
+        checker: checker.into(),
         scenario_ids: vec![digest('b'), digest('a'), digest('b')],
         kernel_bound: BTreeMap::from([
             ("policy".into(), digest('1')),
@@ -176,20 +176,20 @@ fn sample_request(verifier: &str) -> VerifierCheckRequest {
 }
 
 #[test]
-fn verifiers_manifest_parsing_validation_and_sorted_identities() {
-    let fixture = VerifierFixture::new();
+fn checkers_manifest_parsing_validation_and_sorted_identities() {
+    let fixture = CheckerFixture::new();
     let base = fixture.base_manifest();
     let tool = fixture.load(&base).unwrap();
     let target = tool.target(fixture.session());
 
-    let ids = target.verifiers().unwrap();
+    let ids = target.checkers().unwrap();
     assert_eq!(ids.len(), 2);
     assert_eq!(ids[0].name, "alpha");
     assert_eq!(ids[0].version, "0.2.0");
     assert_eq!(ids[1].name, "zeta");
     assert_eq!(ids[1].version, "1.0.0");
     let root = fixture.root();
-    let components = &base["components"]["verifiers"];
+    let components = &base["components"]["checkers"];
     assert_eq!(
         ids[0].digest,
         wire::json_digest(&json!({
@@ -202,12 +202,12 @@ fn verifiers_manifest_parsing_validation_and_sorted_identities() {
         ids[1].digest,
         wire::json_digest(&json!({
             "entry": components["zeta"],
-            "files": {"verifier-script": byte_digest(&root.join("verify.py")).unwrap()}
+            "files": {"checker-script": byte_digest(&root.join("verify.py")).unwrap()}
         }))
         .unwrap()
     );
 
-    // Editing a verifier's configuration changes its identity digest and no other verifier's.
+    // Editing a checker's configuration changes its identity digest and no other checker's.
     let edits: [(&str, Json); 5] = [
         ("command", json!(["python3", "verify.py", "other.json"])),
         ("slots", json!({"strict": false})),
@@ -217,40 +217,40 @@ fn verifiers_manifest_parsing_validation_and_sorted_identities() {
     ];
     for (member, value) in edits {
         let mut edited = base.clone();
-        edited["components"]["verifiers"]["zeta"][member] = value;
+        edited["components"]["checkers"]["zeta"][member] = value;
         let edited_ids = fixture
             .load(&edited)
             .unwrap()
             .target(fixture.session())
-            .verifiers()
+            .checkers()
             .unwrap();
         assert_eq!(edited_ids[0].digest, ids[0].digest, "{member}");
         assert_ne!(edited_ids[1].digest, ids[1].digest, "{member}");
     }
     let target = fixture.load(&base).unwrap().target(fixture.session());
 
-    // Changing a verifier's implementation file changes its identity digest.
+    // Changing a checker's implementation file changes its identity digest.
     fixture.write(
         "verify.py",
         "print('{\"ok\":{\"claim\":\"changed\",\"status\":\"pass\"}}')\n",
     );
-    let updated_ids = target.verifiers().unwrap();
+    let updated_ids = target.checkers().unwrap();
     assert_eq!(updated_ids[0].digest, ids[0].digest);
     assert_ne!(updated_ids[1].digest, ids[1].digest);
 
-    // Editing the manifest on disk after load fails verifiers() freshness check.
+    // Editing the manifest on disk after load fails checkers() freshness check.
     let mut modified = base.clone();
     modified["version"] = json!("9.9.9");
     fixture.write(MANIFEST_FILE, modified.to_string());
-    let err = target.verifiers().unwrap_err();
+    let err = target.checkers().unwrap_err();
     assert!(err.message.contains("tool manifest changed after binding"));
 
-    // Invalid verifier manifests are rejected cleanly.
+    // Invalid checker manifests are rejected cleanly.
     let invalid_cases: Vec<(Json, &str)> = vec![
-        (json!([]), "components.verifiers must be an object"),
+        (json!([]), "components.checkers must be an object"),
         (
             json!({"BadName": {"version": "1", "command": ["python3", "stub.py"], "files": ["stub"]}}),
-            "invalid verifier name",
+            "invalid checker name",
         ),
         (
             json!({"v": {"command": ["python3", "stub.py"], "files": ["stub"]}}),
@@ -258,15 +258,15 @@ fn verifiers_manifest_parsing_validation_and_sorted_identities() {
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "stub.py"], "files": []}}),
-            "verifier files must not be empty",
+            "checker files must not be empty",
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "stub.py"], "files": ["missing"]}}),
-            "unknown verifier file binding",
+            "unknown checker file binding",
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "stub.py"], "files": ["stub", "stub"]}}),
-            "duplicate verifier file binding",
+            "duplicate checker file binding",
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "bin/verify.py"], "files": ["stub"]}}),
@@ -274,7 +274,7 @@ fn verifiers_manifest_parsing_validation_and_sorted_identities() {
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "stub.py"], "files": ["stub"], "slots": "bad"}}),
-            "verifier slots must be an object",
+            "checker slots must be an object",
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "stub.py"], "files": ["stub"], "inputs": {"unknown": []}}}),
@@ -282,27 +282,27 @@ fn verifiers_manifest_parsing_validation_and_sorted_identities() {
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "stub.py"], "files": ["stub"], "inputs": {"files": ["missing"]}}}),
-            "unknown verifier input file binding",
+            "unknown checker input file binding",
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "stub.py"], "files": ["stub"], "inputs": {"lock_files": ["missing"]}}}),
-            "unknown verifier input lock_file binding",
+            "unknown checker input lock_file binding",
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "stub.py"], "files": ["stub"], "inputs": {"artifacts": ["BadArtifact"]}}}),
-            "invalid verifier input artifact binding name",
+            "invalid checker input artifact binding name",
         ),
         (
             json!({"v": {"version": "1", "command": ["python3", "stub.py"], "files": ["stub"], "inputs": {"artifacts": ["a", "a"]}}}),
-            "duplicate verifier input artifact binding",
+            "duplicate checker input artifact binding",
         ),
     ];
 
-    for (verifiers_json, expected) in invalid_cases {
+    for (checkers_json, expected) in invalid_cases {
         let mut manifest = base.clone();
-        manifest["components"]["verifiers"] = verifiers_json;
+        manifest["components"]["checkers"] = checkers_json;
         let Err(err) = fixture.load(&manifest) else {
-            panic!("expected invalid verifier manifest ({expected}) to fail");
+            panic!("expected invalid checker manifest ({expected}) to fail");
         };
         assert!(
             err.message.contains(expected),
@@ -311,9 +311,9 @@ fn verifiers_manifest_parsing_validation_and_sorted_identities() {
         );
     }
 
-    // Command args may reference inputs.files as well as verifier.files.
+    // Command args may reference inputs.files as well as checker.files.
     let mut manifest = base;
-    manifest["components"]["verifiers"]["with_input_arg"] = json!({
+    manifest["components"]["checkers"]["with_input_arg"] = json!({
         "version": "1",
         "command": ["python3", "stub.py", "helper.txt"],
         "files": ["stub"],
@@ -324,14 +324,14 @@ fn verifiers_manifest_parsing_validation_and_sorted_identities() {
 
 #[test]
 fn run_check_passes_request_and_stamps_evidence_item() {
-    let fixture = VerifierFixture::new();
+    let fixture = CheckerFixture::new();
     let manifest = fixture.base_manifest();
     let tool = fixture.load(&manifest).unwrap();
     let mut target = tool.target(fixture.session());
     let revision = target.prepare("calc".into()).unwrap();
 
-    let verifier_id = target
-        .verifiers()
+    let checker_id = target
+        .checkers()
         .unwrap()
         .into_iter()
         .find(|v| v.name == "zeta")
@@ -341,12 +341,12 @@ fn run_check_passes_request_and_stamps_evidence_item() {
     let item = target.run_check("calc".into(), revision, request).unwrap();
 
     let expected_scenarios = wire::json_digest(&json!([digest('a'), digest('b')])).unwrap();
-    assert_eq!(item.schema, "urn:ata-protocol:schema:evidence:0");
+    assert_eq!(item.schema, "urn:ata-protocol:schema:evidence:1");
     assert_eq!(item.check.as_deref(), Some("ext-check"));
     assert_eq!(item.kind, "x-custom");
     assert_eq!(item.claim, "checked all scenarios");
     assert_eq!(item.scenarios, expected_scenarios);
-    assert_eq!(item.verifier, verifier_id);
+    assert_eq!(item.checker, checker_id);
     assert_eq!(item.status, EvidenceStatus::Pass);
 
     let root = fixture.root();
@@ -383,18 +383,18 @@ fn run_check_passes_request_and_stamps_evidence_item() {
         serde_json::from_str(&fs::read_to_string(root.join("captured.json")).unwrap()).unwrap();
     assert_eq!(
         captured["schema"],
-        "urn:ata-protocol:schema:verifier-request:0"
+        "urn:ata-protocol:schema:checker-request:0"
     );
     assert_eq!(captured["check"], "ext-check");
     assert_eq!(captured["kind"], "x-custom");
-    assert_eq!(captured["verifier"], json!(verifier_id));
+    assert_eq!(captured["checker"], json!(checker_id));
     assert_eq!(captured["scenario_ids"], json!([digest('a'), digest('b')]));
     assert_eq!(captured["slots"], json!({"strict": true}));
     assert_eq!(
         captured["bindings"],
         json!({
             "files": {
-                "verifier-script": root.join("verify.py").to_str().unwrap(),
+                "checker-script": root.join("verify.py").to_str().unwrap(),
                 "helper": root.join("helper.txt").to_str().unwrap()
             },
             "lock_files": {
@@ -406,15 +406,15 @@ fn run_check_passes_request_and_stamps_evidence_item() {
         })
     );
     assert!(captured.get("arm").is_none());
-    assert!(captured.get("held_out").is_none());
+    assert!(captured.get("hidden").is_none());
 }
 
 #[test]
 fn run_check_handles_fail_and_rejects_relabeling_and_tampering() {
-    let fixture = VerifierFixture::new();
+    let fixture = CheckerFixture::new();
     let manifest = fixture.base_manifest();
 
-    // Failing verifier returns EvidenceStatus::Fail with host-stamped fields.
+    // Failing checker returns EvidenceStatus::Fail with host-stamped fields.
     fixture.write(
         "verify.py",
         r#"
@@ -433,7 +433,7 @@ print(json.dumps({"ok": {"claim": "counterexample found", "status": "fail", "x-d
     assert_eq!(item.claim, "counterexample found");
     assert_eq!(item.check.as_deref(), Some("ext-check"));
 
-    // Invalid verifier replies (relabeling attempts, invalid status, empty claim, error, exit != 0).
+    // Invalid checker replies (relabeling attempts, invalid status, empty claim, error, exit != 0).
     for (script, expected) in [
         (
             r#"import json, sys; sys.stdin.read(); print(json.dumps({"ok": {"claim": "c", "status": "pass", "check": "other"}}))"#,
@@ -445,11 +445,11 @@ print(json.dumps({"ok": {"claim": "counterexample found", "status": "fail", "x-d
         ),
         (
             r#"import json, sys; sys.stdin.read(); print(json.dumps({"ok": {"claim": "", "status": "pass"}}))"#,
-            "verifier claim must be a nonempty string",
+            "checker claim must be a nonempty string",
         ),
         (
             r#"import json, sys; sys.stdin.read(); print(json.dumps({"error": {"code": "bad", "message": "nope"}}))"#,
-            "verifier: bad: nope",
+            "checker: bad: nope",
         ),
         (
             "import sys; sys.stdin.read(); sys.exit(3)",
@@ -487,7 +487,7 @@ print(json.dumps({"ok": {"claim": "counterexample found", "status": "fail", "x-d
             .contains("target revision changed after prepare")
     );
 
-    // Mutating a prepared artifact during verifier execution fails post-run reinspection.
+    // Mutating a prepared artifact during checker execution fails post-run reinspection.
     fixture.write_out("target.bin", b"port-binary-v1");
     fixture.write(
         "verify.py",
@@ -512,9 +512,9 @@ print(json.dumps({"ok": {"claim": "ok", "status": "pass"}}))
 
 #[test]
 fn run_check_rejects_invalid_requests_and_missing_inputs() {
-    let fixture = VerifierFixture::new();
+    let fixture = CheckerFixture::new();
     let mut manifest = fixture.base_manifest();
-    manifest["components"]["verifiers"]["needs-missing-art"] = json!({
+    manifest["components"]["checkers"]["needs-missing-art"] = json!({
         "version": "1",
         "command": ["python3", "stub.py"],
         "files": ["stub"],
@@ -539,52 +539,52 @@ fn run_check_rejects_invalid_requests_and_missing_inputs() {
         .unwrap_err();
     assert!(err.message.contains("missing prepared artifact"));
 
-    // Unknown verifier, invalid check/kind, empty/bad scenarios, missing/invalid bound keys fail.
+    // Unknown checker, invalid check/kind, empty/bad scenarios, missing/invalid bound keys fail.
     let bad_requests = [
         (
-            VerifierCheckRequest {
-                verifier: "unknown".into(),
+            CheckerCheckRequest {
+                checker: "unknown".into(),
                 ..sample_request("zeta")
             },
-            "unknown verifier",
+            "unknown checker",
         ),
         (
-            VerifierCheckRequest {
+            CheckerCheckRequest {
                 check: "BadCheck".into(),
                 ..sample_request("zeta")
             },
-            "invalid verifier check name",
+            "invalid checker check name",
         ),
         (
-            VerifierCheckRequest {
+            CheckerCheckRequest {
                 kind: "bogus".into(),
                 ..sample_request("zeta")
             },
-            "invalid verifier check kind",
+            "invalid checker check kind",
         ),
         (
-            VerifierCheckRequest {
+            CheckerCheckRequest {
                 scenario_ids: vec![],
                 ..sample_request("zeta")
             },
             "scenario_ids must not be empty",
         ),
         (
-            VerifierCheckRequest {
+            CheckerCheckRequest {
                 scenario_ids: vec!["not-a-digest".into()],
                 ..sample_request("zeta")
             },
-            "invalid verifier scenario_id",
+            "invalid checker scenario_id",
         ),
         (
-            VerifierCheckRequest {
+            CheckerCheckRequest {
                 bound_keys: vec!["unknown-key".into()],
                 ..sample_request("zeta")
             },
-            "unsupported verifier binding key",
+            "unsupported checker binding key",
         ),
         (
-            VerifierCheckRequest {
+            CheckerCheckRequest {
                 kernel_bound: BTreeMap::new(),
                 bound_keys: vec!["policy".into()],
                 ..sample_request("zeta")
@@ -592,7 +592,7 @@ fn run_check_rejects_invalid_requests_and_missing_inputs() {
             "missing kernel binding",
         ),
         (
-            VerifierCheckRequest {
+            CheckerCheckRequest {
                 kernel_bound: BTreeMap::from([("policy".into(), "bad".into())]),
                 bound_keys: vec!["policy".into()],
                 ..sample_request("zeta")

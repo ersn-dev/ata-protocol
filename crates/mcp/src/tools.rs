@@ -14,8 +14,8 @@ use crate::{RpcError, RpcResult};
 enum Tool {
     Discover,
     Record,
-    Scaffold,
-    Verify,
+    Files,
+    Compare,
     Context,
     Propose,
     Gate,
@@ -26,8 +26,8 @@ impl Tool {
     const ALL: [Self; 8] = [
         Self::Discover,
         Self::Record,
-        Self::Scaffold,
-        Self::Verify,
+        Self::Files,
+        Self::Compare,
         Self::Context,
         Self::Propose,
         Self::Gate,
@@ -38,8 +38,8 @@ impl Tool {
         match self {
             Self::Discover => "ata_discover",
             Self::Record => "ata_record",
-            Self::Scaffold => "ata_scaffold",
-            Self::Verify => "ata_verify",
+            Self::Files => "ata_files",
+            Self::Compare => "ata_compare",
             Self::Propose => "ata_propose",
             Self::Context => "ata_context",
             Self::Gate => "ata_gate",
@@ -59,11 +59,11 @@ impl Tool {
                 "Record the named units, or all discovered units if omitted.",
                 object(json!({"units":{"type":"array", "items":string()}}), &[]),
             ),
-            Self::Scaffold => (
+            Self::Files => (
                 "List the port files of a unit in the target workspace; creates no files.",
                 unit(),
             ),
-            Self::Verify => (
+            Self::Compare => (
                 "Replay a unit's baseline and report any differences.",
                 unit(),
             ),
@@ -104,8 +104,8 @@ impl Tool {
             Self::Record => Request::Record(RecordRequest {
                 units: args.optional("units")?,
             }),
-            Self::Scaffold => Request::Scaffold(args.unit()?),
-            Self::Verify => Request::Verify(args.unit()?),
+            Self::Files => Request::Files(args.unit()?),
+            Self::Compare => Request::Compare(args.unit()?),
             Self::Context => Request::Context(args.unit()?),
             Self::Propose => Request::Propose(ProposeRequest {
                 unit: args.required("unit")?,
@@ -132,8 +132,8 @@ fn object(properties: Json, required: &[&str]) -> Json {
 enum Request {
     Discover,
     Record(RecordRequest),
-    Scaffold(UnitRequest),
-    Verify(UnitRequest),
+    Files(UnitRequest),
+    Compare(UnitRequest),
     Context(UnitRequest),
     Propose(ProposeRequest),
     Gate(UnitRequest),
@@ -154,9 +154,9 @@ fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<
     Ok(match request {
         Request::Discover => wire::discover(&api.agent_discover()?),
         Request::Record(request) => wire::agent_record(&api.agent_record(request)?),
-        Request::Scaffold(request) => wire::scaffold(&api.agent_scaffold(request)?),
-        Request::Verify(request) => {
-            json!({"report": wire::comparison(&api.agent_verify(request)?)})
+        Request::Files(request) => wire::files(&api.agent_files(request)?),
+        Request::Compare(request) => {
+            json!({"report": wire::comparison(&api.agent_compare(request)?)})
         }
         Request::Context(_) => unreachable!("context requires runtime envelope composition"),
         Request::Propose(request) => wire::agent_propose(&api.agent_propose(request)?),
@@ -232,7 +232,7 @@ mod tests {
     use ata_types::{
         api::{
             AgentGateResponse, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
-            AgentSnapshot, AgentUnitState, DiscoverResponse, ScaffoldResponse, UnitStatus,
+            AgentSnapshot, AgentUnitState, DiscoverResponse, FilesResponse, UnitStatus,
         },
         compare::CompareReport,
         state::Action,
@@ -259,13 +259,13 @@ mod tests {
             })
         }
 
-        fn agent_scaffold(&mut self, _: UnitRequest) -> Result<ScaffoldResponse, ApiError> {
-            Ok(ScaffoldResponse {
+        fn agent_files(&mut self, _: UnitRequest) -> Result<FilesResponse, ApiError> {
+            Ok(FilesResponse {
                 files: vec!["u.py".into()],
             })
         }
 
-        fn agent_verify(&mut self, _: UnitRequest) -> Result<CompareReport, ApiError> {
+        fn agent_compare(&mut self, _: UnitRequest) -> Result<CompareReport, ApiError> {
             Err(ApiError {
                 code: ErrorCode::RoleFailure,
                 message: "A tool operation failed. See the user-facing ATA diagnostics.".into(),
@@ -327,7 +327,8 @@ mod tests {
             execute(&mut api, Request::Status(StatusRequest { unit: None })).unwrap(),
             json!({"units": [{"unit": "u", "status": "recorded", "phase": "review", "last_gate": false}]})
         );
-        let err = execute(&mut api, Request::Verify(UnitRequest { unit: "u".into() })).unwrap_err();
+        let err =
+            execute(&mut api, Request::Compare(UnitRequest { unit: "u".into() })).unwrap_err();
         assert_eq!(err.code, ErrorCode::RoleFailure);
         assert_eq!(
             err.message,

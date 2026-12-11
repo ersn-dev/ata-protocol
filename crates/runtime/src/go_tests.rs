@@ -78,7 +78,7 @@ fn textkit_go_source_revision_equals_textkit_pyo3() {
             .revision(id.into())
             .unwrap()
     };
-    for id in ["textkit", "textkit-heldout"] {
+    for id in ["textkit", "textkit-hidden"] {
         assert_eq!(
             revision(GO_TOOL, "go", id),
             revision(PYO3_TOOL, "rust-pyo3", id),
@@ -152,7 +152,7 @@ impl Install {
             )
             .unwrap();
             manifest["files"]["textkit-pool"] = json!("small.jsonl");
-            manifest["files"]["textkit-heldout-pool"] = json!("small.jsonl");
+            manifest["files"]["textkit-hidden-pool"] = json!("small.jsonl");
             fs::write(
                 installed.join(MANIFEST_FILE),
                 canonical_json(&manifest).unwrap(),
@@ -172,13 +172,13 @@ impl Install {
         let root = self.temp.path().join(repo);
         original_repo(&root);
         let out = root.join("out");
-        let source = RoleBinding {
-            plugin: tool.into(),
-            role: "original".into(),
+        let source = SideBinding {
+            tool: tool.into(),
+            side: "original".into(),
         };
-        let target = RoleBinding {
-            plugin: tool.into(),
-            role: target.into(),
+        let target = SideBinding {
+            tool: tool.into(),
+            side: target.into(),
         };
         let mut kernel = bind_in(
             FsStore::with_key_dir(root.clone(), self.keys.join(repo)),
@@ -193,34 +193,34 @@ impl Install {
         .0;
         kernel
             .init(InitRequest {
-                source,
+                original: source,
                 target,
                 out: "out".into(),
             })
             .unwrap();
         assert_eq!(
             kernel.discover().unwrap().units,
-            ["textkit", "textkit-heldout"]
+            ["textkit", "textkit-hidden"]
         );
         kernel.record(RecordRequest { units: None }).unwrap();
         (kernel, out)
     }
 }
 
-/// Approve a rule-free contract for `scope` that compares error kinds but not messages.
-fn approve_kind_only_contract(kernel: &mut Kernel, scope: &str) {
+/// Approve a rule-free contract for `unit` that compares error kinds but not messages.
+fn approve_kind_only_contract(kernel: &mut Kernel, unit: &str) {
     let api: &mut dyn UserDecisionApi = kernel;
     // CPython's exception message text varies by version and is not the Go port's contract.
     let contract = json!({
-        "schema": "urn:ata-protocol:schema:contract:0",
-        "scope": scope,
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": unit,
         "version": 1,
         "compare": {"key_order": true, "messages": false},
         "rules": {}
     });
     let proposal = api
         .propose(ProposeRequest {
-            unit: scope.into(),
+            unit: unit.into(),
             contract: contract.to_string(),
             reason: "compare Python exception kinds, not CPython message text".into(),
         })
@@ -261,12 +261,12 @@ fn textkit_go_port_gates_and_mutant_is_caught() {
     );
     let baseline = go.baseline(unit("textkit")).unwrap();
     assert_eq!(baseline.observations.len(), rows);
-    for id in ["textkit", "textkit-heldout"] {
+    for id in ["textkit", "textkit-hidden"] {
         approve_kind_only_contract(&mut go, id);
     }
 
-    let verify = go.verify(unit("textkit")).unwrap();
-    let mismatched = verify
+    let compare = go.compare(unit("textkit")).unwrap();
+    let mismatched = compare
         .report
         .points
         .iter()
@@ -274,20 +274,20 @@ fn textkit_go_port_gates_and_mutant_is_caught() {
         .map(|point| (&point.scenario_id, &point.point))
         .collect::<Vec<_>>();
     assert!(mismatched.is_empty(), "{mismatched:?}");
-    assert_eq!(verify.report.points.len(), rows);
-    for id in ["textkit", "textkit-heldout"] {
+    assert_eq!(compare.report.points.len(), rows);
+    for id in ["textkit", "textkit-hidden"] {
         let event = go.gate(unit(id)).unwrap().event;
         assert!(event.passed, "{id}: {:?}", event.reasons);
         assert_eq!(event.counts["match"], rows as u64, "{id}");
         assert_eq!(
             event.target_revision.as_deref(),
-            Some(verify.target_revision.as_str())
+            Some(compare.target_revision.as_str())
         );
     }
 
     // The same original and pool recorded through textkit-pyo3 is the same baseline.
     let (mut pyo3, _) = install.session("pyo3-repo", PYO3_TOOL, "rust-pyo3");
-    for id in ["textkit", "textkit-heldout"] {
+    for id in ["textkit", "textkit-hidden"] {
         assert_eq!(
             pyo3.baseline(unit(id)).unwrap().digest(),
             go.baseline(unit(id)).unwrap().digest(),
@@ -296,8 +296,8 @@ fn textkit_go_port_gates_and_mutant_is_caught() {
     }
 
     fs::write(port.join("build-tags"), format!("{SLUGIFY_MUTANT}\n")).unwrap();
-    let mutant = go.verify(unit("textkit")).unwrap();
-    assert_ne!(mutant.target_revision, verify.target_revision);
+    let mutant = go.compare(unit("textkit")).unwrap();
+    assert_ne!(mutant.target_revision, compare.target_revision);
     let caught = mutant
         .report
         .points

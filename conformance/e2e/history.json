@@ -13,7 +13,7 @@
     {
       "argv": [
         "init",
-        "--source",
+        "--original",
         "inc-fixture:original",
         "--target",
         "inc-fixture:port",
@@ -24,16 +24,16 @@
       "exit": 0,
       "json": {
         "session": {
+          "original": {
+            "tool": "inc-fixture",
+            "side": "original"
+          },
           "out": "port",
           "repo_id": "$repo_id",
-          "schema": "urn:ata-protocol:schema:session:0",
-          "source": {
-            "plugin": "inc-fixture",
-            "role": "original"
-          },
+          "schema": "urn:ata-protocol:schema:session:1",
           "target": {
-            "plugin": "inc-fixture",
-            "role": "port"
+            "tool": "inc-fixture",
+            "side": "port"
           }
         }
       }
@@ -72,7 +72,7 @@
     },
     {
       "argv": [
-        "scaffold",
+        "files",
         "inc",
         "--json"
       ],
@@ -209,7 +209,7 @@
     },
     {
       "argv": [
-        "verify",
+        "compare",
         "inc",
         "--json"
       ],

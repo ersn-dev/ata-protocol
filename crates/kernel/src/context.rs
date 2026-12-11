@@ -159,10 +159,8 @@ impl Context {
         match self.ledger.record(unit) {
             Some((_, digest)) => {
                 let set = self.baseline_set(digest)?;
-                if set.scope != unit {
-                    return Err(invalid(
-                        "baseline set scope disagrees with its record event",
-                    ));
+                if set.unit != unit {
+                    return Err(invalid("baseline set unit disagrees with its record event"));
                 }
                 Ok(set)
             }
@@ -179,9 +177,9 @@ impl Context {
             None => Ok(Contract::implicit(unit)),
             Some((address, _)) => {
                 let contract = self.contract_object(address)?;
-                if contract.scope != unit {
+                if contract.unit != unit {
                     return Err(invalid(
-                        "approved contract scope disagrees with its proposal",
+                        "approved contract unit disagrees with its proposal",
                     ));
                 }
                 Ok(contract)
@@ -194,8 +192,8 @@ impl Context {
             None => Ok(GatePolicy::implicit(unit)),
             Some((address, _)) => {
                 let policy = self.policy_object(address)?;
-                if policy.scope != unit {
-                    return Err(invalid("approved policy scope disagrees with its proposal"));
+                if policy.unit != unit {
+                    return Err(invalid("approved policy unit disagrees with its proposal"));
                 }
                 Ok(policy)
             }

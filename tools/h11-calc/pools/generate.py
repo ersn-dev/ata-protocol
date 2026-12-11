@@ -16,7 +16,7 @@ VISIBLE = [
     ("split", [100, 3]), ("split", [7, 0]),
     ("receipt", [[["tea", 250], ["cake", 375]]]),
 ]
-HELDOUT = [
+HIDDEN = [
     ("parse_amount", ["0.07"]), ("parse_amount", ["-3.1"]), ("format_amount", [-1205]),
     ("format_amount", [100000]), ("split", [-10, 4]), ("receipt", [[["refund", -499]]]),
 ]
@@ -29,5 +29,5 @@ def row(fn, args):
     return canonical_text({"scenario_id": f"sha256:{digest}", "body": body})
 
 
-for name, calls in [("calc", VISIBLE), ("calc-heldout", HELDOUT)]:
+for name, calls in [("calc", VISIBLE), ("calc-hidden", HIDDEN)]:
     (HERE / f"{name}.jsonl").write_text("".join(row(fn, args) + "\n" for fn, args in calls))

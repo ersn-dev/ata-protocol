@@ -15,15 +15,15 @@ python3 -m unittest discover -s drivers/http-sequence/tests -p 'test_*.py'
 | --- | --- |
 | `initialize` | Accepts when `protocols` includes `ata-driver-sequence/0`; validates slots and `bindings` (not used otherwise). Returns `protocol`, `name` (`http-sequence`), `version`, `execution` (`sequence`), `observations` (`["result"]`). |
 | `begin` | `scenario_id`, positive `step_count`. Starts fresh scenario state; only one scenario is active. |
-| `step` | `scenario_id`, consecutive zero-based `index`, `step`, `points` (point → components anchored after this step). Performs the step, then returns one record per listed point, or `{"failure":{"reason"}}`. |
+| `step` | `scenario_id`, consecutive zero-based `index`, `step`, `points` (observation point → components anchored after this step). Performs the step, then returns one record per listed point, or `{"failure":{"reason"}}`. |
 | `shutdown` | Stops any running app, replies `null`, exits 0. |
 
 The app under test runs as a fresh process for each scenario: started at the scenario's first
 step, stopped after its last step, on a scenario failure, or at shutdown. No state from one
 scenario reaches the next. A step out of order, a step outside an active scenario or a second
 `begin` while a scenario is active is an RPC error (`-32000`), not a reset. A failed step ends
-the scenario; its earlier records were already returned per step, and the engine discards them
-(ADR-018 buffering lives in the engine).
+the scenario; its earlier records were already returned per step, and the runner discards them
+(ADR-018 buffering lives in the runner).
 
 ## Slots
 
@@ -55,5 +55,5 @@ kept in response order as `$map` entries; any other body, or invalid JSON, is `$
 connection that closes without a response, a timeout or an app that does not start is a
 scenario failure, not an observation. HTTP error statuses are observations.
 
-Contract selectors address these entries, e.g. `publish-rejected:$.result.ok{"status"}` and
+Migration contract selectors address these entries, e.g. `publish-rejected:$.result.ok{"status"}` and
 `created:$.result.ok{"headers"}{"x-request-id"}` (ADR-020).

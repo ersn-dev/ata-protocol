@@ -13,11 +13,11 @@ counts as much as work inside it.
 | --- | --- | --- |
 | Migrate a project and report what was missing | Your project, with a local harness | [Migrating one project today](README.md#migrating-one-project-today); open an issue for each friction point |
 | Build an *X Anything* tool | Your own repository | [Writing a tool](tools/README.md#writing-a-tool) |
-| Support a language or runtime | A driver, in your repository or proposed for [`drivers/`](drivers/) | The [driver protocol](docs/spec/tool-protocol.md#4-scenario-engine-and-driver-protocol-adr-002-adr-018) and the existing drivers |
-| Add a check such as a type checker or linter | A verifier in your tool | `components.verifiers` in [Writing a tool](tools/README.md#6-optional-guide-the-agent-and-add-checks) |
+| Support a language or runtime | A driver, in your repository or proposed for [`drivers/`](drivers/) | The [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) and the existing drivers |
+| Add a check such as a type checker or linter | A checker in your tool | `components.checkers` in [Writing a tool](tools/README.md#6-optional-guide-the-agent-and-add-checks) |
 | Improve the runtime, kernel, or standard | This repository | Issues labeled `priority:current` or `priority:planned`, then the workflow below |
 
-A driver or verifier proposed for this repository should be reusable beyond one migration and
+A driver or checker proposed for this repository should be reusable beyond one migration and
 come with its own tests. Changes to what the kernel accepts as evidence are spec changes and
 follow the RFC tier below.
 
