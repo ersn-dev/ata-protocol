@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ata_runtime::wire;
 use ata_types::api::{
@@ -8,7 +8,7 @@ use ata_types::json::canonical_json;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value as Json, json};
 
-use crate::RpcError;
+use crate::{RepoMode, RpcError};
 
 pub(super) struct ContextDelivery {
     pub(super) unit: String,
@@ -57,17 +57,21 @@ impl Tool {
         }
     }
 
-    fn describe(self) -> Json {
+    fn describe(self, dynamic_repo: bool) -> Json {
         let string = || json!({"type":"string"});
-        let unit = || object(json!({"unit":string()}), &["unit"]);
+        let unit = || object(json!({"unit":string()}), &["unit"], dynamic_repo);
         let (description, schema) = match self {
             Self::Discover => (
                 "Discover units and commit their ids.",
-                object(json!({}), &[]),
+                object(json!({}), &[], dynamic_repo),
             ),
             Self::Record => (
                 "Record the named units, or all discovered units if omitted.",
-                object(json!({"units":{"type":"array", "items":string()}}), &[]),
+                object(
+                    json!({"units":{"type":"array", "items":string()}}),
+                    &[],
+                    dynamic_repo,
+                ),
             ),
             Self::Files => (
                 "List the port files of a unit in the target workspace; creates no files.",
@@ -90,12 +94,13 @@ impl Tool {
                         "reason":string(),
                     }),
                     &["unit", "contract", "reason"],
+                    dynamic_repo,
                 ),
             ),
             Self::Gate => ("Run the verification gate and record its outcome.", unit()),
             Self::Status => (
                 "Report current migration status for one unit or the entire session.",
-                object(json!({"unit":string()}), &[]),
+                object(json!({"unit":string()}), &[], dynamic_repo),
             ),
         };
         let mut tool = json!({"name":self.name(), "description":description, "inputSchema":schema});
@@ -107,8 +112,7 @@ impl Tool {
         tool
     }
 
-    fn request(self, arguments: Arguments) -> Result<Request, ApiError> {
-        let mut args = arguments;
+    fn request(self, mut args: Arguments) -> Result<Request, ApiError> {
         let request = match self {
             Self::Discover => Request::Discover,
             Self::Record => Request::Record(RecordRequest {
@@ -134,7 +138,16 @@ impl Tool {
     }
 }
 
-fn object(properties: Json, required: &[&str]) -> Json {
+fn object(mut properties: Json, required: &[&str], dynamic_repo: bool) -> Json {
+    if dynamic_repo && let Some(map) = properties.as_object_mut() {
+        map.insert(
+            "repo".into(),
+            json!({
+                "type": "string",
+                "description": "Path to an enrolled repository; defaults to the server's working directory.",
+            }),
+        );
+    }
     json!({"type":"object", "properties":properties, "required":required, "additionalProperties":false})
 }
 
@@ -205,11 +218,39 @@ fn invalid(message: String) -> ApiError {
     }
 }
 
-pub(super) fn list() -> Json {
-    json!({"tools":Tool::ALL.map(Tool::describe)})
+pub(super) fn list(mode: &RepoMode) -> Json {
+    let dynamic_repo = matches!(mode, RepoMode::Dynamic(_));
+    json!({"tools":Tool::ALL.map(|tool| tool.describe(dynamic_repo))})
 }
 
-pub(super) fn call(repo: &Path, mut params: Map<String, Json>) -> Result<CallOutput, RpcError> {
+fn resolve_repo(mode: &RepoMode, args: &mut Arguments) -> Result<PathBuf, ApiError> {
+    match mode {
+        RepoMode::Pinned(pinned) => {
+            if args.0.remove("repo").is_some() {
+                return Err(invalid(
+                    "repository is pinned by --repo; cannot select another repository".into(),
+                ));
+            }
+            Ok(pinned.clone())
+        }
+        RepoMode::Dynamic(default_repo) => match args.optional::<String>("repo")? {
+            None => Ok(default_repo.clone()),
+            Some(raw) => {
+                if raw.trim().is_empty() || raw.contains('\0') {
+                    return Err(invalid("argument \"repo\" must be a non-empty path".into()));
+                }
+                let path = PathBuf::from(&raw);
+                Ok(if path.is_absolute() {
+                    path
+                } else {
+                    default_repo.join(path)
+                })
+            }
+        },
+    }
+}
+
+pub(super) fn call(mode: &RepoMode, mut params: Map<String, Json>) -> Result<CallOutput, RpcError> {
     let Some(Json::String(name)) = params.remove("name") else {
         return Err(RpcError::invalid_params("tool name must be a string"));
     };
@@ -217,18 +258,21 @@ pub(super) fn call(repo: &Path, mut params: Map<String, Json>) -> Result<CallOut
         .into_iter()
         .find(|tool| tool.name() == name)
         .ok_or_else(|| RpcError::invalid_params(format!("unknown tool {name:?}")))?;
-    let args = Arguments(match params.remove("arguments") {
+    let mut args = Arguments(match params.remove("arguments") {
         None => Map::new(),
         Some(Json::Object(args)) => args,
         Some(_) => return Err(RpcError::invalid_params("tool arguments must be an object")),
     });
     let mut context_unit = None;
-    let (data, is_error) = match tool.request(args) {
-        Ok(request) => {
+    let (data, is_error) = match resolve_repo(mode, &mut args).and_then(|repo| {
+        let request = tool.request(args)?;
+        Ok((repo, request))
+    }) {
+        Ok((repo, request)) => {
             if let Request::Context(ref req) = request {
                 context_unit = Some(req.unit.clone());
             }
-            match request.run(repo) {
+            match request.run(&repo) {
                 Ok(data) => (data, false),
                 Err(error) => (wire::error(&error), true),
             }
@@ -318,17 +362,32 @@ mod tests {
 
     #[test]
     fn mcp_tool_list_omits_user_only_operations() {
-        let listed = list();
-        let names: Vec<_> = listed["tools"]
+        let pinned = list(&RepoMode::Pinned(PathBuf::from(".")));
+        let names: Vec<_> = pinned["tools"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|t| t["name"].as_str().unwrap())
+            .map(|t| {
+                assert!(t["inputSchema"]["properties"].get("repo").is_none());
+                t["name"].as_str().unwrap()
+            })
             .collect();
         assert!(!names.contains(&"ata_init"));
         assert!(!names.contains(&"ata_decide"));
         assert!(!names.contains(&"ata_recover"));
         assert_eq!(names.len(), 8);
+
+        let dynamic = list(&RepoMode::Dynamic(PathBuf::from(".")));
+        for tool in dynamic["tools"].as_array().unwrap() {
+            assert_eq!(tool["inputSchema"]["properties"]["repo"]["type"], "string");
+            assert!(
+                !tool["inputSchema"]["required"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == "repo")
+            );
+        }
     }
 
     #[test]

@@ -63,8 +63,15 @@ fn plain(result: Json) -> RpcResult {
     })
 }
 
+pub(crate) enum RepoMode {
+    /// Strict single-repository lock when `--repo <path>` is passed.
+    Pinned(PathBuf),
+    /// Multi-repo mode when started without `--repo`: resolves per-call `repo` or defaults to CWD.
+    Dynamic(PathBuf),
+}
+
 fn dispatch(
-    repo: &Path,
+    mode: &RepoMode,
     client: &mut Option<Client>,
     method: &str,
     params: Option<Json>,
@@ -109,9 +116,9 @@ fn dispatch(
         }
         "tools/list" => {
             params()?;
-            plain(tools::list())
+            plain(tools::list(mode))
         }
-        "tools/call" => tools::call(repo, params()?),
+        "tools/call" => tools::call(mode, params()?),
         _ => Err(RpcError::new(-32601, format!("unknown method {method:?}"))),
     }
 }
@@ -130,7 +137,7 @@ impl Reply {
     }
 }
 
-fn reply(repo: &Path, client: &mut Option<Client>, line: &[u8]) -> Option<Reply> {
+fn reply(mode: &RepoMode, client: &mut Option<Client>, line: &[u8]) -> Option<Reply> {
     let trimmed = line.strip_suffix(b"\n").unwrap_or(line);
     let request = std::str::from_utf8(trimmed)
         .ok()
@@ -161,7 +168,7 @@ fn reply(repo: &Path, client: &mut Option<Client>, line: &[u8]) -> Option<Reply>
     // Notifications get no reply and cannot invoke request-only operations.
     let id = id?;
     Some(
-        match dispatch(repo, client, &method, request.remove("params")) {
+        match dispatch(mode, client, &method, request.remove("params")) {
             Ok(output) => Reply {
                 message: json!({"jsonrpc":"2.0", "id":id, "result":output.result}),
                 delivery: output.delivery,
@@ -188,7 +195,7 @@ fn write_reply(
     Ok(())
 }
 
-fn serve(repo: &Path, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+fn serve(mode: &RepoMode, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut client = None;
     let delivery_log = std::env::var_os("ATA_CONTEXT_DELIVERY_LOG").map(PathBuf::from);
     let mut line = Vec::new();
@@ -197,7 +204,7 @@ fn serve(repo: &Path, mut input: impl BufRead, mut output: impl Write) -> io::Re
         if input.read_until(b'\n', &mut line)? == 0 {
             return Ok(());
         }
-        if let Some(reply) = reply(repo, &mut client, &line) {
+        if let Some(reply) = reply(mode, &mut client, &line) {
             write_reply(
                 &mut output,
                 delivery_log.as_deref(),
@@ -210,17 +217,17 @@ fn serve(repo: &Path, mut input: impl BufRead, mut output: impl Write) -> io::Re
 
 enum Startup {
     Version,
-    Serve(PathBuf),
+    Serve(RepoMode),
 }
 
 fn startup(args: impl IntoIterator<Item = OsString>) -> Result<Startup, ExitCode> {
     let mut args = args.into_iter();
     let first = args.next();
     match first.as_deref().and_then(|arg| arg.to_str()) {
-        None if first.is_none() => Ok(Startup::Serve(PathBuf::from("."))),
+        None if first.is_none() => Ok(Startup::Serve(RepoMode::Dynamic(PathBuf::from(".")))),
         Some("--version") if args.next().is_none() => Ok(Startup::Version),
         Some("--repo") => match (args.next(), args.next()) {
-            (Some(path), None) => Ok(Startup::Serve(path.into())),
+            (Some(path), None) => Ok(Startup::Serve(RepoMode::Pinned(path.into()))),
             _ => Err(ExitCode::from(2)),
         },
         _ => Err(ExitCode::from(2)),
@@ -233,7 +240,7 @@ fn main() -> ExitCode {
             println!("ata-mcp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Ok(Startup::Serve(repo)) => match serve(&repo, io::stdin().lock(), io::stdout().lock()) {
+        Ok(Startup::Serve(mode)) => match serve(&mode, io::stdin().lock(), io::stdout().lock()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("ata-mcp: {error}");
