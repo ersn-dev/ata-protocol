@@ -7,10 +7,11 @@ import (
 	"testing"
 )
 
-// outcome reduces a reply to what the baseline compares: the ok value, the exception class,
-// or "failure".
-func outcome(t *testing.T, reply string) string {
+// evalOutcome evaluates a request and reduces it to what the baseline compares: the ok value,
+// the exception class, or "failure".
+func evalOutcome(t *testing.T, request string) string {
 	t.Helper()
+	reply, perr := eval([]byte(request))
 	v, err := parseJSON([]byte(reply))
 	if err != nil {
 		t.Fatalf("reply is not JSON: %v: %s", err, reply)
@@ -20,8 +21,13 @@ func outcome(t *testing.T, reply string) string {
 		return jsonText(obj("ok", ok))
 	}
 	if e, present := o.get("error"); present {
-		label, _ := e.(*jsonObj).get("label")
-		return label.(string)
+		if perr == nil {
+			t.Fatalf("error reply without pyErr: %s", reply)
+		}
+		if _, hasLabel := e.(*jsonObj).get("label"); hasLabel {
+			t.Fatalf("error reply unexpectedly contains label: %s", reply)
+		}
+		return perr.label
 	}
 	if _, present := o.get("failure"); present {
 		return "failure"
@@ -94,7 +100,7 @@ func TestPythonSemantics(t *testing.T) {
 		{`{"fn":"nope","args":[],"kwargs":{"$map":[]}}`, `failure`},
 	}
 	for _, c := range cases {
-		if got := outcome(t, handle([]byte(c.request))); got != c.want {
+		if got := evalOutcome(t, c.request); got != c.want {
 			t.Errorf("%s\n got %s\nwant %s", c.request, got, c.want)
 		}
 	}

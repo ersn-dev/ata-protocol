@@ -6,7 +6,7 @@ CORPUS_DIR is written by import_rust_anything.py. The harness starts `driver.py`
 `original`, slots `module` / `import_root` from corpus.json, `value_codec` naming the bound
 codecs/rust_anything.py), sends every scenario of scenarios.jsonl in one `execute`, and compares
 each row of expected.jsonl with the observation returned for its scenario id: `result` (ok values
-by canonical ADR-015 text, errors by `kind` only), `args_after`, `x-kwargs-after` and `stdout`.
+by canonical ADR-015 text, errors by `kind` and `native`), `args_after`, `x-kwargs-after` and `stdout`.
 Expected observations never reach the driver. Exit status 0 only if every row matches.
 """
 
@@ -144,9 +144,13 @@ def _compare_result(want, got):
         if "error" not in got:
             return [("result", f"expected error {want['error']['kind']} ({want['error'].get('native')}), "
                                f"got ok {ira.canonical(got['ok'])}")]
-        kind = got["error"].get("kind") if isinstance(got["error"], dict) else None
-        if kind != want["error"]["kind"]:
-            return [("result", f"expected error kind {want['error']['kind']} ({want['error'].get('native')}), "
+        if not isinstance(got["error"], dict):
+            return [("result", f"malformed error {ira.canonical(got)}")]
+        kind = got["error"].get("kind")
+        native = got["error"].get("native")
+        want_native = want["error"].get("native")
+        if kind != want["error"]["kind"] or native != want_native:
+            return [("result", f"expected error {want['error']['kind']} ({want_native}), "
                                f"got {ira.canonical(got['error'])}")]
         return []
     if "ok" not in got:

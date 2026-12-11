@@ -1,6 +1,7 @@
-"""rust-anything import profile codec (profile rules: tests/import_rust_anything.py).
+"""rust-anything archive import profile codec (not part of the standard function-call profile).
 
-The default codec plus the values rust-anything 47d5302's Python recorder distinguishes:
+Extends the default codec with the legacy types and omitted-argument conventions recorded by
+rust-anything 47d5302 (import rules: tests/import_rust_anything.py):
 
 | Native | Value |
 | --- | --- |
@@ -14,10 +15,10 @@ In tuple/set payloads, a finite float above the plain JSON magnitude limit is re
 `{"$x-rust-anything-float": "<binary64 hex>"}`. In-range and special floats keep the original
 spelling. The old out-of-range numeric form is not valid ATA JSON.
 
-Error kinds hex `type(exc).__name__`, the class label rust-anything records. `call_args` applies
-rust-anything's trailing-argument convention: trailing omitted arguments beyond the callable's
-required positional parameters are dropped so Python defaults apply; any other omitted top-level
-argument or keyword is passed as None (rust-anything's `call_args`/`dec`).
+Error kinds inherit `"error"` from the default codec (with the Python class name in `native`).
+`call_args` applies rust-anything's trailing-argument convention: trailing omitted arguments
+beyond the callable's required positional parameters are dropped so Python defaults apply; any
+other omitted top-level argument or keyword is passed as None (rust-anything's `call_args`/`dec`).
 """
 
 import importlib.util
@@ -113,9 +114,6 @@ class Codec(_default.Codec):
                 raise Unrepresentable("set elements repeat")
             return out
         return super().decode_extension(tag, payload)
-
-    def error_kind(self, exc):
-        return _default.hex_kind(type(exc).__name__)
 
     def call_args(self, fn, args, kwargs):
         keep = _required_count(fn)

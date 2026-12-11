@@ -1,9 +1,11 @@
 # Python function driver
 
 Runs one Python callable per scenario for ATA's runner. Protocol `ata-driver/0`
-(JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Specification:
-[tool protocol](../../docs/spec/tool-protocol.md) ([ADR-018](../../docs/decisions.md#adr-018)); scenario and
-observation records: ADR-016. Standard library only, Python ≥ 3.11.
+(JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Implements the normative
+function-call observation profile in
+[data-model.md](../../docs/spec/data-model.md#26-function-call-observation-profile);
+protocol: [tool protocol](../../docs/spec/tool-protocol.md) ([ADR-018](../../docs/decisions.md#adr-018)).
+Standard library only, Python ≥ 3.11.
 The driver imports the program under test in the same interpreter, so this also sets the
 minimum Python version for programs migrated with this driver.
 
@@ -57,11 +59,12 @@ calls it once with `sys.stdout` redirected to a fresh buffer. It then captures, 
 returned or raised, exactly the declared components:
 
 - `result`: `{"ok": value}`, or `{"error": {"kind", "message", "native"}}` with `kind` from the
-  codec, `message` = `str(exc)` (omitted if that raises; lone surrogates become U+FFFD) and
-  `native` = the qualified class name (`module.qualname`, no `builtins.`). Every exception except
-  `KeyboardInterrupt` is observed, including `SystemExit`.
+  codec (`"error"` by default, or `x-<name>`), `message` = `str(exc)` (omitted if that raises;
+  lone surrogates become U+FFFD) and `native` = the qualified class name (`module.qualname`, no
+  `builtins.`). Every exception except `KeyboardInterrupt` is observed, including `SystemExit`.
 - `args_after`: each decoded positional argument object, encoded after the call.
-- `x-kwargs-after`: the `$map` of keyword argument values after the call (empty if none).
+- `x-kwargs-after`: optional extension component for keyword arguments, holding the `$map` of
+  keyword argument values after the call (empty if none).
 - `stdout`: `$bytes` of the captured text, UTF-8, unnormalized.
 
 A scenario the driver cannot run (malformed or unsupported body, unknown action or component,
@@ -101,9 +104,9 @@ Codecs in this directory:
 
 - `codecs/default.py`: None, bool, int (short or `$int`), float (`$float`, incl. `NaN`, `inf`,
   `-inf`, `-0`), str, bytes, list, dict (`$map`, insertion order, keys any encodable value).
-  Kinds are `x-python-` + hex of the qualified class name's UTF-8.
-- `codecs/rust_anything.py`: rust-anything 47d5302 import profile (rules in
-  `tests/import_rust_anything.py`).
+  Default `error_kind` returns `"error"` (with the Python class name in `native`).
+- `codecs/rust_anything.py`: `rust-anything` 47d5302 archive import profile (outside the standard
+  function-call profile; rules in `tests/import_rust_anything.py`).
   Adds `$x-rust-anything-undefined` (an omitted argument), `$x-rust-anything-tuple`,
   `$x-rust-anything-set` (elements sorted by canonical text; a set whose elements encode equal,
   such as two distinct NaN objects, is unrepresentable), bytearray/memoryview as `$bytes`.
@@ -111,10 +114,10 @@ Codecs in this directory:
   `{"$x-rust-anything-float": "<binary64 hex>"}` to retain the exact value. In-range numbers and
   special values retain their existing spelling. The old out-of-range numeric payload is not
   valid ADR-015 JSON; re-import such recordings rather than replaying them as-is.
-  Kinds hex `type(exc).__name__`. `call_args` drops trailing omitted arguments beyond the
-  callable's required positional parameters, passes other top-level omitted arguments as `None`,
-  and refuses an omitted value nested inside an argument. It loads `default.py` from its own
-  directory, so its digest must bind both files.
+  Inherits `"error"` for `error_kind` (with the class name in `native`). `call_args` drops
+  trailing omitted arguments beyond the callable's required positional parameters, passes other
+  top-level omitted arguments as `None`, and refuses an omitted value nested inside an argument.
+  It loads `default.py` from its own directory, so its digest must bind both files.
 
 ## Attempt log (`x-` diagnostic)
 

@@ -45,8 +45,11 @@ func fakePort() int {
 		case "append":
 			reply = `{"ok":null,"args_after":[["x"]],"kwargs_after":{"$map":[]},"stdout":""}`
 		case "raise":
-			reply = `{"error":{"label":"ValueError","native":"*errors.errorString","message":"bad\ud800"},` +
+			reply = `{"error":{"native":"*errors.errorString","message":"bad\ud800"},` +
 				`"args_after":[1],"kwargs_after":{"$map":[]},"stdout":"so far"}`
+		case "trap":
+			reply = `{"error":{"kind":"x-trap","native":"RuntimeTrap"},` +
+				`"args_after":[],"kwargs_after":{"$map":[]},"stdout":""}`
 		case "float":
 			reply = `{"ok":1.5,"args_after":[],"kwargs_after":{"$map":[]},"stdout":""}`
 		case "crash":
@@ -141,15 +144,17 @@ func TestExecuteObservations(t *testing.T) {
 		body("append", `[[]]`, `[]`, `["args_after","result"]`),
 		body("raise", `[1]`, `[]`, all),
 		body("cwd", `[]`, `[]`, `["result"]`),
+		body("trap", `[]`, `[]`, `["result"]`),
 	)
 	assertEqual(t, got["result"], `{"failures":[],"observations":[`+
 		record('0', `{"result":{"ok":[{"$string":"a"},{"$x-rust-anything-undefined":true}]},"args_after":[{"$string":"a"},{"$x-rust-anything-undefined":true}],`+
 			`"stdout":{"$bytes":""},"x-kwargs-after":{"$map":[["n",{"$int":"99999999999999999999"}]]}}`)+","+
 		record('1', `{"stdout":{"$bytes":"aMOpbGxvCg=="}}`)+","+
 		record('2', `{"args_after":[["x"]],"result":{"ok":null}}`)+","+
-		record('3', `{"result":{"error":{"kind":"x-python-56616c75654572726f72","native":"*errors.errorString",`+
+		record('3', `{"result":{"error":{"kind":"error","native":"*errors.errorString",`+
 			`"message":"bad\ufffd"}},"args_after":[1],"stdout":{"$bytes":"c28gZmFy"},"x-kwargs-after":{"$map":[]}}`)+","+
-		record('4', fmt.Sprintf(`{"result":{"ok":%s}}`, appendString(nil, root)))+`]}`)
+		record('4', fmt.Sprintf(`{"result":{"ok":%s}}`, appendString(nil, root)))+","+
+		record('5', `{"result":{"error":{"kind":"x-trap","native":"RuntimeTrap"}}}`)+`]}`)
 }
 
 func TestExecuteFailures(t *testing.T) {
@@ -253,4 +258,122 @@ func TestInitializeWithoutObservationsDeclaresNone(t *testing.T) {
 	reply := execute(t, d, body("echo", `[]`, `[]`, `["result"]`))
 	assertEqual(t, reply["result"].(map[string]any)["failures"].([]any)[0].(map[string]any)["reason"],
 		`"unsupported component 'result'"`)
+}
+
+func TestDecodeReplyErrorShape(t *testing.T) {
+	wrap := func(errJSON string) []byte {
+		return []byte(fmt.Sprintf(`{"error":%s,"args_after":[],"kwargs_after":{"$map":[]},"stdout":""}`, errJSON))
+	}
+	valid := []struct {
+		errJSON string
+		want    string
+	}{
+		{
+			`{"native":"ValueError"}`,
+			`{"error":{"kind":"error","native":"ValueError"}}`,
+		},
+		{
+			`{"native":"ValueError","message":"bad\ud800"}`,
+			`{"error":{"kind":"error","message":"bad` + "\ufffd" + `","native":"ValueError"}}`,
+		},
+		{
+			`{"kind":"error","native":"ValueError","message":"bad"}`,
+			`{"error":{"kind":"error","message":"bad","native":"ValueError"}}`,
+		},
+		{
+			`{"kind":"x-trap.v1_a","native":"RuntimeTrap"}`,
+			`{"error":{"kind":"x-trap.v1_a","native":"RuntimeTrap"}}`,
+		},
+	}
+	for _, c := range valid {
+		n, err := parseJSON(wrap(c.errJSON))
+		if err != nil {
+			t.Fatalf("%s: %v", c.errJSON, err)
+		}
+		r, err := decodeReply(n)
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", c.errJSON, err)
+		}
+		got, err := r.component("result")
+		if err != nil {
+			t.Fatalf("%s: component error: %v", c.errJSON, err)
+		}
+		if string(got) != c.want {
+			t.Errorf("%s\n got %s\nwant %s", c.errJSON, got, c.want)
+		}
+	}
+
+	invalid := []string{
+		`"oops"`,
+		`{}`,
+		`{"message":"bad"}`,
+		`{"native":123}`,
+		`{"native":"bad\ud800"}`,
+		`{"native":"ValueError","message":123}`,
+		`{"native":"ValueError","label":"ValueError"}`,
+		`{"native":"ValueError","extra":true}`,
+		`{"kind":1,"native":"ValueError"}`,
+		`{"kind":"ValueError","native":"ValueError"}`,
+		`{"kind":"x-Bad","native":"ValueError"}`,
+		`{"kind":"x-","native":"ValueError"}`,
+		`{"kind":"x-a\ud800","native":"ValueError"}`,
+	}
+	for _, errJSON := range invalid {
+		n, err := parseJSON(wrap(errJSON))
+		if err != nil {
+			t.Fatalf("%s: %v", errJSON, err)
+		}
+		if _, err := decodeReply(n); err == nil {
+			t.Errorf("accepted invalid error payload: %s", errJSON)
+		}
+	}
+}
+
+func TestConformanceInvalidCalls(t *testing.T) {
+	raw, err := os.ReadFile("../../../conformance/function-call/cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Calls []struct {
+			Name  string          `json:"name"`
+			Valid bool            `json:"valid"`
+			Body  json.RawMessage `json:"body"`
+		} `json:"calls"`
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := session(t)
+	checked := 0
+	for _, c := range cases.Calls {
+		if c.Valid {
+			continue
+		}
+		checked++
+		t.Run(c.Name, func(t *testing.T) {
+			got := execute(t, d, string(c.Body))
+			if rpcErr, hasErr := got["error"]; hasErr {
+				t.Fatalf("unexpected RPC error: %v", rpcErr)
+			}
+			res := got["result"].(map[string]any)
+			if obs := res["observations"].([]any); len(obs) != 0 {
+				t.Fatalf("expected no observations, got %v", obs)
+			}
+			failures := res["failures"].([]any)
+			if len(failures) != 1 {
+				t.Fatalf("expected 1 failure, got %v", failures)
+			}
+			f := failures[0].(map[string]any)
+			if f["scenario_id"] != sid('0') {
+				t.Fatalf("scenario_id %v, want %q", f["scenario_id"], sid('0'))
+			}
+			if reason, ok := f["reason"].(string); !ok || reason == "" {
+				t.Fatalf("expected non-empty failure reason, got %v", f["reason"])
+			}
+		})
+	}
+	if checked == 0 {
+		t.Fatal("no invalid calls found in conformance/function-call/cases.json")
+	}
 }

@@ -225,7 +225,7 @@ print(json.dumps({'ok': {'artifacts': {
             matches!(&baseline.observations[0].observation.result, Some(Outcome::Ok(value)) if value.to_json() == "ae\u{301}b")
         );
         assert!(
-            matches!(&baseline.observations[1].observation.result, Some(Outcome::Error(info)) if info.kind == "x-python-56616c75654572726f72")
+            matches!(&baseline.observations[1].observation.result, Some(Outcome::Error(info)) if info.kind == "error" && info.native.as_deref() == Some("ValueError"))
         );
         let compare = kernel.compare(unit("textkit")).unwrap();
         assert_eq!(

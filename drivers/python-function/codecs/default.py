@@ -34,11 +34,6 @@ def qualified_name(cls):
     return f"{module}.{cls.__qualname__}"
 
 
-def hex_kind(label):
-    """`x-python-` plus the lowercase hex of the label's UTF-8 bytes: injective and a valid name."""
-    return "x-python-" + label.encode("utf-8").hex()
-
-
 def _scalar(text):
     """ADR-015 rule 5: a string is a sequence of Unicode scalar values (no lone surrogates)."""
     try:
@@ -183,7 +178,7 @@ class Codec:
         raise Unrepresentable(f"extension tag {tag} needs another codec")
 
     def error_kind(self, exc):
-        return hex_kind(qualified_name(type(exc)))
+        return "error"
 
 
 def _bytes(text):

@@ -26,7 +26,7 @@ CASES_1053 = os.path.join(NOTES, "r0", "b-ref", "cases-1053.jsonl")
 A_SOURCE = "sha256:92fbc0d17d54714f60ab06db739b651a8a418872d253b48263f02469c93da4e1"
 A_FILES = {
     "scenarios.jsonl": "sha256:92c9fbe44637725dd5a9bbe7014112e1f3a969c4827d341f8fdb7dc17a3fa7d5",
-    "expected.jsonl": "sha256:85de6f4560318dda2a4e52b8973c44d082b3bcc14275d3a25f8f79b819d74a79",
+    "expected.jsonl": "sha256:f55092e73b8633e299f9fc020db5af9c5d326558e85846c9a3ad1020c3ce8cf9",
 }
 B_SOURCE = "sha256:32e9f9380e91a16a0b91d5bb1624e890673fb1fb492df08930d675e82dc4c59f"
 
@@ -119,7 +119,9 @@ class Import(unittest.TestCase):
         _, a = ira.import_row({"fn": "f", "args": [], "error": "ValueError: one: two", "post": True})
         _, b = ira.import_row({"fn": "f", "args": [], "error": "two", "error_type": "ValueError", "post": True})
         self.assertEqual(a["result"]["error"]["message"], "one: two")
+        self.assertEqual(a["result"]["error"]["kind"], "error")
         self.assertEqual(a["result"]["error"]["kind"], b["result"]["error"]["kind"])
+        self.assertEqual(a["result"]["error"]["native"], b["result"]["error"]["native"])
 
 
 if __name__ == "__main__":

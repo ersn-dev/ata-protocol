@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -126,14 +125,19 @@ func decodeReply(n *node) (*reply, error) {
 		return nil, errors.New("stdout must be a string")
 	}
 	if e := r.errorObj; e != nil {
-		label, native, message := e.member("label"), e.member("native"), e.member("message")
-		want := 2
-		if message != nil {
-			want = 3
+		kind, native, message := e.member("kind"), e.member("native"), e.member("message")
+		want := 1
+		if kind != nil {
+			want++
 		}
-		if e.kind != jObj || len(e.keys) != want || label == nil || label.kind != jStr || label.lone ||
-			native == nil || native.kind != jStr || message != nil && message.kind != jStr {
-			return nil, errors.New("error must be {label, native, message} strings")
+		if message != nil {
+			want++
+		}
+		if e.kind != jObj || len(e.keys) != want ||
+			native == nil || native.kind != jStr || native.lone ||
+			message != nil && message.kind != jStr ||
+			kind != nil && (kind.kind != jStr || kind.lone || kind.s != "error" && !extensionPattern.MatchString(kind.s)) {
+			return nil, errors.New("error must be {native, optional message, optional kind}")
 		}
 	}
 	return r, nil
@@ -149,8 +153,11 @@ func (r *reply) component(name string) ([]byte, error) {
 			}
 			return append(append([]byte(`{"ok":`), r.ok.raw...), '}'), nil
 		}
-		label := r.errorObj.member("label").s
-		b := append([]byte(`{"error":{"kind":`), appendString(nil, "x-python-"+hex.EncodeToString([]byte(label)))...)
+		kind := "error"
+		if k := r.errorObj.member("kind"); k != nil {
+			kind = k.s
+		}
+		b := append([]byte(`{"error":{"kind":`), appendString(nil, kind)...)
 		if message := r.errorObj.member("message"); message != nil {
 			b = append(append(b, `,"message":`...), appendString(nil, message.s)...)
 		}

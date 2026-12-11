@@ -332,7 +332,7 @@ def error_parts(row):
 
 
 def error_kind(cls):
-    return "x-python-" + cls.encode("utf-8").hex()
+    return "error"
 
 
 def import_row(row):

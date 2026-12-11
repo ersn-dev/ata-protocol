@@ -233,7 +233,8 @@ fn function_driver_preserves_deep_arguments_and_rejects_truncated_execution() {
     let Some(Outcome::Error(err)) = &wrong_arity.observation.result else {
         panic!("wrong arity must surface as a program exception");
     };
-    assert_eq!(err.kind, "x-python-547970654572726f72");
+    assert_eq!(err.kind, "error");
+    assert_eq!(err.native.as_deref(), Some("TypeError"));
     let [refused] = reply.failures.as_slice() else {
         panic!("expected the multi-step scenario to be refused");
     };
