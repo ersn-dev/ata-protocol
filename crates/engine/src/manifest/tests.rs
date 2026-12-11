@@ -475,22 +475,53 @@ fn driver_inputs_are_passed_and_bound_and_slots_default_to_empty() {
     assert_eq!(port["artifacts"], json!({"lib": out.join("lib.so")}));
     assert!(tool.0.driver_bindings(&tool.0.port, None).is_err());
 
-    for (inputs, message) in [
-        (
-            json!({"artifacts": ["lib"]}),
-            "inputs cannot name prepared artifacts",
-        ),
-        (
-            json!({"lock_files": ["deps"]}),
-            "inputs cannot name lock_files",
-        ),
-    ] {
-        let (_temp, tool) = inc_fixture(|manifest| {
-            manifest["components"]["drivers"]["original"]["inputs"] = inputs;
-        });
-        let err = tool.err().expect("original driver with unsupported inputs");
-        assert!(err.contains(message), "{err}");
-    }
+    let (_temp, tool) = inc_fixture(|manifest| {
+        manifest["components"]["drivers"]["original"]["inputs"] = json!({"artifacts": ["lib"]});
+    });
+    let err = tool.err().expect("original driver with input artifacts");
+    assert!(
+        err.contains("inputs cannot name prepared artifacts"),
+        "{err}"
+    );
+}
+
+#[test]
+fn baseline_binds_original_lock_inputs_but_no_port_side_binding() {
+    use ata_types::json::serde_json::Value;
+
+    let original_lock = |manifest: &mut Value| {
+        manifest["components"]["drivers"]["original"]["inputs"] = json!({"lock_files": ["deps"]});
+    };
+    let (temp, tool) = inc_fixture(original_lock);
+    let tool = tool.unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let bindings = tool.0.driver_bindings(&tool.0.original, None).unwrap();
+    assert_eq!(
+        bindings["lock_files"],
+        json!({"deps": temp.path().join("deps.lock")})
+    );
+    let recorded = tool.0.source_revision(&root, b"pool").unwrap();
+
+    // Port configuration, port inputs and port-only files change the manifest, not the baseline.
+    let (port_temp, port_edited) = inc_fixture(|manifest| {
+        original_lock(manifest);
+        manifest["files"]["port-impl"] = json!("port.py");
+        let port = &mut manifest["components"]["drivers"]["port"];
+        port["slots"]["import_root"] = json!("other");
+        port["files"] = json!(["driver", "codec", "port-impl"]);
+        port["inputs"] = json!({"lock_files": ["deps"]});
+    });
+    let port_edited = port_edited.unwrap();
+    assert_ne!(port_edited.0.canonical_digest, tool.0.canonical_digest);
+    let port_root = port_temp.path().canonicalize().unwrap();
+    assert_eq!(
+        port_edited.0.source_revision(&port_root, b"pool").unwrap(),
+        recorded
+    );
+
+    // The original's dependency lock is a recording input: changing it invalidates the baseline.
+    std::fs::write(temp.path().join("deps.lock"), "upgraded").unwrap();
+    assert_ne!(tool.0.source_revision(&root, b"pool").unwrap(), recorded);
 }
 
 #[test]
