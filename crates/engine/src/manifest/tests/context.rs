@@ -42,8 +42,8 @@ impl Fixture {
                 original: "original".into(),
                 target: "port".into(),
             },
-            "calc",
-            &json!({"unit":"calc", "data":{"ata":{"workspace":"work"}}}),
+            "calc".into(),
+            json!({"unit":"calc", "data":{"ata":{"workspace":"work"}}}),
         )
     }
 }

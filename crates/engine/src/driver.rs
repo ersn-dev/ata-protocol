@@ -7,9 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ata_types::json::{
-    serde_json::{self, Value as Json, json},
-    validate_plain,
+use ata_types::{
+    json::{
+        serde_json::{self, Value as Json, json},
+        validate_plain,
+    },
+    scenario::is_name,
 };
 
 use crate::wire;
@@ -196,7 +199,7 @@ pub(crate) fn negotiation(
     let mut observations = std::collections::BTreeSet::new();
     for item in wire::list(&members["observations"], "observations")? {
         let observation = wire::text(item, "observation name")?;
-        if !wire::name(observation) || !observations.insert(observation) {
+        if !is_name(observation) || !observations.insert(observation) {
             return Err(format!(
                 "invalid or repeated driver observation {observation:?}"
             ));

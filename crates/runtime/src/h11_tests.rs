@@ -296,21 +296,24 @@ fn engine_selection_needs_both_members_and_a_known_engine() {
         };
         assert!(err.message.contains(message), "{}", err.message);
     }
+}
 
-    for side in ["original", "port"] {
-        fixture.install(TOOL, |manifest| {
-            manifest["components"]["drivers"][side]["execution"] = json!("sequence");
-        });
-        let Err(err) = Tool::load(path.clone(), TOOL.into()) else {
-            panic!("engine accepted with sequence {side} driver");
-        };
-        assert!(
-            err.message
-                .contains("a selected engine requires batch execution on both drivers"),
-            "{}",
-            err.message
-        );
-    }
+#[test]
+fn engine_receives_the_declared_driver_execution_shape() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+    let fixture = Fixture::new("port");
+    // The H11 engines speak only `batch`; they refuse a port driver declared as `sequence`,
+    // which they can only see if the host forwards the declared shape.
+    fixture.install(TOOL, |manifest| {
+        manifest["components"]["drivers"]["port"]["execution"] = json!("sequence");
+    });
+    let events = fixture.gate(TOOL);
+    assert_eq!(passed(&events), [false, false]);
+    assert!(
+        reasons(&events[0]).contains("unsupported driver execution 'sequence'"),
+        "{}",
+        reasons(&events[0])
+    );
 }
 
 /// Port driver proxy that forwards everything but omits the declared `result` capability.

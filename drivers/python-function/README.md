@@ -92,6 +92,11 @@ A Python file defining:
 - optional `call_args(fn, args, kwargs) -> (list, dict)`: the objects actually passed to `fn`,
   given the decoded arguments. `args_after` / `x-kwargs-after` still report the decoded objects.
 
+The driver publishes its default codec as the module `ata_python_function_codec` before it loads
+a `value_codec`, so a codec kept with its tool extends it with
+`import ata_python_function_codec` (for example, subclassing its `Codec`) without a path to
+this directory.
+
 Codecs in this directory:
 
 - `codecs/default.py`: None, bool, int (short or `$int`), float (`$float`, incl. `NaN`, `inf`,

@@ -9,6 +9,9 @@ PROTOCOL = "ata-driver/0"
 
 class Driver:
     def __init__(self, spec, side):
+        # This engine speaks only the batch exchange; the host forwards the declared shape.
+        if spec["execution"] != "batch":
+            raise ValueError(f"unsupported driver execution {spec['execution']!r}")
         self.process = subprocess.Popen(
             spec["command"], cwd=spec["cwd"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
         )

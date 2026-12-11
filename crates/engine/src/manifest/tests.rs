@@ -120,6 +120,7 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
         crate::execute(
             &manifest.0,
             &manifest.0.port,
+            manifest.0.driver_bindings(&manifest.0.port, None).unwrap(),
             "port",
             root,
             std::slice::from_ref(&scenario),
@@ -395,5 +396,178 @@ fn prepare_port_artifact_is_validated_and_bound_in_target_revision() {
         run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin"},"port_artifact":"BAD NAME"}}"#)
             .unwrap_err()
             .contains("invalid prepare port_artifact name")
+    );
+}
+
+/// The `inc` fixture manifest in a fresh directory with stub bytes for every bound file.
+fn inc_fixture(
+    edit: impl FnOnce(&mut ata_types::json::serde_json::Value),
+) -> (tempfile::TempDir, Result<Tool, String>) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for file in [
+        "driver.py",
+        "codecs/default.py",
+        "pool.jsonl",
+        "deps.lock",
+        "src/subject.py",
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, file).unwrap();
+    }
+    let mut manifest = wire::parse(include_bytes!(
+        "../../../testkit/fixtures/inc/ata-tool.json"
+    ))
+    .unwrap();
+    manifest["lock_files"] = json!({"deps": "deps.lock"});
+    edit(&mut manifest);
+    let path = root.join(MANIFEST_FILE);
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let tool = Tool::load(path, "inc-fixture".into()).map_err(|err| err.message);
+    (temp, tool)
+}
+
+#[test]
+fn driver_inputs_are_passed_and_bound_and_slots_default_to_empty() {
+    use super::PreparedOutput;
+
+    let (temp, tool) = inc_fixture(|manifest| {
+        let original = &mut manifest["components"]["drivers"]["original"];
+        original.as_object_mut().unwrap().remove("slots");
+        original["inputs"] = json!({"files": ["pool"]});
+        manifest["components"]["drivers"]["port"]["inputs"] =
+            json!({"lock_files": ["deps"], "artifacts": ["lib"]});
+    });
+    let tool = tool.unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let original = &tool.0.original;
+    assert_eq!(original.slots, json!({}));
+    let bindings = tool.0.driver_bindings(original, None).unwrap();
+    let files = bindings["files"].as_object().unwrap();
+    assert_eq!(
+        files.keys().collect::<Vec<_>>(),
+        ["codec", "driver", "pool"]
+    );
+    assert_eq!(bindings["lock_files"], json!({}));
+
+    // An input file is execution-affecting: its bytes bind the recorded revision.
+    let before = tool.0.source_revision(&root, b"pool").unwrap();
+    std::fs::write(temp.path().join("pool.jsonl"), "changed").unwrap();
+    assert_ne!(tool.0.source_revision(&root, b"pool").unwrap(), before);
+
+    // The port's input lock files resolve at load, its input artifacts in `out` after `prepare`.
+    let out = root.join("out");
+    std::fs::create_dir(&out).unwrap();
+    std::fs::write(out.join("lib.so"), "lib").unwrap();
+    let prepared = PreparedOutput {
+        artifacts: [("lib".to_owned(), "lib.so".into())].into(),
+        port_artifact: None,
+    };
+    let port = tool
+        .0
+        .driver_bindings(&tool.0.port, Some((&out, &prepared)))
+        .unwrap();
+    assert_eq!(
+        port["lock_files"],
+        json!({"deps": temp.path().join("deps.lock")})
+    );
+    assert_eq!(port["artifacts"], json!({"lib": out.join("lib.so")}));
+    assert!(tool.0.driver_bindings(&tool.0.port, None).is_err());
+
+    for (inputs, message) in [
+        (
+            json!({"artifacts": ["lib"]}),
+            "inputs cannot name prepared artifacts",
+        ),
+        (
+            json!({"lock_files": ["deps"]}),
+            "inputs cannot name lock_files",
+        ),
+    ] {
+        let (_temp, tool) = inc_fixture(|manifest| {
+            manifest["components"]["drivers"]["original"]["inputs"] = inputs;
+        });
+        let err = tool.err().expect("original driver with unsupported inputs");
+        assert!(err.contains(message), "{err}");
+    }
+}
+
+#[test]
+fn source_side_id_is_opaque_and_named_in_the_identity() {
+    use ata_types::protocol::SourceRole;
+
+    let (temp, tool) = inc_fixture(|_| ());
+    let source = tool.unwrap().source(crate::ToolSession {
+        root: temp.path().to_owned(),
+        out: temp.path().join("out"),
+        original: "legacy-py".into(),
+        target: "rust".into(),
+    });
+    assert_eq!(source.identity().role, "legacy-py");
+}
+
+#[test]
+fn unimplemented_operations_are_refused_not_ignored() {
+    for operation in ["diagnose", "switch"] {
+        let (_temp, tool) = inc_fixture(|manifest| {
+            manifest["operations"][operation] =
+                json!({"mode": "own", "command": ["python3", "operation.py", operation]});
+        });
+        let err = tool
+            .err()
+            .expect("manifest with an unimplemented operation");
+        assert!(
+            err.contains(&format!("operation {operation:?} is not implemented")),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn refine_composes_every_operation_and_checks_the_default_stage() {
+    const BASE: &str =
+        "import json, sys\nsys.stdin.read()\nprint(json.dumps({'ok': {'units': [sys.argv[1]]}}))\n";
+    // The refinement sees the validated default output and replaces it.
+    const REFINE: &str = "import json, sys\nrequest = json.load(sys.stdin)\nassert request['default_output'] == {'units': ['inc']}\nprint(json.dumps({'ok': {'units': []}}))\n";
+    let (temp, tool) = inc_fixture(|manifest| {
+        manifest["files"]["base"] = json!("base.py");
+        manifest["files"]["refine"] = json!("refine.py");
+        manifest["operations"]["discover"] = json!({
+            "mode": "refine", "base": ["python3", "base.py", "inc"], "command": ["python3", "refine.py"],
+        });
+    });
+    std::fs::write(temp.path().join("base.py"), BASE).unwrap();
+    std::fs::write(temp.path().join("refine.py"), REFINE).unwrap();
+    let tool = tool.unwrap();
+    assert_eq!(tool.0.discover(&json!({})).unwrap(), json!({"units": []}));
+
+    // An invalid default output fails before the refinement runs.
+    let (temp, tool) = inc_fixture(|manifest| {
+        manifest["files"]["base"] = json!("base.py");
+        manifest["files"]["refine"] = json!("refine.py");
+        manifest["operations"]["discover"] = json!({
+            "mode": "refine", "base": ["python3", "base.py", "nope"], "command": ["python3", "refine.py"],
+        });
+    });
+    std::fs::write(temp.path().join("base.py"), BASE).unwrap();
+    std::fs::write(
+        temp.path().join("refine.py"),
+        "raise SystemExit('refinement ran')\n",
+    )
+    .unwrap();
+    let err = tool.unwrap().0.discover(&json!({})).unwrap_err();
+    assert!(err.contains("no scenario pool for unit \"nope\""), "{err}");
+
+    // `append` stays a context-only refinement.
+    let (_temp, tool) = inc_fixture(|manifest| {
+        manifest["operations"]["discover"] = json!({
+            "mode": "refine", "base": ["python3", "operation.py", "discover"], "append": "deps.lock",
+        });
+    });
+    let err = tool.err().expect("append on discover");
+    assert!(
+        err.contains("discover operation: unexpected member \"append\""),
+        "{err}"
     );
 }

@@ -13,22 +13,19 @@ pub(crate) fn terminate(child: &mut Child) {
     }
 }
 
-use ata_types::json::{
-    canonical_json, digest, parse_strict,
-    serde_json::{Map, Value as Json},
-    validate_plain,
+use ata_types::{
+    json::{
+        canonical_json, digest, parse_strict,
+        serde_json::{Map, Value as Json},
+        validate_plain,
+    },
+    scenario::is_name,
 };
 
 pub(crate) type Fields = Map<String, Json>;
 
-pub(crate) fn name(value: &str) -> bool {
-    let mut bytes = value.bytes();
-    let initial = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
-    bytes.next().is_some_and(initial) && bytes.all(|byte| initial(byte) || b"._-".contains(&byte))
-}
-
 pub(crate) fn is_extension_name(value: &str) -> bool {
-    value.strip_prefix("x-").is_some_and(name)
+    value.strip_prefix("x-").is_some_and(is_name)
 }
 
 pub(crate) fn is_digest(value: &str) -> bool {
@@ -176,9 +173,9 @@ impl Argv {
                 if arg.contains('\0') {
                     return Err("command cannot contain NUL".into());
                 }
-                // Keep the draft's positional script/path convention and also recognize
-                // exact named file arguments without a slash or a script suffix.
-                if !arg.starts_with('-') && (arg.contains(['/', '\\']) || arg.ends_with(".py")) {
+                // A non-option argument with a path separator must name a bound file; a bare
+                // argument is a file only when it equals a bound file's manifest-relative path.
+                if !arg.starts_with('-') && arg.contains(['/', '\\']) {
                     return file_argument(arg, manifest_path(directory, arg)?);
                 }
                 if portable(arg, false)
@@ -261,4 +258,25 @@ fn executable(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn executable(path: &Path) -> bool {
     extension(path, &["exe", "com"]) && path.is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use ata_types::json::serde_json::json;
+
+    use super::Argv;
+
+    #[test]
+    fn file_arguments_follow_path_shape_not_file_suffix() {
+        let directory = Path::new("/tool");
+        let unbound: [PathBuf; 0] = [];
+        // A bare argument with a script suffix is ordinary text unless a file binds it.
+        assert!(Argv::read(&json!(["run", "script.py"]), directory, unbound.iter()).is_ok());
+        let err = Argv::read(&json!(["run", "lib/script.py"]), directory, unbound.iter())
+            .err()
+            .expect("unbound path argument");
+        assert!(err.contains("has no file binding"), "{err}");
+    }
 }

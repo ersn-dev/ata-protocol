@@ -87,7 +87,7 @@
     "prepare": "prepare.py",
     "python-function": "../../drivers/python-function/driver.py",
     "default-codec": "../../drivers/python-function/codecs/default.py",
-    "calendar-codec": "../../drivers/python-function/codecs/h12_calendar.py",
+    "calendar-codec": "h12_calendar.py",
     "calendar-pool": "pools/calendar.jsonl"
   },
   "x-original-files": {

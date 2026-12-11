@@ -6,14 +6,15 @@ canonical equality. Error kinds are the default codec's.
 
 Driver-side evidence: the codec writes one JSON line to stderr on load and one at process exit,
 naming itself, its process, the time and the `H12_TOOL` the launching manifest set (x-env). The
-load line lists the files of this directory backing a live module (`codec_modules`); the exit
-line lists the files of this directory opened after load (`opened_after_load`, audit hook).
+load line lists the codec files of the tools directory backing a live module (`codec_modules`, as
+`<tool>/<file>`); the exit line lists those opened after load (`opened_after_load`, audit hook).
+The base is the driver's own default codec, which the driver publishes as
+`ata_python_function_codec`.
 """
 
 import atexit
 import datetime
 import gc
-import importlib.util
 import json
 import os
 import pathlib
@@ -22,10 +23,9 @@ import sys
 import time
 import types
 
-_HERE = pathlib.Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("ata_python_function_codec_default", _HERE / "default.py")
-_default = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_default)
+import ata_python_function_codec as _default
+
+_TOOLS = pathlib.Path(__file__).resolve().parents[1]
 
 Unrepresentable = _default.Unrepresentable
 canonical_text = _default.canonical_text
@@ -52,13 +52,19 @@ class Codec(_default.Codec):
         return super().decode_extension(tag, payload)
 
 
+def _tool_file(path):
+    """`<tool>/<file>` when `path` is a file of a tool directory, else None."""
+    path = pathlib.Path(path).resolve()
+    return f"{path.parent.name}/{path.name}" if path.parent.parent == _TOOLS else None
+
+
 def _codec_modules():
-    """Files of this codec directory that back a module object alive in this process."""
+    """Tool-directory files that back a module object alive in this process."""
     return sorted({
-        pathlib.Path(obj.__file__).name
+        name
         for obj in gc.get_objects()
         if isinstance(obj, types.ModuleType) and getattr(obj, "__file__", None)
-        and pathlib.Path(obj.__file__).resolve().parent == _HERE
+        and (name := _tool_file(obj.__file__))
     })
 
 
@@ -66,11 +72,10 @@ _OPENED = set()
 
 
 def _audit(event, args):
-    """Record every later open of a file in this codec directory (PEP 578 audit hook)."""
+    """Record every later open of a file in a tool directory (PEP 578 audit hook)."""
     if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
-        path = pathlib.Path(os.fsdecode(args[0]))
-        if path.parent.resolve() == _HERE:
-            _OPENED.add(path.name)
+        if name := _tool_file(os.fsdecode(args[0])):
+            _OPENED.add(name)
 
 
 def _report(event, **fields):

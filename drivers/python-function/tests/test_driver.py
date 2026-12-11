@@ -118,13 +118,11 @@ SAMPLE = textwrap.dedent(
 )
 
 # A codec that breaks the ABI on purpose: its output and call_args shapes must become failures.
+# It extends the driver's published default codec, as codecs outside the driver directory do.
 BAD_CODEC = textwrap.dedent(
     """
-    import importlib.util
+    import ata_python_function_codec as _default
 
-    _spec = importlib.util.spec_from_file_location("bad_codec_default", %r)
-    _default = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(_default)
     from_value = _default.from_value
     error_kind = _default.error_kind
 
@@ -151,7 +149,6 @@ BAD_CODEC = textwrap.dedent(
             return [], "not a mapping"
         return args, kwargs
     """
-    % os.path.join(DRIVER_DIR, "codecs", "default.py")
 )
 
 

@@ -12,8 +12,8 @@
 //! (driver environment additions). The host checks the common `observations`
 //! slot and that `value_codec` names one of the driver's file bindings, then
 //! passes the slots unchanged. Driver `initialize` carries `bindings`: the
-//! driver's own `files` resolved to absolute paths, with empty `lock_files` and
-//! `artifacts`; a driver `inputs` member is refused. Before launch the engine refuses a
+//! driver's `files` and declared `inputs` resolved to absolute paths; input `artifacts`
+//! (port driver only) are resolved in `out` after `prepare`. Before launch the engine refuses a
 //! scenario that declares a component the driver does not declare.
 //! The original driver resolves its paths against the repository root; the
 //! port driver resolves them against `out`. Prepare is for prebuilt artefacts,
@@ -22,9 +22,10 @@
 //!
 //! A tool may select one of its `components.engines` with `components.engine`
 //! (see `engine_command`); both sides then run through that engine command
-//! instead of the built-in batch exchange, and the engine's identity enters the
-//! source revision. An `own` or `default` `plan` operation is available through
-//! [`Tool::plan`]; without one, planning is unavailable.
+//! instead of the built-in exchange, and the engine's identity enters the
+//! source revision. Operations run in `default`, `own` or `refine` mode; a `plan` operation
+//! is available through [`Tool::plan`]; without one, planning is unavailable. `diagnose`
+//! and `switch` are refused when declared.
 
 mod batch;
 mod contribution;
@@ -98,15 +99,13 @@ impl Tool {
         Ok(Self(Arc::new(manifest)))
     }
 
-    /// Bind the manifest's `original` role to the selected session.
-    pub fn source(&self, session: ToolSession) -> Result<ToolSource, RoleError> {
-        if session.original != "original" {
-            return Err(failure("tool source role must be original"));
-        }
-        Ok(ToolSource {
+    /// Bind the manifest's original side to the session's opaque source side ID. Like the
+    /// target side ID, it is never compared with a literal (tool protocol §3.1).
+    pub fn source(&self, session: ToolSession) -> ToolSource {
+        ToolSource {
             manifest: Arc::clone(&self.0),
             session,
-        })
+        }
     }
 
     /// Bind the manifest's port driver to the session's selected target identity.
@@ -133,8 +132,8 @@ impl Tool {
     pub fn context(
         &self,
         session: ToolSession,
-        unit: &str,
-        envelope: &Json,
+        unit: String,
+        envelope: Json,
     ) -> Result<Option<Json>, RoleError> {
         self.0
             .context(&session, unit, envelope)
@@ -192,9 +191,11 @@ impl ToolSource {
         let bytes = wire::read(&pool)?;
         let revision = self.manifest.source_revision(&self.session.root, &bytes)?;
         let scenarios = read_pool(&bytes).map_err(|err| format!("{}: {err}", pool.display()))?;
+        let original = &self.manifest.original;
         let reply = execute(
             &self.manifest,
-            &self.manifest.original,
+            original,
+            self.manifest.driver_bindings(original, None)?,
             "original",
             &self.session.root,
             &scenarios,
@@ -301,9 +302,14 @@ impl ToolTarget {
             .filter(|p| p.unit == unit && p.revision == revision)
             .ok_or("target revision was not prepared for this unit")?;
         self.ensure_revision(prepared)?;
+        let port = &self.manifest.port;
+        let bindings = self
+            .manifest
+            .driver_bindings(port, Some((&self.session.out, &prepared.output)))?;
         let reply = execute(
             &self.manifest,
-            &self.manifest.port,
+            port,
+            bindings,
             "port",
             &self.session.out,
             scenarios,
@@ -379,10 +385,12 @@ fn read_pool(bytes: &[u8]) -> Result<Vec<Scenario>, String> {
     Ok(scenarios)
 }
 
-/// Launch the side's driver and execute the selection with its declared shape.
+/// Launch the side's driver with its resolved `bindings` and execute the selection with its
+/// declared shape.
 fn execute(
     manifest: &Manifest,
     driver: &Driver,
+    bindings: Json,
     side: &str,
     root: &std::path::Path,
     scenarios: &[Scenario],
@@ -406,6 +414,7 @@ fn execute(
             manifest,
             engine,
             driver,
+            bindings: &bindings,
             side,
             root,
         };
@@ -418,7 +427,7 @@ fn execute(
         side,
         root,
         driver.slots.clone(),
-        driver.bindings.clone(),
+        bindings,
         &driver.name,
         &driver.version,
         &driver.execution,

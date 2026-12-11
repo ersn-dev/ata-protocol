@@ -31,11 +31,7 @@ pub(crate) fn check_context_size(payload: &Json) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn validate_context(payload: &Json) -> Result<(), String> {
-    validate("context", payload)
-}
-
-fn validate(operation: &str, payload: &Json) -> Result<(), String> {
+pub(crate) fn validate(operation: &str, payload: &Json) -> Result<(), String> {
     let fields = wire::fields(payload, &[], &["items", "text", "data"], false)?;
     if let Some(items) = fields.get("items") {
         for (index, item) in wire::list(items, "items")?.iter().enumerate() {
@@ -47,7 +43,7 @@ fn validate(operation: &str, payload: &Json) -> Result<(), String> {
             )?;
             let severity = wire::text(&members["severity"], "item severity")?;
             let category = wire::text(&members["category"], "item category")?;
-            if !SEVERITIES.contains(&severity) || !wire::name(category) {
+            if !SEVERITIES.contains(&severity) || !is_name(category) {
                 return Err(format!(
                     "{operation} item {index}: invalid severity or category"
                 ));

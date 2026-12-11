@@ -8,18 +8,28 @@ import datetime
 import hashlib
 import importlib.util
 import pathlib
+import sys
 from decimal import Decimal
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CODECS = ROOT / "drivers/python-function/codecs"
 POINTS = {"after-call": {"after_step": 0, "components": ["result", "args_after", "stdout", "x-kwargs-after"]}}
 
 
-def load(name):
-    spec = importlib.util.spec_from_file_location(f"h12_pool_{name}", CODECS / f"{name}.py")
+def _exec(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+# The codecs extend the default codec the Python function driver publishes under this name.
+sys.modules["ata_python_function_codec"] = _exec(
+    "ata_python_function_codec", ROOT / "drivers/python-function/codecs/default.py"
+)
+
+
+def load(name):
+    return _exec(f"h12_pool_{name}", ROOT / "tools" / name.replace("_", "-") / f"{name}.py")
 
 
 def row(codec, fn, args, kwargs=None):
