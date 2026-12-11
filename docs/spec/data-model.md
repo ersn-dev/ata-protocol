@@ -87,7 +87,7 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 - **Standard component names:** `result`, `args_after`, `stdout`. Additional components use `x-<name>` (`^x-[a-z0-9][a-z0-9._-]*$`).
 - All components hold canonical values **except** `result`, which is an object holding **exactly one** of:
   - `ok`: a canonical value, or
-  - `error`: an object with required `kind` (`"error"` or `x-<name>`) and optional string `message` and `native` fields (`absent` is distinct from empty `""`).
+  - `error`: an object with required `kind` (`"error"` by default, or `x-<name>` when configured by a tool or profile for semantic/trap distinctions) and optional string `message` and `native` fields (`absent` is distinct from empty `""`). `native` holds the readable runtime error type or class name; whether `native` and `message` are compared is controlled by the migration contract (§4.1).
 - `args_after` records post-step argument state; `stdout` records program output (never driver transport output).
 - An empty capture (such as `""` or `[]`) is a valid value; a missing capture is not. A program error can be observed as `result.error`, whereas a capture or execution infrastructure failure is not a program result.
 
@@ -109,6 +109,24 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 - Execution runners check that `after_step` is in range and capture each declared point after its step and before the next step begins.
 - **Stream completeness & pairing:** For each applicable original or port capture stream, the kernel requires **exactly one** usable record per expected `(scenario_id, point)` with **exact** declared components. Missing, repeated, malformed, or unexpected records fail completeness. The kernel pairs records solely by `(scenario_id, point)` and component name—never by step index or arrival order.
 - **Evidence separation (ADR-026, ADR-027):** Original observations (baseline), user expectations, and port observations remain three distinct evidence sources and are never merged. A baseline's identity is source-only (original inputs/revision, source-side driver/codec/config, scenario and point declarations, original observations, and recording provenance)—excluding target, port, migration contract, and any whole two-sided manifest. **Reproduced** baselines (re-executable on the original) and **observed** baselines (passively captured, not re-executable) are kept distinct and reported as such.
+
+### 2.6 Function-Call Observation Profile
+
+- **Conformance:** [function-call/cases.json](../../conformance/function-call/cases.json)
+
+A single-call function driver implements this normative profile on top of `scenario:0` and `ata-driver/0` ([tool-protocol.md](tool-protocol.md) §4):
+
+- **Scenario body:** Exactly one step in `steps`, with `action: "call"` and a required `input` holding an ADR-015 `$map` with required string `"fn"`, required list `"args"`, optional `"kwargs"` (`$map` with string keys), and no other keys. Every declared point must have `after_step: 0`.
+- **Omitting optional arguments:** The standard profile defines no sentinel value for omitted arguments; omit optional trailing arguments by shortening `args` or pass named arguments in `kwargs`. Any omitted-argument sentinel (such as `$x-rust-anything-undefined` and trailing-argument binding) belongs strictly to its import profile and is not part of this profile.
+- **Observation components:**
+  - `result`: `{"ok": <value>}` on normal return, or `{"error": {"kind": ..., "native": ..., "message": ...}}` when the callable itself fails/raises. `kind` defaults to `"error"` (tools or codecs may emit `x-<name>` to distinguish domain or trap categories); `native` is the readable runtime error type or class name when available; `message` is omitted if stringification fails and replaces unpaired UTF-16 surrogates with U+FFFD.
+  - `args_after`: canonical list of post-call positional argument values corresponding positionally to `args`, captured after the call whether it returned or raised.
+  - `stdout`: `$bytes` of unnormalized UTF-8 bytes written to standard output during the call (`{"$bytes": ""}` when empty).
+  - `x-kwargs-after`: optional extension component for languages with keyword arguments, holding a canonical `$map` of post-call keyword argument values (`{"$map": []}` when none). Drivers for languages without keyword arguments need not support `x-kwargs-after`.
+- **Scenario failure vs. observed error vs. RPC error:**
+  - **Call-wide JSON-RPC `error`:** transport/framing errors, invalid JSON or request envelope, invalid `initialize`/`execute`/`shutdown` params, session-state errors, infrastructure/load failures, or unrecoverable runtime/process crashes.
+  - **Per-scenario `failures` entry (`{scenario_id, reason}`, zero observations for that scenario):** malformed scenario body or call input shape, undecodable ADR-015 input or unsupported component, unknown or non-callable `fn` export, pre-call argument-binding failure, or an unrepresentable component value requested by any declared point.
+  - **Observed `result.error`:** the callable was invoked and raised/returned a program error. All declared components (`args_after`, `stdout`, `x-kwargs-after`) are still captured and emitted.
 
 ## 3. Optional Neutral Interface Description (IDL) (ADR-005, ADR-017)
 
@@ -161,11 +179,11 @@ A **migration contract** is one user-approved, signed, immutable, versioned docu
 | `schema` | `"urn:ata-protocol:schema:contract:1"` |
 | `unit` | Nonempty string identifying the enrolled/gated unit; must equal the proposal unit and gated unit. |
 | `version` | Positive JSON safe integer (`1..9007199254740991`). |
-| `compare` | Object with required booleans `key_order` (whether relative order of paired map entries matters) and `messages` (whether `result.error.message` is compared). |
+| `compare` | Object with required booleans `key_order` (whether relative order of paired map entries matters) and `messages` (whether `result.error.message` is compared), plus optional boolean `error_native` (whether `result.error.native` is compared; defaults to `true` when omitted). |
 | `rules` | Map keyed by stable rule IDs matching `[a-z0-9][a-z0-9._-]*` over the whole string. Entries are rule objects, not `x-` metadata. |
 | `x-<name>` | Optional opaque metadata on the contract root, `compare`, `rule`, or `selector`. Included in the canonical contract digest, but carries no policy meaning. |
 
-When no approved contract is active in trusted history for a unit, comparison defaults to an empty rule set with `key_order: true` and `messages: true` (every observation point is `preserve`, nothing is permitted to differ or excluded). This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
+When no approved contract is active in trusted history for a unit, comparison defaults to an empty rule set with `key_order: true`, `messages: true`, and `error_native: true` (every observation point is `preserve`, nothing is permitted to differ or excluded). This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
 
 ### 4.2 Contract Categories
 
@@ -183,7 +201,7 @@ Additional normative rules:
 
 - Each `rule` has `{category, selector, expected?}`. `selector` has `{path, scenario?}` (plus optional `x-` metadata).
 - An expectation never replaces or deletes the baseline. Original observation, user expectation, and port observation stay separate.
-- Direct `.message` selectors are invalid when `compare.messages` is `false`.
+- Direct `.message` selectors are invalid when `compare.messages` is `false`; direct `.native` selectors are invalid when `compare.error_native` is `false`.
 - An asserted `selector.path` must resolve inside `expected`. For a root expectation, `expected` must contain exactly the point's declared components; for a subtree expectation, sibling members carried to reach the subtree are not assertions.
 - Rules apply only at or below their selected path: ignoring an element does not waive a length mismatch on its parent list, and overriding a child does not waive a type or order mismatch on its parent.
 - Overlapping rules and selectors that cannot resolve uniquely are rejected.
@@ -200,11 +218,11 @@ Grammar and segment rules:
 
 1. **Point root:** Every selector starts with `<point>:$`, where `<point>` matches `[a-z0-9][a-z0-9._-]*`.
 2. **Component segment:** Optional `.<component>` selects a declared component (`result`, `args_after`, `stdout`, or an `x-...` component name). An `x-` component name is read whole, including dots, up to `[`, `{`, or end-of-string.
-3. **Result branch segments:** Under `.result`, `.ok` or `.error` selects the branch; `.kind` or `.message` may follow `.error`.
+3. **Result branch segments:** Under `.result`, `.ok` or `.error` selects the branch; `.kind`, `.native`, or `.message` may follow `.error`.
 4. **Value traversal segments:** Within a canonical value, only two segment forms are allowed:
    - `[n]` — zero-based list index in canonical decimal (`0` or `[1-9][0-9]*`, no leading zeros, no exponent) with `0 <= n <= 2^53 - 1`. Larger indices are malformed selectors.
    - `{<canonical key>}` — map entry addressed by the **note-free RFC 8785 canonical JSON text** of an ADR-015 key (for example, `after-call:$.result.ok{"k"}` or `done:$.args_after{{"$map":[["}",true]]}}[0]`). The key must be parsed as JSON rather than scanned to the first `}`.
-5. **Forbidden targets:** Selectors cannot address `native` notes or opaque members inside `$x-<name>` extension payloads.
+5. **Forbidden targets:** Selectors cannot address value-level `native` notes or opaque members inside `$x-<name>` extension payloads.
 6. **Whole-string semantic parsing:** Schema regular expressions (`contract.schema.json`) serve only as a first filter. Implementations must use one whole-string semantic parser (rejecting trailing newlines, noncanonical keys, malformed segments, out-of-range indices, and trailing characters) and match parsed segments rather than string prefixes.
 
 Full comparison semantics, conflict/resolution edge cases, and diagnostic ordering are defined in [verification.md](verification.md).

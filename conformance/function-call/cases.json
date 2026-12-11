@@ -1,0 +1,297 @@
+{
+  "$comment": "Function-call observation profile (ADR-016, ADR-018, data-model.md §2.6). `calls` lists scenario bodies (`valid`: boolean; invalid cases must become per-scenario `failures` entries rather than RPC errors or observations). `observations` lists stand-alone point observation records (`valid`: boolean) enforcing profile types (`args_after` list, `stdout` bytes, `x-kwargs-after` map, neutral or `x-` error.kind, readable optional `native`).",
+  "calls": [
+    {
+      "name": "basic call with shortened args omits optional trailing argument",
+      "valid": true,
+      "body": {
+        "steps": [
+          {
+            "action": "call",
+            "input": {"$map": [["fn", "slugify"], ["args", ["Hello World"]]]}
+          }
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result", "args_after", "stdout"]}
+        }
+      }
+    },
+    {
+      "name": "call with optional kwargs and x-kwargs-after",
+      "valid": true,
+      "body": {
+        "steps": [
+          {
+            "action": "call",
+            "input": {
+              "$map": [
+                ["fn", "slugify"],
+                ["args", ["Hello World"]],
+                ["kwargs", {"$map": [["max_length", 5]]}]
+              ]
+            }
+          }
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result", "args_after", "stdout", "x-kwargs-after"]}
+        }
+      }
+    },
+    {
+      "name": "two steps rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call", "input": {"$map": [["fn", "add"], ["args", [1, 2]]]}},
+          {"action": "call", "input": {"$map": [["fn", "add"], ["args", [3, 4]]]}}
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result"]}
+        }
+      }
+    },
+    {
+      "name": "unknown action rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "http", "input": {"$map": [["fn", "add"], ["args", [1, 2]]]}}
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result"]}
+        }
+      }
+    },
+    {
+      "name": "missing step input rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call"}
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result"]}
+        }
+      }
+    },
+    {
+      "name": "after_step nonzero rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call", "input": {"$map": [["fn", "add"], ["args", [1, 2]]]}}
+        ],
+        "points": {
+          "after-call": {"after_step": 1, "components": ["result"]}
+        }
+      }
+    },
+    {
+      "name": "empty points rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call", "input": {"$map": [["fn", "add"], ["args", [1, 2]]]}}
+        ],
+        "points": {}
+      }
+    },
+    {
+      "name": "non-map call input rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call", "input": ["add", 1, 2]}
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result"]}
+        }
+      }
+    },
+    {
+      "name": "extra key in call input map rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call", "input": {"$map": [["fn", "add"], ["args", [1, 2]], ["extra", true]]}}
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result"]}
+        }
+      }
+    },
+    {
+      "name": "non-string fn rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call", "input": {"$map": [["fn", 123], ["args", []]]}}
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result"]}
+        }
+      }
+    },
+    {
+      "name": "non-list args rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call", "input": {"$map": [["fn", "add"], ["args", {"$map": []}]]}}
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result"]}
+        }
+      }
+    },
+    {
+      "name": "non-string kwargs key rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {
+            "action": "call",
+            "input": {"$map": [["fn", "add"], ["args", []], ["kwargs", {"$map": [[1, "v"]]}]]}
+          }
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result"]}
+        }
+      }
+    },
+    {
+      "name": "duplicate component rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call", "input": {"$map": [["fn", "add"], ["args", [1, 2]]]}}
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["result", "result"]}
+        }
+      }
+    },
+    {
+      "name": "unknown non-extension component rejected",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "call", "input": {"$map": [["fn", "add"], ["args", [1, 2]]]}}
+        ],
+        "points": {
+          "after-call": {"after_step": 0, "components": ["unknown"]}
+        }
+      }
+    }
+  ],
+  "observations": [
+    {
+      "name": "ok observation with args_after, stdout, and optional x-kwargs-after",
+      "valid": true,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "after-call",
+        "observation": {
+          "result": {"ok": "hello"},
+          "args_after": ["Hello World"],
+          "stdout": {"$bytes": ""},
+          "x-kwargs-after": {"$map": [["max_length", 5]]}
+        }
+      }
+    },
+    {
+      "name": "neutral error kind with readable native type name",
+      "valid": true,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "after-call",
+        "observation": {
+          "result": {
+            "error": {
+              "kind": "error",
+              "native": "ValueError",
+              "message": "size must be positive"
+            }
+          },
+          "args_after": [[], -1],
+          "stdout": {"$bytes": ""}
+        }
+      }
+    },
+    {
+      "name": "tool-configured x- error kind with readable native name",
+      "valid": true,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "after-call",
+        "observation": {
+          "result": {
+            "error": {
+              "kind": "x-trap",
+              "native": "RuntimeTrap"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "stdout as plain string rather than bytes rejected",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "after-call",
+        "observation": {
+          "result": {"ok": 1},
+          "stdout": "hello\n"
+        }
+      }
+    },
+    {
+      "name": "args_after as non-list rejected",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "after-call",
+        "observation": {
+          "result": {"ok": 1},
+          "args_after": 1
+        }
+      }
+    },
+    {
+      "name": "x-kwargs-after as non-map rejected",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "after-call",
+        "observation": {
+          "result": {"ok": 1},
+          "x-kwargs-after": []
+        }
+      }
+    },
+    {
+      "name": "uppercase class name as error.kind rejected",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "after-call",
+        "observation": {
+          "result": {
+            "error": {
+              "kind": "ValueError",
+              "native": "ValueError"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

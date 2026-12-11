@@ -133,10 +133,12 @@ Originally isolated language-pair idioms in optional hint packs rather than coup
 Encodes values with tagged JSON objects (never plain data objects), RFC 8785 canonical serialization, safe-integer bounds outside value positions, and a 1024-level nesting floor so any mainstream JSON parser reads values losslessly and equal documents hash identically. Rejects plain JSON floats, `$num`/`$bigint`, plain-object maps, `$object` escaping, and rejecting non-canonical inputs at hash boundaries; trade-offs include larger float-heavy traces and leaving tolerant comparators for a later decision.
 
 ### <a id="adr-016"></a>ADR-016: Scenarios, observations and pool provenance
-- **Status:** Accepted (revised 2026-12-07)
+- **Status:** Accepted (revised 2026-12-07, 2026-12-11)
 - **Spec:** [data-model.md](spec/data-model.md)
 
 Defines scenarios (`urn:ata-protocol:schema:scenario:0`), point declarations (`after_step` plus declared components `result`, `args_after`, `stdout`, `x-*`), point observations, and pool provenance, with content-addressed `scenario_id` (`body` digest) and `(scenario_id, point)` pairing. Rejects one-row-per-call traces, arrival-order pairing, and embedded expected results or partition labels so multi-step and single-call scenarios share one verification model without producer steering.
+
+Revised 2026-12-11 ([#86](https://github.com/ersn-dev/ata-protocol/issues/86), [#87](https://github.com/ersn-dev/ata-protocol/issues/87)): defines the normative function-call observation profile (`data-model.md` §2.6) so drivers in any language can be implemented from the specification alone. `result.error.kind` defaults to language-neutral `"error"` while keeping `x-<name>` available for tool- or profile-configured distinctions (retiring `x-python-<hex>`), and `result.error.native` holds the readable runtime error type name. `x-kwargs-after` remains an optional extension component for languages with keyword arguments, and the standard profile defines no omitted-argument sentinel (keeping `$x-rust-anything-undefined` and trailing-argument binding in the `rust-anything` archive import profile). Unrunnable inputs and crashes become call-wide JSON-RPC errors or scenario `failures`, never `result.error`.
 
 ### <a id="adr-017"></a>ADR-017: Optional neutral interface description
 - **Status:** Accepted
@@ -159,10 +161,12 @@ Stores immutable canonical objects in `.ata/objects/` and a single HMAC-chained 
 Revised 2026-12-11 ([#37](https://github.com/ersn-dev/ata-protocol/issues/37)): a baseline binds an explicit list of original-side inputs: the original driver entry, its files and declared inputs including lock files, original-side extension bindings, the selected engine, and the scenario pool. The canonical manifest and every `files`/`lock_files` entry bind port evidence only, so port-side edits and additional targets leave baselines valid. Session side IDs are opaque `{plugin, role}` bindings, and a session pins one target. Rejects hashing a normalized source-only projection of the manifest (needs its own normalization rules and shifts when unrelated members move), and a `session:1` rename or multi-target session (a schema migration with no behavior it enables).
 
 ### <a id="adr-020"></a>ADR-020: Compare observations under a migration contract
-- **Status:** Accepted (revised 2026-12-07)
+- **Status:** Accepted (revised 2026-12-07, 2026-12-11)
 - **Spec:** [verification.md](spec/verification.md)
 
 Pairs observations by `(scenario_id, point)` and compares canonical values by type without coercion (ignoring `native` notes; honoring contract `key_order` and `messages`) under strict `preserve` default or approved `<point>:<path>` rules. Rejects comparing raw serialized JSON, letting codecs/verifiers self-grade, or replacing baselines with expectations; trade-off: extension values compare strictly by canonical payload without tolerant equivalence.
+
+Revised 2026-12-11 ([#86](https://github.com/ersn-dev/ata-protocol/issues/86)): adds optional `compare.error_native` (defaulting to `true`, matching `key_order` and `messages`) and the `.result.error.native` selector to `contract:1`. Same-language ports compare readable runtime error names by default without coupling the kernel to any language's exception taxonomy, while cross-language ports can relax `error_native: false` or permit individual differences through the user-approved contract. Value-level `native` notes remain ignored and unaddressable.
 
 ### <a id="adr-021"></a>ADR-021: Verification gate over bound evidence
 - **Status:** Accepted (revised 2026-12-07)

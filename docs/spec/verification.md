@@ -48,7 +48,7 @@ The kernel validates the exact same JSON migration contract document at proposal
 - `schema`: `"urn:ata-protocol:schema:contract:1"`
 - `unit`: opaque unit ID; must equal the proposal unit and, at comparison, the gated unit.
 - `version`: positive integer (`>= 1`).
-- `compare`: object with boolean `key_order` and boolean `messages`.
+- `compare`: object with required boolean `key_order`, required boolean `messages`, and optional boolean `error_native` (defaults to `true` when omitted).
 - `rules`: map keyed by stable rule IDs using the shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
   - Each rule has `category` (one of `may-differ`, `out-of-scope`, `must-change`, `new-requirement`; never implicit `preserve`) and `selector` (required `path`, optional exact `scenario` ID).
   - Only `must-change` and `new-requirement` rules carry `expected` (an observation object), which is required for both.
@@ -57,7 +57,7 @@ The kernel validates the exact same JSON migration contract document at proposal
 
 ### 3.2 Absence or Untrusted State of a Contract
 
-- **No approved contract active:** When trusted history has activated no contract for the unit, the kernel compares as under a contract with empty `rules`, `key_order: true`, and `messages: true` — every observation point is `preserve`, and nothing is permitted or excluded. The report must state that no contract is active.
+- **No approved contract active:** When trusted history has activated no contract for the unit, the kernel compares as under a contract with empty `rules`, `key_order: true`, `messages: true`, and `error_native: true` — every observation point is `preserve`, and nothing is permitted or excluded. The report must state that no contract is active.
 - **No fallback for errors or lost trust:**
   - A pending, rejected, or stale proposal never takes effect.
   - A contract approved only in unauthenticated history has no authority; the report must mark it unauthenticated, not absent.
@@ -82,15 +82,15 @@ Comparison operates by ADR-015 value type without implicit coercion:
 - Lists compare by length and element position.
 - Maps pair entries by canonical key text with `native` notes removed, pairing multiple occurrences of the same comparison key in entry order. The approved contract's `key_order` setting controls whether the relative order of paired entries also matters; `key_order` does not change map-key identity.
 - **Extension values:** An ADR-015 extension value compares equal only to one with the exact same tag and identical RFC 8785 canonical payload text. The payload is opaque: a member named `native` inside an extension payload is data, not a note. This comparison rule includes no custom or tolerant comparator.
-- **Result and components:** Compare a return (`ok`) with a return and an error (`error`) with an error. Error `kind` compares exactly (ignoring `native` notes). When `messages` is `true`, also compare error `message` (distinguishing absent from empty). Apply the same `key_order` and `messages` settings whether comparing against a baseline or against an approved `expected` observation. Other declared components (including `x-` extension components) compare as ADR-015 values.
+- **Result and components:** Compare a return (`ok`) with a return and an error (`error`) with an error. Error `kind` compares exactly (ignoring value-level `native` notes). When `error_native` is `true`, also compare `result.error.native` (distinguishing absent from any string). When `messages` is `true`, also compare error `message` (distinguishing absent from empty). Apply the same `key_order`, `error_native`, and `messages` settings whether comparing against a baseline or against an approved `expected` observation. Other declared components (including `x-` extension components) compare as ADR-015 values.
 
 ### 3.5 Selector Syntax and Resolution
 
 - A selector `path` begins with `<point>:$`.
 - An optional `.name` selects a declared component. An `x-` component name is read whole, including dots, up to `[`, `{`, or end-of-string.
-- For the standard `result` component, `.ok` or `.error` selects a branch; `.kind` or `.message` may follow `.error`.
+- For the standard `result` component, `.ok` or `.error` selects a branch; `.kind`, `.native`, or `.message` may follow `.error`.
 - Inside an ADR-015 value, only `[n]` (zero-based list index in canonical decimal, at most `2^53 - 1`; larger indices are malformed) and `{canonical key}` (map entry) are permitted, e.g., `after-call:$.result.ok{"k"}`.
-- Parse `{canonical key}` as JSON rather than scanning to the first `}`. Use a single whole-string semantic parser for selectors and diagnostics; reject noncanonical keys, malformed segments, and trailing characters. Selectors cannot address `native` notes or members inside opaque extension payloads.
+- Parse `{canonical key}` as JSON rather than scanning to the first `}`. Use a single whole-string semantic parser for selectors and diagnostics; reject noncanonical keys, malformed segments, and trailing characters. Selectors cannot address value-level `native` notes or members inside opaque extension payloads.
 - **Scoping and uniqueness:**
   - An exact `selector.scenario` must name a scenario and point in scope (at proposal: declared by the unit's trusted baseline set or by a scenario record listed in the proposal's `scenarios`; at gate: applies only if that scenario is selected).
   - A selector omitting `scenario` covers every selected scenario declaring that point (including hidden scenarios), without itself selecting scenarios.
@@ -114,7 +114,7 @@ Comparison operates by ADR-015 value type without implicit coercion:
 - Evaluate every applicable assertion for a selected point independently of baseline differences. If the port record is usable but the asserted path is absent, report `mismatch` with a `missing` difference at that path — even when the path is also absent from the baseline.
 - An unselected scenario is not tested.
 - A root expectation must contain exactly the declared components; for a subtree expectation, sibling fields carried solely to locate the subtree are not assertions.
-- A direct `.error.message` selector is invalid when `messages` is `false`.
+- A direct `.error.message` selector is invalid when `messages` is `false`; a direct `.error.native` selector is invalid when `error_native` is `false`.
 - Original baseline, user expectation, and port observation always remain separate evidence sources. Never accept individual mismatches outside an approved contract.
 
 ### 3.7 Difference Reporting
@@ -127,7 +127,7 @@ Each difference entry contains `path`, `kind` (`type`, `value`, `missing`, `extr
 - Ordering of differences within a point: `result` first, then remaining components in declaration order.
 - Lists: report `length` differences first, then compare shared index positions.
 - Maps: report at most one `value` difference at the map node itself for either a required `key_order` difference or a difference beneath an entry lacking a unique canonical-key path (do not emit entry-level diagnostics for non-unique key entries; retain original records for review). Report other entry differences in `expected` order, followed by extra port entries in port order.
-- Return vs. error reports `error_kind` at `<point>:$.result` with `expected`/`actual` sides `"ok"` and `"error"` (as JSON text). Different error kinds and messages report at `<point>:$.result.error.kind` and `<point>:$.result.error.message`, respectively.
+- Return vs. error reports `error_kind` at `<point>:$.result` with `expected`/`actual` sides `"ok"` and `"error"` (as JSON text). Different error kinds and native error names report `error_kind` at `<point>:$.result.error.kind` and `<point>:$.result.error.native`, and different messages report `message` at `<point>:$.result.error.message` (in that order).
 
 ---
 
