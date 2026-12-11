@@ -75,7 +75,7 @@ An operation belongs to the protocol only when something outside the tool must i
 
 - **Framing:** Write one UTF-8 JSON object to stdin and close stdin; read one UTF-8 JSON object from stdout. Stderr is diagnostic only. The manifest schema version fixes the request and reply format.
 - **Request fields:** Requests carry `operation`, `session`, and the selected `unit` when applicable (`prepare` requires `unit`).
-  - `session` contains absolute paths `root` (repository root) and `out` (target workspace), plus opaque side IDs `original` and `target` whose meanings are pinned at enrollment ([State and Trust](state-and-trust.md)).
+  - `session` contains absolute paths `root` (repository root) and `out` (target workspace), plus opaque side IDs `original` and `target` whose meanings are pinned at enrollment ([State and Trust](state-and-trust.md)). The host passes them through and never requires a particular value.
   - `discover` receives the target before unit selection and may explicitly refuse it. Tools must never infer side IDs from driver names or languages. Operations receive the session's other side, making target-specific analysis legitimate.
 - **Reply & failure rules:** Successful process exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}` (for example, `unsupported-target`). Timeout, nonzero exit code, malformed JSON, or invalid reply payloads fail the operation immediately without fallback.
 
@@ -190,7 +190,9 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 - Hash JSON artifacts over the canonical text defined in ADR-015 item 9, and hash non-JSON files over their raw bytes.
 - A component's `{name, version, digest}` identity uses the declared driver `name` or the named component's map key. Compute its `digest` over the canonical JSON map from the component's listed `files` binding keys to their file digests (even when there is only one file), including both implementations and active extensions.
 - A verifier's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its components.verifiers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a verifier whose command, slots, inputs, extensions or files changed cannot satisfy a check approved for the old one.
-- Bind evidence to the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components.
+- Bind evidence by side:
+  - **Port evidence** binds the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components, plus the prepared artifacts it used.
+  - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, the selected engine's entry and `files` (the engine also runs the original side), and the scenario pool. It never binds the canonical manifest digest or any port-side binding, so editing port-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the port side.
 - Binding role names project as follows:
   - File bindings: `file.<key>`
   - Lock file bindings: `lock.<key>`

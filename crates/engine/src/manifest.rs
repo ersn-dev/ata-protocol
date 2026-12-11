@@ -69,7 +69,7 @@ pub(crate) struct Driver {
     command: Argv,
     /// Implementation and input `files` keys; their bytes bind the side's revision.
     files: BTreeSet<String>,
-    /// Input `lock_files` keys.
+    /// Input `lock_files` keys; on the original side their bytes bind the source revision.
     locks: BTreeSet<String>,
     /// Input prepared `artifacts` keys, resolved after `prepare` (port side only).
     artifacts: BTreeSet<String>,
@@ -203,10 +203,6 @@ impl Manifest {
             .map_err(|err| format!("original driver: {err}"))?;
         if !original.artifacts.is_empty() {
             return Err("original driver: inputs cannot name prepared artifacts".into());
-        }
-        // The baseline does not bind lock files yet, so the original driver cannot take any.
-        if !original.locks.is_empty() {
-            return Err("original driver: inputs cannot name lock_files".into());
         }
         let port = Driver::read(&drivers["port"], &directory, &files, &locks)
             .map_err(|err| format!("port driver: {err}"))?;
@@ -445,11 +441,16 @@ impl Manifest {
         Ok(())
     }
 
+    /// The baseline's source revision: original-side inputs only (tool protocol §5.3). No
+    /// manifest digest or port-side binding enters it, so port edits leave baselines valid.
     pub(crate) fn source_revision(&self, root: &Path, pool: &[u8]) -> Result<String, String> {
         let mut original = BTreeMap::new();
         hash_bindings(&mut original, &self.originals, Some(root), "original.")?;
         for key in &self.original.files {
             original.insert(format!("file.{key}"), byte_digest(&self.files[key])?);
+        }
+        for key in &self.original.locks {
+            original.insert(format!("lock.{key}"), byte_digest(&self.locks[key])?);
         }
         let mut revision = json!({"engine":"point/0", "driver":self.original.config_digest, "files":original, "scenario-pool":digest(pool)});
         if let Some(engine) = &self.engine {

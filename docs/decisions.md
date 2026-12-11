@@ -28,7 +28,7 @@ Append-only decision log for ATA.
 | [ADR-016](#adr-016) | Scenarios, observations and pool provenance | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-017](#adr-017) | Optional neutral interface description | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-018](#adr-018) | Tool manifests, operations and driver protocol | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
-| [ADR-019](#adr-019) | Repository state and decision trust | Accepted | [state-and-trust.md](spec/state-and-trust.md) |
+| [ADR-019](#adr-019) | Repository state and decision trust | Accepted | [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-020](#adr-020) | Compare observations under a migration contract | Accepted | [verification.md](spec/verification.md) |
 | [ADR-021](#adr-021) | Verification gate over bound evidence | Accepted | [verification.md](spec/verification.md) |
 | [ADR-022](#adr-022) | One kernel API | Accepted | [verification.md](spec/verification.md) |
@@ -151,10 +151,12 @@ Defines an optional canonical JSON IDL (`urn:ata-protocol:schema:idl:0`) for fun
 Standardizes `ata-tool.json` manifests, stdin/stdout operations (`discover`, `prepare`, optional `context`/`diagnose`/`plan`/`switch`), the Scenario Engine request/reply protocol, JSON-RPC 2.0 NDJSON drivers (`batch` and `sequence`), portable relative paths, and digest bindings over manifests, files, lock files, and `port_artifact`. Trade-off: bindings establish declared inputs without proving that an unconfined engine executed every call honestly without hidden retries.
 
 ### <a id="adr-019"></a>ADR-019: Repository state and decision trust
-- **Status:** Accepted (revised 2026-12-07)
-- **Spec:** [state-and-trust.md](spec/state-and-trust.md)
+- **Status:** Accepted (revised 2026-12-07, 2026-12-11)
+- **Spec:** [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md)
 
 Stores immutable canonical objects in `.ata/objects/` and a single HMAC-chained `.ata/log.jsonl` bound to an external local key, session digest, and durable head, requiring explicit user authorization for recovery and fresh baseline approval afterward. Rejects separate logs, in-place baseline replacement, treating recovery as approval, and committed keys; assumes local key/pin isolation when threat guarantees matter.
+
+Revised 2026-12-11 ([#37](https://github.com/ersn-dev/ata-protocol/issues/37)): a baseline binds an explicit list of original-side inputs: the original driver entry, its files and declared inputs including lock files, original-side extension bindings, the selected engine, and the scenario pool. The canonical manifest and every `files`/`lock_files` entry bind port evidence only, so port-side edits and additional targets leave baselines valid. Session side IDs are opaque `{plugin, role}` bindings, and a session pins one target. Rejects hashing a normalized source-only projection of the manifest (needs its own normalization rules and shifts when unrelated members move), and a `session:1` rename or multi-target session (a schema migration with no behavior it enables).
 
 ### <a id="adr-020"></a>ADR-020: Compare observations under a migration contract
 - **Status:** Accepted (revised 2026-12-07)
