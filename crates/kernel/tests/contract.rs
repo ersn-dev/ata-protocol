@@ -12,8 +12,8 @@ use ata_kernel::Kernel;
 use ata_types::api::*;
 use ata_types::json::{canonical_json, digest, serde_json::json};
 use ata_types::protocol::{
-    ComponentIdentity, EvidenceItem, EvidenceStatus, Recording, RoleError, RoleIdentity,
-    SourceRole, TargetRole, VerifierCheckRequest,
+    CheckerCheckRequest, ComponentIdentity, EvidenceItem, EvidenceStatus, Recording, RoleError,
+    RoleIdentity, SourceRole, TargetRole,
 };
 use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
 use ata_types::state::*;
@@ -336,7 +336,7 @@ enum Port {
     Crash,
 }
 
-type CheckResponder = Box<dyn FnMut(&VerifierCheckRequest) -> Result<EvidenceItem, RoleError>>;
+type CheckResponder = Box<dyn FnMut(&CheckerCheckRequest) -> Result<EvidenceItem, RoleError>>;
 
 struct Target {
     prepare_fails: Rc<Cell<bool>>,
@@ -346,9 +346,9 @@ struct Target {
     extra_port: Rc<RefCell<BTreeMap<(String, String), Observation>>>,
     port: Rc<RefCell<Port>>,
     run_calls: Rc<RefCell<Vec<Vec<String>>>>,
-    verifiers: Rc<RefCell<Vec<ComponentIdentity>>>,
-    verifiers_error: Rc<RefCell<Option<String>>>,
-    check_requests: Rc<RefCell<Vec<VerifierCheckRequest>>>,
+    checkers: Rc<RefCell<Vec<ComponentIdentity>>>,
+    checkers_error: Rc<RefCell<Option<String>>>,
+    check_requests: Rc<RefCell<Vec<CheckerCheckRequest>>>,
     run_check: Rc<RefCell<Option<CheckResponder>>>,
 }
 
@@ -469,19 +469,19 @@ impl TargetRole for Target {
         }
         Ok(out)
     }
-    fn verifiers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
-        if let Some(message) = self.verifiers_error.borrow().as_ref() {
+    fn checkers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
+        if let Some(message) = self.checkers_error.borrow().as_ref() {
             return Err(RoleError {
                 message: message.clone(),
             });
         }
-        Ok(self.verifiers.borrow().clone())
+        Ok(self.checkers.borrow().clone())
     }
     fn run_check(
         &mut self,
         _unit: String,
         _revision: String,
-        request: VerifierCheckRequest,
+        request: CheckerCheckRequest,
     ) -> Result<EvidenceItem, RoleError> {
         self.check_requests.borrow_mut().push(request.clone());
         if let Some(handler) = self.run_check.borrow_mut().as_mut() {
@@ -506,9 +506,9 @@ struct Harness {
     prepare_fails: Rc<Cell<bool>>,
     prepare_calls: Rc<Cell<usize>>,
     run_calls: Rc<RefCell<Vec<Vec<String>>>>,
-    verifiers: Rc<RefCell<Vec<ComponentIdentity>>>,
-    verifiers_error: Rc<RefCell<Option<String>>>,
-    check_requests: Rc<RefCell<Vec<VerifierCheckRequest>>>,
+    checkers: Rc<RefCell<Vec<ComponentIdentity>>>,
+    checkers_error: Rc<RefCell<Option<String>>>,
+    check_requests: Rc<RefCell<Vec<CheckerCheckRequest>>>,
     run_check: Rc<RefCell<Option<CheckResponder>>>,
     original_received: Rc<RefCell<Option<PointObservation>>>,
     scenario_change: Rc<Cell<ScenarioChange>>,
@@ -527,8 +527,8 @@ impl Harness {
         let prepare_fails = Rc::new(Cell::new(false));
         let prepare_calls = Rc::new(Cell::new(0));
         let run_calls = Rc::new(RefCell::new(Vec::new()));
-        let verifiers = Rc::new(RefCell::new(Vec::new()));
-        let verifiers_error = Rc::new(RefCell::new(None));
+        let checkers = Rc::new(RefCell::new(Vec::new()));
+        let checkers_error = Rc::new(RefCell::new(None));
         let check_requests = Rc::new(RefCell::new(Vec::new()));
         let run_check = Rc::new(RefCell::new(None));
         let original_received = Rc::new(RefCell::new(None));
@@ -549,8 +549,8 @@ impl Harness {
                 extra_port: extra_port.clone(),
                 port: port.clone(),
                 run_calls: run_calls.clone(),
-                verifiers: verifiers.clone(),
-                verifiers_error: verifiers_error.clone(),
+                checkers: checkers.clone(),
+                checkers_error: checkers_error.clone(),
                 check_requests: check_requests.clone(),
                 run_check: run_check.clone(),
             }),
@@ -571,8 +571,8 @@ impl Harness {
             prepare_fails,
             prepare_calls,
             run_calls,
-            verifiers,
-            verifiers_error,
+            checkers,
+            checkers_error,
             check_requests,
             run_check,
             original_received,
@@ -2427,8 +2427,8 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
             extra_port: h.extra_port.clone(),
             port: h.port.clone(),
             run_calls: h.run_calls.clone(),
-            verifiers: h.verifiers.clone(),
-            verifiers_error: h.verifiers_error.clone(),
+            checkers: h.checkers.clone(),
+            checkers_error: h.checkers_error.clone(),
             check_requests: h.check_requests.clone(),
             run_check: h.run_check.clone(),
         }),
@@ -2511,7 +2511,7 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
 
 fn policy_doc(version: u64, held_out: u64, checks: serde_json::Value) -> String {
     json!({
-        "schema": "urn:ata-protocol:schema:policy:0",
+        "schema": "urn:ata-protocol:schema:policy:1",
         "scope": UNIT,
         "version": version,
         "held_out": held_out,
@@ -2557,7 +2557,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
 
     // Wrong scope and invalid JSON are rejected.
     let bad_scope = json!({
-        "schema": "urn:ata-protocol:schema:policy:0",
+        "schema": "urn:ata-protocol:schema:policy:1",
         "scope": "other-unit",
         "version": 1
     })
@@ -2578,7 +2578,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
             .propose_policy(ProposePolicyRequest {
                 unit: UNIT.into(),
                 policy:
-                    r#"{"schema":"urn:ata-protocol:schema:policy:0","scope":"drafts","version":0}"#
+                    r#"{"schema":"urn:ata-protocol:schema:policy:1","scope":"drafts","version":0}"#
                         .into(),
                 reason: "bad version".into(),
             })
@@ -2594,13 +2594,13 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
         json!({
             "diff": {
                 "kind": "differential",
-                "verifier": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
+                "checker": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
                 "scenarios": "selection",
                 "bound": ["policy", "baseline-set"]
             },
             "audit": {
                 "kind": "x-audit",
-                "verifier": {"name": "auditor", "digest": digest("auditor-binary")},
+                "checker": {"name": "auditor", "digest": digest("auditor-binary")},
                 "scenarios": [multi_id()],
                 "bound": ["policy"]
             }
@@ -2726,7 +2726,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
         json!({
             "diff": {
                 "kind": "differential",
-                "verifier": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
+                "checker": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
                 "scenarios": [multi_id()],
                 "bound": ["policy"]
             }
@@ -2970,7 +2970,7 @@ fn held_out_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
             json!({
                 "bad": {
                     "kind": "differential",
-                    "verifier": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
+                    "checker": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
                     "scenarios": [missing_id],
                     "bound": ["policy"]
                 }
@@ -3264,7 +3264,7 @@ fn held_out_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied(
 #[test]
 fn configured_checks_verification_and_negative_controls() {
     let validator = evidence_validator();
-    let verifier_id = ComponentIdentity {
+    let checker_id = ComponentIdentity {
         name: "ext-diff".into(),
         version: "1.0.0".into(),
         digest: digest("ext-diff-binary"),
@@ -3277,7 +3277,7 @@ fn configured_checks_verification_and_negative_controls() {
             json!({
                 "diff-check": {
                     "kind": "differential",
-                    "verifier": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
+                    "checker": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
                     "scenarios": "selection",
                     "bound": bound
                 }
@@ -3285,10 +3285,10 @@ fn configured_checks_verification_and_negative_controls() {
         )
     };
 
-    // 1. Passing check with held_out > 0: verifier receives ALL eligible_ids, item stamped & redacted.
+    // 1. Passing check with held_out > 0: checker receives ALL eligible_ids, item stamped & redacted.
     let mut h = Harness::new();
     let baseline_digest = h.record().recorded.remove(0).baseline;
-    *h.verifiers.borrow_mut() = vec![verifier_id.clone()];
+    *h.checkers.borrow_mut() = vec![checker_id.clone()];
     let p1 = h
         .propose_policy(&make_policy(
             1,
@@ -3299,20 +3299,20 @@ fn configured_checks_verification_and_negative_controls() {
     h.approve(&p1);
     let prepared_digest = digest("prepared-target");
     {
-        let verifier = verifier_id.clone();
+        let checker = checker_id.clone();
         let prep = prepared_digest.clone();
         *h.run_check.borrow_mut() = Some(Box::new(move |req| {
             let mut bound = req.kernel_bound.clone();
             bound.insert("prepared.target".into(), prep.clone());
-            // Chatty verifier claim mentions every scenario id (including held-out!).
+            // Chatty checker claim mentions every scenario id (including held-out!).
             let claim = format!("verified scenarios {}", req.scenario_ids.join(", "));
             Ok(EvidenceItem {
-                schema: "urn:ata-protocol:schema:evidence:0".into(),
+                schema: "urn:ata-protocol:schema:evidence:1".into(),
                 check: Some(req.check.clone()),
                 kind: req.kind.clone(),
                 claim,
                 scenarios: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
-                verifier: verifier.clone(),
+                checker: checker.clone(),
                 bound,
                 status: EvidenceStatus::Pass,
             })
@@ -3325,7 +3325,7 @@ fn configured_checks_verification_and_negative_controls() {
     expected_ids.sort();
     assert_eq!(
         req.scenario_ids, expected_ids,
-        "verifier must receive full selection, never arm membership"
+        "checker must receive full selection, never arm membership"
     );
     let report_json = public_report_json(&h, &gate.event);
     assert!(validator.is_valid(&report_json));
@@ -3347,7 +3347,7 @@ fn configured_checks_verification_and_negative_controls() {
     {
         let mut h = Harness::new();
         let baseline_digest = h.record().recorded.remove(0).baseline;
-        *h.verifiers.borrow_mut() = vec![verifier_id.clone()];
+        *h.checkers.borrow_mut() = vec![checker_id.clone()];
         let p1 = h
             .propose_policy(&make_policy(
                 1,
@@ -3356,18 +3356,18 @@ fn configured_checks_verification_and_negative_controls() {
             ))
             .unwrap();
         h.approve(&p1);
-        let verifier = verifier_id.clone();
+        let checker = checker_id.clone();
         let prep = prepared_digest.clone();
         *h.run_check.borrow_mut() = Some(Box::new(move |req| {
             let mut bound = req.kernel_bound.clone();
             bound.insert("prepared.target".into(), prep.clone());
             Ok(EvidenceItem {
-                schema: "urn:ata-protocol:schema:evidence:0".into(),
+                schema: "urn:ata-protocol:schema:evidence:1".into(),
                 check: Some(req.check.clone()),
                 kind: req.kind.clone(),
                 claim: format!("failed on secret-claim-99 {}", req.scenario_ids[0]),
                 scenarios: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
-                verifier: verifier.clone(),
+                checker: checker.clone(),
                 bound,
                 status: EvidenceStatus::Fail,
             })
@@ -3406,7 +3406,7 @@ fn configured_checks_verification_and_negative_controls() {
     {
         let mut h = Harness::new();
         let baseline_digest = h.record().recorded.remove(0).baseline;
-        *h.verifiers.borrow_mut() = vec![verifier_id.clone()];
+        *h.checkers.borrow_mut() = vec![checker_id.clone()];
         let p1 = h
             .propose_policy(&make_policy(
                 1,
@@ -3429,7 +3429,7 @@ fn configured_checks_verification_and_negative_controls() {
         assert_zero_held_out_leak(&mut h, &baseline_digest, None, &err_gate, &["crashed on"]);
     }
 
-    // 4. target.prepare failing emits not-run item when verifier exists.
+    // 4. target.prepare failing emits not-run item when checker exists.
     h.prepare_fails.set(true);
     let prep_fail_gate = h.gate();
     assert!(!prep_fail_gate.event.passed);
@@ -3444,7 +3444,7 @@ fn configured_checks_verification_and_negative_controls() {
 
     // 5. Passing differential check NEVER clears a behavioral mismatch, and is still recorded!
     {
-        let verifier = verifier_id.clone();
+        let checker = checker_id.clone();
         *h.run_check.borrow_mut() = Some(Box::new(move |req| {
             let bound = req
                 .bound_keys
@@ -3452,12 +3452,12 @@ fn configured_checks_verification_and_negative_controls() {
                 .filter_map(|k| req.kernel_bound.get(k).map(|v| (k.clone(), v.clone())))
                 .collect();
             Ok(EvidenceItem {
-                schema: "urn:ata-protocol:schema:evidence:0".into(),
+                schema: "urn:ata-protocol:schema:evidence:1".into(),
                 check: Some(req.check.clone()),
                 kind: req.kind.clone(),
                 claim: "differential passed".into(),
                 scenarios: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
-                verifier: verifier.clone(),
+                checker: checker.clone(),
                 bound,
                 status: EvidenceStatus::Pass,
             })
@@ -3512,7 +3512,7 @@ fn configured_checks_verification_and_negative_controls() {
         |item| item.check = Some("other-check".into()),
         |item| item.check = None,
         |item| item.kind = "x-other".into(),
-        |item| item.verifier.digest = digest("tampered-verifier"),
+        |item| item.checker.digest = digest("tampered-checker"),
         |item| item.scenarios = digest("tampered-scenarios"),
         |item| {
             item.bound
@@ -3528,7 +3528,7 @@ fn configured_checks_verification_and_negative_controls() {
         |item| item.claim.clear(),
     ];
     for tamper in tampered_cases {
-        let verifier = verifier_id.clone();
+        let checker = checker_id.clone();
         *h.run_check.borrow_mut() = Some(Box::new(move |req| {
             let bound = req
                 .bound_keys
@@ -3536,12 +3536,12 @@ fn configured_checks_verification_and_negative_controls() {
                 .filter_map(|k| req.kernel_bound.get(k).map(|v| (k.clone(), v.clone())))
                 .collect();
             let mut item = EvidenceItem {
-                schema: "urn:ata-protocol:schema:evidence:0".into(),
+                schema: "urn:ata-protocol:schema:evidence:1".into(),
                 check: Some(req.check.clone()),
                 kind: req.kind.clone(),
                 claim: "ok".into(),
                 scenarios: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
-                verifier: verifier.clone(),
+                checker: checker.clone(),
                 bound,
                 status: EvidenceStatus::Pass,
             };
@@ -3561,22 +3561,22 @@ fn configured_checks_verification_and_negative_controls() {
         );
     }
 
-    // 8. Unknown verifier in policy.checks fails gate.
-    h.verifiers.borrow_mut().clear();
-    let unknown_verifier_gate = h.gate();
-    assert!(!unknown_verifier_gate.event.passed);
+    // 8. Unknown checker in policy.checks fails gate.
+    h.checkers.borrow_mut().clear();
+    let unknown_checker_gate = h.gate();
+    assert!(!unknown_checker_gate.event.passed);
     assert!(
-        unknown_verifier_gate
+        unknown_checker_gate
             .event
             .reasons
             .iter()
-            .any(|r| r.contains("unknown verifier"))
+            .any(|r| r.contains("unknown checker"))
     );
 
-    // 9. A verifier whose identity changed after approval is never run and fails the gate.
-    *h.verifiers.borrow_mut() = vec![ComponentIdentity {
+    // 9. A checker whose identity changed after approval is never run and fails the gate.
+    *h.checkers.borrow_mut() = vec![ComponentIdentity {
         digest: digest("always-pass-binary"),
-        ..verifier_id.clone()
+        ..checker_id.clone()
     }];
     h.check_requests.borrow_mut().clear();
     let swapped_gate = h.gate();
@@ -3584,8 +3584,8 @@ fn configured_checks_verification_and_negative_controls() {
     assert!(
         swapped_gate.event.reasons.iter().any(|r| r
             == &format!(
-                "check \"diff-check\" pins verifier \"ext-diff\" at {}, but the target declares {}",
-                verifier_id.digest,
+                "check \"diff-check\" pins checker \"ext-diff\" at {}, but the target declares {}",
+                checker_id.digest,
                 digest("always-pass-binary")
             )),
         "{:?}",

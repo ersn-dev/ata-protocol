@@ -3,8 +3,8 @@ use crate::{MANIFEST_FILE, Tool, wire};
 use ata_types::json::serde_json::json;
 use ata_types::scenario::Scenario;
 
+mod checkers;
 mod context;
-mod verifiers;
 
 #[test]
 fn draft_manifests_reject_invalid_commands_names_and_observations() {
@@ -149,7 +149,7 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
 }
 
 #[test]
-fn manifest_components_are_drivers_verifiers_and_extensions_only() {
+fn manifest_components_are_drivers_checkers_and_extensions_only() {
     let prototype = include_str!("../../../../tools/textkit-pyo3/ata-tool.json");
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);

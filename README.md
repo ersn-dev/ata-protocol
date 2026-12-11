@@ -116,7 +116,7 @@ ATA serves three kinds of users. For each, the table shows the goal, what works 
 |---|---|---|---|
 | **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works with a small harness that you or your agent write: see [Migrating one project today](#migrating-one-project-today). The agent loop, recording, comparison, and gate are ready. | [#38](https://github.com/ersn-dev/ata-protocol/issues/38) |
 | **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, drivers are referenced by path, and one manifest describes one source/target pair. | [#33](https://github.com/ersn-dev/ata-protocol/issues/33), [#37](https://github.com/ersn-dev/ata-protocol/issues/37), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
-| **Write a reusable component** | Write a driver, scenario generator, or verifier once and have unrelated tools reuse it. | Drivers, scenario engines, and verifiers work. Other tools reference them by path. Scenario generators are not supported yet. | [#46](https://github.com/ersn-dev/ata-protocol/issues/46), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
+| **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers, scenario engines, and checkers work. Other tools reference them by path. Scenario generators are not supported yet. | [#46](https://github.com/ersn-dev/ata-protocol/issues/46), [#47](https://github.com/ersn-dev/ata-protocol/issues/47) |
 
 Whatever you build, some things are not yours to change: comparison, contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
 
@@ -175,7 +175,7 @@ Everything specific to your tool stays inside these commands and your own code: 
 
 **3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Reuse [`drivers/python-function`](drivers/python-function/) (Python callables) or [`drivers/http-sequence`](drivers/http-sequence/) (stateful HTTP services), or write one for your target language; once written, it serves every tool for that language.
 
-**4. Optionally guide the agent.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `operations.plan`, a selected scenario engine, and `components.verifiers` (extra required checks such as a type checker) are also available.
+**4. Optionally guide the agent.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `operations.plan`, a selected scenario engine, and `components.checkers` (extra required checks such as a type checker) are also available.
 
 **5. Install and run.** Put the tool directory under `~/.config/ata/tools/<name>/` (or a directory listed in `ATA_TOOL_PATH`), then, in the repository to migrate:
 
@@ -248,7 +248,7 @@ The kernel works with scenarios, observations, contracts, and evidence; it knows
 | `context`, `plan` | Optional tool commands | — |
 | Drivers (one per side) | Required; reusable by path | Packaging and reuse across tools ([#47](https://github.com/ersn-dev/ata-protocol/issues/47)) |
 | Scenario engine | Optional | — |
-| Verifiers | Optional, required per check by the user's gate policy | — |
+| Checkers | Optional, required per check by the user's gate policy | — |
 | Scenario generators | Not supported | [#46](https://github.com/ersn-dev/ata-protocol/issues/46) |
 | `diagnose`, `switch` | Not supported | Under review ([#48](https://github.com/ersn-dev/ata-protocol/issues/48)) |
 
@@ -327,7 +327,7 @@ docs/               Specification, decisions, pitfalls, and project status
 
 ## Contributing
 
-The most valuable contributions often live outside this repository: a driver for a language, a scenario generator, a verifier, or an *X Anything* tool built on ATA. They test whether the infrastructure really is general, which the project's own examples cannot.
+The most valuable contributions often live outside this repository: a driver for a language, a scenario generator, a checker, or an *X Anything* tool built on ATA. They test whether the infrastructure really is general, which the project's own examples cannot.
 
 Inside this repository, see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [AGENTS.md](AGENTS.md) for checks and invariants.
 

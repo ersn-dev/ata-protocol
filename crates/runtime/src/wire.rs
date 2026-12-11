@@ -402,7 +402,7 @@ mod tests {
                 "propose_policy",
                 json!({
                     "unit": "calc",
-                    "policy": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"scope\":\"calc\",\"version\":1}",
+                    "policy": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"scope\":\"calc\",\"version\":1}",
                     "reason": "adopt gate policy",
                 }),
                 propose(&ProposeResponse {

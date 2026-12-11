@@ -47,7 +47,7 @@ use ledger::Ledger;
 use scope::{combined_plan, combined_scenarios, validate_contract_in_scope};
 
 /// Schema id of the gate report and evidence items.
-pub const EVIDENCE_SCHEMA: &str = "urn:ata-protocol:schema:evidence:0";
+pub const EVIDENCE_SCHEMA: &str = "urn:ata-protocol:schema:evidence:1";
 
 /// Supplies RFC 3339 UTC timestamps for logged events.
 pub trait Clock {

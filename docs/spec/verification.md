@@ -19,7 +19,7 @@ This specification defines cooperative scenario management, authoritative kernel
 
 | Responsibility | Authority |
 | --- | --- |
-| Scenario production | Anyone: ATA generators, the tool, the user, existing tests, real usage capture, fuzzers, or verifiers. |
+| Scenario production | Anyone: ATA generators, the tool, the user, existing tests, real usage capture, fuzzers, or checkers. |
 | Pool and provenance | ATA; every scenario carries its producer's identity, version, and seed. |
 | Selection | A project or user policy; the tool proposes, the user pins. |
 | Partition into visible and held-out | The kernel only, from a kernel-private secret seed, committing a digest of the held-out set. |
@@ -212,8 +212,8 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 
 ### 6.1 Gate Policy Document and Approval (`set-policy`)
 
-- A gate policy document (`urn:ata-protocol:schema:policy:0`) declares:
-  - `schema`: `"urn:ata-protocol:schema:policy:0"`
+- A gate policy document (`urn:ata-protocol:schema:policy:1`) declares:
+  - `schema`: `"urn:ata-protocol:schema:policy:1"`
   - `scope`: opaque unit ID; must equal the proposal scope and, at gate time, the gated scope.
   - `version`: positive integer (`>= 1`).
   - Optional `held_out`: non-negative integer count of scenarios to withhold (defaults to `0` when omitted or when no policy is active).
@@ -242,17 +242,17 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 
 ### 6.3 Evidence Items and Configured Checks
 
-- Gate input is a list of evidence items (`urn:ata-protocol:schema:evidence:0`), each carrying:
-  - `kind`, `claim` (descriptive, never executable policy), `scenarios` (addressing the canonical array of sorted distinct `scenario_id`s covered by the claim), `verifier`, `bound`, and `status`,
-  - Plus `check` on every item produced by an externally invoked verifier.
-- Resolve the `scenarios` scope, the verifier's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
+- Gate input is a list of evidence items (`urn:ata-protocol:schema:evidence:1`), each carrying:
+  - `kind`, `claim` (descriptive, never executable policy), `scenarios` (addressing the canonical array of sorted distinct `scenario_id`s covered by the claim), `checker`, `bound`, and `status`,
+  - Plus `check` on every item produced by an externally invoked checker.
+- Resolve the `scenarios` scope, the checker's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
 - The gate policy's `checks` map uses check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`) as keys. Each check entry specifies:
   - `kind`
-  - `verifier`: `{name, digest}`, the key under `components.verifiers` and the identity digest the user approves. The identity covers the verifier's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the verifier and the check fails; using a changed verifier requires a new policy revision. `version` is not pinned.
-  - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the verifier never reveal the held-out complement.
+  - `checker`: `{name, digest}`, the key under `components.checkers` and the identity digest the user approves. The identity covers the checker's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the checker and the check fails; using a changed checker requires a new policy revision. `version` is not pinned.
+  - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the checker never reveal the held-out complement.
   - `bound`: binding role keys ([Tool Protocol](tool-protocol.md)).
 - The host invokes each configured check once, stamps the resulting item's `check` field with its check ID, and records the result for that invocation.
-- Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, pinned `verifier` identity, `scenarios` scope, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
+- Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, pinned `checker` identity, `scenarios` scope, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
 - Items whose scope includes withheld scenarios follow the held-out publication rules in Section 6.5.
 - Report `pass`, `fail`, or `not-run` for configured checks.
 - Tool-specific evidence uses `x-` kinds and adds claims only, never comparison semantics or authority. `differential` denotes baseline comparison under the approved contract; an external claim of kind `differential` never substitutes for the kernel's own built-in comparison.
@@ -261,15 +261,15 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 
 - Invoke each check required by policy once using its pinned command and the one-shot operation command framing ([Tool Protocol](tool-protocol.md)).
 - Send on stdin:
-  - `schema`: `"urn:ata-protocol:schema:verifier-request:0"`
+  - `schema`: `"urn:ata-protocol:schema:checker-request:0"`
   - `check`: check ID
   - `kind`: check kind
-  - `verifier`: pinned `{name, version, digest}` identity
+  - `checker`: pinned `{name, version, digest}` identity
   - `scenario_ids`: authorized `scenario_id`s in canonical set order (never send arm/partition membership)
   - `bound`: required `bound` digest map
-  - `slots` and `bindings`: the verifier's configured slots and resolved bindings
+  - `slots` and `bindings`: the checker's configured slots and resolved bindings
 - The reply on stdout is `{"ok":{"claim":"…","status":"pass"}}` or status `"fail"`.
-- The host binds that single reply to this invocation's check ID, `kind`, `verifier` identity, scope digest, and input bindings. The invoked program cannot relabel its result; command errors fail the invocation and never satisfy the check.
+- The host binds that single reply to this invocation's check ID, `kind`, `checker` identity, scope digest, and input bindings. The invoked program cannot relabel its result; command errors fail the invocation and never satisfy the check.
 
 ### 6.5 Held-Out Publication
 

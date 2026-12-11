@@ -23,7 +23,7 @@ ATA has no releases yet. Only the latest commit on `main` is supported.
 - Producing a passing gate without the bound evidence: forged or replayed approvals, stale
   baselines, contracts or policies, or evidence that does not match its bindings.
 - Revealing withheld held-out scenarios or results through agent-facing views, logs, or files.
-- Satisfying a configured verifier check without running the pinned verifier.
+- Satisfying a configured checker check without running the pinned checker.
 - Bypassing state authentication, enrollment pinning, or the local authority directory.
 
 ## Out of scope

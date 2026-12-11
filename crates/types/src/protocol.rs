@@ -40,7 +40,7 @@ pub(crate) fn is_extension_member(name: &str) -> bool {
         .is_some_and(crate::scenario::is_name)
 }
 
-/// Identity of an external verification component (verifier or generator).
+/// Identity of an external verification component (checker or generator).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentIdentity {
     /// Component name matching the shared name pattern.
@@ -74,22 +74,22 @@ impl EvidenceStatus {
     }
 }
 
-/// One structured evidence item emitted by a configured verifier check.
+/// One structured evidence item emitted by a configured checker check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceItem {
-    /// Schema id (`urn:ata-protocol:schema:evidence:0`).
+    /// Schema id (`urn:ata-protocol:schema:evidence:1`).
     pub schema: String,
     /// Policy check name that requested this item, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<String>,
     /// Evidence kind (`"differential"` or an `x-` extension kind).
     pub kind: String,
-    /// Human-readable claim evaluated by the verifier.
+    /// Human-readable claim evaluated by the checker.
     pub claim: String,
     /// Digest of the scenarios covered by this item.
     pub scenarios: String,
-    /// Identity of the verifier that produced this item.
-    pub verifier: ComponentIdentity,
+    /// Identity of the checker that produced this item.
+    pub checker: ComponentIdentity,
     /// Artifact bindings attested by this evidence item.
     pub bound: BTreeMap<String, String>,
     /// Outcome status of the check.
@@ -103,16 +103,16 @@ impl EvidenceItem {
     }
 }
 
-/// Request sent by the kernel to execute a policy-configured verifier check.
+/// Request sent by the kernel to execute a policy-configured checker check.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifierCheckRequest {
+pub struct CheckerCheckRequest {
     /// Policy check name.
     pub check: String,
     /// Evidence kind required by the policy.
     pub kind: String,
-    /// Verifier name required by the policy.
-    pub verifier: String,
-    /// Scenario ids the verifier must evaluate.
+    /// Checker name required by the policy.
+    pub checker: String,
+    /// Scenario ids the checker must evaluate.
     pub scenario_ids: Vec<String>,
     /// Kernel-supplied artifact bindings (e.g., `policy`, `contract`, `baseline-set`).
     pub kernel_bound: BTreeMap<String, String>,
@@ -165,19 +165,19 @@ pub trait TargetRole {
         revision: String,
         scenarios: Vec<Scenario>,
     ) -> Result<ExecutionReply, RoleError>;
-    /// Declared verifier component identities available on this target.
-    fn verifiers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
+    /// Declared checker component identities available on this target.
+    fn checkers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
         Ok(Vec::new())
     }
-    /// Run a policy-configured verifier check at `revision`.
+    /// Run a policy-configured checker check at `revision`.
     fn run_check(
         &mut self,
         _unit: String,
         _revision: String,
-        _request: VerifierCheckRequest,
+        _request: CheckerCheckRequest,
     ) -> Result<EvidenceItem, RoleError> {
         Err(RoleError {
-            message: "target does not support configured verifier checks".into(),
+            message: "target does not support configured checker checks".into(),
         })
     }
 }

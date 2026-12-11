@@ -551,7 +551,7 @@
     },
     "report": {
       "$comment": "One evidence arm with diagnostic warnings; not a verdict.",
-      "$ref": "urn:ata-protocol:schema:evidence:0#/$defs/arm"
+      "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/arm"
     },
     "proposeRequest": {
       "type": "object",
@@ -587,7 +587,7 @@
         },
         "policy": {
           "type": "string",
-          "$comment": "Candidate gate policy document text (urn:ata-protocol:schema:policy:0)."
+          "$comment": "Candidate gate policy document text (urn:ata-protocol:schema:policy:1)."
         },
         "reason": {
           "type": "string"

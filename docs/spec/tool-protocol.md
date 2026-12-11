@@ -13,7 +13,7 @@ A tool is a logical unit defined by a manifest, not a single process. Its compon
 
 | Channel | Transport | Purpose |
 | --- | --- | --- |
-| Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, context contributions, diagnostics, planning, switching, and scenario engine / verifier invocations. Requires no JSON-RPC server or SDK. |
+| Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, context contributions, diagnostics, planning, switching, and scenario engine / checker invocations. Requires no JSON-RPC server or SDK. |
 | Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by a Scenario Engine for scenario execution (`batch` or `sequence`). This is engine–driver traffic, not kernel-to-plugin traffic. |
 | Agent front-end | MCP (Model Context Protocol) | Exposes read-only context (`ata_context`) and non-deciding migration operations to AI agents. Workflows may also call the public kernel and runtime APIs directly. |
 
@@ -32,14 +32,14 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
 | `operations` | Required `discover` and `prepare`; optional `context`, `diagnose`, `plan`, `switch`. Each entry declares its composition `mode` and how it runs. |
 | `components.drivers` | How to execute scenarios on `original` and `port`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the engine and driver) in addition to the shared component entry fields. |
-| `components.verifiers` | Named component entries for additional checks. A verifier cannot select scenarios, approve decisions, or issue verdicts. |
+| `components.checkers` | Named component entries for additional checks. A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `components.x-engines`, `components.x-engine` | Experimental: named execution implementations that replace the host's built-in engine, and the key of the selected one; specify both or neither. Not part of the stable tool model. |
 | `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring at most one final LF or CRLF. Use the exact same resolved executable for the check and subsequent calls. |
 
 ### 2.2 Component Entries and Bindings
 
-A tool author composes three kinds of parts: the tool itself (manifest and operations), reusable drivers, and optional verifiers. A value codec is driver-internal configuration selected through a driver slot (§5.1), not a component. Scenario production is open to any producer (ADR-026) and needs no manifest component.
+A tool author composes three kinds of parts: the tool itself (manifest and operations), reusable drivers, and optional checkers. A value codec is driver-internal configuration selected through a driver slot (§5.1), not a component. Scenario production is open to any producer (ADR-026) and needs no manifest component.
 
 Entries under `components` carry `version`, `command`, `files`, optional `inputs`, and optional `slots`:
 
@@ -51,7 +51,7 @@ Entries under `components` carry `version`, `command`, `files`, optional `inputs
 ### 2.3 Naming, Envelopes, and Value Encoding
 
 - Tool, component, slot, and binding names must match the whole pattern `^[a-z0-9][a-z0-9._-]*$`.
-- Versioned object envelopes permit `x-` extension members using the same name pattern after `x-` (`^x-[a-z0-9][a-z0-9._-]*$`). Named maps (such as `files` or `components.verifiers`) contain entries, not extension metadata. Extensions confer no authority.
+- Versioned object envelopes permit `x-` extension members using the same name pattern after `x-` (`^x-[a-z0-9][a-z0-9._-]*$`). Named maps (such as `files` or `components.checkers`) contain entries, not extension metadata. Extensions confer no authority.
 - Program data uses the canonical value encoding defined in ADR-015, not plain configuration JSON.
 - Readers must reject duplicate JSON object members and must support the ADR-015 nesting depth floor inside envelopes.
 
@@ -191,7 +191,7 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 - All digests use `sha256:` followed by 64 lowercase hexadecimal digits.
 - Hash JSON artifacts over the canonical text defined in ADR-015 item 9, and hash non-JSON files over their raw bytes.
 - A component's `{name, version, digest}` identity uses the declared driver `name` or the named component's map key. Compute its `digest` over the canonical JSON map from the component's listed `files` binding keys to their file digests (even when there is only one file), including both implementations and active extensions.
-- A verifier's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its components.verifiers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a verifier whose command, slots, inputs, extensions or files changed cannot satisfy a check approved for the old one.
+- A checker's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its components.checkers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a checker whose command, slots, inputs, extensions or files changed cannot satisfy a check approved for the old one.
 - Bind evidence by side:
   - **Port evidence** binds the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components, plus the prepared artifacts it used.
   - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, the selected engine's entry and `files` (the engine also runs the original side), and the scenario pool. It never binds the canonical manifest digest or any port-side binding, so editing port-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the port side.

@@ -31,7 +31,7 @@ in any language; each reads one JSON request on stdin and writes one JSON reply 
 | `operations.discover`, `operations.prepare` | Required, `{"mode": "own", "command": [...]}` |
 | `operations.context`, `operations.plan` | Optional, see step 6 |
 | `components.drivers.original`, `components.drivers.port` | Required: how each side executes scenarios |
-| `components.verifiers` | Optional: extra checks a gate policy can require |
+| `components.checkers` | Optional: extra checks a gate policy can require |
 | `files`, `lock_files` | Every file that affects execution or evidence, by binding name |
 | `x-scenario-pools` | Draft: unit → binding name of its scenario pool |
 | `x-original-files` | Draft: original source files that make up the baseline revision |
@@ -98,8 +98,8 @@ a list of calls.
 - `operations.context`: add hints to the context the agent reads through `ata_context`. Your
   contribution is stamped with your tool's name and cannot change ATA's own findings.
 - `operations.plan`: propose a porting plan; there is no standard plan language.
-- `components.verifiers`: an extra check, such as a type checker, that runs at the gate when the
-  user's gate policy requires it. The policy pins the verifier's identity digest, which covers
+- `components.checkers`: an extra check, such as a type checker, that runs at the gate when the
+  user's gate policy requires it. The policy pins the checker's identity digest, which covers
   its manifest entry and files, so changing either needs a new policy revision.
 
 None of these can approve a contract, mark a unit verified, or override a mismatch.

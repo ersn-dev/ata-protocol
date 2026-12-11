@@ -1,4 +1,4 @@
-//! Gate policies (ADR-029): held-out selection counts and required verifier checks.
+//! Gate policies (ADR-029): held-out selection counts and required checker checks.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +10,7 @@ use crate::scenario::is_name;
 use crate::value::safe_uint;
 
 /// Schema id of a gate policy document.
-pub const POLICY_SCHEMA: &str = "urn:ata-protocol:schema:policy:0";
+pub const POLICY_SCHEMA: &str = "urn:ata-protocol:schema:policy:1";
 
 /// Whether `key` is a valid evidence binding key (`manifest`, `contract`, `policy`,
 /// `baseline-set`, `port-artifact`, `scenario-pool`, or `(file|lock|prepared).<name>`).
@@ -25,7 +25,7 @@ pub fn is_binding_key(key: &str) -> bool {
         .is_some_and(is_name)
 }
 
-/// Scenario coverage required by a configured verifier check.
+/// Scenario coverage required by a configured checker check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckScenarios {
     /// Cover the gate's full scenario selection.
@@ -34,22 +34,22 @@ pub enum CheckScenarios {
     Explicit(Vec<String>),
 }
 
-/// The verifier a [`CheckPolicy`] requires, pinned by name and identity digest.
+/// The checker a [`CheckPolicy`] requires, pinned by name and identity digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PinnedVerifier {
-    /// Key under `components.verifiers`, matching the shared name pattern.
+pub struct PinnedChecker {
+    /// Key under `components.checkers`, matching the shared name pattern.
     pub name: String,
-    /// The verifier's identity digest; evidence from any other identity cannot satisfy the check.
+    /// The checker's identity digest; evidence from any other identity cannot satisfy the check.
     pub digest: String,
 }
 
-/// One required verifier check in a [`GatePolicy`].
+/// One required checker check in a [`GatePolicy`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckPolicy {
     /// Evidence kind (`"differential"` or an `x-` extension kind).
     pub kind: String,
-    /// Required verifier, pinned by name and identity digest.
-    pub verifier: PinnedVerifier,
+    /// Required checker, pinned by name and identity digest.
+    pub checker: PinnedChecker,
     /// Required scenario coverage for the check.
     pub scenarios: CheckScenarios,
     /// Required binding keys the evidence item must carry.
@@ -65,7 +65,7 @@ pub struct GatePolicy {
     pub version: u64,
     /// Number of scenarios held out from the visible pool (`0` when omitted).
     pub held_out: u64,
-    /// Required verifier checks keyed by check name.
+    /// Required checker checks keyed by check name.
     pub checks: BTreeMap<String, CheckPolicy>,
     canonical: Option<String>,
 }
@@ -119,7 +119,7 @@ impl GatePolicy {
             }
         }
         if members.get("schema").and_then(Json::as_str) != Some(POLICY_SCHEMA) {
-            return Err("schema must be urn:ata-protocol:schema:policy:0".into());
+            return Err("schema must be urn:ata-protocol:schema:policy:1".into());
         }
         let scope = members
             .get("scope")
@@ -166,7 +166,7 @@ fn parse_check(json: &Json) -> Result<CheckPolicy, String> {
         .as_object()
         .ok_or_else(|| "check policy must be an object".to_owned())?;
     for name in members.keys() {
-        if !matches!(name.as_str(), "kind" | "verifier" | "scenarios" | "bound")
+        if !matches!(name.as_str(), "kind" | "checker" | "scenarios" | "bound")
             && !is_extension_member(name)
         {
             return Err(format!("unexpected check member {name:?}"));
@@ -177,11 +177,11 @@ fn parse_check(json: &Json) -> Result<CheckPolicy, String> {
         .and_then(Json::as_str)
         .filter(|k| *k == "differential" || is_extension_member(k))
         .ok_or_else(|| "kind must be \"differential\" or an x- extension name".to_owned())?;
-    let verifier = members
-        .get("verifier")
-        .ok_or_else(|| "missing verifier".to_owned())
-        .and_then(parse_verifier)
-        .map_err(|reason| format!("verifier: {reason}"))?;
+    let checker = members
+        .get("checker")
+        .ok_or_else(|| "missing checker".to_owned())
+        .and_then(parse_checker)
+        .map_err(|reason| format!("checker: {reason}"))?;
     let scenarios = match members.get("scenarios") {
         Some(Json::String(s)) if s == "selection" => CheckScenarios::Selection,
         Some(Json::Array(items)) if !items.is_empty() => {
@@ -224,13 +224,13 @@ fn parse_check(json: &Json) -> Result<CheckPolicy, String> {
     }
     Ok(CheckPolicy {
         kind: kind.to_owned(),
-        verifier,
+        checker,
         scenarios,
         bound,
     })
 }
 
-fn parse_verifier(json: &Json) -> Result<PinnedVerifier, String> {
+fn parse_checker(json: &Json) -> Result<PinnedChecker, String> {
     let members = json
         .as_object()
         .ok_or_else(|| "must be an object with name and digest".to_owned())?;
@@ -249,7 +249,7 @@ fn parse_verifier(json: &Json) -> Result<PinnedVerifier, String> {
         .and_then(Json::as_str)
         .filter(|d| is_digest(d))
         .ok_or_else(|| "digest must be a sha256 digest".to_owned())?;
-    Ok(PinnedVerifier {
+    Ok(PinnedChecker {
         name: name.to_owned(),
         digest: digest.to_owned(),
     })
@@ -311,14 +311,14 @@ mod tests {
             "checks": {
                 "diff": {
                     "kind": "differential",
-                    "verifier": pin("external-diff"),
+                    "checker": pin("external-diff"),
                     "scenarios": "selection",
                     "bound": ["policy", "baseline-set", "prepared.target", "file.src", "lock.cargo"],
                     "x-note": "required"
                 },
                 "custom": {
                     "kind": "x-fuzz",
-                    "verifier": pin("fuzzer.v1"),
+                    "checker": pin("fuzzer.v1"),
                     "scenarios": [digest('a'), digest('b')],
                     "bound": ["manifest", "contract", "port-artifact", "scenario-pool"]
                 }
@@ -331,8 +331,8 @@ mod tests {
         assert_eq!(parsed.checks.len(), 2);
         assert_eq!(parsed.checks["diff"].scenarios, CheckScenarios::Selection);
         assert_eq!(
-            parsed.checks["diff"].verifier,
-            PinnedVerifier {
+            parsed.checks["diff"].checker,
+            PinnedChecker {
                 name: "external-diff".into(),
                 digest: digest('f')
             }
@@ -347,51 +347,51 @@ mod tests {
     fn invalid_policies_are_rejected_by_parser_and_schema() {
         let validator = schema_validator();
         let bad_cases = [
-            json!({"schema": "urn:ata-protocol:schema:policy:1", "scope": "u", "version": 1}),
+            json!({"schema": "urn:ata-protocol:schema:policy:0", "scope": "u", "version": 1}),
             json!({"schema": POLICY_SCHEMA, "scope": "", "version": 1}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 0}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": -1}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "held_out": -1}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "extra": true}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"BadName": {
-                "kind": "differential", "verifier": pin("v"), "scenarios": "selection", "bound": []
+                "kind": "differential", "checker": pin("v"), "scenarios": "selection", "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "unknown", "verifier": pin("v"), "scenarios": "selection", "bound": []
+                "kind": "unknown", "checker": pin("v"), "scenarios": "selection", "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": pin("BadVerifier"), "scenarios": "selection", "bound": []
+                "kind": "differential", "checker": pin("BadChecker"), "scenarios": "selection", "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": pin("v"), "scenarios": [], "bound": []
+                "kind": "differential", "checker": pin("v"), "scenarios": [], "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": pin("v"), "scenarios": [digest('a'), digest('a')], "bound": []
+                "kind": "differential", "checker": pin("v"), "scenarios": [digest('a'), digest('a')], "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": pin("v"), "scenarios": ["not-a-digest"], "bound": []
+                "kind": "differential", "checker": pin("v"), "scenarios": ["not-a-digest"], "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": pin("v"), "scenarios": "selection", "bound": ["unknown-key"]
+                "kind": "differential", "checker": pin("v"), "scenarios": "selection", "bound": ["unknown-key"]
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": pin("v"), "scenarios": "selection", "bound": ["policy", "policy"]
+                "kind": "differential", "checker": pin("v"), "scenarios": "selection", "bound": ["policy", "policy"]
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": pin("v"), "scenarios": "selection", "bound": [], "extra": 1
+                "kind": "differential", "checker": pin("v"), "scenarios": "selection", "bound": [], "extra": 1
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": "v", "scenarios": "selection", "bound": []
+                "kind": "differential", "checker": "v", "scenarios": "selection", "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": {"name": "v"}, "scenarios": "selection", "bound": []
+                "kind": "differential", "checker": {"name": "v"}, "scenarios": "selection", "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": {"name": "v", "digest": "sha256:ab"},
+                "kind": "differential", "checker": {"name": "v", "digest": "sha256:ab"},
                 "scenarios": "selection", "bound": []
             }}}),
             json!({"schema": POLICY_SCHEMA, "scope": "u", "version": 1, "checks": {"c": {
-                "kind": "differential", "verifier": {"name": "v", "digest": digest('f'), "version": "1"},
+                "kind": "differential", "checker": {"name": "v", "digest": digest('f'), "version": "1"},
                 "scenarios": "selection", "bound": []
             }}}),
         ];
@@ -405,11 +405,11 @@ mod tests {
 
         // Duplicate JSON keys rejected by strict parser.
         let dup =
-            r#"{"schema":"urn:ata-protocol:schema:policy:0","scope":"u","version":1,"version":2}"#;
+            r#"{"schema":"urn:ata-protocol:schema:policy:1","scope":"u","version":1,"version":2}"#;
         assert!(GatePolicy::parse(dup).is_err());
 
         // Unsafe integer rejected.
-        let huge = r#"{"schema":"urn:ata-protocol:schema:policy:0","scope":"u","version":9007199254740992}"#;
+        let huge = r#"{"schema":"urn:ata-protocol:schema:policy:1","scope":"u","version":9007199254740992}"#;
         assert!(GatePolicy::parse(huge).is_err());
     }
 }

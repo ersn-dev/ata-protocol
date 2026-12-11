@@ -170,7 +170,7 @@ def comparable_objects(evidence):
         if not name.startswith("objects/"):
             continue
         value = json.loads(content)
-        if isinstance(value, dict) and value.get("schema") == "urn:ata-protocol:schema:evidence:0":
+        if isinstance(value, dict) and value.get("schema") == "urn:ata-protocol:schema:evidence:1":
             del value["context"]
             # The report's digest (and therefore filename) also depends on its context.
             reports.append(json.dumps(value, sort_keys=True))

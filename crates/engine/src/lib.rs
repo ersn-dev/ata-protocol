@@ -41,8 +41,8 @@ use std::{path::PathBuf, sync::Arc};
 use ata_types::{
     json::serde_json::{Value as Json, json},
     protocol::{
-        ComponentIdentity, EvidenceItem, Recording, RoleError, RoleIdentity, SourceRole,
-        TargetRole, VerifierCheckRequest,
+        CheckerCheckRequest, ComponentIdentity, EvidenceItem, Recording, RoleError, RoleIdentity,
+        SourceRole, TargetRole,
     },
     scenario::{ExecutionReply, Scenario},
 };
@@ -258,15 +258,15 @@ impl TargetRole for ToolTarget {
         self.replay(unit, revision, &scenarios).map_err(failure)
     }
 
-    fn verifiers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
-        self.manifest.verifiers().map_err(failure)
+    fn checkers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
+        self.manifest.checkers().map_err(failure)
     }
 
     fn run_check(
         &mut self,
         unit: String,
         revision: String,
-        request: VerifierCheckRequest,
+        request: CheckerCheckRequest,
     ) -> Result<EvidenceItem, RoleError> {
         self.execute_check(unit, revision, &request)
             .map_err(failure)
@@ -333,7 +333,7 @@ impl ToolTarget {
         &self,
         unit: String,
         revision: String,
-        request: &VerifierCheckRequest,
+        request: &CheckerCheckRequest,
     ) -> Result<EvidenceItem, String> {
         let prepared = self
             .prepared
@@ -343,8 +343,8 @@ impl ToolTarget {
         self.ensure_revision(prepared)?;
         let item =
             self.manifest
-                .run_verifier(&unit, &self.session.out, &prepared.output, request)?;
-        // Reinspect the prebuilt workspace: a file added or changed during verifier
+                .run_checker(&unit, &self.session.out, &prepared.output, request)?;
+        // Reinspect the prebuilt workspace: a file added or changed during checker
         // execution invalidates the run, just as during replay.
         if self.inspect(unit)?.revision != prepared.revision {
             return Err("target revision changed after prepare".into());

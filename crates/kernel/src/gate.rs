@@ -8,7 +8,7 @@ use ata_types::json::{
     validate_plain,
 };
 use ata_types::policy::{CheckScenarios, GatePolicy};
-use ata_types::protocol::{ComponentIdentity, EvidenceItem, EvidenceStatus, VerifierCheckRequest};
+use ata_types::protocol::{CheckerCheckRequest, ComponentIdentity, EvidenceItem, EvidenceStatus};
 use ata_types::scenario::{
     ExecutionReply, PointObservation, Scenario, canonical_observation, is_name,
 };
@@ -346,35 +346,35 @@ impl Kernel {
         if policy.checks.is_empty() {
             return;
         }
-        let verifiers = match self.target.verifiers() {
+        let checkers = match self.target.checkers() {
             Ok(list) => list,
             Err(err) => {
                 if prepared {
-                    attempt.reason(role("target.verifiers", err).to_string());
+                    attempt.reason(role("target.checkers", err).to_string());
                 }
                 return;
             }
         };
-        let mut known_verifiers: BTreeMap<String, ComponentIdentity> = BTreeMap::new();
-        for identity in verifiers {
+        let mut known_checkers: BTreeMap<String, ComponentIdentity> = BTreeMap::new();
+        for identity in checkers {
             if !is_name(&identity.name)
                 || identity.version.is_empty()
                 || !is_digest(&identity.digest)
             {
                 if prepared {
                     attempt.reason(format!(
-                        "target declared invalid verifier identity {:?}",
+                        "target declared invalid checker identity {:?}",
                         identity.name
                     ));
                 }
                 return;
             }
-            if known_verifiers
+            if known_checkers
                 .insert(identity.name.clone(), identity)
                 .is_some()
             {
                 if prepared {
-                    attempt.reason("target declared duplicate verifier names");
+                    attempt.reason("target declared duplicate checker names");
                 }
                 return;
             }
@@ -407,21 +407,21 @@ impl Kernel {
                 && scenario_ids
                     .iter()
                     .any(|id| attempt.held_out_ids.contains(id));
-            let Some(expected_identity) = known_verifiers.get(&spec.verifier.name) else {
+            let Some(expected_identity) = known_checkers.get(&spec.checker.name) else {
                 if prepared {
                     attempt.reason(format!(
-                        "check {check_id:?} references unknown verifier {:?}",
-                        spec.verifier.name
+                        "check {check_id:?} references unknown checker {:?}",
+                        spec.checker.name
                     ));
                 }
                 continue;
             };
-            // Never run a verifier the approved policy does not pin: an edited command could pass.
-            if expected_identity.digest != spec.verifier.digest {
+            // Never run a checker the approved policy does not pin: an edited command could pass.
+            if expected_identity.digest != spec.checker.digest {
                 if prepared {
                     attempt.reason(format!(
-                        "check {check_id:?} pins verifier {:?} at {}, but the target declares {}",
-                        spec.verifier.name, spec.verifier.digest, expected_identity.digest
+                        "check {check_id:?} pins checker {:?} at {}, but the target declares {}",
+                        spec.checker.name, spec.checker.digest, expected_identity.digest
                     ));
                 }
                 continue;
@@ -440,7 +440,7 @@ impl Kernel {
                     kind: spec.kind.clone(),
                     claim: format!("target preparation failed before check {check_id:?} ran"),
                     scenarios: expected_scenarios_digest,
-                    verifier: expected_identity.clone(),
+                    checker: expected_identity.clone(),
                     bound: not_run_bound(),
                     status: EvidenceStatus::NotRun,
                 };
@@ -449,10 +449,10 @@ impl Kernel {
                 attempt.public_items.push(public_item);
                 continue;
             }
-            let request = VerifierCheckRequest {
+            let request = CheckerCheckRequest {
                 check: check_id.clone(),
                 kind: spec.kind.clone(),
-                verifier: spec.verifier.name.clone(),
+                checker: spec.checker.name.clone(),
                 scenario_ids,
                 kernel_bound: kernel_bound.clone(),
                 bound_keys: spec.bound.clone(),
@@ -474,7 +474,7 @@ impl Kernel {
                         kind: spec.kind.clone(),
                         claim: format!("check {check_id:?} did not complete: {}", err.message),
                         scenarios: expected_scenarios_digest,
-                        verifier: expected_identity.clone(),
+                        checker: expected_identity.clone(),
                         bound: not_run_bound(),
                         status: EvidenceStatus::NotRun,
                     };
@@ -498,7 +498,7 @@ impl Kernel {
                     let valid = item.schema == EVIDENCE_SCHEMA
                         && item.check.as_deref() == Some(check_id.as_str())
                         && item.kind == spec.kind
-                        && &item.verifier == expected_identity
+                        && &item.checker == expected_identity
                         && item.scenarios == expected_scenarios_digest
                         && !item.claim.is_empty()
                         && actual_keys == expected_keys
