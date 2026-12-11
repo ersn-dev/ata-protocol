@@ -435,6 +435,7 @@ fn node_text(node: &Selected) -> Option<String> {
         }
         Selected::Value(value) => Some(value.to_canonical_without_native()),
         Selected::Kind(kind) => Some(string(kind)),
+        Selected::Native(native) => native.as_deref().map(string),
         Selected::Message(message) => message.as_deref().map(string),
     }
 }
@@ -555,6 +556,13 @@ impl<'a, 'c> Comparison<'a, 'c> {
             (Selected::Kind(e), Selected::Kind(a)) if e != a => {
                 self.diff(DiffKind::ErrorKind, Some(string(e)), Some(string(a)));
             }
+            (Selected::Native(e), Selected::Native(a)) if e != a => {
+                self.diff(
+                    DiffKind::ErrorKind,
+                    e.as_deref().map(string),
+                    a.as_deref().map(string),
+                );
+            }
             (Selected::Message(e), Selected::Message(a)) if e != a => {
                 self.diff(
                     DiffKind::Message,
@@ -617,9 +625,6 @@ impl<'a, 'c> Comparison<'a, 'c> {
                     return;
                 }
                 let error = self.path.clone();
-                if self.exact && expected.native != actual.native {
-                    self.diff(DiffKind::Value, None, None);
-                }
                 if expected.kind != actual.kind {
                     self.path.push_str(".kind");
                     if !self.skip() {
@@ -627,6 +632,17 @@ impl<'a, 'c> Comparison<'a, 'c> {
                             DiffKind::ErrorKind,
                             Some(string(&expected.kind)),
                             Some(string(&actual.kind)),
+                        );
+                    }
+                }
+                self.at(&error);
+                if self.settings.error_native && expected.native != actual.native {
+                    self.path.push_str(".native");
+                    if !self.skip() {
+                        self.diff(
+                            DiffKind::ErrorKind,
+                            expected.native.as_deref().map(string),
+                            actual.native.as_deref().map(string),
                         );
                     }
                 }

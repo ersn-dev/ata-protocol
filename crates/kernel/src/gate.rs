@@ -1221,11 +1221,7 @@ fn canonicalize_replay_records(
     let mut first_filtered = true;
     for (index, record) in records.iter().enumerate() {
         let decoded = match record.get("schema") {
-            // The host vetted any prototype schema alias on receipt.
-            Some(schema) => PointObservation::from_json_with_schema(
-                record,
-                schema.as_str().ok_or("record schema must be a string")?,
-            ),
+            Some(_) => PointObservation::from_json(record, true),
             None => PointObservation::from_json(record, false),
         };
         let mut decoded = decoded.map_err(|err| err.to_string())?;
@@ -1252,4 +1248,41 @@ fn canonicalize_replay_records(
 
 fn serde_json_map() -> ata_types::json::serde_json::Map<String, Json> {
     ata_types::json::serde_json::Map::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_replay_records;
+    use ata_types::json::{canonical_json, serde_json::json};
+
+    #[test]
+    fn validate_replay_records_rejects_foreign_schema() {
+        let sid = format!("sha256:{}", "0".repeat(64));
+        let valid_with_schema = canonical_json(&json!([{
+            "schema": ata_types::scenario::SCHEMA,
+            "scenario_id": sid,
+            "point": "after-call",
+            "observation": {"result": {"ok": 1}}
+        }]))
+        .unwrap();
+        validate_replay_records(&valid_with_schema).unwrap();
+
+        let valid_without_schema = canonical_json(&json!([{
+            "scenario_id": sid,
+            "point": "after-call",
+            "observation": {"result": {"ok": 1}}
+        }]))
+        .unwrap();
+        validate_replay_records(&valid_without_schema).unwrap();
+
+        let foreign = canonical_json(&json!([{
+            "schema": "urn:ata-protocol:schema:scenario:foreign-0",
+            "scenario_id": sid,
+            "point": "after-call",
+            "observation": {"result": {"ok": 1}}
+        }]))
+        .unwrap();
+        let err = validate_replay_records(&foreign).unwrap_err();
+        assert!(err.contains("schema"), "{err}");
+    }
 }

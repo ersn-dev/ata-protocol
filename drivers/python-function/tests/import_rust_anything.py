@@ -39,7 +39,7 @@ from pathlib import Path
 import re
 import sys
 
-SCHEMA = "urn:ata-protocol:schema:scenario:draft-0"
+SCHEMA = "urn:ata-protocol:schema:scenario:0"
 POINT = "after-call"
 POST_COMPONENTS = ["result", "args_after", "stdout", "x-kwargs-after"]
 SAFE = 2**53 - 1
@@ -332,7 +332,7 @@ def error_parts(row):
 
 
 def error_kind(cls):
-    return "x-python-" + cls.encode("utf-8").hex()
+    return "error"
 
 
 def import_row(row):

@@ -30,7 +30,7 @@ tests on its own fixtures. Anything else is not claimed.
 These are gaps in the reference runtime, not changes to the accepted standard.
 
 - Tool manifests accept `urn:ata-protocol:schema:manifest:0` (with `draft-0` retained as a
-  transitional alias); some driver records still emit `urn:ata-protocol:schema:scenario:draft-0`.
+  transitional alias).
   Nonempty `required_commands` are not implemented. Draft configuration keys such as `x-env`
   affect execution in this implementation ([#33](https://github.com/ersn-dev/ata-protocol/issues/33), [#37](https://github.com/ersn-dev/ata-protocol/issues/37)). Scenario inputs come from the draft
   `x-scenario-pools` key ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `components.generators` is not a manifest member, while `components.checkers` runs policy-configured external checks under `urn:ata-protocol:schema:checker-request:0` ([#18](https://github.com/ersn-dev/ata-protocol/issues/18)).

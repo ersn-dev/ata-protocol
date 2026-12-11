@@ -1,5 +1,5 @@
 {
-  "$comment": "Selector parsing (ADR-020). `input` is a complete point-qualified selector, not JSON text. Reject `valid: false` cases; otherwise match the ordered `segments` below the point root and reproduce the input on rendering. A segment has one member: `component`, `member` (ok, error, kind or message), `index` (nonnegative safe integer), or `key` (canonical note-free ADR-015 JSON text).",
+  "$comment": "Selector parsing (ADR-020). `input` is a complete point-qualified selector, not JSON text. Reject `valid: false` cases; otherwise match the ordered `segments` below the point root and reproduce the input on rendering. A segment has one member: `component`, `member` (ok, error, kind, native or message), `index` (nonnegative safe integer), or `key` (canonical note-free ADR-015 JSON text).",
   "cases": [
     {
       "name": "point root",
@@ -18,6 +18,21 @@
         },
         {
           "member": "message"
+        }
+      ]
+    },
+    {
+      "name": "result error native",
+      "input": "done:$.result.error.native",
+      "segments": [
+        {
+          "component": "result"
+        },
+        {
+          "member": "error"
+        },
+        {
+          "member": "native"
         }
       ]
     },
@@ -113,6 +128,11 @@
     {
       "name": "index cannot follow error kind",
       "input": "done:$.result.error.kind[0]",
+      "valid": false
+    },
+    {
+      "name": "index cannot follow error native",
+      "input": "done:$.result.error.native[0]",
       "valid": false
     },
     {

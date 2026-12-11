@@ -207,15 +207,16 @@ impl Install {
     }
 }
 
-/// Approve a rule-free contract for `unit` that compares error kinds but not messages.
+/// Approve a rule-free contract for `unit` that compares error kinds, not native names or
+/// CPython message text.
 fn approve_kind_only_contract(kernel: &mut Kernel, unit: &str) {
     let api: &mut dyn UserDecisionApi = kernel;
-    // CPython's exception message text varies by version and is not the Go port's contract.
+    // CPython's exception message text and Go's native error names are not the Go port's contract.
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": unit,
         "version": 1,
-        "compare": {"key_order": true, "messages": false},
+        "compare": {"key_order": true, "messages": false, "error_native": false},
         "rules": {}
     });
     let proposal = api
@@ -261,6 +262,21 @@ fn textkit_go_port_gates_and_mutant_is_caught() {
     );
     let baseline = go.baseline(unit("textkit")).unwrap();
     assert_eq!(baseline.observations.len(), rows);
+
+    // Without relaxing error_native, the Go port's "*main.pyErr" fails on Python's "ValueError".
+    let strict = go.compare(unit("textkit")).unwrap();
+    assert!(
+        strict.report.points.iter().any(|point| {
+            point.outcomes.iter().any(|outcome| {
+                outcome
+                    .differences
+                    .iter()
+                    .any(|diff| diff.path == "after-call:$.result.error.native")
+            })
+        }),
+        "expected default error_native: true to catch ValueError vs *main.pyErr"
+    );
+
     for id in ["textkit", "textkit-hidden"] {
         approve_kind_only_contract(&mut go, id);
     }

@@ -39,14 +39,22 @@ impl Kernel {
             .as_ref()
             .map_or(CompareSettings::default(), |p| p.compare);
         review.push(format!(
-            "compare settings: key_order {} -> {}, messages {} -> {}",
-            old.key_order, settings.key_order, old.messages, settings.messages
+            "compare settings: key_order {} -> {}, messages {} -> {}, error_native {} -> {}",
+            old.key_order,
+            settings.key_order,
+            old.messages,
+            settings.messages,
+            old.error_native,
+            settings.error_native
         ));
         if old.key_order && !settings.key_order {
             review.push("relaxed: map key order is no longer compared".into());
         }
         if old.messages && !settings.messages {
             review.push("relaxed: error messages are no longer compared".into());
+        }
+        if old.error_native && !settings.error_native {
+            review.push("relaxed: native error names are no longer compared".into());
         }
         let before: BTreeMap<&str, &Rule> = prior
             .iter()

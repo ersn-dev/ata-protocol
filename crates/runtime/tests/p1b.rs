@@ -486,7 +486,7 @@ fn p1b_e1_through_e6_wrong_ports_are_rejected_with_exact_locations() {
         &g1,
         &ids["err_val"],
         "after-call",
-        "after-call:$.result.error.kind",
+        "after-call:$.result.error.native",
         Category::Preserve,
         DiffKind::ErrorKind,
     );

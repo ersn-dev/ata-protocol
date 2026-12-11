@@ -294,10 +294,6 @@ class DriverTest(unittest.TestCase):
         return result["failures"][0]["reason"]
 
 
-def kind(label):
-    return "x-python-" + label.encode().hex()
-
-
 class ProtocolTest(DriverTest):
     def test_batch_wire_transcript(self):
         fixture = Path(__file__).resolve().parent / "fixtures" / "driver-session"
@@ -431,7 +427,7 @@ class ProtocolTest(DriverTest):
         self.assertEqual([o["scenario_id"] for o in result["observations"]], [digest(i) for i in range(3)])
         oks = [o["observation"]["result"]["ok"] for o in result["observations"]]
         self.assertEqual(oks, [pid, 3, pid])
-        self.assertEqual(result["observations"][0]["schema"], "urn:ata-protocol:schema:scenario:draft-0")
+        self.assertEqual(result["observations"][0]["schema"], "urn:ata-protocol:schema:scenario:0")
 
     def test_scenario_id_is_echoed(self):
         self.initialize()
@@ -482,7 +478,7 @@ class CallTest(DriverTest):
     def test_exception_is_an_observation_with_effects(self):
         obs = self.observe(call("mutate_then_raise", [[0]], components=self.ALL))
         self.assertEqual(
-            obs["result"], {"error": {"kind": kind("ValueError"), "message": "bad", "native": "ValueError"}}
+            obs["result"], {"error": {"kind": "error", "message": "bad", "native": "ValueError"}}
         )
         self.assertEqual(obs["args_after"], [[0, 2]])
         self.assertEqual(obs["stdout"], {"$bytes": "YmVmb3JlCg=="})
@@ -490,9 +486,53 @@ class CallTest(DriverTest):
     def test_custom_and_system_exit(self):
         obs = self.observe(call("custom"))
         self.assertEqual(obs["result"]["error"]["native"], "sample.Custom")
-        self.assertEqual(obs["result"]["error"]["kind"], kind("sample.Custom"))
+        self.assertEqual(obs["result"]["error"]["kind"], "error")
         obs = self.observe(call("exits"))
-        self.assertEqual(obs["result"]["error"]["kind"], kind("SystemExit"))
+        self.assertEqual(obs["result"]["error"]["kind"], "error")
+        self.assertEqual(obs["result"]["error"]["native"], "SystemExit")
+
+    def test_custom_codec_can_emit_extension_error_kind(self):
+        custom_codec = os.path.join(self.tmp.name, "custom_kind_codec.py")
+        with open(custom_codec, "w", encoding="utf-8") as f:
+            f.write(
+                "import ata_python_function_codec as _default\n"
+                "to_value = _default.to_value\n"
+                "from_value = _default.from_value\n"
+                "def error_kind(exc):\n"
+                "    return 'x-custom' if type(exc).__name__ == 'Custom' else 'error'\n"
+            )
+        session = Session(self.tmp.name)
+        self.addCleanup(session.close)
+        init = session.request(
+            "initialize",
+            {
+                "protocols": ["ata-driver/0"],
+                "side": "original",
+                "root": DRIVER_DIR,
+                "slots": {
+                    "module": "sample",
+                    "import_root": os.path.relpath(self.tmp.name, DRIVER_DIR),
+                    "value_codec": "value-codec",
+                },
+                "bindings": {
+                    "files": {"python-function": DRIVER, "value-codec": custom_codec},
+                    "lock_files": {},
+                    "artifacts": {},
+                },
+            },
+        )
+        self.assertIn("result", init, init)
+        reply = session.request("execute", {"scenarios": [{"scenario_id": digest(0), "body": call("custom")}]})
+        obs = reply["result"]["observations"][0]["observation"]
+        self.assertEqual(obs["result"]["error"], {"kind": "x-custom", "message": "x", "native": "sample.Custom"})
+
+    def test_function_call_conformance_invalid_calls_are_failures(self):
+        repo_root = Path(DRIVER_DIR).resolve().parents[1]
+        cases = json.loads((repo_root / "conformance" / "function-call" / "cases.json").read_text(encoding="utf-8"))
+        for vector in cases["calls"]:
+            if not vector["valid"]:
+                with self.subTest(vector["name"]):
+                    self.assertTrue(self.fails(vector["body"]))
 
     def test_kwargs_after(self):
         obs = self.observe(call("touch", kwargs={"opts": {"$map": []}}, components=("result", "x-kwargs-after")))
@@ -706,9 +746,9 @@ class RustAnythingCodecTest(DriverTest):
         legacy = {"$x-rust-anything-tuple": [{"$float": 1e300}]}
         self.assertIn("beyond 2^53-1", self.fails(call("echo", [legacy])))
 
-    def test_error_kind_is_class_name(self):
+    def test_error_kind_is_neutral_and_native_is_class_name(self):
         error = self.observe(call("custom"))["result"]["error"]
-        self.assertEqual((error["kind"], error["native"]), (kind("Custom"), "sample.Custom"))
+        self.assertEqual((error["kind"], error["native"]), ("error", "sample.Custom"))
 
     def test_distinct_nan_objects_in_a_set_are_unrepresentable(self):
         self.assertIn("encode as", self.fails(call("nan_set")))
