@@ -35,7 +35,7 @@ pub(crate) enum Command {
     /// Record baselines, for all discovered units if none are specified. Replacements and
     /// first publications after recovery are staged as proposals for `decide`.
     Record { units: Vec<String> },
-    /// Scaffold a port in the target workspace.
+    /// List the port files of a unit in the target workspace.
     Scaffold { unit: String },
     /// Build and compare the port against the recorded baseline.
     Verify { unit: String },

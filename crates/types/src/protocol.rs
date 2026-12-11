@@ -165,7 +165,7 @@ pub trait TargetRole {
     /// The selected target's identity and required capabilities.
     fn identity(&self) -> RoleIdentity;
 
-    /// Create only missing files and list the unit's files relative to `out`.
+    /// List the unit's port files, relative to `out`, without creating any.
     fn scaffold(&mut self, unit: String) -> Result<Vec<String>, RoleError>;
     /// The target revision of one unit.
     fn revision(&mut self, unit: String) -> Result<String, RoleError>;

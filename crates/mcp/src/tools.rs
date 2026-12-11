@@ -59,7 +59,10 @@ impl Tool {
                 "Record the named units, or all discovered units if omitted.",
                 object(json!({"units":{"type":"array", "items":string()}}), &[]),
             ),
-            Self::Scaffold => ("Scaffold a target unit.", unit()),
+            Self::Scaffold => (
+                "List the port files of a unit in the target workspace; creates no files.",
+                unit(),
+            ),
             Self::Verify => (
                 "Replay a unit's baseline and report any differences.",
                 unit(),
