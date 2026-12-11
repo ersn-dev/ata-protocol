@@ -89,6 +89,10 @@ pub struct AgentOutcome {
     pub instruction_digest: String,
     /// Launcher diagnostics, not verification evidence.
     pub stderr: Vec<u8>,
+    /// Whether `stderr` is only the tail of what the launcher wrote.
+    pub stderr_truncated: bool,
+    /// Bytes written to stderr that `stderr` no longer holds.
+    pub stderr_dropped_bytes: u64,
 }
 
 /// Build the canonical `ata.agent-invoke/0` request and instruction digest for a task.

@@ -343,7 +343,7 @@ impl Manifest {
             operation,
             request,
             timeout,
-            matches!(operation, "plan" | "context").then_some(contribution::MAX_REPLY_BYTES),
+            operation::MAX_REPLY_BYTES,
         )?;
         let reply = reply(operation, &output)?;
         validate_plain(&reply)?;
@@ -573,7 +573,7 @@ impl Manifest {
             "checker",
             req,
             OPERATION_TIMEOUT,
-            Some(contribution::MAX_REPLY_BYTES),
+            operation::MAX_REPLY_BYTES,
         )?;
         let ok = reply("checker", &output)?;
         validate_plain(&ok)?;

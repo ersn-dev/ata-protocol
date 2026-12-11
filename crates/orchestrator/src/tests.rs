@@ -213,6 +213,8 @@ impl AgentInvoker for ScriptedAgent {
             result: InvocationResult::BadResult,
             instruction_digest: String::new(),
             stderr: vec![],
+            stderr_truncated: false,
+            stderr_dropped_bytes: 0,
         })
     }
 }

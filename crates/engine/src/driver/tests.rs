@@ -245,3 +245,83 @@ fn function_driver_preserves_deep_arguments_and_rejects_truncated_execution() {
     );
     client.finish().unwrap();
 }
+
+#[cfg(unix)]
+mod process_tree {
+    use super::*;
+    use crate::process::dead_soon;
+
+    /// A driver that negotiates, then misbehaves in `mode` after the first request following
+    /// `initialize`. It leaves a stdout-holding `sleep` descendant and records its PID.
+    fn misbehaving(dir: &Path, mode: &str) -> Result<Client, String> {
+        let script = dir.join("driver.py");
+        fs::write(
+            &script,
+            r#"
+import json, subprocess, sys, time
+mode, pidfile = sys.argv[1], sys.argv[2]
+sleeper = subprocess.Popen(["sleep", "30"])
+open(pidfile, "w").write(str(sleeper.pid))
+initialize = json.loads(sys.stdin.readline())
+print(json.dumps({"jsonrpc": "2.0", "id": initialize["id"], "result": {
+    "protocol": "ata-driver/0", "name": "peer", "version": "1",
+    "execution": "batch", "observations": ["result"],
+}}), flush=True)
+request = json.loads(sys.stdin.readline())
+if mode == "oversized":
+    sys.stdout.write("x" * (16 * 1024 * 1024 + 1))
+    sys.stdout.flush()
+    time.sleep(30)
+print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": None}), flush=True)
+if mode == "hang":
+    time.sleep(30)
+"#,
+        )
+        .unwrap();
+        let mut client = Client::start_with_timeout(
+            python(&script).arg(mode).arg(dir.join("pid")),
+            Duration::from_millis(1500),
+        )?;
+        client.initialize(
+            "port",
+            dir,
+            json!({}),
+            json!({}),
+            "peer",
+            "1",
+            "batch",
+            &["result".to_owned()],
+        )?;
+        Ok(client)
+    }
+
+    fn pid(dir: &Path) -> String {
+        fs::read_to_string(dir.join("pid")).unwrap()
+    }
+
+    #[test]
+    fn finish_success_kills_a_leftover_descendant() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = misbehaving(dir.path(), "exit").unwrap();
+        client.finish().unwrap();
+        assert!(dead_soon(&pid(dir.path())));
+    }
+
+    #[test]
+    fn finish_timeout_kills_the_descendant() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = misbehaving(dir.path(), "hang").unwrap();
+        let err = client.finish().unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(dead_soon(&pid(dir.path())));
+    }
+
+    #[test]
+    fn oversized_driver_line_fails_and_kills_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut client = misbehaving(dir.path(), "oversized").unwrap();
+        let err = client.call("execute", json!({}), Ok).unwrap_err();
+        assert!(err.contains("exceeds 16777216 bytes"), "{err}");
+        assert!(dead_soon(&pid(dir.path())));
+    }
+}

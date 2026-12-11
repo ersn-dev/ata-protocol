@@ -3,15 +3,13 @@ use std::{
     io::{self, Read, Write},
     num::NonZeroU32,
     path::PathBuf,
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{Arc, Mutex},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
-#[cfg(unix)]
-use std::os::unix::process::CommandExt as _;
-
+use ata_engine::ProcessTree;
 use ata_orchestrator::{
     AgentError, AgentInvoker, AgentOutcome, AgentTask, InvocationResult, InvokeRequest, McpLaunch,
     invoke_request, parse_invoke_reply,
@@ -38,6 +36,11 @@ impl CommandAgent {
     }
 }
 
+/// Agent stdout bound; an agent reply is one small JSON object. Non-normative.
+const MAX_STDOUT_BYTES: usize = 1024 * 1024;
+/// Agent stderr bytes kept (the tail); the pipe is still drained to the end. Non-normative.
+const STDERR_TAIL_BYTES: usize = 64 * 1024;
+
 impl AgentInvoker for CommandAgent {
     fn invoke(&mut self, task: AgentTask) -> Result<AgentOutcome, AgentError> {
         let (program, args) = self.argv.split_first().ok_or_else(|| AgentError {
@@ -53,8 +56,6 @@ impl AgentInvoker for CommandAgent {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(unix)]
-        command.process_group(0);
 
         let InvokeRequest {
             json: request,
@@ -62,119 +63,125 @@ impl AgentInvoker for CommandAgent {
         } = invoke_request(task, self.mcp.clone(), self.deadline_s)?;
         let timeout = Duration::from_secs(self.deadline_s.get().into());
         let start = Instant::now();
-        let mut child = command.spawn()?;
-        let mut stdin = child.stdin.take().expect("piped stdin");
+        let mut tree = ProcessTree::spawn(&mut command)?;
+        let mut stdin = tree.stdin.take().expect("piped stdin");
         let input = thread::spawn(move || match stdin.write_all(request.as_bytes()) {
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
             result => result,
         });
-        let stdout = Capture::start(child.stdout.take().expect("piped stdout"));
-        let stderr = Capture::start(child.stderr.take().expect("piped stderr"));
+        let stdout = Capture::start(
+            tree.stdout.take().expect("piped stdout"),
+            Keep::Head(MAX_STDOUT_BYTES),
+        );
+        let stderr = Capture::start(
+            tree.stderr.take().expect("piped stderr"),
+            Keep::Tail(STDERR_TAIL_BYTES),
+        );
+        // The tree is killed when the leader exits, on timeout, on overflow, and on any error
+        // return below (drop), so no pipe outlives this call.
+        let mut overflow = false;
         let status = loop {
-            let time_left = timeout.saturating_sub(start.elapsed());
-            if time_left.is_zero() {
-                terminate(&mut child)?;
+            if stdout.state.lock().unwrap().dropped > 0 {
+                overflow = true;
+                tree.terminate()?;
                 break None;
             }
-            // Do not reap the leader while an inherited pipe is still open.
-            // Its PID holds the group identity for timeout cleanup.
-            if input.is_finished() && stdout.worker.is_finished() && stderr.worker.is_finished() {
-                match child.try_wait() {
-                    Ok(Some(status)) => break Some(status),
-                    Ok(None) => {}
-                    Err(error) => {
-                        terminate(&mut child)?;
-                        return Err(error.into());
-                    }
-                }
+            let time_left = timeout.saturating_sub(start.elapsed());
+            if time_left.is_zero() {
+                tree.terminate()?;
+                break None;
+            }
+            if let Some(status) = tree.try_finish()? {
+                break Some(status);
             }
             thread::sleep(time_left.min(Duration::from_millis(5)));
         };
-        let timed_out = status.is_none();
-        if !timed_out {
+        let timed_out = status.is_none() && !overflow;
+        if status.is_some() {
             input.join().expect("stdin worker panicked")?;
         }
         let stdout = stdout.finish(timed_out)?;
+        let stderr = stderr.finish(timed_out)?;
+        let overflow = overflow || stdout.dropped > 0;
         let result = match status {
+            _ if overflow => InvocationResult::BadResult,
             None => InvocationResult::Timeout,
             Some(status) if !status.success() => InvocationResult::Exit(status.code()),
-            Some(_) => parse_invoke_reply(stdout).unwrap_or(InvocationResult::BadResult),
+            Some(_) => parse_invoke_reply(stdout.bytes).unwrap_or(InvocationResult::BadResult),
         };
         Ok(AgentOutcome {
             result,
             instruction_digest,
-            stderr: stderr.finish(timed_out)?,
+            stderr: stderr.bytes,
+            stderr_truncated: stderr.dropped > 0,
+            stderr_dropped_bytes: stderr.dropped,
         })
     }
 }
 
-fn terminate(child: &mut Child) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use rustix::{
-            io::Errno,
-            process::{Pid, Signal, kill_process_group},
-        };
-        let group = Pid::from_child(child);
-        match kill_process_group(group, Signal::KILL) {
-            Ok(()) | Err(Errno::SRCH) => {}
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(error.into());
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        if child.try_wait()?.is_none() {
-            child.kill()?;
-        }
-    }
-    // Only the direct child is ours to reap on portable Unix. Orphaned
-    // descendants that stayed in the group were signalled above.
-    child.wait()?;
-    Ok(())
+/// Which end of a stream a [`Capture`] keeps once it reaches its bound.
+#[derive(Clone, Copy)]
+enum Keep {
+    Head(usize),
+    Tail(usize),
+}
+
+#[derive(Default)]
+struct Captured {
+    bytes: Vec<u8>,
+    /// Bytes read but not kept.
+    dropped: u64,
 }
 
 struct Capture {
-    bytes: Arc<Mutex<Option<Vec<u8>>>>,
+    state: Arc<Mutex<Captured>>,
     worker: JoinHandle<io::Result<()>>,
 }
 
 impl Capture {
-    fn start(mut pipe: impl Read + Send + 'static) -> Self {
-        let bytes = Arc::new(Mutex::new(Some(Vec::new())));
-        let output = Arc::clone(&bytes);
+    fn start(mut pipe: impl Read + Send + 'static, keep: Keep) -> Self {
+        let state = Arc::new(Mutex::new(Captured::default()));
+        let output = Arc::clone(&state);
         let worker = thread::spawn(move || {
             let mut buf = [0; 8192];
             loop {
                 match pipe.read(&mut buf) {
                     Ok(0) => return Ok(()),
-                    Ok(n) => match output.lock().unwrap().as_mut() {
-                        Some(bytes) => bytes.extend_from_slice(&buf[..n]),
-                        None => return Ok(()),
-                    },
+                    Ok(n) => {
+                        let mut state = output.lock().unwrap();
+                        match keep {
+                            Keep::Head(limit) => {
+                                let room = limit.saturating_sub(state.bytes.len()).min(n);
+                                state.bytes.extend_from_slice(&buf[..room]);
+                                state.dropped += (n - room) as u64;
+                                if state.dropped > 0 {
+                                    // The caller kills the group; stop reading.
+                                    return Ok(());
+                                }
+                            }
+                            Keep::Tail(limit) => {
+                                state.bytes.extend_from_slice(&buf[..n]);
+                                let excess = state.bytes.len().saturating_sub(limit);
+                                state.bytes.drain(..excess);
+                                state.dropped += excess as u64;
+                            }
+                        }
+                    }
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                     Err(err) => return Err(err),
                 }
             }
         });
-        Self { bytes, worker }
+        Self { state, worker }
     }
 
-    fn finish(self, timed_out: bool) -> io::Result<Vec<u8>> {
-        // A process outside the group (or a Windows descendant) may keep
+    fn finish(self, timed_out: bool) -> io::Result<Captured> {
+        // A process outside the group (or a Windows descendant outside the job) may keep
         // a pipe open. Do not wait indefinitely for it after a timeout.
         if !timed_out {
             self.worker.join().expect("output worker panicked")?;
         }
-        Ok(self
-            .bytes
-            .lock()
-            .unwrap()
-            .take()
-            .expect("capture collected once"))
+        Ok(std::mem::take(&mut *self.state.lock().unwrap()))
     }
 }
 
@@ -267,7 +274,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn launcher_timeout_kills_group_when_exited_leader_left_a_descendant() {
+    fn launcher_exit_kills_group_when_exited_leader_left_a_descendant() {
         use std::{
             fs, thread,
             time::{Duration, Instant},
@@ -292,12 +299,67 @@ mod tests {
         }
         assert!(
             !descendant_alive(),
-            "timeout left descendant {descendant} alive"
+            "exit left descendant {descendant} alive"
         );
         assert!(
             !std::path::Path::new(&format!("/proc/{leader}")).exists(),
             "launcher was not reaped"
         );
-        assert!(matches!(outcome.result, InvocationResult::Timeout));
+        assert!(matches!(outcome.result, InvocationResult::Exit(Some(7))));
+    }
+
+    const VALID: &str = r#"{"format":"ata.agent-invoke-result/0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
+
+    #[test]
+    fn agent_stdout_over_the_cap_is_a_bad_result_and_kills_the_group() {
+        let root = tempfile::tempdir().unwrap();
+        let over = MAX_STDOUT_BYTES + 1;
+        let outcome = launcher(
+            root.path(),
+            &format!(
+                r#"sleep 30 & echo $! > pid; head -c {over} /dev/zero; printf '%s' "$1"; sleep 30"#
+            ),
+            VALID,
+        );
+        assert!(matches!(outcome.result, InvocationResult::BadResult));
+        let pid = std::fs::read_to_string(root.path().join("pid")).unwrap();
+        assert!(ata_engine_dead(pid.trim()), "descendant {pid} survived");
+    }
+
+    #[test]
+    fn agent_stderr_keeps_a_tail_with_a_truncation_flag() {
+        let root = tempfile::tempdir().unwrap();
+        let total = STDERR_TAIL_BYTES * 3 + 5;
+        let outcome = launcher(
+            root.path(),
+            &format!(
+                r#"head -c {total} /dev/zero | tr '\0' a >&2; printf TAIL >&2; printf '%s' "$1""#
+            ),
+            VALID,
+        );
+        assert!(matches!(outcome.result, InvocationResult::Finished(_)));
+        assert!(outcome.stderr_truncated);
+        assert_eq!(outcome.stderr.len(), STDERR_TAIL_BYTES);
+        assert!(outcome.stderr.ends_with(b"aTAIL"));
+        assert_eq!(
+            outcome.stderr_dropped_bytes,
+            (total + 4 - STDERR_TAIL_BYTES) as u64
+        );
+    }
+
+    fn ata_engine_dead(pid: &str) -> bool {
+        let alive = || {
+            let out = Command::new("ps")
+                .args(["-o", "stat=", "-p", pid])
+                .output()
+                .unwrap();
+            let stat = String::from_utf8_lossy(&out.stdout);
+            !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+        };
+        let until = Instant::now() + Duration::from_secs(2);
+        while alive() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        !alive()
     }
 }

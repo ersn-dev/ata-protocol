@@ -41,7 +41,13 @@ These are gaps in the reference runtime, not changes to the accepted standard.
   checkout path, pins the canonical `.ata/session.json` digest, checks the locally pinned
   head, and enforces that the local authority directory resolves outside the checkout.
 - The runtime is not a sandbox. A tool that can read the baseline can fabricate a matching
-  observation. A timeout on a direct child is not a guarantee that its descendants stopped.
+  observation. On Unix every launched command (tool, driver, engine, verifier, agent launcher)
+  runs in its own process group, killed on every exit path including success; a descendant that
+  moves to another group or session escapes. On Windows commands run in a Job Object that is
+  terminated the same way. Reply bounds, non-normative and failing the operation with the child
+  killed: 1 MiB per tool operation reply and per agent stdout, 16 MiB per engine reply and per
+  driver JSON-RPC line. Agent stderr keeps a 64 KiB tail with a truncation flag and dropped
+  byte count. Tool, driver and engine stderr stays inherited.
   ATA does not insert a shell; on Unix the native launcher can still interpret an executable
   file rejected by the kernel as an unrecognized executable format.
 
