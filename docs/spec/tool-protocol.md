@@ -13,8 +13,7 @@ A tool is a logical unit defined by a manifest, not a single process. Its compon
 
 | Channel | Transport | Purpose |
 | --- | --- | --- |
-| Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, context contributions, diagnostics, planning, switching, and scenario engine / checker invocations. Requires no JSON-RPC server or SDK. |
-| Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by a Scenario Engine for scenario execution (`batch` or `sequence`). This is engine–driver traffic, not kernel-to-tool traffic. |
+| Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by the runner for scenario execution (`batch` or `sequence`). This is runner–driver traffic, not kernel-to-tool traffic. |
 | Agent front-end | MCP (Model Context Protocol) | Exposes read-only context (`ata_context`) and non-deciding migration operations to AI agents. Workflows may also call the public kernel and runtime APIs directly. |
 
 ---
@@ -30,7 +29,7 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `schema` | Must be `"urn:ata-protocol:schema:manifest:0"`. |
 | `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
-| `operations` | Required `discover` and `prepare`; optional `context`, `diagnose`, `plan`, `switch`. Each entry declares its composition `mode` and how it runs. |
+| `operations` | Required `discover` and `prepare`; optional `context`, `plan`. Each entry declares its composition `mode` and how it runs. |
 | `components.drivers` | How to execute scenarios on `original` and `port`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the engine and driver) in addition to the shared component entry fields. |
 | `components.checkers` | Named component entries for additional checks. A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `components.x-engines`, `components.x-engine` | Experimental: named execution implementations that replace the host's built-in engine, and the key of the selected one; specify both or neither. Not part of the stable tool model. |
@@ -97,20 +96,19 @@ An operation belongs to the protocol only when something outside the tool must i
 | `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. An IDL is a separate optional tool artifact (ADR-017). |
 | `prepare` | Required | `{"artifacts":{...}}` mapping binding names to paths relative to `session.out`. Must name every prepared output used for execution or evidence. Optional `port_artifact` designates a key from `artifacts` for the port executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
 | `context` | Optional | A contribution to the ATA agent context envelope in the contribution shape below. |
-| `diagnose` | Optional | Structured findings in the contribution shape below. |
 | `plan` | Optional | Proposal contributions in the contribution shape below. There is no standard strategy or plan language. |
-| `switch` | Optional | `{}`, acknowledging a tool-side action; confers neither approval nor any change to verification status. |
 
 **Operation invariants:**
 - Omitted optional operations are unavailable; ATA agent context does not depend on a tool providing a `context` operation.
 - Before starting requested work, refuse missing or incompatible requirements explicitly and name what is unsupported; there is no generic fallback that makes an unsupported migration appear supported.
 - Discovery does not require drivers.
+- Cutover (rebinding callers to the port) is a tool-owned step after the gate, outside ATA; there is no operation for it.
 - Run only the selected engine, and do not skip configured inputs or checks the work calls for.
 - Before use, validate prepared outputs and reject ambiguous artifact resolution; bind what actually runs.
 
-### 3.4 Tool Contributions (`context`, `diagnose`, `plan`)
+### 3.4 Tool Contributions (`context`, `plan`)
 
-- `context`, `diagnose`, and `plan` commands receive the ordinary operation request; `context` also receives `unit` and `context` (the read-only `ata.agent-context/0` envelope). A `refine` command additionally receives `default_output`.
+- `context` and `plan` commands receive the ordinary operation request; `context` also receives `unit` and `context` (the read-only `ata.agent-context/0` envelope). A `refine` command additionally receives `default_output`.
 - All modes return `{"ok":{...}}` using the same contribution shape:
   - Optional `items`: envelope items without `id` or `source`, using local category names; each entry has `severity` (`error`, `warning`, or `info`), `category`, and `message`.
   - Optional `text`: an array of strings.

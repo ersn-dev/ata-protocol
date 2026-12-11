@@ -537,19 +537,15 @@ fn source_side_id_is_opaque_and_named_in_the_identity() {
 }
 
 #[test]
-fn unimplemented_operations_are_refused_not_ignored() {
+fn diagnose_and_switch_are_not_operations() {
     for operation in ["diagnose", "switch"] {
         let (_temp, tool) = inc_fixture(|manifest| {
             manifest["operations"][operation] =
                 json!({"mode": "own", "command": ["python3", "operation.py", operation]});
         });
-        let err = tool
-            .err()
-            .expect("manifest with an unimplemented operation");
-        assert!(
-            err.contains(&format!("operation {operation:?} is not implemented")),
-            "{err}"
-        );
+        let err = tool.err().expect("manifest with an unknown operation");
+        assert!(err.contains("unexpected member"), "{err}");
+        assert!(err.contains(operation), "{err}");
     }
 }
 

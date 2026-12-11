@@ -155,16 +155,9 @@ impl Manifest {
         let operations = wire::fields(
             &fields["operations"],
             &["discover", "prepare"],
-            &["context", "diagnose", "plan", "switch"],
+            &["context", "plan"],
             true,
         )?;
-        for unsupported in ["diagnose", "switch"] {
-            if operations.contains_key(unsupported) {
-                return Err(format!(
-                    "operation {unsupported:?} is not implemented by this runtime"
-                ));
-            }
-        }
         let operation = |name: &str| {
             operations
                 .get(name)

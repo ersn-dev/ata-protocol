@@ -24,8 +24,7 @@
 //! (see `engine_command`); both sides then run through that engine command
 //! instead of the built-in exchange, and the engine's identity enters the
 //! source revision. Operations run in `default`, `own` or `refine` mode; a `plan` operation
-//! is available through [`Tool::plan`]; without one, planning is unavailable. `diagnose`
-//! and `switch` are refused when declared.
+//! is available through [`Tool::plan`]; without one, planning is unavailable.
 
 mod batch;
 mod contribution;
