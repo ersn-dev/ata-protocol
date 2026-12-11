@@ -87,7 +87,7 @@
     "prepare": "prepare.py",
     "python-function": "../../drivers/python-function/driver.py",
     "default-codec": "../../drivers/python-function/codecs/default.py",
-    "ledger-codec": "../../drivers/python-function/codecs/h12_ledger.py",
+    "ledger-codec": "h12_ledger.py",
     "ledger-pool": "pools/ledger.jsonl",
     "ledger-boundary-pool": "pools/ledger-boundary.jsonl"
   },

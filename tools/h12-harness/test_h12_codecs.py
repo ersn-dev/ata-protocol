@@ -5,18 +5,29 @@ import datetime
 import importlib.util
 import io
 import pathlib
+import sys
 import unittest
 from decimal import Decimal
 
-CODECS = pathlib.Path(__file__).resolve().parents[2] / "drivers/python-function/codecs"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
-def load(name):
-    spec = importlib.util.spec_from_file_location(f"h12_test_{name}", CODECS / f"{name}.py")
+def _exec(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     with contextlib.redirect_stderr(io.StringIO()):
         spec.loader.exec_module(module)
     return module
+
+
+# The codecs extend the default codec the Python function driver publishes under this name.
+sys.modules["ata_python_function_codec"] = _exec(
+    "ata_python_function_codec", ROOT / "drivers/python-function/codecs/default.py"
+)
+
+
+def load(name):
+    return _exec(f"h12_test_{name}", ROOT / "tools" / name.replace("_", "-") / f"{name}.py")
 
 
 ledger = load("h12_ledger")

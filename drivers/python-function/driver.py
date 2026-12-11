@@ -50,6 +50,8 @@ def _load_file(path, module_name):
 
 
 _DEFAULT_CODEC = _load_file(os.path.join(_HERE, "codecs", "default.py"), "ata_python_function_codec")
+# Codec ABI: a value codec extends the default with `import ata_python_function_codec`.
+sys.modules[_DEFAULT_CODEC.__name__] = _DEFAULT_CODEC
 canonical_text = _DEFAULT_CODEC.canonical_text
 _check_json = _DEFAULT_CODEC.check_json
 _SAFE_INT = _DEFAULT_CODEC.SAFE_INT

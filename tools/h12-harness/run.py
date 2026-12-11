@@ -4,8 +4,9 @@ Runs `h12-ledger` and `h12-calendar` through the real `ata` CLI, each in its own
 repository: first one after the other, then both at once. For every session it checks
 
 - driver-side codec evidence (stderr lines the codecs write): every driver process of the
-  session loaded only its own tool's codec file plus `default.py`, opened no other codec file
-  afterwards, and ran under its own manifest's `H12_TOOL`;
+  session loaded only its own tool's codec file from the tool directories (its base is the
+  driver's default codec), opened no tool-directory file afterwards, and ran under its own
+  manifest's `H12_TOOL`;
 - the session's evidence store (`.ata/`) names none of the other tool's identifiers;
 - sequential and concurrent runs produce byte-identical baselines and the same revisions;
 - the port matches and passes the gate; planted wrong ports are caught by plain comparison of
@@ -188,7 +189,8 @@ def check_scope(session, other):
     for line in lines:
         check(line["tool"] == session.tool, f"{session.tool}: driver ran with H12_TOOL={line['tool']}")
         check(pathlib.Path(line["file"]).name == own["codec"], f"{session.tool}: loaded {line['file']}")
-        check(line.get("codec_modules", ["default.py", own["codec"]]) == sorted(["default.py", own["codec"]]),
+        own_modules = [f"{session.tool}/{own['codec']}"]
+        check(line.get("codec_modules", own_modules) == own_modules,
               f"{session.tool}: codec modules {line.get('codec_modules')}")
         check(not line.get("opened_after_load"), f"{session.tool}: opened {line.get('opened_after_load')}")
     blob = b"\n".join(session.evidence().values())
