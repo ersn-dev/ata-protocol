@@ -14,10 +14,6 @@ use ata_types::{
 
 use crate::wire;
 
-/// The Python function driver's draft schema id, accepted as an alias of [`SCHEMA`].
-/// Temporary adapter: removed once that driver emits `scenario:0`.
-pub(crate) const DRAFT_SCHEMA: &str = "urn:ata-protocol:schema:scenario:draft-0";
-
 /// Build the `execute` params for `scenarios` and let `execute` deliver them, decoding the
 /// reply with [`decode`]. Inputs only: scenario ids and bodies.
 pub(crate) fn run<E>(scenarios: &[Scenario], execute: E) -> Result<ExecutionReply, String>
@@ -79,30 +75,23 @@ pub(crate) fn decode(mut reply: Json, assigned: &BTreeSet<&str>) -> Result<Execu
 
 /// Decode one stand-alone point observation record.
 pub(crate) fn point_record(record: Json) -> Result<PointObservation, String> {
-    let schema = if record["schema"] == DRAFT_SCHEMA {
-        DRAFT_SCHEMA
-    } else {
-        SCHEMA
-    };
-    PointObservation::from_json_with_schema(&record, schema)
+    PointObservation::from_json_with_schema(&record, SCHEMA)
         .map_err(|err| format!("observation record: {err}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ata_types::json::canonical_json;
 
     #[test]
-    fn draft_record_retains_its_received_schema() {
+    fn point_record_rejects_foreign_schema() {
         let wire = json!({
-            "schema": DRAFT_SCHEMA,
+            "schema": "urn:ata-protocol:schema:scenario:foreign-0",
             "scenario_id": format!("sha256:{}", "0".repeat(64)),
             "point": "seen",
             "observation": {"result": {"ok": 1}}
         });
-        let expected = canonical_json(&wire).unwrap();
-        let mut record = point_record(wire).unwrap();
-        assert_eq!(record.take_received_canonical().unwrap(), expected);
+        let err = point_record(wire).unwrap_err();
+        assert!(err.contains("schema"), "{err}");
     }
 }

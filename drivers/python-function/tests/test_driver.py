@@ -431,7 +431,7 @@ class ProtocolTest(DriverTest):
         self.assertEqual([o["scenario_id"] for o in result["observations"]], [digest(i) for i in range(3)])
         oks = [o["observation"]["result"]["ok"] for o in result["observations"]]
         self.assertEqual(oks, [pid, 3, pid])
-        self.assertEqual(result["observations"][0]["schema"], "urn:ata-protocol:schema:scenario:draft-0")
+        self.assertEqual(result["observations"][0]["schema"], "urn:ata-protocol:schema:scenario:0")
 
     def test_scenario_id_is_echoed(self):
         self.initialize()

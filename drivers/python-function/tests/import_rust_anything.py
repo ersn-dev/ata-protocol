@@ -39,7 +39,7 @@ from pathlib import Path
 import re
 import sys
 
-SCHEMA = "urn:ata-protocol:schema:scenario:draft-0"
+SCHEMA = "urn:ata-protocol:schema:scenario:0"
 POINT = "after-call"
 POST_COMPONENTS = ["result", "args_after", "stdout", "x-kwargs-after"]
 SAFE = 2**53 - 1

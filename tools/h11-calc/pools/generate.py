@@ -1,4 +1,4 @@
-"""Regenerate the frozen calc pools (one `call` scenario per row, ADR-016 draft-0 bodies)."""
+"""Regenerate the frozen calc pools (one `call` scenario per row, ADR-016)."""
 
 import hashlib
 import pathlib

@@ -18,7 +18,7 @@ import sys
 PROTOCOL = "ata-driver/0"
 NAME = "python-function"
 VERSION = "0.1.0"
-SCHEMA = "urn:ata-protocol:schema:scenario:draft-0"
+SCHEMA = "urn:ata-protocol:schema:scenario:0"
 COMPONENTS = ("result", "args_after", "x-kwargs-after", "stdout")
 SIDES = ("original", "port")
 SLOTS = ("module", "import_root", "value_codec", "observations")

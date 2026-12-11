@@ -25,8 +25,8 @@ CASES_1053 = os.path.join(NOTES, "r0", "b-ref", "cases-1053.jsonl")
 # Pins that tie the committed corpora to the frozen recordings, checked in a clean checkout too.
 A_SOURCE = "sha256:92fbc0d17d54714f60ab06db739b651a8a418872d253b48263f02469c93da4e1"
 A_FILES = {
-    "scenarios.jsonl": "sha256:6d77230e39a6154b6df513006ac589e5947a9b23d89cc632999a3a6a899c0c82",
-    "expected.jsonl": "sha256:fc1e9a484a525a9b509e279f7fb5caf0e89a33ea5e881f96d6f3f513eb177aa2",
+    "scenarios.jsonl": "sha256:92c9fbe44637725dd5a9bbe7014112e1f3a969c4827d341f8fdb7dc17a3fa7d5",
+    "expected.jsonl": "sha256:85de6f4560318dda2a4e52b8973c44d082b3bcc14275d3a25f8f79b819d74a79",
 }
 B_SOURCE = "sha256:32e9f9380e91a16a0b91d5bb1624e890673fb1fb492df08930d675e82dc4c59f"
 

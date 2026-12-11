@@ -65,7 +65,7 @@ fn real_driver_executes_a_batch_after_an_rpc_error() {
     assert_eq!(
         result["observations"],
         json!([{
-            "schema":"urn:ata-protocol:schema:scenario:draft-0", "scenario_id":sid,
+            "schema":"urn:ata-protocol:schema:scenario:0", "scenario_id":sid,
             "point":"after-call", "observation":{"result":{"ok":"hello"}}
         }])
     );
