@@ -36,8 +36,12 @@ in any language; each reads one JSON request on stdin and writes one JSON reply 
 | `x-scenario-pools` | Draft: unit → binding name of its scenario pool |
 | `x-original-files` | Draft: original source files that make up the baseline revision |
 
-Every file listed in `files` is hashed into the recorded revision. Editing one later makes the
-baseline stale, which is how ATA notices that the measurement changed under the port.
+The original driver's entry and the `files` and `lock_files` it uses, `x-original-files`, and
+the scenario pool are hashed into the baseline's revision. Editing one later makes the baseline
+stale and the gate fails until a new baseline is approved, which is how ATA notices that the
+measurement changed under the port. Every other `files` and `lock_files` entry, and the whole
+manifest, is hashed into the port's revision: the gate evidence records it, but a change there
+does not fail the gate unless it touches a checker that the gate policy pins.
 
 ### 3. `discover` and `prepare`
 
