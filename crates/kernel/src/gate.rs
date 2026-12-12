@@ -8,10 +8,10 @@ use ata_types::json::{
     validate_plain,
 };
 use ata_types::policy::{CheckScenarios, GatePolicy};
-use ata_types::protocol::{CheckerCheckRequest, ComponentIdentity, EvidenceItem, EvidenceStatus};
 use ata_types::scenario::{
     ExecutionReply, PointObservation, Scenario, canonical_observation, is_name,
 };
+use ata_types::sides::{CheckerRequest, ComponentIdentity, EvidenceItem, EvidenceStatus};
 use ata_types::state::{GateEvent, StagedObject, StoreTransaction};
 
 use crate::context::Context;
@@ -64,7 +64,7 @@ impl Kernel {
             return attempt.reason(err.to_string());
         }
         let scenarios = combined_scenarios(baseline.as_ref(), &contract);
-        if let Err(err) = self.check_observes(&scenarios) {
+        if let Err(err) = self.check_observations(&scenarios) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
         }
@@ -451,7 +451,7 @@ impl Kernel {
                 attempt.public_items.push(public_item);
                 continue;
             }
-            let request = CheckerCheckRequest {
+            let request = CheckerRequest {
                 check: check_id.clone(),
                 kind: spec.kind.clone(),
                 checker: spec.checker.name.clone(),

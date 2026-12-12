@@ -2,7 +2,7 @@
 //! chain verifier and the state schemas.
 
 use super::*;
-use crate::protocol::SideIdentity;
+use crate::sides::SideIdentity;
 use serde_json::Value as Json;
 
 fn fixture() -> Json {
@@ -160,11 +160,11 @@ fn verification_context_digest_is_independent_of_capability_order() {
         tool: "fake".into(),
         version: "0.1.0".into(),
         side: "fake-src".into(),
-        observes: vec![],
+        observations: vec![],
     };
     let mut target = SideIdentity {
         side: "fake-dst".into(),
-        observes: vec!["stdout".into(), "args_after".into()],
+        observations: vec!["stdout".into(), "args_after".into()],
         ..original.clone()
     };
     let digest = verification_context("a/λ", &session, original.clone(), target.clone());
@@ -172,7 +172,7 @@ fn verification_context_digest_is_independent_of_capability_order() {
         digest,
         "sha256:4735c1f07dc60ebcdcfe6ca86b75f769bf4d95f9ecacc740c8f9bd26275c0aa0"
     );
-    target.observes.reverse();
+    target.observations.reverse();
     assert_eq!(
         verification_context("a/λ", &session, original, target),
         digest

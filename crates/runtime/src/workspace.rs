@@ -5,7 +5,7 @@ use std::{
 
 use ata_types::{
     api::{ApiError, ErrorCode},
-    protocol::is_selector,
+    sides::is_selector,
     state::SideBinding,
 };
 

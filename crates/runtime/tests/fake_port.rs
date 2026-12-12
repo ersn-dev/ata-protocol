@@ -1,10 +1,10 @@
-//! The automatic loop using a draft tool and the fake agent subprocess.
+//! The port loop using a draft tool and the fake launcher subprocess.
 
 use std::{env, fs, num::NonZeroU32, path::PathBuf, process::Command};
 
 use ata_orchestrator::{McpLaunch, Orchestrator};
 use ata_runtime::CommandAgent;
-use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_project, install_test_tool};
+use ata_testkit::{INC_PROGRAM, fake_launcher_bin, fake_project, install_test_tool};
 use ata_types::{
     api::{InitRequest, StatusRequest, UnitStatus},
     compare::Status,
@@ -37,7 +37,7 @@ fn gates_failed_and_corrected_fake_targets() {
         .current_dir(project.path())
         .env("ATA_TOOL_PATH", tool)
         .env("XDG_DATA_HOME", local.path().join("data"))
-        .env(CHILD_AGENT, fake_agent_bin())
+        .env(CHILD_AGENT, fake_launcher_bin())
         .output()
         .unwrap();
     assert!(

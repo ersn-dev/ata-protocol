@@ -6,8 +6,8 @@ use std::str::FromStr;
 use serde_json::Value as Json;
 
 use crate::json::{array, canonical_json, object, parse_strict, string};
-use crate::protocol::is_extension_member;
 use crate::scenario::fields;
+use crate::sides::is_extension_member;
 use crate::value::{DecodeError, Shape, canonical_document, error, safe_uint};
 
 /// Schema id of an IDL document.

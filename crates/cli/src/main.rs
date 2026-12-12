@@ -1,14 +1,14 @@
 //! Command-line front end to the embedded migration kernel.
 
 mod args;
-mod automatic;
+mod port;
 
 use std::{
     io::{self, IsTerminal, Write},
     process::ExitCode,
 };
 
-use ata_runtime::wire;
+use ata_runtime::response;
 use ata_types::{
     api::{
         ApiError, DecideRequest, ErrorCode, InitRequest, ProposalRequest, ProposePolicyRequest,
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
             if json {
-                eprintln!("{}", canonical(wire::error(&error)));
+                eprintln!("{}", canonical(response::error(&error)));
             } else {
                 eprintln!("{}: {}", error.code.as_str(), error.message.escape_debug());
             }
@@ -61,7 +61,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             )?;
             output.emit(
-                || wire::init(runtime.session()),
+                || response::init(runtime.session()),
                 || {
                     println!(
                         "Initialized migration into {:?}",
@@ -73,7 +73,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         Command::Discover => {
             let response = ata_runtime::open(project)?.api().discover()?;
             output.emit(
-                || wire::discover(&response),
+                || response::discover(&response),
                 || {
                     println!("Discovered {} units", response.units.len());
                     for unit in &response.units {
@@ -88,7 +88,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 .api()
                 .record(RecordRequest { units })?;
             output.emit(
-                || wire::record(&response),
+                || response::record(&response),
                 || {
                     println!("Recorded {} baselines", response.recorded.len());
                     for entry in &response.recorded {
@@ -108,7 +108,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 .api()
                 .files(UnitRequest { unit })?;
             output.emit(
-                || wire::files(&response),
+                || response::files(&response),
                 || {
                     println!("Listed {} files", response.files.len());
                     for path in &response.files {
@@ -120,7 +120,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         Command::Checkers => {
             let checkers = ata_runtime::open(project)?.checkers()?;
             output.emit(
-                || wire::checkers(&checkers),
+                || response::checkers(&checkers),
                 || {
                     if checkers.is_empty() {
                         println!("(no checkers)");
@@ -137,7 +137,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 .api()
                 .compare(UnitRequest { unit })?;
             output.emit(
-                || wire::compare(&response),
+                || response::compare(&response),
                 || {
                     println!("Target revision {:?}", response.target_revision);
                     match &response.baseline {
@@ -191,7 +191,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 }
             };
             if json {
-                println!("{}", canonical(wire::propose(&response)));
+                println!("{}", canonical(response::propose(&response)));
             } else {
                 show_proposal(&mut io::stdout().lock(), &response.proposal).map_err(io_failure)?;
             }
@@ -209,7 +209,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             let mut runtime = ata_runtime::open(project)?;
             let response = decide(runtime.api(), proposal, approve, &input, &mut prompt.lock())?;
             output.emit(
-                || wire::decide(&response),
+                || response::decide(&response),
                 || {
                     let decision = if approve { "Approved" } else { "Rejected" };
                     println!("{decision} {}", response.decision.proposal);
@@ -239,7 +239,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             }
             let response = ata_runtime::open(project)?.api().recover()?;
             output.emit(
-                || wire::recover(&response),
+                || response::recover(&response),
                 || println!("Recovered: {}", response.recovered.description()),
             );
         }
@@ -248,7 +248,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 .api()
                 .gate(UnitRequest { unit })?;
             output.emit(
-                || wire::gate(&response),
+                || response::gate(&response),
                 || {
                     show_gate(&response.event);
                     if let Some(report) = &response.report {
@@ -263,13 +263,13 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 .api()
                 .status(StatusRequest { unit })?;
             output.emit(
-                || wire::status(&response),
+                || response::status(&response),
                 || {
                     if response.units.is_empty() {
                         println!("No discovered units");
                     }
                     for entry in &response.units {
-                        println!("{:?}: {}", entry.unit, wire::unit_status(entry.status));
+                        println!("{:?}: {}", entry.unit, response::unit_status(entry.status));
                         for reason in &entry.reasons {
                             println!("  {}", reason.escape_debug());
                         }
@@ -292,7 +292,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             deadline_s,
             agent,
         } => {
-            return automatic::run(project, unit, attempts, deadline_s, agent, &output);
+            return port::run(project, unit, attempts, deadline_s, agent, &output);
         }
     }
     Ok(true)

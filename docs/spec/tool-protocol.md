@@ -33,7 +33,7 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `operations` | Required `discover` and `prepare`; optional `context`, `plan`. Each entry declares its composition `mode` and how it runs. |
 | `components.drivers` | How to execute scenarios on `original` and `target`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields. |
 | `components.checkers` | Named component entries for additional checks. A checker cannot select scenarios, approve decisions, or issue verdicts. |
-| `components.x-engines`, `components.x-engine` | Experimental: named execution implementations that replace the host's built-in engine, and the key of the selected one; specify both or neither. Not part of the stable tool model. |
+| `components.x-runners`, `components.x-runner` | Experimental: named execution implementations that replace the host's built-in runner, and the key of the selected one; specify both or neither. Not part of the stable tool model. |
 | `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring at most one final LF or CRLF. Use the exact same resolved executable for the check and subsequent calls. |
 
@@ -104,7 +104,7 @@ An operation belongs to the protocol only when something outside the tool must i
 - Before starting requested work, refuse missing or incompatible requirements explicitly and name what is unsupported; there is no generic fallback that makes an unsupported migration appear supported.
 - Discovery does not require drivers.
 - Cutover (rebinding callers to the target) is a tool-owned step after the gate, outside ATA; there is no operation for it.
-- Run only the selected runner (or experimental `x-engine`), and do not skip configured inputs or checks the work calls for.
+- Run only the selected runner (or experimental `x-runner`), and do not skip configured inputs or checks the work calls for.
 - Before use, validate prepared outputs and reject ambiguous artifact resolution; bind what actually runs.
 
 ### 3.4 Tool Contributions (`context`, `plan`)
@@ -124,10 +124,10 @@ An operation belongs to the protocol only when something outside the tool must i
 
 ### 4.1 Runner Invocation and Framing
 
-The runner is the host's built-in component that launches drivers; an experimental `components.x-engines` entry replaces it with a command, which receives the request below (its schema keeps the name `engine-request`). The host invokes the runner once per side and scenario selection, using the one-shot operation command framing and failure rules (Section 3.1). The kernel supplies the frozen ordered `{scenario_id, body}` list and receives the reply; the kernel does not supply execution configuration.
+The runner is the host's built-in execution loop that launches drivers; an experimental `components.x-runners` entry replaces it with a command, which receives the request below. The host invokes the runner once per side and scenario selection, using the one-shot operation command framing and failure rules (Section 3.1). The kernel supplies the frozen ordered `{scenario_id, body}` list and receives the reply; the kernel does not supply execution configuration.
 
 - **Runner request:**
-  - `schema`: `"urn:ata-protocol:schema:engine-request:0"`
+  - `schema`: `"urn:ata-protocol:schema:runner-request:0"`
   - `side`: `"original"` or `"target"`
   - `scenarios`: ordered array of `{scenario_id, body}`
   - `slots` and `bindings`: the runner's configured slots and resolved bindings
@@ -193,7 +193,7 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 - A checker's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its components.checkers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a checker whose command, slots, inputs, extensions or files changed cannot satisfy a check approved for the old one.
 - Bind evidence by side:
   - **Target evidence** binds the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components, plus the prepared artifacts it used.
-  - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, the selected engine's entry and `files` (the engine also runs the original side), and the scenario pool. It never binds the canonical manifest digest or any target-side binding, so editing target-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
+  - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, the selected runner's entry and `files` (the runner also runs the original side), and the scenario pool. It never binds the canonical manifest digest or any target-side binding, so editing target-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
 - Binding names project as follows:
   - File bindings: `file.<key>`
   - Lock file bindings: `lock.<key>`

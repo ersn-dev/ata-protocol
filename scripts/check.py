@@ -23,7 +23,7 @@ CROSS_TARGETS = [
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
-PYTHON_SUITES = ["drivers/python-function/tests", "drivers/http-sequence/tests", "tools/h12-harness"]
+PYTHON_SUITES = ["drivers/python-function/tests", "drivers/http-sequence/tests", "tools/codec-isolation-tests"]
 GO_MODULES = ["tools/textkit-go/driver", "crates/testkit/fixtures/textkit-go-target"]
 
 
@@ -106,14 +106,14 @@ def workspace_layering():
         "ata-compare": {"ata-types"},
         "ata-store-fs": {"ata-types"},
         "ata-orchestrator": {"ata-types"},
-        "ata-engine": {"ata-types"},
+        "ata-host": {"ata-types"},
         "ata-runtime": {
             "ata-types",
             "ata-kernel",
             "ata-compare",
             "ata-store-fs",
             "ata-orchestrator",
-            "ata-engine",
+            "ata-host",
         },
         "ata-cli": {"ata-types", "ata-orchestrator", "ata-runtime"},
         "ata-mcp": {"ata-types", "ata-runtime"},

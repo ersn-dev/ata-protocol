@@ -11,11 +11,11 @@ use ata_compare::BuiltinComparator;
 use ata_kernel::Kernel;
 use ata_types::api::*;
 use ata_types::json::{canonical_json, digest, serde_json::json};
-use ata_types::protocol::{
-    CheckerCheckRequest, ComponentIdentity, EvidenceItem, EvidenceStatus, OriginalSide, Recording,
+use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
+use ata_types::sides::{
+    CheckerRequest, ComponentIdentity, EvidenceItem, EvidenceStatus, OriginalSide, Recording,
     SideError, SideIdentity, TargetSide,
 };
-use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
 use ata_types::state::*;
 
 const UNIT: &str = "drafts";
@@ -276,7 +276,7 @@ impl OriginalSide for FakeOriginal {
             tool: "test".into(),
             version: "1".into(),
             side: "original".into(),
-            observes: Vec::new(),
+            observations: Vec::new(),
         }
     }
 
@@ -336,7 +336,7 @@ enum TargetReply {
     Crash,
 }
 
-type CheckResponder = Box<dyn FnMut(&CheckerCheckRequest) -> Result<EvidenceItem, SideError>>;
+type CheckResponder = Box<dyn FnMut(&CheckerRequest) -> Result<EvidenceItem, SideError>>;
 
 struct Target {
     prepare_fails: Rc<Cell<bool>>,
@@ -348,7 +348,7 @@ struct Target {
     run_calls: Rc<RefCell<Vec<Vec<String>>>>,
     checkers: Rc<RefCell<Vec<ComponentIdentity>>>,
     checkers_error: Rc<RefCell<Option<String>>>,
-    check_requests: Rc<RefCell<Vec<CheckerCheckRequest>>>,
+    check_requests: Rc<RefCell<Vec<CheckerRequest>>>,
     run_check: Rc<RefCell<Option<CheckResponder>>>,
 }
 
@@ -358,7 +358,7 @@ impl TargetSide for Target {
             tool: "test".into(),
             version: "1".into(),
             side: "target".into(),
-            observes: vec!["result".into()],
+            observations: vec!["result".into()],
         }
     }
     fn files(&mut self, _unit: String) -> Result<Vec<String>, SideError> {
@@ -481,7 +481,7 @@ impl TargetSide for Target {
         &mut self,
         _unit: String,
         _revision: String,
-        request: CheckerCheckRequest,
+        request: CheckerRequest,
     ) -> Result<EvidenceItem, SideError> {
         self.check_requests.borrow_mut().push(request.clone());
         if let Some(handler) = self.run_check.borrow_mut().as_mut() {
@@ -508,7 +508,7 @@ struct Harness {
     run_calls: Rc<RefCell<Vec<Vec<String>>>>,
     checkers: Rc<RefCell<Vec<ComponentIdentity>>>,
     checkers_error: Rc<RefCell<Option<String>>>,
-    check_requests: Rc<RefCell<Vec<CheckerCheckRequest>>>,
+    check_requests: Rc<RefCell<Vec<CheckerRequest>>>,
     run_check: Rc<RefCell<Option<CheckResponder>>>,
     original_received: Rc<RefCell<Option<PointObservation>>>,
     scenario_change: Rc<Cell<ScenarioChange>>,
@@ -690,7 +690,7 @@ fn contract(version: u64, rules: serde_json::Value) -> String {
     .to_string()
 }
 
-fn p4_rules(expected_status: i64) -> serde_json::Value {
+fn status_rules(expected_status: i64) -> serde_json::Value {
     json!({
         "status": {
             "category": "must-change",
@@ -724,13 +724,13 @@ fn agent_projection_only_marks_current_authenticated_proposals_for_review() {
     h.record();
     assert!(!h.agent_status().review);
 
-    let rejected = h.propose(&contract(1, p4_rules(421))).unwrap();
+    let rejected = h.propose(&contract(1, status_rules(421))).unwrap();
     assert!(h.agent_status().review);
     h.decide(&rejected, false);
     assert!(!h.agent_status().review);
 
-    let accepted = h.propose(&contract(1, p4_rules(422))).unwrap();
-    h.propose(&contract(1, p4_rules(423))).unwrap();
+    let accepted = h.propose(&contract(1, status_rules(422))).unwrap();
+    h.propose(&contract(1, status_rules(423))).unwrap();
     h.approve(&accepted);
     assert!(!h.agent_status().review, "sibling contract is stale");
 
@@ -743,7 +743,7 @@ fn agent_projection_only_marks_current_authenticated_proposals_for_review() {
     h.record();
     assert!(!h.agent_status().review, "other replacement is stale");
 
-    h.propose(&contract(2, p4_rules(424))).unwrap();
+    h.propose(&contract(2, status_rules(424))).unwrap();
     assert!(h.agent_status().review);
     // Losing local enrollment leaves the same undecided proposal unauthenticated.
     h.store.0.borrow_mut().key_unavailable = true;
@@ -782,7 +782,7 @@ fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
 fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics() {
     let mut h = Harness::new();
     h.record();
-    let approved = h.propose(&contract(1, p4_rules(500))).unwrap();
+    let approved = h.propose(&contract(1, status_rules(500))).unwrap();
     h.approve(&approved);
     h.set_target("rejected", 422, "target-2");
     let user = h.kernel.compare(request()).unwrap();
@@ -871,7 +871,7 @@ fn one_and_multi_point_scenarios_share_the_gate_and_status_path() {
 fn must_change_meets_the_expectation_and_the_excluded_field_is_not_verified() {
     let mut h = Harness::new();
     h.record();
-    let id = h.propose(&contract(1, p4_rules(422))).unwrap();
+    let id = h.propose(&contract(1, status_rules(422))).unwrap();
     // A proposal alone has no authority: the 422 target still fails.
     h.set_target("rejected", 422, "target-2");
     assert!(!h.gate().event.passed);
@@ -925,7 +925,7 @@ fn must_change_meets_the_expectation_and_the_excluded_field_is_not_verified() {
 fn an_expectation_equal_to_the_baseline_warns_without_changing_the_verdict() {
     let mut h = Harness::new();
     h.record();
-    let id = h.propose(&contract(1, p4_rules(500))).unwrap();
+    let id = h.propose(&contract(1, status_rules(500))).unwrap();
     h.approve(&id);
     let gate = h.gate();
     assert!(gate.event.passed);
@@ -1062,7 +1062,7 @@ fn invalid_category_rules_and_out_of_scope_selectors_are_refused_at_proposal() {
 fn contract_approval_binds_the_current_prior_and_revisions_invalidate_verdicts() {
     let mut h = Harness::new();
     h.record();
-    let first = h.propose(&contract(1, p4_rules(422))).unwrap();
+    let first = h.propose(&contract(1, status_rules(422))).unwrap();
     let rival = h.propose(&contract(1, json!({}))).unwrap();
     h.approve(&first);
     // The rival was proposed against no contract; that prior is no longer current.
@@ -1085,8 +1085,9 @@ fn contract_approval_binds_the_current_prior_and_revisions_invalidate_verdicts()
     assert!(h.gate().event.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
     // Version must increment by one; a metadata-only revision still invalidates the gate.
-    assert!(h.propose(&contract(3, p4_rules(422))).is_err());
-    let mut revised: serde_json::Value = serde_json::from_str(&contract(2, p4_rules(422))).unwrap();
+    assert!(h.propose(&contract(3, status_rules(422))).is_err());
+    let mut revised: serde_json::Value =
+        serde_json::from_str(&contract(2, status_rules(422))).unwrap();
     revised["x-note"] = json!("metadata only");
     let second = h.propose(&revised.to_string()).unwrap();
     h.approve(&second);
@@ -1400,7 +1401,7 @@ fn replacing_a_baseline_requires_approval_even_for_identical_content() {
 fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     let mut h = Harness::new();
     h.record();
-    let id = h.propose(&contract(1, p4_rules(422))).unwrap();
+    let id = h.propose(&contract(1, status_rules(422))).unwrap();
     h.approve(&id);
     h.set_target("rejected", 422, "target-2");
     let gate = h.gate();
@@ -1475,7 +1476,7 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     assert!(h.gate().event.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
     h.set_target("rejected", 422, "target-2");
-    let again = h.propose(&contract(1, p4_rules(422))).unwrap();
+    let again = h.propose(&contract(1, status_rules(422))).unwrap();
     h.approve(&again);
     assert!(h.gate().event.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
@@ -1574,7 +1575,7 @@ fn status_is_not_verified_when_gate_evidence_disappears() {
 #[test]
 fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
     let mut h = Harness::new();
-    let text = format!("{}\n", contract(1, p4_rules(422)));
+    let text = format!("{}\n", contract(1, status_rules(422)));
     let address = digest(&text);
     h.store
         .lock()
@@ -1614,9 +1615,9 @@ fn contract_revision_review_shows_old_and_new_assertions() {
     // Review finding 5: 422 back to 500 under the same rule id must be visible.
     let mut h = Harness::new();
     h.record();
-    let first = h.propose(&contract(1, p4_rules(422))).unwrap();
+    let first = h.propose(&contract(1, status_rules(422))).unwrap();
     h.approve(&first);
-    let mut rules = p4_rules(500);
+    let mut rules = status_rules(500);
     rules["request-id"]["category"] = json!("out-of-scope");
     rules.as_object_mut().unwrap().remove("request-id");
     let second = h.propose(&contract(2, rules)).unwrap();
@@ -1643,7 +1644,7 @@ fn contract_revision_review_shows_old_and_new_assertions() {
 fn contract_revision_review_identifies_a_removed_assertion() {
     let mut h = Harness::new();
     h.record();
-    let first = h.propose(&contract(1, p4_rules(422))).unwrap();
+    let first = h.propose(&contract(1, status_rules(422))).unwrap();
     h.approve(&first);
     let second = h.propose(&contract(2, json!({}))).unwrap();
     let review = h
@@ -1753,7 +1754,7 @@ fn signed_reports_validate_against_the_evidence_schema_for_pass_and_preflight_fa
     assert_eq!(object["contract"], json!({"state": "none"}));
     assert!(object.get("original_observations").is_none());
     h.record();
-    let id = h.propose(&contract(1, p4_rules(422))).unwrap();
+    let id = h.propose(&contract(1, status_rules(422))).unwrap();
     h.approve(&id);
     h.set_target("rejected", 422, "target-2");
     let passed = h.gate().event;
@@ -1829,7 +1830,7 @@ fn signed_report_for_an_ambiguous_exclusion_validates_against_the_evidence_schem
 fn ambiguous_target_does_not_suppress_expectation_equal_to_baseline_warning() {
     let mut h = Harness::new();
     h.record();
-    let id = h.propose(&contract(1, p4_rules(500))).unwrap();
+    let id = h.propose(&contract(1, status_rules(500))).unwrap();
     h.approve(&id);
     set_ambiguous_status_target(&h);
 

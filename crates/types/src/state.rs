@@ -10,7 +10,7 @@ use sha2::Sha256;
 
 use crate::api::{ApiError, ErrorCode};
 use crate::json::{canonical_json, digest, is_digest, parse_strict};
-use crate::protocol::is_selector;
+use crate::sides::is_selector;
 use crate::value::MAX_SAFE_INT;
 
 mod log;

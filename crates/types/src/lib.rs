@@ -11,7 +11,7 @@ pub mod contract;
 pub mod idl;
 pub mod json;
 pub mod policy;
-pub mod protocol;
 pub mod scenario;
+pub mod sides;
 pub mod state;
 pub mod value;

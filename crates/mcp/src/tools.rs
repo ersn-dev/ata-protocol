@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use ata_runtime::wire;
+use ata_runtime::response;
 use ata_types::api::{
     AgentKernelApi, ApiError, ErrorCode, ProposeRequest, RecordRequest, StatusRequest, UnitRequest,
 };
@@ -175,16 +175,16 @@ impl Request {
 
 fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<Json, ApiError> {
     Ok(match request {
-        Request::Discover => wire::discover(&api.agent_discover()?),
-        Request::Record(request) => wire::agent_record(&api.agent_record(request)?),
-        Request::Files(request) => wire::files(&api.agent_files(request)?),
+        Request::Discover => response::discover(&api.agent_discover()?),
+        Request::Record(request) => response::agent_record(&api.agent_record(request)?),
+        Request::Files(request) => response::files(&api.agent_files(request)?),
         Request::Compare(request) => {
-            json!({"report": wire::comparison(&api.agent_compare(request)?)})
+            json!({"report": response::comparison(&api.agent_compare(request)?)})
         }
         Request::Context(_) => unreachable!("context requires runtime envelope composition"),
-        Request::Propose(request) => wire::agent_propose(&api.agent_propose(request)?),
-        Request::Gate(request) => wire::agent_gate(&api.agent_gate(request)?),
-        Request::Status(request) => wire::agent_status(&api.agent_status(request)?),
+        Request::Propose(request) => response::agent_propose(&api.agent_propose(request)?),
+        Request::Gate(request) => response::agent_gate(&api.agent_gate(request)?),
+        Request::Status(request) => response::agent_status(&api.agent_status(request)?),
     })
 }
 
@@ -279,10 +279,10 @@ pub(super) fn call(
             }
             match request.run(&project) {
                 Ok(data) => (data, false),
-                Err(error) => (wire::error(&error), true),
+                Err(error) => (response::error(&error), true),
             }
         }
-        Err(error) => (wire::error(&error), true),
+        Err(error) => (response::error(&error), true),
     };
     let text = canonical_json(&data).map_err(|error| RpcError::new(-32603, error))?;
     let mut result = json!({"content":[{"type":"text", "text":text}], "isError":is_error});

@@ -1,4 +1,4 @@
-//! Shared test fixtures for front ends using the real tool engine and Python driver.
+//! Shared test fixtures for front ends using the real host and Python driver.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,9 +16,9 @@ pub const INC_PROGRAM: &str =
 
 static AGENT_BIN: LazyLock<PathBuf> = LazyLock::new(build_agent);
 
-/// Locate the fake agent executable, building it once per test process.
+/// Locate the fake launcher executable, building it once per test process.
 /// Panics if Cargo fails to build the fixture.
-pub fn fake_agent_bin() -> PathBuf {
+pub fn fake_launcher_bin() -> PathBuf {
     AGENT_BIN.clone()
 }
 
@@ -70,15 +70,15 @@ fn build_agent() -> PathBuf {
             "-p",
             "ata-testkit",
             "--bin",
-            "ata-fake-agent",
+            "ata-fake-launcher",
             "--message-format=json",
         ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
-        .expect("run Cargo to build the fake agent");
+        .expect("run Cargo to build the fake launcher");
     assert!(
         output.status.success(),
-        "failed to build fake agent:\n{}\n{}",
+        "failed to build fake launcher:\n{}\n{}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout),
     );
@@ -89,12 +89,12 @@ fn build_agent() -> PathBuf {
         .filter_map(|line| parse_strict(line).ok())
         .find_map(|message| {
             if message["reason"] == "compiler-artifact"
-                && message["target"]["name"] == "ata-fake-agent"
+                && message["target"]["name"] == "ata-fake-launcher"
             {
                 message["executable"].as_str().map(PathBuf::from)
             } else {
                 None
             }
         })
-        .expect("Cargo reported the fake agent executable")
+        .expect("Cargo reported the fake launcher executable")
 }

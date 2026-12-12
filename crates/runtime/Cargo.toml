@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 ata-compare = { path = "../compare" }
-ata-engine = { path = "../engine" }
+ata-host = { path = "../host" }
 ata-kernel = { path = "../kernel" }
 ata-orchestrator = { path = "../orchestrator" }
 ata-store-fs = { path = "../store-fs" }

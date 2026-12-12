@@ -19,7 +19,9 @@ The ATA Open Specification defines an open, language-neutral standard for code m
 - **driver**: a reusable adapter that runs scenarios in one language or runtime. See [Runner and Driver Protocol](tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
 - **value codec**: driver-internal value conversion, selected by a driver slot; it is not a component. See [Shared Slot Configuration](tool-protocol.md#51-shared-slot-configuration).
 - **checker**: an optional extra check that a gate policy can require. See [Evidence Items and Configured Checks](verification.md#63-evidence-items-and-configured-checks).
-- **runner**: the host's built-in engine that launches drivers. The experimental `components.x-engines` can replace it. See [Runner Invocation and Framing](tool-protocol.md#41-runner-invocation-and-framing).
+- **host**: the program that reads a tool's manifest and runs its operations, runner and drivers (in this repository the `ata-host` crate, wired by `ata-runtime`).
+- **runner**: the host's built-in execution loop that launches drivers and collects observations. The experimental `components.x-runners` can replace it. See [Runner Invocation and Framing](tool-protocol.md#41-runner-invocation-and-framing).
+- **binding name**: the key a tool gives a file, lock file or artifact in `files`, `lock_files` or `artifacts`; policy, evidence and drivers refer to a bound path by this name.
 - **unit**: the migration unit that `discover` returns. See [Proposal and Scoping](state-and-trust.md#61-proposal-and-scoping).
 - **scenario**: a recorded input exercised against a side. See [Scenarios, Observation Points, Observations & Pool Provenance](data-model.md#2-scenarios-observation-points-observations--pool-provenance-adr-016-adr-026).
 - **scenario pool**: the set of scenarios available for a unit. See [Cooperative Scenario Management](verification.md#2-cooperative-scenario-management-adr-026).

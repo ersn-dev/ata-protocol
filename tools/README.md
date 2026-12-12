@@ -7,7 +7,7 @@ repository, or next to the project it migrates.
 
 ## Writing a tool
 
-[`h11-calc`](h11-calc/) is the smallest complete tool in this repository; the snippets below
+[`calc`](calc/) is the smallest complete tool in this repository; the snippets below
 come from it. The [tool protocol](../docs/spec/tool-protocol.md) is the normative reference.
 
 ### 1. Layout
@@ -94,7 +94,7 @@ A driver serves every tool for that language, so it is the most reusable thing y
 
 A pool is a JSONL file of `{"scenario_id": …, "body": …}` records. The body lists the steps to
 run and the observation points to capture; `scenario_id` is the SHA-256 digest of the body's
-canonical form. [`h11-calc/pools/generate.py`](h11-calc/pools/generate.py) generates a pool from
+canonical form. [`calc/pools/generate.py`](calc/pools/generate.py) generates a pool from
 a list of calls.
 
 ### 6. Optional: guide the agent and add checks
@@ -121,16 +121,17 @@ is the side ID your operations receive; side IDs are opaque, so any name works o
 
 ## Tools in this repository
 
-The prototype names follow the project's experiment log: `P0`–`P4` are prototypes and `H7`–`H12`
-the hypotheses they tested; [STATUS.md](../docs/STATUS.md) records the results.
+Directories are named for the capability they exercise. [STATUS.md](../docs/STATUS.md) records the
+results under the project's earlier experiment ids (`P0`–`P4` prototypes, `H7`–`H12` hypotheses);
+the history column maps them to the directories.
 
-| Directory | Kind | Purpose |
-| --- | --- | --- |
-| [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through `drivers/python-function` (P1a). |
-| [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that calls the binary `prepare` builds (P3). |
-| [`http-drafts`](http-drafts/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` migration contracts and frozen targets `k`, `p1`–`p6` (P4). |
-| [`h11-calc`](h11-calc/) | Prototype fixture | The smallest complete tool: experimental pluggable scenario engines (`components.x-engines`), `plan`, `target_artifact` binding, and dishonest-engine controls (P2a/H11). |
-| [`p1b-behaviors`](p1b-behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement` (P1b). |
-| [`h12-calendar`](h12-calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec (P2a/H12). |
-| [`h12-ledger`](h12-ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding-boundary scope (P2a/H12). |
-| [`h12-harness`](h12-harness/) | Test harness | Runs `h12-calendar` and `h12-ledger` sequentially and concurrently through `ata`; not a tool. |
+| Directory | Kind | Purpose | History |
+| --- | --- | --- | --- |
+| [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through `drivers/python-function`. | P1a |
+| [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that calls the binary `prepare` builds. | P3 |
+| [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` migration contracts and frozen targets `k`, `p1`–`p6`. | P4 |
+| [`calc`](calc/) | Prototype fixture | The smallest complete tool: experimental pluggable runners (`components.x-runners`), `plan`, `target_artifact` binding, and dishonest-runner controls. | P2a/H11 |
+| [`behaviors`](behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement`. | P1b |
+| [`calendar`](calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec. | P2a/H12 |
+| [`ledger`](ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding-boundary scope. | P2a/H12 |
+| [`codec-isolation-tests`](codec-isolation-tests/) | Test harness | Runs `calendar` and `ledger` sequentially and concurrently through `ata`; not a tool. | H12 |
