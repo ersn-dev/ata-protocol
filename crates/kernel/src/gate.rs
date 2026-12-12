@@ -16,7 +16,7 @@ use ata_types::state::{GateEvent, StagedObject, StoreTransaction};
 
 use crate::context::Context;
 use crate::plan::{combined_plan, combined_scenarios, validate_contract_for_unit};
-use crate::{EVIDENCE_SCHEMA, Kernel, error, role};
+use crate::{EVIDENCE_SCHEMA, Kernel, error, side_failure};
 
 impl Kernel {
     pub(super) fn gate_checks(&mut self, unit: &str, ctx: &mut Context, attempt: &mut Attempt) {
@@ -68,13 +68,15 @@ impl Kernel {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
         }
-        let source_revision = if let Some(baseline) = &baseline {
-            let source_revision = match self.source.revision(unit.to_owned()) {
+        let original_revision = if let Some(baseline) = &baseline {
+            let original_revision = match self.original.revision(unit.to_owned()) {
                 Ok(revision) => revision,
-                Err(err) => return attempt.reason(role("source.revision", err).to_string()),
+                Err(err) => {
+                    return attempt.reason(side_failure("original.revision", err).to_string());
+                }
             };
-            attempt.event.source_revision = Some(source_revision.clone());
-            if source_revision != baseline.revision {
+            attempt.event.original_revision = Some(original_revision.clone());
+            if original_revision != baseline.revision {
                 attempt.checks.bindings = "fail";
                 return attempt.reason("stale original revision");
             }
@@ -120,7 +122,7 @@ impl Kernel {
                 return attempt.reason("original recording does not reproduce the baseline");
             }
             attempt.checks.baseline_reproduction = "pass";
-            Some(source_revision)
+            Some(original_revision)
         } else {
             attempt.checks.bindings = "pass";
             attempt.checks.baseline_reproduction = "not-applicable";
@@ -209,7 +211,7 @@ impl Kernel {
                     }));
                 }
                 self.run_configured_checks(unit, "", &policy, &eligible_ids, false, attempt);
-                return attempt.reason(role("target.prepare", err).to_string());
+                return attempt.reason(side_failure("target.prepare", err).to_string());
             }
         };
         attempt.event.target_revision = Some(revision.clone());
@@ -257,7 +259,7 @@ impl Kernel {
                 attempt.checks.completeness = "fail";
                 if !visible_complete {
                     attempt.reason(
-                        "port observations are incomplete: missing, unexpected or unusable records",
+                        "target observations are incomplete: missing, unexpected or unusable records",
                     );
                 }
                 if !hidden_complete {
@@ -297,7 +299,7 @@ impl Kernel {
             } else {
                 attempt.checks.completeness = "fail";
                 attempt.reason(
-                    "port observations are incomplete: missing, unexpected or unusable records",
+                    "target observations are incomplete: missing, unexpected or unusable records",
                 );
             }
             attempt.checks.comparison = if !visible_report.no_mismatch() {
@@ -320,17 +322,17 @@ impl Kernel {
         if !attempt.reasons().is_empty() {
             return;
         }
-        if let Some(source_revision) = source_revision {
-            match self.source.revision(unit.to_owned()) {
-                Ok(after) if after == source_revision => {}
+        if let Some(original_revision) = original_revision {
+            match self.original.revision(unit.to_owned()) {
+                Ok(after) if after == original_revision => {}
                 Ok(_) => attempt.reason("original revision changed during gate"),
-                Err(err) => attempt.reason(role("source.revision", err).to_string()),
+                Err(err) => attempt.reason(side_failure("original.revision", err).to_string()),
             }
         }
         match self.target.revision(unit.to_owned()) {
             Ok(after) if after == revision => {}
             Ok(_) => attempt.reason("target revision changed during gate"),
-            Err(err) => attempt.reason(role("target.revision", err).to_string()),
+            Err(err) => attempt.reason(side_failure("target.revision", err).to_string()),
         }
     }
 
@@ -350,7 +352,7 @@ impl Kernel {
             Ok(list) => list,
             Err(err) => {
                 if prepared {
-                    attempt.reason(role("target.checkers", err).to_string());
+                    attempt.reason(side_failure("target.checkers", err).to_string());
                 }
                 return;
             }
@@ -688,7 +690,7 @@ impl Attempt {
             report["arm_plan"] = json!(plan);
         }
         if let Some(observations) = &event.observations {
-            report["port_observations"] = json!(observations);
+            report["target_observations"] = json!(observations);
         }
         let original_digest = self.original_observations.as_deref().map(digest);
         if let Some(digest) = &original_digest {
@@ -738,7 +740,7 @@ impl Attempt {
                 "arm_plan": digest(full_plan),
             });
             if let Some(full_obs) = &self.full_observations {
-                full_report["port_observations"] = json!(digest(full_obs));
+                full_report["target_observations"] = json!(digest(full_obs));
             }
             if let Some(full_orig) = &self.full_original_observations {
                 full_report["original_observations"] = json!(digest(full_orig));
@@ -761,7 +763,7 @@ impl Attempt {
                 "hidden_commitment": self.hidden_commitment,
                 "hidden_ids": hidden_list,
                 "full_plan": parse_strict(full_plan).expect("full plan is valid JSON"),
-                "full_port_observations": self.full_observations.as_deref().map(|s| parse_strict(s).expect("full port observations are valid JSON")),
+                "full_target_observations": self.full_observations.as_deref().map(|s| parse_strict(s).expect("full target observations are valid JSON")),
                 "full_original_observations": self.full_original_observations.as_deref().map(|s| parse_strict(s).expect("full original observations are valid JSON")),
                 "full_report": full_report,
             });
@@ -1094,7 +1096,7 @@ fn canonicalize_report_arms(arms: &mut Json) -> Result<(), String> {
                     let point_members = point.as_object_mut().ok_or("expected an object")?;
                     for (pkey, pvalue) in point_members {
                         match pkey.as_str() {
-                            "baseline" | "port" => canonicalize_observation(pvalue)?,
+                            "baseline" | "target" => canonicalize_observation(pvalue)?,
                             "outcomes" => {
                                 let outcomes = pvalue.as_array_mut().ok_or("expected an array")?;
                                 for outcome in outcomes {

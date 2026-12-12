@@ -25,7 +25,7 @@ function validateEngineRequest(request) {
     extensionName,
   );
   requireThat(request.schema === 'urn:ata-protocol:schema:engine-request:0', 'invalid engine-request schema');
-  requireThat(['original', 'port'].includes(request.side), 'invalid side');
+  requireThat(['original', 'target'].includes(request.side), 'invalid side');
   requireThat(Array.isArray(request.scenarios), 'scenarios must be an array');
   for (const scenario of request.scenarios) {
     fields(scenario, ['scenario_id', 'body'], ['scenario_id', 'body'], extensionName);

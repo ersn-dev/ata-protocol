@@ -1,6 +1,6 @@
-//! Kernel trust and comparison contracts over isolated in-memory roles and state.
+//! Kernel trust and comparison contracts over isolated in-memory sides and state.
 //!
-//! The roles are deliberately shape-free: the scenarios' steps are opaque action names and
+//! The sides are deliberately shape-free: the scenarios' steps are opaque action names and
 //! the kernel sees only `(scenario_id, point)` keys, components and observation values.
 
 use std::cell::{Cell, RefCell};
@@ -12,8 +12,8 @@ use ata_kernel::Kernel;
 use ata_types::api::*;
 use ata_types::json::{canonical_json, digest, serde_json::json};
 use ata_types::protocol::{
-    CheckerCheckRequest, ComponentIdentity, EvidenceItem, EvidenceStatus, Recording, RoleError,
-    RoleIdentity, SourceRole, TargetRole,
+    CheckerCheckRequest, ComponentIdentity, EvidenceItem, EvidenceStatus, OriginalSide, Recording,
+    SideError, SideIdentity, TargetSide,
 };
 use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
 use ata_types::state::*;
@@ -72,14 +72,14 @@ impl StoreTransaction for Transaction {
         &mut self,
         original: SideBinding,
         target: SideBinding,
-        out: String,
+        workspace: String,
     ) -> Result<Session, ApiError> {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
-            repo_id: "1".repeat(32),
+            project_id: "1".repeat(32),
             original,
             target,
-            out,
+            workspace,
         };
         self.0.0.borrow_mut().session = Some(session.clone());
         Ok(session)
@@ -254,7 +254,7 @@ fn reply(values: &Values, drop: Option<&str>) -> ExecutionReply {
     reply
 }
 
-struct Source {
+struct FakeOriginal {
     revision: Rc<Cell<u8>>,
     values: Rc<RefCell<Values>>,
     rejected: Rc<RefCell<Option<Observation>>>,
@@ -270,26 +270,26 @@ enum ScenarioChange {
     InputWithoutNewId,
 }
 
-impl SourceRole for Source {
-    fn identity(&self) -> RoleIdentity {
-        RoleIdentity {
+impl OriginalSide for FakeOriginal {
+    fn identity(&self) -> SideIdentity {
+        SideIdentity {
             tool: "test".into(),
             version: "1".into(),
-            role: "original".into(),
+            side: "original".into(),
             observes: Vec::new(),
         }
     }
 
-    fn discover(&mut self) -> Result<Vec<String>, RoleError> {
+    fn discover(&mut self) -> Result<Vec<String>, SideError> {
         Ok(vec![UNIT.into()])
     }
 
-    fn revision(&mut self, unit: String) -> Result<String, RoleError> {
+    fn revision(&mut self, unit: String) -> Result<String, SideError> {
         assert_eq!(unit, UNIT);
         Ok(self.revision.get().to_string())
     }
 
-    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, RoleError> {
+    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, SideError> {
         assert_eq!(units, [UNIT]);
         let mut reply = reply(&self.values.borrow(), None);
         if let Some(observation) = self.rejected.borrow().as_ref() {
@@ -325,7 +325,7 @@ impl SourceRole for Source {
 }
 
 #[derive(Default, Clone)]
-enum Port {
+enum TargetReply {
     #[default]
     Values,
     Drop(&'static str),
@@ -336,15 +336,15 @@ enum Port {
     Crash,
 }
 
-type CheckResponder = Box<dyn FnMut(&CheckerCheckRequest) -> Result<EvidenceItem, RoleError>>;
+type CheckResponder = Box<dyn FnMut(&CheckerCheckRequest) -> Result<EvidenceItem, SideError>>;
 
 struct Target {
     prepare_fails: Rc<Cell<bool>>,
     prepare_calls: Rc<Cell<usize>>,
     revision: Rc<Cell<u8>>,
     values: Rc<RefCell<Values>>,
-    extra_port: Rc<RefCell<BTreeMap<(String, String), Observation>>>,
-    port: Rc<RefCell<Port>>,
+    extra_target: Rc<RefCell<BTreeMap<(String, String), Observation>>>,
+    target_reply: Rc<RefCell<TargetReply>>,
     run_calls: Rc<RefCell<Vec<Vec<String>>>>,
     checkers: Rc<RefCell<Vec<ComponentIdentity>>>,
     checkers_error: Rc<RefCell<Option<String>>>,
@@ -352,25 +352,25 @@ struct Target {
     run_check: Rc<RefCell<Option<CheckResponder>>>,
 }
 
-impl TargetRole for Target {
-    fn identity(&self) -> RoleIdentity {
-        RoleIdentity {
+impl TargetSide for Target {
+    fn identity(&self) -> SideIdentity {
+        SideIdentity {
             tool: "test".into(),
             version: "1".into(),
-            role: "port".into(),
+            side: "target".into(),
             observes: vec!["result".into()],
         }
     }
-    fn files(&mut self, _unit: String) -> Result<Vec<String>, RoleError> {
+    fn files(&mut self, _unit: String) -> Result<Vec<String>, SideError> {
         Ok(Vec::new())
     }
-    fn revision(&mut self, _unit: String) -> Result<String, RoleError> {
+    fn revision(&mut self, _unit: String) -> Result<String, SideError> {
         Ok(self.revision.get().to_string())
     }
-    fn prepare(&mut self, _unit: String) -> Result<String, RoleError> {
+    fn prepare(&mut self, _unit: String) -> Result<String, SideError> {
         self.prepare_calls.set(self.prepare_calls.get() + 1);
         if self.prepare_fails.get() {
-            return Err(RoleError {
+            return Err(SideError {
                 message: "build failed".into(),
             });
         }
@@ -381,14 +381,14 @@ impl TargetRole for Target {
         _unit: String,
         _revision: String,
         scenarios: Vec<Scenario>,
-    ) -> Result<ExecutionReply, RoleError> {
+    ) -> Result<ExecutionReply, SideError> {
         self.run_calls.borrow_mut().push(
             scenarios
                 .iter()
                 .map(|scenario| scenario.scenario_id.clone())
                 .collect(),
         );
-        let extra = self.extra_port.borrow();
+        let extra = self.extra_target.borrow();
         let has_baseline = scenarios
             .first()
             .is_some_and(|s| s.scenario_id == multi_id());
@@ -417,15 +417,15 @@ impl TargetRole for Target {
         }
         assert_eq!(scenarios[1].body["steps"][0]["input"], 1);
         let values = self.values.borrow();
-        let mut out = match &*self.port.borrow() {
-            Port::Values => reply(&values, None),
-            Port::Drop(point) => reply(&values, Some(point)),
-            Port::Duplicate => {
+        let mut out = match &*self.target_reply.borrow() {
+            TargetReply::Values => reply(&values, None),
+            TargetReply::Drop(point) => reply(&values, Some(point)),
+            TargetReply::Duplicate => {
                 let mut reply = reply(&values, None);
                 reply.observations.push(reply.observations[0].clone());
                 reply
             }
-            Port::Observation(point, observation) => {
+            TargetReply::Observation(point, observation) => {
                 let mut reply = reply(&values, None);
                 reply
                     .observations
@@ -435,13 +435,13 @@ impl TargetRole for Target {
                     .observation = observation.clone();
                 reply
             }
-            Port::WireRecord(record) => {
+            TargetReply::WireRecord(record) => {
                 let mut reply = reply(&values, None);
                 reply.observations.retain(|item| item.point != record.point);
                 reply.observations.push(record.clone());
                 reply
             }
-            Port::Fail => {
+            TargetReply::Fail => {
                 let mut reply = reply(&values, None);
                 reply.observations.retain(|o| o.scenario_id != multi_id());
                 reply.failures.push(Failure {
@@ -450,8 +450,8 @@ impl TargetRole for Target {
                 });
                 reply
             }
-            Port::Crash => {
-                return Err(RoleError {
+            TargetReply::Crash => {
+                return Err(SideError {
                     message: "driver crashed".into(),
                 });
             }
@@ -469,9 +469,9 @@ impl TargetRole for Target {
         }
         Ok(out)
     }
-    fn checkers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
+    fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
         if let Some(message) = self.checkers_error.borrow().as_ref() {
-            return Err(RoleError {
+            return Err(SideError {
                 message: message.clone(),
             });
         }
@@ -482,12 +482,12 @@ impl TargetRole for Target {
         _unit: String,
         _revision: String,
         request: CheckerCheckRequest,
-    ) -> Result<EvidenceItem, RoleError> {
+    ) -> Result<EvidenceItem, SideError> {
         self.check_requests.borrow_mut().push(request.clone());
         if let Some(handler) = self.run_check.borrow_mut().as_mut() {
             return handler(&request);
         }
-        Err(RoleError {
+        Err(SideError {
             message: "no check handler installed".into(),
         })
     }
@@ -498,10 +498,10 @@ struct Harness {
     store: MemoryStore,
     original: Rc<RefCell<Values>>,
     original_rejected: Rc<RefCell<Option<Observation>>>,
-    ported: Rc<RefCell<Values>>,
-    extra_port: Rc<RefCell<BTreeMap<(String, String), Observation>>>,
-    port: Rc<RefCell<Port>>,
-    source_revision: Rc<Cell<u8>>,
+    target_values: Rc<RefCell<Values>>,
+    extra_target: Rc<RefCell<BTreeMap<(String, String), Observation>>>,
+    target_reply: Rc<RefCell<TargetReply>>,
+    original_revision: Rc<Cell<u8>>,
     target_revision: Rc<Cell<u8>>,
     prepare_fails: Rc<Cell<bool>>,
     prepare_calls: Rc<Cell<usize>>,
@@ -519,10 +519,10 @@ impl Harness {
         let store = MemoryStore::default();
         let original = Rc::new(RefCell::new(original_values()));
         let original_rejected = Rc::new(RefCell::new(None));
-        let ported = Rc::new(RefCell::new(original_values()));
-        let extra_port = Rc::new(RefCell::new(BTreeMap::new()));
-        let port = Rc::new(RefCell::new(Port::Values));
-        let source_revision = Rc::new(Cell::new(1));
+        let target_values = Rc::new(RefCell::new(original_values()));
+        let extra_target = Rc::new(RefCell::new(BTreeMap::new()));
+        let target_reply = Rc::new(RefCell::new(TargetReply::Values));
+        let original_revision = Rc::new(Cell::new(1));
         let target_revision = Rc::new(Cell::new(1));
         let prepare_fails = Rc::new(Cell::new(false));
         let prepare_calls = Rc::new(Cell::new(0));
@@ -534,8 +534,8 @@ impl Harness {
         let original_received = Rc::new(RefCell::new(None));
         let scenario_change = Rc::new(Cell::new(ScenarioChange::default()));
         let kernel = Kernel::new(
-            Box::new(Source {
-                revision: source_revision.clone(),
+            Box::new(FakeOriginal {
+                revision: original_revision.clone(),
                 values: original.clone(),
                 rejected: original_rejected.clone(),
                 received: original_received.clone(),
@@ -545,9 +545,9 @@ impl Harness {
                 prepare_fails: prepare_fails.clone(),
                 prepare_calls: prepare_calls.clone(),
                 revision: target_revision.clone(),
-                values: ported.clone(),
-                extra_port: extra_port.clone(),
-                port: port.clone(),
+                values: target_values.clone(),
+                extra_target: extra_target.clone(),
+                target_reply: target_reply.clone(),
                 run_calls: run_calls.clone(),
                 checkers: checkers.clone(),
                 checkers_error: checkers_error.clone(),
@@ -563,10 +563,10 @@ impl Harness {
             store,
             original,
             original_rejected,
-            ported,
-            extra_port,
-            port,
-            source_revision,
+            target_values,
+            extra_target,
+            target_reply,
+            original_revision,
             target_revision,
             prepare_fails,
             prepare_calls,
@@ -587,9 +587,9 @@ impl Harness {
                 },
                 target: SideBinding {
                     tool: "test".into(),
-                    side: "port".into(),
+                    side: "target".into(),
                 },
-                out: "out".into(),
+                workspace: "migrated".into(),
             })
             .unwrap();
         harness.kernel.discover().unwrap();
@@ -668,8 +668,8 @@ impl Harness {
         serde_json::from_str(&raw).unwrap()
     }
 
-    fn set_port(&mut self, point: &str, status: i64, id: &str) {
-        self.ported
+    fn set_target(&mut self, point: &str, status: i64, id: &str) {
+        self.target_values
             .borrow_mut()
             .insert(point.into(), (status, id.into()));
     }
@@ -735,7 +735,7 @@ fn agent_projection_only_marks_current_authenticated_proposals_for_review() {
     assert!(!h.agent_status().review, "sibling contract is stale");
 
     let replacement = h.record().pending.remove(0);
-    h.source_revision.set(2);
+    h.original_revision.set(2);
     h.record();
     assert!(h.agent_status().review);
     h.approve(&replacement.proposal);
@@ -759,7 +759,7 @@ fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
     let status = h.agent_status();
     assert_eq!(status.status, UnitStatus::Verified);
     assert_eq!(status.last_gate, Some(true));
-    h.source_revision.set(2);
+    h.original_revision.set(2);
     let status = h.agent_status();
     assert_eq!(status.status, UnitStatus::Recorded);
     assert_eq!(status.last_gate, Some(true), "not a freshness claim");
@@ -784,7 +784,7 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
     h.record();
     let approved = h.propose(&contract(1, p4_rules(500))).unwrap();
     h.approve(&approved);
-    h.set_port("rejected", 422, "port-2");
+    h.set_target("rejected", 422, "target-2");
     let user = h.kernel.compare(request()).unwrap();
     assert!(!user.report.warnings.is_empty());
     let agent = h.kernel.agent_compare(request()).unwrap();
@@ -804,7 +804,7 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
     assert!(!text.contains(user.baseline.as_deref().unwrap()));
     assert!(!text.contains(user.contract.as_deref().unwrap()));
 
-    *h.port.borrow_mut() = Port::Fail;
+    *h.target_reply.borrow_mut() = TargetReply::Fail;
     assert_eq!(
         h.kernel.compare(request()).unwrap().report.failures[0].1,
         "connection dropped"
@@ -817,10 +817,10 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
     assert!(agent.failures.is_empty());
 
     let unknown_scenario = digest("not a planned scenario");
-    *h.port.borrow_mut() = Port::WireRecord(PointObservation::new(
+    *h.target_reply.borrow_mut() = TargetReply::WireRecord(PointObservation::new(
         unknown_scenario.clone(),
         "rejected".into(),
-        observation(422, "port-2"),
+        observation(422, "target-2"),
     ));
     let agent = h.kernel.agent_compare(request()).unwrap();
     assert_eq!(
@@ -832,12 +832,12 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
 }
 
 #[test]
-fn agent_projection_preserves_error_codes_without_disclosing_role_or_object_details() {
+fn agent_projection_preserves_error_codes_without_disclosing_side_or_object_details() {
     let mut h = Harness::new();
     let baseline = h.record().recorded.remove(0).baseline;
     for (prepare_fails, diagnostic) in [(true, "build failed"), (false, "driver crashed")] {
         h.prepare_fails.set(prepare_fails);
-        *h.port.borrow_mut() = Port::Crash;
+        *h.target_reply.borrow_mut() = TargetReply::Crash;
         assert!(
             h.kernel
                 .compare(request())
@@ -846,7 +846,7 @@ fn agent_projection_preserves_error_codes_without_disclosing_role_or_object_deta
                 .contains(diagnostic)
         );
         let err = h.kernel.agent_compare(request()).unwrap_err();
-        assert_eq!(err.code, ErrorCode::RoleFailure);
+        assert_eq!(err.code, ErrorCode::SideFailure);
         assert!(!err.message.contains(diagnostic));
     }
     h.store.0.borrow_mut().objects.remove(&baseline);
@@ -872,8 +872,8 @@ fn must_change_meets_the_expectation_and_the_excluded_field_is_not_verified() {
     let mut h = Harness::new();
     h.record();
     let id = h.propose(&contract(1, p4_rules(422))).unwrap();
-    // A proposal alone has no authority: the 422 port still fails.
-    h.set_port("rejected", 422, "port-2");
+    // A proposal alone has no authority: the 422 target still fails.
+    h.set_target("rejected", 422, "target-2");
     assert!(!h.gate().event.passed);
     h.approve(&id);
     let gate = h.gate();
@@ -888,13 +888,13 @@ fn must_change_meets_the_expectation_and_the_excluded_field_is_not_verified() {
         .iter()
         .find(|p| p.point == "rejected")
         .unwrap();
-    // Baseline, expectation and port stay separate evidence sources.
+    // Baseline, expectation and target stay separate evidence sources.
     assert_eq!(
         point.baseline.as_ref().unwrap().to_json()["result"]["ok"]["$map"][0][1],
         500
     );
     assert_eq!(
-        point.port.as_ref().unwrap().to_json()["result"]["ok"]["$map"][0][1],
+        point.target.as_ref().unwrap().to_json()["result"]["ok"]["$map"][0][1],
         422
     );
     assert_eq!(
@@ -903,8 +903,8 @@ fn must_change_meets_the_expectation_and_the_excluded_field_is_not_verified() {
     );
     assert!(report.warnings.is_empty());
     assert_eq!(h.status().status, UnitStatus::Verified);
-    // A port that still returns 500 is rejected at the selected path.
-    h.set_port("rejected", 500, "port-2");
+    // A target that still returns 500 is rejected at the selected path.
+    h.set_target("rejected", 500, "target-2");
     let gate = h.gate();
     assert!(!gate.event.passed);
     let report = gate.report.unwrap();
@@ -1081,7 +1081,7 @@ fn contract_approval_binds_the_current_prior_and_revisions_invalidate_verdicts()
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::ProposalChanged);
-    h.set_port("rejected", 422, "port-2");
+    h.set_target("rejected", 422, "target-2");
     assert!(h.gate().event.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
     // Version must increment by one; a metadata-only revision still invalidates the gate.
@@ -1104,12 +1104,12 @@ fn contract_approval_binds_the_current_prior_and_revisions_invalidate_verdicts()
 fn completeness_failures_are_missing_not_mismatches() {
     let mut h = Harness::new();
     h.record();
-    for (port, expected) in [
-        (Port::Drop("still"), vec!["missing"]),
-        (Port::Fail, vec!["missing"]),
-        (Port::Crash, vec!["not-run"]),
+    for (target_reply, expected) in [
+        (TargetReply::Drop("still"), vec!["missing"]),
+        (TargetReply::Fail, vec!["missing"]),
+        (TargetReply::Crash, vec!["not-run"]),
     ] {
-        *h.port.borrow_mut() = port;
+        *h.target_reply.borrow_mut() = target_reply;
         let gate = h.gate();
         assert!(!gate.event.passed);
         let report = gate.report.unwrap();
@@ -1117,14 +1117,14 @@ fn completeness_failures_are_missing_not_mismatches() {
         assert!(report.no_mismatch());
     }
     // The only point of a scenario silently omitted from a valid reply is missing.
-    *h.port.borrow_mut() = Port::Drop("pong");
+    *h.target_reply.borrow_mut() = TargetReply::Drop("pong");
     let omitted = h.gate();
     assert!(!omitted.event.passed);
     let omitted = omitted.report.unwrap();
     assert_eq!(statuses(&omitted, "pong"), ["missing"]);
     assert_eq!(statuses(&omitted, "rejected"), ["match"]);
     assert!(omitted.no_mismatch());
-    *h.port.borrow_mut() = Port::Duplicate;
+    *h.target_reply.borrow_mut() = TargetReply::Duplicate;
     let gate = h.gate();
     assert!(!gate.event.passed);
     assert_eq!(gate.report.unwrap().unexpected.len(), 1);
@@ -1189,16 +1189,17 @@ fn replay_artifacts_retain_both_wire_envelopes_and_normalize_values() {
         "x-record": {"producer": "driver"}
     });
     *h.original_received.borrow_mut() = Some(PointObservation::from_json(&received, true).unwrap());
-    let mut port = received.clone();
-    port["x-record"]["producer"] = json!("port-driver");
-    *h.port.borrow_mut() = Port::WireRecord(PointObservation::from_json(&port, true).unwrap());
+    let mut target_reply = received.clone();
+    target_reply["x-record"]["producer"] = json!("target-driver");
+    *h.target_reply.borrow_mut() =
+        TargetReply::WireRecord(PointObservation::from_json(&target_reply, true).unwrap());
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     let report = report_object(&h, &gate.event);
     let original_address = report["original_observations"].as_str().unwrap();
-    let port_address = report["port_observations"].as_str().unwrap();
+    let target_address = report["target_observations"].as_str().unwrap();
     let store = h.store.0.borrow();
-    for (address, mut expected) in [(original_address, received), (port_address, port)] {
+    for (address, mut expected) in [(original_address, received), (target_address, target_reply)] {
         let records: Vec<serde_json::Value> =
             serde_json::from_str(&store.objects[address]).unwrap();
         assert_eq!(
@@ -1230,12 +1231,12 @@ fn only_an_approved_exclusion_relaxes_reproduction() {
                 "selector": {"scenario": multi_id(), "path": "rejected:$.result.ok{\"id\"}"}
             });
             if category == "must-change" {
-                rule["expected"] = json!({"result": {"ok": {"$map": [["id", "port-2"]]}}});
+                rule["expected"] = json!({"result": {"ok": {"$map": [["id", "target-2"]]}}});
             }
             let rules = json!({"request-id": rule});
             let id = h.propose(&contract(1, rules)).unwrap();
             h.approve(&id);
-            h.set_port("rejected", 500, "port-2");
+            h.set_target("rejected", 500, "target-2");
             let initial = h.gate();
             assert!(initial.event.passed);
             assert_eq!(
@@ -1401,7 +1402,7 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     h.record();
     let id = h.propose(&contract(1, p4_rules(422))).unwrap();
     h.approve(&id);
-    h.set_port("rejected", 422, "port-2");
+    h.set_target("rejected", 422, "target-2");
     let gate = h.gate();
     assert!(gate.event.passed);
     let historical = gate.event.contract.unwrap();
@@ -1470,10 +1471,10 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     );
     assert!(report["bound"].get("contract").is_none());
     // A strict pass after recovery still becomes verified without historical authority.
-    h.set_port("rejected", 500, "req-2");
+    h.set_target("rejected", 500, "req-2");
     assert!(h.gate().event.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
-    h.set_port("rejected", 422, "port-2");
+    h.set_target("rejected", 422, "target-2");
     let again = h.propose(&contract(1, p4_rules(422))).unwrap();
     h.approve(&again);
     assert!(h.gate().event.passed);
@@ -1500,7 +1501,7 @@ fn forged_decisions_in_trusted_history_are_invalid_state() {
 fn stale_original_revision_fails_and_lock_contention_propagates() {
     let mut h = Harness::new();
     h.record();
-    h.source_revision.set(2);
+    h.original_revision.set(2);
     assert!(!h.gate().event.passed);
     let _held = h.store.lock().unwrap();
     assert_eq!(
@@ -1526,7 +1527,7 @@ fn without_an_approved_contract_error_messages_are_compared() {
         .borrow_mut()
         .insert("pong".into(), (-1, "boom".into()));
     h.record();
-    h.set_port("pong", -1, "different message");
+    h.set_target("pong", -1, "different message");
     let gate = h.gate();
     assert!(!gate.event.passed);
     let report = gate.report.unwrap();
@@ -1754,7 +1755,7 @@ fn signed_reports_validate_against_the_evidence_schema_for_pass_and_preflight_fa
     h.record();
     let id = h.propose(&contract(1, p4_rules(422))).unwrap();
     h.approve(&id);
-    h.set_port("rejected", 422, "port-2");
+    h.set_target("rejected", 422, "target-2");
     let passed = h.gate().event;
     assert!(passed.passed);
     let object = report_object(&h, &passed);
@@ -1783,8 +1784,8 @@ fn ambiguous_status() -> Observation {
     .unwrap()
 }
 
-fn set_ambiguous_status_port(h: &Harness) {
-    *h.port.borrow_mut() = Port::Observation("rejected", ambiguous_status());
+fn set_ambiguous_status_target(h: &Harness) {
+    *h.target_reply.borrow_mut() = TargetReply::Observation("rejected", ambiguous_status());
 }
 
 #[test]
@@ -1801,7 +1802,7 @@ fn signed_report_for_an_ambiguous_exclusion_validates_against_the_evidence_schem
         ))
         .unwrap();
     h.approve(&id);
-    set_ambiguous_status_port(&h);
+    set_ambiguous_status_target(&h);
 
     let gate = h.gate();
     assert!(!gate.event.passed);
@@ -1825,12 +1826,12 @@ fn signed_report_for_an_ambiguous_exclusion_validates_against_the_evidence_schem
 }
 
 #[test]
-fn ambiguous_port_does_not_suppress_expectation_equal_to_baseline_warning() {
+fn ambiguous_target_does_not_suppress_expectation_equal_to_baseline_warning() {
     let mut h = Harness::new();
     h.record();
     let id = h.propose(&contract(1, p4_rules(500))).unwrap();
     h.approve(&id);
-    set_ambiguous_status_port(&h);
+    set_ambiguous_status_target(&h);
 
     let gate = h.gate();
     assert!(!gate.event.passed);
@@ -1869,7 +1870,7 @@ fn may_differ_reports_match_vs_differs_as_allowed_and_fails_on_sibling_mismatch(
         .unwrap();
     h.approve(&id);
 
-    // 1. Identical port -> `may-differ` reports `match` (distinct from `differs-as-allowed`).
+    // 1. Identical target -> `may-differ` reports `match` (distinct from `differs-as-allowed`).
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     assert_eq!(gate.event.counts.get("differs-as-allowed"), None);
@@ -1886,7 +1887,7 @@ fn may_differ_reports_match_vs_differs_as_allowed_and_fails_on_sibling_mismatch(
     );
 
     // 2. Allowed sub-path differs -> `differs-as-allowed`, kept distinct from `match`, gate passes.
-    h.set_port("rejected", 500, "port-2");
+    h.set_target("rejected", 500, "target-2");
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     assert_eq!(gate.event.counts["differs-as-allowed"], 1);
@@ -1914,7 +1915,7 @@ fn may_differ_reports_match_vs_differs_as_allowed_and_fails_on_sibling_mismatch(
     assert_eq!(h.status().status, UnitStatus::Verified);
 
     // 3. Sibling preserved field differs -> `preserve` fails with `mismatch`.
-    h.set_port("rejected", 422, "port-2");
+    h.set_target("rejected", 422, "target-2");
     let gate = h.gate();
     assert!(!gate.event.passed);
     let report = gate.report.unwrap();
@@ -2040,12 +2041,12 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
     let id = h.propose(&doc.to_string()).unwrap();
     h.approve(&id);
 
-    // 1. Port meets expectation -> `meets-requirement`, no baseline on the point.
-    h.extra_port.borrow_mut().insert(
+    // 1. Target meets expectation -> `meets-requirement`, no baseline on the point.
+    h.extra_target.borrow_mut().insert(
         (extra_id.clone(), "added".into()),
         Observation::from_json(&json!({"result": {"ok": 77}})).unwrap(),
     );
-    h.extra_port.borrow_mut().insert(
+    h.extra_target.borrow_mut().insert(
         (extra_id.clone(), "ignored".into()),
         Observation::from_json(&json!({"result": {"ok": "ignored-val"}})).unwrap(),
     );
@@ -2058,7 +2059,7 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
     assert_eq!(report.assertions(), 5);
     let added = report.points.iter().find(|p| p.point == "added").unwrap();
     assert!(added.baseline.is_none());
-    assert!(added.port.is_some());
+    assert!(added.target.is_some());
     assert_eq!(added.outcomes[0].status.as_str(), "meets-requirement");
     assert_eq!(
         added.outcomes[0].expectation.as_ref().unwrap(),
@@ -2080,8 +2081,8 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
     assert!(added_json.get("baseline_kind").is_none());
     assert_eq!(h.status().status, UnitStatus::Verified);
 
-    // 2. Port fails expectation -> `mismatch` at `added:$.result.ok`.
-    h.extra_port.borrow_mut().insert(
+    // 2. Target fails expectation -> `mismatch` at `added:$.result.ok`.
+    h.extra_target.borrow_mut().insert(
         (extra_id.clone(), "added".into()),
         Observation::from_json(&json!({"result": {"ok": 88}})).unwrap(),
     );
@@ -2099,8 +2100,8 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
     );
     assert_eq!(h.status().status, UnitStatus::Recorded);
 
-    // 3. Missing port observation for baseline-free scenario -> `missing` (incomplete).
-    h.extra_port
+    // 3. Missing target observation for baseline-free scenario -> `missing` (incomplete).
+    h.extra_target
         .borrow_mut()
         .remove(&(extra_id.clone(), "added".into()));
     let gate = h.gate();
@@ -2157,7 +2158,7 @@ fn ambiguous_may_differ_grants_nothing_and_fails_on_difference() {
         ))
         .unwrap();
     h.approve(&id);
-    set_ambiguous_status_port(&h);
+    set_ambiguous_status_target(&h);
 
     let gate = h.gate();
     assert!(!gate.event.passed);
@@ -2305,11 +2306,11 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
     h.approve(&id);
 
     // 1. Before passing the gate, compare and agent_snapshot evaluate the baseline-free contract.
-    h.extra_port.borrow_mut().insert(
+    h.extra_target.borrow_mut().insert(
         (extra_id.clone(), "added".into()),
         Observation::from_json(&json!({"result": {"ok": 88}})).unwrap(),
     );
-    h.extra_port.borrow_mut().insert(
+    h.extra_target.borrow_mut().insert(
         (extra_id.clone(), "ignored".into()),
         Observation::from_json(&json!({"result": {"ok": "ignored-val"}})).unwrap(),
     );
@@ -2324,15 +2325,15 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
     assert_eq!(snap.state.status, UnitStatus::Discovered);
     assert!(snap.comparison.is_some());
 
-    // 2. Port meets requirement -> gate passes and unit transitions Discovered -> Verified.
-    h.extra_port.borrow_mut().insert(
+    // 2. Target meets requirement -> gate passes and unit transitions Discovered -> Verified.
+    h.extra_target.borrow_mut().insert(
         (extra_id.clone(), "added".into()),
         Observation::from_json(&json!({"result": {"ok": 77}})).unwrap(),
     );
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     assert!(gate.event.baseline.is_none());
-    assert!(gate.event.source_revision.is_none());
+    assert!(gate.event.original_revision.is_none());
     assert!(gate.event.contract.is_some());
     assert_eq!(gate.event.counts["meets-requirement"], 1);
     assert_eq!(gate.event.counts["out-of-scope"], 1);
@@ -2412,8 +2413,8 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
 
     // Even a Kernel constructed directly for the agent channel refuses user-only decide/recover.
     let mut agent = Kernel::new_agent(
-        Box::new(Source {
-            revision: h.source_revision.clone(),
+        Box::new(FakeOriginal {
+            revision: h.original_revision.clone(),
             values: h.original.clone(),
             rejected: h.original_rejected.clone(),
             received: h.original_received.clone(),
@@ -2423,9 +2424,9 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
             prepare_fails: h.prepare_fails.clone(),
             prepare_calls: h.prepare_calls.clone(),
             revision: h.target_revision.clone(),
-            values: h.ported.clone(),
-            extra_port: h.extra_port.clone(),
-            port: h.port.clone(),
+            values: h.target_values.clone(),
+            extra_target: h.extra_target.clone(),
+            target_reply: h.target_reply.clone(),
             run_calls: h.run_calls.clone(),
             checkers: h.checkers.clone(),
             checkers_error: h.checkers_error.clone(),
@@ -2492,7 +2493,7 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
     h.approve(&id);
     h.prepare_fails.set(true);
     let err = agent.agent_compare(request()).unwrap_err();
-    assert_eq!(err.code, ErrorCode::RoleFailure);
+    assert_eq!(err.code, ErrorCode::SideFailure);
     assert!(!err.message.contains("build failed"));
     assert!(!agent.agent_gate(request()).unwrap().passed);
 
@@ -3059,10 +3060,10 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     let x1 = x_scenario(10);
     let x2 = x_scenario(11);
     let ok_obs = observation(200, "x-ok");
-    h.extra_port
+    h.extra_target
         .borrow_mut()
         .insert((x1.scenario_id.clone(), "pong".into()), ok_obs.clone());
-    h.extra_port
+    h.extra_target
         .borrow_mut()
         .insert((x2.scenario_id.clone(), "pong".into()), ok_obs.clone());
     let contract_4 = json!({
@@ -3113,7 +3114,7 @@ fn hidden_early_abort_sets_not_run_and_keeps_secrecy() {
         if prepare_fails {
             h.prepare_fails.set(true);
         } else {
-            *h.port.borrow_mut() = Port::Crash;
+            *h.target_reply.borrow_mut() = TargetReply::Crash;
         }
 
         let gate = h.gate();
@@ -3131,11 +3132,11 @@ fn hidden_early_abort_sets_not_run_and_keeps_secrecy() {
         let bundle = h.private_bundle(&gate.event);
         assert!(bundle["full_plan"]["arms"].as_array().unwrap().len() == 2);
         if prepare_fails {
-            assert!(bundle["full_port_observations"].is_null());
+            assert!(bundle["full_target_observations"].is_null());
             h.prepare_fails.set(false);
-            // Reset port so agent_compare doesn't hit Crash before checking zero leak
+            // Reset target so agent_compare doesn't hit Crash before checking zero leak
         } else {
-            *h.port.borrow_mut() = Port::Values;
+            *h.target_reply.borrow_mut() = TargetReply::Values;
         }
         assert_zero_hidden_leak(&mut h, &baseline_digest, None, &gate, &[]);
     }
@@ -3152,7 +3153,8 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
         let p = h.propose_policy(&policy_doc(1, 2, json!({}))).unwrap();
         h.approve(&p);
         let secret_val = "secret-mismatch-val-991";
-        *h.port.borrow_mut() = Port::Observation("pong", observation(999, secret_val));
+        *h.target_reply.borrow_mut() =
+            TargetReply::Observation("pong", observation(999, secret_val));
         let gate = h.gate();
         assert!(!gate.event.passed);
         assert!(
@@ -3182,7 +3184,7 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
         let baseline_digest = h.record().recorded.remove(0).baseline;
         let p = h.propose_policy(&policy_doc(1, 2, json!({}))).unwrap();
         h.approve(&p);
-        *h.port.borrow_mut() = Port::Drop("rejected");
+        *h.target_reply.borrow_mut() = TargetReply::Drop("rejected");
         let gate = h.gate();
         assert!(!gate.event.passed);
         assert!(
@@ -3202,7 +3204,7 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
         let baseline_digest = h.record().recorded.remove(0).baseline;
         let p = h.propose_policy(&policy_doc(1, 2, json!({}))).unwrap();
         h.approve(&p);
-        *h.port.borrow_mut() = Port::Fail;
+        *h.target_reply.borrow_mut() = TargetReply::Fail;
         let gate = h.gate();
         assert!(!gate.event.passed);
         let report_json = public_report_json(&h, &gate.event);
@@ -3411,7 +3413,7 @@ fn configured_checks_verification_and_negative_controls() {
             .unwrap();
         h.approve(&p1);
         *h.run_check.borrow_mut() = Some(Box::new(|req| {
-            Err(RoleError {
+            Err(SideError {
                 message: format!("crashed on {}", req.scenario_ids[0]),
             })
         }));
@@ -3462,7 +3464,7 @@ fn configured_checks_verification_and_negative_controls() {
         .propose_policy(&make_policy(2, 0, json!(["policy", "baseline-set"])))
         .unwrap();
     h.approve(&p2);
-    h.set_port("pong", 999, "bad");
+    h.set_target("pong", 999, "bad");
     let mismatch_gate = h.gate();
     assert!(!mismatch_gate.event.passed);
     let mismatch_report = public_report_json(&h, &mismatch_gate.event);
@@ -3475,7 +3477,7 @@ fn configured_checks_verification_and_negative_controls() {
             .iter()
             .any(|r| r.contains("mismatches"))
     );
-    *h.ported.borrow_mut() = original_values();
+    *h.target_values.borrow_mut() = original_values();
 
     // 6. Passing differential check NEVER satisfies non-vacuity when all points are out-of-scope.
     let oos_contract = contract(
@@ -3599,7 +3601,7 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
         let baseline_digest = h.record().recorded.remove(0).baseline;
         let p = h.propose_policy(&policy_doc(1, 1, json!({}))).unwrap();
         h.approve(&p);
-        *h.port.borrow_mut() = Port::Crash;
+        *h.target_reply.borrow_mut() = TargetReply::Crash;
         let gate = h.gate();
         assert!(!gate.event.passed);
         assert!(gate.event.reasons.iter().any(|r| r == "target.run failed"));
@@ -3613,7 +3615,7 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
                 .iter()
                 .any(|r| r.as_str().unwrap().contains("driver crashed"))
         );
-        *h.port.borrow_mut() = Port::Values;
+        *h.target_reply.borrow_mut() = TargetReply::Values;
         assert_zero_hidden_leak(&mut h, &baseline_digest, None, &gate, &["driver crashed"]);
     }
 
@@ -3647,7 +3649,7 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
             ]}}
         }))
         .unwrap();
-        *h.port.borrow_mut() = Port::Observation("pong", dup_obs);
+        *h.target_reply.borrow_mut() = TargetReply::Observation("pong", dup_obs);
 
         // Re-draw through policy revisions until single_id() is selected as the hidden arm.
         let mut saw_single_hidden = false;
@@ -3772,7 +3774,7 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
     } else {
         "created"
     };
-    *h.port.borrow_mut() = Port::Observation(held_point, observation(500, "wrong"));
+    *h.target_reply.borrow_mut() = TargetReply::Observation(held_point, observation(500, "wrong"));
     let mut agent_seen = std::collections::BTreeSet::new();
     for _ in 0..8 {
         let gate = h.gate();

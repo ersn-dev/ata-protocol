@@ -16,9 +16,9 @@ pub enum Status {
     DiffersAsAllowed,
     /// Excluded; not compared or verified.
     OutOfScope,
-    /// The port meets the approved expectation.
+    /// The target meets the approved expectation.
     MeetsNewExpectation,
-    /// The port meets the approved baseline-free requirement.
+    /// The target meets the approved baseline-free requirement.
     MeetsRequirement,
     /// A failed behavioral comparison.
     Mismatch,
@@ -51,9 +51,9 @@ pub enum DiffKind {
     Type,
     /// Same type, different value.
     Value,
-    /// Present in the expected side, absent in the port.
+    /// Present in the expected side, absent in the target.
     Missing,
-    /// Absent in the expected side, present in the port.
+    /// Absent in the expected side, present in the target.
     Extra,
     /// Lists of different lengths.
     Length,
@@ -87,7 +87,7 @@ pub struct Diff {
     pub kind: DiffKind,
     /// Baseline or expectation side as canonical JSON text, when present.
     pub expected: Option<String>,
-    /// Port side as canonical JSON text, when present.
+    /// Target side as canonical JSON text, when present.
     pub actual: Option<String>,
 }
 
@@ -121,8 +121,8 @@ pub struct PointReport {
     pub baseline_kind: Option<String>,
     /// Diagnostic projection of the baseline, on points with rules or mismatches.
     pub baseline: Option<Observation>,
-    /// Diagnostic projection of the port observation, on points with rules or mismatches.
-    pub port: Option<Observation>,
+    /// Diagnostic projection of the target observation, on points with rules or mismatches.
+    pub target: Option<Observation>,
 }
 
 impl PointReport {
@@ -338,8 +338,8 @@ fn point_json(point: &PointReport) -> Json {
         }
         entry["baseline"] = baseline.to_json();
     }
-    if let Some(port) = &point.port {
-        entry["port"] = port.to_json();
+    if let Some(target) = &point.target {
+        entry["target"] = target.to_json();
     }
     entry
 }
@@ -356,7 +356,7 @@ pub fn diff_json(diff: &Diff) -> Json {
     entry
 }
 
-/// Compares port observations against a baseline under a contract.
+/// Compares target observations against a baseline under a contract.
 pub trait Comparator {
     /// Compare one arm.
     fn compare(&self, request: CompareRequest) -> CompareReport;

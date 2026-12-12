@@ -12,7 +12,7 @@ struct Workspace {
 impl Workspace {
     fn new() -> Self {
         let temp = env::temp_dir().join(format!("ata-store-test-{}", random_hex::<16>().unwrap()));
-        let root = temp.join("repo");
+        let root = temp.join("project");
         fs::create_dir_all(&root).unwrap();
         Self {
             root,
@@ -36,7 +36,7 @@ impl Workspace {
         self.store()
             .lock()
             .unwrap()
-            .initialize(binding("source"), binding("target"), "out".into())
+            .initialize(binding("original"), binding("target"), "migrated".into())
             .unwrap()
     }
 }
@@ -95,7 +95,7 @@ fn lock_and_enrolled_authority_are_bound_to_the_canonical_checkout() {
     assert_eq!(pinned, line.head().to_canonical());
     match ws.store().lock() {
         Err(err) => assert_eq!(err.code, ErrorCode::Locked),
-        Ok(_) => panic!("repository lock was not exclusive"),
+        Ok(_) => panic!("project lock was not exclusive"),
     }
     drop(tx);
 
@@ -332,7 +332,7 @@ fn local_authority_directory_must_be_outside_the_checkout() {
         ws.root.clone(),
         ws.root.join(".ata/keys"),
         ws.root.join("nested/authority"),
-        ws.temp.join("outside/../repo/keys"),
+        ws.temp.join("outside/../project/keys"),
     ];
     for inside in cases {
         let store = FsStore::with_key_dir(ws.root.clone(), inside.clone());
@@ -389,7 +389,7 @@ fn reinitializing_after_deleting_state_requires_removing_the_enrollment() {
         .store()
         .lock()
         .unwrap()
-        .initialize(binding("source"), binding("target"), "out".into())
+        .initialize(binding("original"), binding("target"), "migrated".into())
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidStateFile);
     assert!(err.message.contains(&local.enrollment), "{}", err.message);
@@ -422,9 +422,9 @@ fn altered_or_removed_session_cannot_bypass_enrollment_pin() {
     tx.commit(publish("first"), vec![staged("first")]).unwrap();
     drop(tx);
 
-    // Changing repo_id (or any session field) must fail against the checkout-bound session pin.
+    // Changing project_id (or any session field) must fail against the checkout-bound session pin.
     let original_bytes = fs::read(ws.path("session.json")).unwrap();
-    session.repo_id = "0".repeat(32);
+    session.project_id = "0".repeat(32);
     fs::write(ws.path("session.json"), session.to_canonical()).unwrap();
     assert_eq!(
         ws.store().lock().unwrap().session().unwrap_err().code,
@@ -449,7 +449,7 @@ fn altered_or_removed_session_cannot_bypass_enrollment_pin() {
         ws.store()
             .lock()
             .unwrap()
-            .initialize(binding("source"), binding("target"), "out".into())
+            .initialize(binding("original"), binding("target"), "migrated".into())
             .unwrap_err()
             .code,
         ErrorCode::InvalidStateFile
@@ -487,7 +487,7 @@ fn recovery_on_a_copied_checkout_pins_the_recovered_session() {
 
     // Tampering with session.json after recovery must now fail against the pinned digest.
     let mut tampered = copy.lock().unwrap().session().unwrap().unwrap();
-    tampered.out = "other-out".into();
+    tampered.workspace = "other-migrated".into();
     fs::write(copy_state.join("session.json"), tampered.to_canonical()).unwrap();
     assert_eq!(
         copy.lock().unwrap().session().unwrap_err().code,

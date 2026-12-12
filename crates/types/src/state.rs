@@ -1,4 +1,4 @@
-//! Repository state (ADR-019). Owned by the state slice.
+//! Project state (ADR-019). Owned by the state slice.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -29,20 +29,20 @@ pub struct SideBinding {
     pub side: String,
 }
 
-/// Persistent configuration and repository identity.
+/// Persistent configuration and project identity.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Session {
     /// Session schema id.
     pub schema: String,
-    /// Random repository id, 32 lowercase hexadecimal digits.
-    pub repo_id: String,
+    /// Random project id, 32 lowercase hexadecimal digits.
+    pub project_id: String,
     /// Original side binding.
     pub original: SideBinding,
     /// Target side binding; a session pins exactly one target.
     pub target: SideBinding,
-    /// Slash-separated directory relative to the repository root.
-    pub out: String,
+    /// Target workspace: a slash-separated directory relative to the project root.
+    pub workspace: String,
 }
 
 impl Session {
@@ -58,7 +58,7 @@ impl FromStr for Session {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let value: Self = read(text)?;
         require(value.schema == SESSION_SCHEMA, "unknown session schema")?;
-        require(hex(&value.repo_id, 32), "invalid repository id")?;
+        require(hex(&value.project_id, 32), "invalid project id")?;
         require(
             [
                 &value.original.tool,
@@ -71,9 +71,12 @@ impl FromStr for Session {
             "invalid tool or side selector",
         )?;
         require(
-            !value.out.contains(['\\', ':', '\0'])
-                && value.out.split('/').all(|part| !matches!(part, "" | "..")),
-            "out must be a repository-relative directory",
+            !value.workspace.contains(['\\', ':', '\0'])
+                && value
+                    .workspace
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "..")),
+            "workspace must be a project-relative directory",
         )?;
         Ok(value)
     }
@@ -266,7 +269,7 @@ pub struct GateEvent {
     pub at: String,
     /// The kernel verdict.
     pub passed: bool,
-    /// Digest of the unit, session and role identities.
+    /// Digest of the unit, session and side identities.
     pub context: String,
     /// Trusted baseline set used, if resolved.
     #[serde(
@@ -295,7 +298,7 @@ pub struct GateEvent {
         default,
         deserialize_with = "present"
     )]
-    pub source_revision: Option<String>,
+    pub original_revision: Option<String>,
     /// Target revision prepared by the gate, if available.
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -310,7 +313,7 @@ pub struct GateEvent {
         deserialize_with = "present"
     )]
     pub plan: Option<String>,
-    /// The full port observation records in receipt order, if replay was reached.
+    /// The full target observation records in receipt order, if replay was reached.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
@@ -366,9 +369,9 @@ impl GateEvent {
         require(
             if self.passed {
                 self.reasons.is_empty()
-                    && ((self.baseline.is_some() && self.source_revision.is_some())
+                    && ((self.baseline.is_some() && self.original_revision.is_some())
                         || (self.baseline.is_none()
-                            && self.source_revision.is_none()
+                            && self.original_revision.is_none()
                             && self.contract.is_some()))
                     && self.target_revision.is_some()
                     && self.plan.is_some()
@@ -382,7 +385,7 @@ impl GateEvent {
     }
 }
 
-/// A private repository-local HMAC key, intentionally not printable.
+/// A private project-local HMAC key, intentionally not printable.
 pub struct SigningKey([u8; 32]);
 
 impl SigningKey {
@@ -421,7 +424,7 @@ impl SigningKey {
     }
 }
 
-/// Repository store; operations must be serialized even across independent handles.
+/// Project store; operations must be serialized even across independent handles.
 pub trait Store {
     /// Read the persisted session without creating `.ata/` or `.ata/lock`.
     fn peek_session(&self) -> Result<Option<Session>, ApiError>;
@@ -442,12 +445,12 @@ pub struct StagedObject {
 pub trait StoreTransaction {
     /// Read the session, if initialized.
     fn session(&self) -> Result<Option<Session>, ApiError>;
-    /// Generate a repository id and key, and persist the session.
+    /// Generate a project id and key, and persist the session.
     fn initialize(
         &mut self,
         original: SideBinding,
         target: SideBinding,
-        out: String,
+        workspace: String,
     ) -> Result<Session, ApiError>;
     /// Read an immutable object by its expected `sha256:` digest.
     fn object(&self, digest: String) -> Result<Option<String>, ApiError>;

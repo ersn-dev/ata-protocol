@@ -8,7 +8,7 @@ use ata_types::json::canonical_json;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value as Json, json};
 
-use crate::{RepoMode, RpcError};
+use crate::{ProjectMode, RpcError};
 
 pub(super) struct ContextDelivery {
     pub(super) unit: String,
@@ -57,24 +57,24 @@ impl Tool {
         }
     }
 
-    fn describe(self, dynamic_repo: bool) -> Json {
+    fn describe(self, dynamic_project: bool) -> Json {
         let string = || json!({"type":"string"});
-        let unit = || object(json!({"unit":string()}), &["unit"], dynamic_repo);
+        let unit = || object(json!({"unit":string()}), &["unit"], dynamic_project);
         let (description, schema) = match self {
             Self::Discover => (
                 "Discover units and commit their ids.",
-                object(json!({}), &[], dynamic_repo),
+                object(json!({}), &[], dynamic_project),
             ),
             Self::Record => (
                 "Record the named units, or all discovered units if omitted.",
                 object(
                     json!({"units":{"type":"array", "items":string()}}),
                     &[],
-                    dynamic_repo,
+                    dynamic_project,
                 ),
             ),
             Self::Files => (
-                "List the port files of a unit in the target workspace; creates no files.",
+                "List the target files of a unit in the target workspace; creates no files.",
                 unit(),
             ),
             Self::Compare => (
@@ -94,13 +94,13 @@ impl Tool {
                         "reason":string(),
                     }),
                     &["unit", "contract", "reason"],
-                    dynamic_repo,
+                    dynamic_project,
                 ),
             ),
             Self::Gate => ("Run the verification gate and record its outcome.", unit()),
             Self::Status => (
                 "Report current migration status for one unit or the entire session.",
-                object(json!({"unit":string()}), &[], dynamic_repo),
+                object(json!({"unit":string()}), &[], dynamic_project),
             ),
         };
         let mut tool = json!({"name":self.name(), "description":description, "inputSchema":schema});
@@ -138,13 +138,13 @@ impl Tool {
     }
 }
 
-fn object(mut properties: Json, required: &[&str], dynamic_repo: bool) -> Json {
-    if dynamic_repo && let Some(map) = properties.as_object_mut() {
+fn object(mut properties: Json, required: &[&str], dynamic_project: bool) -> Json {
+    if dynamic_project && let Some(map) = properties.as_object_mut() {
         map.insert(
-            "repo".into(),
+            "project".into(),
             json!({
                 "type": "string",
-                "description": "Path to an enrolled repository; defaults to the server's working directory.",
+                "description": "Path to an enrolled project; defaults to the server's working directory.",
             }),
         );
     }
@@ -164,8 +164,8 @@ enum Request {
 }
 
 impl Request {
-    fn run(self, repo: &Path) -> Result<Json, ApiError> {
-        let mut agent = ata_runtime::open_agent(repo.to_owned())?;
+    fn run(self, project: &Path) -> Result<Json, ApiError> {
+        let mut agent = ata_runtime::open_agent(project.to_owned())?;
         if let Self::Context(request) = self {
             return agent.agent_context(request);
         }
@@ -218,39 +218,44 @@ fn invalid(message: String) -> ApiError {
     }
 }
 
-pub(super) fn list(mode: &RepoMode) -> Json {
-    let dynamic_repo = matches!(mode, RepoMode::Dynamic(_));
-    json!({"tools":Tool::ALL.map(|tool| tool.describe(dynamic_repo))})
+pub(super) fn list(mode: &ProjectMode) -> Json {
+    let dynamic_project = matches!(mode, ProjectMode::Dynamic(_));
+    json!({"tools":Tool::ALL.map(|tool| tool.describe(dynamic_project))})
 }
 
-fn resolve_repo(mode: &RepoMode, args: &mut Arguments) -> Result<PathBuf, ApiError> {
+fn resolve_project(mode: &ProjectMode, args: &mut Arguments) -> Result<PathBuf, ApiError> {
     match mode {
-        RepoMode::Pinned(pinned) => {
-            if args.0.remove("repo").is_some() {
+        ProjectMode::Pinned(pinned) => {
+            if args.0.remove("project").is_some() {
                 return Err(invalid(
-                    "repository is pinned by --repo; cannot select another repository".into(),
+                    "project is pinned by --project; cannot select another project".into(),
                 ));
             }
             Ok(pinned.clone())
         }
-        RepoMode::Dynamic(default_repo) => match args.optional::<String>("repo")? {
-            None => Ok(default_repo.clone()),
+        ProjectMode::Dynamic(default_project) => match args.optional::<String>("project")? {
+            None => Ok(default_project.clone()),
             Some(raw) => {
                 if raw.trim().is_empty() || raw.contains('\0') {
-                    return Err(invalid("argument \"repo\" must be a non-empty path".into()));
+                    return Err(invalid(
+                        "argument \"project\" must be a non-empty path".into(),
+                    ));
                 }
                 let path = PathBuf::from(&raw);
                 Ok(if path.is_absolute() {
                     path
                 } else {
-                    default_repo.join(path)
+                    default_project.join(path)
                 })
             }
         },
     }
 }
 
-pub(super) fn call(mode: &RepoMode, mut params: Map<String, Json>) -> Result<CallOutput, RpcError> {
+pub(super) fn call(
+    mode: &ProjectMode,
+    mut params: Map<String, Json>,
+) -> Result<CallOutput, RpcError> {
     let Some(Json::String(name)) = params.remove("name") else {
         return Err(RpcError::invalid_params("tool name must be a string"));
     };
@@ -264,15 +269,15 @@ pub(super) fn call(mode: &RepoMode, mut params: Map<String, Json>) -> Result<Cal
         Some(_) => return Err(RpcError::invalid_params("tool arguments must be an object")),
     });
     let mut context_unit = None;
-    let (data, is_error) = match resolve_repo(mode, &mut args).and_then(|repo| {
+    let (data, is_error) = match resolve_project(mode, &mut args).and_then(|project| {
         let request = tool.request(args)?;
-        Ok((repo, request))
+        Ok((project, request))
     }) {
-        Ok((repo, request)) => {
+        Ok((project, request)) => {
             if let Request::Context(ref req) = request {
                 context_unit = Some(req.unit.clone());
             }
-            match request.run(&repo) {
+            match request.run(&project) {
                 Ok(data) => (data, false),
                 Err(error) => (wire::error(&error), true),
             }
@@ -330,7 +335,7 @@ mod tests {
 
         fn agent_compare(&mut self, _: UnitRequest) -> Result<CompareReport, ApiError> {
             Err(ApiError {
-                code: ErrorCode::RoleFailure,
+                code: ErrorCode::SideFailure,
                 message: "A tool operation failed. See the user-facing ATA diagnostics.".into(),
             })
         }
@@ -362,13 +367,13 @@ mod tests {
 
     #[test]
     fn mcp_tool_list_omits_user_only_operations() {
-        let pinned = list(&RepoMode::Pinned(PathBuf::from(".")));
+        let pinned = list(&ProjectMode::Pinned(PathBuf::from(".")));
         let names: Vec<_> = pinned["tools"]
             .as_array()
             .unwrap()
             .iter()
             .map(|t| {
-                assert!(t["inputSchema"]["properties"].get("repo").is_none());
+                assert!(t["inputSchema"]["properties"].get("project").is_none());
                 t["name"].as_str().unwrap()
             })
             .collect();
@@ -377,15 +382,18 @@ mod tests {
         assert!(!names.contains(&"ata_recover"));
         assert_eq!(names.len(), 8);
 
-        let dynamic = list(&RepoMode::Dynamic(PathBuf::from(".")));
+        let dynamic = list(&ProjectMode::Dynamic(PathBuf::from(".")));
         for tool in dynamic["tools"].as_array().unwrap() {
-            assert_eq!(tool["inputSchema"]["properties"]["repo"]["type"], "string");
+            assert_eq!(
+                tool["inputSchema"]["properties"]["project"]["type"],
+                "string"
+            );
             assert!(
                 !tool["inputSchema"]["required"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|v| v == "repo")
+                    .any(|v| v == "project")
             );
         }
     }
@@ -407,7 +415,7 @@ mod tests {
         );
         let err =
             execute(&mut api, Request::Compare(UnitRequest { unit: "u".into() })).unwrap_err();
-        assert_eq!(err.code, ErrorCode::RoleFailure);
+        assert_eq!(err.code, ErrorCode::SideFailure);
         assert_eq!(
             err.message,
             "A tool operation failed. See the user-facing ATA diagnostics."

@@ -1,5 +1,5 @@
 {
-  "$comment": "An observation requested by the scenario but not declared by the port driver must prevent publishing a baseline.",
+  "$comment": "An observation requested by the scenario but not declared by the target driver must prevent publishing a baseline.",
   "source": {
     "inputs": [
       1
@@ -17,9 +17,9 @@
         "--original",
         "inc-fixture:original",
         "--target",
-        "inc-fixture:port",
-        "--out",
-        "port",
+        "inc-fixture:target",
+        "--workspace",
+        "migrated",
         "--json"
       ],
       "exit": 0,
@@ -29,12 +29,12 @@
             "tool": "inc-fixture",
             "side": "original"
           },
-          "out": "port",
-          "repo_id": "$repo_id",
+          "workspace": "migrated",
+          "project_id": "$project_id",
           "schema": "urn:ata-protocol:schema:session:1",
           "target": {
             "tool": "inc-fixture",
-            "side": "port"
+            "side": "target"
           }
         }
       }

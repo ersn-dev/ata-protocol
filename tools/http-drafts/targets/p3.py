@@ -1,4 +1,4 @@
-"""Faulty port P3: changes a preserved header (`content-type` gains a charset parameter)."""
+"""Faulty target P3: changes a preserved header (`content-type` gains a charset parameter)."""
 
 from k import Service, main
 

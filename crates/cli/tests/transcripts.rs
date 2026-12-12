@@ -9,7 +9,7 @@ use std::{
 };
 
 use ata_runtime::wire;
-use ata_testkit::{fake_repo, install_test_tool};
+use ata_testkit::{fake_project, install_test_tool};
 use ata_types::{
     api::{DecideRequest, ProposalRequest},
     json::{canonical_json, parse_strict, serde_json::Value},
@@ -35,7 +35,7 @@ fn conformance_transcripts() {
 fn replay(path: &Path) {
     let fixture = read_json(path);
     let source = &fixture["source"];
-    let repo = fake_repo(source["program"].as_str().unwrap());
+    let project = fake_project(source["program"].as_str().unwrap());
     let inputs: Vec<_> = source["inputs"]
         .as_array()
         .unwrap()
@@ -53,7 +53,7 @@ fn replay(path: &Path) {
     let command = |exe: &Path| {
         let mut command = Command::new(exe);
         command
-            .current_dir(repo.path())
+            .current_dir(project.path())
             .env("ATA_TOOL_PATH", &tool)
             .env("XDG_DATA_HOME", config.path());
         command
@@ -64,7 +64,7 @@ fn replay(path: &Path) {
         let location = format!("{} step {}", path.display(), index + 1);
         let object = step.as_object().unwrap();
         if let Some(edit) = object.get("file") {
-            edit_file(repo.path(), edit, &vars, &mut snapshots);
+            edit_file(project.path(), edit, &vars, &mut snapshots);
             continue;
         }
         let exit = step["exit"].as_i64().unwrap();
@@ -221,7 +221,7 @@ fn compare(expected: &Value, actual: &Value, vars: &BTreeMap<String, String>, lo
                 "$digest" => actual
                     .strip_prefix("sha256:")
                     .is_some_and(|hex| lowercase_hex(hex, 64)),
-                "$repo_id" => lowercase_hex(actual, 32),
+                "$project_id" => lowercase_hex(actual, 32),
                 "$timestamp" => actual.ends_with('Z') && actual.parse::<jiff::Timestamp>().is_ok(),
                 "$message" => !actual.is_empty(),
                 _ => actual == &expand(expected, vars),

@@ -1,4 +1,4 @@
-"""Port P5: correct except for the `x-request-id` format (random UUIDs), which the contract
+"""Target P5: correct except for the `x-request-id` format (random UUIDs), which the contract
 puts out of scope; it must pass."""
 
 import uuid

@@ -1,25 +1,25 @@
-# ATA Repository State and Decision Trust
+# ATA Project State and Decision Trust
 
 - **Status:** Accepted
 - **Source ADRs:** ADR-011, ADR-019
 
-This specification defines how ATA stores migration state in the target repository, authenticates history with an external local pin, enforces decision authority, and separates evidence integrity from execution trust.
+This specification defines how ATA stores migration state in the migrated project, authenticates history with an external local pin, enforces decision authority, and separates evidence integrity from execution trust.
 
 ---
 
-## 1. Repository State Layout (ADR-011, ADR-019)
+## 1. Project State Layout (ADR-011, ADR-019)
 
-Migration state is stored as files inside the migrated repository so it is versioned by Git and reviewable in pull requests, rather than hidden in a private kernel database.
+Migration state is stored as files inside the migrated project so it is versioned by Git and reviewable in pull requests, rather than hidden in a private kernel database.
 
-Only the kernel writes migration state. Every kernel write or validation-and-publication operation holds the exclusive repository lock `.ata/lock` for its full duration.
+Only the kernel writes migration state. Every kernel write or validation-and-publication operation holds the exclusive project lock `.ata/lock` for its full duration.
 
 | Path | Schema / Format | Purpose and Rules |
 | --- | --- | --- |
-| `.ata/lock` | Advisory / OS lock file | Exclusive repository lock held during every kernel operation. Never commit to Git. |
+| `.ata/lock` | Advisory / OS lock file | Exclusive project lock held during every kernel operation. Never commit to Git. |
 | `.ata/.gitattributes` | `* -text` | Written on initialization so checkouts on every platform preserve state file bytes without line-ending conversion. |
-| `.ata/session.json` | `urn:ata-protocol:schema:session:1` | Pins `repo_id` (128 random bits as 32 lowercase hex digits), the `original` and `target` side bindings, and target workspace `out`, all fixed at enrollment before discovery. Each side binding is `{tool, side}`: `tool` names the installed tool whose manifest serves that side, and `side` is the side's opaque ID, sent to tool operations as `session.original` and `session.target`. Hosts and tools never compare a side ID to a fixed value. A session pins exactly one target; another target is another session. `out` is repository-relative; after resolving symbolic links it must remain inside the repository and outside `.ata/`. An IDL is optional (ADR-017). Tool operations receive these pinned values ([Tool Protocol](tool-protocol.md)). |
+| `.ata/session.json` | `urn:ata-protocol:schema:session:1` | Pins `project_id` (128 random bits as 32 lowercase hex digits), the `original` and `target` side bindings, and the target `workspace`, all fixed at enrollment before discovery. Each side binding is `{tool, side}`: `tool` names the installed tool whose manifest serves that side, and `side` is the side's opaque ID, sent to tool operations as `session.original` and `session.target`. Hosts and tools never compare a side ID to a fixed value. A session pins exactly one target; another target is another session. `workspace` is project-relative; after resolving symbolic links it must remain inside the project and outside `.ata/`. An IDL is optional (ADR-017). Tool operations receive these pinned values ([Tool Protocol](tool-protocol.md)). |
 | `.ata/objects/<64 hex>` | Immutable canonical JSON | Content-addressed JSON objects. Wire digests use `sha256:` plus 64 lowercase hex digits; the filename is the 64-digit hex part. Store and hash the canonical text of ADR-015 item 9. On read, an object whose bytes are not its canonical text, or whose SHA-256 differs from its address, fails with `invalid_state_file`. |
-| `.ata/log.jsonl` | `urn:ata-protocol:schema:log:0` | Append-only LF-delimited log and the sole authoritative history. Commit `.ata/session.json`, `.ata/log.jsonl`, and public `.ata/objects/` files with the port; never commit `.ata/lock` or temporary files. |
+| `.ata/log.jsonl` | `urn:ata-protocol:schema:log:0` | Append-only LF-delimited log and the sole authoritative history. Commit `.ata/session.json`, `.ata/log.jsonl`, and public `.ata/objects/` files with the target; never commit `.ata/lock` or temporary files. |
 
 **Hidden arm confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, migration contract, proposal, or object reads. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
 
@@ -27,13 +27,13 @@ Only the kernel writes migration state. Every kernel write or validation-and-pub
 
 ## 2. Evidence Addressing and Separation (ADR-019)
 
-The kernel addresses scenario, baseline, migration contract, plan, port observation, and report artifacts by canonical digest:
+The kernel addresses scenario, baseline, migration contract, plan, target observation, and report artifacts by canonical digest:
 
 - A stored scenario record's object address hashes the full record; `scenario_id` hashes only its body (ADR-016).
 - Observations are keyed strictly by `(scenario_id, point)`, never by capture order, step index, or an IDL parameter.
-- **Source-only baseline identity:** Baselines bind only original inputs and revision, original-side recording configuration and dependencies, scenario and observation point declarations, original observations, and recording provenance ([Tool Protocol](tool-protocol.md) §5.3 lists the bound inputs). Neither the target, the port, the contract, nor the whole two-sided manifest is part of a baseline's identity, so the same original inputs yield the same baseline identity in every target's session; each gate binds its own target revision.
-- **Separation of evidence sources:** Baseline observations, contract expectations, and port observations remain distinct records at all times.
-- **Report addressing:** A signed `gate` event addresses its canonical report by digest. The report in turn addresses the plan, full port observation records, baseline set, and approved contract as applicable ([Verification](verification.md)). Evidence items stored in or addressed by that report are claims, not authority ([Verification](verification.md)).
+- **Original-only baseline identity:** Baselines bind only original inputs and revision, original-side recording configuration and dependencies, scenario and observation point declarations, original observations, and recording provenance ([Tool Protocol](tool-protocol.md) §5.3 lists the bound inputs). Neither the target, the contract, nor the whole two-sided manifest is part of a baseline's identity, so the same original inputs yield the same baseline identity in every target's session; each gate binds its own target revision.
+- **Separation of evidence sources:** Baseline observations, contract expectations, and target observations remain distinct records at all times.
+- **Report addressing:** A signed `gate` event addresses its canonical report by digest. The report in turn addresses the plan, full target observation records, baseline set, and approved contract as applicable ([Verification](verification.md)). Evidence items stored in or addressed by that report are claims, not authority ([Verification](verification.md)).
 - Any object not reachable from a log event is not committed evidence. A content digest verifies byte integrity only — not provenance, authorization, or a verdict.
 
 ---
@@ -51,8 +51,8 @@ The kernel addresses scenario, baseline, migration contract, plan, port observat
 
 ### 3.2 External Local Pin and Enrollment
 
-- Store the 32-byte local HMAC key and the durable pinned head (`{seq, digest}`, schema `urn:ata-protocol:schema:head:0`) **outside** the repository.
-- Local enrollment lookup is bound to the canonical checkout path, never chosen by the repository's current `repo_id`.
+- Store the 32-byte local HMAC key and the durable pinned head (`{seq, digest}`, schema `urn:ata-protocol:schema:head:0`) **outside** the project.
+- Local enrollment lookup is bound to the canonical checkout path, never chosen by the project's current `project_id`.
 - Enrollment also pins the canonical digest of `.ata/session.json`. An altered session is invalid, and removing session metadata cannot bypass an existing pin.
 - Initializing without prior state requires explicit user confirmation. A move or clone with existing state follows recovery, not fresh initialization.
 - Initializing at an enrolled checkout path whose session metadata is missing fails with `invalid_state_file` and names the enrollment. The user either restores the metadata or removes that enrollment from the local authority first; implementations document where enrollments live.
@@ -83,7 +83,7 @@ The kernel addresses scenario, baseline, migration contract, plan, port observat
 History trust is lost when any of the following occurs:
 
 - `unknown_key`: no usable local key exists for the enrollment.
-- `rollback`: the repository log stops short of the locally pinned head.
+- `rollback`: the project log stops short of the locally pinned head.
 - `fork`: the log entry at the pinned `seq` has a different digest than the pinned head.
 
 **Consequences of lost trust:**

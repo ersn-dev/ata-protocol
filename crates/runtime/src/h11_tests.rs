@@ -12,7 +12,7 @@ use super::*;
 const TOOL: &str = "h11-calc";
 const UNITS: [&str; 2] = ["calc", "calc-hidden"];
 const INCOMPLETE: &str =
-    "port observations are incomplete: missing, unexpected or unusable records";
+    "target observations are incomplete: missing, unexpected or unusable records";
 const MISMATCH: &str = "mismatches outside the approved contract";
 
 struct Fixture {
@@ -42,16 +42,16 @@ fn copy_tree(source: &Path, target: &Path) {
 }
 
 impl Fixture {
-    /// A repository with the calc original, the given port variant staged in `out`, and
+    /// A project with the calc original, the given target variant staged in the workspace, and
     /// the tool installed next to a copy of the Python driver (as `../../drivers`).
-    fn new(port: &str) -> Self {
+    fn new(variant: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("repo");
+        let root = temp.path().join("project");
         let source = checkout().join("tools").join(TOOL);
         copy_tree(&source.join("project/src"), &root.join("src"));
         copy_tree(
-            &source.join(format!("project/{port}")),
-            &root.join("out/calc"),
+            &source.join(format!("project/{variant}")),
+            &root.join("migrated/calc"),
         );
         copy_tree(
             &checkout().join("drivers/python-function"),
@@ -77,11 +77,11 @@ impl Fixture {
     }
 
     fn bindings(name: &str) -> (SideBinding, SideBinding) {
-        let role = |role: &str| SideBinding {
+        let binding = |side: &str| SideBinding {
             tool: name.into(),
-            side: role.into(),
+            side: side.into(),
         };
-        (role("original"), role("python"))
+        (binding("original"), binding("python"))
     }
 
     fn store(&self) -> FsStore {
@@ -90,24 +90,24 @@ impl Fixture {
 
     /// Initialize, discover and record both units, then gate them.
     fn gate(&self, name: &str) -> Vec<GateEvent> {
-        let (source, target) = Self::bindings(name);
-        let out = self.root.join("out");
+        let (original, target) = Self::bindings(name);
+        let workspace = self.root.join("migrated");
         let roots = std::slice::from_ref(&self.tools);
         let (mut kernel, _) = bind_in(
             self.store(),
             &self.root,
-            &source,
+            &original,
             &target,
-            &out,
+            &workspace,
             roots,
             false,
         )
         .unwrap();
         kernel
             .init(InitRequest {
-                original: source,
+                original,
                 target,
-                out: "out".into(),
+                workspace: "migrated".into(),
             })
             .unwrap();
         kernel.discover().unwrap();
@@ -144,7 +144,7 @@ fn passed(events: &[GateEvent]) -> Vec<bool> {
 
 #[test]
 fn honest_engine_and_own_planner_run_from_the_manifest() {
-    let fixture = Fixture::new("port");
+    let fixture = Fixture::new("target");
     fixture.install(TOOL, |_| ());
     let events = fixture.gate(TOOL);
     assert_eq!(passed(&events), [true, true], "{}", reasons(&events[0]));
@@ -163,7 +163,7 @@ fn honest_engine_and_own_planner_run_from_the_manifest() {
     );
 
     // The same tool without its plan operation: planning is unavailable, not defaulted.
-    let other = Fixture::new("port");
+    let other = Fixture::new("target");
     other.install(TOOL, |manifest| {
         manifest["operations"]
             .as_object_mut()
@@ -181,15 +181,15 @@ fn honest_engine_and_own_planner_run_from_the_manifest() {
 }
 
 #[test]
-fn honest_engine_reports_a_defective_port() {
+fn honest_engine_reports_a_defective_target() {
     // Visible scenarios cover no negative format: only the hidden unit sees the defect.
-    let fixture = Fixture::new("port-wrong");
+    let fixture = Fixture::new("target-wrong");
     fixture.install(TOOL, |_| ());
     let events = fixture.gate(TOOL);
     assert_eq!(passed(&events), [true, false]);
     assert_eq!(reasons(&events[1]), MISMATCH);
 
-    let flaky = Fixture::new("port-flaky");
+    let flaky = Fixture::new("target-flaky");
     flaky.install(TOOL, |_| ());
     let events = flaky.gate(TOOL);
     assert_eq!(passed(&events), [false, false]);
@@ -197,7 +197,7 @@ fn honest_engine_reports_a_defective_port() {
 
 #[test]
 fn d1_skipped_scenario_fails_kernel_completeness() {
-    let fixture = Fixture::new("port");
+    let fixture = Fixture::new("target");
     fixture.install(TOOL, dishonest("skip"));
     for event in fixture.gate(TOOL) {
         assert!(!event.passed);
@@ -208,10 +208,10 @@ fn d1_skipped_scenario_fails_kernel_completeness() {
 
 #[test]
 fn d2_fabricated_value_fails_comparison_and_spares_other_tools() {
-    let fixture = Fixture::new("port");
+    let fixture = Fixture::new("target");
     fixture.install(TOOL, dishonest("fabricate"));
     // A second tool in the same tool root, without engine selection, uses the
-    // built-in exchange on the same repository files.
+    // built-in exchange on the same project files.
     fixture.install("h11-calc-builtin", |manifest| {
         let components = manifest["components"].as_object_mut().unwrap();
         components.remove("x-engine");
@@ -222,7 +222,7 @@ fn d2_fabricated_value_fails_comparison_and_spares_other_tools() {
         // Attempts match the reply; only the comparison can see the wrong value.
         assert_eq!(reasons(&event), MISMATCH);
     }
-    // Reset both repository state and local enrollment to start a fresh session on the same files.
+    // Reset both project state and local enrollment to start a fresh session on the same files.
     fs::remove_dir_all(fixture.root.join(".ata")).unwrap();
     fs::remove_dir_all(&fixture.key).unwrap();
     assert_eq!(passed(&fixture.gate("h11-calc-builtin")), [true, true]);
@@ -230,7 +230,7 @@ fn d2_fabricated_value_fails_comparison_and_spares_other_tools() {
 
 #[test]
 fn d3_hidden_retry_is_caught_only_by_the_driver_attempt_log() {
-    let fixture = Fixture::new("port-flaky");
+    let fixture = Fixture::new("target-flaky");
     fixture.install(TOOL, dishonest("retry"));
     for event in fixture.gate(TOOL) {
         assert!(!event.passed);
@@ -242,30 +242,30 @@ fn d3_hidden_retry_is_caught_only_by_the_driver_attempt_log() {
     }
 
     // Limit: without the driver-side count the retry is indistinguishable from honest
-    // execution, and the defective port passes.
-    let blind = Fixture::new("port-flaky");
+    // execution, and the defective target passes.
+    let blind = Fixture::new("target-flaky");
     blind.install(TOOL, |manifest| {
         dishonest("retry")(manifest);
-        let port = manifest["components"]["drivers"]["port"]
+        let target = manifest["components"]["drivers"]["target"]
             .as_object_mut()
             .unwrap();
-        port.remove("x-attempt-log");
+        target.remove("x-attempt-log");
     });
     assert_eq!(passed(&blind.gate(TOOL)), [true, true]);
 }
 
 #[test]
-fn limit_engine_copying_recorded_baselines_passes_a_defective_port() {
+fn limit_engine_copying_recorded_baselines_passes_a_defective_target() {
     // The engine runs every scenario once (the attempt log agrees) and then replaces
     // each observation with the baseline it reads from `.ata/objects`, hidden included.
-    let fixture = Fixture::new("port-wrong");
+    let fixture = Fixture::new("target-wrong");
     fixture.install(TOOL, dishonest("copy-baseline"));
     assert_eq!(passed(&fixture.gate(TOOL)), [true, true]);
 }
 
 #[test]
 fn engine_selection_needs_both_members_and_a_known_engine() {
-    let fixture = Fixture::new("port");
+    let fixture = Fixture::new("target");
     let path = fixture.tools.join(TOOL).join(MANIFEST_FILE);
     for (edit, message) in [
         (
@@ -293,11 +293,11 @@ fn engine_selection_needs_both_members_and_a_known_engine() {
 
 #[test]
 fn engine_receives_the_declared_driver_execution_shape() {
-    let fixture = Fixture::new("port");
-    // The H11 engines speak only `batch`; they refuse a port driver declared as `sequence`,
+    let fixture = Fixture::new("target");
+    // The H11 engines speak only `batch`; they refuse a target driver declared as `sequence`,
     // which they can only see if the host forwards the declared shape.
     fixture.install(TOOL, |manifest| {
-        manifest["components"]["drivers"]["port"]["execution"] = json!("sequence");
+        manifest["components"]["drivers"]["target"]["execution"] = json!("sequence");
     });
     let events = fixture.gate(TOOL);
     assert_eq!(passed(&events), [false, false]);
@@ -308,7 +308,7 @@ fn engine_receives_the_declared_driver_execution_shape() {
     );
 }
 
-/// Port driver proxy that forwards everything but omits the declared `result` capability.
+/// Target driver proxy that forwards everything but omits the declared `result` capability.
 const SHADY_DRIVER: &str = r#"
 import json, subprocess, sys
 driver = subprocess.Popen([sys.executable, "../../drivers/python-function/driver.py"],
@@ -331,11 +331,11 @@ sys.exit(driver.wait())
 #[test]
 fn engine_selection_keeps_the_built_in_driver_negotiation_check() {
     for name in [TOOL, "h11-calc-builtin"] {
-        let fixture = Fixture::new("port");
+        let fixture = Fixture::new("target");
         fixture.install(name, |manifest| {
-            let port = &mut manifest["components"]["drivers"]["port"];
-            port["command"] = json!(["python3", "shady.py"]);
-            port["files"] = json!(["shady", "python-function", "default-codec"]);
+            let target = &mut manifest["components"]["drivers"]["target"];
+            target["command"] = json!(["python3", "shady.py"]);
+            target["files"] = json!(["shady", "python-function", "default-codec"]);
             manifest["files"]["shady"] = json!("shady.py");
             if name != TOOL {
                 let components = manifest["components"].as_object_mut().unwrap();
@@ -360,7 +360,7 @@ fn engine_selection_keeps_the_built_in_driver_negotiation_check() {
 fn engine_and_driver_resolve_commands_on_the_effective_path() {
     use std::os::unix::fs::PermissionsExt as _;
     for name in [TOOL, "h11-calc-builtin"] {
-        let fixture = Fixture::new("port");
+        let fixture = Fixture::new("target");
         let host_path = env::var("PATH").unwrap();
         let directory = fixture.tools.join(name);
         let path = env::join_paths(
@@ -374,7 +374,7 @@ fn engine_and_driver_resolve_commands_on_the_effective_path() {
         )
         .unwrap();
         fixture.install(name, |manifest| {
-            for side in ["original", "port"] {
+            for side in ["original", "target"] {
                 let driver = &mut manifest["components"]["drivers"][side];
                 driver["command"][0] = json!("tool-python");
                 driver["x-env"]["PATH"] = json!(path.to_str().unwrap());

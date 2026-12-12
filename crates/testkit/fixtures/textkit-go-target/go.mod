@@ -1,4 +1,4 @@
-module textkit-go-port
+module textkit-go-target
 
 go 1.22
 

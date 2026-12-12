@@ -18,7 +18,7 @@ use ata_types::{
     },
     compare::CompareReport,
     json::{parse_strict, serde_json::Value as Json},
-    protocol::{ComponentIdentity, RoleError},
+    protocol::{ComponentIdentity, SideError},
     state::{Session, SideBinding, Store},
 };
 
@@ -36,7 +36,7 @@ mod h11_tests;
 #[cfg(test)]
 mod tool_tests;
 
-/// An embedded kernel bound to a repository and its selected tool roles.
+/// An embedded kernel bound to a project and its selected tool sides.
 pub struct Runtime {
     kernel: Kernel,
     original: Tool,
@@ -79,7 +79,7 @@ impl Runtime {
                 envelope["unit"].as_str().expect("unit id").to_owned(),
                 envelope.clone(),
             )
-            .map_err(|err| role_error(&self.session.original, err))?
+            .map_err(|err| side_error(&self.session.original, err))?
         {
             context::merge(&mut envelope, contribution);
         }
@@ -97,12 +97,12 @@ impl Runtime {
         &self.session
     }
 
-    /// The canonical repository root used to bind the roles.
+    /// The canonical project root used to bind the sides.
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// The resolved workspace used by the target role.
+    /// The resolved workspace used by the target side.
     pub fn workspace(&self) -> &Path {
         &self.workspace
     }
@@ -155,16 +155,16 @@ impl AgentKernelApi for AgentRuntime {
     }
 }
 
-/// Open the repository's saved session bound strictly to the agent channel.
-pub fn open_agent(repo: PathBuf) -> Result<AgentRuntime, ApiError> {
-    let mut runtime = open(repo).map_err(sanitize_agent_error)?;
+/// Open the project's saved session bound strictly to the agent channel.
+pub fn open_agent(project: PathBuf) -> Result<AgentRuntime, ApiError> {
+    let mut runtime = open(project).map_err(sanitize_agent_error)?;
     runtime.kernel.restrict_to_agent();
     Ok(AgentRuntime { runtime })
 }
 
-/// Bind the requested roles and initialize a session through the kernel.
-pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
-    let root = repository(repo)?;
+/// Bind the requested sides and initialize a session through the kernel.
+pub fn init(project: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
+    let root = project_root(project)?;
     let store = FsStore::new(root.clone());
     if store.peek_session()?.is_some() {
         return Err(ApiError {
@@ -176,7 +176,7 @@ pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
         &root,
         &request.original,
         &request.target,
-        &request.out,
+        &request.workspace,
         ErrorCode::InvalidRequest,
     )?;
     let (mut kernel, original) =
@@ -191,9 +191,9 @@ pub fn init(repo: PathBuf, request: InitRequest) -> Result<Runtime, ApiError> {
     })
 }
 
-/// Open the repository's saved session and bind its selected tool roles.
-pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
-    let root = repository(repo)?;
+/// Open the project's saved session and bind its selected tool sides.
+pub fn open(project: PathBuf) -> Result<Runtime, ApiError> {
+    let root = project_root(project)?;
     let store = FsStore::new(root.clone());
     let session = store.peek_session()?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
@@ -203,7 +203,7 @@ pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
         &root,
         &session.original,
         &session.target,
-        &session.out,
+        &session.workspace,
         ErrorCode::InvalidStateFile,
     )?;
     let (kernel, original) = bind(store, &root, &session.original, &session.target, &workspace)?;
@@ -218,8 +218,8 @@ pub fn open(repo: PathBuf) -> Result<Runtime, ApiError> {
 
 /// Run the session's original tool `plan` operation for a unit and return its stamped
 /// agent-context contribution. Tools without a `plan` operation refuse.
-pub fn plan(repo: PathBuf, unit: String) -> Result<Json, ApiError> {
-    let root = repository(repo)?;
+pub fn plan(project: PathBuf, unit: String) -> Result<Json, ApiError> {
+    let root = project_root(project)?;
     let (roots, allow_direct) = tool_roots();
     plan_in(
         FsStore::new(root.clone()),
@@ -241,25 +241,25 @@ fn plan_in(
         code: ErrorCode::NoSession,
         message: "initialize a session first".into(),
     })?;
-    let out = workspace::resolve(
+    let workspace = workspace::resolve(
         root,
         &session.original,
         &session.target,
-        &session.out,
+        &session.workspace,
         ErrorCode::InvalidStateFile,
     )?;
     let tool = load(&session.original, roots, allow_direct)?;
     tool.plan(
-        tool_session(root, &out, &session.original, &session.target),
+        tool_session(root, &workspace, &session.original, &session.target),
         unit,
     )
-    .map_err(|err| role_error(&session.original, err))
+    .map_err(|err| side_error(&session.original, err))
 }
 
-fn repository(repo: PathBuf) -> Result<PathBuf, ApiError> {
-    fs::canonicalize(&repo).map_err(|err| ApiError {
+fn project_root(project: PathBuf) -> Result<PathBuf, ApiError> {
+    fs::canonicalize(&project).map_err(|err| ApiError {
         code: ErrorCode::StorageFailure,
-        message: format!("{}: {err}", repo.display()),
+        message: format!("{}: {err}", project.display()),
     })
 }
 
@@ -268,10 +268,18 @@ fn bind(
     root: &Path,
     original: &SideBinding,
     target: &SideBinding,
-    out: &Path,
+    workspace: &Path,
 ) -> Result<(Kernel, Tool), ApiError> {
     let (roots, allow_direct) = tool_roots();
-    bind_in(store, root, original, target, out, &roots, allow_direct)
+    bind_in(
+        store,
+        root,
+        original,
+        target,
+        workspace,
+        &roots,
+        allow_direct,
+    )
 }
 
 fn bind_in(
@@ -279,42 +287,42 @@ fn bind_in(
     root: &Path,
     original_binding: &SideBinding,
     target: &SideBinding,
-    out: &Path,
+    workspace: &Path,
     roots: &[PathBuf],
     allow_direct: bool,
 ) -> Result<(Kernel, Tool), ApiError> {
-    let original = load(original_binding, roots, allow_direct)?;
-    let port;
+    let original_tool = load(original_binding, roots, allow_direct)?;
+    let separate_target;
     let installed_target = if target.tool == original_binding.tool {
-        &original
+        &original_tool
     } else {
-        port = load(target, roots, allow_direct)?;
-        &port
+        separate_target = load(target, roots, allow_direct)?;
+        &separate_target
     };
-    let session = || tool_session(root, out, original_binding, target);
-    let source_role = original.source(session());
-    let target_role = installed_target.target(session());
+    let session = || tool_session(root, workspace, original_binding, target);
+    let original_side = original_tool.original(session());
+    let target_side = installed_target.target(session());
     Ok((
         Kernel::new(
-            Box::new(source_role),
-            Box::new(target_role),
+            Box::new(original_side),
+            Box::new(target_side),
             Box::new(BuiltinComparator),
             Box::new(store),
             Box::new(|| jiff::Timestamp::now().to_string()),
         ),
-        original,
+        original_tool,
     ))
 }
 
 fn tool_session(
     root: &Path,
-    out: &Path,
+    workspace: &Path,
     original: &SideBinding,
     target: &SideBinding,
 ) -> ToolSession {
     ToolSession {
         root: root.to_owned(),
-        out: out.to_owned(),
+        workspace: workspace.to_owned(),
         original: original.side.clone(),
         target: target.side.clone(),
     }
@@ -349,7 +357,7 @@ fn find_manifest(
     name: &str,
     roots: &[PathBuf],
     allow_direct: bool,
-) -> Result<Option<PathBuf>, RoleError> {
+) -> Result<Option<PathBuf>, SideError> {
     for root in roots {
         let named = root.join(name);
         for (directory, direct) in
@@ -371,11 +379,11 @@ fn find_manifest(
     Ok(None)
 }
 
-fn read_manifest(path: &Path) -> Result<String, RoleError> {
+fn read_manifest(path: &Path) -> Result<String, SideError> {
     fs::read_to_string(path).map_err(|err| manifest_error(path, err))
 }
 
-fn matches_name(path: &Path, text: &str, name: &str) -> Result<bool, RoleError> {
+fn matches_name(path: &Path, text: &str, name: &str) -> Result<bool, SideError> {
     let json = parse_strict(text).map_err(|err| manifest_error(path, err))?;
     let actual = json["name"]
         .as_str()
@@ -383,8 +391,8 @@ fn matches_name(path: &Path, text: &str, name: &str) -> Result<bool, RoleError> 
     Ok(actual == name)
 }
 
-fn manifest_error(path: &Path, err: impl std::fmt::Display) -> RoleError {
-    RoleError {
+fn manifest_error(path: &Path, err: impl std::fmt::Display) -> SideError {
+    SideError {
         message: format!("{}: {err}", path.display()),
     }
 }
@@ -392,21 +400,21 @@ fn manifest_error(path: &Path, err: impl std::fmt::Display) -> RoleError {
 fn load(binding: &SideBinding, roots: &[PathBuf], allow_direct: bool) -> Result<Tool, ApiError> {
     let name = &binding.tool;
     let path = find_manifest(name, roots, allow_direct)
-        .map_err(|err| role_error(binding, err))?
+        .map_err(|err| side_error(binding, err))?
         .ok_or_else(|| {
-            role_error(
+            side_error(
                 binding,
-                RoleError {
+                SideError {
                     message: format!("tool {name:?} is not installed"),
                 },
             )
         })?;
-    Tool::load(path, name.clone()).map_err(|err| role_error(binding, err))
+    Tool::load(path, name.clone()).map_err(|err| side_error(binding, err))
 }
 
-fn role_error(binding: &SideBinding, err: RoleError) -> ApiError {
+fn side_error(binding: &SideBinding, err: SideError) -> ApiError {
     ApiError {
-        code: ErrorCode::RoleFailure,
+        code: ErrorCode::SideFailure,
         message: format!(
             "tool {:?}, side {:?}: {}",
             binding.tool, binding.side, err.message

@@ -22,13 +22,13 @@
         },
         "x-env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
       },
-      "port": {
+      "target": {
         "name": "go-dispatch",
         "version": "0.1.0",
         "execution": "batch",
-        "command": ["go", "-C", "driver", "run", "main.go", "jsonx.go", "plan.go", "port.go"],
-        "files": ["go-driver-driver-test", "go-driver-jsonx", "go-driver-jsonx-test", "go-driver-main", "go-driver-plan", "go-driver-port", "go-driver-go-mod"],
-        "inputs": {"artifacts": ["port"]},
+        "command": ["go", "-C", "driver", "run", "main.go", "jsonx.go", "plan.go", "target.go"],
+        "files": ["go-driver-driver-test", "go-driver-jsonx", "go-driver-jsonx-test", "go-driver-main", "go-driver-plan", "go-driver-target", "go-driver-go-mod"],
+        "inputs": {"artifacts": ["target"]},
         "slots": {
           "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
         },
@@ -47,7 +47,7 @@
     "go-driver-jsonx-test": "driver/jsonx_test.go",
     "go-driver-main": "driver/main.go",
     "go-driver-plan": "driver/plan.go",
-    "go-driver-port": "driver/port.go",
+    "go-driver-target": "driver/target.go",
     "go-driver-go-mod": "driver/go.mod",
     "textkit-pool": "../textkit-pyo3/pools/textkit.jsonl",
     "textkit-hidden-pool": "../textkit-pyo3/pools/textkit-hidden.jsonl"

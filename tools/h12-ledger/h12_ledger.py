@@ -1,7 +1,7 @@
 """Codec of the H12 `h12-ledger` tool: money and quantities with units (P2a prototype).
 
 The default codec plus two native types ATA does not know. A native object takes part by
-declaring `__h12_type__` (the original and the port each define their own classes); decoded
+declaring `__h12_type__` (the original and the target each define their own classes); decoded
 inputs are this codec's `Money` / `Quantity`, which offer the same attributes.
 
 | Native | Value |

@@ -15,7 +15,7 @@ use ata_orchestrator::{
     invoke_request, parse_invoke_reply,
 };
 
-/// Runs a launcher argv from the repository root. On Unix the deadline applies
+/// Runs a launcher argv from the project root. On Unix the deadline applies
 /// to its process group; elsewhere only the direct child is terminated.
 pub struct CommandAgent {
     root: PathBuf,
@@ -209,7 +209,7 @@ mod tests {
         )
         .invoke(AgentTask {
             unit: "inc".into(),
-            workspace: "relative port".into(),
+            workspace: "relative migrated".into(),
         })
         .unwrap()
     }
@@ -226,7 +226,7 @@ mod tests {
         let expected = concat!(
             r#"{"deadline_s":1,"format":"ata.agent-invoke/0","instruction":""#,
             "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.",
-            r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"unit":"inc","workspace":"relative port"}"#,
+            r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"unit":"inc","workspace":"relative migrated"}"#,
         );
         assert_eq!(
             std::fs::read(root.path().join("request.json")).unwrap(),

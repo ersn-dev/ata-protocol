@@ -18,7 +18,7 @@ import {
 const POLICY_SCHEMA = 'urn:ata-protocol:schema:policy:1';
 const namePattern = /^[a-z0-9][a-z0-9._-]*(?![\s\S])/u;
 const bindingKeyPattern =
-  /^(?:(?:file|lock|prepared)\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|port-artifact|scenario-pool)(?![\s\S])/u;
+  /^(?:(?:file|lock|prepared)\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool)(?![\s\S])/u;
 
 const isName = (value) => isString(value) && namePattern.test(value);
 const isBindingKey = (value) => isString(value) && bindingKeyPattern.test(value);

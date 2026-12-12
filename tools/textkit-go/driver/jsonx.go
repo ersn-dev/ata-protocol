@@ -414,7 +414,7 @@ func checkPlain(n *node) error {
 }
 
 // checkValue validates n as one ADR-015 value (data-model §1.2), short or tagged form.
-// Extension payloads are checked as plain JSON only: their meaning is the port's business.
+// Extension payloads are checked as plain JSON only: their meaning is the target's business.
 func checkValue(n *node) error {
 	switch n.kind {
 	case jStr:

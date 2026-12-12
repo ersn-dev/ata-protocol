@@ -64,7 +64,7 @@ def ledger():
         row(c, "shipping_cost", [[Q(100, "g"), Q(400, "g")]], {"rate_per_kg": M("3.99")}),
     ])
     # 9.99734743755 kg + 0.350978247 kg = 10.34832568455 kg exactly: 13 significant digits, the
-    # last a 5. The original sums binary64 kilograms (just below), the port binary64 grams with
+    # last a 5. The original sums binary64 kilograms (just below), the target binary64 grams with
     # fsum (just above), so the codec's 12-digit rounding goes down on one side and up on the
     # other. Inputs are 12-digit values, so they survive the codec's own input round trip.
     write("h12-ledger", "ledger-boundary", [

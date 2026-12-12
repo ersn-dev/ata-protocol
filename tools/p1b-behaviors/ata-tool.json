@@ -49,7 +49,7 @@
           "PYTHONPATH": "deps"
         }
       },
-      "port": {
+      "target": {
         "name": "python-function",
         "version": "0.1.0",
         "execution": "batch",

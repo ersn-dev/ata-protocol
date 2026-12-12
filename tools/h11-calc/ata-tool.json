@@ -23,7 +23,7 @@
         "slots": {"module": "calc", "import_root": "src", "observations": ["result", "args_after", "stdout", "x-kwargs-after"]},
         "x-env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
       },
-      "port": {
+      "target": {
         "name": "python-function",
         "version": "0.1.0",
         "execution": "batch",

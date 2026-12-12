@@ -8,7 +8,7 @@ use ata_types::{
         parse_strict,
         serde_json::{Map, Value as Json, json},
     },
-    protocol::TargetRole,
+    protocol::TargetSide,
 };
 
 const CASES: &str = include_str!("../../../conformance/policy/cases.json");
@@ -39,8 +39,8 @@ fn checker_identity_conformance_vectors() {
         let expected_digest = vector["digest"].as_str().unwrap();
 
         let dir = tempfile::tempdir().unwrap();
-        let out = dir.path().join("out");
-        fs::create_dir_all(&out).unwrap();
+        let workspace = dir.path().join("migrated");
+        fs::create_dir_all(&workspace).unwrap();
         write_relative(
             dir.path(),
             "stub.py",
@@ -91,8 +91,8 @@ fn checker_identity_conformance_vectors() {
                         "files": ["stub"],
                         "slots": {"observations": ["result"]}
                     },
-                    "port": {
-                        "name": "stub-port",
+                    "target": {
+                        "name": "stub-target",
                         "version": "1",
                         "execution": "batch",
                         "command": ["python3", "stub.py"],
@@ -112,9 +112,9 @@ fn checker_identity_conformance_vectors() {
             .unwrap_or_else(|err| panic!("{name}: Tool::load failed: {}", err.message));
         let session = ToolSession {
             root: dir.path().canonicalize().unwrap(),
-            out: out.canonicalize().unwrap(),
+            workspace: workspace.canonicalize().unwrap(),
             original: "original".into(),
-            target: "port".into(),
+            target: "target".into(),
         };
         let ids = tool
             .target(session)

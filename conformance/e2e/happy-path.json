@@ -1,5 +1,5 @@
 {
-  "$comment": "Transcript format: Install the inc-fixture draft tool, build its scenario pool from source.inputs and source.components, and write source.program to src/subject.py. Execute steps in an isolated repo with a local key directory. A CLI step checks exit and the entire JSON response (stdout, or stderr on exit 2). A decision step performs the same reviewed decision via an interactive user channel or the test harness equivalent; never put it on an agent path. In expected JSON, $repo_id matches 32 lowercase hex digits, $digest matches sha256: plus 64 lowercase hex digits, $timestamp matches an RFC 3339 UTC timestamp, and $message matches a nonempty string; $messages in place of an array matches a nonempty array of nonempty strings (wording and count of reasons are implementation-defined). capture maps names to JSON Pointers to string fields; ${name} inserts a captured string in argv, paths, or expected strings and ${name:hex} removes the sha256: prefix. A file step writes a canonical JSON document without LF (write), or expands captured strings and writes UTF-8 text without JSON encoding or an implicit newline (write_text). A file step also appends literal text (append), saves/restores bytes by name (save/restore), or removes the final complete LF-terminated line (drop_last_line).",
+  "$comment": "Transcript format: Install the inc-fixture draft tool, build its scenario pool from source.inputs and source.components, and write source.program to src/subject.py. Execute steps in an isolated project with a local key directory. A CLI step checks exit and the entire JSON response (stdout, or stderr on exit 2). A decision step performs the same reviewed decision via an interactive user channel or the test harness equivalent; never put it on an agent path. In expected JSON, $project_id matches 32 lowercase hex digits, $digest matches sha256: plus 64 lowercase hex digits, $timestamp matches an RFC 3339 UTC timestamp, and $message matches a nonempty string; $messages in place of an array matches a nonempty array of nonempty strings (wording and count of reasons are implementation-defined). capture maps names to JSON Pointers to string fields; ${name} inserts a captured string in argv, paths, or expected strings and ${name:hex} removes the sha256: prefix. A file step writes a canonical JSON document without LF (write), or expands captured strings and writes UTF-8 text without JSON encoding or an implicit newline (write_text). A file step also appends literal text (append), saves/restores bytes by name (save/restore), or removes the final complete LF-terminated line (drop_last_line).",
   "source": {
     "inputs": [
       1,
@@ -18,9 +18,9 @@
         "--original",
         "inc-fixture:original",
         "--target",
-        "inc-fixture:port",
-        "--out",
-        "port",
+        "inc-fixture:target",
+        "--workspace",
+        "migrated",
         "--json"
       ],
       "exit": 0,
@@ -30,12 +30,12 @@
             "tool": "inc-fixture",
             "side": "original"
           },
-          "out": "port",
-          "repo_id": "$repo_id",
+          "workspace": "migrated",
+          "project_id": "$project_id",
           "schema": "urn:ata-protocol:schema:session:1",
           "target": {
             "tool": "inc-fixture",
-            "side": "port"
+            "side": "target"
           }
         }
       }
@@ -79,7 +79,7 @@
         "--json"
       ],
       "capture": {
-        "port": "/files/0"
+        "target_file": "/files/0"
       },
       "exit": 0,
       "json": {
@@ -90,14 +90,14 @@
     },
     {
       "file": {
-        "path": "port/${port}",
+        "path": "migrated/${target_file}",
         "write_text": "def inc(n):\n    if n < 0:\n        raise ValueError('negative input')\n    return n + 1\n"
       }
     },
     {
       "file": {
-        "path": "port/${port}",
-        "save": "correct_port"
+        "path": "migrated/${target_file}",
+        "save": "correct_target"
       }
     },
     {
@@ -180,7 +180,7 @@
           "plan": "$digest",
           "reasons": [],
           "report": "$digest",
-          "source_revision": "$digest",
+          "original_revision": "$digest",
           "target_revision": "${target_revision}",
           "unit": "inc"
         },
@@ -247,7 +247,7 @@
     },
     {
       "file": {
-        "path": "port/${port}",
+        "path": "migrated/${target_file}",
         "write_text": "def inc(n):\n    return 99\n"
       }
     },
@@ -274,8 +274,8 @@
     },
     {
       "file": {
-        "path": "port/${port}",
-        "restore": "correct_port"
+        "path": "migrated/${target_file}",
+        "restore": "correct_target"
       }
     },
     {

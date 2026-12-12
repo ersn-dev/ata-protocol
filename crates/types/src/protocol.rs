@@ -1,4 +1,4 @@
-//! Roles as the kernel sees them. The tool engine implements these interfaces; the kernel
+//! Sides as the kernel sees them. The tool engine implements these interfaces; the kernel
 //! exchanges only scenarios and point-keyed observations with it, never execution instructions.
 
 use std::collections::BTreeMap;
@@ -8,23 +8,23 @@ use serde_json::Value as Json;
 
 use crate::scenario::{ExecutionReply, Scenario};
 
-/// A role failed (build error, crash, malformed reply, timeout), as opposed to the program
+/// A side failed (build error, crash, malformed reply, timeout), as opposed to the program
 /// under test raising, which is an observed `result.error`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleError {
+pub struct SideError {
     /// What went wrong.
     pub message: String,
 }
 
 /// A side's identity and supported observations.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleIdentity {
+pub struct SideIdentity {
     /// The installed tool name.
     pub tool: String,
     /// The tool version.
     pub version: String,
     /// The selected side identifier.
-    pub role: String,
+    pub side: String,
     /// Supported observation component names; empty for the original side.
     pub observes: Vec<String>,
 }
@@ -121,7 +121,7 @@ pub struct CheckerCheckRequest {
 }
 
 /// One original-side recording of a unit: the scenarios executed and the raw reply.
-/// The kernel, not the role, checks completeness and builds the baseline set.
+/// The kernel, not the side, checks completeness and builds the baseline set.
 #[derive(Debug, Clone)]
 pub struct Recording {
     /// The unit recorded.
@@ -134,39 +134,39 @@ pub struct Recording {
     pub reply: ExecutionReply,
 }
 
-/// The original side bound to a repository.
-pub trait SourceRole {
+/// The original side bound to a project.
+pub trait OriginalSide {
     /// The selected original side's identity.
-    fn identity(&self) -> RoleIdentity;
+    fn identity(&self) -> SideIdentity;
 
     /// Distinct opaque unit ids for the pinned session; no interface description.
-    fn discover(&mut self) -> Result<Vec<String>, RoleError>;
+    fn discover(&mut self) -> Result<Vec<String>, SideError>;
     /// The original revision of one unit.
-    fn revision(&mut self, unit: String) -> Result<String, RoleError>;
+    fn revision(&mut self, unit: String) -> Result<String, SideError>;
     /// Execute each unit's scenario pool on the original, in request order.
-    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, RoleError>;
+    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, SideError>;
 }
 
-/// The port side bound to a repository and a target workspace.
-pub trait TargetRole {
+/// The target side bound to a project and a target workspace.
+pub trait TargetSide {
     /// The selected target's identity and required capabilities.
-    fn identity(&self) -> RoleIdentity;
+    fn identity(&self) -> SideIdentity;
 
-    /// List the unit's port files, relative to `out`, without creating any.
-    fn files(&mut self, unit: String) -> Result<Vec<String>, RoleError>;
+    /// List the unit's target files, relative to `out`, without creating any.
+    fn files(&mut self, unit: String) -> Result<Vec<String>, SideError>;
     /// The target revision of one unit.
-    fn revision(&mut self, unit: String) -> Result<String, RoleError>;
+    fn revision(&mut self, unit: String) -> Result<String, SideError>;
     /// Prepare (build), returning the revision prepared.
-    fn prepare(&mut self, unit: String) -> Result<String, RoleError>;
-    /// Execute the given scenarios on the port at `revision`. Inputs only.
+    fn prepare(&mut self, unit: String) -> Result<String, SideError>;
+    /// Execute the given scenarios on the target at `revision`. Inputs only.
     fn run(
         &mut self,
         unit: String,
         revision: String,
         scenarios: Vec<Scenario>,
-    ) -> Result<ExecutionReply, RoleError>;
+    ) -> Result<ExecutionReply, SideError>;
     /// Declared checker component identities available on this target.
-    fn checkers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
+    fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
         Ok(Vec::new())
     }
     /// Run a policy-configured checker check at `revision`.
@@ -175,8 +175,8 @@ pub trait TargetRole {
         _unit: String,
         _revision: String,
         _request: CheckerCheckRequest,
-    ) -> Result<EvidenceItem, RoleError> {
-        Err(RoleError {
+    ) -> Result<EvidenceItem, SideError> {
+        Err(SideError {
             message: "target does not support configured checker checks".into(),
         })
     }

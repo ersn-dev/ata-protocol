@@ -9,17 +9,17 @@ const signature = (value) => isString(value) && /^hmac-sha256:[0-9a-f]{64}(?![\s
 const isPathPart = (part) => part !== '' && part !== '..' && !/[\\:\u0000/]/u.test(part);
 
 function session(record) {
-  fields(record, ['schema', 'repo_id', 'original', 'target', 'out']);
-  requireThat(record.schema === sessionVersion && isString(record.repo_id)
-    && /^[a-f0-9]{32}(?![\s\S])/u.test(record.repo_id), 'invalid session identity');
+  fields(record, ['schema', 'project_id', 'original', 'target', 'workspace']);
+  requireThat(record.schema === sessionVersion && isString(record.project_id)
+    && /^[a-f0-9]{32}(?![\s\S])/u.test(record.project_id), 'invalid session identity');
   for (const side of [record.original, record.target]) {
     fields(side, ['tool', 'side']);
     requireThat(Object.values(side).every((value) => isString(value) && value !== '.' && isPathPart(value)),
       'invalid tool/side selector');
   }
-  requireThat(isString(record.out), 'invalid out path');
-  const parts = record.out.split('/');
-  requireThat(parts.every(isPathPart) && parts.find((part) => part !== '.') !== '.ata', 'invalid out path');
+  requireThat(isString(record.workspace), 'invalid workspace path');
+  const parts = record.workspace.split('/');
+  requireThat(parts.every(isPathPart) && parts.find((part) => part !== '.') !== '.ata', 'invalid workspace path');
 }
 
 function head(record) {
@@ -92,10 +92,10 @@ function log(record) {
       break;
     case 'gate': {
       const commonProof = ['target_revision', 'plan', 'observations', 'report'];
-      const baselineProof = ['baseline', 'source_revision'];
+      const baselineProof = ['baseline', 'original_revision'];
       const base = ['unit', 'passed', 'context', 'counts', 'reasons'];
       if (record.passed) {
-        if (own(record, 'baseline') || own(record, 'source_revision')) {
+        if (own(record, 'baseline') || own(record, 'original_revision')) {
           members([...base, ...baselineProof, ...commonProof], ['contract', 'policy']);
         } else {
           members([...base, ...commonProof, 'contract'], ['policy']);
@@ -113,7 +113,7 @@ function log(record) {
       for (const key of ['baseline', 'plan', 'observations', 'report', 'contract', 'policy']) {
         requireThat(!own(record, key) || isDigest(record[key]), `invalid ${key} digest`);
       }
-      for (const key of ['source_revision', 'target_revision']) {
+      for (const key of ['original_revision', 'target_revision']) {
         requireThat(!own(record, key) || isString(record[key]), `invalid ${key}`);
       }
       break;

@@ -1,4 +1,4 @@
-"""Bind the staged port module and local port dependency under `out`."""
+"""Bind the staged target module and its local dependency in the target workspace."""
 
 import json
 import pathlib
@@ -15,10 +15,10 @@ if session["target"] != "python":
     }))
     sys.exit(0)
 
-out = pathlib.Path(session["out"])
+out = pathlib.Path(session["workspace"])
 required = {
-    "port": pathlib.Path("python/behaviors.py"),
-    "port-dep": pathlib.Path("python/port_dep.py"),
+    "target": pathlib.Path("python/behaviors.py"),
+    "target-dep": pathlib.Path("python/target_dep.py"),
 }
 missing = [rel.as_posix() for rel in required.values() if not (out / rel).is_file()]
 if missing:

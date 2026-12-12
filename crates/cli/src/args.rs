@@ -6,9 +6,9 @@ use clap::{ArgGroup, Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "ata", version, about = "Migrate code with verified behavior")]
 pub(crate) struct Args {
-    /// Repository root.
+    /// Project root.
     #[arg(long, global = true, default_value = ".")]
-    pub(crate) repo: PathBuf,
+    pub(crate) project: PathBuf,
     /// Emit the result as canonical JSON.
     #[arg(long, global = true)]
     pub(crate) json: bool,
@@ -26,20 +26,20 @@ pub(crate) enum Command {
         /// Installed target binding (TOOL:SIDE).
         #[arg(long, value_parser = side_binding)]
         target: SideBinding,
-        /// Repository-relative target workspace.
+        /// Project-relative target workspace.
         #[arg(long)]
-        out: String,
+        workspace: String,
     },
     /// Discover and commit the unit ids.
     Discover,
     /// Record baselines, for all discovered units if none are specified. Replacements and
     /// first publications after recovery are staged as proposals for `decide`.
     Record { units: Vec<String> },
-    /// List the port files of a unit in the target workspace.
+    /// List the target files of a unit in the target workspace.
     Files { unit: String },
     /// List the target's declared checker identities.
     Checkers,
-    /// Build and compare the port against the recorded baseline.
+    /// Build and compare the target against the recorded baseline.
     Compare { unit: String },
     /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.
     #[command(group(ArgGroup::new("document").required(true).args(["contract", "policy"])))]

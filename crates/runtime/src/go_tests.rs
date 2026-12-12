@@ -1,4 +1,4 @@
-//! The textkit Go port, gated through `tools/textkit-go` against the textkit-pyo3 baseline.
+//! The textkit Go target, gated through `tools/textkit-go` against the textkit-pyo3 baseline.
 
 use std::{collections::BTreeMap, process::Command};
 
@@ -6,7 +6,7 @@ use ata_types::{
     api::{DecideRequest, ProposalRequest, ProposeRequest, RecordRequest, UnitRequest},
     compare::Status,
     json::{canonical_json, parse_strict, serde_json::json},
-    protocol::SourceRole as _,
+    protocol::OriginalSide as _,
 };
 
 use super::*;
@@ -14,7 +14,7 @@ use super::*;
 const GO_TOOL: &str = "textkit-go";
 const PYO3_TOOL: &str = "textkit-pyo3";
 const ORIGINAL_FILES: [&str; 3] = ["__init__.py", "stack.py", "words.py"];
-/// A planted slugify porting mistake (see the port fixture's package doc comment).
+/// A planted slugify porting mistake (see the target fixture's package doc comment).
 const SLUGIFY_MUTANT: &str = "mutant_m01";
 /// Pool rows kept per function, in pool order.
 const ROWS_PER_FUNCTION: usize = 12;
@@ -27,18 +27,18 @@ fn unit(id: &str) -> UnitRequest {
     UnitRequest { unit: id.into() }
 }
 
-fn copy_files(source: &Path, out: &Path, files: &[&str]) {
-    fs::create_dir_all(out).unwrap();
+fn copy_files(source: &Path, dest: &Path, files: &[&str]) {
+    fs::create_dir_all(dest).unwrap();
     for file in files {
-        fs::copy(source.join(file), out.join(file)).unwrap();
+        fs::copy(source.join(file), dest.join(file)).unwrap();
     }
 }
 
-fn copy_tree(source: &Path, out: &Path) {
-    fs::create_dir_all(out).unwrap();
+fn copy_tree(source: &Path, dest: &Path) {
+    fs::create_dir_all(dest).unwrap();
     for entry in fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();
-        let target = out.join(entry.file_name());
+        let target = dest.join(entry.file_name());
         if entry.file_type().unwrap().is_dir() {
             copy_tree(&entry.path(), &target);
         } else {
@@ -47,11 +47,11 @@ fn copy_tree(source: &Path, out: &Path) {
     }
 }
 
-/// A repository holding the frozen textkit original under `src/textkit`.
-fn original_repo(root: &Path) {
+/// A project holding the frozen textkit original under `src/textkit`.
+fn original_project(root: &Path) {
     let original = checkout().join("drivers/python-function/tests/fixtures/textkit/src/textkit");
     copy_files(&original, &root.join("src/textkit"), &ORIGINAL_FILES);
-    fs::create_dir_all(root.join("out")).unwrap();
+    fs::create_dir_all(root.join("migrated")).unwrap();
 }
 
 fn canonical_manifest(tool: &str) -> String {
@@ -60,17 +60,17 @@ fn canonical_manifest(tool: &str) -> String {
 }
 
 #[test]
-fn textkit_go_source_revision_equals_textkit_pyo3() {
+fn textkit_go_original_revision_equals_textkit_pyo3() {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("repo");
-    original_repo(&root);
+    let root = temp.path().join("project");
+    original_project(&root);
     let revision = |tool: &str, target: &str, id: &str| {
         let manifest = checkout().join("tools").join(tool).join(MANIFEST_FILE);
         Tool::load(manifest, tool.into())
             .unwrap()
-            .source(ToolSession {
+            .original(ToolSession {
                 root: root.clone(),
-                out: root.join("out"),
+                workspace: root.join("migrated"),
                 original: "original".into(),
                 target: target.into(),
             })
@@ -166,12 +166,12 @@ impl Install {
         }
     }
 
-    /// A recorded session of `tool`'s `target` side in a fresh repository named `repo`.
-    fn session(&self, repo: &str, tool: &str, target: &str) -> (Kernel, PathBuf) {
-        let root = self.temp.path().join(repo);
-        original_repo(&root);
-        let out = root.join("out");
-        let source = SideBinding {
+    /// A recorded session of `tool`'s `target` side in a fresh project named `project`.
+    fn session(&self, project: &str, tool: &str, target: &str) -> (Kernel, PathBuf) {
+        let root = self.temp.path().join(project);
+        original_project(&root);
+        let workspace = root.join("migrated");
+        let original = SideBinding {
             tool: tool.into(),
             side: "original".into(),
         };
@@ -180,11 +180,11 @@ impl Install {
             side: target.into(),
         };
         let mut kernel = bind_in(
-            FsStore::with_key_dir(root.clone(), self.keys.join(repo)),
+            FsStore::with_key_dir(root.clone(), self.keys.join(project)),
             &root,
-            &source,
+            &original,
             &target,
-            &out,
+            &workspace,
             std::slice::from_ref(&self.tools),
             false,
         )
@@ -192,9 +192,9 @@ impl Install {
         .0;
         kernel
             .init(InitRequest {
-                original: source,
+                original,
                 target,
-                out: "out".into(),
+                workspace: "migrated".into(),
             })
             .unwrap();
         assert_eq!(
@@ -202,7 +202,7 @@ impl Install {
             ["textkit", "textkit-hidden"]
         );
         kernel.record(RecordRequest { units: None }).unwrap();
-        (kernel, out)
+        (kernel, workspace)
     }
 }
 
@@ -210,7 +210,7 @@ impl Install {
 /// CPython message text.
 fn approve_kind_only_contract(kernel: &mut Kernel, unit: &str) {
     let api: &mut dyn UserDecisionApi = kernel;
-    // CPython's exception message text and Go's native error names are not the Go port's contract.
+    // CPython's exception message text and Go's native error names are not the Go target's contract.
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": unit,
@@ -240,28 +240,28 @@ fn approve_kind_only_contract(kernel: &mut Kernel, unit: &str) {
 }
 
 #[test]
-fn textkit_go_port_gates_and_mutant_is_caught() {
+fn textkit_go_target_gates_and_mutant_is_caught() {
     if !Command::new("go")
         .arg("version")
         .output()
         .is_ok_and(|output| output.status.success())
     {
-        eprintln!("skipping textkit Go port: no `go` on PATH");
+        eprintln!("skipping textkit Go target: no `go` on PATH");
         return;
     }
     let install = Install::new();
     let rows = install.functions.len();
 
-    let (mut go, out) = install.session("go-repo", GO_TOOL, "go");
-    let port = out.join("go");
+    let (mut go, workspace) = install.session("go-project", GO_TOOL, "go");
+    let target = workspace.join("go");
     copy_tree(
-        &checkout().join("crates/testkit/fixtures/textkit-go-port"),
-        &port,
+        &checkout().join("crates/testkit/fixtures/textkit-go-target"),
+        &target,
     );
     let baseline = go.baseline(unit("textkit")).unwrap();
     assert_eq!(baseline.observations.len(), rows);
 
-    // Without relaxing error_native, the Go port's "*main.pyErr" fails on Python's "ValueError".
+    // Without relaxing error_native, the Go target's "*main.pyErr" fails on Python's "ValueError".
     let strict = go.compare(unit("textkit")).unwrap();
     assert!(
         strict.report.points.iter().any(|point| {
@@ -300,7 +300,7 @@ fn textkit_go_port_gates_and_mutant_is_caught() {
     }
 
     // The same original and pool recorded through textkit-pyo3 is the same baseline.
-    let (mut pyo3, _) = install.session("pyo3-repo", PYO3_TOOL, "rust-pyo3");
+    let (mut pyo3, _) = install.session("pyo3-project", PYO3_TOOL, "rust-pyo3");
     for id in ["textkit", "textkit-hidden"] {
         assert_eq!(
             pyo3.baseline(unit(id)).unwrap().digest(),
@@ -309,7 +309,7 @@ fn textkit_go_port_gates_and_mutant_is_caught() {
         );
     }
 
-    fs::write(port.join("build-tags"), format!("{SLUGIFY_MUTANT}\n")).unwrap();
+    fs::write(target.join("build-tags"), format!("{SLUGIFY_MUTANT}\n")).unwrap();
     let mutant = go.compare(unit("textkit")).unwrap();
     assert_ne!(mutant.target_revision, compare.target_revision);
     let caught = mutant

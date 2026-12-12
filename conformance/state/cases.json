@@ -5,44 +5,44 @@
     {
       "name": "session",
       "format": "session",
-      "input": "{\"schema\": \"urn:ata-protocol:schema:session:1\", \"repo_id\": \"0123456789abcdef0123456789abcdef\", \"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"}, \"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}, \"out\": \"port\"}",
+      "input": "{\"schema\": \"urn:ata-protocol:schema:session:1\", \"project_id\": \"0123456789abcdef0123456789abcdef\", \"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"}, \"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}, \"workspace\": \"migrated\"}",
       "valid": true,
-      "canonical": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}"
+      "canonical": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"},\"workspace\":\"migrated\"}"
     },
     {
-      "name": "parent traversal in out",
+      "name": "parent traversal in workspace",
       "format": "session",
-      "input": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"out\":\"port/../..\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
+      "input": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"workspace\":\"migrated/../..\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "path traversal in tool selector",
       "format": "session",
-      "input": "{\"original\":{\"side\":\"src\",\"tool\":\"../evil\"},\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
+      "input": "{\"original\":{\"side\":\"src\",\"tool\":\"../evil\"},\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "duplicate member",
       "format": "session",
-      "input": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"out\":\"x\",\"out\":\"port\",\"repo_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
+      "input": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"workspace\":\"x\",\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
       "valid": false,
       "rejected_by": "reader"
     },
     {
       "name": "head",
       "format": "head",
-      "input": "{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5}",
+      "input": "{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5}",
       "valid": true,
-      "canonical": "{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5}"
+      "canonical": "{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5}"
     },
     {
       "name": "head sequence uses binary64 value",
       "format": "head",
-      "input": "{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5.0}",
+      "input": "{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5.0}",
       "valid": true,
-      "canonical": "{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5}"
+      "canonical": "{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5}"
     },
     {
       "name": "head sequence zero",
@@ -82,9 +82,9 @@
     {
       "name": "log line 5 gate",
       "format": "log",
-      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:4d8213b27afe5e88883b09e78f5122d83c90f066d951ea0da9d994d8642ca010\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:d22cd56e59f2d3797feb793e88b1e14e242fded95758268dc5b5a12962121b29\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
       "valid": true,
-      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:4d8213b27afe5e88883b09e78f5122d83c90f066d951ea0da9d994d8642ca010\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:d22cd56e59f2d3797feb793e88b1e14e242fded95758268dc5b5a12962121b29\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
     },
     {
       "name": "re-record proposal",
@@ -117,9 +117,9 @@
     {
       "name": "recovery after rollback",
       "format": "log",
-      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5},\"seq\":2,\"sig\":\"hmac-sha256:644bd2a5216dabdd01a8a45f8e0c89a1668ce6a5f8900a3e4bdf03ac172675fc\"}",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5},\"seq\":2,\"sig\":\"hmac-sha256:b243f8e37f3e7309bbc8c8d1514a53e9f67a90f864714be8a37d91cd2390dbed\"}",
       "valid": true,
-      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5},\"seq\":2,\"sig\":\"hmac-sha256:644bd2a5216dabdd01a8a45f8e0c89a1668ce6a5f8900a3e4bdf03ac172675fc\"}"
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5},\"seq\":2,\"sig\":\"hmac-sha256:b243f8e37f3e7309bbc8c8d1514a53e9f67a90f864714be8a37d91cd2390dbed\"}"
     },
     {
       "name": "recovery without a pin",
@@ -194,30 +194,30 @@
     {
       "name": "passing gate without built revision",
       "format": "log",
-      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:97282b6d79cc54c2cfa90a0f36b11b542b241a9e896504b0e7217073407de08a\",\"source_revision\":\"r1\",\"unit\":\"a/λ\"}",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:725db4c8653e7f8837ef41f0da6d58a271441a8e4214e7a2f7a9af0bb93c02ac\",\"unit\":\"a/λ\"}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "passing gate with a reason",
       "format": "log",
-      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":3},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[\"unexpected\"],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:87ea0ec01cc70d354826d74f0f54557d506e49f310e362c206b9a63a778c42ed\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":3},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[\"unexpected\"],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:1cef216fe746f6c79fb2429b8f21dbe40584a0c81cdb0dc64c43ad0798e33ef9\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "passing gate without a report",
       "format": "log",
-      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"seq\":2,\"sig\":\"hmac-sha256:fc22f91577e8b4c778e0a989cbddea496b279d50b15815036f2d100398e8069a\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"seq\":2,\"sig\":\"hmac-sha256:82b9e18c9a035f0c123491f1d62d30582cf0451fd3dbdcb3d1bdb48327648f73\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "passing gate with differs-as-allowed and meets-requirement counts",
       "format": "log",
-      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"contract\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"counts\":{\"differs-as-allowed\":1,\"match\":2,\"meets-requirement\":1},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:9a6945fb636c458e9da2d24a723ea09e04bd7b3ea319b7b0c3d7cfbce23dd02e\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"contract\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"counts\":{\"differs-as-allowed\":1,\"match\":2,\"meets-requirement\":1},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:f08676b9e5bdf33c2c577bee400a2d41792765b2f40bae172274e460a90e75d0\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
       "valid": true,
-      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"contract\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"counts\":{\"differs-as-allowed\":1,\"match\":2,\"meets-requirement\":1},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:9a6945fb636c458e9da2d24a723ea09e04bd7b3ea319b7b0c3d7cfbce23dd02e\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"contract\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"counts\":{\"differs-as-allowed\":1,\"match\":2,\"meets-requirement\":1},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":2,\"sig\":\"hmac-sha256:f08676b9e5bdf33c2c577bee400a2d41792765b2f40bae172274e460a90e75d0\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
     },
     {
       "name": "unknown recovery reason",
@@ -237,10 +237,10 @@
     },
     {
       "name": "gate",
-      "signing_input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
-      "signature": "hmac-sha256:4d8213b27afe5e88883b09e78f5122d83c90f066d951ea0da9d994d8642ca010",
-      "line": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:4d8213b27afe5e88883b09e78f5122d83c90f066d951ea0da9d994d8642ca010\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
-      "head": "{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5}"
+      "signing_input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
+      "signature": "hmac-sha256:d22cd56e59f2d3797feb793e88b1e14e242fded95758268dc5b5a12962121b29",
+      "line": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:d22cd56e59f2d3797feb793e88b1e14e242fded95758268dc5b5a12962121b29\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}",
+      "head": "{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5}"
     }
   ],
   "chains": [
@@ -263,11 +263,11 @@
         "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"},{\"baseline\":\"sha256:5555555555555555555555555555555555555555555555555555555555555555\",\"unit\":\"b\"}],\"event\":\"record\",\"prev\":\"sha256:1afdd7cd7a6ff9069bfca9a995a2c4813141976073cda4c4a2baff300d461f36\",\"seq\":2,\"sig\":\"hmac-sha256:4c7e2b1a958a94d12e473f018d1df43c23cb92f56e81ab4036a8fb7a1134ae25\"}",
         "{\"action\":\"set-contract\",\"at\":\"2026-12-04T10:11:12Z\",\"contract_digest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"event\":\"propose\",\"id\":\"d-1\",\"prev\":\"sha256:59424c0b4089f5bd1cc31042bc4e97680015de21b3c3542467c62fed16ba65a1\",\"prior_contract_digest\":null,\"reason\":\"Reviewed difference\",\"seq\":3,\"sig\":\"hmac-sha256:4ef29bbd5739cee269f35698b5ff0fc645603f12e837f7020a3b8cc32f11519b\",\"unit\":\"a/λ\"}",
         "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"approve\",\"prev\":\"sha256:5495bac32d471dcfd1bbcae28b9887d4d295a1175eecabce04940e81c1d5420b\",\"proposal\":\"d-1\",\"proposal_digest\":\"sha256:a53250a243ca181c08c8b4b27ef08aea131ae224d28d4173e1aa14a1a72af0eb\",\"seq\":4,\"sig\":\"hmac-sha256:f05b577d8cc16e354ed3a9b2e85c787f9b61d07c76d81f7ad895dc9b8a9692e6\"}",
-        "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:4d8213b27afe5e88883b09e78f5122d83c90f066d951ea0da9d994d8642ca010\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:d22cd56e59f2d3797feb793e88b1e14e242fded95758268dc5b5a12962121b29\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
       ],
       "pin": {
         "seq": 5,
-        "digest": "sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28"
+        "digest": "sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd"
       },
       "key": true,
       "expected": {
@@ -282,7 +282,7 @@
         "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"},{\"baseline\":\"sha256:5555555555555555555555555555555555555555555555555555555555555555\",\"unit\":\"b\"}],\"event\":\"record\",\"prev\":\"sha256:1afdd7cd7a6ff9069bfca9a995a2c4813141976073cda4c4a2baff300d461f36\",\"seq\":2,\"sig\":\"hmac-sha256:4c7e2b1a958a94d12e473f018d1df43c23cb92f56e81ab4036a8fb7a1134ae25\"}",
         "{\"action\":\"set-contract\",\"at\":\"2026-12-04T10:11:12Z\",\"contract_digest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"event\":\"propose\",\"id\":\"d-1\",\"prev\":\"sha256:59424c0b4089f5bd1cc31042bc4e97680015de21b3c3542467c62fed16ba65a1\",\"prior_contract_digest\":null,\"reason\":\"Reviewed difference\",\"seq\":3,\"sig\":\"hmac-sha256:4ef29bbd5739cee269f35698b5ff0fc645603f12e837f7020a3b8cc32f11519b\",\"unit\":\"a/λ\"}",
         "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"approve\",\"prev\":\"sha256:5495bac32d471dcfd1bbcae28b9887d4d295a1175eecabce04940e81c1d5420b\",\"proposal\":\"d-1\",\"proposal_digest\":\"sha256:a53250a243ca181c08c8b4b27ef08aea131ae224d28d4173e1aa14a1a72af0eb\",\"seq\":4,\"sig\":\"hmac-sha256:f05b577d8cc16e354ed3a9b2e85c787f9b61d07c76d81f7ad895dc9b8a9692e6\"}",
-        "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:4d8213b27afe5e88883b09e78f5122d83c90f066d951ea0da9d994d8642ca010\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:d22cd56e59f2d3797feb793e88b1e14e242fded95758268dc5b5a12962121b29\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
       ],
       "pin": {
         "seq": 4,
@@ -313,7 +313,7 @@
       ],
       "pin": {
         "seq": 5,
-        "digest": "sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28"
+        "digest": "sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd"
       },
       "key": true,
       "expected": {
@@ -345,7 +345,7 @@
         "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"},{\"baseline\":\"sha256:5555555555555555555555555555555555555555555555555555555555555555\",\"unit\":\"b\"}],\"event\":\"record\",\"prev\":\"sha256:1afdd7cd7a6ff9069bfca9a995a2c4813141976073cda4c4a2baff300d461f36\",\"seq\":2,\"sig\":\"hmac-sha256:4c7e2b1a958a94d12e473f018d1df43c23cb92f56e81ab4036a8fb7a1134ae25\"}",
         "{\"action\":\"set-contract\",\"at\":\"2026-12-04T10:11:12Z\",\"contract_digest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"event\":\"propose\",\"id\":\"d-1\",\"prev\":\"sha256:59424c0b4089f5bd1cc31042bc4e97680015de21b3c3542467c62fed16ba65a1\",\"prior_contract_digest\":null,\"reason\":\"Reviewed difference\",\"seq\":3,\"sig\":\"hmac-sha256:4ef29bbd5739cee269f35698b5ff0fc645603f12e837f7020a3b8cc32f11519b\",\"unit\":\"a/λ\"}",
         "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"approve\",\"prev\":\"sha256:5495bac32d471dcfd1bbcae28b9887d4d295a1175eecabce04940e81c1d5420b\",\"proposal\":\"d-1\",\"proposal_digest\":\"sha256:a53250a243ca181c08c8b4b27ef08aea131ae224d28d4173e1aa14a1a72af0eb\",\"seq\":4,\"sig\":\"hmac-sha256:f05b577d8cc16e354ed3a9b2e85c787f9b61d07c76d81f7ad895dc9b8a9692e6\"}",
-        "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:4d8213b27afe5e88883b09e78f5122d83c90f066d951ea0da9d994d8642ca010\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:3e0a17b1bfce934e02dac85d2d121796814f4b4913282648f3d7ced69de204ba\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":5,\"sig\":\"hmac-sha256:d22cd56e59f2d3797feb793e88b1e14e242fded95758268dc5b5a12962121b29\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
       ],
       "pin": null,
       "key": false,
@@ -373,11 +373,11 @@
         "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev\":null,\"seq\":1,\"sig\":\"hmac-sha256:78d96805c2a7970dee561a911c4e602c57a80171184aa3b009d4b8f48e854a1e\",\"units\":[\"a/λ\"]}",
         "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"},{\"baseline\":\"sha256:5555555555555555555555555555555555555555555555555555555555555555\",\"unit\":\"b\"}],\"event\":\"record\",\"prev\":\"sha256:1afdd7cd7a6ff9069bfca9a995a2c4813141976073cda4c4a2baff300d461f36\",\"seq\":2,\"sig\":\"hmac-sha256:4c7e2b1a958a94d12e473f018d1df43c23cb92f56e81ab4036a8fb7a1134ae25\"}",
         "{\"action\":\"set-contract\",\"at\":\"2026-12-04T10:11:12Z\",\"contract_digest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"event\":\"propose\",\"id\":\"d-1\",\"prev\":\"sha256:59424c0b4089f5bd1cc31042bc4e97680015de21b3c3542467c62fed16ba65a1\",\"prior_contract_digest\":null,\"reason\":\"Reviewed difference\",\"seq\":3,\"sig\":\"hmac-sha256:4ef29bbd5739cee269f35698b5ff0fc645603f12e837f7020a3b8cc32f11519b\",\"unit\":\"a/λ\"}",
-        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:5495bac32d471dcfd1bbcae28b9887d4d295a1175eecabce04940e81c1d5420b\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5},\"seq\":4,\"sig\":\"hmac-sha256:ba58545c5652fef576575384c4d5106ccd7b46e080177d67e21589c9ea61b573\"}"
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:5495bac32d471dcfd1bbcae28b9887d4d295a1175eecabce04940e81c1d5420b\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5},\"seq\":4,\"sig\":\"hmac-sha256:3677c98d58ce54a476249e9ac956e281c018c80a6e958cb2fa98ba32a8a0dbf8\"}"
       ],
       "pin": {
         "seq": 5,
-        "digest": "sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28"
+        "digest": "sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd"
       },
       "key": true,
       "expected": {
@@ -391,11 +391,11 @@
         "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev\":null,\"seq\":1,\"sig\":\"hmac-sha256:78d96805c2a7970dee561a911c4e602c57a80171184aa3b009d4b8f48e854a1e\",\"units\":[\"a/λ\"]}",
         "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"},{\"baseline\":\"sha256:5555555555555555555555555555555555555555555555555555555555555555\",\"unit\":\"b\"}],\"event\":\"record\",\"prev\":\"sha256:1afdd7cd7a6ff9069bfca9a995a2c4813141976073cda4c4a2baff300d461f36\",\"seq\":2,\"sig\":\"hmac-sha256:4c7e2b1a958a94d12e473f018d1df43c23cb92f56e81ab4036a8fb7a1134ae25\"}",
         "{\"action\":\"set-contract\",\"at\":\"2026-12-04T10:11:12Z\",\"contract_digest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"event\":\"propose\",\"id\":\"d-1\",\"prev\":\"sha256:59424c0b4089f5bd1cc31042bc4e97680015de21b3c3542467c62fed16ba65a1\",\"prior_contract_digest\":null,\"reason\":\"Reviewed difference\",\"seq\":3,\"sig\":\"hmac-sha256:4ef29bbd5739cee269f35698b5ff0fc645603f12e837f7020a3b8cc32f11519b\",\"unit\":\"a/λ\"}",
-        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:5495bac32d471dcfd1bbcae28b9887d4d295a1175eecabce04940e81c1d5420b\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:da0ddc0a35816ca7414e07b7ce6bf9caf6851d6886843d2a10b322da34508e28\",\"seq\":5},\"seq\":4,\"sig\":\"hmac-sha256:ba58545c5652fef576575384c4d5106ccd7b46e080177d67e21589c9ea61b573\"}"
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:5495bac32d471dcfd1bbcae28b9887d4d295a1175eecabce04940e81c1d5420b\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5},\"seq\":4,\"sig\":\"hmac-sha256:3677c98d58ce54a476249e9ac956e281c018c80a6e958cb2fa98ba32a8a0dbf8\"}"
       ],
       "pin": {
         "seq": 4,
-        "digest": "sha256:a9e158bee7bf273c1216d6866cdcaad5073d728a1e6dc97c165587318b5a3384"
+        "digest": "sha256:b2af2ffbad4217b349f44acbe54b207d722420142beca4015e19d7423aa5e297"
       },
       "key": true,
       "expected": {
@@ -409,11 +409,11 @@
         "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev\":null,\"seq\":1,\"sig\":\"hmac-sha256:b3a0ca340483ae2d7a75cc0b2132f1503e09f2825c9c3a366cb85689730a4bb2\",\"units\":[\"a/λ\"]}",
         "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a/λ\"},{\"baseline\":\"sha256:5555555555555555555555555555555555555555555555555555555555555555\",\"unit\":\"b\"}],\"event\":\"record\",\"prev\":\"sha256:211ffb066848422f16332a5419542728ed7a36a05c8a85ad42ea203776d6d9b2\",\"seq\":2,\"sig\":\"hmac-sha256:cd8b21c217f720c178eee6b0e38988bc526fc6c2702834d2f587362e2d6d409e\"}",
         "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev\":\"sha256:c3ecdf71e8cde77ac63e659e34755c92e492c45f5718f20fdad521c4ee585a70\",\"reason\":\"unknown_key\",\"replaces\":null,\"seq\":3,\"sig\":\"hmac-sha256:e689682ef55f375e635300760ae09f5465225d9649b6fc92e9e27e9020319613\"}",
-        "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:4d39d8d8e0b4f38491ea7e9b1d6a4399ba782c584fe302074022d5965b87411e\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":4,\"sig\":\"hmac-sha256:544761613e67508e7a580be046f70eb9fec16cf76fd1a6a0f0e0806fd03e81b4\",\"source_revision\":\"r1\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"context\":\"sha256:7777777777777777777777777777777777777777777777777777777777777777\",\"counts\":{\"match\":2},\"event\":\"gate\",\"observations\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"original_revision\":\"r1\",\"passed\":true,\"plan\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"prev\":\"sha256:4d39d8d8e0b4f38491ea7e9b1d6a4399ba782c584fe302074022d5965b87411e\",\"reasons\":[],\"report\":\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"seq\":4,\"sig\":\"hmac-sha256:90a9044f5fd6b4010afb4f7e86f074c1ddf0787eb81a8f9fbfc4e4062a2f7ba6\",\"target_revision\":\"r2\",\"unit\":\"a/λ\"}"
       ],
       "pin": {
         "seq": 4,
-        "digest": "sha256:4cc91594f57f0c177af5aa7d5e5103d1ed3960afa2857ed6d7f507cdae392d1c"
+        "digest": "sha256:d75534a4f9438e70bb138d435925989c5fa09b7dafbc184453578c5164528a0f"
       },
       "key": true,
       "expected": {

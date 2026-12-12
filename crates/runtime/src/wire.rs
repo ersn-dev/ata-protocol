@@ -262,7 +262,7 @@ mod tests {
                 }],
                 baseline_kind: None,
                 baseline: None,
-                port: None,
+                target: None,
             }],
             unexpected: Vec::new(),
             failures: Vec::new(),
@@ -277,16 +277,16 @@ mod tests {
 
         let session = Session {
             schema: SESSION_SCHEMA.into(),
-            repo_id: "0".repeat(32),
+            project_id: "0".repeat(32),
             original: SideBinding {
                 tool: "src".into(),
-                side: "source".into(),
+                side: "original".into(),
             },
             target: SideBinding {
                 tool: "dst".into(),
                 side: "target".into(),
             },
-            out: "out".into(),
+            workspace: "migrated".into(),
         };
         let prop = Proposal {
             id: "d-1".into(),
@@ -327,7 +327,7 @@ mod tests {
             baseline: Some(digest('2')),
             contract: None,
             policy: None,
-            source_revision: Some("r1".into()),
+            original_revision: Some("r1".into()),
             target_revision: Some("t1".into()),
             plan: Some(digest('4')),
             observations: Some(digest('5')),
@@ -340,9 +340,9 @@ mod tests {
             (
                 "init",
                 json!({
-                    "original": {"tool": "src", "side": "source"},
+                    "original": {"tool": "src", "side": "original"},
                     "target": {"tool": "dst", "side": "target"},
-                    "out": "out",
+                    "workspace": "migrated",
                 }),
                 init(&session),
             ),
@@ -541,13 +541,13 @@ mod tests {
         );
         assert_eq!(
             checkers(&[ComponentIdentity {
-                name: "port-checker".into(),
+                name: "target-checker".into(),
                 version: "1.0.0".into(),
                 digest: digest('9'),
             }]),
             json!({
                 "checkers": [{
-                    "name": "port-checker",
+                    "name": "target-checker",
                     "version": "1.0.0",
                     "digest": digest('9'),
                 }]

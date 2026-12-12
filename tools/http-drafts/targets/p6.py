@@ -1,4 +1,4 @@
-"""Faulty port P6: reading a draft after a rejected publish closes the connection without a
+"""Faulty target P6: reading a draft after a rejected publish closes the connection without a
 response, so the main scenario's last point is never produced (driver-level missing
 observation: the driver reports a scenario failure)."""
 

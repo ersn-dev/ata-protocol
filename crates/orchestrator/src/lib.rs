@@ -22,7 +22,7 @@ pub struct Orchestrator {
     workspace: String,
 }
 
-/// The completed attempts and evidence for one port, including a gate that failed.
+/// The completed attempts and evidence for one `ata port` run of a unit, including a gate that failed.
 #[derive(Debug)]
 pub struct PortReport {
     /// The ported unit id.
@@ -31,7 +31,7 @@ pub struct PortReport {
     pub attempts: Vec<AgentOutcome>,
     /// The final verification, including unresolved case diffs and unexpected observations.
     pub comparison: CompareReport,
-    /// The result committed to the signed log. Only the gate determines whether the port passed.
+    /// The result committed to the signed log. Only the gate determines whether the target passed.
     pub gate: GateEvent,
 }
 
@@ -75,7 +75,7 @@ impl From<AgentError> for PortError {
 }
 
 impl Orchestrator {
-    /// Wire the initialized kernel and agent to the repository-relative target workspace.
+    /// Wire the initialized kernel and agent to the project-relative target workspace.
     pub fn new(
         kernel: Box<dyn KernelApi>,
         agent: Box<dyn AgentInvoker>,

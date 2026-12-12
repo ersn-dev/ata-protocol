@@ -22,14 +22,14 @@
         },
         "x-env": {"PYTHONDONTWRITEBYTECODE": "1"}
       },
-      "port": {
+      "target": {
         "name": "http-sequence",
         "version": "0.1.0",
         "execution": "sequence",
         "command": ["python3", "../../drivers/http-sequence/driver.py"],
         "files": ["http-sequence"],
         "slots": {
-          "app": "drafts-port/app.py",
+          "app": "drafts-target/app.py",
           "launch": ["python3"],
           "headers": ["content-type", "location", "x-request-id"],
           "observations": ["result"]

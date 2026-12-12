@@ -9,7 +9,7 @@ use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, Sessio
 /// Stable error identifiers for all clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
-    /// Initialize the repository first.
+    /// Initialize the project first.
     NoSession,
     /// A session already exists.
     AlreadyInitialized,
@@ -18,14 +18,14 @@ pub enum ErrorCode {
     /// This unit has no committed recording.
     NotRecorded,
     /// The tool failed or returned invalid data.
-    RoleFailure,
+    SideFailure,
     /// The target does not support an observation component the baseline declares.
     UnsupportedObservation,
-    /// Repository state is malformed or disagrees with its commit event.
+    /// Project state is malformed or disagrees with its commit event.
     InvalidStateFile,
     /// Local history or the requested baseline has not been authenticated.
     UnverifiableHistory,
-    /// Another operation holds the repository lock.
+    /// Another operation holds the project lock.
     Locked,
     /// Request fields are inconsistent or invalid.
     InvalidRequest,
@@ -49,7 +49,7 @@ impl ErrorCode {
             Self::AlreadyInitialized => "already_initialized",
             Self::UnknownUnit => "unknown_unit",
             Self::NotRecorded => "not_recorded",
-            Self::RoleFailure => "role_failure",
+            Self::SideFailure => "side_failure",
             Self::UnsupportedObservation => "unsupported_observation",
             Self::InvalidStateFile => "invalid_state_file",
             Self::UnverifiableHistory => "unverifiable_history",
@@ -88,8 +88,8 @@ pub struct InitRequest {
     pub original: SideBinding,
     /// Target tool and side.
     pub target: SideBinding,
-    /// Repository-relative target workspace directory.
-    pub out: String,
+    /// Project-relative target workspace directory.
+    pub workspace: String,
 }
 
 /// The new persistent configuration.
@@ -149,7 +149,7 @@ pub struct UnitRequest {
     pub unit: String,
 }
 
-/// The port files the target lists for a unit; none are created.
+/// The files the target lists for a unit; none are created.
 #[derive(Debug, Clone)]
 pub struct FilesResponse {
     /// Paths relative to the target workspace.
@@ -375,9 +375,9 @@ pub trait KernelApi {
     /// Record baselines; replacements and first publications after recovery are staged
     /// for approval and published by a later record that cites the approval.
     fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError>;
-    /// Read the trusted baseline set without running a role or writing evidence.
+    /// Read the trusted baseline set without running a side or writing evidence.
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError>;
-    /// List the port files of a unit in the target workspace; creates none.
+    /// List the target files of a unit in the target workspace; creates none.
     fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Build, run and compare without writing migration state.
     fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError>;
@@ -392,7 +392,7 @@ pub trait KernelApi {
     fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError>;
     /// Reproduce the baseline, verify the target, run checks and commit a signed result.
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError>;
-    /// Compute status from committed evidence and current role revisions.
+    /// Compute status from committed evidence and current side revisions.
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError>;
 }
 
@@ -410,11 +410,11 @@ pub trait AgentKernelApi {
     fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError>;
     /// Record baselines for units and return redacted status.
     fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError>;
-    /// List the port files of a unit in the target workspace; creates none.
+    /// List the target files of a unit in the target workspace; creates none.
     fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
-    /// Replay the current port and return the kernel's agent-facing comparison.
+    /// Replay the current target and return the kernel's agent-facing comparison.
     fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
-    /// Read progress and visible findings from the same repository transaction.
+    /// Read progress and visible findings from the same project transaction.
     fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError>;
     /// Submit a candidate contract and return redacted proposal metadata.
     fn agent_propose(&mut self, request: ProposeRequest) -> Result<AgentProposalSummary, ApiError>;

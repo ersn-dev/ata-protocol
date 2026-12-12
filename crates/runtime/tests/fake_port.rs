@@ -4,7 +4,7 @@ use std::{env, fs, num::NonZeroU32, path::PathBuf, process::Command};
 
 use ata_orchestrator::{McpLaunch, Orchestrator};
 use ata_runtime::CommandAgent;
-use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_repo, install_test_tool};
+use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_project, install_test_tool};
 use ata_types::{
     api::{InitRequest, StatusRequest, UnitStatus},
     compare::Status,
@@ -14,14 +14,14 @@ use ata_types::{
 const CHILD_AGENT: &str = "ATA_ORCHESTRATOR_E2E_AGENT";
 
 #[test]
-fn gates_failed_and_corrected_fake_ports() {
+fn gates_failed_and_corrected_fake_targets() {
     // Only the isolated subprocess reads environment overrides. Other tests and the
     // user's tool installation and signing keys are untouched.
     if let Some(agent) = env::var_os(CHILD_AGENT) {
         exercise_runtime(agent.into());
         return;
     }
-    let repo = fake_repo(INC_PROGRAM);
+    let project = fake_project(INC_PROGRAM);
     let local = tempfile::tempdir().unwrap();
     let tool = install_test_tool(
         local.path().join("inc-fixture"),
@@ -31,10 +31,10 @@ fn gates_failed_and_corrected_fake_ports() {
     let output = Command::new(env::current_exe().unwrap())
         .args([
             "--exact",
-            "gates_failed_and_corrected_fake_ports",
+            "gates_failed_and_corrected_fake_targets",
             "--nocapture",
         ])
-        .current_dir(repo.path())
+        .current_dir(project.path())
         .env("ATA_TOOL_PATH", tool)
         .env("XDG_DATA_HOME", local.path().join("data"))
         .env(CHILD_AGENT, fake_agent_bin())
@@ -59,13 +59,13 @@ fn exercise_runtime(agent: PathBuf) {
             },
             target: SideBinding {
                 tool: "inc-fixture".into(),
-                side: "port".into(),
+                side: "target".into(),
             },
-            out: "port".into(),
+            workspace: "migrated".into(),
         },
     )
     .unwrap();
-    let workspace = runtime.session().out.clone();
+    let workspace = runtime.session().workspace.clone();
     let mcp = || McpLaunch {
         command: vec![root.join("ata-mcp").to_str().unwrap().into()],
         env: Default::default(),
@@ -113,7 +113,7 @@ fn exercise_runtime(agent: PathBuf) {
     );
     let reports = correct.port_all(2).unwrap();
     let [passed] = reports.as_slice() else {
-        panic!("expected the inc port")
+        panic!("expected the inc target")
     };
     assert!(passed.gate.passed, "{:?}", passed.gate.reasons);
     assert_eq!(passed.gate.counts["match"], 2);

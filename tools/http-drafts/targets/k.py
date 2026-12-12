@@ -1,8 +1,8 @@
-"""Port K of the drafts service: the correct port. Standard library only.
+"""Target K of the drafts service: the correct target. Standard library only.
 
 Same routes, bodies and headers as the original, except that publishing a draft without a
 title is a client error (422) instead of a server error (500); this is the approved
-`must-change`. The faulty ports P1-P6 subclass `Service` and change one behavior each.
+`must-change`. The faulty targets P1-P6 subclass `Service` and change one behavior each.
 
 Started with no arguments, it serves on a loopback port and prints that port as the first
 line of stdout.
@@ -82,7 +82,7 @@ def handler_for(service):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, format, *args):
-            sys.stderr.write("drafts-port: " + (format % args) + "\n")
+            sys.stderr.write("drafts-target: " + (format % args) + "\n")
 
         def dispatch(self):
             length = int(self.headers.get("content-length") or 0)

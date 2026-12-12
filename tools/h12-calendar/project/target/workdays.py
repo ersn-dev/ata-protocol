@@ -1,4 +1,4 @@
-"""Port of the payroll business-day module (H12): ordinal arithmetic, whole weeks at once."""
+"""Target implementation of the payroll business-day module (H12): ordinal arithmetic, whole weeks at once."""
 
 import calendar
 import datetime

@@ -1,6 +1,6 @@
 # Tools
 
-A tool tells ATA how to run one kind of migration: how to find units, how to build the port,
+A tool tells ATA how to run one kind of migration: how to find units, how to build the target,
 and how to execute each side. This directory holds the reference tools and the prototype
 fixtures that test ATA itself. Your own tool does not belong here: it can live in its own
 repository, or next to the project it migrates.
@@ -16,7 +16,7 @@ come from it. The [tool protocol](../docs/spec/tool-protocol.md) is the normativ
 my-tool/
     ata-tool.json       manifest
     discover.py         lists the units to migrate
-    prepare.py          names the built port's files
+    prepare.py          names the built target's files
     pools/calc.jsonl    scenarios to record and replay
 ```
 
@@ -30,7 +30,7 @@ in any language; each reads one JSON request on stdin and writes one JSON reply 
 | `schema`, `name`, `version` | `"urn:ata-protocol:schema:manifest:0"`, a lowercase name, any version string |
 | `operations.discover`, `operations.prepare` | Required, `{"mode": "own", "command": [...]}` |
 | `operations.context`, `operations.plan` | Optional, see step 6 |
-| `components.drivers.original`, `components.drivers.port` | Required: how each side executes scenarios |
+| `components.drivers.original`, `components.drivers.target` | Required: how each side executes scenarios |
 | `components.checkers` | Optional: extra checks a gate policy can require |
 | `files`, `lock_files` | Every file that affects execution or evidence, by binding name |
 | `x-scenario-pools` | Draft: unit → binding name of its scenario pool |
@@ -39,26 +39,26 @@ in any language; each reads one JSON request on stdin and writes one JSON reply 
 The original driver's entry and the `files` and `lock_files` it uses, `x-original-files`, and
 the scenario pool are hashed into the baseline's revision. Editing one later makes the baseline
 stale and the gate fails until a new baseline is approved, which is how ATA notices that the
-measurement changed under the port. Every other `files` and `lock_files` entry, and the whole
-manifest, is hashed into the port's revision: the gate evidence records it, but a change there
+measurement changed under the target. Every other `files` and `lock_files` entry, and the whole
+manifest, is hashed into the target's revision: the gate evidence records it, but a change there
 does not fail the gate unless it touches a checker that the gate policy pins.
 
 ### 3. `discover` and `prepare`
 
-The request carries `session`: absolute `root` (repository) and `out` (target workspace) paths
+The request carries `session`: absolute `root` (project) and `workspace` (target workspace) paths
 and the side IDs chosen at `ata init`. `prepare` also receives the `unit`.
 
 ```python
 # discover.py: reply with the units, or refuse explicitly
 print(json.dumps({"ok": {"units": ["calc", "calc-hidden"]}}))
 
-# prepare.py: build or locate the port under session.out and name its files
-print(json.dumps({"ok": {"artifacts": {"port": "calc/calc.py"}}}))
+# prepare.py: build or locate the target under session.workspace and name its files
+print(json.dumps({"ok": {"artifacts": {"target": "calc/calc.py"}}}))
 ```
 
 An unsupported situation is an explicit error, never a silent fallback:
 `{"error": {"code": "unsupported-target", "message": "…"}}`. `prepare` may also name a
-`port_artifact`, the built executable or library that the gate binds.
+`target_artifact`, the built executable or library that the gate binds.
 
 ### 4. Drivers
 
@@ -112,7 +112,7 @@ None of these can approve a migration contract, mark a unit verified, or overrid
 
 ```sh
 export ATA_TOOL_PATH=/path/to/my-tool          # or install under ~/.config/ata/tools/my-tool/
-ata init --original my-tool:original --target my-tool:port --out port
+ata init --original my-tool:original --target my-tool:target --workspace migrated
 ata discover && ata record
 ```
 
@@ -126,10 +126,10 @@ the hypotheses they tested; [STATUS.md](../docs/STATUS.md) records the results.
 
 | Directory | Kind | Purpose |
 | --- | --- | --- |
-| [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 port of five `textkit` functions, verified through `drivers/python-function` (P1a). |
-| [`textkit-go`](textkit-go/) | Prototype integration | A Go port of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and source revision) through a tool-local Go driver that calls the binary `prepare` builds (P3). |
-| [`http-drafts`](http-drafts/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` migration contracts and frozen ports `k`, `p1`–`p6` (P4). |
-| [`h11-calc`](h11-calc/) | Prototype fixture | The smallest complete tool: experimental pluggable scenario engines (`components.x-engines`), `plan`, `port_artifact` binding, and dishonest-engine controls (P2a/H11). |
+| [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through `drivers/python-function` (P1a). |
+| [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that calls the binary `prepare` builds (P3). |
+| [`http-drafts`](http-drafts/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` migration contracts and frozen targets `k`, `p1`–`p6` (P4). |
+| [`h11-calc`](h11-calc/) | Prototype fixture | The smallest complete tool: experimental pluggable scenario engines (`components.x-engines`), `plan`, `target_artifact` binding, and dishonest-engine controls (P2a/H11). |
 | [`p1b-behaviors`](p1b-behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement` (P1b). |
 | [`h12-calendar`](h12-calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec (P2a/H12). |
 | [`h12-ledger`](h12-ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding-boundary scope (P2a/H12). |

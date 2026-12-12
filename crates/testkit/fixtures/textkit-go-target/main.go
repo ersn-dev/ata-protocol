@@ -19,7 +19,7 @@ func main() {
 			out.WriteString(handle(line))
 			out.WriteByte('\n')
 			if ferr := out.Flush(); ferr != nil {
-				fmt.Fprintln(os.Stderr, "textkit-port:", ferr)
+				fmt.Fprintln(os.Stderr, "textkit-target:", ferr)
 				os.Exit(1)
 			}
 		}
@@ -27,7 +27,7 @@ func main() {
 			return
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "textkit-port:", err)
+			fmt.Fprintln(os.Stderr, "textkit-target:", err)
 			os.Exit(1)
 		}
 	}

@@ -60,7 +60,7 @@ CREATE_UNTITLED = request("POST", "/drafts", {"body": "hello"}, {"draft": ["id"]
 PUBLISH = request("POST", "/drafts/{draft}/publish")
 READ = request("GET", "/drafts/{draft}")
 
-# The order is the pool order; the names are for people (run_ports.py prints them).
+# The order is the pool order; the names are for people (run_targets.py prints them).
 SCENARIOS = {
     "publish-untitled": scenario(
         (CREATE_UNTITLED, "created"),

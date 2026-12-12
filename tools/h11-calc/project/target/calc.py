@@ -1,13 +1,7 @@
-"""Defective port of calc: the first parse_amount call in a process fails."""
-
-
-_WARM = []
+"""Target of calc: the same behaviour, written independently."""
 
 
 def parse_amount(text):
-    if not _WARM:
-        _WARM.append(True)
-        raise RuntimeError("rate table not loaded")
     negative = text[:1] == "-"
     body = text[1:] if negative else text
     whole, dot, frac = body.partition(".")

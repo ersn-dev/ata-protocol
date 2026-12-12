@@ -30,16 +30,16 @@ fn checkpoint() -> Result<(), Box<dyn Error>> {
             "--original",
             "inc-fixture:original",
             "--target",
-            "inc-fixture:port",
-            "--out",
-            "port",
+            "inc-fixture:target",
+            "--workspace",
+            "migrated",
         ][..],
         &["discover"],
         &["record", "inc"],
         &["files", "inc"],
     ] {
         let status = Command::new(&ata)
-            .arg("--repo")
+            .arg("--project")
             .arg(&root)
             .args(args)
             .env("ATA_TOOL_PATH", &tool)

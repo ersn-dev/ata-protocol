@@ -190,8 +190,8 @@ func mapEntries(n *node) ([]*node, bool) {
 	return nil, false
 }
 
-// portRequest is the dispatch request line for c (brief: "Dispatch protocol").
-func portRequest(c call) []byte {
+// targetRequest is the dispatch request line for c (brief: "Dispatch protocol").
+func targetRequest(c call) []byte {
 	b := append([]byte(`{"fn":`), appendString(nil, c.fn)...)
 	b = append(b, `,"args":[`...)
 	for i, a := range c.args {

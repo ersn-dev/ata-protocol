@@ -3,13 +3,13 @@
   "$id": "urn:ata-protocol:schema:session:1",
   "title": "ATA migration session",
   "type": "object",
-  "required": ["schema", "repo_id", "original", "target", "out"],
+  "required": ["schema", "project_id", "original", "target", "workspace"],
   "properties": {
     "schema": { "const": "urn:ata-protocol:schema:session:1" },
-    "repo_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "project_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "original": { "$ref": "#/$defs/side" },
     "target": { "$ref": "#/$defs/side" },
-    "out": {
+    "workspace": {
       "type": "string",
       "pattern": "^(?:(?![.][.](?:/|$))[^/\\\\:\u0000]+/)*(?![.][.]$)[^/\\\\:\u0000]+$"
     }

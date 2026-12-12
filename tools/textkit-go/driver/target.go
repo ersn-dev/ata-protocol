@@ -10,15 +10,15 @@ import (
 	"os/exec"
 )
 
-// port is the session's port binary, speaking the dispatch protocol on its stdin/stdout.
-type port struct {
+// target is the session's target binary, speaking the dispatch protocol on its stdin/stdout.
+type target struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
 	stdout *bufio.Reader
 	broken error // set once the binary crashed or broke the protocol; every later call fails
 }
 
-func startPort(path, root string) (*port, error) {
+func startTarget(path, root string) (*target, error) {
 	cmd := exec.Command(path)
 	cmd.Dir = root
 	cmd.Stderr = os.Stderr
@@ -33,39 +33,39 @@ func startPort(path, root string) (*port, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return &port{cmd: cmd, stdin: stdin, stdout: bufio.NewReader(stdout)}, nil
+	return &target{cmd: cmd, stdin: stdin, stdout: bufio.NewReader(stdout)}, nil
 }
 
 // call sends one request line and returns the decoded reply. Any error is call-wide.
-func (p *port) call(request []byte) (*reply, error) {
+func (p *target) call(request []byte) (*reply, error) {
 	if p.broken != nil {
 		return nil, p.broken
 	}
 	if _, err := p.stdin.Write(request); err != nil {
-		return nil, p.fail("port binary refused the request: %v (%v)", err, p.exit())
+		return nil, p.fail("target binary refused the request: %v (%v)", err, p.exit())
 	}
 	line, err := p.stdout.ReadBytes('\n')
 	if err != nil {
-		return nil, p.fail("port binary ended without a reply: %v", p.exit())
+		return nil, p.fail("target binary ended without a reply: %v", p.exit())
 	}
 	n, err := parseJSON(line)
 	if err != nil {
-		return nil, p.fail("port binary sent invalid JSON: %v", err)
+		return nil, p.fail("target binary sent invalid JSON: %v", err)
 	}
 	r, err := decodeReply(n)
 	if err != nil {
-		return nil, p.fail("port binary broke the dispatch protocol: %v", err)
+		return nil, p.fail("target binary broke the dispatch protocol: %v", err)
 	}
 	return r, nil
 }
 
-func (p *port) fail(format string, a ...any) error {
+func (p *target) fail(format string, a ...any) error {
 	p.broken = fmt.Errorf(format, a...)
 	return p.broken
 }
 
 // exit reaps a binary that stopped talking and describes how it ended.
-func (p *port) exit() string {
+func (p *target) exit() string {
 	p.stdin.Close()
 	if err := p.cmd.Wait(); err != nil {
 		return err.Error()
@@ -74,14 +74,14 @@ func (p *port) exit() string {
 }
 
 // close ends the session: EOF on the binary's stdin, then wait for a clean exit.
-func (p *port) close() error {
+func (p *target) close() error {
 	if p.broken != nil {
 		return p.broken
 	}
-	p.broken = errors.New("port binary already closed")
+	p.broken = errors.New("target binary already closed")
 	p.stdin.Close()
 	if err := p.cmd.Wait(); err != nil {
-		return fmt.Errorf("port binary did not exit cleanly: %v", err)
+		return fmt.Errorf("target binary did not exit cleanly: %v", err)
 	}
 	return nil
 }

@@ -1,5 +1,5 @@
 {
-  "$comment": "A pending contract proposal has no authority. Only a user-approved contract turns a must-change point into an assertion against its expectation; the baseline stays the original evidence and a port that keeps the old value then fails.",
+  "$comment": "A pending contract proposal has no authority. Only a user-approved contract turns a must-change point into an assertion against its expectation; the baseline stays the original evidence and a target that keeps the old value then fails.",
   "source": {
     "inputs": [
       1
@@ -16,9 +16,9 @@
         "--original",
         "inc-fixture:original",
         "--target",
-        "inc-fixture:port",
-        "--out",
-        "port",
+        "inc-fixture:target",
+        "--workspace",
+        "migrated",
         "--json"
       ],
       "exit": 0,
@@ -28,12 +28,12 @@
             "tool": "inc-fixture",
             "side": "original"
           },
-          "out": "port",
-          "repo_id": "$repo_id",
+          "workspace": "migrated",
+          "project_id": "$project_id",
           "schema": "urn:ata-protocol:schema:session:1",
           "target": {
             "tool": "inc-fixture",
-            "side": "port"
+            "side": "target"
           }
         }
       }
@@ -77,7 +77,7 @@
         "--json"
       ],
       "capture": {
-        "port": "/files/0"
+        "target_file": "/files/0"
       },
       "exit": 0,
       "json": {
@@ -88,7 +88,7 @@
     },
     {
       "file": {
-        "path": "port/${port}",
+        "path": "migrated/${target_file}",
         "write_text": "def inc(n):\n    return 8\n"
       }
     },
@@ -134,7 +134,7 @@
                 }
               ],
               "point": "after-call",
-              "port": {
+              "target": {
                 "result": {
                   "ok": 8
                 }
@@ -221,7 +221,7 @@
       ],
       "capture": {
         "context": "/event/context",
-        "source_revision": "/event/source_revision"
+        "original_revision": "/event/original_revision"
       },
       "exit": 1,
       "json": {
@@ -239,7 +239,7 @@
             "mismatches outside the approved contract"
           ],
           "report": "$digest",
-          "source_revision": "$digest",
+          "original_revision": "$digest",
           "target_revision": "${revision}",
           "unit": "inc"
         },
@@ -271,7 +271,7 @@
                 }
               ],
               "point": "after-call",
-              "port": {
+              "target": {
                 "result": {
                   "ok": 8
                 }
@@ -324,7 +324,7 @@
           "plan": "$digest",
           "reasons": [],
           "report": "$digest",
-          "source_revision": "${source_revision}",
+          "original_revision": "${original_revision}",
           "target_revision": "${revision}",
           "unit": "inc"
         },
@@ -360,7 +360,7 @@
                 }
               ],
               "point": "after-call",
-              "port": {
+              "target": {
                 "result": {
                   "ok": 8
                 }
@@ -376,7 +376,7 @@
     },
     {
       "file": {
-        "path": "port/${port}",
+        "path": "migrated/${target_file}",
         "write_text": "def inc(n):\n    return 2\n"
       }
     },
@@ -430,7 +430,7 @@
                 }
               ],
               "point": "after-call",
-              "port": {
+              "target": {
                 "result": {
                   "ok": 2
                 }
@@ -447,7 +447,7 @@
     },
     {
       "file": {
-        "path": "port/${port}",
+        "path": "migrated/${target_file}",
         "write_text": "def inc(n):\n    return 8\n"
       }
     },
@@ -473,7 +473,7 @@
           "plan": "$digest",
           "reasons": [],
           "report": "$digest",
-          "source_revision": "${source_revision}",
+          "original_revision": "${original_revision}",
           "target_revision": "${revision}",
           "unit": "inc"
         },
@@ -509,7 +509,7 @@
                 }
               ],
               "point": "after-call",
-              "port": {
+              "target": {
                 "result": {
                   "ok": 8
                 }

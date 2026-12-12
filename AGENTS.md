@@ -77,7 +77,7 @@ decisions, milestones, and review summaries—never as session diaries. Read an 
 are not missed. When an issue needs a
 choice from the maintainer before or during the work, open its body with a **Decision needed**
 section listing the options and which of them change the spec; the work waits for the answer.
-Refer to code by symbol (`Tool::source`, `wire::terminate`), not by line number, which drifts.
+Refer to code by symbol (`Tool::original`, `wire::terminate`), not by line number, which drifts.
 
 `scripts/fetch-reference.sh` checks out `rust-anything`, the first tool to integrate, into
 `.reference/rust-anything`.

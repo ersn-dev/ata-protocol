@@ -1,7 +1,7 @@
 """H12: two tools share the Python function driver with different codecs (P2a prototype).
 
 Runs `h12-ledger` and `h12-calendar` through the real `ata` CLI, each in its own temporary
-repository: first one after the other, then both at once. For every session it checks
+project: first one after the other, then both at once. For every session it checks
 
 - driver-side codec evidence (stderr lines the codecs write): every driver process of the
   session loaded only its own tool's codec file from the tool directories (its base is the
@@ -9,12 +9,12 @@ repository: first one after the other, then both at once. For every session it c
   manifest's `H12_TOOL`;
 - the session's evidence store (`.ata/`) names none of the other tool's identifiers;
 - sequential and concurrent runs produce byte-identical baselines and the same revisions;
-- the port matches and passes the gate; planted wrong ports are caught by plain comparison of
+- the target matches and passes the gate; planted wrong targets are caught by plain comparison of
   the custom types; the tolerant type's rounding-boundary unit (`ledger-boundary`) mismatches.
 
 Experiment setup: approve an all-preserve contract for `ledger` that compares error classes,
 not messages. The ledger implementations format one error differently. All other units
-use the strict default; neither port is changed for the approval. The concurrent run
+use the strict default; neither target is changed for the approval. The concurrent run
 rendezvouses on the first codec loads during `record` so driver overlap is not timing luck.
 
 Usage: `python3 tools/h12-harness/run.py [path/to/ata]` (default `$CARGO_TARGET_DIR/debug/ata`,
@@ -45,9 +45,9 @@ LEDGER_CONTRACT = {
     "compare": {"key_order": True, "messages": False}, "rules": {},
 }
 LEDGER_REASON = "H12 ledger: compare error classes, not implementation-specific messages"
-# Wrong ports: (tool, label, old text, new text, caught?) applied to the port module. The pound
+# Wrong targets: (tool, label, old text, new text, caught?) applied to the target module. The pound
 # factor is unreachable: the codec stores quantities in SI base units, so a decoded input is
-# always in kg and the port's `lb` branch never runs.
+# always in kg and the target's `lb` branch never runs.
 MUTANTS = [
     ("h12-ledger", "split-remainder-last", "share + (i < rest)", "share + (i >= parts - rest)", True),
     ("h12-ledger", "pound-factor", '"lb": 453.59237', '"lb": 453.6', False),
@@ -70,34 +70,34 @@ def ata_binary():
 
 
 class Session:
-    def __init__(self, ata, tool, base, port_edit=None):
+    def __init__(self, ata, tool, base, target_edit=None):
         self.ata, self.tool, self.ids = ata, tool, TOOL_IDS[tool]
-        self.repo = base / tool / "repo"
+        self.project = base / tool / "project"
         self.env = dict(os.environ, ATA_TOOL_PATH=str(TOOLS), XDG_DATA_HOME=str(base / tool / "data"))
         project = TOOLS / tool / "project"
         module = self.ids["module"] + ".py"
-        (self.repo / "src").mkdir(parents=True)
-        (self.repo / "out" / "python").mkdir(parents=True)
-        shutil.copy(project / "src" / module, self.repo / "src" / module)
-        port = (project / "port" / module).read_text()
-        if port_edit:
-            old, new = port_edit
-            check(port.count(old) == 1, f"{tool}: mutant anchor {old!r} not unique")
-            port = port.replace(old, new)
-        (self.repo / "out" / "python" / module).write_text(port)
+        (self.project / "src").mkdir(parents=True)
+        (self.project / "migrated" / "python").mkdir(parents=True)
+        shutil.copy(project / "src" / module, self.project / "src" / module)
+        target = (project / "target" / module).read_text()
+        if target_edit:
+            old, new = target_edit
+            check(target.count(old) == 1, f"{tool}: mutant anchor {old!r} not unique")
+            target = target.replace(old, new)
+        (self.project / "migrated" / "python" / module).write_text(target)
         self.stderr = []
         self.outputs = {}
 
     def ata_cmd(self, *args, rendezvous=None):
         env = self.env if rendezvous is None else self.env | {"H12_RECORD_RENDEZVOUS": str(rendezvous)}
-        proc = subprocess.run([str(self.ata), "--repo", str(self.repo), *args], env=env,
+        proc = subprocess.run([str(self.ata), "--project", str(self.project), *args], env=env,
                               capture_output=True, text=True, timeout=300)
         self.stderr.append(proc.stderr)
         self.outputs[" ".join(args)] = proc.stdout
         return proc
 
     def approve_ledger_contract(self):
-        path = self.repo.parent / "contract-ledger.json"
+        path = self.project.parent / "contract-ledger.json"
         path.write_text(json.dumps(LEDGER_CONTRACT), encoding="utf-8")
         proc = self.ata_cmd("--json", "propose", "ledger", "--contract", str(path),
                             "--reason", LEDGER_REASON)
@@ -108,7 +108,7 @@ class Session:
         try:
             os.write(master, (proposal["id"] + "\n").encode())
             proc = subprocess.run(
-                [str(self.ata), "--repo", str(self.repo), "--json", "decide", proposal["id"], "--approve"],
+                [str(self.ata), "--project", str(self.project), "--json", "decide", proposal["id"], "--approve"],
                 env=self.env, stdin=slave, stderr=slave, stdout=subprocess.PIPE, text=True, timeout=300,
             )
             review = os.read(master, 1 << 16).decode()
@@ -121,7 +121,7 @@ class Session:
 
     def run(self, gate_units, rendezvous=None):
         for args in (("init", "--original", f"{self.tool}:original", "--target", f"{self.tool}:python",
-                      "--out", "out"), ("discover",), ("record",)):
+                      "--workspace", "migrated"), ("discover",), ("record",)):
             proc = self.ata_cmd(*args, rendezvous=rendezvous if args[0] == "record" else None)
             check(proc.returncode == 0, f"{self.tool}: ata {args[0]} failed: {proc.stderr[-500:]}")
         if self.tool == "h12-ledger":
@@ -159,7 +159,7 @@ class Session:
 
     def evidence(self):
         """Every byte the session's store holds, keyed by relative path."""
-        store = self.repo / ".ata"
+        store = self.project / ".ata"
         return {p.relative_to(store).as_posix(): p.read_bytes() for p in sorted(store.rglob("*")) if p.is_file()}
 
 

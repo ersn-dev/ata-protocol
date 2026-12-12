@@ -146,7 +146,7 @@
         "baseline": { "$ref": "#/$defs/digest" },
         "contract": { "$ref": "#/$defs/digest" },
         "policy": { "$ref": "#/$defs/digest" },
-        "source_revision": { "type": "string" },
+        "original_revision": { "type": "string" },
         "target_revision": { "type": "string" },
         "plan": { "$ref": "#/$defs/digest" },
         "observations": { "$ref": "#/$defs/digest" },
@@ -173,10 +173,10 @@
       "then": {
         "required": ["target_revision", "plan", "observations", "report"],
         "oneOf": [
-          { "required": ["baseline", "source_revision"] },
+          { "required": ["baseline", "original_revision"] },
           {
             "required": ["contract"],
-            "not": { "anyOf": [{ "required": ["baseline"] }, { "required": ["source_revision"] }] }
+            "not": { "anyOf": [{ "required": ["baseline"] }, { "required": ["original_revision"] }] }
           }
         ],
         "properties": { "reasons": { "maxItems": 0 } }

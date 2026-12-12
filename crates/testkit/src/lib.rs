@@ -54,13 +54,13 @@ pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]
     directory
 }
 
-/// Create a temporary repository containing the original Python program.
+/// Create a temporary project containing the original Python program.
 /// Panics if the fixture could not be written.
-pub fn fake_repo(program: &str) -> tempfile::TempDir {
-    let repo = tempfile::tempdir().expect("create fixture repository");
-    fs::create_dir(repo.path().join("src")).unwrap();
-    fs::write(repo.path().join("src/subject.py"), program).unwrap();
-    repo
+pub fn fake_project(program: &str) -> tempfile::TempDir {
+    let project = tempfile::tempdir().expect("create fixture project");
+    fs::create_dir(project.path().join("src")).unwrap();
+    fs::write(project.path().join("src/subject.py"), program).unwrap();
+    project
 }
 
 fn build_agent() -> PathBuf {

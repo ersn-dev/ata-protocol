@@ -167,13 +167,13 @@ pub fn sanitize_agent_error(err: ApiError) -> ApiError {
         ErrorCode::AlreadyInitialized => "The migration session already exists.",
         ErrorCode::UnknownUnit => "The unit has not been discovered.",
         ErrorCode::NotRecorded => "The unit does not have a trusted recording.",
-        ErrorCode::RoleFailure => "A tool operation failed. See the user-facing ATA diagnostics.",
+        ErrorCode::SideFailure => "A tool operation failed. See the user-facing ATA diagnostics.",
         ErrorCode::UnsupportedObservation => {
             "The tool cannot produce an observation the recording requires."
         }
         ErrorCode::InvalidStateFile => "The migration state is inconsistent.",
         ErrorCode::UnverifiableHistory => "The migration history cannot be authenticated.",
-        ErrorCode::Locked => "Another operation holds the repository lock.",
+        ErrorCode::Locked => "Another operation holds the project lock.",
         ErrorCode::InvalidRequest => "The migration operation rejected the request.",
         ErrorCode::ReviewRequired => {
             "A proposal awaits a user decision. Only ata_context, ata_status and ata_propose are available in review."

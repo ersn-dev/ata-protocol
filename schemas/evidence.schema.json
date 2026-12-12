@@ -24,7 +24,7 @@
     "bound": {
       "type": "object",
       "propertyNames": {
-        "pattern": "^(?:(?:file|lock|prepared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|port-artifact|scenario-pool)(?![\\s\\S])"
+        "pattern": "^(?:(?:file|lock|prepared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool)(?![\\s\\S])"
       },
       "additionalProperties": { "$ref": "#/$defs/digest" }
     },
@@ -130,7 +130,7 @@
         "point": { "$ref": "#/$defs/name" },
         "baseline_kind": { "enum": ["reproduced", "observed"] },
         "baseline": { "$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation" },
-        "port": { "$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation" },
+        "target": { "$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation" },
         "outcomes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/outcome" } }
       },
       "dependentRequired": { "baseline": ["baseline_kind"] },
@@ -181,7 +181,7 @@
     },
     "report": {
       "type": "object",
-      "$comment": "A failed attempt binds only what it resolved: no plan digest if the plan was not built, no port records if replay was not reached, no baseline set if none was trusted.",
+      "$comment": "A failed attempt binds only what it resolved: no plan digest if the plan was not built, no target records if replay was not reached, no baseline set if none was trusted.",
       "required": ["context", "passed", "bound", "contract", "kernel_checks", "independence", "items", "arms"],
       "properties": {
         "schema": { "$ref": "#/$defs/schemaId" },
@@ -190,7 +190,7 @@
         "bound": { "$ref": "#/$defs/bound" },
         "contract": { "$ref": "#/$defs/contractState" },
         "arm_plan": { "$ref": "#/$defs/digest" },
-        "port_observations": { "$ref": "#/$defs/digest" },
+        "target_observations": { "$ref": "#/$defs/digest" },
         "original_observations": { "$ref": "#/$defs/digest" },
         "kernel_checks": { "$ref": "#/$defs/kernelChecks" },
         "independence": { "$ref": "#/$defs/independence" },
@@ -202,7 +202,7 @@
       "if": { "properties": { "passed": { "const": false } } },
       "then": { "required": ["reasons"] },
       "else": {
-        "required": ["arm_plan", "port_observations"],
+        "required": ["arm_plan", "target_observations"],
         "oneOf": [
           {
             "required": ["original_observations"],

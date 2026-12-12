@@ -1,10 +1,10 @@
-// Command textkit-port is a Go port of textkit's `words.py` (`slugify`, `word_counts`,
+// Command textkit-target is a Go target implementation of textkit's `words.py` (`slugify`, `word_counts`,
 // `chunk`, `page_count`, `mean`) behind the textkit-go dispatch protocol: one JSON request per
 // stdin line (`{"fn", "args", "kwargs"}`, ADR-015 values with rust-anything omitted-argument
 // markers), one reply per stdout line (`ok` or `error` with `args_after`, `kwargs_after` and
 // `stdout`, or `failure`). EOF on stdin ends the process.
 //
-// The port keeps the Python calling convention of the original: arguments bind like a CPython
+// The target keeps the Python calling convention of the original: arguments bind like a CPython
 // call, with the rust-anything `call_args` rule for omitted arguments; ints are unbounded
 // (math/big); bool counts as int; and an argument of the wrong type fails with the exception
 // class the original raises (TypeError, AttributeError, KeyError, ...), not a Go error.
@@ -13,10 +13,10 @@
 // iterated in its value order, not CPython's hash order, which only `mean` of a float set
 // could observe.
 //
-// # Planted wrong ports
+// # Planted wrong targets
 //
 // Building with the tag mutant_mNN swaps one helper for a realistic porting mistake. The
-// default build is the faithful port. Each mutated helper lives in <helper>_default.go
+// default build is the faithful target. Each mutated helper lives in <helper>_default.go
 // (`//go:build !mutant_mNN`) and <helper>_mNN.go.
 //
 //	ID   Function     Mistake                                                     Pools catch it

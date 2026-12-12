@@ -24,17 +24,17 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
             "must match the installed name",
         ),
         (
-            "/components/drivers/port/slots/observations",
+            "/components/drivers/target/slots/observations",
             json!(["x-Bad"]),
             "invalid",
         ),
         (
-            "/components/drivers/port/slots/observations",
+            "/components/drivers/target/slots/observations",
             json!(["stdout", "stdout"]),
             "repeated",
         ),
         (
-            "/components/drivers/port/slots/observations",
+            "/components/drivers/target/slots/observations",
             json!("stdout"),
             "must be an array",
         ),
@@ -44,7 +44,7 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
             "invalid command executable",
         ),
         (
-            "/components/drivers/port/slots",
+            "/components/drivers/target/slots",
             json!({"x-opaque": {"$float": 9007199254740992_u64}}),
             "number",
         ),
@@ -76,7 +76,7 @@ fn environment_bindings_respect_host_key_equivalence() {
         "../../../../tools/textkit-pyo3/ata-tool.json"
     ))
     .unwrap();
-    manifest["components"]["drivers"]["port"]["x-env"] =
+    manifest["components"]["drivers"]["target"]["x-env"] =
         json!({"PythonPath": "first", "PYTHONPATH": "second"});
     std::fs::write(&path, manifest.to_string()).unwrap();
     let result = Tool::load(path, "textkit-pyo3".into());
@@ -119,9 +119,12 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
     let run = |manifest: &Tool| {
         crate::execute(
             &manifest.0,
-            &manifest.0.port,
-            manifest.0.driver_bindings(&manifest.0.port, None).unwrap(),
-            "port",
+            &manifest.0.target,
+            manifest
+                .0
+                .driver_bindings(&manifest.0.target, None)
+                .unwrap(),
+            "target",
             root,
             std::slice::from_ref(&scenario),
         )
@@ -134,16 +137,16 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
         json!({"stdout":{"$bytes":"MQo="}})
     );
 
-    manifest["components"]["drivers"]["port"]["slots"]
+    manifest["components"]["drivers"]["target"]["slots"]
         .as_object_mut()
         .unwrap()
         .remove("observations");
     fs::write(&path, manifest.to_string()).unwrap();
     let tool = Tool::load(path, "inc-fixture".into()).unwrap();
-    assert!(tool.0.port.observations.is_empty());
+    assert!(tool.0.target.observations.is_empty());
     let err = run(&tool).unwrap_err();
     assert!(
-        err.contains("port driver does not declare observation \"stdout\""),
+        err.contains("target driver does not declare observation \"stdout\""),
         "{err}"
     );
 }
@@ -197,7 +200,7 @@ fn driver_bindings_resolve_only_the_driver_files() {
     assert_eq!(driver.bindings["artifacts"], json!({}));
 
     let mut manifest = wire::parse(prototype.as_bytes()).unwrap();
-    manifest["components"]["drivers"]["port"]["slots"]["value_codec"] = json!("textkit-pool");
+    manifest["components"]["drivers"]["target"]["slots"]["value_codec"] = json!("textkit-pool");
     std::fs::write(&path, manifest.to_string()).unwrap();
     let Err(error) = Tool::load(path, "textkit-pyo3".into()) else {
         panic!("value_codec naming a file outside the driver files was accepted");
@@ -307,14 +310,14 @@ fn lexical_command_file_is_the_one_bound_and_executed() {
 }
 
 #[test]
-fn prepare_port_artifact_is_validated_and_bound_in_target_revision() {
+fn prepare_target_artifact_is_validated_and_bound_in_target_revision() {
     use std::fs;
 
     let temp = tempfile::tempdir().unwrap();
-    let out = temp.path().join("out");
-    fs::create_dir_all(&out).unwrap();
-    fs::write(out.join("a.bin"), b"artifact-a").unwrap();
-    fs::write(out.join("b.bin"), b"artifact-b").unwrap();
+    let workspace = temp.path().join("migrated");
+    fs::create_dir_all(&workspace).unwrap();
+    fs::write(workspace.join("a.bin"), b"artifact-a").unwrap();
+    fs::write(workspace.join("b.bin"), b"artifact-b").unwrap();
 
     let path = temp.path().join(MANIFEST_FILE);
     let mut manifest =
@@ -338,9 +341,9 @@ fn prepare_port_artifact_is_validated_and_bound_in_target_revision() {
     // Point drivers/engine at the local stub file so target_revision can hash every bound file.
     manifest["components"]["drivers"]["original"]["files"] = json!(["prep"]);
     manifest["components"]["drivers"]["original"]["command"] = json!(["python3", "prep.py"]);
-    manifest["components"]["drivers"]["port"]["files"] = json!(["prep"]);
-    manifest["components"]["drivers"]["port"]["command"] = json!(["python3", "prep.py"]);
-    manifest["components"]["drivers"]["port"]["slots"] = json!({"observations": ["result"]});
+    manifest["components"]["drivers"]["target"]["files"] = json!(["prep"]);
+    manifest["components"]["drivers"]["target"]["command"] = json!(["python3", "prep.py"]);
+    manifest["components"]["drivers"]["target"]["slots"] = json!({"observations": ["result"]});
     manifest["components"]["drivers"]["original"]["slots"] = json!({"observations": ["result"]});
     manifest["components"]
         .as_object_mut()
@@ -361,39 +364,39 @@ fn prepare_port_artifact_is_validated_and_bound_in_target_revision() {
         .unwrap();
         let tool = Tool::load(path.clone(), "h11-calc".into()).unwrap();
         tool.0.prepare(&json!({}), "calc").map(|prepared| {
-            let rev = tool.0.target_revision(&out, &prepared).unwrap();
-            (prepared.port_artifact, rev)
+            let rev = tool.0.target_revision(&workspace, &prepared).unwrap();
+            (prepared.target_artifact, rev)
         })
     };
 
-    let (none_port, rev_none) =
+    let (none_artifact, rev_none) =
         run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin","b":"b.bin"}}}"#).unwrap();
-    assert_eq!(none_port, None);
+    assert_eq!(none_artifact, None);
 
-    let (port_a, rev_a) =
-        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin","b":"b.bin"},"port_artifact":"a"}}"#)
+    let (artifact_a, rev_a) =
+        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin","b":"b.bin"},"target_artifact":"a"}}"#)
             .unwrap();
-    assert_eq!(port_a.as_deref(), Some("a"));
+    assert_eq!(artifact_a.as_deref(), Some("a"));
 
-    let (port_b, rev_b) =
-        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin","b":"b.bin"},"port_artifact":"b"}}"#)
+    let (artifact_b, rev_b) =
+        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin","b":"b.bin"},"target_artifact":"b"}}"#)
             .unwrap();
-    assert_eq!(port_b.as_deref(), Some("b"));
+    assert_eq!(artifact_b.as_deref(), Some("b"));
 
-    // Designating port_artifact binds `port-artifact` into the target revision.
+    // Designating target_artifact binds `target-artifact` into the target revision.
     assert_ne!(rev_none, rev_a);
     assert_ne!(rev_a, rev_b);
 
-    // Unknown or invalid port_artifact designations are refused.
+    // Unknown or invalid target_artifact designations are refused.
     assert!(
-        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin"},"port_artifact":"missing"}}"#)
+        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin"},"target_artifact":"missing"}}"#)
             .unwrap_err()
             .contains("does not name a prepared artifact")
     );
     assert!(
-        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin"},"port_artifact":"BAD NAME"}}"#)
+        run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin"},"target_artifact":"BAD NAME"}}"#)
             .unwrap_err()
-            .contains("invalid prepare port_artifact name")
+            .contains("invalid prepare target_artifact name")
     );
 }
 
@@ -434,7 +437,7 @@ fn driver_inputs_are_passed_and_bound_and_slots_default_to_empty() {
         let original = &mut manifest["components"]["drivers"]["original"];
         original.as_object_mut().unwrap().remove("slots");
         original["inputs"] = json!({"files": ["pool"]});
-        manifest["components"]["drivers"]["port"]["inputs"] =
+        manifest["components"]["drivers"]["target"]["inputs"] =
             json!({"lock_files": ["deps"], "artifacts": ["lib"]});
     });
     let tool = tool.unwrap();
@@ -450,28 +453,31 @@ fn driver_inputs_are_passed_and_bound_and_slots_default_to_empty() {
     assert_eq!(bindings["lock_files"], json!({}));
 
     // An input file is execution-affecting: its bytes bind the recorded revision.
-    let before = tool.0.source_revision(&root, b"pool").unwrap();
+    let before = tool.0.original_revision(&root, b"pool").unwrap();
     std::fs::write(temp.path().join("pool.jsonl"), "changed").unwrap();
-    assert_ne!(tool.0.source_revision(&root, b"pool").unwrap(), before);
+    assert_ne!(tool.0.original_revision(&root, b"pool").unwrap(), before);
 
-    // The port's input lock files resolve at load, its input artifacts in `out` after `prepare`.
-    let out = root.join("out");
-    std::fs::create_dir(&out).unwrap();
-    std::fs::write(out.join("lib.so"), "lib").unwrap();
+    // The target driver's input lock files resolve at load, its input artifacts in the workspace after `prepare`.
+    let workspace = root.join("migrated");
+    std::fs::create_dir(&workspace).unwrap();
+    std::fs::write(workspace.join("lib.so"), "lib").unwrap();
     let prepared = PreparedOutput {
         artifacts: [("lib".to_owned(), "lib.so".into())].into(),
-        port_artifact: None,
+        target_artifact: None,
     };
-    let port = tool
+    let bindings = tool
         .0
-        .driver_bindings(&tool.0.port, Some((&out, &prepared)))
+        .driver_bindings(&tool.0.target, Some((&workspace, &prepared)))
         .unwrap();
     assert_eq!(
-        port["lock_files"],
+        bindings["lock_files"],
         json!({"deps": temp.path().join("deps.lock")})
     );
-    assert_eq!(port["artifacts"], json!({"lib": out.join("lib.so")}));
-    assert!(tool.0.driver_bindings(&tool.0.port, None).is_err());
+    assert_eq!(
+        bindings["artifacts"],
+        json!({"lib": workspace.join("lib.so")})
+    );
+    assert!(tool.0.driver_bindings(&tool.0.target, None).is_err());
 
     let (_temp, tool) = inc_fixture(|manifest| {
         manifest["components"]["drivers"]["original"]["inputs"] = json!({"artifacts": ["lib"]});
@@ -484,7 +490,7 @@ fn driver_inputs_are_passed_and_bound_and_slots_default_to_empty() {
 }
 
 #[test]
-fn baseline_binds_original_lock_inputs_but_no_port_side_binding() {
+fn baseline_binds_original_lock_inputs_but_no_target_side_binding() {
     use ata_types::json::serde_json::Value;
 
     let original_lock = |manifest: &mut Value| {
@@ -498,42 +504,45 @@ fn baseline_binds_original_lock_inputs_but_no_port_side_binding() {
         bindings["lock_files"],
         json!({"deps": temp.path().join("deps.lock")})
     );
-    let recorded = tool.0.source_revision(&root, b"pool").unwrap();
+    let recorded = tool.0.original_revision(&root, b"pool").unwrap();
 
-    // Port configuration, port inputs and port-only files change the manifest, not the baseline.
-    let (port_temp, port_edited) = inc_fixture(|manifest| {
+    // Target configuration, target inputs and target-only files change the manifest, not the baseline.
+    let (target_temp, target_edited) = inc_fixture(|manifest| {
         original_lock(manifest);
-        manifest["files"]["port-impl"] = json!("port.py");
-        let port = &mut manifest["components"]["drivers"]["port"];
-        port["slots"]["import_root"] = json!("other");
-        port["files"] = json!(["driver", "codec", "port-impl"]);
-        port["inputs"] = json!({"lock_files": ["deps"]});
+        manifest["files"]["target-impl"] = json!("target.py");
+        let target = &mut manifest["components"]["drivers"]["target"];
+        target["slots"]["import_root"] = json!("other");
+        target["files"] = json!(["driver", "codec", "target-impl"]);
+        target["inputs"] = json!({"lock_files": ["deps"]});
     });
-    let port_edited = port_edited.unwrap();
-    assert_ne!(port_edited.0.canonical_digest, tool.0.canonical_digest);
-    let port_root = port_temp.path().canonicalize().unwrap();
+    let target_edited = target_edited.unwrap();
+    assert_ne!(target_edited.0.canonical_digest, tool.0.canonical_digest);
+    let target_root = target_temp.path().canonicalize().unwrap();
     assert_eq!(
-        port_edited.0.source_revision(&port_root, b"pool").unwrap(),
+        target_edited
+            .0
+            .original_revision(&target_root, b"pool")
+            .unwrap(),
         recorded
     );
 
     // The original's dependency lock is a recording input: changing it invalidates the baseline.
     std::fs::write(temp.path().join("deps.lock"), "upgraded").unwrap();
-    assert_ne!(tool.0.source_revision(&root, b"pool").unwrap(), recorded);
+    assert_ne!(tool.0.original_revision(&root, b"pool").unwrap(), recorded);
 }
 
 #[test]
-fn source_side_id_is_opaque_and_named_in_the_identity() {
-    use ata_types::protocol::SourceRole;
+fn original_side_id_is_opaque_and_named_in_the_identity() {
+    use ata_types::protocol::OriginalSide;
 
     let (temp, tool) = inc_fixture(|_| ());
-    let source = tool.unwrap().source(crate::ToolSession {
+    let original = tool.unwrap().original(crate::ToolSession {
         root: temp.path().to_owned(),
-        out: temp.path().join("out"),
+        workspace: temp.path().join("migrated"),
         original: "legacy-py".into(),
         target: "rust".into(),
     });
-    assert_eq!(source.identity().role, "legacy-py");
+    assert_eq!(original.identity().side, "legacy-py");
 }
 
 #[test]

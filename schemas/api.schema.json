@@ -346,7 +346,7 @@
             "already_initialized",
             "unknown_unit",
             "not_recorded",
-            "role_failure",
+            "side_failure",
             "unsupported_observation",
             "invalid_state_file",
             "unverifiable_history",
@@ -370,7 +370,7 @@
       "required": [
         "original",
         "target",
-        "out"
+        "workspace"
       ],
       "properties": {
         "original": {
@@ -379,7 +379,7 @@
         "target": {
           "$ref": "urn:ata-protocol:schema:session:1#/$defs/side"
         },
-        "out": {
+        "workspace": {
           "type": "string"
         }
       },

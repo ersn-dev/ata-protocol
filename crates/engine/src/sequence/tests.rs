@@ -58,7 +58,7 @@ fn client(dir: &std::path::Path) -> Client {
     let mut client = Client::start(&mut command).unwrap();
     client
         .initialize(
-            "port",
+            "target",
             dir,
             json!({}),
             json!({"files": {}, "lock_files": {}, "artifacts": {}}),

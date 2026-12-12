@@ -10,11 +10,11 @@ const contractCategories = ['preserve', 'must-change', 'out-of-scope', 'may-diff
 const contractResults = ['match', 'differs-as-allowed', 'meets-new-expectation', 'meets-requirement', 'fails'];
 
 function validateEnvelope(envelope) {
-  fields(envelope, ['format', 'unit', 'counterpart', 'phase', 'status', 'items', 'text', 'data']);
+  fields(envelope, ['format', 'unit', 'sides', 'phase', 'status', 'items', 'text', 'data']);
   requireThat(envelope.format === 'ata.agent-context/0', 'invalid format');
   requireThat(isString(envelope.unit) && envelope.unit.length > 0, 'invalid unit');
-  fields(envelope.counterpart, ['original', 'port']);
-  requireThat(isString(envelope.counterpart.original) && isString(envelope.counterpart.port), 'invalid counterpart');
+  fields(envelope.sides, ['original', 'target']);
+  requireThat(isString(envelope.sides.original) && isString(envelope.sides.target), 'invalid sides');
   requireThat(['work', 'review'].includes(envelope.phase), 'invalid phase');
   requireThat(['discovered', 'recorded', 'verified'].includes(envelope.status), 'invalid status');
   requireThat(Array.isArray(envelope.items), 'items must be an array');
@@ -36,8 +36,8 @@ function validateEnvelope(envelope) {
     if (own(item, 'evidence')) {
       requireThat(Array.isArray(item.evidence), 'evidence must be an array');
       for (const entry of item.evidence) {
-        fields(entry, ['role', 'value']);
-        requireThat(['baseline', 'expectation', 'port'].includes(entry.role), 'invalid evidence role');
+        fields(entry, ['kind', 'value']);
+        requireThat(['baseline', 'expectation', 'target'].includes(entry.kind), 'invalid evidence kind');
         requireThat(isString(entry.value), 'invalid evidence value');
       }
     }

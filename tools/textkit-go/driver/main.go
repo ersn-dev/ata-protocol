@@ -1,7 +1,7 @@
 // Command go-dispatch is an ATA batch driver: `ata-driver/0` over NDJSON JSON-RPC 2.0 on
 // stdin/stdout (docs/spec/tool-protocol.md §4.2–4.4). It knows the driver protocol and the
-// observation records, not the program: each scenario's call goes to a port binary (the
-// `port` input artifact) over the line-delimited dispatch protocol, and the binary's
+// observation records, not the program: each scenario's call goes to a target binary (the
+// `target` input artifact) over the line-delimited dispatch protocol, and the binary's
 // Python-convention replies become `result`, `args_after`, `stdout` and `x-kwargs-after`
 // components in the shapes drivers/python-function/driver.py records. Standard library only.
 package main
@@ -53,7 +53,7 @@ func paramsError(format string, a ...any) error {
 }
 
 type driver struct {
-	port         *port
+	target       *target
 	observations []string // the declared `observations` slot
 	finished     bool
 	exitCode     int
@@ -72,7 +72,7 @@ func serve(in io.Reader, out io.Writer) int {
 			if reply := d.handle(line); reply != nil {
 				w.Write(append(reply, '\n'))
 				if err := w.Flush(); err != nil {
-					d.closePort()
+					d.closeTarget()
 					return 1
 				}
 			}
@@ -85,15 +85,15 @@ func serve(in io.Reader, out io.Writer) int {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "go-dispatch driver: input ended without shutdown")
-	d.closePort()
+	d.closeTarget()
 	return 1
 }
 
-func (d *driver) closePort() error {
-	if d.port == nil {
+func (d *driver) closeTarget() error {
+	if d.target == nil {
 		return nil
 	}
-	return d.port.close()
+	return d.target.close()
 }
 
 // handle turns one request line into reply text, or nil for a notification.
@@ -182,7 +182,7 @@ func errorText(id *node, code int, message string) []byte {
 }
 
 func (d *driver) initialize(params *node) ([]byte, error) {
-	if d.port != nil {
+	if d.target != nil {
 		return nil, &rpcError{sessionState, "already initialized"}
 	}
 	err := checkMembers(params, []string{"protocols", "side", "root", "slots", "bindings"}, "initialize", paramsError)
@@ -196,8 +196,8 @@ func (d *driver) initialize(params *node) ([]byte, error) {
 	}) {
 		return nil, paramsError("protocols must include %s", protocol)
 	}
-	if side == nil || side.kind != jStr || side.s != "original" && side.s != "port" {
-		return nil, paramsError("side must be original or port")
+	if side == nil || side.kind != jStr || side.s != "original" && side.s != "target" {
+		return nil, paramsError("side must be original or target")
 	}
 	if root == nil || root.kind != jStr || !filepath.IsAbs(root.s) || !isDir(root.s) {
 		return nil, paramsError("root must be an absolute directory")
@@ -212,9 +212,9 @@ func (d *driver) initialize(params *node) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	binary := artifacts.member("port")
+	binary := artifacts.member("target")
 	if binary == nil {
-		return nil, paramsError("bindings.artifacts must name the port binary as port")
+		return nil, paramsError("bindings.artifacts must name the target binary as target")
 	}
 	observations := []string{}
 	if declared := slots.member("observations"); declared != nil {
@@ -235,11 +235,11 @@ func (d *driver) initialize(params *node) ([]byte, error) {
 			return nil, paramsError("unsupported observations %s", strings.Join(unsupported, ", "))
 		}
 	}
-	p, err := startPort(binary.s, root.s)
+	p, err := startTarget(binary.s, root.s)
 	if err != nil {
-		return nil, &rpcError{infrastructure, "cannot start the port binary: " + err.Error()}
+		return nil, &rpcError{infrastructure, "cannot start the target binary: " + err.Error()}
 	}
-	d.port, d.observations = p, observations
+	d.target, d.observations = p, observations
 	b := append([]byte(`{"execution":"batch","name":`), appendString(nil, name)...)
 	b = append(b, `,"observations":[`...)
 	for i, o := range observations {
@@ -286,7 +286,7 @@ func checkBindings(bindings *node) (*node, error) {
 }
 
 func (d *driver) execute(params *node) ([]byte, error) {
-	if d.port == nil {
+	if d.target == nil {
 		return nil, &rpcError{sessionState, "not initialized"}
 	}
 	if err := checkMembers(params, []string{"scenarios"}, "execute", paramsError); err != nil {
@@ -370,7 +370,7 @@ func (d *driver) run(sid string, body *node) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, err := d.port.call(portRequest(c))
+	r, err := d.target.call(targetRequest(c))
 	if err != nil {
 		return nil, err
 	}
@@ -412,7 +412,7 @@ func (d *driver) shutdown(params *node) ([]byte, error) {
 		return nil, paramsError("shutdown takes {}")
 	}
 	d.finished = true
-	if err := d.closePort(); err != nil {
+	if err := d.closeTarget(); err != nil {
 		d.exitCode = 1
 		return nil, &rpcError{infrastructure, err.Error()}
 	}

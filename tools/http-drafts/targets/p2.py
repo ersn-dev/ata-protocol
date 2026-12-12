@@ -1,4 +1,4 @@
-"""Faulty port P2: answers 422 for an untitled draft, but with a different body."""
+"""Faulty target P2: answers 422 for an untitled draft, but with a different body."""
 
 from k import Service, main
 

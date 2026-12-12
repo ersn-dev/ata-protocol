@@ -38,7 +38,7 @@ function validateArm(arm) {
   requireThat(Array.isArray(arm.points), 'points must be an array');
   for (const point of arm.points) {
     fields(point, ['scenario_id', 'point', 'outcomes'],
-      ['scenario_id', 'point', 'baseline_kind', 'baseline', 'port', 'outcomes'],
+      ['scenario_id', 'point', 'baseline_kind', 'baseline', 'target', 'outcomes'],
       extensionName);
     requireThat(isDigest(point.scenario_id), 'invalid point scenario_id');
     requireThat(isString(point.point) && namePattern.test(point.point), 'invalid point name');

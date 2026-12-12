@@ -198,7 +198,7 @@ class DriverTest(unittest.TestCase):
         slots = {"app": "app.py", "launch": [sys.executable], "headers": ["content-type", "set-cookie"],
                  "observations": ["result"], **slots}
         return self.send("initialize", {
-            "protocols": ["ata-driver/0", "ata-driver-sequence/0"], "side": "port", "root": self.root,
+            "protocols": ["ata-driver/0", "ata-driver-sequence/0"], "side": "target", "root": self.root,
             "slots": slots, "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
         })
 
@@ -225,7 +225,7 @@ class DriverTest(unittest.TestCase):
         for change in refused:
             protocols = change.pop("protocols", ["ata-driver-sequence/0"])
             slots = {"app": "app.py", **change}
-            reply = self.send("initialize", {"protocols": protocols, "side": "port", "root": self.root,
+            reply = self.send("initialize", {"protocols": protocols, "side": "target", "root": self.root,
                                              "slots": slots, "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}})
             self.assertIn("error", reply, change)
 

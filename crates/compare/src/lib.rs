@@ -1,6 +1,6 @@
 //! Built-in point-keyed comparison under a migration contract (ADR-020).
 //!
-//! Pairs port records with the kernel's plan by `(scenario_id, point)` only; reports
+//! Pairs target records with the kernel's plan by `(scenario_id, point)` only; reports
 //! completeness problems separately from behavioral differences.
 
 use std::collections::{BTreeSet, HashMap};
@@ -108,7 +108,7 @@ fn compare(request: CompareRequest, reproduction: bool) -> CompareReport {
     let points = plan
         .into_iter()
         .zip(received)
-        .map(|(planned, port)| {
+        .map(|(planned, target)| {
             let absent = if replied {
                 Status::Missing
             } else {
@@ -119,7 +119,7 @@ fn compare(request: CompareRequest, reproduction: bool) -> CompareReport {
                 &mut applied,
                 &mut warnings,
                 planned,
-                port,
+                target,
                 absent,
                 reproduction,
             )
@@ -147,7 +147,7 @@ fn point_report(
     applied: &mut [bool],
     warnings: &mut Vec<String>,
     planned: PlannedPoint,
-    port: Option<Observation>,
+    target: Option<Observation>,
     absent: Status,
     reproduction: bool,
 ) -> PointReport {
@@ -182,7 +182,7 @@ fn point_report(
                     "rule {:?}: new-requirement cannot apply to a point with a baseline",
                     rule.id
                 ));
-                if port.is_some() {
+                if target.is_some() {
                     outcome.status = Status::Mismatch;
                     outcome.differences.push(Diff {
                         path: rule_path,
@@ -194,15 +194,15 @@ fn point_report(
                 outcomes.push(outcome);
                 continue;
             }
-            if let Some(port_obs) = &port {
+            if let Some(target_obs) = &target {
                 let expected = rule
                     .expected
                     .as_ref()
                     .expect("new-requirement rule has expected");
                 let in_expected = Selected::Root(expected.clone());
-                let in_port = Selected::Root(port_obs.clone());
+                let in_target = Selected::Root(target_obs.clone());
                 outcome.differences =
-                    subtree_diffs(settings, Some(&in_expected), Some(&in_port), &rule_path);
+                    subtree_diffs(settings, Some(&in_expected), Some(&in_target), &rule_path);
                 outcome.status = if outcome.differences.is_empty() {
                     Status::MeetsRequirement
                 } else {
@@ -216,7 +216,7 @@ fn point_report(
         let Some(baseline) = &planned.baseline else {
             if rule.category == Category::OutOfScope && segments.is_empty() {
                 applied[index] = true;
-                if port.is_some() {
+                if target.is_some() {
                     outcome.status = Status::OutOfScope;
                 }
                 covered.push(rule_path);
@@ -230,7 +230,7 @@ fn point_report(
             ));
             if rule.category != Category::OutOfScope {
                 applied[index] = true;
-                if port.is_some() {
+                if target.is_some() {
                     outcome.status = Status::Mismatch;
                     outcome.differences.push(Diff {
                         path: rule_path,
@@ -239,7 +239,7 @@ fn point_report(
                         actual: None,
                     });
                 }
-            } else if port.is_some() {
+            } else if target.is_some() {
                 outcome.status = Status::NotRun;
             }
             outcomes.push(outcome);
@@ -247,7 +247,7 @@ fn point_report(
         };
 
         let in_baseline = select(baseline, segments);
-        let in_port = port.as_ref().map(|port| select(port, segments));
+        let in_target = target.as_ref().map(|target| select(target, segments));
         let in_expected = rule.expected.as_ref().map(|e| select(e, segments));
         // Baseline equality depends only on the approved assertion and the baseline.
         if let (Some(Ok(expected)), Ok(base)) = (&in_expected, &in_baseline)
@@ -264,7 +264,7 @@ fn point_report(
             .as_ref()
             .err()
             .into_iter()
-            .chain(in_port.as_ref().and_then(|result| result.as_ref().err()))
+            .chain(in_target.as_ref().and_then(|result| result.as_ref().err()))
             .chain(
                 in_expected
                     .as_ref()
@@ -277,7 +277,7 @@ fn point_report(
             // another selected point resolves it uniquely. Assertions still report a mismatch.
             let is_relaxation = matches!(rule.category, Category::OutOfScope | Category::MayDiffer);
             applied[index] |= !is_relaxation;
-            if port.is_some() {
+            if target.is_some() {
                 if is_relaxation {
                     outcome.status = Status::NotRun;
                 } else {
@@ -301,12 +301,12 @@ fn point_report(
             outcomes.push(outcome);
             continue;
         }
-        let located = matches!(in_baseline, Ok(Some(_))) || matches!(in_port, Some(Ok(Some(_))));
+        let located = matches!(in_baseline, Ok(Some(_))) || matches!(in_target, Some(Ok(Some(_))));
         if matches!(rule.category, Category::OutOfScope | Category::MayDiffer) && !located {
             continue;
         }
         applied[index] = true;
-        if let Some(Ok(actual)) = &in_port {
+        if let Some(Ok(actual)) = &in_target {
             match rule.category {
                 Category::MustChange => {
                     let expected = in_expected
@@ -359,10 +359,10 @@ fn point_report(
             differences: Vec::new(),
         };
         if let Some(baseline) = &planned.baseline {
-            if let Some(port) = &port {
+            if let Some(target) = &target {
                 let mut comparison = Comparison::new(settings, &covered);
                 comparison.exact = reproduction;
-                comparison.observation(&prefix, &planned.components, baseline, port);
+                comparison.observation(&prefix, &planned.components, baseline, target);
                 outcome.differences = comparison.diffs;
                 outcome.status = if outcome.differences.is_empty() {
                     Status::Match
@@ -374,7 +374,7 @@ fn point_report(
             warnings.push(format!(
                 "point {prefix} has no baseline and no root new-requirement or out-of-scope rule"
             ));
-            if port.is_some() {
+            if target.is_some() {
                 outcome.status = Status::Mismatch;
                 outcome.differences.push(Diff {
                     path: prefix,
@@ -396,12 +396,12 @@ fn point_report(
         outcomes,
         baseline_kind: shown_baseline.as_ref().map(|_| "reproduced".into()),
         baseline: shown_baseline,
-        port: if show { port } else { None },
+        target: if show { target } else { None },
     }
 }
 
 /// Compare the subtree at `path` of an expectation (or baseline) with the same subtree
-/// of the port. An absent port subtree is a `missing` difference.
+/// of the target. An absent target subtree is a `missing` difference.
 fn subtree_diffs(
     settings: CompareSettings,
     expected: Option<&Selected>,
