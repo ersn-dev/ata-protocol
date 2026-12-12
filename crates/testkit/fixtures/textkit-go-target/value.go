@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// Python objects as the port sees them, mirroring the driver's rust-anything value codec:
+// Python objects as the target sees them, mirroring the driver's rust-anything value codec:
 //
 //	None -> nil, bool -> bool, int -> *big.Int, float -> float64, str -> string,
 //	bytes -> pyBytes, list -> pyList, tuple -> pyTuple, set -> pySet, dict -> *pyDict,

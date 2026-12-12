@@ -1,4 +1,4 @@
-"""Build the staged Go port module into the dispatch binary the Go driver runs."""
+"""Build the staged Go target module into the dispatch binary the Go driver runs."""
 
 import json
 import os
@@ -16,10 +16,10 @@ def prepare(session):
     if target != "go":
         return error("unsupported-target", f"textkit-go supports target go only; got {target!r}")
 
-    out = Path(session["out"])
+    out = Path(session["workspace"])
     module = out / "go"
     if not (module / "go.mod").is_file():
-        return error("missing-artifacts", f"stage the Go port module with go.mod in {module}")
+        return error("missing-artifacts", f"stage the Go target module with go.mod in {module}")
 
     # -buildvcs=false: VCS stamps would change the bound binary's digest on every commit.
     command = ["go", "-C", str(module), "build", "-trimpath", "-buildvcs=false"]
@@ -33,7 +33,7 @@ def prepare(session):
     if tags:
         command += ["-tags", tags]
 
-    name = "textkit-port.exe" if os.name == "nt" else "textkit-port"
+    name = "textkit-target.exe" if os.name == "nt" else "textkit-target"
     binary = Path("bin") / name
     try:
         (out / "bin").mkdir(exist_ok=True)
@@ -49,7 +49,7 @@ def prepare(session):
         return error("build-failed", f"go build: {exc}")
     if result.returncode != 0:
         return error("build-failed", f"go build exited {result.returncode}: {result.stderr.strip()}")
-    return {"ok": {"artifacts": {"port": binary.as_posix()}, "port_artifact": "port"}}
+    return {"ok": {"artifacts": {"target": binary.as_posix()}, "target_artifact": "target"}}
 
 
 request = json.load(sys.stdin)

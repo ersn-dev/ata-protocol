@@ -10,15 +10,15 @@ use ata_types::{
 use super::{Output, canonical, show_comparison, show_gate};
 
 pub(super) fn run(
-    repo: PathBuf,
+    project: PathBuf,
     unit: Option<String>,
     attempts: usize,
     deadline_s: NonZeroU32,
     agent: Vec<OsString>,
     output: &Output,
 ) -> Result<bool, ApiError> {
-    let runtime = ata_runtime::open(repo)?;
-    let workspace = runtime.session().out.clone();
+    let runtime = ata_runtime::open(project)?;
+    let workspace = runtime.session().workspace.clone();
     let agent = CommandAgent::new(runtime.root().to_owned(), agent, deadline_s, mcp_launch()?);
     let mut orchestrator = Orchestrator::new(runtime.into_api(), Box::new(agent), workspace);
     let reports = match unit {

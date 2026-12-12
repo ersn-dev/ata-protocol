@@ -26,7 +26,7 @@ NAME = "http-sequence"
 VERSION = "0.1.0"
 SCHEMA = "urn:ata-protocol:schema:scenario:0"
 COMPONENTS = ("result",)
-SIDES = ("original", "port")
+SIDES = ("original", "target")
 SLOTS = ("app", "launch", "headers", "timeout_seconds", "observations")
 BINDING_MAPS = ("files", "lock_files", "artifacts")
 ACTION = "request"
@@ -478,7 +478,7 @@ class Driver:
         if not isinstance(protocols, list) or PROTOCOL not in protocols:
             raise _params_error(f"protocols must include {PROTOCOL}")
         if side not in SIDES:
-            raise _params_error("side must be original or port")
+            raise _params_error("side must be original or target")
         if not isinstance(root, str) or not os.path.isabs(root) or not os.path.isdir(root):
             raise _params_error("root must be an absolute directory")
         if not isinstance(slots, dict):

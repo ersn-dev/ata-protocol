@@ -18,7 +18,7 @@ use ata_types::{
     compare::{DiffKind, Status},
     contract::Category,
     json::{parse_strict, serde_json::Value as Json, serde_json::json},
-    protocol::TargetRole as _,
+    protocol::TargetSide as _,
     state::{SideBinding, Store},
 };
 
@@ -46,26 +46,29 @@ fn copy_tree(source: &Path, target: &Path) {
 
 struct Fixture {
     root: PathBuf,
-    out: PathBuf,
+    workspace: PathBuf,
     tool_dir: PathBuf,
     key: PathBuf,
     _temp: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new(port_variant: &str) -> Self {
+    fn new(variant: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("repo");
-        let out = root.join("out");
+        let root = temp.path().join("project");
+        let workspace = root.join("migrated");
         let source_tool = checkout().join("tools").join(TOOL);
         let tool_dir = temp.path().join("tools").join(TOOL);
 
         copy_tree(&source_tool.join("project/src"), &root.join("src"));
-        copy_tree(&source_tool.join("project/port"), &out.join("python"));
-        if port_variant != "port" {
+        copy_tree(
+            &source_tool.join("project/target"),
+            &workspace.join("python"),
+        );
+        if variant != "target" {
             fs::copy(
-                source_tool.join(format!("project/{port_variant}/behaviors.py")),
-                out.join("python/behaviors.py"),
+                source_tool.join(format!("project/{variant}/behaviors.py")),
+                workspace.join("python/behaviors.py"),
             )
             .unwrap();
         }
@@ -78,7 +81,7 @@ impl Fixture {
 
         Self {
             root,
-            out,
+            workspace,
             tool_dir,
             key: temp.path().join("keys"),
             _temp: temp,
@@ -86,38 +89,38 @@ impl Fixture {
     }
 
     fn bindings() -> (SideBinding, SideBinding) {
-        let role = |role: &str| SideBinding {
+        let binding = |side: &str| SideBinding {
             tool: TOOL.into(),
-            side: role.into(),
+            side: side.into(),
         };
-        (role("original"), role("python"))
+        (binding("original"), binding("python"))
     }
 
     fn store(&self) -> FsStore {
         FsStore::with_key_dir(self.root.clone(), self.key.clone())
     }
 
-    fn open_kernel(&self, target_role: &str) -> Kernel {
-        let source = SideBinding {
+    fn open_kernel(&self, target_side: &str) -> Kernel {
+        let original = SideBinding {
             tool: TOOL.into(),
             side: "original".into(),
         };
         let target = SideBinding {
             tool: TOOL.into(),
-            side: target_role.into(),
+            side: target_side.into(),
         };
         let tool = Tool::load(self.tool_dir.join(MANIFEST_FILE), TOOL.into()).unwrap();
         let session = ToolSession {
             root: self.root.clone(),
-            out: self.out.clone(),
-            original: source.side.clone(),
+            workspace: self.workspace.clone(),
+            original: original.side.clone(),
             target: target.side.clone(),
         };
-        let source_role = tool.source(session.clone());
-        let target_role = tool.target(session);
+        let original_side = tool.original(session.clone());
+        let target_side = tool.target(session);
         Kernel::new(
-            Box::new(source_role),
-            Box::new(target_role),
+            Box::new(original_side),
+            Box::new(target_side),
             Box::new(BuiltinComparator),
             Box::new(self.store()),
             Box::new(|| "2026-12-08T12:00:00Z".into()),
@@ -125,13 +128,13 @@ impl Fixture {
     }
 
     fn init_discover_record(&self) -> Kernel {
-        let (source, target) = Self::bindings();
+        let (original, target) = Self::bindings();
         let mut kernel = self.open_kernel("python");
         kernel
             .init(InitRequest {
-                original: source,
+                original,
                 target,
-                out: "out".into(),
+                workspace: "migrated".into(),
             })
             .unwrap();
         let units = kernel.discover().unwrap().units;
@@ -270,9 +273,9 @@ fn assert_rejected_at(
 }
 
 #[test]
-fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
-    let fixture = Fixture::new("port");
-    let rejected = Fixture::new("port");
+fn p1b_correct_target_gates_all_five_behavior_kinds_and_h7_categories() {
+    let fixture = Fixture::new("target");
+    let rejected = Fixture::new("target");
     let mut rejected_kernel = rejected.open_kernel("go");
     rejected_kernel
         .init(InitRequest {
@@ -284,11 +287,11 @@ fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
                 tool: TOOL.into(),
                 side: "go".into(),
             },
-            out: "out".into(),
+            workspace: "migrated".into(),
         })
         .unwrap();
     let err = rejected_kernel.discover().unwrap_err();
-    assert_eq!(err.code, ErrorCode::RoleFailure);
+    assert_eq!(err.code, ErrorCode::SideFailure);
     assert!(
         err.message
             .contains("unsupported-target: p1b-behaviors supports target python only; got 'go'"),
@@ -322,7 +325,7 @@ fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
     );
 
     let report = visible.report.as_ref().unwrap();
-    // Baseline, expectation, and port stay separate on must-change; may-differ reports both
+    // Baseline, expectation, and target stay separate on must-change; may-differ reports both
     // differs-as-allowed and match; out-of-scope and baseline-free new-requirement are distinct.
     let h7_change = report
         .points
@@ -330,13 +333,16 @@ fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
         .find(|p| p.scenario_id == ids["h7_change"] && p.point == "after-call")
         .unwrap();
     let baseline_json = h7_change.baseline.as_ref().unwrap().to_json();
-    let port_json = h7_change.port.as_ref().unwrap().to_json();
-    assert_ne!(baseline_json, port_json);
+    let target_json = h7_change.target.as_ref().unwrap().to_json();
+    assert_ne!(baseline_json, target_json);
     assert_eq!(
         baseline_json["result"]["ok"]["$map"][2],
         json!(["version", 1])
     );
-    assert_eq!(port_json["result"]["ok"]["$map"][2], json!(["version", 2]));
+    assert_eq!(
+        target_json["result"]["ok"]["$map"][2],
+        json!(["version", 2])
+    );
     let stored_baseline = kernel.baseline(unit("behaviors")).unwrap();
     let stored_h7 = stored_baseline
         .observations
@@ -413,7 +419,7 @@ fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
         .unwrap();
     assert_eq!(new_req_outcome.status, Status::MeetsRequirement);
     assert!(new_req_outcome.expectation.is_some());
-    assert!(new_req.port.is_some());
+    assert!(new_req.target.is_some());
 
     // Error message may-differ passes while error kind remains preserved.
     let err_msg = report
@@ -468,7 +474,7 @@ fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
 }
 
 #[test]
-fn p1b_e1_through_e6_wrong_ports_are_rejected_with_exact_locations() {
+fn p1b_e1_through_e6_wrong_targets_are_rejected_with_exact_locations() {
     let ids = scenario_ids();
     let contract = default_contract_text();
 
@@ -586,12 +592,12 @@ fn p1b_error_return_vs_exception_message_and_key_order_sensitivity() {
     let ids = scenario_ids();
 
     // 1. Return vs exception: returning None instead of raising KeyError fails at $.result.
-    let ret_fixture = Fixture::new("port");
-    let behaviors_path = ret_fixture.out.join("python/behaviors.py");
-    let original_port = fs::read_to_string(&behaviors_path).unwrap();
+    let ret_fixture = Fixture::new("target");
+    let behaviors_path = ret_fixture.workspace.join("python/behaviors.py");
+    let unedited_target = fs::read_to_string(&behaviors_path).unwrap();
     fs::write(
         &behaviors_path,
-        original_port.replace("raise KeyError(\"empty value for key\")", "return None"),
+        unedited_target.replace("raise KeyError(\"empty value for key\")", "return None"),
     )
     .unwrap();
     let mut kernel = ret_fixture.init_discover_record();
@@ -608,7 +614,7 @@ fn p1b_error_return_vs_exception_message_and_key_order_sensitivity() {
 
     // 2. Error message sensitivity: removing `err-msg-may-differ` while `messages: true`
     // rejects the message difference on `err_msg`.
-    let msg_fixture = Fixture::new("port");
+    let msg_fixture = Fixture::new("target");
     let mut msg_kernel = msg_fixture.init_discover_record();
     let mut no_msg_perm = parse_strict(&default_contract_text()).unwrap();
     no_msg_perm["rules"]
@@ -638,23 +644,27 @@ fn p1b_error_return_vs_exception_message_and_key_order_sensitivity() {
 
 #[test]
 fn p1b_local_dependency_edit_invalidates_revisions_and_gate() {
-    let fixture = Fixture::new("port");
+    let fixture = Fixture::new("target");
     let mut kernel = fixture.init_discover_record();
     fixture.approve_contract(&mut kernel, "behaviors", &default_contract_text());
     let initial_gate = kernel.gate(unit("behaviors")).unwrap();
     assert!(initial_gate.event.passed);
 
-    // 1. Editing the `prepare`-bound local dependency (`out/python/port_dep.py`) stales target.
-    let port_dep = fixture.out.join("python/port_dep.py");
-    let orig_port_dep = fs::read_to_string(&port_dep).unwrap();
-    fs::write(&port_dep, format!("{orig_port_dep}\n# edited port dep\n")).unwrap();
+    // 1. Editing the `prepare`-bound local dependency (`migrated/python/target_dep.py`) stales target.
+    let target_dep = fixture.workspace.join("python/target_dep.py");
+    let orig_target_dep = fs::read_to_string(&target_dep).unwrap();
+    fs::write(
+        &target_dep,
+        format!("{orig_target_dep}\n# edited target dep\n"),
+    )
+    .unwrap();
 
-    let status_after_port_dep = kernel
+    let status_after_target_dep = kernel
         .status(StatusRequest {
             unit: Some("behaviors".into()),
         })
         .unwrap();
-    let entry = &status_after_port_dep.units[0];
+    let entry = &status_after_target_dep.units[0];
     assert_eq!(entry.status, UnitStatus::Recorded);
     assert!(
         entry
@@ -665,22 +675,22 @@ fn p1b_local_dependency_edit_invalidates_revisions_and_gate() {
         entry.reasons
     );
 
-    // TargetRole::run refuses stale revision after prepare.
+    // TargetSide::run refuses stale revision after prepare.
     let tool = Tool::load(fixture.tool_dir.join(MANIFEST_FILE), TOOL.into()).unwrap();
     let mut target = tool.target(ToolSession {
         root: fixture.root.clone(),
-        out: fixture.out.clone(),
+        workspace: fixture.workspace.clone(),
         original: "original".into(),
         target: "python".into(),
     });
     let prepared_rev = target.prepare("behaviors".into()).unwrap();
-    fs::write(&port_dep, &orig_port_dep).unwrap();
+    fs::write(&target_dep, &orig_target_dep).unwrap();
     let run_err = target
         .run("behaviors".into(), prepared_rev, Vec::new())
         .unwrap_err();
     assert_eq!(run_err.message, "target revision changed after prepare");
 
-    // Restoring `port_dep.py` returns the unit to Verified.
+    // Restoring `target_dep.py` returns the unit to Verified.
     assert_eq!(
         kernel
             .status(StatusRequest {
@@ -693,7 +703,7 @@ fn p1b_local_dependency_edit_invalidates_revisions_and_gate() {
     );
 
     // 2. Editing the manifest `files` + `x-env` dependency (`deps/shared_dep.py`) stales
-    // both source and target revisions.
+    // both original and target revisions.
     let shared_dep = fixture.tool_dir.join("deps/shared_dep.py");
     let orig_shared_dep = fs::read_to_string(&shared_dep).unwrap();
     fs::write(
@@ -740,7 +750,7 @@ fn p1b_local_dependency_edit_invalidates_revisions_and_gate() {
 
 #[test]
 fn p1b_new_requirement_rejects_baseline_conflict() {
-    let fixture = Fixture::new("port");
+    let fixture = Fixture::new("target");
     let mut kernel = fixture.init_discover_record();
     let ids = scenario_ids();
     let baseline_sid = &ids["err_ok"];

@@ -63,15 +63,15 @@ fn plain(result: Json) -> RpcResult {
     })
 }
 
-pub(crate) enum RepoMode {
-    /// Strict single-repository lock when `--repo <path>` is passed.
+pub(crate) enum ProjectMode {
+    /// Strict single-project lock when `--project <path>` is passed.
     Pinned(PathBuf),
-    /// Multi-repo mode when started without `--repo`: resolves per-call `repo` or defaults to CWD.
+    /// Multi-project mode when started without `--project`: resolves per-call `project` or defaults to CWD.
     Dynamic(PathBuf),
 }
 
 fn dispatch(
-    mode: &RepoMode,
+    mode: &ProjectMode,
     client: &mut Option<Client>,
     method: &str,
     params: Option<Json>,
@@ -137,7 +137,7 @@ impl Reply {
     }
 }
 
-fn reply(mode: &RepoMode, client: &mut Option<Client>, line: &[u8]) -> Option<Reply> {
+fn reply(mode: &ProjectMode, client: &mut Option<Client>, line: &[u8]) -> Option<Reply> {
     let trimmed = line.strip_suffix(b"\n").unwrap_or(line);
     let request = std::str::from_utf8(trimmed)
         .ok()
@@ -195,7 +195,7 @@ fn write_reply(
     Ok(())
 }
 
-fn serve(mode: &RepoMode, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+fn serve(mode: &ProjectMode, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     let mut client = None;
     let delivery_log = std::env::var_os("ATA_CONTEXT_DELIVERY_LOG").map(PathBuf::from);
     let mut line = Vec::new();
@@ -217,17 +217,17 @@ fn serve(mode: &RepoMode, mut input: impl BufRead, mut output: impl Write) -> io
 
 enum Startup {
     Version,
-    Serve(RepoMode),
+    Serve(ProjectMode),
 }
 
 fn startup(args: impl IntoIterator<Item = OsString>) -> Result<Startup, ExitCode> {
     let mut args = args.into_iter();
     let first = args.next();
     match first.as_deref().and_then(|arg| arg.to_str()) {
-        None if first.is_none() => Ok(Startup::Serve(RepoMode::Dynamic(PathBuf::from(".")))),
+        None if first.is_none() => Ok(Startup::Serve(ProjectMode::Dynamic(PathBuf::from(".")))),
         Some("--version") if args.next().is_none() => Ok(Startup::Version),
-        Some("--repo") => match (args.next(), args.next()) {
-            (Some(path), None) => Ok(Startup::Serve(RepoMode::Pinned(path.into()))),
+        Some("--project") => match (args.next(), args.next()) {
+            (Some(path), None) => Ok(Startup::Serve(ProjectMode::Pinned(path.into()))),
             _ => Err(ExitCode::from(2)),
         },
         _ => Err(ExitCode::from(2)),
@@ -248,7 +248,7 @@ fn main() -> ExitCode {
             }
         },
         Err(code) => {
-            eprintln!("usage: ata-mcp [--repo <path>] | ata-mcp --version");
+            eprintln!("usage: ata-mcp [--project <path>] | ata-mcp --version");
             code
         }
     }

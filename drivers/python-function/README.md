@@ -139,7 +139,7 @@ trustworthy as the processes that can write the file: the runner or program can 
 - No timeouts inside the driver; the runner enforces them by ending the session.
 - Codecs are responsible for valid ADR-015 values. The driver checks the plain JSON number and
   string limits, including inside opaque extension payloads.
-- No binding keyword renames (port side, P1a).
+- No binding keyword renames (target side, P1a).
 
 ## Equivalence evidence
 

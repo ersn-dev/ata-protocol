@@ -16,16 +16,16 @@ use ata_types::{
 use super::*;
 
 #[derive(Default)]
-struct Repo {
+struct Project {
     records: Vec<String>,
     file_lists: Vec<String>,
     gates: Vec<String>,
-    ports: BTreeMap<String, i32>,
+    targets: BTreeMap<String, i32>,
     invocations: Vec<String>,
 }
 
 struct MemoryKernel {
-    repo: Rc<RefCell<Repo>>,
+    project: Rc<RefCell<Project>>,
     units: Vec<String>,
     race_baseline: bool,
 }
@@ -62,9 +62,12 @@ impl KernelApi for MemoryKernel {
 
     fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
         let [unit]: [String; 1] = request.units.unwrap().try_into().unwrap();
-        let mut repo = self.repo.borrow_mut();
-        assert!(!repo.records.contains(&unit), "must not replace a baseline");
-        repo.records.push(unit.clone());
+        let mut project = self.project.borrow_mut();
+        assert!(
+            !project.records.contains(&unit),
+            "must not replace a baseline"
+        );
+        project.records.push(unit.clone());
         let candidate = baseline(&unit).digest();
         if self.race_baseline {
             // A concurrent client recorded the unit first: this candidate is only staged.
@@ -87,7 +90,7 @@ impl KernelApi for MemoryKernel {
     }
 
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError> {
-        if !self.repo.borrow().records.contains(&request.unit) {
+        if !self.project.borrow().records.contains(&request.unit) {
             return Err(ApiError {
                 code: ErrorCode::NotRecorded,
                 message: "no baseline".into(),
@@ -97,16 +100,16 @@ impl KernelApi for MemoryKernel {
     }
 
     fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
-        let mut repo = self.repo.borrow_mut();
-        assert!(repo.records.contains(&request.unit));
-        repo.file_lists.push(request.unit);
+        let mut project = self.project.borrow_mut();
+        assert!(project.records.contains(&request.unit));
+        project.file_lists.push(request.unit);
         Ok(FilesResponse {
-            files: vec!["port.json".into()],
+            files: vec!["target.json".into()],
         })
     }
 
     fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
-        let actual = self.repo.borrow().ports[&request.unit];
+        let actual = self.project.borrow().targets[&request.unit];
         let (status, differences) = if actual == 2 {
             (Status::Match, vec![])
         } else {
@@ -140,7 +143,7 @@ impl KernelApi for MemoryKernel {
                     }],
                     baseline_kind: None,
                     baseline: None,
-                    port: None,
+                    target: None,
                 }],
                 unexpected: vec![],
                 failures: vec![],
@@ -163,10 +166,10 @@ impl KernelApi for MemoryKernel {
     }
 
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError> {
-        let mut repo = self.repo.borrow_mut();
-        let actual = repo.ports[&request.unit];
+        let mut project = self.project.borrow_mut();
+        let actual = project.targets[&request.unit];
         let passed = actual == 2;
-        repo.gates.push(request.unit.clone());
+        project.gates.push(request.unit.clone());
         Ok(GateResponse {
             event: GateEvent {
                 baseline: Some(baseline(&request.unit).digest()),
@@ -176,7 +179,7 @@ impl KernelApi for MemoryKernel {
                 context: ata_types::json::digest("memory kernel context"),
                 contract: None,
                 policy: None,
-                source_revision: Some("r1".into()),
+                original_revision: Some("r1".into()),
                 target_revision: Some(actual.to_string()),
                 plan: Some(ata_types::json::digest("plan")),
                 observations: Some(ata_types::json::digest("observations")),
@@ -198,17 +201,17 @@ impl KernelApi for MemoryKernel {
 }
 
 struct ScriptedAgent {
-    repo: Rc<RefCell<Repo>>,
+    project: Rc<RefCell<Project>>,
     edits: VecDeque<i32>,
 }
 
 impl AgentInvoker for ScriptedAgent {
     fn invoke(&mut self, task: AgentTask) -> Result<AgentOutcome, AgentError> {
-        let mut repo = self.repo.borrow_mut();
-        assert!(repo.file_lists.contains(&task.unit));
-        let new_port = self.edits.pop_front().expect("unexpected agent attempt");
-        repo.ports.insert(task.unit.clone(), new_port);
-        repo.invocations.push(task.unit);
+        let mut project = self.project.borrow_mut();
+        assert!(project.file_lists.contains(&task.unit));
+        let new_target = self.edits.pop_front().expect("unexpected agent attempt");
+        project.targets.insert(task.unit.clone(), new_target);
+        project.invocations.push(task.unit);
         Ok(AgentOutcome {
             result: InvocationResult::BadResult,
             instruction_digest: String::new(),
@@ -219,35 +222,35 @@ impl AgentInvoker for ScriptedAgent {
     }
 }
 
-fn rig(units: &[&str], edits: &[i32], race_baseline: bool) -> (Orchestrator, Rc<RefCell<Repo>>) {
+fn rig(units: &[&str], edits: &[i32], race_baseline: bool) -> (Orchestrator, Rc<RefCell<Project>>) {
     let units = units.iter().map(|id| (*id).to_owned()).collect();
-    let repo = Rc::new(RefCell::new(Repo::default()));
+    let project = Rc::new(RefCell::new(Project::default()));
     let kernel = Box::new(MemoryKernel {
-        repo: Rc::clone(&repo),
+        project: Rc::clone(&project),
         units,
         race_baseline,
     });
     let agent = Box::new(ScriptedAgent {
-        repo: Rc::clone(&repo),
+        project: Rc::clone(&project),
         edits: edits.iter().copied().collect(),
     });
-    (Orchestrator::new(kernel, agent, "port".into()), repo)
+    (Orchestrator::new(kernel, agent, "migrated".into()), project)
 }
 
 #[test]
 fn mismatch_retries_and_gate_is_authoritative_even_with_bad_result() {
-    let (mut runner, repo) = rig(&["inc"], &[3, 2], false);
+    let (mut runner, project) = rig(&["inc"], &[3, 2], false);
     let report = runner.port_unit("inc".into(), 3).unwrap();
     assert!(report.gate.passed);
     assert_eq!(report.comparison.points[0].verdict(), Status::Match);
-    let repo = repo.borrow();
-    assert_eq!(repo.gates, ["inc"]);
-    assert_eq!(repo.invocations, ["inc", "inc"]);
+    let project = project.borrow();
+    assert_eq!(project.gates, ["inc"]);
+    assert_eq!(project.invocations, ["inc", "inc"]);
 }
 
 #[test]
 fn exhaustion_gates_and_returns_latest_mismatch_without_deciding() {
-    let (mut runner, repo) = rig(&["inc"], &[4, 5], true);
+    let (mut runner, project) = rig(&["inc"], &[4, 5], true);
     let report = runner.port_unit("inc".into(), 2).unwrap();
     assert!(!report.gate.passed);
     let point = &report.comparison.points[0];
@@ -257,16 +260,16 @@ fn exhaustion_gates_and_returns_latest_mismatch_without_deciding() {
         Some("5")
     );
     assert_eq!(report.attempts.len(), 2);
-    assert_eq!(repo.borrow().gates, ["inc"]);
+    assert_eq!(project.borrow().gates, ["inc"]);
 }
 
 #[test]
 fn all_units_run_in_discovery_order() {
-    let (mut runner, repo) = rig(&["z", "a"], &[3, 2], false);
+    let (mut runner, project) = rig(&["z", "a"], &[3, 2], false);
     let reports = runner.port_all(1).unwrap();
     assert!(!reports[0].gate.passed);
     assert!(reports[1].gate.passed);
-    assert_eq!(repo.borrow().gates, ["z", "a"]);
+    assert_eq!(project.borrow().gates, ["z", "a"]);
 }
 
 #[test]
@@ -281,7 +284,7 @@ fn invoke_request_builds_canonical_json_and_instruction_digest() {
     let request = invoke_request(
         AgentTask {
             unit: "inc".into(),
-            workspace: "relative port".into(),
+            workspace: "relative migrated".into(),
         },
         mcp,
         std::num::NonZeroU32::MIN,
@@ -291,7 +294,7 @@ fn invoke_request_builds_canonical_json_and_instruction_digest() {
     let expected = concat!(
         r#"{"deadline_s":1,"format":"ata.agent-invoke/0","instruction":""#,
         "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.",
-        r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"unit":"inc","workspace":"relative port"}"#,
+        r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"unit":"inc","workspace":"relative migrated"}"#,
     );
     assert_eq!(request.json, expected);
     assert_eq!(

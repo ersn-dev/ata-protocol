@@ -50,7 +50,7 @@
           "H12_TOOL": "h12-calendar"
         }
       },
-      "port": {
+      "target": {
         "name": "python-function",
         "version": "0.1.0",
         "execution": "batch",

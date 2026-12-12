@@ -35,13 +35,13 @@ Common migration infrastructure provides language- and domain-neutral capabiliti
 
 - In the shipped workflow, these capabilities work together through public interfaces.
 - Users may instead invoke individual capabilities through language-neutral interfaces in custom workflows.
-- Recording and replay share the same runner using the original and port drivers, respectively. The runner–driver contract handles execution shape (e.g., batch vs. sequence). Neither the runner nor the workflow is a separate architectural responsibility.
+- Recording and replay share the same runner using the original and target drivers, respectively. The runner–driver contract handles execution shape (e.g., batch vs. sequence). Neither the runner nor the workflow is a separate architectural responsibility.
 
 ### 2.2 Minimal, Closed Verification Kernel
 
 The verification kernel evaluates evidence and owns:
 
-- Migration state and repository history ([state-and-trust.md](state-and-trust.md))
+- Migration state and project history ([state-and-trust.md](state-and-trust.md))
 - Baseline acceptance
 - Migration contract revisions ([data-model.md](data-model.md))
 - Enforcement of scenario selection policy and hidden partitioning ([verification.md](verification.md))
@@ -63,11 +63,11 @@ Internal boundaries use owned data and no shared mutable state. Keeping shared c
 
 Five architectural invariants govern all callers and implementations:
 
-1. **Only the kernel writes state (ADR-007).** Migration state is written exclusively by the kernel through its public API. Agents, tools, and orchestrators must never edit repository migration state files directly.
+1. **Only the kernel writes state (ADR-007).** Migration state is written exclusively by the kernel through its public API. Agents, tools, and orchestrators must never edit project migration state files directly.
 2. **`verified` only through the gate (ADR-008).** A migration unit transitions to `verified` exclusively through a kernel gate event. An agent reporting completion or a passing diagnostic check carries no verification authority.
 3. **Outer loop: orchestrator; inner loop: agent; one API (ADR-009).** In the shipped automatic workflow, the orchestrator drives the outer loop and invokes the coding agent only for the porting step. In interactive mode, an agent invokes the same operations via MCP tools. Users may run custom workflows; all callers use the same kernel API, and none can assume verification or user-approval authority.
 4. **Orchestrator is a client outside the kernel (ADR-010).** Both the shipped orchestrator and any user-supplied replacement access the kernel solely through its public API. No privileged internal caller bypasses API-level validation, locking, or authorization rules.
-5. **State lives as files in the repository (ADR-011).** Migration state is stored as files inside the migrated repository (`.ata/`) rather than an external private database, so state can be versioned with git and reviewed alongside code changes (subject to the integrity and trust-pinning rules in [state-and-trust.md](state-and-trust.md)).
+5. **State lives as files in the project (ADR-011).** Migration state is stored as files inside the migrated project (`.ata/`) rather than an external private database, so state can be versioned with git and reviewed alongside code changes (subject to the integrity and trust-pinning rules in [state-and-trust.md](state-and-trust.md)).
 
 ## 4. Specification-First & Reference Runtime Boundary (ADR-013, ADR-023)
 

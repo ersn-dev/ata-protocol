@@ -16,9 +16,9 @@
         "--original",
         "inc-fixture:original",
         "--target",
-        "inc-fixture:port",
-        "--out",
-        "port",
+        "inc-fixture:target",
+        "--workspace",
+        "migrated",
         "--json"
       ],
       "exit": 0,
@@ -28,12 +28,12 @@
             "tool": "inc-fixture",
             "side": "original"
           },
-          "out": "port",
-          "repo_id": "$repo_id",
+          "workspace": "migrated",
+          "project_id": "$project_id",
           "schema": "urn:ata-protocol:schema:session:1",
           "target": {
             "tool": "inc-fixture",
-            "side": "port"
+            "side": "target"
           }
         }
       }
@@ -77,7 +77,7 @@
         "--json"
       ],
       "capture": {
-        "port": "/files/0"
+        "target_file": "/files/0"
       },
       "exit": 0,
       "json": {
@@ -88,7 +88,7 @@
     },
     {
       "file": {
-        "path": "port/${port}",
+        "path": "migrated/${target_file}",
         "write_text": "def inc(n):\n    return 2\n"
       }
     },
@@ -115,7 +115,7 @@
           "plan": "$digest",
           "reasons": [],
           "report": "$digest",
-          "source_revision": "$digest",
+          "original_revision": "$digest",
           "target_revision": "$digest",
           "unit": "inc"
         },
@@ -331,7 +331,7 @@
           "plan": "$digest",
           "reasons": [],
           "report": "$digest",
-          "source_revision": "$digest",
+          "original_revision": "$digest",
           "target_revision": "$digest",
           "unit": "inc"
         },

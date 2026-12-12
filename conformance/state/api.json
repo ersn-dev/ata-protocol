@@ -15,7 +15,7 @@
             "tool": "fake",
             "side": "fake-dst"
           },
-          "out": "port"
+          "workspace": "migrated"
         },
         "response": {
           "session": {
@@ -23,8 +23,8 @@
               "tool": "fake",
               "side": "fake-src"
             },
-            "out": "port",
-            "repo_id": "0123456789abcdef0123456789abcdef",
+            "workspace": "migrated",
+            "project_id": "0123456789abcdef0123456789abcdef",
             "schema": "urn:ata-protocol:schema:session:1",
             "target": {
               "tool": "fake",
@@ -158,7 +158,7 @@
                     }
                   }
                 },
-                "port": {
+                "target": {
                   "result": {
                     "ok": {
                       "$map": [
@@ -299,7 +299,7 @@
             "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
             "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
             "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-            "source_revision": "r1",
+            "original_revision": "r1",
             "target_revision": "r2",
             "plan": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "observations": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -369,7 +369,7 @@
                     }
                   }
                 },
-                "port": {
+                "target": {
                   "result": {
                     "ok": {
                       "$map": [
@@ -434,7 +434,7 @@
             "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
             "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
             "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-            "source_revision": "r1",
+            "original_revision": "r1",
             "target_revision": "r2",
             "plan": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "observations": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -576,7 +576,7 @@
                     }
                   }
                 },
-                "port": {
+                "target": {
                   "result": {
                     "ok": {
                       "$map": [
@@ -625,7 +625,7 @@
                     }
                   }
                 },
-                "port": {
+                "target": {
                   "result": {
                     "ok": {
                       "$map": [
@@ -658,7 +658,7 @@
                     }
                   }
                 ],
-                "port": {
+                "target": {
                   "result": {
                     "ok": 42
                   }
@@ -688,7 +688,7 @@
                     ]
                   }
                 ],
-                "port": {
+                "target": {
                   "result": {
                     "ok": 0
                   }
@@ -718,7 +718,7 @@
             "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
             "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
             "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-            "source_revision": "r1",
+            "original_revision": "r1",
             "target_revision": "r2",
             "plan": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "observations": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -778,7 +778,7 @@
                     }
                   }
                 },
-                "port": {
+                "target": {
                   "result": {
                     "ok": {
                       "$map": [
@@ -811,7 +811,7 @@
                     }
                   }
                 ],
-                "port": {
+                "target": {
                   "result": {
                     "ok": 42
                   }

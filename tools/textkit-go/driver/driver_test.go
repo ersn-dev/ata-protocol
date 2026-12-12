@@ -10,17 +10,17 @@ import (
 	"testing"
 )
 
-const fakePortEnv = "GO_DISPATCH_FAKE_PORT"
+const fakeTargetEnv = "GO_DISPATCH_FAKE_TARGET"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(fakePortEnv) == "1" {
-		os.Exit(fakePort())
+	if os.Getenv(fakeTargetEnv) == "1" {
+		os.Exit(fakeTarget())
 	}
 	os.Exit(m.Run())
 }
 
-// fakePort is a tiny dispatch-protocol binary: the request's fn picks the reply.
-func fakePort() int {
+// fakeTarget is a tiny dispatch-protocol binary: the request's fn picks the reply.
+func fakeTarget() int {
 	in, out := bufio.NewReader(os.Stdin), bufio.NewWriter(os.Stdout)
 	for {
 		line, err := in.ReadBytes('\n')
@@ -29,7 +29,7 @@ func fakePort() int {
 		}
 		req, err := parseJSON(line)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "fake port:", err)
+			fmt.Fprintln(os.Stderr, "fake target:", err)
 			return 2
 		}
 		args, kwargs := string(req.member("args").raw), string(req.member("kwargs").raw)
@@ -66,29 +66,29 @@ func fakePort() int {
 
 func sid(c byte) string { return "sha256:" + strings.Repeat(string(c), 64) }
 
-func initLine(root, portPath, slots string) string {
+func initLine(root, targetPath, slots string) string {
 	return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver/0"],`+
-		`"side":"port","root":%s,"slots":%s,"bindings":{"files":{},"lock_files":{},"artifacts":{"port":%s}}}}`,
-		appendString(nil, root), slots, appendString(nil, portPath))
+		`"side":"target","root":%s,"slots":%s,"bindings":{"files":{},"lock_files":{},"artifacts":{"target":%s}}}}`,
+		appendString(nil, root), slots, appendString(nil, targetPath))
 }
 
 const allObservations = `{"observations":["result","args_after","stdout","x-kwargs-after"]}`
 
-// session starts a driver whose port binary is this test binary in fake-port mode.
+// session starts a driver whose target binary is this test binary in fake-target mode.
 func session(t *testing.T) (*driver, string) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(fakePortEnv, "1")
+	t.Setenv(fakeTargetEnv, "1")
 	root := t.TempDir()
 	d := &driver{}
 	got := decode(t, d.handle([]byte(initLine(root, exe, allObservations))))
 	delete(got["result"].(map[string]any), "x-pid")
 	assertEqual(t, got, `{"id":1,"jsonrpc":"2.0","result":{"execution":"batch","name":"go-dispatch",`+
 		`"observations":["result","args_after","stdout","x-kwargs-after"],"protocol":"ata-driver/0","version":"0.1.0"}}`)
-	t.Cleanup(func() { d.closePort() })
+	t.Cleanup(func() { d.closeTarget() })
 	return d, root
 }
 
@@ -184,13 +184,13 @@ func TestExecuteFailures(t *testing.T) {
 		`]}`)
 }
 
-func TestPortCrashAndProtocolViolationFailTheCall(t *testing.T) {
+func TestTargetCrashAndProtocolViolationFailTheCall(t *testing.T) {
 	for _, fn := range []string{"crash", "garbage"} {
 		t.Run(fn, func(t *testing.T) {
 			d, _ := session(t)
 			got := execute(t, d, body("echo", `[]`, `[]`, `["result"]`), body(fn, `[]`, `[]`, `["result"]`))
 			if _, ok := got["result"]; ok {
-				t.Fatalf("a %s port produced a result: %v", fn, got)
+				t.Fatalf("a %s target produced a result: %v", fn, got)
 			}
 			if code := got["error"].(map[string]any)["code"]; code != float64(infrastructure) {
 				t.Fatalf("code %v", code)
@@ -198,7 +198,7 @@ func TestPortCrashAndProtocolViolationFailTheCall(t *testing.T) {
 			// The session stays failed rather than silently restarting the binary.
 			again := execute(t, d, body("echo", `[]`, `[]`, `["result"]`))
 			if _, ok := again["error"]; !ok {
-				t.Fatalf("call after a %s port succeeded: %v", fn, again)
+				t.Fatalf("call after a %s target succeeded: %v", fn, again)
 			}
 		})
 	}
@@ -211,8 +211,8 @@ func TestShutdown(t *testing.T) {
 	if !d.finished || d.exitCode != 0 {
 		t.Fatalf("finished %v exit %d", d.finished, d.exitCode)
 	}
-	if d.port.cmd.ProcessState == nil || !d.port.cmd.ProcessState.Success() {
-		t.Fatal("port binary was not reaped with a clean exit")
+	if d.target.cmd.ProcessState == nil || !d.target.cmd.ProcessState.Success() {
+		t.Fatal("target binary was not reaped with a clean exit")
 	}
 }
 
@@ -232,8 +232,8 @@ func TestRequestErrors(t *testing.T) {
 		{initLine(root, "/bin/true", `{"module":"m"}`), "-32602", "unknown slot member 'module'"},
 		{initLine(root, "/bin/true", `{"observations":["result","result"]}`), "-32602", "slot observations must be an array of distinct names"},
 		{initLine(root, "/bin/true", `{"observations":["result","x-heap"]}`), "-32602", "unsupported observations 'x-heap'"},
-		{strings.Replace(initLine(root, "/bin/true", `{}`), `{"port":`, `{"other":`, 1), "-32602", "bindings.artifacts must name the port binary as port"},
-		{initLine(root, "relative/port", `{}`), "-32602", "bindings.artifacts maps binding names to absolute paths"},
+		{strings.Replace(initLine(root, "/bin/true", `{}`), `{"target":`, `{"other":`, 1), "-32602", "bindings.artifacts must name the target binary as target"},
+		{initLine(root, "relative/target", `{}`), "-32602", "bindings.artifacts maps binding names to absolute paths"},
 		{initLine(root, root+"/missing", `{}`), "-32001", ""},
 	}
 	for _, c := range cases {
@@ -250,7 +250,7 @@ func TestRequestErrors(t *testing.T) {
 
 func TestInitializeWithoutObservationsDeclaresNone(t *testing.T) {
 	d := &driver{}
-	t.Cleanup(func() { d.closePort() })
+	t.Cleanup(func() { d.closeTarget() })
 	got := decode(t, d.handle([]byte(initLine(t.TempDir(), "/bin/cat", `{}`))))
 	if obs := got["result"].(map[string]any)["observations"]; !reflect.DeepEqual(obs, []any{}) {
 		t.Fatalf("observations %v", obs)

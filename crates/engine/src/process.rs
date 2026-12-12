@@ -1,4 +1,4 @@
-//! Process-tree lifetime for every command ATA launches: tools, drivers, engines, verifiers
+//! Process-tree lifetime for every command ATA launches: tools, drivers, engines, checkers
 //! and agent launchers.
 //!
 //! On Unix the command starts in its own process group. Once the direct child exits, or when

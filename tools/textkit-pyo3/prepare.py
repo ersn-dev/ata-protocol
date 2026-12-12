@@ -29,7 +29,7 @@ def prepare(session):
     if target != "rust-pyo3":
         return error("unsupported-target", f"textkit-pyo3 supports target rust-pyo3 only; got {target!r}")
 
-    out = Path(session["out"])
+    out = Path(session["workspace"])
     package = out / "python" / "textkit_rs"
     wrapper = package / "__init__.py"
     candidates = [package / f"_native{suffix}" for suffix in EXTENSION_SUFFIXES]
@@ -45,9 +45,9 @@ def prepare(session):
         for path in package_files(package):
             relative = path.relative_to(out).as_posix()
             if path == wrapper:
-                binding = "port-wrapper"
+                binding = "target-wrapper"
             elif path == native[0]:
-                binding = "port-artifact"
+                binding = "target-native"
             else:
                 binding = "package-" + path.relative_to(package).as_posix().encode("utf-8").hex()
             artifacts[binding] = relative

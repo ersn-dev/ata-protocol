@@ -1,7 +1,13 @@
-"""Defective port of calc: format_amount drops the sign of negative amounts."""
+"""Defective target of calc: the first parse_amount call in a process fails."""
+
+
+_WARM = []
 
 
 def parse_amount(text):
+    if not _WARM:
+        _WARM.append(True)
+        raise RuntimeError("rate table not loaded")
     negative = text[:1] == "-"
     body = text[1:] if negative else text
     whole, dot, frac = body.partition(".")
@@ -13,7 +19,7 @@ def parse_amount(text):
 
 def format_amount(cents):
     whole, frac = divmod(abs(cents), 100)
-    return "%d.%02d" % (whole, frac)
+    return ("-" if cents < 0 else "") + "%d.%02d" % (whole, frac)
 
 
 def split(cents, parts):

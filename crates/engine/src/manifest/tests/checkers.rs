@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use ata_types::{
     json::serde_json::{self, Value as Json, json},
-    protocol::{CheckerCheckRequest, EvidenceStatus, TargetRole},
+    protocol::{CheckerCheckRequest, EvidenceStatus, TargetSide},
 };
 
 use super::super::byte_digest;
@@ -10,15 +10,15 @@ use crate::{MANIFEST_FILE, Tool, ToolSession, wire};
 
 struct CheckerFixture {
     dir: tempfile::TempDir,
-    out: PathBuf,
+    workspace: PathBuf,
 }
 
 impl CheckerFixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let out = dir.path().join("out");
-        fs::create_dir_all(&out).unwrap();
-        Self { dir, out }
+        let workspace = dir.path().join("migrated");
+        fs::create_dir_all(&workspace).unwrap();
+        Self { dir, workspace }
     }
 
     fn root(&self) -> PathBuf {
@@ -34,7 +34,7 @@ impl CheckerFixture {
     }
 
     fn write_out(&self, rel: &str, contents: impl AsRef<[u8]>) {
-        let path = self.out.join(rel);
+        let path = self.workspace.join(rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
@@ -51,7 +51,7 @@ impl CheckerFixture {
             r#"
 import json, sys
 sys.stdin.read()
-print(json.dumps({"ok": {"artifacts": {"target": "target.bin", "extra": "extra.bin"}, "port_artifact": "target"}}))
+print(json.dumps({"ok": {"artifacts": {"target": "target.bin", "extra": "extra.bin"}, "target_artifact": "target"}}))
 "#,
         );
         self.write("pool.jsonl", "{}\n");
@@ -66,7 +66,7 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(req, sort_keys=True), encoding="
 print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
 "#,
         );
-        self.write_out("target.bin", b"port-binary-v1");
+        self.write_out("target.bin", b"target-binary-v1");
         self.write_out("extra.bin", b"extra-artifact-v1");
 
         let mut manifest = wire::parse(include_bytes!(
@@ -98,8 +98,8 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
                     "files": ["stub"],
                     "slots": {"observations": ["result"]}
                 },
-                "port": {
-                    "name": "stub-port",
+                "target": {
+                    "name": "stub-target",
                     "version": "1",
                     "execution": "batch",
                     "command": ["python3", "stub.py"],
@@ -130,7 +130,7 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
         manifest
     }
 
-    fn load(&self, manifest: &Json) -> Result<Tool, ata_types::protocol::RoleError> {
+    fn load(&self, manifest: &Json) -> Result<Tool, ata_types::protocol::SideError> {
         self.write(MANIFEST_FILE, manifest.to_string());
         Tool::load(self.dir.path().join(MANIFEST_FILE), "h11-calc".into())
     }
@@ -138,9 +138,9 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
     fn session(&self) -> ToolSession {
         ToolSession {
             root: self.root(),
-            out: self.out.canonicalize().unwrap(),
+            workspace: self.workspace.canonicalize().unwrap(),
             original: "original".into(),
-            target: "port".into(),
+            target: "target".into(),
         }
     }
 }
@@ -163,7 +163,7 @@ fn sample_request(checker: &str) -> CheckerCheckRequest {
         bound_keys: vec![
             "manifest".into(),
             "scenario-pool".into(),
-            "port-artifact".into(),
+            "target-artifact".into(),
             "policy".into(),
             "contract".into(),
             "baseline-set".into(),
@@ -350,7 +350,7 @@ fn run_check_passes_request_and_stamps_evidence_item() {
     assert_eq!(item.status, EvidenceStatus::Pass);
 
     let root = fixture.root();
-    let out = fixture.out.canonicalize().unwrap();
+    let workspace = fixture.workspace.canonicalize().unwrap();
     assert_eq!(
         item.bound.get("manifest").unwrap(),
         &wire::json_digest(&manifest).unwrap()
@@ -360,8 +360,8 @@ fn run_check_passes_request_and_stamps_evidence_item() {
         &byte_digest(&root.join("pool.jsonl")).unwrap()
     );
     assert_eq!(
-        item.bound.get("port-artifact").unwrap(),
-        &byte_digest(&out.join("target.bin")).unwrap()
+        item.bound.get("target-artifact").unwrap(),
+        &byte_digest(&workspace.join("target.bin")).unwrap()
     );
     assert_eq!(item.bound.get("policy").unwrap(), &digest('1'));
     assert_eq!(item.bound.get("contract").unwrap(), &digest('2'));
@@ -376,7 +376,7 @@ fn run_check_passes_request_and_stamps_evidence_item() {
     );
     assert_eq!(
         item.bound.get("prepared.extra").unwrap(),
-        &byte_digest(&out.join("extra.bin")).unwrap()
+        &byte_digest(&workspace.join("extra.bin")).unwrap()
     );
 
     let captured: Json =
@@ -401,7 +401,7 @@ fn run_check_passes_request_and_stamps_evidence_item() {
                 "cargo": root.join("cargo.lock").to_str().unwrap()
             },
             "artifacts": {
-                "target": out.join("target.bin").to_str().unwrap()
+                "target": workspace.join("target.bin").to_str().unwrap()
             }
         })
     );
@@ -488,7 +488,7 @@ print(json.dumps({"ok": {"claim": "counterexample found", "status": "fail", "x-d
     );
 
     // Mutating a prepared artifact during checker execution fails post-run reinspection.
-    fixture.write_out("target.bin", b"port-binary-v1");
+    fixture.write_out("target.bin", b"target-binary-v1");
     fixture.write(
         "verify.py",
         r#"
@@ -611,14 +611,18 @@ fn run_check_rejects_invalid_requests_and_missing_inputs() {
         );
     }
 
-    // Also test missing port_artifact when "port-artifact" is requested.
+    // Also test missing target_artifact when "target-artifact" is requested.
     fixture.write(
         "prep.py",
-        r#"import json, sys; sys.stdin.read(); print(json.dumps({"ok": {"artifacts": {"target": "target.bin"}}}))"#,
+        r#"import json, sys; sys.stdin.read(); print(json.dumps({"ok": {"artifacts": {"target": "target.bin", "extra": "extra.bin"}}}))"#,
     );
     let rev2 = target.prepare("calc".into()).unwrap();
     let err = target
         .run_check("calc".into(), rev2, sample_request("zeta"))
         .unwrap_err();
-    assert!(err.message.contains("missing prepared port_artifact"));
+    assert!(
+        err.message.contains("missing prepared target_artifact"),
+        "{}",
+        err.message
+    );
 }

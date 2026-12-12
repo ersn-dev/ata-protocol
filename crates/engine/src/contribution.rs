@@ -135,10 +135,10 @@ fn validate_contract(contract: &Json) -> Result<(), String> {
 
 fn validate_evidence(evidence: &Json) -> Result<(), String> {
     for entry in wire::list(evidence, "evidence")? {
-        let fields = wire::fields(entry, &["role", "value"], &[], false)?;
-        let role = wire::text(&fields["role"], "evidence role")?;
-        if !matches!(role, "baseline" | "expectation" | "port") {
-            return Err("invalid evidence role".into());
+        let fields = wire::fields(entry, &["kind", "value"], &[], false)?;
+        let kind = wire::text(&fields["kind"], "evidence kind")?;
+        if !matches!(kind, "baseline" | "expectation" | "target") {
+            return Err("invalid evidence kind".into());
         }
         let value = wire::text(&fields["value"], "evidence value")?;
         let parsed =

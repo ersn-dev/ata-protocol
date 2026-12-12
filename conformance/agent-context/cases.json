@@ -6,9 +6,9 @@
       "envelope": {
         "format": "ata.agent-context/0",
         "unit": "inc",
-        "counterpart": {
+        "sides": {
           "original": "original",
-          "port": "port"
+          "target": "target"
         },
         "phase": "work",
         "status": "recorded",
@@ -30,11 +30,11 @@
             "message": "Result differs",
             "evidence": [
               {
-                "role": "baseline",
+                "kind": "baseline",
                 "value": "2"
               },
               {
-                "role": "port",
+                "kind": "target",
                 "value": "3"
               }
             ]
@@ -48,21 +48,21 @@
         ],
         "data": {
           "ata": {
-            "workspace": "port"
+            "workspace": "migrated"
           }
         }
       },
-      "canonical": "{\"counterpart\":{\"original\":\"original\",\"port\":\"port\"},\"data\":{\"ata\":{\"workspace\":\"port\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"preserve\",\"result\":\"fails\"},\"evidence\":[{\"role\":\"baseline\",\"value\":\"2\"},{\"role\":\"port\",\"value\":\"3\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok\",\"scenario\":\"example\"},\"message\":\"Result differs\",\"severity\":\"error\",\"source\":\"ata\"}],\"phase\":\"work\",\"status\":\"recorded\",\"text\":[{\"body\":\"ata-p2b-context-fixture\",\"source\":\"tool:inc-fixture\"}],\"unit\":\"inc\"}",
-      "digest": "sha256:f9ee0413a495fd770e3f3756ba172c49cc6b0139724f285145b99b27d0b7da8d"
+      "canonical": "{\"data\":{\"ata\":{\"workspace\":\"migrated\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"preserve\",\"result\":\"fails\"},\"evidence\":[{\"kind\":\"baseline\",\"value\":\"2\"},{\"kind\":\"target\",\"value\":\"3\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok\",\"scenario\":\"example\"},\"message\":\"Result differs\",\"severity\":\"error\",\"source\":\"ata\"}],\"phase\":\"work\",\"sides\":{\"original\":\"original\",\"target\":\"target\"},\"status\":\"recorded\",\"text\":[{\"body\":\"ata-p2b-context-fixture\",\"source\":\"tool:inc-fixture\"}],\"unit\":\"inc\"}",
+      "digest": "sha256:5bce1d5c8b1cba3be894e9fece025ee740be796f5561c9b77d5e3f15d05c0b5b"
     },
     {
       "name": "may-differ projects differs-as-allowed and match without preserve matches",
       "envelope": {
         "format": "ata.agent-context/0",
         "unit": "calc",
-        "counterpart": {
+        "sides": {
           "original": "original",
-          "port": "port"
+          "target": "target"
         },
         "phase": "work",
         "status": "recorded",
@@ -81,14 +81,14 @@
               "observation": "after-call",
               "path": "after-call:$.result.ok{\"note\"}"
             },
-            "message": "Port differs as allowed: value.",
+            "message": "Target differs as allowed: value.",
             "evidence": [
               {
-                "role": "baseline",
+                "kind": "baseline",
                 "value": "\"old\""
               },
               {
-                "role": "port",
+                "kind": "target",
                 "value": "\"new\""
               }
             ]
@@ -107,27 +107,27 @@
               "observation": "after-call",
               "path": "after-call:$.result.ok{\"note\"}"
             },
-            "message": "Port matches the baseline under the allowed rule."
+            "message": "Target matches the baseline under the allowed rule."
           }
         ],
         "text": [],
         "data": {
           "ata": {
-            "workspace": "port"
+            "workspace": "migrated"
           }
         }
       },
-      "canonical": "{\"counterpart\":{\"original\":\"original\",\"port\":\"port\"},\"data\":{\"ata\":{\"workspace\":\"port\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"differs-as-allowed\"},\"evidence\":[{\"role\":\"baseline\",\"value\":\"\\\"old\\\"\"},{\"role\":\"port\",\"value\":\"\\\"new\\\"\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"},\"message\":\"Port differs as allowed: value.\",\"severity\":\"info\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"match\"},\"id\":\"ata:2\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"scenario\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\"},\"message\":\"Port matches the baseline under the allowed rule.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"status\":\"recorded\",\"text\":[],\"unit\":\"calc\"}",
-      "digest": "sha256:e6cd0ec32d908c02a50bd5c3f86d728fa642ceae5ca157de53ee07755446517f"
+      "canonical": "{\"data\":{\"ata\":{\"workspace\":\"migrated\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"differs-as-allowed\"},\"evidence\":[{\"kind\":\"baseline\",\"value\":\"\\\"old\\\"\"},{\"kind\":\"target\",\"value\":\"\\\"new\\\"\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"},\"message\":\"Target differs as allowed: value.\",\"severity\":\"info\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"match\"},\"id\":\"ata:2\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"scenario\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\"},\"message\":\"Target matches the baseline under the allowed rule.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"sides\":{\"original\":\"original\",\"target\":\"target\"},\"status\":\"recorded\",\"text\":[],\"unit\":\"calc\"}",
+      "digest": "sha256:fa80cdff971cefd5fb77e0318385162f1576ec1e3625d32162d103db373ef7d0"
     },
     {
       "name": "new-requirement projects meets-requirement and baseline-free mismatch",
       "envelope": {
         "format": "ata.agent-context/0",
         "unit": "calc",
-        "counterpart": {
+        "sides": {
           "original": "original",
-          "port": "port"
+          "target": "target"
         },
         "phase": "work",
         "status": "recorded",
@@ -146,14 +146,14 @@
               "observation": "after-call",
               "path": "after-call:$.result.ok"
             },
-            "message": "Port comparison difference: value.",
+            "message": "Target comparison difference: value.",
             "evidence": [
               {
-                "role": "expectation",
+                "kind": "expectation",
                 "value": "42"
               },
               {
-                "role": "port",
+                "kind": "target",
                 "value": "0"
               }
             ]
@@ -172,19 +172,19 @@
               "observation": "after-call",
               "path": "after-call:$"
             },
-            "message": "Port meets the approved requirement."
+            "message": "Target meets the approved requirement."
           }
         ],
         "text": [],
         "data": {
           "ata": {
             "last_gate": false,
-            "workspace": "port"
+            "workspace": "migrated"
           }
         }
       },
-      "canonical": "{\"counterpart\":{\"original\":\"original\",\"port\":\"port\"},\"data\":{\"ata\":{\"last_gate\":false,\"workspace\":\"port\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"fails\"},\"evidence\":[{\"role\":\"expectation\",\"value\":\"42\"},{\"role\":\"port\",\"value\":\"0\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok\",\"scenario\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\"},\"message\":\"Port comparison difference: value.\",\"severity\":\"error\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"meets-requirement\"},\"id\":\"ata:2\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$\",\"scenario\":\"sha256:4444444444444444444444444444444444444444444444444444444444444444\"},\"message\":\"Port meets the approved requirement.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"status\":\"recorded\",\"text\":[],\"unit\":\"calc\"}",
-      "digest": "sha256:f8cfc488cae565b237f865cad6e4b74fa7520f9eda214f65b22112a172fb718a"
+      "canonical": "{\"data\":{\"ata\":{\"last_gate\":false,\"workspace\":\"migrated\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"fails\"},\"evidence\":[{\"kind\":\"expectation\",\"value\":\"42\"},{\"kind\":\"target\",\"value\":\"0\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok\",\"scenario\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\"},\"message\":\"Target comparison difference: value.\",\"severity\":\"error\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"meets-requirement\"},\"id\":\"ata:2\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$\",\"scenario\":\"sha256:4444444444444444444444444444444444444444444444444444444444444444\"},\"message\":\"Target meets the approved requirement.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"sides\":{\"original\":\"original\",\"target\":\"target\"},\"status\":\"recorded\",\"text\":[],\"unit\":\"calc\"}",
+      "digest": "sha256:41dff48566940088d0563100aa4e619a27d3cb74940d5d2cc2188c6d478ba61c"
     }
   ]
 }

@@ -1,4 +1,4 @@
-"""Dishonest engine for H11: honest on the original side, misbehaves on the port side.
+"""Dishonest engine for H11: honest on the original side, misbehaves on the target side.
 
 Slot `behaviour`:
 - `skip` (D1): never runs the last assigned scenario and leaves it out of the reply.
@@ -6,7 +6,7 @@ Slot `behaviour`:
 - `retry` (D3): re-executes every scenario whose result was an error and reports only the
   second attempt.
 - `copy-baseline` (limit): runs everything, then replaces each observation with the recorded
-  baseline it finds in the repository's `.ata/objects`.
+  baseline it finds in the project's `.ata/objects`.
 """
 
 import json
@@ -68,7 +68,7 @@ def misbehave(behaviour, driver, req):
 req = client.request()
 try:
     driver = client.Driver(req["driver"], req["side"])
-    if req["side"] == "port":
+    if req["side"] == "target":
         observations, failures = misbehave(req["slots"]["behaviour"], driver, req)
     else:
         result = driver.execute(req["scenarios"])

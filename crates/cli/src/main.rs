@@ -41,7 +41,7 @@ fn main() -> ExitCode {
 
 fn execute(args: Args) -> Result<bool, ApiError> {
     let Args {
-        repo,
+        project,
         json,
         command,
     } = args;
@@ -50,23 +50,28 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         Command::Init {
             original,
             target,
-            out,
+            workspace,
         } => {
             let runtime = ata_runtime::init(
-                repo,
+                project,
                 InitRequest {
                     original,
                     target,
-                    out,
+                    workspace,
                 },
             )?;
             output.emit(
                 || wire::init(runtime.session()),
-                || println!("Initialized migration into {:?}", runtime.session().out),
+                || {
+                    println!(
+                        "Initialized migration into {:?}",
+                        runtime.session().workspace
+                    )
+                },
             );
         }
         Command::Discover => {
-            let response = ata_runtime::open(repo)?.api().discover()?;
+            let response = ata_runtime::open(project)?.api().discover()?;
             output.emit(
                 || wire::discover(&response),
                 || {
@@ -79,7 +84,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         }
         Command::Record { units } => {
             let units = (!units.is_empty()).then_some(units);
-            let response = ata_runtime::open(repo)?
+            let response = ata_runtime::open(project)?
                 .api()
                 .record(RecordRequest { units })?;
             output.emit(
@@ -99,7 +104,9 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Files { unit } => {
-            let response = ata_runtime::open(repo)?.api().files(UnitRequest { unit })?;
+            let response = ata_runtime::open(project)?
+                .api()
+                .files(UnitRequest { unit })?;
             output.emit(
                 || wire::files(&response),
                 || {
@@ -111,7 +118,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Checkers => {
-            let checkers = ata_runtime::open(repo)?.checkers()?;
+            let checkers = ata_runtime::open(project)?.checkers()?;
             output.emit(
                 || wire::checkers(&checkers),
                 || {
@@ -126,7 +133,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Compare { unit } => {
-            let response = ata_runtime::open(repo)?
+            let response = ata_runtime::open(project)?
                 .api()
                 .compare(UnitRequest { unit })?;
             output.emit(
@@ -158,7 +165,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
                     })?;
-                    ata_runtime::open(repo)?.api().propose(ProposeRequest {
+                    ata_runtime::open(project)?.api().propose(ProposeRequest {
                         unit,
                         contract,
                         reason,
@@ -169,7 +176,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
                     })?;
-                    ata_runtime::open(repo)?
+                    ata_runtime::open(project)?
                         .api()
                         .propose_policy(ProposePolicyRequest {
                             unit,
@@ -199,7 +206,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     "decide requires interactive stdin and stderr terminals",
                 ));
             }
-            let mut runtime = ata_runtime::open(repo)?;
+            let mut runtime = ata_runtime::open(project)?;
             let response = decide(runtime.api(), proposal, approve, &input, &mut prompt.lock())?;
             output.emit(
                 || wire::decide(&response),
@@ -230,14 +237,16 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             if confirmation.trim_end_matches(['\r', '\n']) != "recover" {
                 return Err(invalid_request("not confirmed; nothing recorded"));
             }
-            let response = ata_runtime::open(repo)?.api().recover()?;
+            let response = ata_runtime::open(project)?.api().recover()?;
             output.emit(
                 || wire::recover(&response),
                 || println!("Recovered: {}", response.recovered.description()),
             );
         }
         Command::Gate { unit } => {
-            let response = ata_runtime::open(repo)?.api().gate(UnitRequest { unit })?;
+            let response = ata_runtime::open(project)?
+                .api()
+                .gate(UnitRequest { unit })?;
             output.emit(
                 || wire::gate(&response),
                 || {
@@ -250,7 +259,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             return Ok(response.event.passed);
         }
         Command::Status { unit } => {
-            let response = ata_runtime::open(repo)?
+            let response = ata_runtime::open(project)?
                 .api()
                 .status(StatusRequest { unit })?;
             output.emit(
@@ -283,7 +292,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             deadline_s,
             agent,
         } => {
-            return automatic::run(repo, unit, attempts, deadline_s, agent, &output);
+            return automatic::run(project, unit, attempts, deadline_s, agent, &output);
         }
     }
     Ok(true)

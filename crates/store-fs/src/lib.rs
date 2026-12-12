@@ -1,4 +1,4 @@
-//! Durable immutable objects, signed history, and local enrollment for repository state.
+//! Durable immutable objects, signed history, and local enrollment for project state.
 
 use std::collections::BTreeSet;
 use std::env;
@@ -19,7 +19,7 @@ use ata_types::state::{
 /// Canonical lock paths held by a transaction in this process.
 static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-/// Exclusive hold on a repository's `.ata/lock`.
+/// Exclusive hold on a project's `.ata/lock`.
 ///
 /// On Unix this is a POSIX record lock (`fcntl` `F_SETLK`), not `flock`: a child forked by
 /// another thread duplicates every descriptor until it execs, and an `flock` lock follows those
@@ -27,13 +27,13 @@ static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 /// belong to the process and are never inherited. Because they belong to the process, `HELD`
 /// keeps two transactions of one process apart, and the lock file is opened only while its path
 /// is held there: closing any descriptor of the file drops the process's record lock.
-struct RepositoryLock {
+struct ProjectLock {
     /// Closed before `path` leaves `HELD`.
     file: Option<File>,
     path: PathBuf,
 }
 
-impl RepositoryLock {
+impl ProjectLock {
     fn acquire(path: &Path) -> Result<Self, ApiError> {
         if !HELD
             .lock()
@@ -59,7 +59,7 @@ impl RepositoryLock {
     }
 }
 
-impl Drop for RepositoryLock {
+impl Drop for ProjectLock {
     fn drop(&mut self) {
         drop(self.file.take());
         HELD.lock()
@@ -90,17 +90,17 @@ fn lock_exclusive(file: &File, path: &Path) -> Result<(), ApiError> {
 }
 
 fn locked() -> ApiError {
-    error(ErrorCode::Locked, "repository is locked")
+    error(ErrorCode::Locked, "project is locked")
 }
 
-/// Filesystem implementation of the state store for one repository root.
+/// Filesystem implementation of the state store for one project root.
 pub struct FsStore {
     root: PathBuf,
     key_dir: Option<PathBuf>,
 }
 
 impl FsStore {
-    /// Use the repository root and the user's XDG data directory.
+    /// Use the project root and the user's XDG data directory.
     ///
     /// The local authority lives in `$XDG_DATA_HOME/ata` (by default `~/.local/share/ata`).
     /// Its `keys/`, `heads/`, `sessions/` and `private/` directories hold one entry per enrolled
@@ -129,7 +129,7 @@ impl FsStore {
         ensure_directory(&dir, false)?;
         let path = dir.join("lock");
         state_path(&path, false)?;
-        let lock = RepositoryLock::acquire(&path)?;
+        let lock = ProjectLock::acquire(&path)?;
         Ok(Transaction {
             dir,
             canonical_root: root,
@@ -162,7 +162,7 @@ struct Transaction {
     canonical_root: PathBuf,
     key_dir: Option<PathBuf>,
     snapshot: Option<Snapshot>,
-    _lock: RepositoryLock,
+    _lock: ProjectLock,
     #[cfg(test)]
     crash: Option<Boundary>,
 }
@@ -194,7 +194,7 @@ impl StoreTransaction for Transaction {
         &mut self,
         original: SideBinding,
         target: SideBinding,
-        out: String,
+        workspace: String,
     ) -> Result<Session, ApiError> {
         if self.session()?.is_some() {
             return Err(error(
@@ -205,10 +205,10 @@ impl StoreTransaction for Transaction {
         let local = self.local_paths()?;
         let session = Session {
             schema: SESSION_SCHEMA.into(),
-            repo_id: random_hex::<16>()?,
+            project_id: random_hex::<16>()?,
             original,
             target,
-            out,
+            workspace,
         };
         let text = session.to_canonical();
         text.parse::<Session>()
@@ -696,7 +696,7 @@ fn ensure_outside_checkout(authority: &Path, canonical_root: &Path) -> Result<()
         return Err(error(
             ErrorCode::InvalidRequest,
             format!(
-                "local authority directory {} must be outside the repository checkout {}",
+                "local authority directory {} must be outside the project checkout {}",
                 authority.display(),
                 canonical_root.display()
             ),

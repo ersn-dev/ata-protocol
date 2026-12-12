@@ -19,7 +19,7 @@ type function struct {
 	call   func(args []any) (any, *pyErr)
 }
 
-// functions are the exports of `textkit.words` the port provides, with their signatures.
+// functions are the exports of `textkit.words` the target provides, with their signatures.
 var functions = map[string]function{
 	"slugify": {
 		[]param{{name: "text"}, {name: "sep", hasDef: true, def: "-"}, {name: "max_length", kwOnly: true, hasDef: true}},

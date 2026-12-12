@@ -13,11 +13,11 @@ use crate::value::safe_uint;
 pub const POLICY_SCHEMA: &str = "urn:ata-protocol:schema:policy:1";
 
 /// Whether `key` is a valid evidence binding key (`manifest`, `contract`, `policy`,
-/// `baseline-set`, `port-artifact`, `scenario-pool`, or `(file|lock|prepared).<name>`).
+/// `baseline-set`, `target-artifact`, `scenario-pool`, or `(file|lock|prepared).<name>`).
 pub fn is_binding_key(key: &str) -> bool {
     matches!(
         key,
-        "manifest" | "contract" | "policy" | "baseline-set" | "port-artifact" | "scenario-pool"
+        "manifest" | "contract" | "policy" | "baseline-set" | "target-artifact" | "scenario-pool"
     ) || key
         .strip_prefix("file.")
         .or_else(|| key.strip_prefix("lock."))
@@ -320,7 +320,7 @@ mod tests {
                     "kind": "x-fuzz",
                     "checker": pin("fuzzer.v1"),
                     "scenarios": [digest('a'), digest('b')],
-                    "bound": ["manifest", "contract", "port-artifact", "scenario-pool"]
+                    "bound": ["manifest", "contract", "target-artifact", "scenario-pool"]
                 }
             },
             "x-owner": "team-a"

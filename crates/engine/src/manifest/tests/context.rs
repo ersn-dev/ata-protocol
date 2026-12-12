@@ -16,7 +16,7 @@ impl Fixture {
         fs::write(self.0.path().join(path), contents).unwrap();
     }
 
-    fn load(&self, operation: Option<Json>) -> Result<Tool, ata_types::protocol::RoleError> {
+    fn load(&self, operation: Option<Json>) -> Result<Tool, ata_types::protocol::SideError> {
         let mut manifest = wire::parse(include_bytes!(
             "../../../../../tools/h11-calc/ata-tool.json"
         ))
@@ -29,18 +29,18 @@ impl Fixture {
         Tool::load(self.0.path().join(MANIFEST_FILE), "h11-calc".into())
     }
 
-    fn context(&self, operation: Json) -> Result<Option<Json>, ata_types::protocol::RoleError> {
+    fn context(&self, operation: Json) -> Result<Option<Json>, ata_types::protocol::SideError> {
         self.call(&self.load(Some(operation))?)
     }
 
-    fn call(&self, tool: &Tool) -> Result<Option<Json>, ata_types::protocol::RoleError> {
+    fn call(&self, tool: &Tool) -> Result<Option<Json>, ata_types::protocol::SideError> {
         let root = self.0.path().canonicalize().unwrap();
         tool.context(
             ToolSession {
-                out: root.join("work"),
+                workspace: root.join("work"),
                 root,
                 original: "original".into(),
-                target: "port".into(),
+                target: "target".into(),
             },
             "calc".into(),
             json!({"unit":"calc", "data":{"ata":{"workspace":"work"}}}),
@@ -65,8 +65,8 @@ request = json.load(sys.stdin)
 assert request == {
     'operation': 'context',
     'unit': 'calc',
-    'session': {'root': str(pathlib.Path.cwd()), 'out': str(pathlib.Path.cwd() / 'work'),
-                'original': 'original', 'target': 'port'},
+    'session': {'root': str(pathlib.Path.cwd()), 'workspace': str(pathlib.Path.cwd() / 'work'),
+                'original': 'original', 'target': 'target'},
     'context': {'unit': 'calc', 'data': {'ata': {'workspace': 'work'}}},
     **({'default_output': {'text': ['base']}} if sys.argv[1] == 'refine' else {}),
 }
@@ -79,7 +79,7 @@ else:
                    'location': {'scenario': 's1', 'observation': 'after-call',
                                 'path': 'after-call:$.result.ok[1]'},
                    'contract': {'category': 'preserve', 'result': 'fails'},
-                   'evidence': [{'role': 'port', 'value': '[1,2]'}]},
+                   'evidence': [{'kind': 'target', 'value': '[1,2]'}]},
                   {'severity': 'error', 'category': 'repair', 'message': 'repair hint'}],
         'data': {'ata': {'workspace': 'not-authoritative'}},
     }
@@ -195,7 +195,7 @@ print(json.dumps({'ok': {'text': ['x' * int(sys.argv[1])]}}, indent=2))
         contribution["text"][0]["body"].as_str().unwrap().len(),
         limit
     );
-    let from_context = |err: ata_types::protocol::RoleError| {
+    let from_context = |err: ata_types::protocol::SideError| {
         assert!(
             err.message
                 .contains("canonical contribution exceeds 65536 bytes"),
@@ -264,17 +264,17 @@ fn context_rejects_malformed_observation_locations_and_advisory_evidence() {
         ),
         (
             "evidence",
-            json!([{"role":"private", "value":"null"}]),
-            "invalid evidence role",
+            json!([{"kind":"private", "value":"null"}]),
+            "invalid evidence kind",
         ),
         (
             "evidence",
-            json!([{"role":"port", "value":"[1, 2]"}]),
+            json!([{"kind":"target", "value":"[1, 2]"}]),
             "canonical JSON",
         ),
         (
             "evidence",
-            json!([{"role":"port", "value":{"x":1}}]),
+            json!([{"kind":"target", "value":{"x":1}}]),
             "must be a nonempty string",
         ),
     ] {

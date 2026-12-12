@@ -6,7 +6,7 @@ use ata_types::{
     compare::{CompareReport, Diff, DiffKind, Outcome as CompareOutcome, PointReport, Status},
     contract::Category,
     json::{canonical_json, digest, parse_strict, serde_json::json},
-    protocol::TargetRole as _,
+    protocol::TargetSide as _,
     scenario::{Outcome, Scenario},
     state::{SESSION_SCHEMA, Session},
 };
@@ -19,7 +19,7 @@ const ORIGINAL_FILES: [&str; 3] = ["__init__.py", "stack.py", "words.py"];
 struct Fixture {
     root: PathBuf,
     tools: PathBuf,
-    out: PathBuf,
+    workspace: PathBuf,
     key: PathBuf,
     original: PathBuf,
     source_tool: PathBuf,
@@ -29,18 +29,18 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("repo");
+        let root = temp.path().join("project");
         let tools = temp.path().join("tools");
-        let out = root.join("out");
+        let workspace = root.join("migrated");
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let original = checkout.join("drivers/python-function/tests/fixtures/textkit/src/textkit");
         let source_tool = checkout.join("tools").join(TOOL);
         copy_files(&original, &root.join("src/textkit"), &ORIGINAL_FILES);
-        fs::create_dir_all(&out).unwrap();
+        fs::create_dir_all(&workspace).unwrap();
         Self {
             root,
             tools,
-            out,
+            workspace,
             key: temp.path().join("keys"),
             original,
             source_tool,
@@ -48,7 +48,7 @@ impl Fixture {
         }
     }
 
-    fn install_tool(&self, python_port: bool) {
+    fn install_tool(&self, python_target: bool) {
         let tool = self.tools.join(TOOL);
         copy_files(&self.source_tool, &tool, &["discover.py", "prepare.py"]);
         let driver = "drivers/python-function";
@@ -74,12 +74,12 @@ impl Fixture {
         fs::write(tool.join("small.jsonl"), small).unwrap();
         manifest["files"]["textkit-pool"] = json!("small.jsonl");
         manifest["files"]["textkit-hidden-pool"] = json!("small.jsonl");
-        if python_port {
+        if python_target {
             // Exercise the actual tool's discovery and real driver with the standard
-            // value codec, not an imitation of the native port or an engine fallback.
+            // value codec, not an imitation of the native target or an engine fallback.
             copy_files(
                 &self.original,
-                &self.out.join("python/textkit"),
+                &self.workspace.join("python/textkit"),
                 &ORIGINAL_FILES,
             );
             fs::write(
@@ -99,8 +99,8 @@ print(json.dumps({'ok': {'artifacts': {
             manifest["operations"]["prepare"]["command"][1] = json!("prepare-python.py");
             manifest["files"]["prepare"] = json!("prepare-python.py");
             let drivers = &mut manifest["components"]["drivers"];
-            drivers["port"]["slots"]["module"] = json!("textkit.words");
-            for side in ["original", "port"] {
+            drivers["target"]["slots"]["module"] = json!("textkit.words");
+            for side in ["original", "target"] {
                 let driver = &mut drivers[side];
                 driver["slots"]
                     .as_object_mut()
@@ -116,34 +116,34 @@ print(json.dumps({'ok': {'artifacts': {
         fs::write(tool.join(MANIFEST_FILE), canonical_json(&manifest).unwrap()).unwrap();
     }
 
-    fn bind(&self, target_role: &str) -> Kernel {
-        let source = SideBinding {
+    fn bind(&self, target_side: &str) -> Kernel {
+        let original = SideBinding {
             tool: TOOL.into(),
             side: "original".into(),
         };
         let target = SideBinding {
             tool: TOOL.into(),
-            side: target_role.into(),
+            side: target_side.into(),
         };
-        let mut kernel = self.open(&source, &target);
+        let mut kernel = self.open(&original, &target);
         kernel
             .init(InitRequest {
-                original: source,
+                original,
                 target,
-                out: "out".into(),
+                workspace: "migrated".into(),
             })
             .unwrap();
         kernel
     }
 
-    fn open(&self, source: &SideBinding, target: &SideBinding) -> Kernel {
+    fn open(&self, original: &SideBinding, target: &SideBinding) -> Kernel {
         let store = FsStore::with_key_dir(self.root.clone(), self.key.clone());
         bind_in(
             store,
             &self.root,
-            source,
+            original,
             target,
-            &self.out,
+            &self.workspace,
             std::slice::from_ref(&self.tools),
             false,
         )
@@ -151,30 +151,30 @@ print(json.dumps({'ok': {'artifacts': {
         .0
     }
 
-    fn runtime(&self, target_role: &str) -> Runtime {
-        let source = SideBinding {
+    fn runtime(&self, target_side: &str) -> Runtime {
+        let original_binding = SideBinding {
             tool: TOOL.into(),
             side: "original".into(),
         };
         let target = SideBinding {
             tool: TOOL.into(),
-            side: target_role.into(),
+            side: target_side.into(),
         };
         let (mut kernel, original) = bind_in(
             FsStore::with_key_dir(self.root.clone(), self.key.clone()),
             &self.root,
-            &source,
+            &original_binding,
             &target,
-            &self.out,
+            &self.workspace,
             std::slice::from_ref(&self.tools),
             false,
         )
         .unwrap();
         let session = kernel
             .init(InitRequest {
-                original: source,
+                original: original_binding,
                 target,
-                out: "out".into(),
+                workspace: "migrated".into(),
             })
             .unwrap()
             .session;
@@ -184,7 +184,7 @@ print(json.dumps({'ok': {'artifacts': {
             original,
             session,
             root: self.root.clone(),
-            workspace: self.out.clone(),
+            workspace: self.workspace.clone(),
         }
     }
 
@@ -195,7 +195,7 @@ print(json.dumps({'ok': {'artifacts': {
             &self.root,
             &session.original,
             &session.target,
-            &self.out,
+            &self.workspace,
             std::slice::from_ref(&self.tools),
             false,
         )
@@ -205,7 +205,7 @@ print(json.dumps({'ok': {'artifacts': {
             original,
             session,
             root: self.root.clone(),
-            workspace: self.out.clone(),
+            workspace: self.workspace.clone(),
         }
     }
 
@@ -249,19 +249,19 @@ fn unit(id: &str) -> UnitRequest {
     UnitRequest { unit: id.into() }
 }
 
-fn copy_files(source: &Path, out: &Path, files: &[&str]) {
-    fs::create_dir_all(out).unwrap();
+fn copy_files(source: &Path, dest: &Path, files: &[&str]) {
+    fs::create_dir_all(dest).unwrap();
     for file in files {
-        fs::copy(source.join(file), out.join(file)).unwrap();
+        fs::copy(source.join(file), dest.join(file)).unwrap();
     }
 }
 
 #[test]
-fn textkit_tool_refuses_go_and_gates_python_port() {
+fn textkit_tool_refuses_go_and_gates_python_target() {
     let rejected = Fixture::new();
     rejected.install_tool(false);
     let err = rejected.bind("go").discover().unwrap_err();
-    assert_eq!(err.code, ErrorCode::RoleFailure);
+    assert_eq!(err.code, ErrorCode::SideFailure);
     assert!(
         err.message
             .contains("unsupported-target: textkit-pyo3 supports target rust-pyo3 only; got 'go'")
@@ -309,7 +309,7 @@ print(json.dumps({'ok': {
             tool: TOOL.into(),
             side: "rust-pyo3".into(),
         },
-        &fixture.out,
+        &fixture.workspace,
         std::slice::from_ref(&fixture.tools),
         false,
     )
@@ -324,7 +324,7 @@ print(json.dumps({'ok': {
                 tool: TOOL.into(),
                 side: "rust-pyo3".into(),
             },
-            out: "out".into(),
+            workspace: "migrated".into(),
         })
         .unwrap()
         .session;
@@ -334,12 +334,12 @@ print(json.dumps({'ok': {
         original,
         session,
         root: fixture.root.clone(),
-        workspace: fixture.out.clone(),
+        workspace: fixture.workspace.clone(),
     };
     let discovered = runtime.context(unit("textkit")).unwrap();
     assert_eq!(discovered["status"], "discovered");
     assert_eq!(discovered["phase"], "work");
-    assert_eq!(discovered["data"]["ata"], json!({"workspace":"out"}));
+    assert_eq!(discovered["data"]["ata"], json!({"workspace":"migrated"}));
     assert_eq!(
         runtime.context(unit("unknown")).unwrap_err().code,
         ErrorCode::UnknownUnit
@@ -360,11 +360,11 @@ print(json.dumps({'ok': {
         json!([{"source":"tool:textkit-pyo3", "body":"context fixture"}])
     );
 
-    let words = fixture.out.join("python/textkit/words.py");
+    let words = fixture.workspace.join("python/textkit/words.py");
     let original = fs::read_to_string(&words).unwrap();
     fs::write(
         &words,
-        format!("{original}\ndef slugify(*args, **kwargs):\n    return 'context-port-edit'\n"),
+        format!("{original}\ndef slugify(*args, **kwargs):\n    return 'context-target-edit'\n"),
     )
     .unwrap();
     runtime
@@ -390,7 +390,7 @@ print(json.dumps({'ok': {
     assert_eq!(changed["status"], "recorded");
     assert_eq!(
         changed["data"]["ata"],
-        json!({"workspace":"out", "last_gate":true})
+        json!({"workspace":"migrated", "last_gate":true})
     );
     let (tool, ata) = changed["items"].as_array().unwrap().split_last().unwrap();
     assert_eq!(tool["category"], "tool:textkit-pyo3/hint");
@@ -400,8 +400,9 @@ print(json.dumps({'ok': {
             item["source"] == "ata"
                 && item["category"] == "ata/mismatch"
                 && item["location"]["path"] == "after-call:$.result.ok"
-                && item["evidence"][0]["role"] == "baseline"
-                && item["evidence"][1] == json!({"role":"port", "value":"\"context-port-edit\""})
+                && item["evidence"][0]["kind"] == "baseline"
+                && item["evidence"][1]
+                    == json!({"kind":"target", "value":"\"context-target-edit\""})
         }),
         "{canonical}"
     );
@@ -414,16 +415,16 @@ print(json.dumps({'ok': {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn textkit_tool_binds_an_available_native_port() {
+fn textkit_tool_binds_an_available_native_target() {
     const NATIVE_FILES: [&str; 2] = ["__init__.py", "_native.abi3.so"];
 
-    // A locally built PyO3 `textkit_rs` package (rust-anything 47d5302's port); CI has none.
+    // A locally built PyO3 `textkit_rs` package (rust-anything 47d5302's target implementation); CI has none.
     let package = env::var_os("ATA_TEXTKIT_NATIVE").map(PathBuf::from);
     let Some(package) =
         package.filter(|path| NATIVE_FILES.iter().all(|name| path.join(name).is_file()))
     else {
         eprintln!(
-            "skipping native textkit port: set ATA_TEXTKIT_NATIVE to a built textkit_rs package"
+            "skipping native textkit target: set ATA_TEXTKIT_NATIVE to a built textkit_rs package"
         );
         return;
     };
@@ -431,7 +432,7 @@ fn textkit_tool_binds_an_available_native_port() {
     native.install_tool(false);
     copy_files(
         &package,
-        &native.out.join("python/textkit_rs"),
+        &native.workspace.join("python/textkit_rs"),
         &NATIVE_FILES,
     );
     let original_revision = native.run();
@@ -439,11 +440,11 @@ fn textkit_tool_binds_an_available_native_port() {
     use std::io::Write as _;
     fs::OpenOptions::new()
         .append(true)
-        .open(native.out.join("python/textkit_rs/_native.abi3.so"))
+        .open(native.workspace.join("python/textkit_rs/_native.abi3.so"))
         .unwrap()
         .write_all(b"\n")
         .unwrap();
-    let source = SideBinding {
+    let original = SideBinding {
         tool: TOOL.into(),
         side: "original".into(),
     };
@@ -452,7 +453,7 @@ fn textkit_tool_binds_an_available_native_port() {
         side: "rust-pyo3".into(),
     };
     let changed = native
-        .open(&source, &target)
+        .open(&original, &target)
         .compare(unit("textkit"))
         .unwrap();
     assert_ne!(changed.target_revision, original_revision);
@@ -509,7 +510,7 @@ fn native_filenames() -> Vec<String> {
 fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     let fixture = Fixture::new();
     fixture.install_tool(false);
-    let package = fixture.out.join("python/textkit_rs");
+    let package = fixture.workspace.join("python/textkit_rs");
     fs::create_dir_all(package.join("helpers")).unwrap();
     fs::create_dir_all(package.join("__pycache__")).unwrap();
     let native = native_filenames();
@@ -536,7 +537,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     let tool = Tool::load(fixture.tools.join(TOOL).join(MANIFEST_FILE), TOOL.into()).unwrap();
     let mut target = tool.target(ToolSession {
         root: fixture.root.clone(),
-        out: fixture.out.clone(),
+        workspace: fixture.workspace.clone(),
         original: "original".into(),
         target: "rust-pyo3".into(),
     });
@@ -563,7 +564,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
 
     #[cfg(unix)]
     {
-        let within = fixture.out.join("value.py");
+        let within = fixture.workspace.join("value.py");
         fs::rename(&helper, &within).unwrap();
         let current = target.revision("textkit".into()).unwrap();
         std::os::unix::fs::symlink(&within, &helper).unwrap();
@@ -576,7 +577,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
         let err = target.revision("textkit".into()).unwrap_err();
         assert!(
             err.message
-                .contains("escapes out: python/textkit_rs/helpers/value.py"),
+                .contains("escapes the workspace: python/textkit_rs/helpers/value.py"),
             "{}",
             err.message
         );
@@ -585,7 +586,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
 
     fs::write(package.join(&native[1]), []).unwrap();
     let err = kernel.files(unit("textkit")).unwrap_err();
-    assert_eq!(err.code, ErrorCode::RoleFailure);
+    assert_eq!(err.code, ErrorCode::SideFailure);
     for expected in ["ambiguous-native", &native[0], &native[1]] {
         assert!(err.message.contains(expected), "{}", err.message);
     }
@@ -595,16 +596,16 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
 fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
     let session = Session {
         schema: SESSION_SCHEMA.into(),
-        repo_id: "0".repeat(32),
+        project_id: "0".repeat(32),
         original: SideBinding {
             tool: "p".into(),
             side: "original".into(),
         },
         target: SideBinding {
             tool: "p".into(),
-            side: "port".into(),
+            side: "target".into(),
         },
-        out: "out".into(),
+        workspace: "migrated".into(),
     };
     let state = AgentUnitState {
         unit: "calc".into(),
@@ -643,7 +644,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                 ],
                 baseline_kind: None,
                 baseline: None,
-                port: None,
+                target: None,
             },
             PointReport {
                 scenario_id: format!("sha256:{}", "2".repeat(64)),
@@ -658,7 +659,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                 }],
                 baseline_kind: None,
                 baseline: None,
-                port: None,
+                target: None,
             },
             PointReport {
                 scenario_id: format!("sha256:{}", "3".repeat(64)),
@@ -673,7 +674,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                 }],
                 baseline_kind: None,
                 baseline: None,
-                port: None,
+                target: None,
             },
             PointReport {
                 scenario_id: format!("sha256:{}", "4".repeat(64)),
@@ -693,7 +694,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                 }],
                 baseline_kind: None,
                 baseline: None,
-                port: None,
+                target: None,
             },
         ],
         unexpected: Vec::new(),
@@ -719,7 +720,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
     );
     assert_eq!(
         items[0]["evidence"],
-        json!([{"role": "expectation", "value": "42"}, {"role": "port", "value": "0"}])
+        json!([{"kind": "expectation", "value": "42"}, {"kind": "target", "value": "0"}])
     );
 
     assert_eq!(items[1]["severity"], "info");
@@ -730,7 +731,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
     );
     assert_eq!(
         items[1]["evidence"],
-        json!([{"role": "baseline", "value": "\"old\""}, {"role": "port", "value": "\"new\""}])
+        json!([{"kind": "baseline", "value": "\"old\""}, {"kind": "target", "value": "\"new\""}])
     );
 
     assert_eq!(items[2]["severity"], "info");
@@ -831,14 +832,14 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
         })
         .unwrap();
 
-    let words = fixture.out.join("python/textkit/words.py");
+    let words = fixture.workspace.join("python/textkit/words.py");
     let original_words = fs::read_to_string(&words).unwrap();
-    let port_with = |new_req_result: &str| {
+    let target_with = |new_req_result: &str| {
         format!(
             "{original_words}\n_orig_slugify = slugify\ndef slugify(text, sep='-', *, max_length=None):\n    if text == 'a..b':\n        return 'allowed-diff'\n    if text == 'new-req':\n        return {new_req_result:?}\n    return _orig_slugify(text, sep, max_length=max_length)\n"
         )
     };
-    fs::write(&words, port_with("wrong-req")).unwrap();
+    fs::write(&words, target_with("wrong-req")).unwrap();
 
     let failing = runtime.context(unit("textkit")).unwrap();
     let failing_canonical = canonical_json(&failing).unwrap();
@@ -855,8 +856,8 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
             && item["location"]["path"] == "after-call:$.result.ok"
             && item["evidence"]
                 == json!([
-                    {"role": "expectation", "value": "\"custom-req\""},
-                    {"role": "port", "value": "\"wrong-req\""}
+                    {"kind": "expectation", "value": "\"custom-req\""},
+                    {"kind": "target", "value": "\"wrong-req\""}
                 ])
     }));
     assert!(failing_items.iter().any(|item| {
@@ -864,8 +865,8 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
             && item["category"] == "ata/contract"
             && item["contract"] == json!({"category": "may-differ", "result": "differs-as-allowed"})
             && item["location"]["scenario"] == slugify_id
-            && item["evidence"][0]["role"] == "baseline"
-            && item["evidence"][1] == json!({"role": "port", "value": "\"allowed-diff\""})
+            && item["evidence"][0]["kind"] == "baseline"
+            && item["evidence"][1] == json!({"kind": "target", "value": "\"allowed-diff\""})
     }));
     assert!(failing_items.iter().any(|item| {
         item["severity"] == "info"
@@ -875,7 +876,7 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
             && item.get("evidence").is_none()
     }));
 
-    fs::write(&words, port_with("custom-req")).unwrap();
+    fs::write(&words, target_with("custom-req")).unwrap();
     let passing = runtime.context(unit("textkit")).unwrap();
     let passing_items = passing["items"].as_array().unwrap();
     assert_eq!(passing_items.len(), 3, "{passing}");
@@ -971,7 +972,7 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
     let gate = runtime.api().gate(unit("textkit")).unwrap().event;
     assert!(gate.passed, "{:?}", gate.reasons);
     assert!(gate.baseline.is_none());
-    assert!(gate.source_revision.is_none());
+    assert!(gate.original_revision.is_none());
     assert_eq!(gate.counts["meets-requirement"], 1);
     let status = runtime
         .api()
@@ -1015,7 +1016,7 @@ fn open_plan_and_failed_init_do_not_create_state_directory() {
             &fixture.root,
             &good_binding,
             &good_binding,
-            ".ata/out",
+            ".ata/migrated",
             ErrorCode::InvalidRequest,
         )
         .unwrap_err()
@@ -1028,7 +1029,7 @@ fn open_plan_and_failed_init_do_not_create_state_directory() {
         &fixture.root,
         &bad_binding,
         &good_binding,
-        "out",
+        "migrated",
         ErrorCode::InvalidRequest,
     )
     .unwrap();
@@ -1045,7 +1046,7 @@ fn open_plan_and_failed_init_do_not_create_state_directory() {
         .err()
         .unwrap()
         .code,
-        ErrorCode::RoleFailure
+        ErrorCode::SideFailure
     );
     assert!(!fixture.root.join(".ata").exists());
 }
@@ -1114,7 +1115,7 @@ fn install_checker_fixture(fixture: &Fixture, script_body: &str, capture: Option
     let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
     manifest["files"]["checker"] = json!("checker.py");
     manifest["components"]["checkers"] = json!({
-        "port-checker": {
+        "target-checker": {
             "version": "1.0.0",
             "command": ["python3", "checker.py"],
             "files": ["checker"],
@@ -1127,20 +1128,20 @@ fn install_checker_fixture(fixture: &Fixture, script_body: &str, capture: Option
     fs::write(manifest_path, canonical_json(&manifest).unwrap()).unwrap();
 }
 
-/// The installed `port-checker` checker pinned as a gate policy expects it.
-fn port_checker_pin(fixture: &Fixture) -> ata_types::json::serde_json::Value {
+/// The installed `target-checker` checker pinned as a gate policy expects it.
+fn target_checker_pin(fixture: &Fixture) -> ata_types::json::serde_json::Value {
     let tool = Tool::load(fixture.tools.join(TOOL).join(MANIFEST_FILE), TOOL.into()).unwrap();
     let identity = tool
         .target(ToolSession {
             root: fixture.root.clone(),
-            out: fixture.out.clone(),
+            workspace: fixture.workspace.clone(),
             original: "original".into(),
             target: "rust-pyo3".into(),
         })
         .checkers()
         .unwrap()
         .remove(0);
-    assert_eq!(identity.name, "port-checker");
+    assert_eq!(identity.name, "target-checker");
     json!({"name": identity.name, "digest": identity.digest})
 }
 
@@ -1176,13 +1177,13 @@ fn approve_policy(
     digest_str
 }
 
-fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
+fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            collect_files(&path, out);
+            collect_files(&path, files);
         } else if path.is_file() {
-            out.push(path);
+            files.push(path);
         }
     }
 }
@@ -1193,7 +1194,7 @@ req = json.load(sys.stdin)
 cap = req["slots"].get("capture")
 if cap:
     pathlib.Path(cap).write_text(json.dumps(req, sort_keys=True), encoding="utf-8")
-print(json.dumps({"ok": {"claim": "port verified", "status": "pass"}}))
+print(json.dumps({"ok": {"claim": "target verified", "status": "pass"}}))
 "#;
 
 #[test]
@@ -1225,9 +1226,9 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
         "version": 1,
         "hidden": 2,
         "checks": {
-            "port-check": {
-                "kind": "x-port-check",
-                "checker": port_checker_pin(&fixture),
+            "target-check": {
+                "kind": "x-target-check",
+                "checker": target_checker_pin(&fixture),
                 "scenarios": "selection",
                 "bound": ["manifest", "baseline-set", "prepared.words"]
             }
@@ -1258,8 +1259,8 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
         captured["schema"],
         "urn:ata-protocol:schema:checker-request:0"
     );
-    assert_eq!(captured["check"], "port-check");
-    assert_eq!(captured["kind"], "x-port-check");
+    assert_eq!(captured["check"], "target-check");
+    assert_eq!(captured["kind"], "x-target-check");
     assert_eq!(captured["scenario_ids"], json!(all_ids));
     assert!(captured.get("arm").is_none());
     assert!(captured.get("hidden").is_none());
@@ -1268,12 +1269,12 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
     let manifest_json = parse_strict(std::str::from_utf8(&manifest_bytes).unwrap()).unwrap();
     let manifest_digest = digest(canonical_json(&manifest_json).unwrap());
     assert_eq!(captured["bound"]["manifest"], manifest_digest);
-    let words_bytes = fs::read(fixture.out.join("python/textkit/words.py")).unwrap();
+    let words_bytes = fs::read(fixture.workspace.join("python/textkit/words.py")).unwrap();
     assert_eq!(captured["bound"]["prepared.words"], digest(words_bytes));
     assert_eq!(
         captured["bindings"]["artifacts"]["words"],
         fixture
-            .out
+            .workspace
             .join("python/textkit/words.py")
             .canonicalize()
             .unwrap()
@@ -1299,8 +1300,8 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
     assert_eq!(arms[1]["points"], json!([]));
     let items = public_report["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["check"], "port-check");
-    assert_eq!(items[0]["kind"], "x-port-check");
+    assert_eq!(items[0]["check"], "target-check");
+    assert_eq!(items[0]["kind"], "x-target-check");
     assert_eq!(items[0]["checker"], captured["checker"]);
     assert_eq!(items[0]["bound"], captured["bound"]);
     assert_eq!(items[0]["status"], "pass");
@@ -1342,7 +1343,7 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
         assert_eq!(mode, 0o600);
     }
 
-    // Scan every file under <repo>/.ata/ (excluding the baseline object itself).
+    // Scan every file under <project>/.ata/ (excluding the baseline object itself).
     let baseline_obj_path = fixture
         .root
         .join(".ata/objects")
@@ -1382,7 +1383,7 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
 }
 
 #[test]
-fn failing_external_check_rejects_matching_port() {
+fn failing_external_check_rejects_matching_target() {
     let fixture = Fixture::new();
     install_checker_fixture(
         &fixture,
@@ -1408,7 +1409,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
         "checks": {
             "lint": {
                 "kind": "x-lint",
-                "checker": port_checker_pin(&fixture),
+                "checker": target_checker_pin(&fixture),
                 "scenarios": "selection",
                 "bound": ["manifest", "prepared.words"]
             }
@@ -1446,7 +1447,7 @@ fn passing_differential_external_check_never_clears_behavioral_mismatch() {
         "checks": {
             "ext-diff": {
                 "kind": "differential",
-                "checker": port_checker_pin(&fixture),
+                "checker": target_checker_pin(&fixture),
                 "scenarios": "selection",
                 "bound": ["manifest", "baseline-set"]
             }
@@ -1454,7 +1455,7 @@ fn passing_differential_external_check_never_clears_behavioral_mismatch() {
     });
     approve_policy(&mut runtime, "textkit", &policy);
 
-    let words = fixture.out.join("python/textkit/words.py");
+    let words = fixture.workspace.join("python/textkit/words.py");
     let orig = fs::read_to_string(&words).unwrap();
     fs::write(
         &words,
@@ -1501,9 +1502,9 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
             "version": version,
             "hidden": 2,
             "checks": {
-                "port-check": {
-                    "kind": "x-port-check",
-                    "checker": port_checker_pin(&fixture),
+                "target-check": {
+                    "kind": "x-target-check",
+                    "checker": target_checker_pin(&fixture),
                     "scenarios": "selection",
                     "bound": ["manifest", "prepared.words"]
                 }
@@ -1532,7 +1533,7 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
             .event
             .reasons
             .iter()
-            .any(|r| r.starts_with("check \"port-check\" pins checker \"port-checker\" at ")),
+            .any(|r| r.starts_with("check \"target-check\" pins checker \"target-checker\" at ")),
         "{:?}",
         swapped_gate.event.reasons
     );
@@ -1556,7 +1557,7 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
     let tool = Tool::load(fixture.tools.join(TOOL).join(MANIFEST_FILE), TOOL.into()).unwrap();
     let target = tool.target(ToolSession {
         root: fixture.root.clone(),
-        out: fixture.out.clone(),
+        workspace: fixture.workspace.clone(),
         original: "original".into(),
         target: "rust-pyo3".into(),
     });
@@ -1664,7 +1665,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
         "checks": {
             "lint": {
                 "kind": "x-lint",
-                "checker": port_checker_pin(&fixture),
+                "checker": target_checker_pin(&fixture),
                 "scenarios": "selection",
                 "bound": ["prepared.words"]
             }
@@ -1678,7 +1679,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
     // Swap the approved command for one that always passes; its files stay untouched.
     let manifest_path = fixture.tools.join(TOOL).join(MANIFEST_FILE);
     let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
-    manifest["components"]["checkers"]["port-checker"]["command"] = json!([
+    manifest["components"]["checkers"]["target-checker"]["command"] = json!([
         "python3",
         "-c",
         "import sys; sys.stdin.read(); print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')"
@@ -1692,7 +1693,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
         gate.event
             .reasons
             .iter()
-            .any(|r| r.starts_with("check \"lint\" pins checker \"port-checker\" at ")),
+            .any(|r| r.starts_with("check \"lint\" pins checker \"target-checker\" at ")),
         "{:?}",
         gate.event.reasons
     );
@@ -1723,7 +1724,7 @@ fn runtime_checkers_and_context_expose_policy_accepted_identities() {
 
     let checkers = runtime.checkers().unwrap();
     assert_eq!(checkers.len(), 1);
-    assert_eq!(checkers[0].name, "port-checker");
+    assert_eq!(checkers[0].name, "target-checker");
     assert_eq!(checkers[0].version, "1.0.0");
     assert!(checkers[0].digest.starts_with("sha256:"));
 
@@ -1743,8 +1744,8 @@ fn runtime_checkers_and_context_expose_policy_accepted_identities() {
         "unit": "textkit",
         "version": 1,
         "checks": {
-            "port-check": {
-                "kind": "x-port-check",
+            "target-check": {
+                "kind": "x-target-check",
                 "checker": {
                     "name": from_ctx["name"],
                     "digest": from_ctx["digest"],
@@ -1766,7 +1767,7 @@ fn runtime_checkers_and_context_expose_policy_accepted_identities() {
     fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
 
     let err = runtime.context(unit("textkit")).unwrap_err();
-    assert_eq!(err.code, ErrorCode::RoleFailure);
+    assert_eq!(err.code, ErrorCode::SideFailure);
     assert_eq!(
         err.message,
         "A tool operation failed. See the user-facing ATA diagnostics."

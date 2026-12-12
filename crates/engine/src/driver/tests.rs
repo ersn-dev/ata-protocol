@@ -125,7 +125,7 @@ if mode not in ('eof', 'partial-eof'):
                 .unwrap();
         client
             .initialize(
-                "port",
+                "target",
                 dir.path(),
                 json!({}),
                 json!({}),
@@ -185,7 +185,7 @@ fn function_driver_preserves_deep_arguments_and_rejects_truncated_execution() {
     let mut client = Client::start(&mut python(&driver)).unwrap();
     client
         .initialize(
-            "port",
+            "target",
             root,
             json!({"module":"subject","import_root":"."}),
             json!({"files":{},"lock_files":{},"artifacts":{}}),
@@ -284,7 +284,7 @@ if mode == "hang":
             Duration::from_millis(1500),
         )?;
         client.initialize(
-            "port",
+            "target",
             dir,
             json!({}),
             json!({}),

@@ -1,12 +1,12 @@
-"""Run the original drafts service and each frozen port through the http-sequence driver.
+"""Run the original drafts service and each frozen target through the http-sequence driver.
 
-    python3 tools/http-drafts/run_ports.py [k p1 ...]
+    python3 tools/http-drafts/run_targets.py [k p1 ...]
 
 A tool-side smoke check, not the checker: this script drives the scenario pool step by step
 over `ata-driver-sequence/0` (as the engine does), runs the original twice to show its
 observations reproduce, and applies `contract.json` in the narrow form this tool needs
-(`must-change` at one status, `out-of-scope` headers) to list each port's differences. It exits
-1 when a port's differences are not the frozen ones from the P4 prereg. The kernel's verdict
+(`must-change` at one status, `out-of-scope` headers) to list each target's differences. It exits
+1 when a target's differences are not the frozen ones from the P4 prereg. The kernel's verdict
 comes from the real pipeline.
 """
 
@@ -120,7 +120,7 @@ def contract_view():
             scope = rule["selector"].get("scenario"), point
             excluded.setdefault(scope, set()).add(json.loads(path[len('$.result.ok{"headers"}{'):-1]))
         else:
-            raise ValueError(f"run_ports.py does not apply rule {rule}")
+            raise ValueError(f"run_targets.py does not apply rule {rule}")
     return expected, excluded
 
 
@@ -176,16 +176,16 @@ def mask_headers(observation, entries, shared, one_sided):
     ]}}}
 
 
-def differences(baseline, port):
+def differences(baseline, target):
     must_change, excluded = contract_view()
     diffs, failed = set(), set()
     for sid, points in baseline.items():
         name = NAMES[sid]
-        if isinstance(port[sid], str):
+        if isinstance(target[sid], str):
             failed.add(name)
             continue
         for point, observation in points.items():
-            want, got = fields(observation), fields(port[sid][point])
+            want, got = fields(observation), fields(target[sid][point])
             if (name, point) in must_change:
                 want["status"] = must_change[(name, point)]
             removed = {f"header:{name}" for name in excluded_headers(excluded, sid, point)}
@@ -195,15 +195,15 @@ def differences(baseline, port):
     return diffs, failed
 
 
-def main(ports):
-    ports = ports or list(EXPECTED)
-    unknown = [p for p in ports if p not in EXPECTED]
+def main(targets):
+    targets = targets or list(EXPECTED)
+    unknown = [p for p in targets if p not in EXPECTED]
     if unknown:
-        print(f"unknown ports: {unknown}", file=sys.stderr)
+        print(f"unknown targets: {unknown}", file=sys.stderr)
         return 2
     ok = True
     with tempfile.TemporaryDirectory() as temp:
-        root = os.path.join(temp, "repo")
+        root = os.path.join(temp, "project")
         stage.stage_original(root)
         baseline = run_side("original", root)
         failed = [NAMES[sid] for sid, points in baseline.items() if isinstance(points, str)]
@@ -212,14 +212,14 @@ def main(ports):
         print(f"original: {len(ALL_POINTS)} points, failures {failed or 'none'}, "
               f"reproduces {'yes' if reproduced else 'NO'}")
         ok = reproduced
-        for port in ports:
-            out = os.path.join(temp, f"out-{port}")
-            stage.stage_port(port, out)
-            got = differences(baseline, run_side("port", out))
-            verdict = "as frozen" if got == EXPECTED[port] else "UNEXPECTED"
-            ok &= got == EXPECTED[port]
+        for target in targets:
+            out = os.path.join(temp, f"out-{target}")
+            stage.stage_target(target, out)
+            got = differences(baseline, run_side("target", out))
+            verdict = "as frozen" if got == EXPECTED[target] else "UNEXPECTED"
+            ok &= got == EXPECTED[target]
             listed = ", ".join(f"{s}/{p}/{f}" for s, p, f in sorted(got[0])) or "-"
-            print(f"{port}: {verdict}; failed scenarios {sorted(got[1]) or '-'}; differences {listed}")
+            print(f"{target}: {verdict}; failed scenarios {sorted(got[1]) or '-'}; differences {listed}")
     return 0 if ok else 1
 
 

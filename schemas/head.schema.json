@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ata-protocol:schema:head:0",
-  "title": "ATA pinned log head, kept outside the repository",
+  "title": "ATA pinned log head, kept outside the project",
   "type": "object",
   "required": ["seq", "digest"],
   "properties": {

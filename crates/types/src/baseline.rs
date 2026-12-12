@@ -1,8 +1,8 @@
-//! Baseline sets: the source-only original evidence of one unit (ADR-019, provisional format).
+//! Baseline sets: the original-only evidence of one unit (ADR-019, provisional format).
 //!
 //! A baseline set binds the unit, the original side's opaque revision, the scenarios in
 //! recording order and exactly one original observation per declared `(scenario_id, point)`,
-//! ordered by scenario then point name. It contains no target, port or contract data.
+//! ordered by scenario then point name. It contains no target or contract data.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;

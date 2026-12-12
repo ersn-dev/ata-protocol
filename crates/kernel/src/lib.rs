@@ -19,7 +19,7 @@ use ata_types::compare::{Comparator, CompareReport, CompareRequest};
 use ata_types::contract::Contract;
 use ata_types::json::digest;
 use ata_types::policy::GatePolicy;
-use ata_types::protocol::{ComponentIdentity, Recording, RoleError, SourceRole, TargetRole};
+use ata_types::protocol::{ComponentIdentity, OriginalSide, Recording, SideError, TargetSide};
 use ata_types::scenario::Scenario;
 use ata_types::state::{
     Action, Decision, DiscoverEvent, Event, GateEvent, Proposal, RecordEntry, RecordEvent, Session,
@@ -61,10 +61,10 @@ impl<F: Fn() -> String> Clock for F {
     }
 }
 
-/// Synchronous kernel over installed roles, comparison, storage, and a clock.
+/// Synchronous kernel over installed sides, comparison, storage, and a clock.
 pub struct Kernel {
-    source: Box<dyn SourceRole>,
-    target: Box<dyn TargetRole>,
+    original: Box<dyn OriginalSide>,
+    target: Box<dyn TargetSide>,
     comparator: Box<dyn Comparator>,
     store: Box<dyn Store>,
     clock: Box<dyn Clock>,
@@ -72,16 +72,16 @@ pub struct Kernel {
 }
 
 impl Kernel {
-    /// Construct with roles already bound to the repository and selected target workspace.
+    /// Construct with sides already bound to the project and selected target workspace.
     pub fn new(
-        source: Box<dyn SourceRole>,
-        target: Box<dyn TargetRole>,
+        original: Box<dyn OriginalSide>,
+        target: Box<dyn TargetSide>,
         comparator: Box<dyn Comparator>,
         store: Box<dyn Store>,
         clock: Box<dyn Clock>,
     ) -> Self {
         Self {
-            source,
+            original,
             target,
             comparator,
             store,
@@ -92,14 +92,14 @@ impl Kernel {
 
     /// Construct an agent-channel kernel already bound to review guards and projections.
     pub fn new_agent(
-        source: Box<dyn SourceRole>,
-        target: Box<dyn TargetRole>,
+        original: Box<dyn OriginalSide>,
+        target: Box<dyn TargetSide>,
         comparator: Box<dyn Comparator>,
         store: Box<dyn Store>,
         clock: Box<dyn Clock>,
     ) -> Self {
         Self {
-            source,
+            original,
             target,
             comparator,
             store,
@@ -111,7 +111,7 @@ impl Kernel {
     pub fn checkers(&self) -> Result<Vec<ComponentIdentity>, ApiError> {
         self.target
             .checkers()
-            .map_err(|err| role("target.checkers", err))
+            .map_err(|err| side_failure("target.checkers", err))
     }
 
     fn compare_in<T>(
@@ -158,7 +158,7 @@ impl Kernel {
         let revision = self
             .target
             .prepare(unit.to_owned())
-            .map_err(|err| role("target.prepare", err))?;
+            .map_err(|err| side_failure("target.prepare", err))?;
         let metadata = metadata(baseline.as_ref(), &contract, &revision);
         let hidden_filter = match &hidden {
             AgentHidden::Partitioned(ids) => ids.clone(),
@@ -175,7 +175,7 @@ impl Kernel {
         );
         outcome
             .status
-            .map_err(|err| error(ErrorCode::RoleFailure, err))?;
+            .map_err(|err| error(ErrorCode::SideFailure, err))?;
         let report = match hidden {
             AgentHidden::None | AgentHidden::Partitioned(_) => outcome.visible_report,
             AgentHidden::Unpartitioned => CompareReport {
@@ -242,13 +242,13 @@ impl Kernel {
     ) -> Result<Vec<BaselineSet>, ApiError> {
         let expected = units.clone();
         let recordings = self
-            .source
+            .original
             .record(units)
-            .map_err(|err| role("source.record", err))?;
+            .map_err(|err| side_failure("original.record", err))?;
         if recordings.len() != expected.len() {
             return Err(error(
-                ErrorCode::RoleFailure,
-                "source.record did not return one recording per unit",
+                ErrorCode::SideFailure,
+                "original.record did not return one recording per unit",
             ));
         }
         recordings
@@ -263,31 +263,31 @@ impl Kernel {
                 } = recording;
                 if recorded != unit {
                     return Err(error(
-                        ErrorCode::RoleFailure,
-                        format!("source.record returned {recorded:?}, expected {unit:?}"),
+                        ErrorCode::SideFailure,
+                        format!("original.record returned {recorded:?}, expected {unit:?}"),
                     ));
                 }
                 if let Some(records) = replay_records.as_deref_mut() {
                     *records = Some(record_text(&mut reply).map_err(|err| {
                         error(
-                            ErrorCode::RoleFailure,
+                            ErrorCode::SideFailure,
                             format!("invalid original replay record: {err}"),
                         )
                     })?);
                 }
-                // Stored baselines revalidate scenario ids while decoding. Role-supplied
+                // Stored baselines revalidate scenario ids while decoding. Side-supplied
                 // scenarios can be mutated after decoding, so recheck before using them.
                 for scenario in &mut scenarios {
                     let canonical = Scenario::from_body(std::mem::take(&mut scenario.body))
                         .map_err(|err| {
                             error(
-                                ErrorCode::RoleFailure,
+                                ErrorCode::SideFailure,
                                 format!("invalid original scenario: {err}"),
                             )
                         })?;
                     if canonical.scenario_id != scenario.scenario_id {
                         return Err(error(
-                            ErrorCode::RoleFailure,
+                            ErrorCode::SideFailure,
                             format!(
                                 "original scenario {} does not match its body digest",
                                 scenario.scenario_id
@@ -298,7 +298,7 @@ impl Kernel {
                 }
                 self.check_observes(&scenarios)?;
                 plan::build_baseline(unit, revision, scenarios, reply)
-                    .map_err(|err| error(ErrorCode::RoleFailure, err))
+                    .map_err(|err| error(ErrorCode::SideFailure, err))
             })
             .collect()
     }
@@ -327,7 +327,7 @@ impl Kernel {
         verification_context(
             unit,
             session,
-            self.source.identity(),
+            self.original.identity(),
             self.target.identity(),
         )
     }
@@ -361,7 +361,7 @@ impl Kernel {
                 match records {
                     Ok((full, public)) => (Ok(()), full, public, Some(reply)),
                     Err(err) => (
-                        Err(format!("invalid port replay record: {err}")),
+                        Err(format!("invalid target replay record: {err}")),
                         None,
                         None,
                         None,
@@ -461,7 +461,7 @@ impl Kernel {
                     Ok(_) => reason(format_args!("target revision changed since gate")),
                     Err(err) => reason(format_args!(
                         "{}: target.revision: {}",
-                        ErrorCode::RoleFailure.as_str(),
+                        ErrorCode::SideFailure.as_str(),
                         err.message
                     )),
                 }
@@ -484,12 +484,12 @@ impl Kernel {
         if agent_only && !gate.is_some_and(|(_, gate)| gate.passed) {
             return UnitStatus::Recorded;
         }
-        match self.source.revision(unit.to_owned()) {
+        match self.original.revision(unit.to_owned()) {
             Ok(revision) if revision == baseline.revision => {}
             Ok(_) => reason(format_args!("stale original revision")),
             Err(err) => reason(format_args!(
-                "{}: source.revision: {}",
-                ErrorCode::RoleFailure.as_str(),
+                "{}: original.revision: {}",
+                ErrorCode::SideFailure.as_str(),
                 err.message
             )),
         }
@@ -516,7 +516,7 @@ impl Kernel {
                 {
                     reason(format_args!("policy changed since gate"));
                 }
-                if gate.source_revision.as_deref() != Some(&baseline.revision) {
+                if gate.original_revision.as_deref() != Some(&baseline.revision) {
                     reason(format_args!("original revision changed since gate"));
                 }
                 if let Err(detail) = ctx.gate_evidence(gate) {
@@ -530,7 +530,7 @@ impl Kernel {
                     Ok(_) => reason(format_args!("target revision changed since gate")),
                     Err(err) => reason(format_args!(
                         "{}: target.revision: {}",
-                        ErrorCode::RoleFailure.as_str(),
+                        ErrorCode::SideFailure.as_str(),
                         err.message
                     )),
                 }
@@ -546,7 +546,7 @@ impl Kernel {
 impl KernelApi for Kernel {
     fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError> {
         let mut tx = self.store.lock()?;
-        let session = tx.initialize(request.original, request.target, request.out)?;
+        let session = tx.initialize(request.original, request.target, request.workspace)?;
         Ok(InitResponse { session })
     }
 
@@ -555,17 +555,17 @@ impl KernelApi for Kernel {
         ctx.require_trusted()?;
         self.require_agent_work(&ctx, |_| true)?;
         let units = self
-            .source
+            .original
             .discover()
-            .map_err(|err| role("source.discover", err))?;
+            .map_err(|err| side_failure("original.discover", err))?;
         let mut distinct = BTreeSet::new();
         if let Some(repeated) = units
             .iter()
             .find(|unit| unit.is_empty() || !distinct.insert(*unit))
         {
             return Err(error(
-                ErrorCode::RoleFailure,
-                format!("source.discover returned an empty or repeated unit {repeated:?}"),
+                ErrorCode::SideFailure,
+                format!("original.discover returned an empty or repeated unit {repeated:?}"),
             ));
         }
         let event = DiscoverEvent {
@@ -720,7 +720,7 @@ impl KernelApi for Kernel {
         let files = self
             .target
             .files(request.unit)
-            .map_err(|err| role("target.files", err))?;
+            .map_err(|err| side_failure("target.files", err))?;
         Ok(FilesResponse { files })
     }
 
@@ -902,7 +902,7 @@ impl KernelApi for Kernel {
                 baseline: None,
                 contract: None,
                 policy: None,
-                source_revision: None,
+                original_revision: None,
                 target_revision: None,
                 plan: None,
                 observations: None,
@@ -1046,6 +1046,6 @@ fn unverifiable_history() -> ApiError {
     )
 }
 
-fn role(method: &str, err: RoleError) -> ApiError {
-    error(ErrorCode::RoleFailure, format!("{method}: {}", err.message))
+fn side_failure(method: &str, err: SideError) -> ApiError {
+    error(ErrorCode::SideFailure, format!("{method}: {}", err.message))
 }

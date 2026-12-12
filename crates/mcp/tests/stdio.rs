@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use ata_testkit::{INC_PROGRAM, fake_repo, install_test_tool};
+use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::{
     api::InitRequest,
     json::{canonical_json, digest},
@@ -18,7 +18,7 @@ use ata_types::{
 use serde_json::{Value as Json, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ata-mcp");
-const INIT_REPO_ENV: &str = "ATA_MCP_TEST_INIT_REPO";
+const INIT_PROJECT_ENV: &str = "ATA_MCP_TEST_INIT_PROJECT";
 
 struct Client {
     child: Child,
@@ -142,10 +142,10 @@ fn rejects_duplicate_json_members_without_losing_framing() {
     assert_eq!(client.request("ping", json!({}))["result"], json!({}));
 }
 
-fn init_via_user_channel(repo: &Path, tool: &Path, data_home: &Path) {
+fn init_via_user_channel(project: &Path, tool: &Path, data_home: &Path) {
     let status = Command::new(env::current_exe().unwrap())
         .args(["--exact", "migrates_through_proposal_but_never_approves_it"])
-        .env(INIT_REPO_ENV, repo)
+        .env(INIT_PROJECT_ENV, project)
         .env("ATA_TOOL_PATH", tool)
         .env("XDG_DATA_HOME", data_home)
         .status()
@@ -156,9 +156,9 @@ fn init_via_user_channel(repo: &Path, tool: &Path, data_home: &Path) {
 #[test]
 fn migrates_through_proposal_but_never_approves_it() {
     // Only the isolated child re-exec reads environment overrides to initialize via the user channel.
-    if let Some(repo) = env::var_os(INIT_REPO_ENV) {
+    if let Some(project) = env::var_os(INIT_PROJECT_ENV) {
         ata_runtime::init(
-            PathBuf::from(repo),
+            PathBuf::from(project),
             InitRequest {
                 original: SideBinding {
                     tool: "inc-fixture".into(),
@@ -166,24 +166,24 @@ fn migrates_through_proposal_but_never_approves_it() {
                 },
                 target: SideBinding {
                     tool: "inc-fixture".into(),
-                    side: "port".into(),
+                    side: "target".into(),
                 },
-                out: "port".into(),
+                workspace: "migrated".into(),
             },
         )
         .unwrap();
         return;
     }
 
-    let repo = fake_repo(INC_PROGRAM);
+    let project = fake_project(INC_PROGRAM);
     let environment = tempfile::tempdir().unwrap();
     let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
     let deliveries = environment.path().join("context.jsonl");
     let data_home = environment.path().join("data");
     let mut client = Client::spawn(
         Command::new(BIN)
-            .arg("--repo")
-            .arg(repo.path())
+            .arg("--project")
+            .arg(project.path())
             .current_dir(environment.path())
             .env("ATA_TOOL_PATH", &tool)
             .env("ATA_CONTEXT_DELIVERY_LOG", &deliveries)
@@ -220,8 +220,8 @@ fn migrates_through_proposal_but_never_approves_it() {
             "name": "ata_init",
             "arguments": {
                 "original": {"tool": "inc-fixture", "side": "original"},
-                "target": {"tool": "inc-fixture", "side": "port"},
-                "out": "port",
+                "target": {"tool": "inc-fixture", "side": "target"},
+                "workspace": "migrated",
             },
         }),
     );
@@ -235,10 +235,10 @@ fn migrates_through_proposal_but_never_approves_it() {
 
     let error = client.tool("ata_status", json!({}), true);
     assert_eq!(error["code"], "no_session");
-    assert!(!repo.path().join(".ata").exists());
+    assert!(!project.path().join(".ata").exists());
 
     // Initialize via the local user channel in a clean child process.
-    init_via_user_channel(repo.path(), &tool, &data_home);
+    init_via_user_channel(project.path(), &tool, &data_home);
 
     let discovery = client.tool("ata_discover", json!({}), false);
     assert_eq!(discovery["units"][0], "inc");
@@ -246,9 +246,9 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert_eq!(record["recorded"][0]["unit"], "inc");
 
     let files = client.tool("ata_files", json!({"unit":"inc"}), false);
-    let target = repo
+    let target = project
         .path()
-        .join("port")
+        .join("migrated")
         .join(files["files"][0].as_str().unwrap());
     assert!(target.is_file());
     fs::write(&target, "def inc(n):\n    return n + 2\n").unwrap();
@@ -354,15 +354,15 @@ fn migrates_through_proposal_but_never_approves_it() {
 
 #[test]
 fn unwritable_delivery_log_warns_without_aborting_server() {
-    let repo = fake_repo(INC_PROGRAM);
+    let project = fake_project(INC_PROGRAM);
     let environment = tempfile::tempdir().unwrap();
     let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
     let data_home = environment.path().join("data");
-    init_via_user_channel(repo.path(), &tool, &data_home);
+    init_via_user_channel(project.path(), &tool, &data_home);
     let mut client = Client::spawn(
         Command::new(BIN)
-            .arg("--repo")
-            .arg(repo.path())
+            .arg("--project")
+            .arg(project.path())
             .current_dir(environment.path())
             .env("ATA_TOOL_PATH", &tool)
             .env("ATA_CONTEXT_DELIVERY_LOG", environment.path())
@@ -445,16 +445,16 @@ fn handles_unterminated_and_truncated_final_lines_at_eof() {
 
 #[test]
 fn delivery_log_ignores_non_context_and_error_context_replies() {
-    let repo = fake_repo(INC_PROGRAM);
+    let project = fake_project(INC_PROGRAM);
     let environment = tempfile::tempdir().unwrap();
     let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
     let data_home = environment.path().join("data");
     let deliveries = environment.path().join("delivery.jsonl");
-    init_via_user_channel(repo.path(), &tool, &data_home);
+    init_via_user_channel(project.path(), &tool, &data_home);
     let mut client = Client::spawn(
         Command::new(BIN)
-            .arg("--repo")
-            .arg(repo.path())
+            .arg("--project")
+            .arg(project.path())
             .current_dir(environment.path())
             .env("ATA_TOOL_PATH", &tool)
             .env("ATA_CONTEXT_DELIVERY_LOG", &deliveries)
@@ -473,18 +473,18 @@ fn delivery_log_ignores_non_context_and_error_context_replies() {
 }
 
 #[test]
-fn serves_multiple_enrolled_repos_without_pinned_flag() {
-    let repo_a = fake_repo(INC_PROGRAM);
-    let repo_b = fake_repo(INC_PROGRAM);
+fn serves_multiple_enrolled_projects_without_pinned_flag() {
+    let project_a = fake_project(INC_PROGRAM);
+    let project_b = fake_project(INC_PROGRAM);
     let environment = tempfile::tempdir().unwrap();
     let tool = install_test_tool(environment.path().join("inc-fixture"), &[1], &["result"]);
     let data_home = environment.path().join("data");
-    init_via_user_channel(repo_a.path(), &tool, &data_home);
-    init_via_user_channel(repo_b.path(), &tool, &data_home);
+    init_via_user_channel(project_a.path(), &tool, &data_home);
+    init_via_user_channel(project_b.path(), &tool, &data_home);
 
     let mut client = Client::spawn(
         Command::new(BIN)
-            .current_dir(repo_a.path())
+            .current_dir(project_a.path())
             .env("ATA_TOOL_PATH", &tool)
             .env("XDG_DATA_HOME", &data_home),
     );
@@ -492,36 +492,39 @@ fn serves_multiple_enrolled_repos_without_pinned_flag() {
 
     let list = client.request("tools/list", json!({}));
     for tool in list["result"]["tools"].as_array().unwrap() {
-        assert_eq!(tool["inputSchema"]["properties"]["repo"]["type"], "string");
+        assert_eq!(
+            tool["inputSchema"]["properties"]["project"]["type"],
+            "string"
+        );
     }
 
-    // Default CWD selects repo_a.
+    // Default CWD selects project_a.
     let disc_a = client.tool("ata_discover", json!({}), false);
     assert_eq!(disc_a["units"][0], "inc");
 
-    // Explicit `repo` selects repo_b without restarting ata-mcp.
-    let repo_b_str = repo_b.path().to_str().unwrap();
-    let disc_b = client.tool("ata_discover", json!({"repo": repo_b_str}), false);
+    // Explicit `project` selects project_b without restarting ata-mcp.
+    let project_b_str = project_b.path().to_str().unwrap();
+    let disc_b = client.tool("ata_discover", json!({"project": project_b_str}), false);
     assert_eq!(disc_b["units"][0], "inc");
-    let rec_b = client.tool("ata_record", json!({"repo": repo_b_str}), false);
+    let rec_b = client.tool("ata_record", json!({"project": project_b_str}), false);
     assert_eq!(rec_b["recorded"][0]["unit"], "inc");
 
-    // State remains strictly isolated per repository.
+    // State remains strictly isolated per project.
     let status_a = client.tool("ata_status", json!({}), false);
     assert_eq!(status_a["units"][0]["status"], "discovered");
-    let status_b = client.tool("ata_status", json!({"repo": repo_b_str}), false);
+    let status_b = client.tool("ata_status", json!({"project": project_b_str}), false);
     assert_eq!(status_b["units"][0]["status"], "recorded");
 
-    // Explicit path back to repo_a works as well.
-    let repo_a_str = repo_a.path().to_str().unwrap();
-    let rec_a = client.tool("ata_record", json!({"repo": repo_a_str}), false);
+    // Explicit path back to project_a works as well.
+    let project_a_str = project_a.path().to_str().unwrap();
+    let rec_a = client.tool("ata_record", json!({"project": project_a_str}), false);
     assert_eq!(rec_a["recorded"][0]["unit"], "inc");
-    let status_a = client.tool("ata_status", json!({"repo": repo_a_str}), false);
+    let status_a = client.tool("ata_status", json!({"project": project_a_str}), false);
     assert_eq!(status_a["units"][0]["status"], "recorded");
 }
 
 #[test]
-fn rejects_uninitialized_traversal_and_pinned_repo_override() {
+fn rejects_uninitialized_traversal_and_pinned_project_override() {
     let workspace = tempfile::tempdir().unwrap();
     let enrolled_dir = workspace.path().join("enrolled");
     let other_enrolled_dir = workspace.path().join("other-enrolled");
@@ -547,7 +550,7 @@ fn rejects_uninitialized_traversal_and_pinned_repo_override() {
 
     let uninit_err = dynamic.tool(
         "ata_status",
-        json!({"repo": uninit_dir.to_str().unwrap()}),
+        json!({"project": uninit_dir.to_str().unwrap()}),
         true,
     );
     assert_eq!(uninit_err["code"], "no_session");
@@ -560,7 +563,11 @@ fn rejects_uninitialized_traversal_and_pinned_repo_override() {
     );
 
     // Relative path traversal to existing unenrolled sibling.
-    let sibling_err = dynamic.tool("ata_status", json!({"repo": "../uninit-secret-name"}), true);
+    let sibling_err = dynamic.tool(
+        "ata_status",
+        json!({"project": "../uninit-secret-name"}),
+        true,
+    );
     assert_eq!(sibling_err["code"], "no_session");
     assert!(!uninit_dir.join(".ata").exists());
     assert!(
@@ -573,7 +580,7 @@ fn rejects_uninitialized_traversal_and_pinned_repo_override() {
     // Relative path traversal to nonexistent path.
     let missing_err = dynamic.tool(
         "ata_status",
-        json!({"repo": "../../ata-nonexistent-secret-target"}),
+        json!({"project": "../../ata-nonexistent-secret-target"}),
         true,
     );
     assert_eq!(missing_err["code"], "storage_failure");
@@ -584,14 +591,14 @@ fn rejects_uninitialized_traversal_and_pinned_repo_override() {
             .contains("ata-nonexistent-secret-target")
     );
 
-    // Empty repo argument.
-    let empty_err = dynamic.tool("ata_status", json!({"repo": ""}), true);
+    // Empty project argument.
+    let empty_err = dynamic.tool("ata_status", json!({"project": ""}), true);
     assert_eq!(empty_err["code"], "invalid_request");
 
-    // 2. Pinned mode (`--repo`) strictly refuses `repo` overrides.
+    // 2. Pinned mode (`--project`) strictly refuses `project` overrides.
     let mut pinned = Client::spawn(
         Command::new(BIN)
-            .arg("--repo")
+            .arg("--project")
             .arg(&enrolled_dir)
             .current_dir(workspace.path())
             .env("ATA_TOOL_PATH", &tool)
@@ -601,12 +608,12 @@ fn rejects_uninitialized_traversal_and_pinned_repo_override() {
 
     let list = pinned.request("tools/list", json!({}));
     for tool in list["result"]["tools"].as_array().unwrap() {
-        assert!(tool["inputSchema"]["properties"].get("repo").is_none());
+        assert!(tool["inputSchema"]["properties"].get("project").is_none());
     }
 
     let override_err = pinned.tool(
         "ata_status",
-        json!({"repo": other_enrolled_dir.to_str().unwrap()}),
+        json!({"project": other_enrolled_dir.to_str().unwrap()}),
         true,
     );
     assert_eq!(override_err["code"], "invalid_request");
@@ -614,7 +621,7 @@ fn rejects_uninitialized_traversal_and_pinned_repo_override() {
     assert!(!msg.contains(enrolled_dir.to_str().unwrap()), "{msg}");
     assert!(!msg.contains(other_enrolled_dir.to_str().unwrap()), "{msg}");
 
-    // Without `repo`, the pinned repository continues to work normally.
+    // Without `project`, the pinned project continues to work normally.
     let status = pinned.tool("ata_status", json!({}), false);
     assert_eq!(status["units"], json!([]));
 }

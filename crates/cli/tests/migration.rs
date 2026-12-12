@@ -6,7 +6,7 @@ use std::{
     process::{Command, Output},
 };
 
-use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_repo, install_test_tool};
+use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_project, install_test_tool};
 use ata_types::{
     api::{DecideRequest, ProposalRequest},
     json::{canonical_json, parse_strict, serde_json::Value},
@@ -14,26 +14,26 @@ use ata_types::{
 use tempfile::TempDir;
 
 struct Fixture {
-    repo: TempDir,
+    project: TempDir,
     config: TempDir,
     tool_dir: PathBuf,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let repo = fake_repo(INC_PROGRAM);
+        let project = fake_project(INC_PROGRAM);
         let config = tempfile::tempdir().unwrap();
         let tool_dir =
             install_test_tool(config.path().join("inc-fixture"), &[1, 2, -1], &["result"]);
         Self {
-            repo,
+            project,
             config,
             tool_dir,
         }
     }
 
     fn root(&self) -> &Path {
-        self.repo.path()
+        self.project.path()
     }
 
     fn command(&self, path: impl AsRef<Path>) -> Command {
@@ -66,13 +66,13 @@ impl Fixture {
                 "--original",
                 "inc-fixture:original",
                 "--target",
-                "inc-fixture:port",
-                "--out",
-                "port",
+                "inc-fixture:target",
+                "--workspace",
+                "migrated",
             ],
             0,
         );
-        assert_eq!(response["session"]["out"], "port");
+        assert_eq!(response["session"]["workspace"], "migrated");
     }
 
     fn files(&self) -> PathBuf {
@@ -82,7 +82,7 @@ impl Fixture {
         assert_eq!(recorded["recorded"][0]["unit"], "inc");
         let response = self.json(&["files", "inc"], 0);
         self.root()
-            .join("port")
+            .join("migrated")
             .join(response["files"][0].as_str().unwrap())
     }
 }
@@ -108,40 +108,40 @@ fn read_json(output: &[u8]) -> Value {
 fn rejects_invalid_selectors_and_workspaces() {
     let fixture = Fixture::new();
     assert_eq!(fixture.json(&["status"], 2)["code"], "no_session");
-    for (source, target, out, detail) in [
+    for (original, target, workspace, detail) in [
         (
             "../inc-fixture:original",
-            "inc-fixture:port",
-            "port",
+            "inc-fixture:target",
+            "migrated",
             "original tool",
         ),
         (
             "not-installed:original",
-            "inc-fixture:../port",
-            "port",
+            "inc-fixture:../target",
+            "migrated",
             "target side",
         ),
         (
             "inc-fixture:original",
-            "inc-fixture:port",
-            "port/../other",
-            "repository-relative",
+            "inc-fixture:target",
+            "migrated/../other",
+            "project-relative",
         ),
         (
             "inc-fixture:original",
-            "inc-fixture:port",
+            "inc-fixture:target",
             ".",
             "outside .ata",
         ),
         (
             "inc-fixture:original",
-            "inc-fixture:port",
+            "inc-fixture:target",
             ".ata/attestations",
             "outside .ata",
         ),
         (
             "inc-fixture:original",
-            "inc-fixture:port",
+            "inc-fixture:target",
             "src/subject.py",
             "not a directory",
         ),
@@ -150,11 +150,11 @@ fn rejects_invalid_selectors_and_workspaces() {
             &[
                 "init",
                 "--original",
-                source,
+                original,
                 "--target",
                 target,
-                "--out",
-                out,
+                "--workspace",
+                workspace,
             ],
             2,
         );
@@ -169,7 +169,7 @@ fn rejects_invalid_selectors_and_workspaces() {
     fixture.init();
     let path = fixture.root().join(".ata/session.json");
     let mut session = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
-    session["target"]["role"] = Value::from("../port");
+    session["target"]["side"] = Value::from("../target");
     fs::write(path, canonical_json(&session).unwrap()).unwrap();
     assert_eq!(fixture.json(&["status"], 2)["code"], "invalid_state_file");
 }
@@ -189,8 +189,8 @@ fn resolves_symlinks_at_init_and_reopen() {
                 "--original",
                 "inc-fixture:original",
                 "--target",
-                "inc-fixture:port",
-                "--out",
+                "inc-fixture:target",
+                "--workspace",
                 path,
             ],
             code,
@@ -200,20 +200,20 @@ fn resolves_symlinks_at_init_and_reopen() {
     symlink(outside.path(), root.join("outside")).unwrap();
     symlink(outside.path().join("missing"), root.join("dangling")).unwrap();
     symlink(root.join(".ata"), root.join("state")).unwrap();
-    for out in ["outside/nested", "dangling/nested", "state/nested"] {
-        assert_eq!(init(out, 2)["code"], "invalid_request");
+    for workspace in ["outside/nested", "dangling/nested", "state/nested"] {
+        assert_eq!(init(workspace, 2)["code"], "invalid_request");
     }
     fs::create_dir(root.join("inside")).unwrap();
-    symlink(root.join("inside"), root.join("port")).unwrap();
-    init("port/new/work", 0);
+    symlink(root.join("inside"), root.join("migrated")).unwrap();
+    init("migrated/new/work", 0);
     fixture.json(&["discover"], 0);
     let files = fixture.json(&["files", "inc"], 0);
     let file = files["files"][0].as_str().unwrap();
     assert!(root.join("inside/new/work").join(file).is_file());
 
     // A saved session may become invalid without changing session.json itself.
-    fs::remove_file(root.join("port")).unwrap();
-    symlink(outside.path(), root.join("port")).unwrap();
+    fs::remove_file(root.join("migrated")).unwrap();
+    symlink(outside.path(), root.join("migrated")).unwrap();
     assert_eq!(
         fixture.json(&["files", "inc"], 2)["code"],
         "invalid_state_file"
@@ -245,9 +245,9 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
 
     let fixture = Fixture::new();
     fixture.init();
-    let port = fixture.files();
+    let target = fixture.files();
     fs::write(
-        port,
+        target,
         INC_PROGRAM.replace("return n + 1", "return 8 if n == 1 else n + 1"),
     )
     .unwrap();

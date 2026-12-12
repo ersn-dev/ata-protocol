@@ -24,7 +24,7 @@ CROSS_TARGETS = [
     "aarch64-apple-darwin",
 ]
 PYTHON_SUITES = ["drivers/python-function/tests", "drivers/http-sequence/tests", "tools/h12-harness"]
-GO_MODULES = ["tools/textkit-go/driver", "crates/testkit/fixtures/textkit-go-port"]
+GO_MODULES = ["tools/textkit-go/driver", "crates/testkit/fixtures/textkit-go-target"]
 
 
 def run(*argv):

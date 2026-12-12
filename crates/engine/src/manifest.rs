@@ -42,7 +42,7 @@ pub(crate) struct Manifest {
     plan: Option<Operation>,
     context: Option<Operation>,
     pub(crate) original: Driver,
-    pub(crate) port: Driver,
+    pub(crate) target: Driver,
     /// The selected scenario engine; `None` runs the built-in exchange.
     pub(crate) engine: Option<Engine>,
     checkers: BTreeMap<String, Checker>,
@@ -69,9 +69,9 @@ pub(crate) struct Driver {
     command: Argv,
     /// Implementation and input `files` keys; their bytes bind the side's revision.
     files: BTreeSet<String>,
-    /// Input `lock_files` keys; on the original side their bytes bind the source revision.
+    /// Input `lock_files` keys; on the original side their bytes bind the original revision.
     locks: BTreeSet<String>,
-    /// Input prepared `artifacts` keys, resolved after `prepare` (port side only).
+    /// Input prepared `artifacts` keys, resolved after `prepare` (target side only).
     artifacts: BTreeSet<String>,
     pub(crate) slots: Json,
     /// `initialize` bindings: resolved `files` and `lock_files`; `artifacts` are added at launch.
@@ -110,10 +110,10 @@ pub(crate) struct Checker {
 
 type Bindings = BTreeMap<String, PathBuf>;
 
-/// Validated `prepare` operation output: workspace-relative artifacts and optional `port_artifact`.
+/// Validated `prepare` operation output: workspace-relative artifacts and optional `target_artifact`.
 pub(crate) struct PreparedOutput {
     pub(crate) artifacts: Bindings,
-    pub(crate) port_artifact: Option<String>,
+    pub(crate) target_artifact: Option<String>,
 }
 
 impl Manifest {
@@ -190,14 +190,14 @@ impl Manifest {
             )?),
             _ => return Err("components.x-engines and components.x-engine occur together".into()),
         };
-        let drivers = wire::fields(&components["drivers"], &["original", "port"], &[], true)?;
+        let drivers = wire::fields(&components["drivers"], &["original", "target"], &[], true)?;
         let original = Driver::read(&drivers["original"], &directory, &files, &locks)
             .map_err(|err| format!("original driver: {err}"))?;
         if !original.artifacts.is_empty() {
             return Err("original driver: inputs cannot name prepared artifacts".into());
         }
-        let port = Driver::read(&drivers["port"], &directory, &files, &locks)
-            .map_err(|err| format!("port driver: {err}"))?;
+        let target = Driver::read(&drivers["target"], &directory, &files, &locks)
+            .map_err(|err| format!("target driver: {err}"))?;
         let originals = fields
             .get("x-original-files")
             .map(|value| bindings(value, None))
@@ -228,7 +228,7 @@ impl Manifest {
             plan,
             context,
             original,
-            port,
+            target,
             engine,
             checkers,
             files,
@@ -397,8 +397,8 @@ impl Manifest {
         Ok((argv, utf8(self.directory.as_os_str())?))
     }
 
-    /// The driver's `initialize` bindings, with its input artifacts resolved in `out`.
-    /// Only the port side has prepared artifacts; the original driver cannot declare any.
+    /// The driver's `initialize` bindings, with its input artifacts resolved in the workspace.
+    /// Only the target side has prepared artifacts; the original driver cannot declare any.
     pub(crate) fn driver_bindings(
         &self,
         driver: &Driver,
@@ -408,8 +408,9 @@ impl Manifest {
         if driver.artifacts.is_empty() {
             return Ok(bindings);
         }
-        let (out, prepared) = prepared.ok_or("driver input artifacts need a prepared port")?;
-        let base = canonicalize(out)?;
+        let (workspace, prepared) =
+            prepared.ok_or("driver input artifacts need a prepared target")?;
+        let base = canonicalize(workspace)?;
         for key in &driver.artifacts {
             let path = resolve_prepared_artifact(&base, prepared, key)?;
             if !path.is_file() {
@@ -433,9 +434,9 @@ impl Manifest {
         Ok(())
     }
 
-    /// The baseline's source revision: original-side inputs only (tool protocol §5.3). No
-    /// manifest digest or port-side binding enters it, so port edits leave baselines valid.
-    pub(crate) fn source_revision(&self, root: &Path, pool: &[u8]) -> Result<String, String> {
+    /// The baseline's original revision: original-side inputs only (tool protocol §5.3). No
+    /// manifest digest or target-side binding enters it, so target edits leave baselines valid.
+    pub(crate) fn original_revision(&self, root: &Path, pool: &[u8]) -> Result<String, String> {
         let mut original = BTreeMap::new();
         hash_bindings(&mut original, &self.originals, Some(root), "original.")?;
         for key in &self.original.files {
@@ -459,25 +460,25 @@ impl Manifest {
 
     pub(crate) fn target_revision(
         &self,
-        out: &Path,
+        workspace: &Path,
         prepared: &PreparedOutput,
     ) -> Result<String, String> {
         let mut bound = BTreeMap::new();
         hash_bindings(&mut bound, &self.files, None, "file.")?;
         hash_bindings(&mut bound, &self.locks, None, "lock.")?;
-        let base = canonicalize(out)?;
+        let base = canonicalize(workspace)?;
         for key in prepared.artifacts.keys() {
             let path = resolve_prepared_artifact(&base, prepared, key)?;
             bound.insert(format!("prepared.{key}"), byte_digest(&path)?);
         }
-        if let Some(key) = &prepared.port_artifact {
+        if let Some(key) = &prepared.target_artifact {
             let digest = bound
                 .get(&format!("prepared.{key}"))
                 .cloned()
                 .ok_or_else(|| {
-                    format!("prepare port_artifact {key:?} does not name a prepared artifact")
+                    format!("prepare target_artifact {key:?} does not name a prepared artifact")
                 })?;
-            bound.insert("port-artifact".into(), digest);
+            bound.insert("target-artifact".into(), digest);
         }
         wire::json_digest(
             &json!({"engine":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact-paths":prepared.artifacts}),
@@ -495,7 +496,7 @@ impl Manifest {
     pub(crate) fn run_checker(
         &self,
         unit: &str,
-        out: &Path,
+        workspace: &Path,
         prepared: &PreparedOutput,
         request: &CheckerCheckRequest,
     ) -> Result<EvidenceItem, String> {
@@ -511,7 +512,7 @@ impl Manifest {
             .get(&request.checker)
             .ok_or_else(|| format!("unknown checker {:?}", request.checker))?;
         let checker_id = checker.identity(&self.files)?;
-        let base = canonicalize(out)?;
+        let base = canonicalize(workspace)?;
 
         let mut bound_files = Map::new();
         for key in checker.files.iter().chain(&checker.input_files) {
@@ -609,11 +610,10 @@ impl Manifest {
             let digest = match key.as_str() {
                 "manifest" => self.canonical_digest.clone(),
                 "scenario-pool" => byte_digest(&self.pool(unit)?)?,
-                "port-artifact" => {
-                    let artifact = prepared
-                        .port_artifact
-                        .as_deref()
-                        .ok_or("missing prepared port_artifact for binding \"port-artifact\"")?;
+                "target-artifact" => {
+                    let artifact = prepared.target_artifact.as_deref().ok_or(
+                        "missing prepared target_artifact for binding \"target-artifact\"",
+                    )?;
                     let path = resolve_prepared_artifact(base, prepared, artifact)?;
                     byte_digest(&path)?
                 }
@@ -974,7 +974,7 @@ fn resolve_prepared_artifact(
     let path = canonicalize(&base.join(relative))?;
     if !path.starts_with(base) {
         return Err(format!(
-            "prepared artifact {key:?} escapes out: {}",
+            "prepared artifact {key:?} escapes the workspace: {}",
             relative.display()
         ));
     }
@@ -1123,23 +1123,23 @@ fn operation_request(operation: &str, session: &Json, unit: Option<&str>) -> Jso
     request
 }
 
-/// Validate a `prepare` payload: workspace-relative artifacts and an optional `port_artifact`.
+/// Validate a `prepare` payload: workspace-relative artifacts and an optional `target_artifact`.
 fn prepared_output(reply: &Json) -> Result<PreparedOutput, String> {
-    let result = wire::fields(reply, &["artifacts"], &["port_artifact"], true)?;
+    let result = wire::fields(reply, &["artifacts"], &["target_artifact"], true)?;
     let artifacts = bindings(&result["artifacts"], None)?;
     if artifacts.is_empty() {
-        return Err("prepare must return artifact file paths relative to out".into());
+        return Err("prepare must return artifact file paths relative to the workspace".into());
     }
-    let port_artifact = match result.get("port_artifact") {
+    let target_artifact = match result.get("target_artifact") {
         None => None,
         Some(value) => {
-            let key = wire::text(value, "prepare port_artifact")?;
+            let key = wire::text(value, "prepare target_artifact")?;
             if !is_name(key) {
-                return Err(format!("invalid prepare port_artifact name {key:?}"));
+                return Err(format!("invalid prepare target_artifact name {key:?}"));
             }
             if !artifacts.contains_key(key) {
                 return Err(format!(
-                    "prepare port_artifact {key:?} does not name a prepared artifact"
+                    "prepare target_artifact {key:?} does not name a prepared artifact"
                 ));
             }
             Some(key.to_owned())
@@ -1147,7 +1147,7 @@ fn prepared_output(reply: &Json) -> Result<PreparedOutput, String> {
     };
     Ok(PreparedOutput {
         artifacts,
-        port_artifact,
+        target_artifact,
     })
 }
 

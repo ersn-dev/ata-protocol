@@ -31,7 +31,7 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
 | `operations` | Required `discover` and `prepare`; optional `context`, `plan`. Each entry declares its composition `mode` and how it runs. |
-| `components.drivers` | How to execute scenarios on `original` and `port`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields. |
+| `components.drivers` | How to execute scenarios on `original` and `target`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields. |
 | `components.checkers` | Named component entries for additional checks. A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `components.x-engines`, `components.x-engine` | Experimental: named execution implementations that replace the host's built-in engine, and the key of the selected one; specify both or neither. Not part of the stable tool model. |
 | `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
@@ -63,9 +63,9 @@ Entries under `components` carry `version`, `command`, `files`, optional `inputs
   - Paths returned in tool replies must contain no `..` segments and must stay within their base directory.
   - Readers must reject any other path spelling.
 - **Executable resolution:** A command's executable (argv element 0) is treated as a path if and only if it contains `/`; otherwise it is a bare name searched only in the absolute entries of the session's `PATH` for a directly executable file (on Windows, `.exe` or `.com`). Batch files must not be launched. All remaining arguments pass verbatim. File paths in commands or `slots` must refer to bound files.
-- **Host-sent absolute paths:** Absolute paths sent by the host (`root`, `out`, `bindings`) are native paths encoded as UTF-8. Tools treat them as opaque strings, and a host must refuse any path it cannot encode as UTF-8.
+- **Host-sent absolute paths:** Absolute paths sent by the host (`root`, `workspace`, `bindings`) are native paths encoded as UTF-8. Tools treat them as opaque strings, and a host must refuse any path it cannot encode as UTF-8.
 - **Dependencies:** The tool manages its own environment and dependencies using its own package manager and lock files. ATA resolves nothing and installs nothing. Prerequisite checks (`required_commands`) verify command identity and availability; they do not verify file integrity.
-- **Line endings:** Manifests and wire messages carry no host-specific path or line-ending convention, so a single manifest serves every platform. Bound files are hashed as raw bytes: a checkout that converts line endings binds a different revision, so repositories must fix the line endings of bound files (for example, via `.gitattributes`).
+- **Line endings:** Manifests and wire messages carry no host-specific path or line-ending convention, so a single manifest serves every platform. Bound files are hashed as raw bytes: a checkout that converts line endings binds a different revision, so projects must fix the line endings of bound files (for example, via `.gitattributes`).
 
 ---
 
@@ -77,7 +77,7 @@ An operation belongs to the protocol only when something outside the tool must i
 
 - **Framing:** Write one UTF-8 JSON object to stdin and close stdin; read one UTF-8 JSON object from stdout. Stderr is diagnostic only. The manifest schema version fixes the request and reply format.
 - **Request fields:** Requests carry `operation`, `session`, and the selected `unit` when applicable (`prepare` requires `unit`).
-  - `session` contains absolute paths `root` (repository root) and `out` (target workspace), plus opaque side IDs `original` and `target` whose meanings are pinned at enrollment ([State and Trust](state-and-trust.md)). The host passes them through and never requires a particular value.
+  - `session` contains absolute paths `root` (project root) and `workspace` (target workspace), plus opaque side IDs `original` and `target` whose meanings are pinned at enrollment ([State and Trust](state-and-trust.md)). The host passes them through and never requires a particular value.
   - `discover` receives the target before unit selection and may explicitly refuse it. Tools must never infer side IDs from driver names or languages. Operations receive the session's other side, making target-specific analysis legitimate.
 - **Reply & failure rules:** Successful process exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}` (for example, `unsupported-target`). Timeout, nonzero exit code, malformed JSON, or invalid reply payloads fail the operation immediately without fallback.
 
@@ -95,7 +95,7 @@ An operation belongs to the protocol only when something outside the tool must i
 | Operation | Requirement | Success Payload (`ok`) and Semantics |
 | --- | --- | --- |
 | `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. An IDL is a separate optional tool artifact (ADR-017). |
-| `prepare` | Required | `{"artifacts":{...}}` mapping binding names to paths relative to `session.out`. Must name every prepared output used for execution or evidence. Optional `port_artifact` designates a key from `artifacts` for the port executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
+| `prepare` | Required | `{"artifacts":{...}}` mapping binding names to paths relative to `session.workspace`. Must name every prepared output used for execution or evidence. Optional `target_artifact` designates a key from `artifacts` for the target executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
 | `context` | Optional | A contribution to the ATA agent context envelope in the contribution shape below. |
 | `plan` | Optional | Proposal contributions in the contribution shape below. There is no standard strategy or plan language. |
 
@@ -103,7 +103,7 @@ An operation belongs to the protocol only when something outside the tool must i
 - Omitted optional operations are unavailable; ATA agent context does not depend on a tool providing a `context` operation.
 - Before starting requested work, refuse missing or incompatible requirements explicitly and name what is unsupported; there is no generic fallback that makes an unsupported migration appear supported.
 - Discovery does not require drivers.
-- Cutover (rebinding callers to the port) is a tool-owned step after the gate, outside ATA; there is no operation for it.
+- Cutover (rebinding callers to the target) is a tool-owned step after the gate, outside ATA; there is no operation for it.
 - Run only the selected runner (or experimental `x-engine`), and do not skip configured inputs or checks the work calls for.
 - Before use, validate prepared outputs and reject ambiguous artifact resolution; bind what actually runs.
 
@@ -124,11 +124,11 @@ An operation belongs to the protocol only when something outside the tool must i
 
 ### 4.1 Runner Invocation and Framing
 
-The runner is the host's built-in role that launches drivers; an experimental `components.x-engines` entry replaces it with a command, which receives the request below (its schema keeps the name `engine-request`). The host invokes the runner once per side and scenario selection, using the one-shot operation command framing and failure rules (Section 3.1). The kernel supplies the frozen ordered `{scenario_id, body}` list and receives the reply; the kernel does not supply execution configuration.
+The runner is the host's built-in component that launches drivers; an experimental `components.x-engines` entry replaces it with a command, which receives the request below (its schema keeps the name `engine-request`). The host invokes the runner once per side and scenario selection, using the one-shot operation command framing and failure rules (Section 3.1). The kernel supplies the frozen ordered `{scenario_id, body}` list and receives the reply; the kernel does not supply execution configuration.
 
 - **Runner request:**
   - `schema`: `"urn:ata-protocol:schema:engine-request:0"`
-  - `side`: `"original"` or `"port"`
+  - `side`: `"original"` or `"target"`
   - `scenarios`: ordered array of `{scenario_id, body}`
   - `slots` and `bindings`: the runner's configured slots and resolved bindings
   - `driver`: `{name, version, execution, command, cwd, root, slots, bindings}`, where `command` is the resolved argument vector (with absolute executable), `cwd` is an absolute path, and `root`, `slots`, and `bindings` are for driver initialization. The runner runs `command` directly in `cwd` and the session environment.
@@ -192,16 +192,16 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 - A component's `{name, version, digest}` identity uses the declared driver `name` or the named component's map key. Compute its `digest` over the canonical JSON map from the component's listed `files` binding keys to their file digests (even when there is only one file), including both implementations and active extensions.
 - A checker's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its components.checkers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a checker whose command, slots, inputs, extensions or files changed cannot satisfy a check approved for the old one.
 - Bind evidence by side:
-  - **Port evidence** binds the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components, plus the prepared artifacts it used.
-  - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, the selected engine's entry and `files` (the engine also runs the original side), and the scenario pool. It never binds the canonical manifest digest or any port-side binding, so editing port-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the port side.
-- Binding role names project as follows:
+  - **Target evidence** binds the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components, plus the prepared artifacts it used.
+  - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, the selected engine's entry and `files` (the engine also runs the original side), and the scenario pool. It never binds the canonical manifest digest or any target-side binding, so editing target-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
+- Binding names project as follows:
   - File bindings: `file.<key>`
   - Lock file bindings: `lock.<key>`
   - Prepared artifact bindings: `prepared.<key>`
-  - Reserved semantic roles: `manifest`, `contract`, `baseline-set`, `port-artifact`, `scenario-pool`.
-- If execution uses a prepared port executable or native artifact, `prepare` must designate it via `port_artifact` so the host also binds its byte digest under `port-artifact`. Refuse any missing, unresolved, or inconsistent designation.
+  - Reserved binding names: `manifest`, `contract`, `baseline-set`, `target-artifact`, `scenario-pool`.
+- If execution uses a prepared target executable or native artifact, `prepare` must designate it via `target_artifact` so the host also binds its byte digest under `target-artifact`. Refuse any missing, unresolved, or inconsistent designation.
 - A named migration contract file's byte digest never replaces the approved contract's canonical digest.
-- Refuse role collisions and unresolved references before process launch or, for prepared artifacts, before use.
+- Refuse binding name collisions and unresolved references before process launch or, for prepared artifacts, before use.
 - Any binding that changes during collection invalidates that run; any binding that changes later invalidates the evidence that depended on it.
 - Bindings identify required inputs; they do not by themselves prove that an unconfined runner actually executed them, loaded them, or avoided hidden retries.
 
@@ -217,14 +217,14 @@ Workflows and MCP clients deliver migration context as a harness-independent JSO
 | --- | --- |
 | `format` | Must be `"ata.agent-context/0"`. |
 | `unit` | Nonempty identifier of the selected unit. |
-| `counterpart` | `{original, port}` pinned session side identities. |
+| `sides` | `{original, target}` pinned session side identities. |
 | `phase` | `"work"` or `"review"`. |
 | `status` | Derived unit status: `"discovered"`, `"recorded"`, or `"verified"`. |
-| `items` | Ordered array of findings. Each item has `id`, `source` (`"ata"` or `"tool:<name>"`), `severity` (`"error"`, `"warning"`, or `"info"`), `category` (`<source>/<local>`), `message`, and optional `contract` (`{category, result}`), `location`, `evidence` (array of `{role, value}` distinguishing `"baseline"`, `"expectation"`, and `"port"`), and `x-` extensions. |
+| `items` | Ordered array of findings. Each item has `id`, `source` (`"ata"` or `"tool:<name>"`), `severity` (`"error"`, `"warning"`, or `"info"`), `category` (`<source>/<local>`), `message`, and optional `contract` (`{category, result}`), `location`, `evidence` (array of `{kind, value}` distinguishing `"baseline"`, `"expectation"`, and `"target"`), and `x-` extensions. |
 | `text` | Array of `{source, body}` entries. |
 | `data` | Object keyed by source namespace (`"ata"` or `"tool:<name>"`). |
 
-- **Locations:** An observation `location` identifies the `scenario` (`scenario_id`), `observation` (observation point name), and `path` using the point-qualified path syntax in [Verification](verification.md). File locations and references are relative to the repository root.
+- **Locations:** An observation `location` identifies the `scenario` (`scenario_id`), `observation` (observation point name), and `path` using the point-qualified path syntax in [Verification](verification.md). File locations and references are relative to the project root.
 - **Projection and confidentiality:** ATA builds its portion of the envelope from the kernel's read-only visible projection and the relevant target workspace state after partitioning. Context and other agent-facing results must never expose unreleased hidden inputs, hidden observations, or references that resolve to them.
 - **Tool integration:** When configured, the tool's `context` operation receives this ATA-constructed envelope as `context` and returns a contribution (Section 3.4). Tool contributions are merged into `items`, `text`, and `data` under `tool:<name>`; no tool contribution can replace or alter ATA's fields or items.
 - **Cross-harness determinism:** Identical logical inputs must produce the exact same canonical envelope bytes across harnesses. Harness identity, wall-clock timestamps, process IDs, and invocation details are never inputs to the envelope.
@@ -235,12 +235,12 @@ Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` 
 
 ### 6.3 Launcher Invocation (Reference Orchestrator Interface)
 
-When an orchestrator invokes an external agent launcher for one port attempt, it runs the launcher command directly from the repository root (without inheriting legacy task variables such as `ATA_UNIT`, `ATA_TARGET_WORKSPACE`, or `ATA_CONTEXT_DELIVERY_LOG`):
+When an orchestrator invokes an external agent launcher for one port attempt, it runs the launcher command directly from the project root (without inheriting legacy task variables such as `ATA_UNIT`, `ATA_TARGET_WORKSPACE`, or `ATA_CONTEXT_DELIVERY_LOG`):
 
 - **Request on stdin:** Canonical JSON object with:
   - `format`: `"ata.agent-invoke/0"`
   - `unit`: target unit ID
-  - `workspace`: repository-relative target workspace path
+  - `workspace`: project-relative target workspace path
   - `mcp`: `{"command": [...], "cwd": ".", "env": {...}}` specifying how the launcher starts ATA's MCP server
   - `instruction`: agent prompt instructing it to call `ata_context` for `unit` first and work within the target workspace without editing `.ata/`
   - `deadline_s`: positive integer per-attempt timeout in seconds

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// The port of textkit's `words.py`. Each function takes the bound Python arguments and fails
+// The target implementation of textkit's `words.py`. Each function takes the bound Python arguments and fails
 // where the original raises, with the same exception class. Helpers named in the package doc
 // live in their own files so a build tag can swap one for a planted mistake.
 

@@ -19,7 +19,7 @@ pub(crate) fn envelope(
         Some(Err(err))
             if matches!(
                 err.code,
-                ErrorCode::RoleFailure | ErrorCode::UnsupportedObservation
+                ErrorCode::SideFailure | ErrorCode::UnsupportedObservation
             ) =>
         {
             vec![json!({
@@ -39,7 +39,7 @@ pub(crate) fn envelope(
         UnitStatus::Recorded => "recorded",
         UnitStatus::Verified => "verified",
     };
-    let mut ata = json!({"workspace":session.out});
+    let mut ata = json!({"workspace":session.workspace});
     if let Some(last_gate) = state.last_gate {
         ata["last_gate"] = json!(last_gate);
     }
@@ -49,7 +49,7 @@ pub(crate) fn envelope(
     let mut envelope = json!({
         "format": "ata.agent-context/0",
         "unit": state.unit,
-        "counterpart": {"original":session.original.side, "port":session.target.side},
+        "sides": {"original":session.original.side, "target":session.target.side},
         "phase": if state.review { "review" } else { "work" },
         "status": status,
         "items": [],
@@ -70,38 +70,38 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
                     "info",
                     "ata/contract",
                     "match",
-                    "Port matches the baseline under the allowed rule.",
+                    "Target matches the baseline under the allowed rule.",
                 ),
                 Status::Match | Status::OutOfScope => continue,
                 Status::DiffersAsAllowed => (
                     "info",
                     "ata/contract",
                     "differs-as-allowed",
-                    "Port differs within the allowed rule.",
+                    "Target differs within the allowed rule.",
                 ),
                 Status::MeetsNewExpectation => (
                     "info",
                     "ata/contract",
                     "meets-new-expectation",
-                    "Port meets the approved expectation.",
+                    "Target meets the approved expectation.",
                 ),
                 Status::MeetsRequirement => (
                     "info",
                     "ata/contract",
                     "meets-requirement",
-                    "Port meets the approved requirement.",
+                    "Target meets the approved requirement.",
                 ),
                 Status::Mismatch => (
                     "error",
                     "ata/mismatch",
                     "fails",
-                    "Port differs from the expected observation.",
+                    "Target differs from the expected observation.",
                 ),
                 Status::Missing => (
                     "error",
                     "ata/contract",
                     "fails",
-                    "Port observation is missing.",
+                    "Target observation is missing.",
                 ),
                 Status::NotRun => ("error", "ata/contract", "fails", "Point was not verified."),
             };
@@ -122,7 +122,7 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
                 }));
             }
             for difference in outcome.differences {
-                let expected_role = if matches!(
+                let expected_kind = if matches!(
                     outcome.category,
                     Category::MustChange | Category::NewRequirement
                 ) {
@@ -131,9 +131,12 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
                     "baseline"
                 };
                 let diff_message = if outcome.status == Status::DiffersAsAllowed {
-                    format!("Port differs as allowed: {}.", difference.kind.as_str())
+                    format!("Target differs as allowed: {}.", difference.kind.as_str())
                 } else {
-                    format!("Port comparison difference: {}.", difference.kind.as_str())
+                    format!(
+                        "Target comparison difference: {}.",
+                        difference.kind.as_str()
+                    )
                 };
                 let mut item = json!({
                     "severity":severity, "category":category, "contract":contract,
@@ -141,11 +144,11 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
                     "message":diff_message,
                 });
                 let evidence = [
-                    (expected_role, difference.expected),
-                    ("port", difference.actual),
+                    (expected_kind, difference.expected),
+                    ("target", difference.actual),
                 ]
                 .into_iter()
-                .filter_map(|(role, value)| value.map(|value| json!({"role":role, "value":value})))
+                .filter_map(|(kind, value)| value.map(|value| json!({"kind":kind, "value":value})))
                 .collect::<Vec<_>>();
                 if !evidence.is_empty() {
                     item["evidence"] = Json::Array(evidence);

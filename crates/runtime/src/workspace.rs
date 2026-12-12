@@ -13,7 +13,7 @@ pub(super) fn resolve(
     root: &Path,
     original: &SideBinding,
     target: &SideBinding,
-    out: &str,
+    workspace: &str,
     code: ErrorCode,
 ) -> Result<PathBuf, ApiError> {
     for (kind, binding) in [("original", original), ("target", target)] {
@@ -26,16 +26,18 @@ pub(super) fn resolve(
             }
         }
     }
-    resolve_out(root, out).map_err(|message| ApiError { code, message })
+    resolve_workspace(root, workspace).map_err(|message| ApiError { code, message })
 }
 
-fn resolve_out(root: &Path, out: &str) -> Result<PathBuf, String> {
-    if out.contains(['\\', ':', '\0']) || out.split('/').any(|part| matches!(part, "" | "..")) {
-        return Err("out must be a repository-relative directory".into());
+fn resolve_workspace(root: &Path, workspace: &str) -> Result<PathBuf, String> {
+    if workspace.contains(['\\', ':', '\0'])
+        || workspace.split('/').any(|part| matches!(part, "" | ".."))
+    {
+        return Err("workspace must be a project-relative directory".into());
     }
-    let path = root.join(out);
+    let path = root.join(workspace);
     let state = root.join(".ata");
-    let boundary = || "out must be inside the repository and outside .ata".to_owned();
+    let boundary = || "workspace must be inside the project and outside .ata".to_owned();
     if path.starts_with(&state) {
         return Err(boundary());
     }
@@ -57,20 +59,32 @@ fn resolve_out(root: &Path, out: &str) -> Result<PathBuf, String> {
             Err(err) if err.kind() == io::ErrorKind::NotFound && ancestor != root => {
                 match fs::symlink_metadata(ancestor) {
                     Err(missing) if missing.kind() == io::ErrorKind::NotFound => {
-                        ancestor = ancestor.parent().expect("out is below the repository");
+                        ancestor = ancestor
+                            .parent()
+                            .expect("the workspace is below the project");
                     }
-                    _ => return Err(format!("cannot resolve out ancestor {ancestor:?}: {err}")),
+                    _ => {
+                        return Err(format!(
+                            "cannot resolve workspace ancestor {ancestor:?}: {err}"
+                        ));
+                    }
                 }
             }
-            Err(err) => return Err(format!("cannot resolve out ancestor {ancestor:?}: {err}")),
+            Err(err) => {
+                return Err(format!(
+                    "cannot resolve workspace ancestor {ancestor:?}: {err}"
+                ));
+            }
         }
     };
     if !resolved.is_dir() {
-        return Err(format!("out ancestor {ancestor:?} is not a directory"));
+        return Err(format!(
+            "workspace ancestor {ancestor:?} is not a directory"
+        ));
     }
     let suffix = path
         .strip_prefix(ancestor)
-        .expect("out contains its ancestor");
+        .expect("the workspace contains its ancestor");
     let workspace = if suffix.as_os_str().is_empty() {
         resolved
     } else {

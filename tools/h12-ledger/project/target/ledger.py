@@ -1,4 +1,4 @@
-"""Port of the mail-order ledger (H12): integer cents and exact gram sums.
+"""Target implementation of the mail-order ledger (H12): integer cents and exact gram sums.
 
 Same contract as the original, different internals: rounding works on integer minor units and
 masses are summed exactly (`math.fsum`) in grams.

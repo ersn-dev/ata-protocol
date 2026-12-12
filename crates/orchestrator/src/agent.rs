@@ -10,7 +10,7 @@ use ata_types::json::{
 pub struct AgentTask {
     /// Unit id.
     pub unit: String,
-    /// Repository-relative target workspace.
+    /// Project-relative target workspace.
     pub workspace: String,
 }
 

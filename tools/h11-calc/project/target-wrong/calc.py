@@ -1,4 +1,4 @@
-"""Port of calc: the same behaviour, written independently."""
+"""Defective target of calc: format_amount drops the sign of negative amounts."""
 
 
 def parse_amount(text):
@@ -13,7 +13,7 @@ def parse_amount(text):
 
 def format_amount(cents):
     whole, frac = divmod(abs(cents), 100)
-    return ("-" if cents < 0 else "") + "%d.%02d" % (whole, frac)
+    return "%d.%02d" % (whole, frac)
 
 
 def split(cents, parts):

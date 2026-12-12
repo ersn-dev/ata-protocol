@@ -1,4 +1,4 @@
-"""Faulty port P4: marks the draft published before checking its title, so a rejected
+"""Faulty target P4: marks the draft published before checking its title, so a rejected
 publish leaves it looking published (the main scenario's third point)."""
 
 from k import Service, main

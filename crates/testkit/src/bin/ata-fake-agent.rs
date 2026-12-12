@@ -1,4 +1,4 @@
-//! A test launcher that writes a correct or deliberately wrong inc port.
+//! A test launcher that writes a correct or deliberately wrong inc target.
 
 use std::{
     env,
@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let workspace = Path::new(request["workspace"].as_str().ok_or("missing workspace")?);
     if workspace.is_absolute() {
-        return Err("expected repository-relative workspace".into());
+        return Err("expected project-relative workspace".into());
     }
     let mut program = fs::read_to_string("src/subject.py")?;
     if wrong {

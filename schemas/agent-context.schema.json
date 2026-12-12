@@ -3,14 +3,14 @@
   "$id": "urn:ata-protocol:schema:agent-context:0",
   "title": "ATA agent context envelope (prototype)",
   "type": "object",
-  "required": ["format", "unit", "counterpart", "phase", "status", "items", "text", "data"],
+  "required": ["format", "unit", "sides", "phase", "status", "items", "text", "data"],
   "properties": {
     "format": {"const": "ata.agent-context/0"},
     "unit": {"type": "string", "minLength": 1},
-    "counterpart": {
+    "sides": {
       "type": "object",
-      "required": ["original", "port"],
-      "properties": {"original": {"type": "string"}, "port": {"type": "string"}},
+      "required": ["original", "target"],
+      "properties": {"original": {"type": "string"}, "target": {"type": "string"}},
       "additionalProperties": false
     },
     "phase": {"enum": ["work", "review"]},
@@ -57,9 +57,9 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["role", "value"],
+            "required": ["kind", "value"],
             "properties": {
-              "role": {"enum": ["baseline", "expectation", "port"]},
+              "kind": {"enum": ["baseline", "expectation", "target"]},
               "value": {"type": "string"}
             },
             "additionalProperties": false

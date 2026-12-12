@@ -24,18 +24,18 @@
           "execution": "batch",
           "command": ["/usr/bin/python3", "/drivers/python-function/driver.py"],
           "cwd": "/tools/calc",
-          "root": "/repo",
+          "root": "/project",
           "slots": {"observations": ["result"]},
           "bindings": {"files": {"driver": "/drivers/python-function/driver.py"}, "lock_files": {}, "artifacts": {}}
         }
       }
     },
     {
-      "name": "valid sequence request on port side with x- extension",
+      "name": "valid sequence request on target side with x- extension",
       "valid": true,
       "request": {
         "schema": "urn:ata-protocol:schema:engine-request:0",
-        "side": "port",
+        "side": "target",
         "scenarios": [
           {
             "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -53,9 +53,9 @@
           "execution": "sequence",
           "command": ["/usr/bin/python3", "/drivers/http-sequence/driver.py"],
           "cwd": "/tools/http",
-          "root": "/repo/out",
+          "root": "/project/workspace",
           "slots": {"observations": ["result"]},
-          "bindings": {"files": {}, "lock_files": {}, "artifacts": {"bin": "/repo/out/server"}}
+          "bindings": {"files": {}, "lock_files": {}, "artifacts": {"bin": "/project/workspace/server"}}
         },
         "x-trace": "engine-conformance"
       }
@@ -75,7 +75,7 @@
           "execution": "batch",
           "command": ["/usr/bin/python3"],
           "cwd": "/tools/calc",
-          "root": "/repo",
+          "root": "/project",
           "slots": {},
           "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
         }
@@ -83,6 +83,27 @@
     },
     {
       "name": "invalid side value",
+      "valid": false,
+      "request": {
+        "schema": "urn:ata-protocol:schema:engine-request:0",
+        "side": "source",
+        "scenarios": [],
+        "slots": {},
+        "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
+        "driver": {
+          "name": "python-function",
+          "version": "0.1.0",
+          "execution": "batch",
+          "command": ["/usr/bin/python3"],
+          "cwd": "/tools/calc",
+          "root": "/project",
+          "slots": {},
+          "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
+        }
+      }
+    },
+    {
+      "name": "empty driver command is rejected",
       "valid": false,
       "request": {
         "schema": "urn:ata-protocol:schema:engine-request:0",
@@ -94,30 +115,9 @@
           "name": "python-function",
           "version": "0.1.0",
           "execution": "batch",
-          "command": ["/usr/bin/python3"],
-          "cwd": "/tools/calc",
-          "root": "/repo",
-          "slots": {},
-          "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
-        }
-      }
-    },
-    {
-      "name": "empty driver command is rejected",
-      "valid": false,
-      "request": {
-        "schema": "urn:ata-protocol:schema:engine-request:0",
-        "side": "port",
-        "scenarios": [],
-        "slots": {},
-        "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
-        "driver": {
-          "name": "python-function",
-          "version": "0.1.0",
-          "execution": "batch",
           "command": [],
           "cwd": "/tools/calc",
-          "root": "/repo/out",
+          "root": "/project/workspace",
           "slots": {},
           "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
         }
@@ -128,7 +128,7 @@
       "valid": false,
       "request": {
         "schema": "urn:ata-protocol:schema:engine-request:0",
-        "side": "port",
+        "side": "target",
         "scenarios": [],
         "slots": {},
         "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
@@ -139,7 +139,7 @@
           "execution": "batch",
           "command": ["/usr/bin/python3"],
           "cwd": "/tools/calc",
-          "root": "/repo/out",
+          "root": "/project/workspace",
           "slots": {},
           "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
         }

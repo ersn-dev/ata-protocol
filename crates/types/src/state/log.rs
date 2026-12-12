@@ -1,5 +1,5 @@
 use super::*;
-use crate::protocol::RoleIdentity;
+use crate::protocol::SideIdentity;
 
 /// The transition body of a signed log line.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -105,11 +105,11 @@ impl FromStr for Head {
     }
 }
 
-/// Why a repository needs a new locally authenticated suffix.
+/// Why a project needs a new locally authenticated suffix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecoveryReason {
-    /// No key enrolled for this canonical repository path.
+    /// No key enrolled for this canonical project path.
     UnknownKey,
     /// Complete log prefix is shorter than the pinned head.
     Rollback,
@@ -193,7 +193,7 @@ impl LogEvent {
         }
     }
 
-    /// Test the signature with a local repository key.
+    /// Test the signature with a local project key.
     pub fn authenticates(&self, key: &SigningKey) -> bool {
         key.verifies(&unsigned(self), &self.sig)
     }
@@ -338,26 +338,26 @@ fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::<T>::deserialize(deserializer)
 }
 
-/// Bind gate evidence to the exact unit, session, and negotiated roles.
+/// Bind gate evidence to the exact unit, session, and negotiated sides.
 pub fn verification_context(
     unit: &str,
     session: &Session,
-    source: RoleIdentity,
-    target: RoleIdentity,
+    original: SideIdentity,
+    target: SideIdentity,
 ) -> String {
-    fn role(mut identity: RoleIdentity) -> serde_json::Value {
+    fn side(mut identity: SideIdentity) -> serde_json::Value {
         identity.observes.sort_unstable();
         identity.observes.dedup();
         serde_json::json!({
-            "tool": identity.tool, "version": identity.version, "role": identity.role,
+            "tool": identity.tool, "version": identity.version, "side": identity.side,
             "observes": identity.observes,
         })
     }
     let json = serde_json::json!({
         "unit": unit,
         "session": session,
-        "source": role(source),
-        "target": role(target),
+        "original": side(original),
+        "target": side(target),
     });
     digest(canonical_json(&json).expect("verification context is canonicalizable"))
 }

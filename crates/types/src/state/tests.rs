@@ -2,7 +2,7 @@
 //! chain verifier and the state schemas.
 
 use super::*;
-use crate::protocol::RoleIdentity;
+use crate::protocol::SideIdentity;
 use serde_json::Value as Json;
 
 fn fixture() -> Json {
@@ -153,28 +153,28 @@ fn chains_verify_against_the_local_pin_and_key() {
 
 #[test]
 fn verification_context_digest_is_independent_of_capability_order() {
-    let session: Session = r#"{"original":{"side":"fake-src","tool":"fake"},"out":"port","repo_id":"0123456789abcdef0123456789abcdef","schema":"urn:ata-protocol:schema:session:1","target":{"side":"fake-dst","tool":"fake"}}"#
+    let session: Session = r#"{"original":{"side":"fake-src","tool":"fake"},"project_id":"0123456789abcdef0123456789abcdef","schema":"urn:ata-protocol:schema:session:1","target":{"side":"fake-dst","tool":"fake"},"workspace":"migrated"}"#
         .parse()
         .unwrap();
-    let source = RoleIdentity {
+    let original = SideIdentity {
         tool: "fake".into(),
         version: "0.1.0".into(),
-        role: "fake-src".into(),
+        side: "fake-src".into(),
         observes: vec![],
     };
-    let mut target = RoleIdentity {
-        role: "fake-dst".into(),
+    let mut target = SideIdentity {
+        side: "fake-dst".into(),
         observes: vec!["stdout".into(), "args_after".into()],
-        ..source.clone()
+        ..original.clone()
     };
-    let digest = verification_context("a/λ", &session, source.clone(), target.clone());
+    let digest = verification_context("a/λ", &session, original.clone(), target.clone());
     assert_eq!(
         digest,
-        "sha256:d03a35e2a992669fb532824f4b963d1e03f2c8e12a9a3f89fcae999770c43551"
+        "sha256:4735c1f07dc60ebcdcfe6ca86b75f769bf4d95f9ecacc740c8f9bd26275c0aa0"
     );
     target.observes.reverse();
     assert_eq!(
-        verification_context("a/λ", &session, source, target),
+        verification_context("a/λ", &session, original, target),
         digest
     );
 }

@@ -1,4 +1,4 @@
-//! Draft-0 tool composition: the Scenario Engine side of the original and port roles.
+//! Draft-0 tool composition: the Scenario Engine part of the original and target sides.
 //!
 //! The engine reads a unit's scenario pool (ADR-016 records, `scenario_id` checked against
 //! the body), launches the manifest's driver for the side and executes the selection with the
@@ -13,17 +13,17 @@
 //! slot and that `value_codec` names one of the driver's file bindings, then
 //! passes the slots unchanged. Driver `initialize` carries `bindings`: the
 //! driver's `files` and declared `inputs` resolved to absolute paths; input `artifacts`
-//! (port driver only) are resolved in `out` after `prepare`. Before launch the engine refuses a
+//! (target driver only) are resolved in the workspace after `prepare`. Before launch the engine refuses a
 //! scenario that declares a component the driver does not declare.
-//! The original driver resolves its paths against the repository root; the
-//! port driver resolves them against `out`. Prepare is for prebuilt artefacts,
+//! The original driver resolves its paths against the project root; the
+//! target driver resolves them against the workspace. Prepare is for prebuilt artefacts,
 //! not builds. Their bytes are bound in the target revision. A prepared path
-//! may refer to a symlink in `out`; these processes are not a sandbox.
+//! may refer to a symlink in the workspace; these processes are not a sandbox.
 //!
 //! A tool may select one of its `components.x-engines` with `components.x-engine`
 //! (see `engine_command`); both sides then run through that engine command
 //! instead of the built-in exchange, and the engine's identity enters the
-//! source revision. Operations run in `default`, `own` or `refine` mode; a `plan` operation
+//! original revision. Operations run in `default`, `own` or `refine` mode; a `plan` operation
 //! is available through [`Tool::plan`]; without one, planning is unavailable.
 
 mod batch;
@@ -43,8 +43,8 @@ use std::{path::PathBuf, sync::Arc};
 use ata_types::{
     json::serde_json::{Value as Json, json},
     protocol::{
-        CheckerCheckRequest, ComponentIdentity, EvidenceItem, Recording, RoleError, RoleIdentity,
-        SourceRole, TargetRole,
+        CheckerCheckRequest, ComponentIdentity, EvidenceItem, OriginalSide, Recording, SideError,
+        SideIdentity, TargetSide,
     },
     scenario::{ExecutionReply, Scenario},
 };
@@ -57,24 +57,24 @@ use crate::{
 /// Filename of an installed draft-0 tool manifest.
 pub const MANIFEST_FILE: &str = "ata-tool.json";
 
-/// A validated tool manifest, ready to bind to session roles.
+/// A validated tool manifest, ready to bind to session sides.
 pub struct Tool(Arc<Manifest>);
 
 /// Session information provided to tool operations.
 #[derive(Clone)]
 pub struct ToolSession {
-    /// Absolute repository path.
+    /// Absolute project path.
     pub root: PathBuf,
     /// Absolute target workspace path.
-    pub out: PathBuf,
-    /// Selected original role identifier.
+    pub workspace: PathBuf,
+    /// Selected original side identifier.
     pub original: String,
     /// Selected target identity, including unsupported discovery candidates.
     pub target: String,
 }
 
 /// The tool's discover, revision and record implementation.
-pub struct ToolSource {
+pub struct ToolOriginal {
     manifest: Arc<Manifest>,
     session: ToolSession,
 }
@@ -94,24 +94,24 @@ struct Prepared {
 
 impl Tool {
     /// Read a manifest at an installed path and validate its name and draft-0 subset.
-    pub fn load(path: PathBuf, name: String) -> Result<Self, RoleError> {
+    pub fn load(path: PathBuf, name: String) -> Result<Self, SideError> {
         let path = std::path::absolute(path).map_err(|err| failure(err.to_string()))?;
         let manifest = Manifest::read(path.clone(), &name)
             .map_err(|err| failure(format!("{}: {err}", path.display())))?;
         Ok(Self(Arc::new(manifest)))
     }
 
-    /// Bind the manifest's original side to the session's opaque source side ID. Like the
+    /// Bind the manifest's original side to the session's opaque original side ID. Like the
     /// target side ID, it is never compared with a literal (tool protocol §3.1).
-    pub fn source(&self, session: ToolSession) -> ToolSource {
-        ToolSource {
+    pub fn original(&self, session: ToolSession) -> ToolOriginal {
+        ToolOriginal {
             manifest: Arc::clone(&self.0),
             session,
         }
     }
 
-    /// Bind the manifest's port driver to the session's selected target identity.
-    /// Discovery, not role binding, decides which target identities are supported.
+    /// Bind the manifest's target driver to the session's selected target identity.
+    /// Discovery, not side binding, decides which target identities are supported.
     pub fn target(&self, session: ToolSession) -> ToolTarget {
         ToolTarget {
             manifest: Arc::clone(&self.0),
@@ -123,7 +123,7 @@ impl Tool {
     /// Run the tool's `plan` operation for a unit and return its stamped contribution
     /// (`items`, `text`, `data`) to the agent-context envelope.
     /// The command's stdout, including the reply envelope, is limited to 1 MiB.
-    pub fn plan(&self, session: ToolSession, unit: String) -> Result<Json, RoleError> {
+    pub fn plan(&self, session: ToolSession, unit: String) -> Result<Json, SideError> {
         let input = session.operation_input().map_err(failure)?;
         let payload = self.0.plan(&input, &unit).map_err(failure)?;
         contribution::stamp(&self.0.name, "plan", payload).map_err(failure)
@@ -136,7 +136,7 @@ impl Tool {
         session: ToolSession,
         unit: String,
         envelope: Json,
-    ) -> Result<Option<Json>, RoleError> {
+    ) -> Result<Option<Json>, SideError> {
         self.0
             .context(&session, unit, envelope)
             .map_err(|err| failure(format!("tool context: {err}")))
@@ -147,18 +147,18 @@ impl ToolSession {
     fn operation_input(&self) -> Result<Json, String> {
         Ok(
             json!({"root":self.root.to_str().ok_or("session root must be UTF-8")?,
-            "out":self.out.to_str().ok_or("session out must be UTF-8")?,
+            "workspace":self.workspace.to_str().ok_or("session workspace must be UTF-8")?,
             "original":self.original,"target":self.target}),
         )
     }
 }
 
-impl SourceRole for ToolSource {
-    fn identity(&self) -> RoleIdentity {
+impl OriginalSide for ToolOriginal {
+    fn identity(&self) -> SideIdentity {
         identity(&self.manifest, &self.session.original, Vec::new())
     }
 
-    fn discover(&mut self) -> Result<Vec<String>, RoleError> {
+    fn discover(&mut self) -> Result<Vec<String>, SideError> {
         let session = self.session.operation_input().map_err(failure)?;
         let reply = self.manifest.discover(&session).map_err(failure)?;
         Ok(reply["units"]
@@ -169,16 +169,16 @@ impl SourceRole for ToolSource {
             .collect())
     }
 
-    fn revision(&mut self, unit: String) -> Result<String, RoleError> {
+    fn revision(&mut self, unit: String) -> Result<String, SideError> {
         self.manifest.ensure_current().map_err(failure)?;
         let path = self.manifest.pool(&unit).map_err(failure)?;
         let pool = wire::read(&path).map_err(failure)?;
         self.manifest
-            .source_revision(&self.session.root, &pool)
+            .original_revision(&self.session.root, &pool)
             .map_err(failure)
     }
 
-    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, RoleError> {
+    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, SideError> {
         self.manifest.ensure_current().map_err(failure)?;
         units
             .into_iter()
@@ -187,11 +187,13 @@ impl SourceRole for ToolSource {
     }
 }
 
-impl ToolSource {
+impl ToolOriginal {
     fn record_unit(&self, unit: String) -> Result<Recording, String> {
         let pool = self.manifest.pool(&unit)?;
         let bytes = wire::read(&pool)?;
-        let revision = self.manifest.source_revision(&self.session.root, &bytes)?;
+        let revision = self
+            .manifest
+            .original_revision(&self.session.root, &bytes)?;
         let scenarios = read_pool(&bytes).map_err(|err| format!("{}: {err}", pool.display()))?;
         let original = &self.manifest.original;
         let reply = execute(
@@ -211,16 +213,16 @@ impl ToolSource {
     }
 }
 
-impl TargetRole for ToolTarget {
-    fn identity(&self) -> RoleIdentity {
+impl TargetSide for ToolTarget {
+    fn identity(&self) -> SideIdentity {
         identity(
             &self.manifest,
             &self.session.target,
-            self.manifest.port.observations.clone(),
+            self.manifest.target.observations.clone(),
         )
     }
 
-    fn files(&mut self, unit: String) -> Result<Vec<String>, RoleError> {
+    fn files(&mut self, unit: String) -> Result<Vec<String>, SideError> {
         self.inspect(unit)
             .map(|prepared| {
                 prepared
@@ -237,13 +239,13 @@ impl TargetRole for ToolTarget {
             .map_err(failure)
     }
 
-    fn revision(&mut self, unit: String) -> Result<String, RoleError> {
+    fn revision(&mut self, unit: String) -> Result<String, SideError> {
         self.inspect(unit)
             .map(|prepared| prepared.revision)
             .map_err(failure)
     }
 
-    fn prepare(&mut self, unit: String) -> Result<String, RoleError> {
+    fn prepare(&mut self, unit: String) -> Result<String, SideError> {
         self.prepared = None;
         let prepared = self.inspect(unit).map_err(failure)?;
         let revision = prepared.revision.clone();
@@ -256,11 +258,11 @@ impl TargetRole for ToolTarget {
         unit: String,
         revision: String,
         scenarios: Vec<Scenario>,
-    ) -> Result<ExecutionReply, RoleError> {
+    ) -> Result<ExecutionReply, SideError> {
         self.replay(unit, revision, &scenarios).map_err(failure)
     }
 
-    fn checkers(&self) -> Result<Vec<ComponentIdentity>, RoleError> {
+    fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
         self.manifest.checkers().map_err(failure)
     }
 
@@ -269,7 +271,7 @@ impl TargetRole for ToolTarget {
         unit: String,
         revision: String,
         request: CheckerCheckRequest,
-    ) -> Result<EvidenceItem, RoleError> {
+    ) -> Result<EvidenceItem, SideError> {
         self.execute_check(unit, revision, &request)
             .map_err(failure)
     }
@@ -280,7 +282,9 @@ impl ToolTarget {
         let output = self
             .manifest
             .prepare(&self.session.operation_input()?, &unit)?;
-        let revision = self.manifest.target_revision(&self.session.out, &output)?;
+        let revision = self
+            .manifest
+            .target_revision(&self.session.workspace, &output)?;
         Ok(Prepared {
             unit,
             revision,
@@ -300,16 +304,16 @@ impl ToolTarget {
             .filter(|p| p.unit == unit && p.revision == revision)
             .ok_or("target revision was not prepared for this unit")?;
         self.ensure_revision(prepared)?;
-        let port = &self.manifest.port;
+        let driver = &self.manifest.target;
         let bindings = self
             .manifest
-            .driver_bindings(port, Some((&self.session.out, &prepared.output)))?;
+            .driver_bindings(driver, Some((&self.session.workspace, &prepared.output)))?;
         let reply = execute(
             &self.manifest,
-            port,
+            driver,
             bindings,
-            "port",
-            &self.session.out,
+            "target",
+            &self.session.workspace,
             scenarios,
         )?;
         // Reinspect the prebuilt workspace: a file added during execution can
@@ -324,7 +328,7 @@ impl ToolTarget {
         self.manifest.ensure_current()?;
         let actual = self
             .manifest
-            .target_revision(&self.session.out, &prepared.output)?;
+            .target_revision(&self.session.workspace, &prepared.output)?;
         if actual != prepared.revision {
             return Err("target revision changed after prepare".into());
         }
@@ -345,7 +349,7 @@ impl ToolTarget {
         self.ensure_revision(prepared)?;
         let item =
             self.manifest
-                .run_checker(&unit, &self.session.out, &prepared.output, request)?;
+                .run_checker(&unit, &self.session.workspace, &prepared.output, request)?;
         // Reinspect the prebuilt workspace: a file added or changed during checker
         // execution invalidates the run, just as during replay.
         if self.inspect(unit)?.revision != prepared.revision {
@@ -441,17 +445,17 @@ fn execute(
     Ok(reply)
 }
 
-fn failure(message: impl Into<String>) -> RoleError {
-    RoleError {
+fn failure(message: impl Into<String>) -> SideError {
+    SideError {
         message: message.into(),
     }
 }
 
-fn identity(manifest: &Manifest, role: &str, observes: Vec<String>) -> RoleIdentity {
-    RoleIdentity {
+fn identity(manifest: &Manifest, side: &str, observes: Vec<String>) -> SideIdentity {
+    SideIdentity {
         tool: manifest.name.clone(),
         version: manifest.version.clone(),
-        role: role.to_owned(),
+        side: side.to_owned(),
         observes,
     }
 }

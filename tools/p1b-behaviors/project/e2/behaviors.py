@@ -1,6 +1,6 @@
-"""Wrong port E2: right return value, but breaks `args_after` and `stdout`."""
+"""Wrong target E2: right return value, but breaks `args_after` and `stdout`."""
 
-from port_dep import format_port_tag
+from target_dep import format_target_tag
 from shared_dep import normalize_label
 
 
@@ -39,7 +39,7 @@ def transform_records(rows):
     index = {}
     tags = []
     for row in rows:
-        tag = format_port_tag(row["tag"])
+        tag = format_target_tag(row["tag"])
         tags.append(tag)
         index[row["id"]] = {
             "labels": [normalize_label(x) for x in row["labels"]],
@@ -55,9 +55,9 @@ def build_report(name, score, note="legacy"):
         "score": score,
         "version": 2,
         "note": "migrated" if note == "legacy" else note,
-        "trace": f"port:{format_port_tag(name)}",
+        "trace": f"target:{format_target_tag(name)}",
     }
 
 
 def health_check(items):
-    return {"status": "ready", "count": len(items), "dep": format_port_tag("ok")}
+    return {"status": "ready", "count": len(items), "dep": format_target_tag("ok")}

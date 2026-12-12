@@ -1,4 +1,4 @@
-"""Faulty port P1: still answers 500 for an untitled draft (the must-change is not made)."""
+"""Faulty target P1: still answers 500 for an untitled draft (the must-change is not made)."""
 
 from k import Service, main
 

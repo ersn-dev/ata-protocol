@@ -1,4 +1,4 @@
-"""Discover the drafts unit. The port is any HTTP service on loopback, so every target is accepted."""
+"""Discover the drafts unit. The target is any HTTP service on loopback, so every target is accepted."""
 
 import json
 import sys
