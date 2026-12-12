@@ -96,12 +96,12 @@ impl AgentInvoker for CommandAgent {
             }
             thread::sleep(time_left.min(Duration::from_millis(5)));
         };
-        let timed_out = status.is_none() && !overflow;
-        if status.is_some() {
+        let killed = status.is_none();
+        if !killed {
             input.join().expect("stdin worker panicked")?;
         }
-        let stdout = stdout.finish(timed_out)?;
-        let stderr = stderr.finish(timed_out)?;
+        let stdout = stdout.finish(killed)?;
+        let stderr = stderr.finish(killed)?;
         let overflow = overflow || stdout.dropped > 0;
         let result = match status {
             _ if overflow => InvocationResult::BadResult,
@@ -175,10 +175,10 @@ impl Capture {
         Self { state, worker }
     }
 
-    fn finish(self, timed_out: bool) -> io::Result<Captured> {
+    fn finish(self, killed: bool) -> io::Result<Captured> {
         // A process outside the group (or a Windows descendant outside the job) may keep
-        // a pipe open. Do not wait indefinitely for it after a timeout.
-        if !timed_out {
+        // a pipe open. Do not wait for it once the tree was killed (timeout or overflow).
+        if !killed {
             self.worker.join().expect("output worker panicked")?;
         }
         Ok(std::mem::take(&mut *self.state.lock().unwrap()))
@@ -324,6 +324,27 @@ mod tests {
         assert!(matches!(outcome.result, InvocationResult::BadResult));
         let pid = std::fs::read_to_string(root.path().join("pid")).unwrap();
         assert!(ata_engine_dead(pid.trim()), "descendant {pid} survived");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stdout_overflow_does_not_wait_for_an_escaped_stderr_holder() {
+        let root = tempfile::tempdir().unwrap();
+        let over = MAX_STDOUT_BYTES + 1;
+        let start = Instant::now();
+        let outcome = launcher(
+            root.path(),
+            &format!(r#"setsid sleep 30 >/dev/null & echo $! > pid; head -c {over} /dev/zero"#),
+            "",
+        );
+        let elapsed = start.elapsed();
+        let pid = std::fs::read_to_string(root.path().join("pid")).unwrap();
+        Command::new("kill").arg(pid.trim()).status().unwrap();
+        assert!(matches!(outcome.result, InvocationResult::BadResult));
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "collection waited {elapsed:?} for a descendant outside the group"
+        );
     }
 
     #[test]
