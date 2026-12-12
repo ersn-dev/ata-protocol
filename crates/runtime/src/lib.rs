@@ -18,7 +18,7 @@ use ata_types::{
     },
     compare::CompareReport,
     json::{parse_strict, serde_json::Value as Json},
-    protocol::RoleError,
+    protocol::{ComponentIdentity, RoleError},
     state::{Session, SideBinding, Store},
 };
 
@@ -51,10 +51,21 @@ impl Runtime {
         &mut self.kernel
     }
 
+    /// Declared checker component identities available on the bound target.
+    pub fn checkers(&self) -> Result<Vec<ComponentIdentity>, ApiError> {
+        self.kernel.checkers()
+    }
+
     /// Build the ATA context for a unit and add the selected original tool's contribution.
     pub fn context(&mut self, request: UnitRequest) -> Result<Json, ApiError> {
         let snapshot = self.kernel.agent_snapshot(request)?;
-        let mut envelope = context::envelope(&self.session, snapshot.state, snapshot.comparison)?;
+        let checkers = self.kernel.checkers().map_err(sanitize_agent_error)?;
+        let mut envelope = context::envelope(
+            &self.session,
+            snapshot.state,
+            snapshot.comparison,
+            &checkers,
+        )?;
         let session = tool_session(
             &self.root,
             &self.workspace,

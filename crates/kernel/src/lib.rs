@@ -19,7 +19,7 @@ use ata_types::compare::{Comparator, CompareReport, CompareRequest};
 use ata_types::contract::Contract;
 use ata_types::json::digest;
 use ata_types::policy::GatePolicy;
-use ata_types::protocol::{Recording, RoleError, SourceRole, TargetRole};
+use ata_types::protocol::{ComponentIdentity, Recording, RoleError, SourceRole, TargetRole};
 use ata_types::scenario::Scenario;
 use ata_types::state::{
     Action, Decision, DiscoverEvent, Event, GateEvent, Proposal, RecordEntry, RecordEvent, Session,
@@ -107,6 +107,13 @@ impl Kernel {
             agent_channel: true,
         }
     }
+    /// Declared checker component identities available on the bound target.
+    pub fn checkers(&self) -> Result<Vec<ComponentIdentity>, ApiError> {
+        self.target
+            .checkers()
+            .map_err(|err| role("target.checkers", err))
+    }
+
     fn compare_in<T>(
         &mut self,
         ctx: &Context,

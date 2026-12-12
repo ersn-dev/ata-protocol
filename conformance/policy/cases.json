@@ -1,0 +1,556 @@
+{
+  "$comment": "ADR-029 gate policy and checker identity conformance. `cases` tests gate policy documents (`schemas/policy.schema.json`): `input` is JSON text; valid cases must match both RFC 8785 `canonical` text and its SHA-256 `digest`; invalid cases carry `rejected_by` (`schema` or `reader`). `checker_identities` tests checker identity digests per Tool Protocol §5.3: canonical JSON of `{\"entry\": <components.checkers entry>, \"files\": {<key>: sha256(raw bytes)}}` over the keys listed in `entry.files` only, matching `canonical` and `digest`.",
+  "cases": [
+    {
+      "name": "minimal policy",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1}",
+      "valid": true,
+      "canonical": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1}",
+      "digest": "sha256:1ecfaaa8720ca876325c152c6091c57acab1b7aad2ae9ab7bbd473648fd9d50a"
+    },
+    {
+      "name": "policy with zero hidden and empty checks",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1,\"hidden\":0,\"checks\":{}}",
+      "valid": true,
+      "canonical": "{\"checks\":{},\"hidden\":0,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1}",
+      "digest": "sha256:c3df76788133dbcca1c355da05dbc29557beb3c2395aa0abdce728312622020e"
+    },
+    {
+      "name": "full policy with hidden, selection and explicit checks, all binding key kinds, and extensions",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":2,\"hidden\":3,\"checks\":{\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"external-diff\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"x-tag\":\"v1\"},\"scenarios\":\"selection\",\"bound\":[\"policy\",\"baseline-set\",\"prepared.target\",\"file.src\",\"lock.cargo\"],\"x-note\":\"required\"},\"custom\":{\"kind\":\"x-fuzz\",\"checker\":{\"name\":\"fuzzer.v1\",\"digest\":\"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"},\"scenarios\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"bound\":[\"manifest\",\"contract\",\"port-artifact\",\"scenario-pool\"]}},\"x-owner\":\"team-a\"}",
+      "valid": true,
+      "canonical": "{\"checks\":{\"custom\":{\"bound\":[\"manifest\",\"contract\",\"port-artifact\",\"scenario-pool\"],\"checker\":{\"digest\":\"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"name\":\"fuzzer.v1\"},\"kind\":\"x-fuzz\",\"scenarios\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]},\"diff\":{\"bound\":[\"policy\",\"baseline-set\",\"prepared.target\",\"file.src\",\"lock.cargo\"],\"checker\":{\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"name\":\"external-diff\",\"x-tag\":\"v1\"},\"kind\":\"differential\",\"scenarios\":\"selection\",\"x-note\":\"required\"}},\"hidden\":3,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":2,\"x-owner\":\"team-a\"}",
+      "digest": "sha256:8af0c3dc230438adcc131bd571c6cb00c187a8efa34a915b33d687eda30b046a"
+    },
+    {
+      "name": "canonicalization normalizes key order, UTF-16 extension keys, and integer forms",
+      "input": "{\"x-order\":{\"\":2,\"😀\":1,\"z\":-0},\"version\":2e0,\"hidden\":5.0,\"unit\":\"calc\",\"schema\":\"urn:ata-protocol:schema:policy:1\",\"checks\":{\"c\":{\"bound\":[\"policy\"],\"scenarios\":\"selection\",\"checker\":{\"digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"chk\"},\"kind\":\"differential\"}}}",
+      "valid": true,
+      "canonical": "{\"checks\":{\"c\":{\"bound\":[\"policy\"],\"checker\":{\"digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"chk\"},\"kind\":\"differential\",\"scenarios\":\"selection\"}},\"hidden\":5,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":2,\"x-order\":{\"z\":0,\"😀\":1,\"\":2}}",
+      "digest": "sha256:9db97ad8dcd9ce68a27287639d5ca9d367dd60d0b2ef2bc40470afd3ef74f8c4"
+    },
+    {
+      "name": "maximum safe integer bounds for version and hidden",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":9007199254740991,\"hidden\":9007199254740991}",
+      "valid": true,
+      "canonical": "{\"hidden\":9007199254740991,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":9007199254740991}",
+      "digest": "sha256:c258ede7ca34e2f6c946c9e4e493d41d0c1f47877162347bdb0ea70e0a643f04"
+    },
+    {
+      "name": "wrong schema URI",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"unit\":\"u\",\"version\":1}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "missing schema",
+      "input": "{\"unit\":\"u\",\"version\":1}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "missing unit",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"version\":1}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "empty unit",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"\",\"version\":1}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "missing version",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "zero version",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":0}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "negative version",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":-1}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "fractional version",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1.5}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "version above safe integer range",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":9007199254740992}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "negative hidden count",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"hidden\":-1}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "fractional hidden count",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"hidden\":0.5}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "hidden count above safe integer range",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"hidden\":9007199254740992}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "unknown top-level member",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"extra\":true}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "invalid top-level extension name",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"x-Bad\":true}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "invalid check name",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"BadName\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "invalid check kind",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"unknown\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "check missing required bound field",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\"}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "unknown check member",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[],\"extra\":1}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "checker as string instead of object",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":\"v\",\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "checker missing digest",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "checker invalid name",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"BadChecker\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "checker bad digest format (short hex)",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:abcd\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "checker bad digest format (uppercase hex)",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "checker unexpected version member",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"version\":\"1\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "scenarios invalid string scope",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"visible\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "scenarios empty array",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":[],\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "scenarios duplicate digest",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "scenarios non-digest entry",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":[\"not-a-digest\"],\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "bound invalid binding key",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"unknown-key\"]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "bound invalid prefixed binding key",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"file.BadName\"]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "bound duplicate binding key",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"policy\",\"policy\"]}}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "duplicate top-level member",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"version\":2}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "duplicate check id in checks map",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]},\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "unsafe plain number in extension metadata",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"x-num\":9007199254740992}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "halfway plain number rounding to unsafe integer in extension metadata",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"x-num\":9007199254740991.5}",
+      "valid": false,
+      "rejected_by": "reader"
+    }
+  ],
+  "checker_identities": [
+    {
+      "name": "minimal single-file checker",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.0",
+        "command": [
+          "python3",
+          "check.py"
+        ],
+        "files": [
+          "script"
+        ]
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"check.py\"],\"files\":[\"script\"],\"version\":\"0.1.0\"},\"files\":{\"script\":\"sha256:9136580f71fa935499b849f671e6ebb8daefbb6a1806b7583e3312d5dcd4bc23\"}}",
+      "digest": "sha256:dd6a14bc0e777349ddba980d64ea7cece610019a4c7279d1eee34b4691332970"
+    },
+    {
+      "name": "multi-file checker with unsorted keys, inputs, slots, and extension",
+      "checker": "zeta",
+      "entry": {
+        "x-owner": "team",
+        "slots": {
+          "z": 1,
+          "a": true
+        },
+        "inputs": {
+          "files": [
+            "helper"
+          ],
+          "lock_files": [
+            "cargo"
+          ],
+          "artifacts": [
+            "target"
+          ]
+        },
+        "files": [
+          "lib",
+          "script"
+        ],
+        "command": [
+          "python3",
+          "check.py",
+          "--strict"
+        ],
+        "version": "1.2.3"
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "import lib\nprint('{\"ok\":{\"claim\":\"strict\",\"status\":\"pass\"}}')\n"
+        },
+        "lib": {
+          "path": "lib.py",
+          "content": "STRICT = True\n"
+        },
+        "helper": {
+          "path": "helper.txt",
+          "content": "helper-v1\n"
+        }
+      },
+      "lock_files": {
+        "cargo": {
+          "path": "cargo.lock",
+          "content": "lock-v1\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"check.py\",\"--strict\"],\"files\":[\"lib\",\"script\"],\"inputs\":{\"artifacts\":[\"target\"],\"files\":[\"helper\"],\"lock_files\":[\"cargo\"]},\"slots\":{\"a\":true,\"z\":1},\"version\":\"1.2.3\",\"x-owner\":\"team\"},\"files\":{\"lib\":\"sha256:70eb8e364442289ae44f6e7e9ef9741647cc9f4a89c30aa19cd27d96561d8664\",\"script\":\"sha256:f15fb1cd5930dfad5d3858a184da864edfc625968c55aac4924cbf9e6026f892\"}}",
+      "digest": "sha256:a97eaab74e6a6271c33764e6f8ed894c901c976253579b7bd2df22d35b165b54"
+    },
+    {
+      "name": "file content sensitivity (one byte changed in implementation file)",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.0",
+        "command": [
+          "python3",
+          "check.py"
+        ],
+        "files": [
+          "script"
+        ]
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "print('{\"ok\":{\"claim\":\"OK\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"check.py\"],\"files\":[\"script\"],\"version\":\"0.1.0\"},\"files\":{\"script\":\"sha256:bb5b56c9335aa2e95b87d3e4ebbfa4bb10b6ef4a5154dbd264459608ff4b9a08\"}}",
+      "digest": "sha256:bc0a350ddb290b4c2b330609ef398df037f4e024e3abc04cd05a9d3227c7c64e"
+    },
+    {
+      "name": "input file and lock file content invariance",
+      "checker": "zeta",
+      "entry": {
+        "x-owner": "team",
+        "slots": {
+          "z": 1,
+          "a": true
+        },
+        "inputs": {
+          "files": [
+            "helper"
+          ],
+          "lock_files": [
+            "cargo"
+          ],
+          "artifacts": [
+            "target"
+          ]
+        },
+        "files": [
+          "lib",
+          "script"
+        ],
+        "command": [
+          "python3",
+          "check.py",
+          "--strict"
+        ],
+        "version": "1.2.3"
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "import lib\nprint('{\"ok\":{\"claim\":\"strict\",\"status\":\"pass\"}}')\n"
+        },
+        "lib": {
+          "path": "lib.py",
+          "content": "STRICT = True\n"
+        },
+        "helper": {
+          "path": "helper.txt",
+          "content": "helper-v2-modified\n"
+        }
+      },
+      "lock_files": {
+        "cargo": {
+          "path": "cargo.lock",
+          "content": "lock-v2-modified\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"check.py\",\"--strict\"],\"files\":[\"lib\",\"script\"],\"inputs\":{\"artifacts\":[\"target\"],\"files\":[\"helper\"],\"lock_files\":[\"cargo\"]},\"slots\":{\"a\":true,\"z\":1},\"version\":\"1.2.3\",\"x-owner\":\"team\"},\"files\":{\"lib\":\"sha256:70eb8e364442289ae44f6e7e9ef9741647cc9f4a89c30aa19cd27d96561d8664\",\"script\":\"sha256:f15fb1cd5930dfad5d3858a184da864edfc625968c55aac4924cbf9e6026f892\"}}",
+      "digest": "sha256:a97eaab74e6a6271c33764e6f8ed894c901c976253579b7bd2df22d35b165b54"
+    },
+    {
+      "name": "command sensitivity (adding argument changes digest)",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.0",
+        "command": [
+          "python3",
+          "check.py",
+          "--verbose"
+        ],
+        "files": [
+          "script"
+        ]
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"check.py\",\"--verbose\"],\"files\":[\"script\"],\"version\":\"0.1.0\"},\"files\":{\"script\":\"sha256:9136580f71fa935499b849f671e6ebb8daefbb6a1806b7583e3312d5dcd4bc23\"}}",
+      "digest": "sha256:bf715259cb954d00dda523504fce4ffb419af4a720c56abe72c89a311701dba0"
+    },
+    {
+      "name": "slots sensitivity (adding slots changes digest)",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.0",
+        "command": [
+          "python3",
+          "check.py"
+        ],
+        "files": [
+          "script"
+        ],
+        "slots": {
+          "mode": "strict"
+        }
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"check.py\"],\"files\":[\"script\"],\"slots\":{\"mode\":\"strict\"},\"version\":\"0.1.0\"},\"files\":{\"script\":\"sha256:9136580f71fa935499b849f671e6ebb8daefbb6a1806b7583e3312d5dcd4bc23\"}}",
+      "digest": "sha256:078b94ba852f38f03cda6a5ebd5a15beb0dacd5b8f1cb7a525ac8f9410ba8c34"
+    },
+    {
+      "name": "version sensitivity (changing version changes digest)",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.1",
+        "command": [
+          "python3",
+          "check.py"
+        ],
+        "files": [
+          "script"
+        ]
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"check.py\"],\"files\":[\"script\"],\"version\":\"0.1.1\"},\"files\":{\"script\":\"sha256:9136580f71fa935499b849f671e6ebb8daefbb6a1806b7583e3312d5dcd4bc23\"}}",
+      "digest": "sha256:3ce741eac763586592ebe98a7209600c0a0b527d1a4437429d8e1eb1c547657d"
+    },
+    {
+      "name": "extension sensitivity (adding x-extension changes digest)",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.0",
+        "command": [
+          "python3",
+          "check.py"
+        ],
+        "files": [
+          "script"
+        ],
+        "x-owner": "security"
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"check.py\"],\"files\":[\"script\"],\"version\":\"0.1.0\",\"x-owner\":\"security\"},\"files\":{\"script\":\"sha256:9136580f71fa935499b849f671e6ebb8daefbb6a1806b7583e3312d5dcd4bc23\"}}",
+      "digest": "sha256:69df6ee6fa15551ade34f0a9d41db9e69d3c0391167a97503c7621f9c59866fa"
+    },
+    {
+      "name": "inputs declaration sensitivity (adding inputs changes digest)",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.0",
+        "command": [
+          "python3",
+          "check.py"
+        ],
+        "files": [
+          "script"
+        ],
+        "inputs": {
+          "artifacts": [
+            "target"
+          ]
+        }
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"check.py\"],\"files\":[\"script\"],\"inputs\":{\"artifacts\":[\"target\"]},\"version\":\"0.1.0\"},\"files\":{\"script\":\"sha256:9136580f71fa935499b849f671e6ebb8daefbb6a1806b7583e3312d5dcd4bc23\"}}",
+      "digest": "sha256:b010c678868d93d3530ca7a533fcdb3af7d3e5abe1f4d0a290262d686da78611"
+    },
+    {
+      "name": "UTF-16 key ordering in slots and multi-file digest map",
+      "checker": "unicode",
+      "entry": {
+        "version": "1.0.0",
+        "command": [
+          "python3",
+          "a.py"
+        ],
+        "files": [
+          "z-file",
+          "a-file"
+        ],
+        "slots": {
+          "": 2,
+          "😀": 1,
+          "a": 0
+        }
+      },
+      "files": {
+        "z-file": {
+          "path": "z.py",
+          "content": "Z = 1\n"
+        },
+        "a-file": {
+          "path": "a.py",
+          "content": "A = 1\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",\"a.py\"],\"files\":[\"z-file\",\"a-file\"],\"slots\":{\"a\":0,\"😀\":1,\"\":2},\"version\":\"1.0.0\"},\"files\":{\"a-file\":\"sha256:06edbcf4336165a271e6524025a6439c3caa3246fd0796f116772279707a5325\",\"z-file\":\"sha256:9a860eb1c3bcafbd5f091c199c94f3e3ebc55ecb9cae930cb2ff30ae84ccc5f9\"}}",
+      "digest": "sha256:67c9783d61d1e388d59edf7034e915b2dfd71b7e7089bf85f26d88d391ecc1d8"
+    }
+  ]
+}
