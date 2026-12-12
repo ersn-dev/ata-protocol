@@ -2,6 +2,7 @@
 # Checks every non-merge commit in a range against the rules in CONTRIBUTING.md.
 # Usage: scripts/check-commits.sh <rev-range>   e.g. origin/main..HEAD
 set -euo pipefail
+export LC_ALL=C
 
 range=${1:?usage: scripts/check-commits.sh <rev-range>}
 subject_re='^(feat|fix|docs|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9-]+\))?!?: ([^ .]|[^ ].*[^.])$'
