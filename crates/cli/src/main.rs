@@ -110,6 +110,21 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
+        Command::Checkers => {
+            let checkers = ata_runtime::open(repo)?.checkers()?;
+            output.emit(
+                || wire::checkers(&checkers),
+                || {
+                    if checkers.is_empty() {
+                        println!("(no checkers)");
+                    } else {
+                        for checker in &checkers {
+                            println!("{}  v{}  {}", checker.name, checker.version, checker.digest);
+                        }
+                    }
+                },
+            );
+        }
         Command::Compare { unit } => {
             let response = ata_runtime::open(repo)?
                 .api()

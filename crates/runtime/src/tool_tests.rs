@@ -711,7 +711,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
         unapplied: Vec::new(),
         warnings: vec!["internal warning".into()],
     };
-    let envelope = context::envelope(&session, state, Some(Ok(report))).unwrap();
+    let envelope = context::envelope(&session, state, Some(Ok(report)), &[]).unwrap();
     let canonical = canonical_json(&envelope).unwrap();
     assert!(!canonical.contains("hidden-id"));
     assert!(!canonical.contains("secret internal failure"));
@@ -1714,5 +1714,82 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
             .any(|r| r.starts_with("check \"lint\" pins checker \"port-checker\" at ")),
         "{:?}",
         gate.event.reasons
+    );
+}
+
+#[test]
+fn runtime_checkers_and_context_expose_policy_accepted_identities() {
+    let _serial = PROCESS_TEST.lock().unwrap();
+
+    // Zero-checker tool: Runtime::checkers() is empty and data.ata.checkers is omitted.
+    let empty_fixture = Fixture::new();
+    empty_fixture.install_tool(true);
+    let mut empty_runtime = empty_fixture.runtime("rust-pyo3");
+    assert!(empty_runtime.checkers().unwrap().is_empty());
+    let empty_ctx = empty_runtime.context(unit("textkit")).unwrap();
+    assert!(empty_ctx["data"]["ata"].get("checkers").is_none());
+    drop(empty_runtime);
+
+    // Tool with a declared checker: Runtime::checkers() and ata_context expose the exact
+    // {name, version, digest} identity accepted by a gate policy.
+    let fixture = Fixture::new();
+    install_checker_fixture(&fixture, CHECKER_SCRIPT_OK, None);
+    let mut runtime = fixture.runtime("rust-pyo3");
+    runtime
+        .api()
+        .record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+
+    let checkers = runtime.checkers().unwrap();
+    assert_eq!(checkers.len(), 1);
+    assert_eq!(checkers[0].name, "port-checker");
+    assert_eq!(checkers[0].version, "1.0.0");
+    assert!(checkers[0].digest.starts_with("sha256:"));
+
+    let ctx = runtime.context(unit("textkit")).unwrap();
+    assert_eq!(
+        ctx["data"]["ata"]["checkers"],
+        json!([{
+            "name": checkers[0].name,
+            "version": checkers[0].version,
+            "digest": checkers[0].digest,
+        }])
+    );
+
+    let from_ctx = &ctx["data"]["ata"]["checkers"][0];
+    let policy = json!({
+        "schema": "urn:ata-protocol:schema:policy:1",
+        "unit": "textkit",
+        "version": 1,
+        "checks": {
+            "port-check": {
+                "kind": "x-port-check",
+                "checker": {
+                    "name": from_ctx["name"],
+                    "digest": from_ctx["digest"],
+                },
+                "scenarios": "selection",
+                "bound": ["prepared.words"]
+            }
+        }
+    });
+    approve_policy(&mut runtime, "textkit", &policy);
+    let gate = runtime.api().gate(unit("textkit")).unwrap();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+
+    // If target.checkers() fails during context() (e.g., manifest edited on disk after load),
+    // the error is sanitized rather than leaking raw manifest paths or diagnostics.
+    let manifest_path = fixture.tools.join(TOOL).join(MANIFEST_FILE);
+    let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["version"] = json!("9.9.9");
+    fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
+
+    let err = runtime.context(unit("textkit")).unwrap_err();
+    assert_eq!(err.code, ErrorCode::RoleFailure);
+    assert_eq!(
+        err.message,
+        "A tool operation failed. See the user-facing ATA diagnostics."
     );
 }

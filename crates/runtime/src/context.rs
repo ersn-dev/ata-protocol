@@ -3,6 +3,7 @@ use ata_types::{
     compare::{CompareReport, Status},
     contract::Category,
     json::serde_json::{Value as Json, json},
+    protocol::ComponentIdentity,
     state::Session,
 };
 
@@ -10,6 +11,7 @@ pub(crate) fn envelope(
     session: &Session,
     state: AgentUnitState,
     comparison: Option<Result<CompareReport, ApiError>>,
+    checkers: &[ComponentIdentity],
 ) -> Result<Json, ApiError> {
     let mut items = match comparison {
         None => Vec::new(),
@@ -40,6 +42,9 @@ pub(crate) fn envelope(
     let mut ata = json!({"workspace":session.out});
     if let Some(last_gate) = state.last_gate {
         ata["last_gate"] = json!(last_gate);
+    }
+    if !checkers.is_empty() {
+        ata["checkers"] = json!(checkers);
     }
     let mut envelope = json!({
         "format": "ata.agent-context/0",

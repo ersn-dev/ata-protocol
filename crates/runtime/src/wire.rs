@@ -9,6 +9,7 @@ use ata_types::{
     },
     compare::CompareReport,
     json::serde_json,
+    protocol::ComponentIdentity,
     state::Session,
 };
 use serde_json::{Value, json};
@@ -41,6 +42,11 @@ pub fn record(response: &RecordResponse) -> Value {
 /// Encode the target workspace's files paths.
 pub fn files(response: &FilesResponse) -> Value {
     json!({ "files": response.files })
+}
+
+/// Encode the target's declared checker identities.
+pub fn checkers(checkers: &[ComponentIdentity]) -> Value {
+    json!({ "checkers": checkers })
 }
 
 /// Encode the target build revision and its point-keyed comparison.
@@ -530,6 +536,20 @@ mod tests {
                     "status": "recorded",
                     "phase": "review",
                     "last_gate": false,
+                }]
+            })
+        );
+        assert_eq!(
+            checkers(&[ComponentIdentity {
+                name: "port-checker".into(),
+                version: "1.0.0".into(),
+                digest: digest('9'),
+            }]),
+            json!({
+                "checkers": [{
+                    "name": "port-checker",
+                    "version": "1.0.0",
+                    "digest": digest('9'),
                 }]
             })
         );

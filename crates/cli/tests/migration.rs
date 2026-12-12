@@ -354,3 +354,55 @@ fn automatic_mode_retries_and_reports_the_gate() {
         "verified"
     );
 }
+
+#[test]
+fn checkers_command_lists_empty_and_declared_checkers() {
+    let fixture = Fixture::new();
+    fixture.init();
+
+    // Without declared checkers: human output prints `(no checkers)` and JSON returns empty array.
+    let empty_human = fixture.ata().arg("checkers").output().unwrap();
+    check_exit(&empty_human, 0);
+    assert_eq!(
+        String::from_utf8_lossy(&empty_human.stdout),
+        "(no checkers)\n"
+    );
+    let empty_json = fixture.json(&["checkers"], 0);
+    assert_eq!(
+        empty_json,
+        ata_types::json::serde_json::json!({"checkers": []})
+    );
+
+    // Add a checker to the installed tool manifest and verify both outputs.
+    fs::write(
+        fixture.tool_dir.join("checker.py"),
+        "import json, sys\nsys.stdin.read()\nprint(json.dumps({'ok': {'claim': 'ok', 'status': 'pass'}}))\n",
+    )
+    .unwrap();
+    let manifest_path = fixture.tool_dir.join("ata-tool.json");
+    let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["files"]["checker"] = ata_types::json::serde_json::json!("checker.py");
+    manifest["components"]["checkers"] = ata_types::json::serde_json::json!({
+        "lint": {
+            "version": "1.2.3",
+            "command": ["python3", "checker.py"],
+            "files": ["checker"]
+        }
+    });
+    fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
+
+    let json = fixture.json(&["checkers"], 0);
+    let checkers = json["checkers"].as_array().unwrap();
+    assert_eq!(checkers.len(), 1);
+    assert_eq!(checkers[0]["name"], "lint");
+    assert_eq!(checkers[0]["version"], "1.2.3");
+    let digest = checkers[0]["digest"].as_str().unwrap();
+    assert!(digest.starts_with("sha256:"));
+
+    let human = fixture.ata().arg("checkers").output().unwrap();
+    check_exit(&human, 0);
+    assert_eq!(
+        String::from_utf8_lossy(&human.stdout),
+        format!("lint  v1.2.3  {digest}\n")
+    );
+}

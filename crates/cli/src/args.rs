@@ -37,6 +37,8 @@ pub(crate) enum Command {
     Record { units: Vec<String> },
     /// List the port files of a unit in the target workspace.
     Files { unit: String },
+    /// List the target's declared checker identities.
+    Checkers,
     /// Build and compare the port against the recorded baseline.
     Compare { unit: String },
     /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.
