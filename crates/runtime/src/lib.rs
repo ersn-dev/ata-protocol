@@ -56,7 +56,7 @@ impl Runtime {
         self.kernel.checkers()
     }
 
-    /// Build the ATA context for a unit and add the selected original tool's contribution.
+    /// Build the agent context for a unit and add the selected original tool's contribution.
     pub fn context(&mut self, request: UnitRequest) -> Result<Json, ApiError> {
         let snapshot = self.kernel.agent_snapshot(request)?;
         let checkers = self.kernel.checkers().map_err(sanitize_agent_error)?;
@@ -115,7 +115,7 @@ pub struct AgentRuntime {
 }
 
 impl AgentRuntime {
-    /// Build the sanitized ATA context envelope and merge the original tool's contribution.
+    /// Build the sanitized agent context and merge the original tool's contribution.
     pub fn agent_context(&mut self, request: UnitRequest) -> Result<Json, ApiError> {
         self.runtime.context(request).map_err(sanitize_agent_error)
     }

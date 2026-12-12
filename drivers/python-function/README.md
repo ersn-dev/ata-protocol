@@ -121,7 +121,7 @@ Codecs in this directory:
 
 ## Attempt log (`x-` diagnostic)
 
-If the environment variable `ATA_X_ATTEMPT_LOG` names an existing file when the driver starts,
+If the environment variable `ATA_ATTEMPT_LOG` names an existing file when the driver starts,
 `execute` appends one canonical line `{"pid":…,"scenario_id":…}` to it before running each
 assigned scenario, including scenarios that become failures. A host that selects a separate
 runner can compare these attempts with its reply (more attempts than reports:

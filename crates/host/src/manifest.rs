@@ -77,7 +77,7 @@ pub(crate) struct Driver {
     bindings: Json,
     env: BTreeMap<String, String>,
     /// `x-attempt-log`: the driver appends one record per scenario attempt to the file
-    /// named by `ATA_X_ATTEMPT_LOG`, and a selected runner's reply is checked against it.
+    /// named by `ATA_ATTEMPT_LOG`, and a selected runner's reply is checked against it.
     pub(crate) attempt_log: bool,
     config_digest: String,
 }

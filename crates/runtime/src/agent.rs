@@ -55,8 +55,6 @@ impl AgentInvoker for CommandAgent {
         command
             .args(args)
             .current_dir(&self.root)
-            .env_remove("ATA_UNIT")
-            .env_remove("ATA_TARGET_WORKSPACE")
             .env_remove("ATA_CONTEXT_DELIVERY_LOG")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

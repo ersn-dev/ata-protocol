@@ -326,8 +326,6 @@ fn port_retries_and_reports_the_gate() {
         ])
         .arg(&agent)
         .arg("--wrong")
-        .env("ATA_UNIT", "legacy-unit")
-        .env("ATA_TARGET_WORKSPACE", "legacy-workspace")
         .output()
         .unwrap();
     check_exit(&wrong, 1);

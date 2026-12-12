@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-028
 
-This specification defines how external migration tools, drivers, and agent harnesses integrate with ATA. The shared manifest format, wire protocols, evidence binding rules, and agent context envelope are open-standard contracts; shipped runtime defaults, shortcuts, and templates are implementation capabilities addressed by command or path, never by names built into a single runtime.
+This specification defines how external migration tools, drivers, and agent clients integrate with ATA. The shared manifest format, wire protocols, evidence binding rules, and agent context envelope are open-standard contracts; shipped runtime defaults, shortcuts, and templates are implementation capabilities addressed by command or path, never by names built into a single runtime.
 
 ---
 
@@ -212,7 +212,7 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 
 ### 6.1 Agent Context Envelope (`urn:ata-protocol:schema:agent-context:0`)
 
-Workflows and MCP clients deliver migration context as a harness-independent JSON envelope whose `schema` is `urn:ata-protocol:schema:agent-context:0`.
+Workflows and MCP clients deliver migration context as an agent-client-independent JSON envelope whose `schema` is `urn:ata-protocol:schema:agent-context:0`.
 
 | Field | Semantics |
 | --- | --- |
@@ -228,15 +228,15 @@ Workflows and MCP clients deliver migration context as a harness-independent JSO
 - **Locations:** An observation `location` identifies the `scenario_id`, `point` (observation point name), and `path` using the point-qualified path syntax in [Verification](verification.md). File locations and references are relative to the project root.
 - **Projection and confidentiality:** ATA builds its portion of the envelope from the kernel's read-only visible projection and the relevant target workspace state after partitioning. Context and other agent-facing results must never expose unreleased hidden inputs, hidden observations, or references that resolve to them.
 - **Tool integration:** When configured, the tool's `context` operation receives this ATA-constructed envelope as `context` and returns a contribution (Section 3.4). Tool contributions are merged into `items`, `text`, and `data` under `tool:<name>`; no tool contribution can replace or alter ATA's fields or items.
-- **Cross-harness determinism:** Identical logical inputs must produce the exact same canonical envelope bytes across harnesses. Harness identity, wall-clock timestamps, process IDs, and invocation details are never inputs to the envelope.
+- **Cross-client determinism:** Identical logical inputs must produce the exact same canonical envelope bytes across agent clients. Agent client identity, wall-clock timestamps, process IDs, and invocation details are never inputs to the envelope.
 
 ### 6.2 `ata_context` MCP Tool
 
-Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across harnesses. MCP exposes no user decision authority (approval, rejection, and history recovery exist only on the local user decision channel).
+Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, and history recovery exist only on the local user decision channel).
 
 ### 6.3 Launcher Invocation (Reference Orchestrator Interface)
 
-When an orchestrator invokes an external agent launcher for one port attempt, it runs the launcher command directly from the project root (without inheriting legacy task variables such as `ATA_UNIT`, `ATA_TARGET_WORKSPACE`, or `ATA_CONTEXT_DELIVERY_LOG`):
+When an orchestrator invokes an external agent launcher for one port attempt, it runs the launcher command directly from the project root (without inheriting `ATA_CONTEXT_DELIVERY_LOG`, the MCP server's delivery-log variable, which the orchestrator passes only through the request's `mcp.env`). In the reference orchestrator (`ata port`), `mcp.command` is the `ata-mcp` next to the `ata` executable, or the absolute path in the `ATA_MCP` environment variable. The request:
 
 - **Request on stdin:** Canonical JSON object with:
   - `schema`: `"urn:ata-protocol:schema:agent-invoke:0"`

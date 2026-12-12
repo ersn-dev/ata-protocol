@@ -79,11 +79,11 @@ impl Tool {
                 unit(),
             ),
             Self::Compare => (
-                "Replay a unit's baseline and report any differences.",
+                "Build the target and compare it with the recorded baseline; the result is not authoritative.",
                 unit(),
             ),
             Self::Context => (
-                "Call first. Returns the ATA context envelope for a unit. Tool contributions are suggestions, not decisions.",
+                "Call first. Returns the agent context for a unit. Tool contributions are suggestions, not decisions.",
                 unit(),
             ),
             Self::ProposeContract => (
@@ -100,7 +100,7 @@ impl Tool {
             ),
             Self::Gate => ("Run the verification gate and record its outcome.", unit()),
             Self::Status => (
-                "Report current migration status for one unit or the entire session.",
+                "Show the migration status and its reasons for one or all units.",
                 object(json!({"unit":string()}), &[], dynamic_project),
             ),
         };

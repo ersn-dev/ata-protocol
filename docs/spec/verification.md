@@ -19,7 +19,7 @@ This specification defines cooperative scenario management, authoritative kernel
 
 | Responsibility | Authority |
 | --- | --- |
-| Scenario production | Anyone: ATA generators, the tool, the user, existing tests, real usage capture, fuzzers, or checkers. |
+| Scenario production | Anyone: the tool, the user, existing tests, real usage capture, fuzzers, or checkers. |
 | Pool and provenance | ATA; every scenario carries its producer's identity, version, and seed. |
 | Selection | A project or user policy; the tool proposes, the user pins. |
 | Partition into visible and hidden | The kernel only, from a kernel-private secret seed, committing a digest of the hidden set. |
@@ -194,7 +194,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 | `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. |
 | `propose_contract`, `propose_policy` | Submit a candidate migration contract (`set-contract`) or gate policy (`set-policy`) and review reason for a unit. The kernel validates the candidate and binds the current `prior_contract_digest` or `prior_policy_digest` and exact candidate digest to the stored proposal. |
 | `proposal`, `decide` | Retrieve a proposal and its digest for review; `approve` or `reject` that exact proposal through the local user decision channel only. Only a trusted, current approval activates the candidate. MCP and orchestrators may propose, never decide. |
-| `compare`, `gate` | Return or address a point-keyed comparison (one evidence arm) broken down by contract category (`preserve`, `may-differ`, `excluded`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any evidence items the policy requires and is the sole path that publishes a trusted verdict; diagnostic `verify` is not a gate. |
+| `compare`, `gate` | Return or address a point-keyed comparison (one evidence arm) broken down by contract category (`preserve`, `may-differ`, `excluded`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any evidence items the policy requires and is the sole path that publishes a trusted verdict; `compare` is diagnostic and never a gate. |
 | `status` | Return derived unit status (`discovered`, `recorded`, `verified`) and reasons, never an independent client verdict. |
 | `recover` | Start a new trusted history suffix after lost authority, through the local user decision channel only. MCP and orchestrators cannot recover. |
 
@@ -235,7 +235,6 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - Report the independence layers actually used separately from those required by policy (Section 2.1, Section 4):
   - Whether the committed hidden arm was used or `not-run`;
   - Whether cases used were generated at gate time;
-  - Which generators actually used are explicitly trusted by policy as independent of target production (none by default);
   - Whether execution isolation was used.
 - An archived draw does not count as fresh. Fresh scenarios obey the exact same baseline and contract requirements as any other scenario.
 - A gate cannot pass without all layers required by policy.
@@ -248,7 +247,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - Resolve the scenarios that `scenarios_digest` covers, the checker's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
 - The gate policy's `checks` map uses check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`) as keys. Each check entry specifies:
   - `kind`
-  - `checker`: `{name, digest}`, the key under `components.checkers` and the identity digest the user approves. The identity covers the checker's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the checker and the check fails; using a changed checker requires a new policy revision. `version` is not pinned.
+  - `checker`: `{name, digest}`, the key under `components.checkers` and the identity digest the user approves. The identity covers the checker's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the checker and the check fails; using a changed checker requires a new policy revision. The declared `version` is part of the digested entry and is carried in the evidence item's `checker` identity, but the policy pins `{name, digest}` only: a version change is a digest change.
   - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the checker never reveal the hidden complement.
   - `bound`: binding names ([Tool Protocol](tool-protocol.md)).
 - The host invokes each configured check once, stamps the resulting item's `check` field with its check ID, and records the result for that invocation.
