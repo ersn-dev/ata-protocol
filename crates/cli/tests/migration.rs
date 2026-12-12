@@ -6,7 +6,7 @@ use std::{
     process::{Command, Output},
 };
 
-use ata_testkit::{INC_PROGRAM, fake_agent_bin, fake_project, install_test_tool};
+use ata_testkit::{INC_PROGRAM, fake_launcher_bin, fake_project, install_test_tool};
 use ata_types::{
     api::{DecideRequest, ProposalRequest},
     json::{canonical_json, parse_strict, serde_json::Value},
@@ -308,10 +308,10 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
 }
 
 #[test]
-fn automatic_mode_retries_and_reports_the_gate() {
+fn port_retries_and_reports_the_gate() {
     let fixture = Fixture::new();
     fixture.init();
-    let agent = fake_agent_bin();
+    let agent = fake_launcher_bin();
     let wrong = fixture
         .ata()
         .args([
@@ -335,7 +335,7 @@ fn automatic_mode_retries_and_reports_the_gate() {
     assert_eq!(wrong["units"][0]["attempts"].as_array().unwrap().len(), 2);
     for attempt in wrong["units"][0]["attempts"].as_array().unwrap() {
         assert_eq!(attempt["outcome"], "finished");
-        assert_eq!(attempt["agent"]["cli"], "ata-fake-agent");
+        assert_eq!(attempt["agent"]["cli"], "ata-fake-launcher");
         assert!(attempt["transcript"].as_str().unwrap().ends_with(".jsonl"));
     }
     assert_eq!(wrong["units"][0]["gate"]["passed"], false);

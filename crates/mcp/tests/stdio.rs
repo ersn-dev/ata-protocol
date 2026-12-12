@@ -268,7 +268,7 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert_eq!(context["phase"], "work");
     assert_eq!(
         context["text"],
-        json!([{"source":"tool:inc-fixture","body":"ata-p2b-context-fixture"}])
+        json!([{"source":"tool:inc-fixture","body":"ata-context-fixture"}])
     );
     assert!(context["items"].as_array().unwrap().iter().any(|item| {
         item["location"]["scenario"] == mismatch["scenario_id"]

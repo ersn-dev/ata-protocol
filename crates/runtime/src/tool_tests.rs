@@ -6,8 +6,8 @@ use ata_types::{
     compare::{CompareReport, Diff, DiffKind, Outcome as CompareOutcome, PointReport, Status},
     contract::Category,
     json::{canonical_json, digest, parse_strict, serde_json::json},
-    protocol::TargetSide as _,
     scenario::{Outcome, Scenario},
+    sides::TargetSide as _,
     state::{SESSION_SCHEMA, Session},
 };
 
@@ -76,7 +76,7 @@ impl Fixture {
         manifest["files"]["textkit-hidden-pool"] = json!("small.jsonl");
         if python_target {
             // Exercise the actual tool's discovery and real driver with the standard
-            // value codec, not an imitation of the native target or an engine fallback.
+            // value codec, not an imitation of the native target or a runner fallback.
             copy_files(
                 &self.original,
                 &self.workspace.join("python/textkit"),

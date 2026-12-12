@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ata_engine::ProcessTree;
+use ata_host::ProcessTree;
 use ata_orchestrator::{
     AgentError, AgentInvoker, AgentOutcome, AgentTask, InvocationResult, InvokeRequest, McpLaunch,
     invoke_request, parse_invoke_reply,
@@ -323,7 +323,7 @@ mod tests {
         );
         assert!(matches!(outcome.result, InvocationResult::BadResult));
         let pid = std::fs::read_to_string(root.path().join("pid")).unwrap();
-        assert!(ata_engine_dead(pid.trim()), "descendant {pid} survived");
+        assert!(descendant_dead(pid.trim()), "descendant {pid} survived");
     }
 
     #[cfg(target_os = "linux")]
@@ -368,7 +368,7 @@ mod tests {
         );
     }
 
-    fn ata_engine_dead(pid: &str) -> bool {
+    fn descendant_dead(pid: &str) -> bool {
         let alive = || {
             let out = Command::new("ps")
                 .args(["-o", "stat=", "-p", pid])

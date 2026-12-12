@@ -8,7 +8,7 @@ use std::{
     process::{Command, Output},
 };
 
-use ata_runtime::wire;
+use ata_runtime::response;
 use ata_testkit::{fake_project, install_test_tool};
 use ata_types::{
     api::{DecideRequest, ProposalRequest},
@@ -140,7 +140,11 @@ fn transcript_runtime_decision() {
     let api = runtime.api();
     if env::var_os("ATA_TRANSCRIPT_RECOVER").is_some() {
         let recovered = api.recover().unwrap();
-        fs::write(path, canonical_json(&wire::recover(&recovered)).unwrap()).unwrap();
+        fs::write(
+            path,
+            canonical_json(&response::recover(&recovered)).unwrap(),
+        )
+        .unwrap();
         return;
     }
     let approve = env::var("ATA_TRANSCRIPT_APPROVE").unwrap().parse().unwrap();
@@ -156,7 +160,7 @@ fn transcript_runtime_decision() {
             approve,
         })
         .unwrap();
-    fs::write(path, canonical_json(&wire::decide(&decision)).unwrap()).unwrap();
+    fs::write(path, canonical_json(&response::decide(&decision)).unwrap()).unwrap();
 }
 
 fn read_json(path: &Path) -> Value {

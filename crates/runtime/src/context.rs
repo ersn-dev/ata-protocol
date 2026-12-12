@@ -3,7 +3,7 @@ use ata_types::{
     compare::{CompareReport, Status},
     contract::Category,
     json::serde_json::{Value as Json, json},
-    protocol::ComponentIdentity,
+    sides::ComponentIdentity,
     state::Session,
 };
 

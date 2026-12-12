@@ -102,7 +102,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ata-engine"
+name = "ata-host"
 version = "0.0.0"
 dependencies = [
  "ata-types",
@@ -144,7 +144,7 @@ name = "ata-runtime"
 version = "0.0.0"
 dependencies = [
  "ata-compare",
- "ata-engine",
+ "ata-host",
  "ata-kernel",
  "ata-orchestrator",
  "ata-store-fs",

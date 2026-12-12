@@ -1,5 +1,5 @@
 {
-  "$comment": "Reference P2b envelope vector, not normative while ADR-028 is proposed. Canonical UTF-8 bytes and SHA-256 are over the decoded JSON text without its line ending.",
+  "$comment": "Reference agent context envelope vector. Canonical UTF-8 bytes and SHA-256 are over the decoded JSON text without its line ending.",
   "cases": [
     {
       "name": "point-keyed finding with a tool contribution",
@@ -43,7 +43,7 @@
         "text": [
           {
             "source": "tool:inc-fixture",
-            "body": "ata-p2b-context-fixture"
+            "body": "ata-context-fixture"
           }
         ],
         "data": {
@@ -52,8 +52,8 @@
           }
         }
       },
-      "canonical": "{\"data\":{\"ata\":{\"workspace\":\"migrated\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"preserve\",\"result\":\"fails\"},\"evidence\":[{\"kind\":\"baseline\",\"value\":\"2\"},{\"kind\":\"target\",\"value\":\"3\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok\",\"scenario\":\"example\"},\"message\":\"Result differs\",\"severity\":\"error\",\"source\":\"ata\"}],\"phase\":\"work\",\"sides\":{\"original\":\"original\",\"target\":\"target\"},\"status\":\"recorded\",\"text\":[{\"body\":\"ata-p2b-context-fixture\",\"source\":\"tool:inc-fixture\"}],\"unit\":\"inc\"}",
-      "digest": "sha256:5bce1d5c8b1cba3be894e9fece025ee740be796f5561c9b77d5e3f15d05c0b5b"
+      "canonical": "{\"data\":{\"ata\":{\"workspace\":\"migrated\"}},\"format\":\"ata.agent-context/0\",\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"preserve\",\"result\":\"fails\"},\"evidence\":[{\"kind\":\"baseline\",\"value\":\"2\"},{\"kind\":\"target\",\"value\":\"3\"}],\"id\":\"ata:1\",\"location\":{\"observation\":\"after-call\",\"path\":\"after-call:$.result.ok\",\"scenario\":\"example\"},\"message\":\"Result differs\",\"severity\":\"error\",\"source\":\"ata\"}],\"phase\":\"work\",\"sides\":{\"original\":\"original\",\"target\":\"target\"},\"status\":\"recorded\",\"text\":[{\"body\":\"ata-context-fixture\",\"source\":\"tool:inc-fixture\"}],\"unit\":\"inc\"}",
+      "digest": "sha256:e7ae98930fd4c2f8b205b06ee6aa8e000a485c629baee1ac5da5369e85cf5c93"
     },
     {
       "name": "may-differ projects differs-as-allowed and match without preserve matches",

@@ -66,7 +66,7 @@ Signed-off-by: Full Name <email>
   72 characters, imperative mood, no trailing period. `!` after the scope marks a breaking change
   to a schema, wire format or public API, explained in the body.
 - **Types:** `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
-- **Scopes:** a crate's directory name under `crates/` (`kernel`, `engine`, …), a component
+- **Scopes:** a crate's directory name under `crates/` (`kernel`, `host`, …), a component
   outside the workspace (`python-driver`, a tool's directory name) or an area (`spec`, `schema`,
   `conformance`, `deps`). Omit the scope only when a change has none of these.
 - **Body:** why the change is needed and what it trades off. Wrap at 72 characters.

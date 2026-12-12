@@ -119,9 +119,9 @@ worth not repeating.
 | Crate | May depend on |
 | --- | --- |
 | `types` | nothing in the workspace |
-| `kernel`, `compare`, `store-fs`, `orchestrator`, `engine` | `types` only |
+| `kernel`, `compare`, `store-fs`, `orchestrator`, `host` | `types` only |
 | `runtime`, `cli`, `mcp` (front-ends) | any crate; they are the only wiring points |
-| `testkit` (dev-only) | any crate; installs the draft-tool fixture and builds the fake agent for end-to-end tests |
+| `testkit` (dev-only) | any crate; installs the draft-tool fixture and builds the fake launcher for end-to-end tests |
 
 Add a dependency when code first uses it (Cargo warns on unused ones), and only along this table.
 Dev-dependencies may also use `testkit` and the crate a test exercises (`orchestrator` tests

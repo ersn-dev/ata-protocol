@@ -9,11 +9,11 @@ use std::fmt::Write as _;
 use serde_json::Value as Json;
 
 use crate::json::{self, array, is_digest, object, string};
-use crate::protocol::is_extension_member;
 use crate::scenario::fields;
 use crate::scenario::{
     Component, OBSERVATION, Observation, Outcome, Scenario, is_component_name, is_name,
 };
+use crate::sides::is_extension_member;
 
 use crate::value::{
     Data, DecodeError, MAX_SAFE_INT, Shape, Value, canonical_document, error, safe_uint,

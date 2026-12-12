@@ -19,8 +19,8 @@ use ata_types::compare::{Comparator, CompareReport, CompareRequest};
 use ata_types::contract::Contract;
 use ata_types::json::digest;
 use ata_types::policy::GatePolicy;
-use ata_types::protocol::{ComponentIdentity, OriginalSide, Recording, SideError, TargetSide};
 use ata_types::scenario::Scenario;
+use ata_types::sides::{ComponentIdentity, OriginalSide, Recording, SideError, TargetSide};
 use ata_types::state::{
     Action, Decision, DiscoverEvent, Event, GateEvent, Proposal, RecordEntry, RecordEvent, Session,
     StagedObject, Store, verification_context,
@@ -154,7 +154,7 @@ impl Kernel {
         } else {
             AgentHidden::None
         };
-        self.check_observes(&scenarios)?;
+        self.check_observations(&scenarios)?;
         let revision = self
             .target
             .prepare(unit.to_owned())
@@ -296,15 +296,18 @@ impl Kernel {
                     }
                     *scenario = canonical;
                 }
-                self.check_observes(&scenarios)?;
+                self.check_observations(&scenarios)?;
                 plan::build_baseline(unit, revision, scenarios, reply)
                     .map_err(|err| error(ErrorCode::SideFailure, err))
             })
             .collect()
     }
 
-    fn check_observes(&self, scenarios: &[ata_types::scenario::Scenario]) -> Result<(), ApiError> {
-        let supported = self.target.identity().observes;
+    fn check_observations(
+        &self,
+        scenarios: &[ata_types::scenario::Scenario],
+    ) -> Result<(), ApiError> {
+        let supported = self.target.identity().observations;
         for point in scenarios
             .iter()
             .flat_map(ata_types::scenario::Scenario::points)

@@ -2,14 +2,14 @@
 //!
 //! The kernel uses a scenario only through its identity and [`Scenario::points`]: point names
 //! and their declared components. The step list is validated here as part of the record shape
-//! but carries no meaning for verification; the engine and drivers interpret it.
+//! but carries no meaning for verification; the runner and drivers interpret it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value as Json, json};
 
 use crate::json::{self, array, is_digest, object, string, string_value};
-use crate::protocol::is_extension_member;
+use crate::sides::is_extension_member;
 use crate::value::{DecodeError, Shape, Value, canonical_document, error, safe_uint};
 
 /// Schema id of scenario, pool entry and point observation records.
@@ -559,7 +559,7 @@ impl PointObservation {
     }
 }
 
-/// A scenario-level execution failure reported by an engine.
+/// A scenario-level execution failure reported by a runner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     /// The scenario that could not complete.
@@ -568,7 +568,7 @@ pub struct Failure {
     pub reason: String,
 }
 
-/// An engine reply for one side and selection: not a completeness claim or verdict.
+/// A runner reply for one side and selection: not a completeness claim or verdict.
 #[derive(Debug, Clone, Default)]
 pub struct ExecutionReply {
     /// Point observations in receipt order.

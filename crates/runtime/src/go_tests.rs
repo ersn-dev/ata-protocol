@@ -6,7 +6,7 @@ use ata_types::{
     api::{DecideRequest, ProposalRequest, ProposeRequest, RecordRequest, UnitRequest},
     compare::Status,
     json::{canonical_json, parse_strict, serde_json::json},
-    protocol::OriginalSide as _,
+    sides::OriginalSide as _,
 };
 
 use super::*;

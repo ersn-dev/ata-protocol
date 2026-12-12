@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value as Json;
 
 use crate::json::{self, canonical_json, is_digest, validate_plain};
-use crate::protocol::is_extension_member;
 use crate::scenario::is_name;
+use crate::sides::is_extension_member;
 use crate::value::safe_uint;
 
 /// Schema id of a gate policy document.

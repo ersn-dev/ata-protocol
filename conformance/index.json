@@ -9,7 +9,7 @@
     {"path": "state/cases.json", "class": "normative", "adrs": ["ADR-019", "ADR-021"]},
     {"path": "state/api.json", "class": "reference-transcript", "adrs": ["ADR-022"], "schema": "schemas/api.schema.json"},
     {"path": "agent-context/cases.json", "class": "reference-transcript", "adrs": ["ADR-028"], "schema": "schemas/agent-context.schema.json"},
-    {"path": "engine/cases.json", "class": "normative", "adrs": ["ADR-018"]},
+    {"path": "runner/cases.json", "class": "normative", "adrs": ["ADR-018"]},
     {"path": "function-call/cases.json", "class": "normative", "adrs": ["ADR-016", "ADR-018"]},
     {"path": "policy/cases.json", "class": "normative", "adrs": ["ADR-029"], "schema": "schemas/policy.schema.json"},
     {"path": "e2e/", "class": "reference-transcript", "adrs": ["ADR-019", "ADR-021", "ADR-022"]}

@@ -1,0 +1,183 @@
+//! Sides as the kernel sees them. The host implements these interfaces; the kernel
+//! exchanges only scenarios and point-keyed observations with it, never execution instructions.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+
+use crate::scenario::{ExecutionReply, Scenario};
+
+/// A side failed (build error, crash, malformed reply, timeout), as opposed to the program
+/// under test raising, which is an observed `result.error`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideError {
+    /// What went wrong.
+    pub message: String,
+}
+
+/// A side's identity and supported observations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideIdentity {
+    /// The installed tool name.
+    pub tool: String,
+    /// The tool version.
+    pub version: String,
+    /// The selected side identifier.
+    pub side: String,
+    /// Supported observation component names; empty for the original side.
+    pub observations: Vec<String>,
+}
+
+/// Whether a tool name or side id is a valid selector.
+pub fn is_selector(name: &str) -> bool {
+    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
+}
+
+/// Whether `name` is an `x-` extension member followed by the shared name pattern.
+pub(crate) fn is_extension_member(name: &str) -> bool {
+    name.strip_prefix("x-")
+        .is_some_and(crate::scenario::is_name)
+}
+
+/// Identity of an external verification component (a checker).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComponentIdentity {
+    /// Component name matching the shared name pattern.
+    pub name: String,
+    /// Non-empty component version string.
+    pub version: String,
+    /// Content digest (`sha256:`) of the component artifact.
+    pub digest: String,
+}
+
+/// Verdict status of an evidence item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EvidenceStatus {
+    /// The check passed.
+    Pass,
+    /// The check failed.
+    Fail,
+    /// The check was not executed.
+    NotRun,
+}
+
+impl EvidenceStatus {
+    /// The wire name for this evidence status.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Fail => "fail",
+            Self::NotRun => "not-run",
+        }
+    }
+}
+
+/// One structured evidence item emitted by a configured checker check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceItem {
+    /// Schema id (`urn:ata-protocol:schema:evidence:1`).
+    pub schema: String,
+    /// Policy check name that requested this item, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+    /// Evidence kind (`"differential"` or an `x-` extension kind).
+    pub kind: String,
+    /// Human-readable claim evaluated by the checker.
+    pub claim: String,
+    /// Digest of the scenarios covered by this item.
+    pub scenarios: String,
+    /// Identity of the checker that produced this item.
+    pub checker: ComponentIdentity,
+    /// Artifact bindings attested by this evidence item.
+    pub bound: BTreeMap<String, String>,
+    /// Outcome status of the check.
+    pub status: EvidenceStatus,
+}
+
+impl EvidenceItem {
+    /// Encode this evidence item as a JSON value matching `schemas/evidence.schema.json`.
+    pub fn to_json(&self) -> Json {
+        serde_json::to_value(self).expect("evidence items serialize")
+    }
+}
+
+/// Request sent by the kernel to execute a policy-configured checker check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckerRequest {
+    /// Policy check name.
+    pub check: String,
+    /// Evidence kind required by the policy.
+    pub kind: String,
+    /// Checker name required by the policy.
+    pub checker: String,
+    /// Scenario ids the checker must evaluate.
+    pub scenario_ids: Vec<String>,
+    /// Kernel-supplied artifact bindings (e.g., `policy`, `contract`, `baseline-set`).
+    pub kernel_bound: BTreeMap<String, String>,
+    /// Binding keys required by the gate policy.
+    pub bound_keys: Vec<String>,
+}
+
+/// One original-side recording of a unit: the scenarios executed and the raw reply.
+/// The kernel, not the side, checks completeness and builds the baseline set.
+#[derive(Debug, Clone)]
+pub struct Recording {
+    /// The unit recorded.
+    pub unit: String,
+    /// The original side's revision of everything the recording depends on.
+    pub revision: String,
+    /// The scenarios executed, in pool order.
+    pub scenarios: Vec<Scenario>,
+    /// The runner reply.
+    pub reply: ExecutionReply,
+}
+
+/// The original side bound to a project.
+pub trait OriginalSide {
+    /// The selected original side's identity.
+    fn identity(&self) -> SideIdentity;
+
+    /// Distinct opaque unit ids for the pinned session; no interface description.
+    fn discover(&mut self) -> Result<Vec<String>, SideError>;
+    /// The original revision of one unit.
+    fn revision(&mut self, unit: String) -> Result<String, SideError>;
+    /// Execute each unit's scenario pool on the original, in request order.
+    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, SideError>;
+}
+
+/// The target side bound to a project and a target workspace.
+pub trait TargetSide {
+    /// The selected target's identity and required capabilities.
+    fn identity(&self) -> SideIdentity;
+
+    /// List the unit's target files, relative to `out`, without creating any.
+    fn files(&mut self, unit: String) -> Result<Vec<String>, SideError>;
+    /// The target revision of one unit.
+    fn revision(&mut self, unit: String) -> Result<String, SideError>;
+    /// Prepare (build), returning the revision prepared.
+    fn prepare(&mut self, unit: String) -> Result<String, SideError>;
+    /// Execute the given scenarios on the target at `revision`. Inputs only.
+    fn run(
+        &mut self,
+        unit: String,
+        revision: String,
+        scenarios: Vec<Scenario>,
+    ) -> Result<ExecutionReply, SideError>;
+    /// Declared checker component identities available on this target.
+    fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
+        Ok(Vec::new())
+    }
+    /// Run a policy-configured checker check at `revision`.
+    fn run_check(
+        &mut self,
+        _unit: String,
+        _revision: String,
+        _request: CheckerRequest,
+    ) -> Result<EvidenceItem, SideError> {
+        Err(SideError {
+            message: "target does not support configured checker checks".into(),
+        })
+    }
+}

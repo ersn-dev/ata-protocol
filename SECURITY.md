@@ -30,4 +30,4 @@ ATA has no releases yet. Only the latest commit on `main` is supported.
 
 Documented limitations in [STATUS.md](docs/STATUS.md), notably: the runtime is not a sandbox,
 and a tool that can read the baseline can fabricate matching observations. Tools, drivers, and
-engines run with the user's privileges by design.
+runners run with the user's privileges by design.

@@ -6,7 +6,7 @@ use std::{
 };
 
 use ata_compare::BuiltinComparator;
-use ata_engine::{MANIFEST_FILE, Tool, ToolSession};
+use ata_host::{MANIFEST_FILE, Tool, ToolSession};
 use ata_kernel::{Kernel, sanitize_agent_error};
 use ata_store_fs::FsStore;
 use ata_types::{
@@ -18,21 +18,21 @@ use ata_types::{
     },
     compare::CompareReport,
     json::{parse_strict, serde_json::Value as Json},
-    protocol::{ComponentIdentity, SideError},
+    sides::{ComponentIdentity, SideError},
     state::{Session, SideBinding, Store},
 };
 
 mod agent;
 mod context;
-pub mod wire;
+pub mod response;
 mod workspace;
 
 pub use agent::CommandAgent;
 
 #[cfg(test)]
-mod go_tests;
+mod calc_tests;
 #[cfg(test)]
-mod h11_tests;
+mod go_tests;
 #[cfg(test)]
 mod tool_tests;
 

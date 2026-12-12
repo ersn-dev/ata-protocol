@@ -64,7 +64,7 @@ Conforming readers must accept JSON nested at least **1024 levels** deep (arrays
 
 - **Schema:** `urn:ata-protocol:schema:scenario:0` ([scenario.schema.json](../../schemas/scenario.schema.json))
 
-Scenarios, pool entries, and point observations are UTF-8 JSON objects with `schema` set to `urn:ata-protocol:schema:scenario:0` when stand-alone. Embedded records inside another versioned artifact (such as a pool file, baseline set, or engine request) may omit `schema` and are interpreted as this version.
+Scenarios, pool entries, and point observations are UTF-8 JSON objects with `schema` set to `urn:ata-protocol:schema:scenario:0` when stand-alone. Embedded records inside another versioned artifact (such as a pool file, baseline set, or runner request) may omit `schema` and are interpreted as this version.
 
 ### 2.1 Naming & Extension Rules
 

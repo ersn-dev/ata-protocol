@@ -1,5 +1,5 @@
 use super::*;
-use crate::protocol::SideIdentity;
+use crate::sides::SideIdentity;
 
 /// The transition body of a signed log line.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -346,11 +346,11 @@ pub fn verification_context(
     target: SideIdentity,
 ) -> String {
     fn side(mut identity: SideIdentity) -> serde_json::Value {
-        identity.observes.sort_unstable();
-        identity.observes.dedup();
+        identity.observations.sort_unstable();
+        identity.observations.dedup();
         serde_json::json!({
             "tool": identity.tool, "version": identity.version, "side": identity.side,
-            "observes": identity.observes,
+            "observes": identity.observations,
         })
     }
     let json = serde_json::json!({

@@ -1,0 +1,15 @@
+"""Discover behavior units for the `python` target."""
+
+import json
+import sys
+
+target = json.load(sys.stdin)["session"]["target"]
+if target == "python":
+    print(json.dumps({"ok": {"units": ["behaviors", "behaviors-hidden"]}}))
+else:
+    print(json.dumps({
+        "error": {
+            "code": "unsupported-target",
+            "message": f"behaviors supports target python only; got {target!r}",
+        }
+    }))
