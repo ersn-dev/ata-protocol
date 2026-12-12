@@ -24,7 +24,7 @@ const (
 	version  = "0.1.0"
 	schema   = "urn:ata-protocol:schema:scenario:0"
 	// attemptLogEnv names the host-owned attempt log (drivers/python-function README).
-	attemptLogEnv = "ATA_X_ATTEMPT_LOG"
+	attemptLogEnv = "ATA_ATTEMPT_LOG"
 )
 
 var (

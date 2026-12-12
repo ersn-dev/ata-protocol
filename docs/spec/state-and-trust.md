@@ -174,7 +174,7 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 
 ## 8. Trust Boundaries and Security Assumptions (ADR-019)
 
-- **Authority split:** The kernel evaluates evidence and owns state; the user makes decisions. Tool code (drivers, runners, codecs, translators, harnesses) holds zero decision-making authority within ATA. It affects evidence, and that evidence is only as sound as the code that produced it.
+- **Authority split:** The kernel evaluates evidence and owns state; the user makes decisions. Tool code (drivers, runners, codecs, translators) holds zero decision-making authority within ATA. It affects evidence, and that evidence is only as sound as the code that produced it.
 - **Five independent trust properties:**
   1. **Provenance:** where the tool code came from.
   2. **Review:** whether anyone reviewed the code.

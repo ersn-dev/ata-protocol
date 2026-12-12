@@ -9,7 +9,7 @@ The standard covers code migration across languages, frameworks, and other techn
 ATA is both an open standard and a comprehensive, ready-to-use migration product:
 
 ```text
-Independent migration tools <-> Open standard <-> ATA <-> Open standard <-> Independent agents/harnesses
+Independent migration tools <-> Open standard <-> ATA <-> Open standard <-> Independent agent clients
 ```
 
 Two properties motivate this combined scope:

@@ -439,7 +439,7 @@ class ProtocolTest(DriverTest):
         log = os.path.join(self.tmp.name, "attempts.jsonl")
         open(log, "w").close()
         self.session.close()
-        self.session = Session(self.tmp.name, {"ATA_X_ATTEMPT_LOG": log})
+        self.session = Session(self.tmp.name, {"ATA_ATTEMPT_LOG": log})
         self.addCleanup(self.session.close)
         pid = self.initialize()["x-pid"]
         self.execute(call("add", [1, 2]), call("no_such_export"))

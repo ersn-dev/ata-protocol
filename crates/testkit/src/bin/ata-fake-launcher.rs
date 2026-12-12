@@ -23,9 +23,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if request["schema"] != "urn:ata-protocol:schema:agent-invoke:0" || request["unit"] != "inc" {
         return Err("expected urn:ata-protocol:schema:agent-invoke:0 for inc".into());
     }
-    if env::var_os("ATA_UNIT").is_some() || env::var_os("ATA_TARGET_WORKSPACE").is_some() {
-        return Err("legacy task environment must not reach the launcher".into());
-    }
     let workspace = Path::new(request["workspace"].as_str().ok_or("missing workspace")?);
     if workspace.is_absolute() {
         return Err("expected project-relative workspace".into());

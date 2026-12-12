@@ -20,10 +20,10 @@ pub(crate) struct Args {
 pub(crate) enum Command {
     /// Set up a migration session.
     Init {
-        /// Installed original binding (TOOL:SIDE).
+        /// Installed original side (TOOL:SIDE).
         #[arg(long, value_parser = side_binding)]
         original: SideBinding,
-        /// Installed target binding (TOOL:SIDE).
+        /// Installed target side (TOOL:SIDE).
         #[arg(long, value_parser = side_binding)]
         target: SideBinding,
         /// Project-relative target workspace.
@@ -39,7 +39,7 @@ pub(crate) enum Command {
     Files { unit: String },
     /// List the target's declared checker identities.
     Checkers,
-    /// Build and compare the target against the recorded baseline.
+    /// Build the target and compare it with the recorded baseline; the result is not authoritative.
     Compare { unit: String },
     /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.
     #[command(group(ArgGroup::new("document").required(true).args(["contract", "policy"])))]
@@ -68,9 +68,9 @@ pub(crate) enum Command {
     Recover,
     /// Reproduce the baseline and attest whether all verification checks pass.
     Gate { unit: String },
-    /// Show verification status and its reasons for one or all units.
+    /// Show the migration status and its reasons for one or all units.
     Status { unit: Option<String> },
-    /// Run an external porting agent and gate one or all discovered units.
+    /// Run a launcher that runs the porting agent, then gate one or all discovered units.
     Port {
         unit: Option<String>,
         /// Maximum porting attempts per unit.
@@ -80,7 +80,7 @@ pub(crate) enum Command {
         #[arg(long, default_value = "300")]
         deadline_seconds: NonZeroU32,
         /// Launcher executable and arguments (after `--`).
-        #[arg(last = true, required = true, num_args = 1.., allow_hyphen_values = true)]
+        #[arg(last = true, required = true, num_args = 1.., allow_hyphen_values = true, value_name = "LAUNCHER")]
         agent: Vec<OsString>,
     },
 }

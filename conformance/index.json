@@ -1,5 +1,5 @@
 {
-  "$comment": "Conformance fixture families. A `normative` family specifies interoperable results from the ADRs and schemas. A `reference-transcript` family exercises the reference runtime or its draft API schema and is not required for conformance. Where a case has `rejected_by`, `schema` means the named schema alone rejects the input, and `reader` means the schema accepts it when format annotations are not asserted while a conforming reader rejects it. Inputs that must keep their lexical form are JSON text. Each family's own `$comment` defines its inputs, outputs and pass rule.",
+  "$comment": "Conformance fixture families. A `normative` family specifies interoperable results from the ADRs and schemas. A `reference-transcript` family exercises the reference runtime or its draft API schema and is not required for conformance. Where a case has `rejected_by`, `schema` means the named schema alone rejects the input, and `reader` means the schema accepts it when format annotations are not asserted while a conforming reader rejects it. Inputs that must keep their lexical form are JSON text. The `evidence` family has no file of its own: it is the evidence reports (`response.report`) inside `state/api.json`, which `conformance-js/evidence.test.mjs` checks against `schemas/evidence.schema.json`. Each family's own `$comment` defines its inputs, outputs and pass rule.",
   "families": [
     {"path": "value/cases.json", "class": "normative", "adrs": ["ADR-015"], "schema": "schemas/value.schema.json"},
     {"path": "digest/cases.json", "class": "normative", "adrs": ["ADR-015", "ADR-016", "ADR-019", "ADR-020"]},
@@ -8,6 +8,7 @@
     {"path": "compare/cases.json", "class": "normative", "adrs": ["ADR-020"]},
     {"path": "state/cases.json", "class": "normative", "adrs": ["ADR-019", "ADR-021"]},
     {"path": "state/api.json", "class": "reference-transcript", "adrs": ["ADR-022"], "schema": "schemas/api.schema.json"},
+    {"path": "state/api.json", "class": "reference-transcript", "adrs": ["ADR-021", "ADR-029"], "schema": "schemas/evidence.schema.json"},
     {"path": "agent-context/cases.json", "class": "reference-transcript", "adrs": ["ADR-028"], "schema": "schemas/agent-context.schema.json"},
     {"path": "runner/cases.json", "class": "normative", "adrs": ["ADR-018"]},
     {"path": "function-call/cases.json", "class": "normative", "adrs": ["ADR-016", "ADR-018"]},

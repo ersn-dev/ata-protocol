@@ -37,7 +37,7 @@ _EXTENSION = re.compile(r"x-[a-z0-9][a-z0-9._-]*")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # Host-owned attempt log (README "Attempt log"): read before any program code runs.
-_ATTEMPT_LOG = os.environ.get("ATA_X_ATTEMPT_LOG")
+_ATTEMPT_LOG = os.environ.get("ATA_ATTEMPT_LOG")
 
 
 def _load_file(path, module_name):

@@ -12,7 +12,7 @@
 //!
 //! A runner's report is not evidence that the driver ran anything. A driver declaring
 //! `x-attempt-log` appends one record per scenario attempt to the file named by
-//! `ATA_X_ATTEMPT_LOG`, which the host sets in the runner's environment (the runner launches
+//! `ATA_ATTEMPT_LOG`, which the host sets in the runner's environment (the runner launches
 //! the driver there). The host refuses a reply whose observations disagree with that log:
 //! a scenario run more than once (a hidden retry) or observed without any attempt (a
 //! fabrication). The log is driver-side evidence only as far as the runner leaves the
@@ -45,7 +45,7 @@ const TIMEOUT: Duration = Duration::from_secs(300);
 /// Raw stdout bound for one runner reply, which carries a whole selection's observations.
 /// Non-normative.
 pub(crate) const MAX_REPLY_BYTES: u64 = 16 * 1024 * 1024;
-pub(crate) const ATTEMPT_LOG_ENV: &str = "ATA_X_ATTEMPT_LOG";
+pub(crate) const ATTEMPT_LOG_ENV: &str = "ATA_ATTEMPT_LOG";
 /// Reply member carrying the driver's `initialize` result (an `x-` extension of ADR-018).
 const NEGOTIATION: &str = "x-driver-initialize";
 

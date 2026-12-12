@@ -117,7 +117,7 @@ ATA serves three kinds of users. For each, the table shows the goal, what works 
 
 | You want to… | Goal | Today | Open work |
 |---|---|---|---|
-| **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works with a small harness that you or your agent write: see [Migrating one project today](#migrating-one-project-today). The agent loop, recording, comparison, and gate are ready. | [#38](https://github.com/ersn-dev/ata-protocol/issues/38) |
+| **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works with a small tool that you or your agent write: see [Migrating one project today](#migrating-one-project-today). The agent loop, recording, comparison, and gate are ready. | [#38](https://github.com/ersn-dev/ata-protocol/issues/38) |
 | **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, drivers are referenced by path, and one manifest describes one original/target pair. | [#75](https://github.com/ersn-dev/ata-protocol/issues/75) |
 | **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers and checkers work. Other tools reference them by path. Scenario generators are not supported; static scenario pools cover the current cases. | [#75](https://github.com/ersn-dev/ata-protocol/issues/75), [#74](https://github.com/ersn-dev/ata-protocol/issues/74) (closed until a pool falls short) |
 
@@ -125,23 +125,23 @@ Whatever you build, some things are not yours to change: comparison, migration c
 
 ## Migrating one project today
 
-You do not need a dedicated *Python-to-Node* product to migrate one Node.js service. Today, a one-off migration uses a small **harness**: an ATA tool that lives next to the project and is never published.
+You do not need a dedicated *Python-to-Node* product to migrate one Node.js service. Today, a one-off migration uses a small **project tool**: an ATA tool that lives next to the project and is never published.
 
-Why a harness at all, if an agent does the work? Because it is the measurement the agent must pass. ATA's kernel knows no languages, so the harness says how to find units, how to build the target, and how to run each side.
+Why a project tool at all, if an agent does the work? Because it is the measurement the agent must pass. ATA's kernel knows no languages, so the project tool says how to find units, how to build the target, and how to run each side.
 
-Keep the harness out of the porting agent's reach. ATA does not pin all of it: `ata init` binds the tool name and side IDs, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `original_files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
+Keep the project tool out of the porting agent's reach. ATA does not pin all of it: `ata init` binds the tool name and side IDs, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `original_files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
 
-1. **Write the harness** (or ask your agent to) in a directory outside the target workspace and outside what the agent can write: an `ata-tool.json` that reuses a shipped driver such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/), a `discover` and a `prepare` script, and the scenarios to record.
+1. **Write the project tool** (or ask your agent to) in a directory outside the target workspace and outside what the agent can write: an `ata-tool.json` that reuses a shipped driver such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/), a `discover` and a `prepare` script, and the scenarios to record.
 2. **Bind it and record the original yourself,** before an agent starts (the first baseline of a unit is published without an approval step):
    ```sh
-   export ATA_TOOL_PATH=$PWD/harness
+   export ATA_TOOL_PATH=$PWD/tool
    ata init --original notes:original --target notes:target --workspace migrated
    ata discover && ata record
    ```
 3. **Hand the migration to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the target, and calls `ata_compare` and `ata_gate` until the gate passes.
 4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`.
 
-The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a harness is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). If a harness proves useful beyond one project, it grows into an *X Anything* tool.
+The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a project tool is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). If a project tool proves useful beyond one project, it grows into an *X Anything* tool.
 
 ## Building an *X Anything* tool today
 
@@ -281,7 +281,7 @@ These results establish parts of the verification infrastructure. They do not ye
 
 - A finite set of scenarios cannot establish equivalence over every input; verification is only as good as its scenarios, observations, and comparison rules.
 - The runtime is not a sandbox, and the gate evidence says so (`execution_isolation: false`). Tools, drivers, checkers and the agent run as your OS user. A target-side driver or runner that reads recorded baselines from `.ata/objects` can return them as the target's observations and pass a wrong target; a runtime test demonstrates this with a runner ([STATUS.md](docs/STATUS.md)). Execution isolation is open work ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)).
-- ATA does not pin the whole harness. The baseline binds the original side and a gate policy pins its required checkers, but `prepare`, the target driver and the rest of the target side are only recorded in the gate evidence: changing them does not fail the gate (a pinned checker's files aside). Keep the harness where the agent cannot write.
+- ATA does not pin the whole project tool. The baseline binds the original side and a gate policy pins its required checkers, but `prepare`, the target driver and the rest of the target side are only recorded in the gate evidence: changing them does not fail the gate (a pinned checker's files aside). Keep the project tool where the agent cannot write.
 - The agent cannot approve anything through `ata-mcp`, but an agent with a shell as the same OS user is not stopped by ATA. It can read the local HMAC key and pinned head in the local authority directory (`~/.local/share/ata` by default), and it can run the `ata` CLI, which is the user's interface: `ata compare` there shows results for hidden scenarios that `ata-mcp` and `ata port` withhold. `ata decide` and `ata recover` require an interactive terminal; that prevents accidental approval, not a determined one.
 - The first baseline of a unit is published without an approval step, and an agent can record it through `ata_record`. Only replacing a baseline, or a first record after `ata recover`, waits for `ata decide`. Record the original yourself before an agent starts.
 - Hidden scenarios hide the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)) is in place.
