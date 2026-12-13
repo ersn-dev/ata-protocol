@@ -13,6 +13,7 @@ use clap::Subcommand;
 pub(crate) enum Name {
     /// Run a program per scenario step, directly and without a shell, and observe its stdout,
     /// stderr, exit code and declared output files (data-model §2.7).
+    #[command(after_long_help = crate::args::DRIVER_COMMAND_HELP)]
     Command,
 }
 

@@ -1,10 +1,99 @@
 use std::{ffi::OsString, num::NonZeroU32, path::PathBuf};
 
 use ata_types::state::SideBinding;
-use clap::{ArgGroup, Parser, Subcommand};
+use clap::{ArgGroup, CommandFactory, FromArgMatches, Parser, Subcommand};
+
+const AGENTS_DOC: &str = "https://github.com/ersn-dev/ata-protocol/blob/main/docs/agents.md";
+
+const ATA_HELP: &str = "\
+Workflow:
+  ata init --original TOOL:SIDE --target TOOL:SIDE --workspace DIR
+  ata discover          commit the unit ids the tool reports
+  ata record            record the original's baseline for each unit
+  ata migrate -- CMD    run an agent launcher per unit; each attempt is gated
+
+Agents using ata, and tool authors: see
+  https://github.com/ersn-dev/ata-protocol/blob/main/docs/agents.md";
+
+const MIGRATE_HELP: &str = "\
+Loop, per unit (until the gate passes or --attempts is used up):
+  1. The launcher (everything after `--`) is started with the agent request as
+     JSON on stdin: the unit, the target workspace and how to start `ata-mcp`
+     (the `ata-mcp` binary beside `ata`, or the absolute path in ATA_MCP).
+  2. The agent connects to `ata-mcp` and works through its tools until the
+     launcher exits or --deadline-seconds passes.
+  3. ata gates the unit. A failing gate starts the next attempt.
+The exit status is success only if every migrated unit passes its gate.
+
+Rules for the agent writing the target (also sent as the `ata-mcp` instructions):
+";
+
+pub(crate) const DISCOVER_HELP: &str = "\
+Manifest usage:
+  \"discover\": {\"mode\": \"default\", \"command\": [\"ata\", \"operation\", \"discover\"]}
+Reads the request on stdin and replies on stdout, as a host command with the
+manifest directory as working directory. The units are the keys of the
+manifest's `scenario_pools`. Needs no drivers and accepts every target; use
+`own` or `refine` to refuse one.";
+
+pub(crate) const PREPARE_HELP: &str = "\
+Manifest usage:
+  \"prepare\": {\"mode\": \"default\", \"command\": [\"ata\", \"operation\", \"prepare\"],
+    \"slots\": {\"build\": [\"go\", \"build\", \"-o\", \"bin/target\", \".\"],
+              \"artifacts\": {\"target\": \"bin/target\"}, \"target_artifact\": \"target\"}}
+Slots, all optional (others are refused except `x-` extensions):
+  build            argument vector run in the target workspace before binding;
+                   a bare executable name found on PATH; nonzero exit refuses
+                   the operation with `build_failed`
+  artifacts        binding name -> target-workspace-relative path; list the files
+                   the target driver runs so evidence binds them
+  target_artifact  the key in `artifacts` of the built executable or library
+Reads the request (with the unit) on stdin and replies on stdout.";
+
+pub(crate) const DRIVER_COMMAND_HELP: &str = "\
+Manifest usage: \"command\": [\"ata\", \"driver\", \"command\"], \"execution\" is
+\"batch\" or \"sequence\". Slots:
+  program          required; argument vector prefix. Strings pass verbatim (a
+                   first string is a bare name looked up on PATH);
+                   {\"path\": \"rel/file\"} names a file under the side's root
+                   (project for the original, workspace for the target)
+  env              variables set for every step; nothing else is inherited
+  output_files     paths in the run directory that `files` reports
+  timeout_seconds  per-step limit, 10 by default
+Step: {\"action\": \"run\", \"input\": {\"$map\": [[\"args\", [\"-v\"]],
+  [\"stdin\", {\"$bytes\": \"...\"}], [\"env\", {\"$map\": [[\"K\", \"v\"]]}]]}}
+`stdin` and `env` are optional. Steps of a scenario share a fresh, empty working
+directory. Observations: `stdout`, `stderr` ($bytes), `exit_code` (int) and
+`files` (output path -> $bytes). A batch must finish within 30 seconds; use
+`sequence` for long pools.";
+
+pub(crate) const ENCODE_HELP: &str = "\
+Input: one JSON scenario body per line, no `scenario_id`. Output: pool lines
+{\"body\", \"scenario_id\"} in canonical form, in input order. A repeated
+scenario is refused. Example, for the `command` driver:
+  {\"points\":{\"p\":{\"after_step\":0,\"components\":[\"stdout\",\"exit_code\"]}},
+   \"steps\":[{\"action\":\"run\",\"input\":{\"$map\":[[\"args\",[\"hello\"]]]}}]}
+(written on a single line)";
+
+/// Parse the command line; `ata migrate --help` embeds the shipped agent rules.
+pub(crate) fn parse() -> Args {
+    let command = Args::command().mut_subcommand("migrate", |migrate| {
+        migrate.after_long_help(format!(
+            "{MIGRATE_HELP}{}\nFor agents: {AGENTS_DOC}",
+            ata_orchestrator::AGENT_RULES.trim_end()
+        ))
+    });
+    let mut matches = command.get_matches();
+    Args::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit())
+}
 
 #[derive(Parser)]
-#[command(name = "ata", version, about = "Migrate code with verified behavior")]
+#[command(
+    name = "ata",
+    version,
+    about = "Migrate code with verified behavior",
+    after_long_help = ATA_HELP
+)]
 pub(crate) struct Args {
     /// Project root.
     #[arg(long, global = true, default_value = ".")]
