@@ -13,6 +13,14 @@ pub fn digest(bytes: impl AsRef<[u8]>) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes.as_ref()))
 }
 
+/// The SHA-256 digest of everything `reader` yields, prefixed by `sha256:`, without buffering
+/// it whole (for large files such as executables).
+pub fn reader_digest(mut reader: impl std::io::Read) -> std::io::Result<String> {
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut reader, &mut hasher)?;
+    Ok(format!("sha256:{:x}", hasher.finalize()))
+}
+
 /// Whether `text` is formatted as `sha256:` followed by 64 lowercase hex digits.
 pub(crate) fn is_digest(text: &str) -> bool {
     text.strip_prefix("sha256:").is_some_and(|hex| {

@@ -20,7 +20,7 @@ use ata_types::{
 };
 
 use crate::{
-    ToolSession, contribution,
+    ToolSession, contribution, host_command,
     json::{self, Argv},
     operation,
 };
@@ -45,6 +45,8 @@ pub(crate) struct Manifest {
     locks: Bindings,
     originals: Bindings,
     pools: BTreeMap<String, String>,
+    /// The host executable, resolved only when some command names the host (`ata`).
+    host: Option<PathBuf>,
 }
 
 /// A tool operation's composition mode (tool protocol §3.2). `Append` is valid for `context` only.
@@ -52,6 +54,15 @@ enum Operation {
     Command(Argv),
     Refine { base: Argv, command: Argv },
     Append { base: Argv, path: PathBuf },
+}
+
+impl Operation {
+    fn names_host(&self) -> bool {
+        match self {
+            Self::Command(command) | Self::Append { base: command, .. } => command.names_host(),
+            Self::Refine { base, command } => base.names_host() || command.names_host(),
+        }
+    }
 }
 
 pub(crate) struct Driver {
@@ -182,6 +193,17 @@ impl Manifest {
             }
             pools.insert(unit.clone(), binding.to_owned());
         }
+        let names_host = [&discover, &prepare]
+            .into_iter()
+            .chain(&context)
+            .any(Operation::names_host)
+            || [&original, &target]
+                .iter()
+                .any(|driver| driver.command.names_host())
+            || checkers
+                .values()
+                .any(|checker| checker.command.names_host());
+        let host = names_host.then(host_command::executable).transpose()?;
         Ok(Self {
             name: expected.to_owned(),
             version: json::text(&fields["version"], "version")?.to_owned(),
@@ -198,7 +220,17 @@ impl Manifest {
             locks,
             originals,
             pools,
+            host,
         })
+    }
+
+    /// The host identity `{version, digest}`; only a manifest naming the host has one.
+    fn host_identity(&self) -> Result<Json, String> {
+        host_command::identity(
+            self.host
+                .as_deref()
+                .ok_or("the manifest names no host command")?,
+        )
     }
 
     pub(crate) fn discover(&self, session: &Json) -> Result<Json, String> {
@@ -290,7 +322,11 @@ impl Manifest {
             OPERATION_TIMEOUT
         };
         let output = operation::run(
-            &mut command.command(&self.directory, &env::var_os("PATH").unwrap_or_default())?,
+            &mut command.command(
+                &self.directory,
+                &env::var_os("PATH").unwrap_or_default(),
+                self.host.as_deref(),
+            )?,
             operation,
             request,
             timeout,
@@ -310,9 +346,10 @@ impl Manifest {
     }
 
     pub(crate) fn command(&self, driver: &Driver) -> Result<Command, String> {
-        let mut command = driver
-            .command
-            .command(&self.directory, &driver.search_path())?;
+        let mut command =
+            driver
+                .command
+                .command(&self.directory, &driver.search_path(), self.host.as_deref())?;
         command.envs(&driver.env);
         Ok(command)
     }
@@ -365,7 +402,11 @@ impl Manifest {
         for key in &self.original.locks {
             original.insert(format!("lock.{key}"), byte_digest(&self.locks[key])?);
         }
-        let revision = json!({"format":"point/0", "driver":self.original.config_digest, "files":original, "scenario-pool":digest(pool)});
+        let mut revision = json!({"format":"point/0", "driver":self.original.config_digest, "files":original, "scenario-pool":digest(pool)});
+        if self.original.command.names_host() {
+            // The host runs the original side: its identity is part of the recording.
+            revision["host"] = self.host_identity()?;
+        }
         json::json_digest(&revision)
     }
 
@@ -391,6 +432,9 @@ impl Manifest {
                 })?;
             bound.insert("target-artifact".into(), digest);
         }
+        if self.host.is_some() {
+            bound.insert("host".into(), json::json_digest(&self.host_identity()?)?);
+        }
         json::json_digest(
             &json!({"format":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact_paths":prepared.artifacts}),
         )
@@ -400,7 +444,7 @@ impl Manifest {
         self.ensure_current()?;
         self.checkers
             .values()
-            .map(|checker| checker.identity(&self.files))
+            .map(|checker| checker.identity(&self.files, self.host.as_deref()))
             .collect()
     }
 
@@ -422,7 +466,7 @@ impl Manifest {
             .checkers
             .get(&request.checker)
             .ok_or_else(|| format!("unknown checker {:?}", request.checker))?;
-        let checker_id = checker.identity(&self.files)?;
+        let checker_id = checker.identity(&self.files, self.host.as_deref())?;
         let base = canonicalize(workspace)?;
 
         let mut bound_files = Map::new();
@@ -479,9 +523,11 @@ impl Manifest {
             "bindings": bindings,
         });
         let output = operation::run(
-            &mut checker
-                .command
-                .command(&self.directory, &env::var_os("PATH").unwrap_or_default())?,
+            &mut checker.command.command(
+                &self.directory,
+                &env::var_os("PATH").unwrap_or_default(),
+                self.host.as_deref(),
+            )?,
             "checker",
             req,
             OPERATION_TIMEOUT,
@@ -598,7 +644,8 @@ impl Driver {
             return Err("expected a named driver with batch or sequence execution".into());
         }
         let version = json::text(&fields["version"], "driver version")?.to_owned();
-        let (mut bound, mut resolved) = component_files(&fields["files"], files, "driver")?;
+        let (mut bound, mut resolved) =
+            component_files(&fields["files"], files, "driver", &fields["command"])?;
         let inputs = match fields.get("inputs") {
             None => Inputs::default(),
             Some(inputs) => read_inputs(inputs, files, locks, "driver")?,
@@ -698,7 +745,7 @@ impl Checker {
             true,
         )?;
         let version = json::text(&fields["version"], "checker version")?.to_owned();
-        let (bound, _) = component_files(&fields["files"], files, "checker")?;
+        let (bound, _) = component_files(&fields["files"], files, "checker", &fields["command"])?;
         let inputs = match fields.get("inputs") {
             None => Inputs::default(),
             Some(inputs) => read_inputs(inputs, files, locks, "checker")?,
@@ -726,13 +773,23 @@ impl Checker {
     }
 
     /// `{name, version, digest}` with `digest` over the declared entry and the digests of the
-    /// checker's `files`, so editing its command, slots, inputs or extensions changes it.
-    pub(crate) fn identity(&self, files: &Bindings) -> Result<ComponentIdentity, String> {
+    /// checker's `files`, so editing its command, slots, inputs or extensions changes it. A
+    /// checker run by the host also covers the host identity, so a host upgrade changes it.
+    pub(crate) fn identity(
+        &self,
+        files: &Bindings,
+        host: Option<&Path>,
+    ) -> Result<ComponentIdentity, String> {
         let mut map = BTreeMap::new();
         for key in &self.files {
             map.insert(key.clone(), byte_digest(&files[key])?);
         }
-        let digest = json::json_digest(&json!({"entry": self.entry, "files": map}))?;
+        let mut input = json!({"entry": self.entry, "files": map});
+        if self.command.names_host() {
+            let host = host.ok_or("host checker without a host executable")?;
+            input["host"] = host_command::identity(host)?;
+        }
+        let digest = json::json_digest(&input)?;
         Ok(ComponentIdentity {
             name: self.name.clone(),
             version: self.version.clone(),
@@ -846,11 +903,13 @@ fn utf8_path<'a>(path: &'a Path, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("binding {key:?} path must be UTF-8"))
 }
 
-/// A component's file binding keys and their resolved absolute paths (`bindings.files`).
+/// A component's file binding keys and their resolved absolute paths (`bindings.files`). Only
+/// a host command (tool protocol §2.4) may bind no file: the host identity takes their place.
 fn component_files(
     list: &Json,
     files: &Bindings,
     what: &str,
+    command: &Json,
 ) -> Result<(BTreeSet<String>, Map<String, Json>), String> {
     let mut bound = BTreeSet::new();
     let mut resolved = Map::new();
@@ -867,7 +926,7 @@ fn component_files(
             .ok_or_else(|| format!("{what} file binding {key:?} path must be UTF-8"))?;
         resolved.insert(key.to_owned(), json!(path));
     }
-    if bound.is_empty() {
+    if bound.is_empty() && !host_command::named_by(command) {
         return Err(format!("{what} files must not be empty"));
     }
     Ok((bound, resolved))

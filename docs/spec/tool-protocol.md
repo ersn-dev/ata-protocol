@@ -43,7 +43,7 @@ A tool author composes three kinds of parts: the tool itself (manifest and opera
 
 Entries under `components` carry `version`, `command`, `files`, optional `inputs`, and optional `slots`:
 
-- `files` lists implementation binding keys (from top-level `files`).
+- `files` lists implementation binding keys (from top-level `files`). It may be empty only for a host command (Section 2.4), whose implementation is the host.
 - `inputs` lists keys from `files`, `lock_files`, and prepared `artifacts`, defaulting each list to empty.
 - The host passes the implementation files and declared inputs as `bindings`: separate `files`, `lock_files`, and `artifacts` maps from local keys to resolved absolute paths.
 - The host passes `slots` (or `{}` if omitted) unchanged.
@@ -64,6 +64,7 @@ Entries under `components` carry `version`, `command`, `files`, optional `inputs
   - Paths returned in tool replies must contain no `..` segments and must stay within their base directory.
   - Readers must reject any other path spelling.
 - **Executable resolution:** A command's executable (argv element 0) is treated as a path if and only if it contains `/`; otherwise it is a bare name searched only in the absolute entries of the session's `PATH` for a directly executable file (on Windows, `.exe` or `.com`). Batch files must not be launched. All remaining arguments pass verbatim. File paths in commands or `slots` must refer to bound files.
+- **Host commands:** An executable that is exactly `ata` names the ATA host, never a `PATH` entry: the host launches the `ata` executable of its own installation (in the reference host, the `ata` next to the running `ata` or `ata-mcp`) with the remaining arguments. Host subcommands provide the shipped language-neutral components and the `default` operations (Section 3.2), so a tool binds no file for them; evidence binds the host identity instead (Section 5.3). A host refuses a host command it cannot resolve.
 - **Host-sent absolute paths:** Absolute paths sent by the host (`root`, `workspace`, `bindings`) are native paths encoded as UTF-8. Tools treat them as opaque strings, and a host must refuse any path it cannot encode as UTF-8.
 - **Dependencies:** The tool manages its own environment and dependencies using its own package manager and lock files. ATA resolves nothing and installs nothing. Prerequisite checks (`required_commands`) verify command identity and availability; they do not verify file integrity.
 - **Line endings:** Manifests and wire messages carry no host-specific path or line-ending convention, so a single manifest serves every platform. Bound files are hashed as raw bytes: a checkout that converts line endings binds a different revision, so projects must fix the line endings of bound files (for example, via `.gitattributes`).
@@ -86,7 +87,7 @@ An operation belongs to the protocol only when something outside the tool must i
 
 | Mode | Behavior |
 | --- | --- |
-| `default` | Run the runtime-supplied `command` named explicitly by argument vector, never by a runtime-specific built-in selector. |
+| `default` | Run the runtime-supplied `command`: a host command (Section 2.4) named explicitly by argument vector, such as `["ata", …]`, never by a runtime-specific built-in selector. |
 | `own` | Run the tool's declared `command` without a default. |
 | `refine` | Run the default `base` first. Pass the tool's `command` the original request augmented with `default_output` (the validated `ok` payload). The command returns the replacement payload. Refuse if either stage fails. |
 | `refine` with `append` | Valid for `context` only: append the bound UTF-8 text file named by `append` to the default contribution instead of running a refinement command. |
@@ -186,6 +187,11 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 - Hash JSON artifacts over the canonical text defined in ADR-015 item 9, and hash non-JSON files over their raw bytes.
 - A component's `{name, version, digest}` identity uses the declared driver `name` or the named component's map key. Compute its `digest` over the canonical JSON map from the component's listed `files` binding keys to their file digests (even when there is only one file), including both implementations and active extensions.
 - A checker's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its components.checkers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a checker whose command, slots, inputs, extensions or files changed cannot satisfy a check approved for the old one.
+- **Host identity:** For a host command (Section 2.4), the host identity is the canonical JSON object `{"version": <the host's version>, "digest": <byte digest of the launched host executable>}`. It stands in for the files the host implements:
+  - A component whose command is a host command adds it to its digest input: a checker hashes `{"entry", "files", "host"}`, and any other component hashes `{"files": <its map>, "host": <host identity>}` instead of the bare map.
+  - Target evidence binds the canonical digest of the host identity under the binding name `host` when any command in the manifest is a host command.
+  - A baseline binds the host identity when the original driver's command is a host command.
+  - A host upgrade therefore invalidates the baselines, target evidence and checker approvals that depend on the host, and leaves the others valid.
 - Bind evidence by side:
   - **Target evidence** binds the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components, plus the prepared artifacts it used.
   - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, and the scenario pool. It never binds the canonical manifest digest or any target-side binding, so editing target-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
@@ -193,7 +199,7 @@ Composition is resolved per tool and per session from that tool's manifest. Each
   - File bindings: `file.<key>`
   - Lock file bindings: `lock.<key>`
   - Prepared artifact bindings: `prepared.<key>`
-  - Reserved binding names: `manifest`, `contract`, `baseline-set`, `target-artifact`, `scenario-pool`.
+  - Reserved binding names: `manifest`, `contract`, `baseline-set`, `target-artifact`, `scenario-pool`, `host`.
 - If execution uses a prepared target executable or native artifact, `prepare` must designate it via `target_artifact` so the host also binds its byte digest under `target-artifact`. Refuse any missing, unresolved, or inconsistent designation.
 - A named migration contract file's byte digest never replaces the approved contract's canonical digest.
 - Refuse binding name collisions and unresolved references before process launch or, for prepared artifacts, before use.

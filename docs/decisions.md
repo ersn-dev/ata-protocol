@@ -212,6 +212,8 @@ Revised 2026-12-12 ([#89](https://github.com/ersn-dev/ata-protocol/issues/89)): 
 
 Revised 2026-12-13 ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)): `components` holds drivers and checkers only; the experimental `components.x-runners`/`components.x-runner` are removed (see [ADR-018](#adr-018)), and `operations` offers `discover`, `prepare` and optional `context`, without `plan`. The driver `x-attempt-log` flag and the `ATA_ATTEMPT_LOG` attempt log are removed with the runner replacement: on the built-in path no independent party reads the log, so it adds no guarantee. Rejects keeping the attempt log as an optional conformance self-report.
 
+Revised 2026-12-13 ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)): a command whose executable is exactly `ata` is a host command. The host launches the `ata` executable of its own installation, never a `PATH` entry, and its subcommands provide the shipped language-neutral components and the `default` operations, so a tool binds no file for them. Evidence binds the host identity `{version, digest}` (the digest of the launched executable) instead: in the digest of a component run by the host, in target evidence under the reserved binding name `host` when any manifest command names the host, and in a baseline when the original driver does. A host upgrade therefore invalidates only what the host executed. Rejects a host-resolved `{"shipped": …}` reference and resolving `ata` on `PATH`, which would let an unrelated executable stand in for the host.
+
 ### <a id="adr-026"></a>ADR-026: Cooperative scenario management
 - **Status:** Accepted
 - **Spec:** [verification.md](spec/verification.md)
