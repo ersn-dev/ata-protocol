@@ -7,33 +7,53 @@ repository, or next to the project it migrates.
 
 ## Writing a tool
 
-[`calc`](calc/) is the smallest complete tool in this repository; the snippets below
-come from it. The [tool protocol](../docs/spec/tool-protocol.md) is the normative reference.
+[`calendar`](calendar/) is the smallest complete tool in this repository: a manifest, a
+scenario pool and a value codec, with no operation scripts. The
+[tool protocol](../docs/spec/tool-protocol.md) is the normative reference.
+
+### What ATA ships and what you write
+
+| Part | ATA ships | You **must** write | You **may** | **Never** |
+| --- | --- | --- | --- | --- |
+| `discover` | `ata operation discover`: the units of `scenario_pools` | — | An `own` or `refine` command, e.g. to refuse a target | Bypass the kernel's unit record |
+| `prepare` | `ata operation prepare`: an optional build step, then binds the declared artifacts | — | An `own` or `refine` command: per-unit outputs, code or bridge generation | Execute an unbound file |
+| Scenario pool | `ata scenarios encode`: canonical encoding and `scenario_id`s | The scenario bodies: steps and observation points | Produce scenarios from fuzzers, existing tests or captures | Partition into visible and hidden |
+| Driver | `python-function` (batch) and `http-sequence` (sequence) in [`drivers/`](../drivers/), referenced by path | One, if neither fits (e.g. another language) | Reuse a driver or write one | Use a non-protocol execution shape |
+| Codec | The `python-function` default codec | — | Own codec via the `value_codec` slot | Change canonical encoding |
+| Runner | Built-in | — | — | Replace it |
+| Agent context | ATA envelope | — | `context` contribution | Alter ATA fields |
+| Comparison | Exact equality; the contract can accept differences | — | Propose a contract (the user approves it) | Tolerances or custom relations |
+| Gate policy | Without an approved policy: `hidden: 0`, no checks | — | Propose a policy (the user approves it) | Approve it |
+| Checkers | None | — | Lint, types, performance | Clear a kernel mismatch |
+| Workflow | `ata port` | — | A custom workflow over the CLI or MCP | Mark a unit `verified` outside the gate |
+| Agent launcher | None; the user passes it (`ata port -- <cmd>`) | One, when using `ata port` | Any agent or harness | — |
+| Cutover | None, by design | The tool's own step | — | — |
+
+The minimum for a migration: a manifest, the scenario bodies, and a driver unless the target is a
+Python function or an HTTP service.
 
 ### 1. Layout
 
 ```text
 my-tool/
     ata-tool.json       manifest
-    discover.py         lists the units to migrate
-    prepare.py          names the built target's files
-    pools/calc.jsonl    scenarios to record and replay
+    pools/my-unit.jsonl scenarios to record and replay
 ```
 
-Commands run with the manifest directory as their working directory, without a shell. Write them
-in any language; each reads one JSON request on stdin and writes one JSON reply on stdout.
+Commands run with the manifest directory as their working directory, without a shell. Write your
+own in any language; each reads one JSON request on stdin and writes one JSON reply on stdout.
 
 ### 2. The manifest
 
 | Member | Today |
 | --- | --- |
 | `schema`, `name`, `version` | `"urn:ata-protocol:schema:manifest:0"`, a lowercase name, any version string |
-| `operations.discover`, `operations.prepare` | Required, `{"mode": "own", "command": [...]}` |
+| `operations.discover`, `operations.prepare` | Required: the default `{"mode": "default", "command": ["ata", "operation", "discover"]}` (or `"prepare"`), or your own `{"mode": "own", "command": [...]}`; optional `slots` configure the command |
 | `operations.context` | Optional, see step 6 |
 | `components.drivers.original`, `components.drivers.target` | Required: how each side executes scenarios |
 | `components.checkers` | Optional: extra checks a gate policy can require |
 | `files`, `lock_files` | Every file that affects execution or evidence, by binding name |
-| `x-scenario-pools` | Draft: unit → binding name of its scenario pool |
+| `scenario_pools` | Unit → binding name of its scenario pool |
 | `original_files` | original source files that make up the baseline revision |
 
 The original driver's entry and the `files` and `lock_files` it uses, `original_files`, and
@@ -45,8 +65,26 @@ does not fail the gate unless it touches a checker that the gate policy pins.
 
 ### 3. `discover` and `prepare`
 
-The request carries `session`: absolute `root` (project) and `workspace` (target workspace) paths
-and the side IDs chosen at `ata init`. `prepare` also receives the `unit`.
+The default `discover` replies with the units of `scenario_pools`. The default `prepare` binds
+the target files you list in its `slots.artifacts`, paths relative to the target workspace; list
+the files the target driver runs, so the gate binds them. For a compiled target, add a
+`slots.build` argument vector: it runs in the workspace before the artifacts are bound, and
+`slots.target_artifact` names the built executable or library. The build executable is a bare
+command name found on `PATH`.
+
+```json
+"operations": {
+  "discover": {"mode": "default", "command": ["ata", "operation", "discover"]},
+  "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"],
+    "slots": {"build": ["go", "build", "-o", "bin/target", "."],
+              "artifacts": {"target": "bin/target"}, "target_artifact": "target"}}
+}
+```
+
+Write your own command (`own`, or `refine` to rewrite the default's reply) when the defaults do
+not fit: to refuse a target, or to name different files per unit. Its request carries
+`session`: absolute `root` (project) and `workspace` (target workspace) paths and the side IDs
+chosen at `ata init`, plus the entry's `slots`; `prepare` also receives the `unit`.
 
 ```python
 # discover.py: reply with the units, or refuse explicitly
@@ -57,8 +95,7 @@ print(json.dumps({"ok": {"artifacts": {"target": "calc/calc.py"}}}))
 ```
 
 An unsupported situation is an explicit error, never a silent fallback:
-`{"error": {"code": "unsupported_target", "message": "…"}}`. `prepare` may also name a
-`target_artifact`, the built executable or library that the gate binds.
+`{"error": {"code": "unsupported_target", "message": "…"}}`.
 
 ### 4. Drivers
 
@@ -94,8 +131,19 @@ A driver serves every tool for that language, so it is the most reusable thing y
 
 A pool is a JSONL file of `{"scenario_id": …, "body": …}` records. The body lists the steps to
 run and the observation points to capture; `scenario_id` is the SHA-256 digest of the body's
-canonical form. [`calc/pools/generate.py`](calc/pools/generate.py) generates a pool from
-a list of calls.
+canonical form. Write one body per line and let ATA encode the pool:
+
+```sh
+cat > bodies.jsonl <<'EOF'
+{"steps": [{"action": "call", "input": {"$map": [["fn", "inc"], ["args", [1]]]}}], "points": {"after-call": {"after_step": 0, "components": ["result"]}}}
+EOF
+ata scenarios encode < bodies.jsonl > pools/inc.jsonl
+```
+
+Step inputs use the [canonical value encoding](../docs/spec/data-model.md#1-canonical-value-model--json-encoding-adr-004-adr-005-adr-015):
+JSON strings, integers, booleans, `null` and arrays as they are, other values tagged (`$map`,
+`$float`, `$bytes`, …). `ata scenarios encode` refuses an invalid value and a repeated
+scenario, naming the line.
 
 ### 6. Optional: guide the agent and add checks
 
@@ -131,6 +179,6 @@ the history column maps them to the directories.
 | [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `excluded` migration contracts and frozen targets `k`, `p1`–`p6`. | P4 |
 | [`calc`](calc/) | Prototype fixture | The smallest complete tool, with dishonest target driver controls (`drivers/dishonest.py`). | P2a/H11 |
 | [`behaviors`](behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement`. | P1b |
-| [`calendar`](calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec. | P2a/H12 |
+| [`calendar`](calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec, both on the default `discover` and `prepare`. | P2a/H12 |
 | [`ledger`](ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding-boundary scope. | P2a/H12 |
 | [`codec-isolation-tests`](codec-isolation-tests/) | Test harness | Runs `calendar` and `ledger` sequentially and concurrently through `ata`; not a tool. | H12 |

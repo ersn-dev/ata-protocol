@@ -4,18 +4,25 @@
   "version": "0.1.0",
   "operations": {
     "discover": {
-      "mode": "own",
+      "mode": "default",
       "command": [
-        "python3",
-        "discover.py"
+        "ata",
+        "operation",
+        "discover"
       ]
     },
     "prepare": {
-      "mode": "own",
+      "mode": "default",
       "command": [
-        "python3",
-        "prepare.py"
-      ]
+        "ata",
+        "operation",
+        "prepare"
+      ],
+      "slots": {
+        "artifacts": {
+          "target-module": "python/workdays.py"
+        }
+      }
     }
   },
   "components": {
@@ -83,8 +90,6 @@
     }
   },
   "files": {
-    "discover": "discover.py",
-    "prepare": "prepare.py",
     "python-function": "../../drivers/python-function/driver.py",
     "default-codec": "../../drivers/python-function/codecs/default.py",
     "calendar-codec": "calendar_codec.py",
@@ -93,7 +98,7 @@
   "original_files": {
     "calendar-original": "src/workdays.py"
   },
-  "x-scenario-pools": {
+  "scenario_pools": {
     "calendar": "calendar-pool"
   }
 }

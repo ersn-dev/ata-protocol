@@ -93,7 +93,7 @@
   "original_files": {
     "behaviors": "src/behaviors.py"
   },
-  "x-scenario-pools": {
+  "scenario_pools": {
     "behaviors": "behaviors-pool",
     "behaviors-hidden": "behaviors-hidden-pool"
   }

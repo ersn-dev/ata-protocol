@@ -115,7 +115,7 @@ def workspace_layering():
             "ata-orchestrator",
             "ata-host",
         },
-        "ata-cli": {"ata-types", "ata-orchestrator", "ata-runtime"},
+        "ata-cli": {"ata-types", "ata-host", "ata-orchestrator", "ata-runtime"},
         "ata-mcp": {"ata-types", "ata-runtime"},
         "ata-testkit": set(packages) - {"ata-testkit"},
     }

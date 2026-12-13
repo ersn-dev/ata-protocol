@@ -131,7 +131,7 @@ Why a project tool at all, if an agent does the work? Because it is the measurem
 
 Keep the project tool out of the porting agent's reach. ATA does not pin all of it: `ata init` binds the tool name and side IDs, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `original_files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
 
-1. **Write the project tool** (or ask your agent to) in a directory outside the target workspace and outside what the agent can write: an `ata-tool.json` that reuses a shipped driver such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/), a `discover` and a `prepare` script, and the scenarios to record.
+1. **Write the project tool** (or ask your agent to) in a directory outside the target workspace and outside what the agent can write: an `ata-tool.json` that reuses a shipped driver such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/), and the scenarios to record (`ata scenarios encode` turns scenario bodies into a pool). The default `discover` and `prepare` need no script.
 2. **Bind it and record the original yourself,** before an agent starts (the first baseline of a unit is published without an approval step):
    ```sh
    export ATA_TOOL_PATH=$PWD/tool
@@ -141,7 +141,7 @@ Keep the project tool out of the porting agent's reach. ATA does not pin all of 
 3. **Hand the migration to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the target, and calls `ata_compare` and `ata_gate` until the gate passes.
 4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`.
 
-The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a project tool is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
+The goal is to drop step 1 for common cases: ready-made operations (now shipped) and a generic command driver, so that a project tool is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
 
 ## Building an *X Anything* tool today
 
@@ -155,7 +155,7 @@ A tool is a directory with an `ata-tool.json` manifest and the commands it names
   "name": "go-anything",
   "version": "0.1.0",
   "operations": {
-    "discover": {"mode": "own", "command": ["python3", "discover.py"]},
+    "discover": {"mode": "default", "command": ["ata", "operation", "discover"]},
     "prepare":  {"mode": "own", "command": ["python3", "prepare.py"]}
   },
   "components": {
@@ -169,7 +169,7 @@ A tool is a directory with an `ata-tool.json` manifest and the commands it names
 }
 ```
 
-**2. Write the two required operations.**
+**2. Use the default operations or write your own.** ATA ships `ata operation discover`, which returns the units of the manifest's `scenario_pools`, and `ata operation prepare`, which runs an optional build step and binds the target files listed in its `slots` ([`tools/README.md`](tools/README.md#3-discover-and-prepare)). Write a command when they do not fit:
 
 | Operation | Receives | Returns |
 |---|---|---|
@@ -194,7 +194,7 @@ ata status
 
 `ata port` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
 
-**Current limits for tool authors:** manifest keys and scenario inputs (`x-scenario-pools`) are drafts; drivers are referenced by file path, with no packaging yet; a manifest describes one original/target pair. A second target is a separate session; it reuses the same baseline when its original side is identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
+**Current limits for tool authors:** `x-` manifest keys such as the driver's `x-env` are drafts; drivers are referenced by file path, with no packaging yet; a manifest describes one original/target pair. A second target is a separate session; it reuses the same baseline when its original side is identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
 ## Migration contracts
 
@@ -250,7 +250,7 @@ The kernel works with scenarios, observations, migration contracts, and evidence
 
 | Extension point | Today | Planned |
 |---|---|---|
-| `discover`, `prepare` | Required; the tool supplies the command | Ready-made default operations ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)) |
+| `discover`, `prepare` | Required; ATA ships defaults (`ata operation discover`, `ata operation prepare`), or the tool supplies the command | — |
 | `context` | Optional; its hints reach the agent through `ata_context` | — |
 | Drivers (one per side) | Required; reusable by path | Vendored layout and path-independent references ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)) |
 | Runner | Built into the host; not replaceable ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)) | — |

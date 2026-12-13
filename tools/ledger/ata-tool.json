@@ -4,18 +4,25 @@
   "version": "0.1.0",
   "operations": {
     "discover": {
-      "mode": "own",
+      "mode": "default",
       "command": [
-        "python3",
-        "discover.py"
+        "ata",
+        "operation",
+        "discover"
       ]
     },
     "prepare": {
-      "mode": "own",
+      "mode": "default",
       "command": [
-        "python3",
-        "prepare.py"
-      ]
+        "ata",
+        "operation",
+        "prepare"
+      ],
+      "slots": {
+        "artifacts": {
+          "target-module": "python/ledger.py"
+        }
+      }
     }
   },
   "components": {
@@ -83,8 +90,6 @@
     }
   },
   "files": {
-    "discover": "discover.py",
-    "prepare": "prepare.py",
     "python-function": "../../drivers/python-function/driver.py",
     "default-codec": "../../drivers/python-function/codecs/default.py",
     "ledger-codec": "ledger_codec.py",
@@ -94,7 +99,7 @@
   "original_files": {
     "ledger-original": "src/ledger.py"
   },
-  "x-scenario-pools": {
+  "scenario_pools": {
     "ledger": "ledger-pool",
     "ledger-boundary": "ledger-boundary-pool"
   }

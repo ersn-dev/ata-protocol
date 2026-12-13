@@ -49,8 +49,14 @@ pub(crate) struct Manifest {
     host: Option<PathBuf>,
 }
 
+/// A tool operation entry: its composition and the `slots` every stage's request carries.
+struct Operation {
+    mode: Mode,
+    slots: Json,
+}
+
 /// A tool operation's composition mode (tool protocol §3.2). `Append` is valid for `context` only.
-enum Operation {
+enum Mode {
     Command(Argv),
     Refine { base: Argv, command: Argv },
     Append { base: Argv, path: PathBuf },
@@ -58,9 +64,9 @@ enum Operation {
 
 impl Operation {
     fn names_host(&self) -> bool {
-        match self {
-            Self::Command(command) | Self::Append { base: command, .. } => command.names_host(),
-            Self::Refine { base, command } => base.names_host() || command.names_host(),
+        match &self.mode {
+            Mode::Command(command) | Mode::Append { base: command, .. } => command.names_host(),
+            Mode::Refine { base, command } => base.names_host() || command.names_host(),
         }
     }
 }
@@ -121,6 +127,7 @@ impl Manifest {
                 "operations",
                 "components",
                 "files",
+                "scenario_pools",
             ],
             &["lock_files", "required_commands", "original_files"],
             true,
@@ -180,10 +187,9 @@ impl Manifest {
             .transpose()?
             .unwrap_or_default();
         let mut pools = BTreeMap::new();
-        for (unit, binding) in fields
-            .get("x-scenario-pools")
-            .and_then(Json::as_object)
-            .ok_or("expected an x-scenario-pools map of unit ids to file bindings")?
+        for (unit, binding) in fields["scenario_pools"]
+            .as_object()
+            .ok_or("expected a scenario_pools map of unit ids to file bindings")?
         {
             let binding = json::text(binding, "scenario pool file binding")?;
             if !is_name(unit) || !files.contains_key(binding) {
@@ -273,26 +279,28 @@ impl Manifest {
         contribution::stamp(&self.name, payload).map(Some)
     }
 
-    /// Run an operation in its composition mode. `check` validates the default stage's
-    /// output before a refinement sees it; the caller validates the returned payload.
+    /// Run an operation in its composition mode; every stage's request carries the entry's
+    /// `slots`. `check` validates the default stage's output before a refinement sees it; the
+    /// caller validates the returned payload.
     fn compose(
         &self,
         name: &str,
         operation: &Operation,
-        request: Json,
+        mut request: Json,
         check: impl Fn(&Json) -> Result<(), String>,
     ) -> Result<Json, String> {
+        request["slots"] = operation.slots.clone();
         let run = |command, request| self.invoke_request(name, command, request);
-        match operation {
-            Operation::Command(command) => run(command, request),
-            Operation::Refine { base, command } => {
+        match &operation.mode {
+            Mode::Command(command) => run(command, request),
+            Mode::Refine { base, command } => {
                 let output = run(base, request.clone())?;
                 check(&output)?;
                 let mut refinement = request;
                 refinement["default_output"] = output;
                 run(command, refinement)
             }
-            Operation::Append { base, path } => {
+            Mode::Append { base, path } => {
                 let body = read_append(path)?;
                 let mut output = run(base, request)?;
                 check(&output)?;
@@ -984,40 +992,43 @@ fn operation(
     locks: &Bindings,
 ) -> Result<Operation, String> {
     let optional: &[&str] = if append {
-        &["command", "base", "append"]
+        &["command", "base", "append", "slots"]
     } else {
-        &["command", "base"]
+        &["command", "base", "slots"]
     };
     let fields = json::fields(value, &["mode"], optional, true)?;
+    let slots = fields.get("slots").cloned().unwrap_or_else(|| json!({}));
+    if !slots.is_object() {
+        return Err("operation slots must be an object".into());
+    }
     let bound = || files.values().chain(locks.values());
     let command = |value| Argv::read(value, directory, bound());
-    match (
+    let mode = match (
         fields["mode"].as_str(),
         fields.get("base"),
         fields.get("command"),
         fields.get("append"),
     ) {
-        (Some("default" | "own"), None, Some(argv), None) => {
-            Ok(Operation::Command(command(argv)?))
-        }
-        (Some("refine"), Some(base), Some(argv), None) => Ok(Operation::Refine {
+        (Some("default" | "own"), None, Some(argv), None) => Mode::Command(command(argv)?),
+        (Some("refine"), Some(base), Some(argv), None) => Mode::Refine {
             base: command(base)?,
             command: command(argv)?,
-        }),
+        },
         (Some("refine"), Some(base), None, Some(append)) => {
             let append = json::text(append, "append file")?;
             let path = json::manifest_path(directory, append)?;
             if !bound().any(|bound_path| *bound_path == path) {
                 return Err(format!("append file {append:?} has no file binding"));
             }
-            Ok(Operation::Append {
+            Mode::Append {
                 base: command(base)?,
                 path,
-            })
+            }
         }
-        _ if append => Err("expected own/default with command, or refine with base and exactly one of command or append".into()),
-        _ => Err("expected own/default with command, or refine with base and command".into()),
-    }
+        _ if append => return Err("expected own/default with command, or refine with base and exactly one of command or append".into()),
+        _ => return Err("expected own/default with command, or refine with base and command".into()),
+    };
+    Ok(Operation { mode, slots })
 }
 
 fn operation_request(operation: &str, session: &Json, unit: Option<&str>) -> Json {
@@ -1028,13 +1039,11 @@ fn operation_request(operation: &str, session: &Json, unit: Option<&str>) -> Jso
     request
 }
 
-/// Validate a `prepare` payload: workspace-relative artifacts and an optional `target_artifact`.
+/// Validate a `prepare` payload: workspace-relative artifacts, possibly none (an interpreted
+/// target executed in place), and an optional `target_artifact`.
 fn prepared_output(reply: &Json) -> Result<PreparedOutput, String> {
     let result = json::fields(reply, &["artifacts"], &["target_artifact"], true)?;
     let artifacts = bindings(&result["artifacts"], None)?;
-    if artifacts.is_empty() {
-        return Err("prepare must return artifact file paths relative to the workspace".into());
-    }
     let target_artifact = match result.get("target_artifact") {
         None => None,
         Some(value) => {

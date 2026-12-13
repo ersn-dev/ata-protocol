@@ -25,5 +25,5 @@
   },
   "files": {"operation": "operation.py", "pool": "pool.jsonl", "driver": "driver.py", "codec": "codecs/default.py"},
   "original_files": {"subject": "src/subject.py"},
-  "x-scenario-pools": {"inc": "pool"}
+  "scenario_pools": {"inc": "pool"}
 }

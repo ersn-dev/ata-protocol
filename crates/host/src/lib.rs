@@ -7,7 +7,7 @@
 //! failures; the kernel never sees steps or the execution shape. No IDL is synthesized:
 //! discovery returns the tool's opaque unit ids.
 //!
-//! Tool manifests use `x-scenario-pools` (unit to input JSONL file binding),
+//! Tool manifests use `scenario_pools` (unit to input JSONL file binding),
 //! `original_files` (file bindings relative to the session root) and `x-env`
 //! (driver environment additions). The host checks the common `observations`
 //! slot and that `value_codec` names one of the driver's file bindings, then
@@ -16,15 +16,16 @@
 //! (target driver only) are resolved in the workspace after `prepare`. Before launch the runner refuses a
 //! scenario that declares a component the driver does not declare.
 //! The original driver resolves its paths against the project root; the
-//! target driver resolves them against the workspace. Prepare is for prebuilt artefacts,
-//! not builds. Their bytes are bound in the target revision. A prepared path
-//! may refer to a symlink in the workspace; these processes are not a sandbox.
+//! target driver resolves them against the workspace. `prepare` builds or locates the
+//! target; the host binds the bytes of the artefacts it names in the target revision. A
+//! prepared path may refer to a symlink in the workspace; these processes are not a sandbox.
 //!
 //! The runner is this built-in loop; a tool cannot replace it. Operations run in `default`,
-//! `own` or `refine` mode.
+//! `own` or `refine` mode; [`default_operation`] implements the shipped defaults.
 
 mod batch;
 mod contribution;
+pub mod default_operation;
 mod driver;
 mod host_command;
 mod json;
