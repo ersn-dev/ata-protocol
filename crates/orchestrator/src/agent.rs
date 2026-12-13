@@ -5,6 +5,17 @@ use ata_types::json::{
     serde_json::{Map, Value, json},
 };
 
+/// Rules for the agent that writes the migration target, as a Markdown list. The single
+/// source for the `ata migrate` launch instruction and the `ata-mcp` `instructions` field;
+/// `docs/agents.md` repeats it verbatim.
+pub const AGENT_RULES: &str = "\
+- Call `ata_context` for the unit before anything else, and do the work it describes.
+- Write only in the target workspace. Never edit `.ata/` or the tool's files.
+- Loop: change the target, then call `ata_compare` until it reports no differences. A unit is done only when `ata_gate` passes.
+- A difference you cannot remove is a contract proposal (`ata_propose_contract`); only the user approves it.
+- Some scenarios and results are hidden from you on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
+";
+
 /// The identifiers for one migration attempt. Context itself is delivered through MCP.
 #[derive(Debug)]
 pub struct AgentTask {
@@ -101,15 +112,15 @@ pub fn invoke_request(
     mcp: McpLaunch,
     deadline_seconds: NonZeroU32,
 ) -> Result<InvokeRequest, AgentError> {
-    let unit = task.unit;
+    let (unit, workspace) = (task.unit, task.workspace);
     let instruction = format!(
-        "Call the ata_context tool for unit {unit} before anything else, then do the work it describes in the target workspace. Do not edit .ata/."
+        "You are migrating unit {unit}; the target workspace is {workspace}.\n\n{AGENT_RULES}"
     );
     let instruction_digest = digest(&instruction);
     let json = canonical_json(&json!({
         "schema": "urn:ata-protocol:schema:agent-invoke:0",
         "unit": unit,
-        "workspace": task.workspace,
+        "workspace": workspace,
         "mcp": {"command": mcp.command, "cwd": ".", "env": mcp.env},
         "instruction": instruction,
         "deadline_seconds": deadline_seconds,

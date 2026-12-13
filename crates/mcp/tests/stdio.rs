@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
+use ata_orchestrator::{AGENT_RULES, AgentTask, McpLaunch, invoke_request};
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::{
     api::InitRequest,
@@ -86,6 +87,10 @@ impl Client {
             "{response}"
         );
         assert!(response["result"]["capabilities"]["tools"].is_object());
+        assert_eq!(
+            response["result"]["instructions"], AGENT_RULES,
+            "{response}"
+        );
         self.send(&json!({"jsonrpc":"2.0", "method":"notifications/initialized"}));
     }
 
@@ -125,6 +130,28 @@ fn negotiates_supported_and_fallback_protocol_versions() {
             -32601
         );
     }
+}
+
+#[test]
+fn launch_instruction_and_mcp_instructions_share_agent_rules() {
+    // `initialize` asserts the MCP `instructions` equal AGENT_RULES.
+    Client::spawn(&mut Command::new(BIN)).initialize("2025-11-25", "2025-11-25");
+    let request = invoke_request(
+        AgentTask {
+            unit: "inc".into(),
+            workspace: "migrated".into(),
+        },
+        McpLaunch {
+            command: vec![BIN.into()],
+            env: Default::default(),
+        },
+        std::num::NonZeroU32::MIN,
+    )
+    .unwrap();
+    let request: Json = serde_json::from_str(&request.json).unwrap();
+    let instruction = request["instruction"].as_str().unwrap();
+    assert!(instruction.contains("inc"), "{instruction}");
+    assert!(instruction.ends_with(AGENT_RULES), "{instruction}");
 }
 
 #[test]

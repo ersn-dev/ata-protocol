@@ -290,16 +290,27 @@ fn invoke_request_builds_canonical_json_and_instruction_digest() {
         std::num::NonZeroU32::MIN,
     )
     .unwrap();
-    let instruction = "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.";
-    let expected = concat!(
-        r#"{"deadline_seconds":1,"instruction":""#,
-        "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.",
-        r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"schema":"urn:ata-protocol:schema:agent-invoke:0","unit":"inc","workspace":"relative migrated"}"#,
+    let instruction = format!(
+        "You are migrating unit inc; the target workspace is relative migrated.\n\n{AGENT_RULES}"
+    );
+    let expected = format!(
+        r#"{{"deadline_seconds":1,"instruction":{},"mcp":{{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}}}},"schema":"urn:ata-protocol:schema:agent-invoke:0","unit":"inc","workspace":"relative migrated"}}"#,
+        ata_types::json::canonical_json(&instruction.as_str().into()).unwrap()
     );
     assert_eq!(request.json, expected);
     assert_eq!(
         request.instruction_digest,
-        ata_types::json::digest(instruction)
+        ata_types::json::digest(&instruction)
+    );
+}
+
+#[test]
+fn agents_doc_repeats_agent_rules_verbatim() {
+    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/agents.md"))
+        .unwrap();
+    assert!(
+        doc.contains(AGENT_RULES),
+        "docs/agents.md must contain AGENT_RULES verbatim"
     );
 }
 
