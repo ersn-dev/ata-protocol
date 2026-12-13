@@ -38,9 +38,6 @@
         },
         "context": {
           "$ref": "#/$defs/contextOperation"
-        },
-        "plan": {
-          "$ref": "#/$defs/operation"
         }
       },
       "additionalProperties": false
@@ -75,27 +72,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/component"
           }
-        },
-        "x-runners": {
-          "type": "object",
-          "propertyNames": {
-            "$ref": "#/$defs/name"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/component"
-          }
-        },
-        "x-runner": {
-          "$ref": "#/$defs/name"
         }
-      },
-      "dependentRequired": {
-        "x-runners": [
-          "x-runner"
-        ],
-        "x-runner": [
-          "x-runners"
-        ]
       },
       "additionalProperties": false
     },

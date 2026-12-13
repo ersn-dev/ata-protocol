@@ -215,21 +215,21 @@ fn driver_bindings_resolve_only_the_driver_files() {
 }
 
 #[test]
-fn oversized_plan_reply_terminates_the_command() {
+fn oversized_operation_reply_terminates_the_command() {
     use std::fs;
 
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
     fs::write(&path, include_str!("../../../../tools/calc/ata-tool.json")).unwrap();
     let tool = Tool::load(path, "calc".into()).unwrap();
-    let plan = temp.path().join("plan.py");
+    let discover = temp.path().join("discover.py");
     let limit = crate::operation::MAX_REPLY_BYTES;
     let script = |extra| {
         format!(
             r#"
 import pathlib, sys, time
 sys.stdin.read()
-reply = b'{{"ok":{{"text":["plan"]}}}}'
+reply = b'{{"ok":{{"units":["calc"]}}}}'
 sys.stdout.buffer.write(reply + b" " * ({limit} + {extra} - len(reply)))
 sys.stdout.buffer.flush()
 if {extra}:
@@ -238,15 +238,15 @@ if {extra}:
 "#
         )
     };
-    fs::write(&plan, script(0)).unwrap();
+    fs::write(&discover, script(0)).unwrap();
     assert_eq!(
-        tool.0.plan(&json!({}), "calc").unwrap(),
-        json!({"text": ["plan"]})
+        tool.0.discover(&json!({})).unwrap(),
+        json!({"units": ["calc"]})
     );
-    fs::write(plan, script(1)).unwrap();
+    fs::write(discover, script(1)).unwrap();
     assert_eq!(
-        tool.0.plan(&json!({}), "calc").unwrap_err(),
-        format!("plan: command reply exceeds {limit} bytes"),
+        tool.0.discover(&json!({})).unwrap_err(),
+        format!("discover: command reply exceeds {limit} bytes"),
     );
     assert!(!temp.path().join("finished").exists());
 }
@@ -284,23 +284,23 @@ fn lexical_command_file_is_the_one_bound_and_executed() {
     fs::create_dir_all(&subdir).unwrap();
     symlink(subdir, temp.path().join("link")).unwrap();
     fs::write(
-        foreign.join("plan.py"),
+        foreign.join("discover.py"),
         "raise RuntimeError('unbound script')\n",
     )
     .unwrap();
     fs::write(
-        temp.path().join("plan.py"),
-        "print('{\"ok\":{\"text\":[\"bound\"]}}')\n",
+        temp.path().join("discover.py"),
+        "print('{\"ok\":{\"units\":[\"calc\"]}}')\n",
     )
     .unwrap();
 
     let mut manifest = json::parse(include_bytes!("../../../../tools/calc/ata-tool.json")).unwrap();
-    manifest["operations"]["plan"]["command"][1] = json!("link/../plan.py");
+    manifest["operations"]["discover"]["command"][1] = json!("link/../discover.py");
     fs::write(&path, manifest.to_string()).unwrap();
     let tool = Tool::load(path, "calc".into()).unwrap();
     assert_eq!(
-        tool.0.plan(&json!({}), "calc").unwrap(),
-        json!({"text": ["bound"]})
+        tool.0.discover(&json!({})).unwrap(),
+        json!({"units": ["calc"]})
     );
 }
 
@@ -333,21 +333,13 @@ fn prepare_target_artifact_is_validated_and_bound_in_target_revision() {
         .as_object_mut()
         .unwrap()
         .retain(|_, v| !v.as_str().unwrap().starts_with(".."));
-    // Point drivers/runner at the local stub file so target_revision can hash every bound file.
+    // Point the drivers at the local stub file so target_revision can hash every bound file.
     manifest["components"]["drivers"]["original"]["files"] = json!(["prep"]);
     manifest["components"]["drivers"]["original"]["command"] = json!(["python3", "prep.py"]);
     manifest["components"]["drivers"]["target"]["files"] = json!(["prep"]);
     manifest["components"]["drivers"]["target"]["command"] = json!(["python3", "prep.py"]);
     manifest["components"]["drivers"]["target"]["slots"] = json!({"observations": ["result"]});
     manifest["components"]["drivers"]["original"]["slots"] = json!({"observations": ["result"]});
-    manifest["components"]
-        .as_object_mut()
-        .unwrap()
-        .remove("x-runner");
-    manifest["components"]
-        .as_object_mut()
-        .unwrap()
-        .remove("x-runners");
     fs::write(&path, manifest.to_string()).unwrap();
 
     let prep = temp.path().join("prep.py");

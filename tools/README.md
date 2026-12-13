@@ -29,7 +29,7 @@ in any language; each reads one JSON request on stdin and writes one JSON reply 
 | --- | --- |
 | `schema`, `name`, `version` | `"urn:ata-protocol:schema:manifest:0"`, a lowercase name, any version string |
 | `operations.discover`, `operations.prepare` | Required, `{"mode": "own", "command": [...]}` |
-| `operations.context`, `operations.plan` | Optional, see step 6 |
+| `operations.context` | Optional, see step 6 |
 | `components.drivers.original`, `components.drivers.target` | Required: how each side executes scenarios |
 | `components.checkers` | Optional: extra checks a gate policy can require |
 | `files`, `lock_files` | Every file that affects execution or evidence, by binding name |
@@ -101,7 +101,6 @@ a list of calls.
 
 - `operations.context`: add hints to the context the agent reads through `ata_context`. Your
   contribution is stamped with your tool's name and cannot change ATA's own findings.
-- `operations.plan`: propose a porting plan; there is no standard plan language.
 - `components.checkers`: an extra check, such as a type checker, that runs at the gate when the
   user's gate policy requires it. The policy pins the checker's identity digest, which covers
   its manifest entry and files, so changing either needs a new policy revision.
@@ -130,7 +129,7 @@ the history column maps them to the directories.
 | [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through `drivers/python-function`. | P1a |
 | [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that calls the binary `prepare` builds. | P3 |
 | [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `excluded` migration contracts and frozen targets `k`, `p1`–`p6`. | P4 |
-| [`calc`](calc/) | Prototype fixture | The smallest complete tool: experimental pluggable runners (`components.x-runners`), `plan`, `target_artifact` binding, and dishonest-runner controls. | P2a/H11 |
+| [`calc`](calc/) | Prototype fixture | The smallest complete tool, with dishonest target driver controls (`drivers/dishonest.py`). | P2a/H11 |
 | [`behaviors`](behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement`. | P1b |
 | [`calendar`](calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec. | P2a/H12 |
 | [`ledger`](ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding-boundary scope. | P2a/H12 |

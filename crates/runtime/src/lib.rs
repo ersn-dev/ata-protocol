@@ -219,46 +219,6 @@ pub fn open(project: PathBuf) -> Result<Runtime, ApiError> {
     })
 }
 
-/// Run the session's original tool `plan` operation for a unit and return its stamped
-/// agent-context contribution. Tools without a `plan` operation refuse.
-pub fn plan(project: PathBuf, unit: String) -> Result<Json, ApiError> {
-    let root = project_root(project)?;
-    let (roots, allow_direct) = tool_roots();
-    plan_in(
-        FsStore::new(root.clone()),
-        &root,
-        unit,
-        &roots,
-        allow_direct,
-    )
-}
-
-fn plan_in(
-    store: FsStore,
-    root: &Path,
-    unit: String,
-    roots: &[PathBuf],
-    allow_direct: bool,
-) -> Result<Json, ApiError> {
-    let session = store.peek_session()?.ok_or_else(|| ApiError {
-        code: ErrorCode::NoSession,
-        message: "initialize a session first".into(),
-    })?;
-    let workspace = workspace::resolve(
-        root,
-        &session.original,
-        &session.target,
-        &session.workspace,
-        ErrorCode::InvalidStateFile,
-    )?;
-    let tool = load(&session.original, roots, allow_direct)?;
-    tool.plan(
-        tool_session(root, &workspace, &session.original, &session.target),
-        unit,
-    )
-    .map_err(|err| side_error(&session.original, err))
-}
-
 fn project_root(project: PathBuf) -> Result<PathBuf, ApiError> {
     fs::canonicalize(&project).map_err(|err| ApiError {
         code: ErrorCode::StorageFailure,

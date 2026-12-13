@@ -1,6 +1,5 @@
 //! The batch exchange: one `execute` request for the whole selection, and the validation
-//! of an `{observations, failures}` reply. Transport-independent, so the same checks apply
-//! to a batch driver's `execute` result and to a runner command's reply.
+//! of a batch driver's `{observations, failures}` reply.
 
 use std::collections::BTreeSet;
 

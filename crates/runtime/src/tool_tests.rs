@@ -984,23 +984,8 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
 }
 
 #[test]
-fn open_plan_and_failed_init_do_not_create_state_directory() {
+fn failed_init_does_not_create_state_directory() {
     let fixture = Fixture::new();
-    assert!(!fixture.root.join(".ata").exists());
-
-    let store = FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone());
-    assert_eq!(
-        plan_in(
-            store,
-            &fixture.root,
-            "textkit".into(),
-            std::slice::from_ref(&fixture.tools),
-            false,
-        )
-        .unwrap_err()
-        .code,
-        ErrorCode::NoSession
-    );
     assert!(!fixture.root.join(".ata").exists());
 
     let bad_binding = SideBinding {

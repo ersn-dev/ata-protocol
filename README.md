@@ -180,7 +180,7 @@ Everything specific to your tool stays inside these commands and your own code: 
 
 **3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Reuse [`drivers/python-function`](drivers/python-function/) (Python callables) or [`drivers/http-sequence`](drivers/http-sequence/) (stateful HTTP services), or write one for your target language; once written, it serves every tool for that language.
 
-**4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `components.checkers` adds extra checks, such as a type checker, that run at the gate when the user's gate policy requires them. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata checkers` (or `ata checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`. A manifest may also declare `operations.plan`; the runtime can run it, but neither `ata` nor `ata-mcp` calls it yet.
+**4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `components.checkers` adds extra checks, such as a type checker, that run at the gate when the user's gate policy requires them. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata checkers` (or `ata checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`.
 
 **5. Install and run.** Put the tool directory under `~/.config/ata/tools/<name>/` (`$XDG_CONFIG_HOME/ata/tools/<name>/` when that is set), or list it in `ATA_TOOL_PATH`. When `ATA_TOOL_PATH` is set, ATA searches only those directories, not `~/.config`. Then, in the project to migrate:
 
@@ -251,9 +251,8 @@ The kernel works with scenarios, observations, migration contracts, and evidence
 |---|---|---|
 | `discover`, `prepare` | Required; the tool supplies the command | Ready-made default operations ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)) |
 | `context` | Optional; its hints reach the agent through `ata_context` | — |
-| `plan` | Optional; the runtime can run it, but `ata` and `ata-mcp` do not call it yet | — |
 | Drivers (one per side) | Required; reusable by path | Vendored layout and path-independent references ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)) |
-| Runner | Experimental (`components.x-runners`), used only by a prototype fixture | Kept only if a real tool needs it ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)) |
+| Runner | Built into the host; not replaceable ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)) | — |
 | Checkers | Optional; a gate policy requires each by `{name, digest}`, listed by `ata checkers` | — |
 | Scenario generators | Not supported; static scenario pools | Contract recorded, reopened when a pool cannot cover a case ([#74](https://github.com/ersn-dev/ata-protocol/issues/74)) |
 

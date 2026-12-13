@@ -174,7 +174,7 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 
 ## 8. Trust Boundaries and Security Assumptions (ADR-019)
 
-- **Authority split:** The kernel evaluates evidence and owns state; the user makes decisions. Tool code (drivers, runners, codecs, translators) holds zero decision-making authority within ATA. It affects evidence, and that evidence is only as sound as the code that produced it.
+- **Authority split:** The kernel evaluates evidence and owns state; the user makes decisions. Tool code (drivers, codecs, translators, checkers) holds zero decision-making authority within ATA. It affects evidence, and that evidence is only as sound as the code that produced it.
 - **Five independent trust properties:**
   1. **Provenance:** where the tool code came from.
   2. **Review:** whether anyone reviewed the code.
@@ -182,6 +182,7 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
   4. **Integrity:** whether the history recording it is intact.
   5. **Isolation:** whether execution ran isolated from the baseline and the original implementation.
   None of these properties implies another, and neither pre-installing code nor writing it during the session settles any of them.
-- **Limits of digest binding:** Binding declared implementations and inputs by digest does not attest what an unconfined runner actually executed, nor whether it observed completely or honestly. A report whose digest matches a locally trusted `gate` event establishes what the kernel evaluated in that attempt, not that an unconfined runner ran every input without fabrication or hidden retries.
+- **Limits of digest binding:** Binding declared implementations and inputs by digest does not attest what an unconfined runner or driver actually executed, nor whether it observed completely or honestly. A report whose digest matches a locally trusted `gate` event establishes what the kernel evaluated in that attempt, not that an unconfined runner or driver ran every input without fabrication or hidden retries.
+- **Retries:** The runner is the host's built-in loop and sends each assigned scenario to the driver exactly once by construction, so no retry happens at the runner level. A retry inside a driver (running a scenario again and reporting only the attempt it prefers) is a documented gap: the kernel cannot detect it, and a record the driver writes about its own attempts is self-report.
 - **Local key protection and isolation:** An agent running with unrestricted access as the same OS user can read the local HMAC key, edit the external pin, or impersonate the user; keep agents away from those capabilities when the guarantee matters. Session scope ([Tool Protocol](tool-protocol.md)) separates configuration, not privilege — it is not security isolation.
 - **Sensitive data:** Captured observations can contain sensitive values; review recorded objects before committing them to version control.
