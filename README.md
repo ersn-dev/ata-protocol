@@ -119,7 +119,7 @@ ATA serves three kinds of users. For each, the table shows the goal, what works 
 
 | You want to… | Goal | Today | Open work |
 |---|---|---|---|
-| **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works with a small tool that you or your agent write: see [Migrating one project today](#migrating-one-project-today). The agent loop, recording, comparison, and gate are ready. | [#38](https://github.com/ersn-dev/ata-protocol/issues/38) |
+| **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works with a small tool that you or your agent write: see [Migrating one project today](#migrating-one-project-today); agents read [`docs/agents.md`](docs/agents.md). The agent loop, recording, comparison, and gate are ready. | [#38](https://github.com/ersn-dev/ata-protocol/issues/38) |
 | **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, drivers are referenced by path, and one manifest describes one original/target pair. | [#75](https://github.com/ersn-dev/ata-protocol/issues/75) |
 | **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers and checkers work. Other tools reference them by path. Scenario generators are not supported; static scenario pools cover the current cases. | [#75](https://github.com/ersn-dev/ata-protocol/issues/75), [#74](https://github.com/ersn-dev/ata-protocol/issues/74) (closed until a pool falls short) |
 
@@ -130,6 +130,8 @@ Whatever you build, some things are not yours to change: comparison, migration c
 You do not need a dedicated *Python-to-Node* product to migrate one Node.js service. Today, a one-off migration uses a small **project tool**: an ATA tool that lives next to the project and is never published.
 
 Why a project tool at all, if an agent does the work? Because it is the measurement the agent must pass. ATA's kernel knows no languages, so the project tool says how to find units, how to build the target, and how to run each side.
+
+[`docs/agents.md`](docs/agents.md) tells an agent what to do in each role: writing the target, or setting up the project tool for another agent.
 
 Keep the project tool out of the migrating agent's reach. ATA does not pin all of it: `ata init` binds the tool name and side IDs, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `original_files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
 
