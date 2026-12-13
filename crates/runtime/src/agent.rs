@@ -20,17 +20,22 @@ use ata_orchestrator::{
 pub struct CommandAgent {
     root: PathBuf,
     argv: Vec<OsString>,
-    deadline_s: NonZeroU32,
+    deadline_seconds: NonZeroU32,
     mcp: McpLaunch,
 }
 
 impl CommandAgent {
     /// Configure a launcher and the MCP server it gives to the agent.
-    pub fn new(root: PathBuf, argv: Vec<OsString>, deadline_s: NonZeroU32, mcp: McpLaunch) -> Self {
+    pub fn new(
+        root: PathBuf,
+        argv: Vec<OsString>,
+        deadline_seconds: NonZeroU32,
+        mcp: McpLaunch,
+    ) -> Self {
         Self {
             root,
             argv,
-            deadline_s,
+            deadline_seconds,
             mcp,
         }
     }
@@ -60,8 +65,8 @@ impl AgentInvoker for CommandAgent {
         let InvokeRequest {
             json: request,
             instruction_digest,
-        } = invoke_request(task, self.mcp.clone(), self.deadline_s)?;
-        let timeout = Duration::from_secs(self.deadline_s.get().into());
+        } = invoke_request(task, self.mcp.clone(), self.deadline_seconds)?;
+        let timeout = Duration::from_secs(self.deadline_seconds.get().into());
         let start = Instant::now();
         let mut tree = ProcessTree::spawn(&mut command)?;
         let mut stdin = tree.stdin.take().expect("piped stdin");
@@ -220,13 +225,13 @@ mod tests {
         let outcome = launcher(
             root.path(),
             r#"cat > request.json; printf '%s' "$1""#,
-            r#"{"format":"ata.agent-invoke-result/0","outcome":"failed","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#,
+            r#"{"schema":"urn:ata-protocol:schema:agent-invoke-result:0","outcome":"failed","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#,
         );
         let instruction = "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.";
         let expected = concat!(
-            r#"{"deadline_s":1,"format":"ata.agent-invoke/0","instruction":""#,
+            r#"{"deadline_seconds":1,"instruction":""#,
             "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.",
-            r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"unit":"inc","workspace":"relative migrated"}"#,
+            r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"schema":"urn:ata-protocol:schema:agent-invoke:0","unit":"inc","workspace":"relative migrated"}"#,
         );
         assert_eq!(
             std::fs::read(root.path().join("request.json")).unwrap(),
@@ -249,11 +254,11 @@ mod tests {
     #[test]
     fn malformed_launcher_result_differs_from_nonzero_exit() {
         let root = tempfile::tempdir().unwrap();
-        let valid = r#"{"format":"ata.agent-invoke-result/0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
+        let valid = r#"{"schema":"urn:ata-protocol:schema:agent-invoke-result:0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
         for invalid in [
             "".into(),
             format!("{valid}{valid}"),
-            valid.replace("result/0", "result/1"),
+            valid.replace("invoke-result:0", "invoke-result:1"),
             valid.replace(r#""model":"test""#, r#""model":"first","model":"test""#),
             valid.replace("tr.log", ""),
         ] {
@@ -308,7 +313,7 @@ mod tests {
         assert!(matches!(outcome.result, InvocationResult::Exit(Some(7))));
     }
 
-    const VALID: &str = r#"{"format":"ata.agent-invoke-result/0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
+    const VALID: &str = r#"{"schema":"urn:ata-protocol:schema:agent-invoke-result:0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
 
     #[test]
     fn agent_stdout_over_the_cap_is_a_bad_result_and_kills_the_group() {

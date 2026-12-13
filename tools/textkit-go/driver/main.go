@@ -1,4 +1,4 @@
-// Command go-dispatch is an ATA batch driver: `ata-driver/0` over NDJSON JSON-RPC 2.0 on
+// Command go-dispatch is an ATA batch driver: `ata-driver-batch/0` over NDJSON JSON-RPC 2.0 on
 // stdin/stdout (docs/spec/tool-protocol.md §4.2–4.4). It knows the driver protocol and the
 // observation records, not the program: each scenario's call goes to a target binary (the
 // `target` input artifact) over the line-delimited dispatch protocol, and the binary's
@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	protocol = "ata-driver/0"
+	protocol = "ata-driver-batch/0"
 	name     = "go-dispatch"
 	version  = "0.1.0"
 	schema   = "urn:ata-protocol:schema:scenario:0"

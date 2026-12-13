@@ -10,7 +10,7 @@ if target == "go":
     reply = {"ok": {"units": ["textkit", "textkit-hidden"]}}
 else:
     reply = {"error": {
-        "code": "unsupported-target",
+        "code": "unsupported_target",
         "message": f"textkit-go supports target go only; got {target!r}",
     }}
 print(json.dumps(reply))

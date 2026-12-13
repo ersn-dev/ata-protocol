@@ -9,7 +9,7 @@ session = request["session"]
 if session["target"] != "python":
     print(json.dumps({
         "error": {
-            "code": "unsupported-target",
+            "code": "unsupported_target",
             "message": f"behaviors supports target python only; got {session['target']!r}",
         }
     }))
@@ -24,7 +24,7 @@ missing = [rel.as_posix() for rel in required.values() if not (out / rel).is_fil
 if missing:
     print(json.dumps({
         "error": {
-            "code": "missing-artifacts",
+            "code": "missing_artifacts",
             "message": f"stage {', '.join(missing)} under {out}",
         }
     }))

@@ -3,246 +3,246 @@
   "cases": [
     {
       "name": "minimal policy",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1}",
       "valid": true,
-      "canonical": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1}",
-      "digest": "sha256:1ecfaaa8720ca876325c152c6091c57acab1b7aad2ae9ab7bbd473648fd9d50a"
+      "canonical": "{\"revision\":1,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\"}",
+      "digest": "sha256:a7ccf0bedef82e36c9f87f785022e59814cc0f26f339050685542d52c3f52b0f"
     },
     {
-      "name": "policy with zero hidden and empty checks",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1,\"hidden\":0,\"checks\":{}}",
+      "name": "policy with zero hidden_count and empty checks",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1,\"hidden_count\":0,\"checks\":{}}",
       "valid": true,
-      "canonical": "{\"checks\":{},\"hidden\":0,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1}",
-      "digest": "sha256:c3df76788133dbcca1c355da05dbc29557beb3c2395aa0abdce728312622020e"
+      "canonical": "{\"checks\":{},\"hidden_count\":0,\"revision\":1,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\"}",
+      "digest": "sha256:581e6b87e47c1be2d127afaeba96b1b22fff97955ee0009b2317f50b74234f4c"
     },
     {
-      "name": "full policy with hidden, selection and explicit checks, all binding key kinds, and extensions",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":2,\"hidden\":3,\"checks\":{\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"external-diff\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"x-tag\":\"v1\"},\"scenarios\":\"selection\",\"bound\":[\"policy\",\"baseline-set\",\"prepared.target\",\"file.src\",\"lock.cargo\"],\"x-note\":\"required\"},\"custom\":{\"kind\":\"x-fuzz\",\"checker\":{\"name\":\"fuzzer.v1\",\"digest\":\"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"},\"scenarios\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"bound\":[\"manifest\",\"contract\",\"target-artifact\",\"scenario-pool\"]}},\"x-owner\":\"team-a\"}",
+      "name": "full policy with hidden_count, selection and explicit checks, all binding key kinds, and extensions",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":2,\"hidden_count\":3,\"checks\":{\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"external-diff\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"x-tag\":\"v1\"},\"scenarios\":\"selection\",\"bound\":[\"policy\",\"baseline-set\",\"prepared.target\",\"file.src\",\"lock.cargo\"],\"x-note\":\"required\"},\"custom\":{\"kind\":\"x-fuzz\",\"checker\":{\"name\":\"fuzzer.v1\",\"digest\":\"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"},\"scenarios\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"bound\":[\"manifest\",\"contract\",\"target-artifact\",\"scenario-pool\"]}},\"x-owner\":\"team-a\"}",
       "valid": true,
-      "canonical": "{\"checks\":{\"custom\":{\"bound\":[\"manifest\",\"contract\",\"target-artifact\",\"scenario-pool\"],\"checker\":{\"digest\":\"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"name\":\"fuzzer.v1\"},\"kind\":\"x-fuzz\",\"scenarios\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]},\"diff\":{\"bound\":[\"policy\",\"baseline-set\",\"prepared.target\",\"file.src\",\"lock.cargo\"],\"checker\":{\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"name\":\"external-diff\",\"x-tag\":\"v1\"},\"kind\":\"differential\",\"scenarios\":\"selection\",\"x-note\":\"required\"}},\"hidden\":3,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":2,\"x-owner\":\"team-a\"}",
-      "digest": "sha256:d71f4fade526afc0ce91ebcf0cd85f7637ee32fe112b9879504291df1c2aafe7"
+      "canonical": "{\"checks\":{\"custom\":{\"bound\":[\"manifest\",\"contract\",\"target-artifact\",\"scenario-pool\"],\"checker\":{\"digest\":\"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"name\":\"fuzzer.v1\"},\"kind\":\"x-fuzz\",\"scenarios\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]},\"diff\":{\"bound\":[\"policy\",\"baseline-set\",\"prepared.target\",\"file.src\",\"lock.cargo\"],\"checker\":{\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"name\":\"external-diff\",\"x-tag\":\"v1\"},\"kind\":\"differential\",\"scenarios\":\"selection\",\"x-note\":\"required\"}},\"hidden_count\":3,\"revision\":2,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"x-owner\":\"team-a\"}",
+      "digest": "sha256:f5d03f431a6ba4b0ea980fe87ad7d9f93981f0765e7e4a66a60c6f0a62c98d36"
     },
     {
       "name": "canonicalization normalizes key order, UTF-16 extension keys, and integer forms",
-      "input": "{\"x-order\":{\"\":2,\"😀\":1,\"z\":-0},\"version\":2e0,\"hidden\":5.0,\"unit\":\"calc\",\"schema\":\"urn:ata-protocol:schema:policy:1\",\"checks\":{\"c\":{\"bound\":[\"policy\"],\"scenarios\":\"selection\",\"checker\":{\"digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"chk\"},\"kind\":\"differential\"}}}",
+      "input": "{\"x-order\":{\"\":2,\"😀\":1,\"z\":-0},\"revision\":2e0,\"hidden_count\":5.0,\"unit\":\"calc\",\"schema\":\"urn:ata-protocol:schema:policy:1\",\"checks\":{\"c\":{\"bound\":[\"policy\"],\"scenarios\":\"selection\",\"checker\":{\"digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"chk\"},\"kind\":\"differential\"}}}",
       "valid": true,
-      "canonical": "{\"checks\":{\"c\":{\"bound\":[\"policy\"],\"checker\":{\"digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"chk\"},\"kind\":\"differential\",\"scenarios\":\"selection\"}},\"hidden\":5,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":2,\"x-order\":{\"z\":0,\"😀\":1,\"\":2}}",
-      "digest": "sha256:9db97ad8dcd9ce68a27287639d5ca9d367dd60d0b2ef2bc40470afd3ef74f8c4"
+      "canonical": "{\"checks\":{\"c\":{\"bound\":[\"policy\"],\"checker\":{\"digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"name\":\"chk\"},\"kind\":\"differential\",\"scenarios\":\"selection\"}},\"hidden_count\":5,\"revision\":2,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"x-order\":{\"z\":0,\"😀\":1,\"\":2}}",
+      "digest": "sha256:0c5ba7c259df258e37a5851b20c6938080b7bc084c10bb23b99168f549600752"
     },
     {
-      "name": "maximum safe integer bounds for version and hidden",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":9007199254740991,\"hidden\":9007199254740991}",
+      "name": "maximum safe integer bounds for revision and hidden_count",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":9007199254740991,\"hidden_count\":9007199254740991}",
       "valid": true,
-      "canonical": "{\"hidden\":9007199254740991,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":9007199254740991}",
-      "digest": "sha256:c258ede7ca34e2f6c946c9e4e493d41d0c1f47877162347bdb0ea70e0a643f04"
+      "canonical": "{\"hidden_count\":9007199254740991,\"revision\":9007199254740991,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\"}",
+      "digest": "sha256:1580be678633247a51bda2a0d64075b9fccd25b89617c79bbb6eb5ba7ff6162c"
     },
     {
       "name": "wrong schema URI",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"unit\":\"u\",\"version\":1}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"unit\":\"u\",\"revision\":1}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "missing schema",
-      "input": "{\"unit\":\"u\",\"version\":1}",
+      "input": "{\"unit\":\"u\",\"revision\":1}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "missing unit",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"version\":1}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"revision\":1}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "empty unit",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"\",\"version\":1}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"\",\"revision\":1}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "missing version",
+      "name": "missing revision",
       "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\"}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "zero version",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":0}",
+      "name": "zero revision",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":0}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "negative version",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":-1}",
+      "name": "negative revision",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":-1}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "fractional version",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1.5}",
+      "name": "fractional revision",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1.5}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "version above safe integer range",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":9007199254740992}",
+      "name": "revision above safe integer range",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":9007199254740992}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "negative hidden count",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"hidden\":-1}",
+      "name": "negative hidden_count",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"hidden_count\":-1}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "fractional hidden count",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"hidden\":0.5}",
+      "name": "fractional hidden_count",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"hidden_count\":0.5}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "hidden count above safe integer range",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"hidden\":9007199254740992}",
+      "name": "hidden_count above safe integer range",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"hidden_count\":9007199254740992}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "unknown top-level member",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"extra\":true}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"extra\":true}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "invalid top-level extension name",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"x-Bad\":true}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"x-Bad\":true}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "invalid check name",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"BadName\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"BadName\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "invalid check kind",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"unknown\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"unknown\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "check missing required bound field",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\"}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\"}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "unknown check member",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[],\"extra\":1}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[],\"extra\":1}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "checker as string instead of object",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":\"v\",\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":\"v\",\"scenarios\":\"selection\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "checker missing digest",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "checker invalid name",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"BadChecker\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"BadChecker\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "checker bad digest format (short hex)",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:abcd\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:abcd\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "checker bad digest format (uppercase hex)",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "checker unexpected version member",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"version\":\"1\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"version\":\"1\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "scenarios invalid string scope",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"visible\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"visible\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "scenarios empty array",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":[],\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":[],\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "scenarios duplicate digest",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "scenarios non-digest entry",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":[\"not-a-digest\"],\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":[\"not-a-digest\"],\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "bound invalid binding key",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"unknown-key\"]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"unknown-key\"]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "bound invalid prefixed binding key",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"file.BadName\"]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"file.BadName\"]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "bound duplicate binding key",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"policy\",\"policy\"]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"c\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"policy\",\"policy\"]}}}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "duplicate top-level member",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"version\":2}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"revision\":2}",
       "valid": false,
       "rejected_by": "reader"
     },
     {
       "name": "duplicate check id in checks map",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"checks\":{\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]},\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"checks\":{\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]},\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"v\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[]}}}",
       "valid": false,
       "rejected_by": "reader"
     },
     {
       "name": "unsafe plain number in extension metadata",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"x-num\":9007199254740992}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"x-num\":9007199254740992}",
       "valid": false,
       "rejected_by": "reader"
     },
     {
       "name": "halfway plain number rounding to unsafe integer in extension metadata",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"version\":1,\"x-num\":9007199254740991.5}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"x-num\":9007199254740991.5}",
       "valid": false,
       "rejected_by": "reader"
     }

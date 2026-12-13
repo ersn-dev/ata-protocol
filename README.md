@@ -129,7 +129,7 @@ You do not need a dedicated *Python-to-Node* product to migrate one Node.js serv
 
 Why a harness at all, if an agent does the work? Because it is the measurement the agent must pass. ATA's kernel knows no languages, so the harness says how to find units, how to build the target, and how to run each side.
 
-Keep the harness out of the porting agent's reach. ATA does not pin all of it: `ata init` binds the tool name and side IDs, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `x-original-files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
+Keep the harness out of the porting agent's reach. ATA does not pin all of it: `ata init` binds the tool name and side IDs, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `original_files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
 
 1. **Write the harness** (or ask your agent to) in a directory outside the target workspace and outside what the agent can write: an `ata-tool.json` that reuses a shipped driver such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/), a `discover` and a `prepare` script, and the scenarios to record.
 2. **Bind it and record the original yourself,** before an agent starts (the first baseline of a unit is published without an approval step):
@@ -215,7 +215,7 @@ The second row is an intentional improvement; the third is a regression. A migra
 | `preserve` | Match the original behavior. |
 | `may-differ` | Permit a defined difference. |
 | `must-change` | Satisfy a new expectation for existing behavior. |
-| `out-of-scope` | Exclude behavior from the verification claim. |
+| `excluded` | Exclude behavior from the verification claim. |
 | `new-requirement` | Satisfy a requirement without an original baseline. |
 
 Contracts are approved by the user. Agents and tools may propose changes; they cannot authorize them. All five categories work today.

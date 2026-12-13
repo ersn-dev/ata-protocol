@@ -78,7 +78,7 @@ pub(crate) enum Command {
         attempts: usize,
         /// Per-attempt launcher deadline, in seconds.
         #[arg(long, default_value = "300")]
-        deadline_s: NonZeroU32,
+        deadline_seconds: NonZeroU32,
         /// Launcher executable and arguments (after `--`).
         #[arg(last = true, required = true, num_args = 1.., allow_hyphen_values = true)]
         agent: Vec<OsString>,

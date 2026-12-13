@@ -119,14 +119,14 @@ def contract_text():
         points.extend(p for p in body["points"] if p not in points)
     for point in points:
         rules[f"request-id-{point}"] = {
-            "category": "out-of-scope",
+            "category": "excluded",
             "selector": {"path": f'{point}:$.result.ok{{"headers"}}{{"x-request-id"}}'},
             "x-reason": "Request ids are per-request correlation tokens; their format is not behavior.",
         }
     contract = {
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": UNIT,
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": True, "messages": False},
         "rules": rules,
     }

@@ -6,12 +6,12 @@
   "required": ["schema", "project_id", "original", "target", "workspace"],
   "properties": {
     "schema": { "const": "urn:ata-protocol:schema:session:1" },
-    "project_id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "project_id": { "type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])" },
     "original": { "$ref": "#/$defs/side" },
     "target": { "$ref": "#/$defs/side" },
     "workspace": {
       "type": "string",
-      "pattern": "^(?:(?![.][.](?:/|$))[^/\\\\:\u0000]+/)*(?![.][.]$)[^/\\\\:\u0000]+$"
+      "pattern": "^(?:(?![.][.](?:/|(?![\\s\\S])))[^/\\\\:\u0000]+/)*(?![.][.](?![\\s\\S]))[^/\\\\:\u0000]+(?![\\s\\S])"
     }
   },
   "additionalProperties": false,
@@ -20,14 +20,14 @@
       "type": "object",
       "required": ["tool", "side"],
       "properties": {
-        "tool": { "$ref": "#/$defs/selector" },
-        "side": { "$ref": "#/$defs/selector" }
+        "tool": { "$ref": "#/$defs/identifier" },
+        "side": { "$ref": "#/$defs/identifier" }
       },
       "additionalProperties": false
     },
-    "selector": {
+    "identifier": {
       "type": "string",
-      "pattern": "^[^/\\\\:\u0000]+$",
+      "pattern": "^[^/\\\\:\u0000]+(?![\\s\\S])",
       "not": { "enum": [".", ".."] }
     }
   }

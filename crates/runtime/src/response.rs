@@ -29,12 +29,12 @@ pub fn record(response: &RecordResponse) -> Value {
     let recorded: Vec<_> = response
         .recorded
         .iter()
-        .map(|unit| json!({ "unit": unit.unit, "baseline": unit.baseline }))
+        .map(|unit| json!({ "unit": unit.unit, "baseline_digest": unit.baseline_digest }))
         .collect();
     let pending: Vec<_> = response
         .pending
         .iter()
-        .map(|unit| json!({ "unit": unit.unit, "proposal": unit.proposal, "candidate": unit.candidate }))
+        .map(|unit| json!({ "unit": unit.unit, "proposal": unit.proposal, "candidate_digest": unit.candidate_digest }))
         .collect();
     json!({ "recorded": recorded, "pending": pending })
 }
@@ -53,15 +53,15 @@ pub fn checkers(checkers: &[ComponentIdentity]) -> Value {
 pub fn compare(response: &CompareResponse) -> Value {
     json!({
         "target_revision": response.target_revision,
-        "baseline": response.baseline,
-        "contract": response.contract,
-        "report": comparison(&response.report),
+        "baseline_digest": response.baseline_digest,
+        "contract_digest": response.contract_digest,
+        "comparison": comparison(&response.comparison),
     })
 }
 
 /// Encode a trusted baseline set as its canonical JSON text.
 pub fn baseline(response: &BaselineResponse) -> Value {
-    json!({ "baseline": response.baseline, "text": response.text })
+    json!({ "baseline_digest": response.baseline_digest, "text": response.text })
 }
 
 /// Encode a recorded proposal with the digest a user decision must bind to.
@@ -86,7 +86,7 @@ pub fn recover(response: &RecoverResponse) -> Value {
 
 /// Encode the signed gate result and the comparison it reached.
 pub fn gate(response: &GateResponse) -> Value {
-    json!({ "event": response.event, "report": response.report.as_ref().map(comparison) })
+    json!({ "event": response.event, "comparison": response.comparison.as_ref().map(comparison) })
 }
 
 /// Encode computed progress and evidence in discovery order.
@@ -99,11 +99,11 @@ pub fn status(response: &StatusResponse) -> Value {
                 "unit": entry.unit,
                 "status": unit_status(entry.status),
                 "reasons": entry.reasons,
-                "unverifiable_decisions": entry.unverifiable_decisions,
-                "contract": entry.contract,
+                "unauthenticated_decisions": entry.unauthenticated_decisions,
+                "contract_digest": entry.contract_digest,
             });
-            if let Some(policy) = &entry.policy {
-                obj["policy"] = json!(policy);
+            if let Some(policy) = &entry.policy_digest {
+                obj["policy_digest"] = json!(policy);
             }
             obj
         })
@@ -132,7 +132,7 @@ pub fn agent_record(response: &AgentRecordResponse) -> Value {
 }
 
 /// Encode agent-redacted proposal summary.
-pub fn agent_propose(response: &AgentProposalSummary) -> Value {
+pub fn agent_propose_contract(response: &AgentProposalSummary) -> Value {
     json!({ "proposal": { "id": response.id, "action": response.action } })
 }
 
@@ -289,11 +289,11 @@ mod tests {
             workspace: "migrated".into(),
         };
         let prop = Proposal {
-            id: "d-1".into(),
+            id: "p-1".into(),
             at: "2026-01-01T00:00:00Z".into(),
             unit: "calc".into(),
             action: Action::ReRecord,
-            candidate: Some(digest('2')),
+            candidate_digest: Some(digest('2')),
             replaces: Some(None),
             contract_digest: None,
             prior_contract_digest: None,
@@ -302,11 +302,11 @@ mod tests {
             reason: "refresh baseline".into(),
         };
         let policy_prop = Proposal {
-            id: "d-2".into(),
+            id: "p-2".into(),
             at: "2026-01-01T00:00:00Z".into(),
             unit: "calc".into(),
             action: Action::SetPolicy,
-            candidate: None,
+            candidate_digest: None,
             replaces: None,
             contract_digest: None,
             prior_contract_digest: None,
@@ -315,7 +315,7 @@ mod tests {
             reason: "adopt gate policy".into(),
         };
         let decision = Decision {
-            proposal: "d-1".into(),
+            proposal: "p-1".into(),
             proposal_digest: prop.digest(),
             at: "2026-01-01T00:00:01Z".into(),
         };
@@ -323,15 +323,15 @@ mod tests {
             unit: "calc".into(),
             at: "2026-01-01T00:00:02Z".into(),
             passed: true,
-            context: digest('3'),
-            baseline: Some(digest('2')),
-            contract: None,
-            policy: None,
+            inputs_digest: digest('3'),
+            baseline_digest: Some(digest('2')),
+            contract_digest: None,
+            policy_digest: None,
             original_revision: Some("r1".into()),
             target_revision: Some("t1".into()),
-            plan: Some(digest('4')),
-            observations: Some(digest('5')),
-            report: Some(digest('6')),
+            plan_digest: Some(digest('4')),
+            observations_digest: Some(digest('5')),
+            report_digest: Some(digest('6')),
             counts: BTreeMap::from([("match".into(), 1)]),
             reasons: Vec::new(),
         };
@@ -359,12 +359,12 @@ mod tests {
                 record(&RecordResponse {
                     recorded: vec![RecordedUnit {
                         unit: "calc".into(),
-                        baseline: digest('1'),
+                        baseline_digest: digest('1'),
                     }],
                     pending: vec![PendingUnit {
                         unit: "other".into(),
-                        proposal: "d-1".into(),
-                        candidate: digest('2'),
+                        proposal: "p-1".into(),
+                        candidate_digest: digest('2'),
                     }],
                 }),
             ),
@@ -372,7 +372,7 @@ mod tests {
                 "baseline",
                 json!({ "unit": "calc" }),
                 baseline(&BaselineResponse {
-                    baseline: digest('7'),
+                    baseline_digest: digest('7'),
                     text: "{}".into(),
                 }),
             ),
@@ -388,13 +388,13 @@ mod tests {
                 json!({ "unit": "calc" }),
                 compare(&CompareResponse {
                     target_revision: "t1".into(),
-                    baseline: Some(digest('2')),
-                    contract: None,
-                    report: sample_report(),
+                    baseline_digest: Some(digest('2')),
+                    contract_digest: None,
+                    comparison: sample_report(),
                 }),
             ),
             (
-                "propose",
+                "propose_contract",
                 json!({
                     "unit": "calc",
                     "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:1\"}",
@@ -408,7 +408,7 @@ mod tests {
                 "propose_policy",
                 json!({
                     "unit": "calc",
-                    "policy": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"version\":1}",
+                    "policy": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1}",
                     "reason": "adopt gate policy",
                 }),
                 propose(&ProposeResponse {
@@ -417,7 +417,7 @@ mod tests {
             ),
             (
                 "proposal",
-                json!({ "proposal": "d-1" }),
+                json!({ "proposal": "p-1" }),
                 proposal(&ProposalResponse {
                     proposal: prop.clone(),
                     proposal_digest: prop.digest(),
@@ -427,7 +427,7 @@ mod tests {
             (
                 "decide",
                 json!({
-                    "proposal": "d-1",
+                    "proposal": "p-1",
                     "proposal_digest": prop.digest(),
                     "approve": true,
                 }),
@@ -445,7 +445,7 @@ mod tests {
                 json!({ "unit": "calc" }),
                 gate(&GateResponse {
                     event: gate_event,
-                    report: Some(sample_report()),
+                    comparison: Some(sample_report()),
                 }),
             ),
             (
@@ -457,17 +457,17 @@ mod tests {
                             unit: "calc".into(),
                             status: UnitStatus::Verified,
                             reasons: Vec::new(),
-                            unverifiable_decisions: Vec::new(),
-                            contract: None,
-                            policy: None,
+                            unauthenticated_decisions: Vec::new(),
+                            contract_digest: None,
+                            policy_digest: None,
                         },
                         StatusEntry {
                             unit: "other".into(),
                             status: UnitStatus::Recorded,
                             reasons: vec!["policy changed since gate".into()],
-                            unverifiable_decisions: Vec::new(),
-                            contract: None,
-                            policy: Some(digest('8')),
+                            unauthenticated_decisions: Vec::new(),
+                            contract_digest: None,
+                            policy_digest: Some(digest('8')),
                         },
                     ],
                 }),
@@ -504,20 +504,20 @@ mod tests {
                 recorded: vec!["calc".into()],
                 pending: vec![AgentPendingUnit {
                     unit: "other".into(),
-                    proposal: "d-1".into(),
+                    proposal: "p-1".into(),
                 }],
             }),
             json!({
                 "recorded": [{"unit": "calc"}],
-                "pending": [{"unit": "other", "proposal": "d-1"}],
+                "pending": [{"unit": "other", "proposal": "p-1"}],
             })
         );
         assert_eq!(
-            agent_propose(&AgentProposalSummary {
-                id: "d-1".into(),
+            agent_propose_contract(&AgentProposalSummary {
+                id: "p-1".into(),
                 action: Action::SetContract,
             }),
-            json!({ "proposal": { "id": "d-1", "action": "set-contract" } })
+            json!({ "proposal": { "id": "p-1", "action": "set-contract" } })
         );
         assert_eq!(
             agent_gate(&AgentGateResponse { passed: true }),

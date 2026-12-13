@@ -9,7 +9,7 @@ const pathPattern = /^[a-z0-9][a-z0-9._-]*:\$/u;
 const statuses = [
   'match',
   'differs-as-allowed',
-  'out-of-scope',
+  'excluded',
   'meets-new-expectation',
   'meets-requirement',
   'mismatch',
@@ -19,11 +19,11 @@ const statuses = [
 const allowedStatusesByCategory = {
   preserve: ['match', 'mismatch', 'missing', 'not-run'],
   'may-differ': ['match', 'differs-as-allowed', 'missing', 'not-run'],
-  'out-of-scope': ['out-of-scope', 'missing', 'not-run'],
+  'excluded': ['excluded', 'missing', 'not-run'],
   'must-change': ['meets-new-expectation', 'mismatch', 'missing', 'not-run'],
   'new-requirement': ['meets-requirement', 'mismatch', 'missing', 'not-run'],
 };
-const diffKinds = ['type', 'value', 'missing', 'extra', 'length', 'error_kind', 'message'];
+const diffKinds = ['type', 'value', 'missing', 'extra', 'length', 'error-kind', 'message'];
 
 function validateArm(arm) {
   fields(arm, ['kind', 'counts', 'points', 'unapplied'],
@@ -90,9 +90,11 @@ function validateArm(arm) {
 }
 
 const api = plain(parse(readFileSync(new URL('../conformance/state/api.json', import.meta.url), 'utf8')));
+let validated = 0;
 for (const entry of api.exchanges) {
-  const report = entry.exchange?.response?.report;
+  const report = entry.exchange?.response?.comparison;
   if (!report) continue;
+  validated += 1;
   test(`evidence report (${entry.exchange.operation}): ${entry.name}`, () => {
     if (entry.valid) {
       validateArm(report);
@@ -101,3 +103,7 @@ for (const entry of api.exchanges) {
     }
   });
 }
+
+test('api exchanges carry comparisons to validate', () => {
+  assert.ok(validated > 0, 'no exchange with a comparison found');
+});

@@ -20,8 +20,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input)?;
     let request = parse_strict(&input)?;
-    if request["format"] != "ata.agent-invoke/0" || request["unit"] != "inc" {
-        return Err("expected ata.agent-invoke/0 for inc".into());
+    if request["schema"] != "urn:ata-protocol:schema:agent-invoke:0" || request["unit"] != "inc" {
+        return Err("expected urn:ata-protocol:schema:agent-invoke:0 for inc".into());
     }
     if env::var_os("ATA_UNIT").is_some() || env::var_os("ATA_TARGET_WORKSPACE").is_some() {
         return Err("legacy task environment must not reach the launcher".into());
@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!(
         "{}",
         json!({
-            "format": "ata.agent-invoke-result/0",
+            "schema": "urn:ata-protocol:schema:agent-invoke-result:0",
             "outcome": "finished",
             "agent": {"cli": "ata-fake-launcher", "cli_version": env!("CARGO_PKG_VERSION"), "model": "test-script"},
             "transcript": transcript,

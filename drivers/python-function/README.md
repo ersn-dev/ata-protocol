@@ -1,6 +1,6 @@
 # Python function driver
 
-Runs one Python callable per scenario for ATA's runner. Protocol `ata-driver/0`
+Runs one Python callable per scenario for ATA's runner. Protocol `ata-driver-batch/0`
 (JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Implements the normative
 function-call observation profile in
 [data-model.md](../../docs/spec/data-model.md#26-function-call-observation-profile);
@@ -18,7 +18,7 @@ PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 python3 drivers/python-function/drive
 The launcher sets both environment variables. One process serves one side of one session:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver/0"],"side":"original","root":"/abs/project","slots":{"module":"textkit.words","import_root":"src","value_codec":"rust-anything-codec"},"bindings":{"files":{"python-function":"/abs/drivers/python-function/driver.py","default-codec":"/abs/drivers/python-function/codecs/default.py","rust-anything-codec":"/abs/drivers/python-function/codecs/rust_anything.py"},"lock_files":{},"artifacts":{}}}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver-batch/0"],"side":"original","root":"/abs/project","slots":{"module":"textkit.words","import_root":"src","value_codec":"rust-anything-codec"},"bindings":{"files":{"python-function":"/abs/drivers/python-function/driver.py","default-codec":"/abs/drivers/python-function/codecs/default.py","rust-anything-codec":"/abs/drivers/python-function/codecs/rust_anything.py"},"lock_files":{},"artifacts":{}}}}
 {"jsonrpc":"2.0","id":2,"method":"execute","params":{"scenarios":[{"scenario_id":"sha256:…","body":{"steps":[{"action":"call","input":{"$map":[["fn","slugify"],["args",["a b"]]]}}],"points":{"after-call":{"after_step":0,"components":["result","stdout"]}}}}]}}
 {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
 ```

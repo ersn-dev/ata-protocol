@@ -75,14 +75,14 @@ impl KernelApi for MemoryKernel {
                 recorded: vec![],
                 pending: vec![PendingUnit {
                     unit,
-                    proposal: "d-1".into(),
-                    candidate,
+                    proposal: "p-1".into(),
+                    candidate_digest: candidate,
                 }],
             });
         }
         Ok(RecordResponse {
             recorded: vec![RecordedUnit {
-                baseline: candidate,
+                baseline_digest: candidate,
                 unit,
             }],
             pending: vec![],
@@ -126,9 +126,9 @@ impl KernelApi for MemoryKernel {
         let set = baseline(&request.unit);
         Ok(CompareResponse {
             target_revision: actual.to_string(),
-            baseline: Some(set.digest()),
-            contract: None,
-            report: CompareReport {
+            baseline_digest: Some(set.digest()),
+            contract_digest: None,
+            comparison: CompareReport {
                 arm_kind: "visible".into(),
                 points: vec![PointReport {
                     scenario_id: set.scenarios[0].scenario_id.clone(),
@@ -153,7 +153,7 @@ impl KernelApi for MemoryKernel {
         })
     }
 
-    fn propose(&mut self, _: ProposeRequest) -> Result<ProposeResponse, ApiError> {
+    fn propose_contract(&mut self, _: ProposeContractRequest) -> Result<ProposeResponse, ApiError> {
         panic!("the orchestrator must leave proposals to the caller")
     }
 
@@ -172,18 +172,18 @@ impl KernelApi for MemoryKernel {
         project.gates.push(request.unit.clone());
         Ok(GateResponse {
             event: GateEvent {
-                baseline: Some(baseline(&request.unit).digest()),
+                baseline_digest: Some(baseline(&request.unit).digest()),
                 unit: request.unit,
                 at: "2026-01-01T00:00:00Z".into(),
                 passed,
-                context: ata_types::json::digest("memory kernel context"),
-                contract: None,
-                policy: None,
+                inputs_digest: ata_types::json::digest("memory kernel context"),
+                contract_digest: None,
+                policy_digest: None,
                 original_revision: Some("r1".into()),
                 target_revision: Some(actual.to_string()),
-                plan: Some(ata_types::json::digest("plan")),
-                observations: Some(ata_types::json::digest("observations")),
-                report: Some(ata_types::json::digest("report")),
+                plan_digest: Some(ata_types::json::digest("plan")),
+                observations_digest: Some(ata_types::json::digest("observations")),
+                report_digest: Some(ata_types::json::digest("report")),
                 counts: BTreeMap::new(),
                 reasons: if passed {
                     vec![]
@@ -191,7 +191,7 @@ impl KernelApi for MemoryKernel {
                     vec!["unresolved mismatch".into()]
                 },
             },
-            report: None,
+            comparison: None,
         })
     }
 
@@ -292,9 +292,9 @@ fn invoke_request_builds_canonical_json_and_instruction_digest() {
     .unwrap();
     let instruction = "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.";
     let expected = concat!(
-        r#"{"deadline_s":1,"format":"ata.agent-invoke/0","instruction":""#,
+        r#"{"deadline_seconds":1,"instruction":""#,
         "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.",
-        r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"unit":"inc","workspace":"relative migrated"}"#,
+        r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"schema":"urn:ata-protocol:schema:agent-invoke:0","unit":"inc","workspace":"relative migrated"}"#,
     );
     assert_eq!(request.json, expected);
     assert_eq!(
@@ -305,7 +305,7 @@ fn invoke_request_builds_canonical_json_and_instruction_digest() {
 
 #[test]
 fn parse_invoke_reply_accepts_finished_and_failed_and_rejects_malformed() {
-    let finished = br#"{"format":"ata.agent-invoke-result/0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
+    let finished = br#"{"schema":"urn:ata-protocol:schema:agent-invoke-result:0","outcome":"finished","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#;
     let Some(InvocationResult::Finished(provenance)) = parse_invoke_reply(finished.to_vec()) else {
         panic!("expected finished reply");
     };
@@ -314,7 +314,7 @@ fn parse_invoke_reply_accepts_finished_and_failed_and_rejects_malformed() {
     assert_eq!(provenance.agent.model, "test");
     assert_eq!(provenance.transcript, "tr.log");
 
-    let failed = br#"{"format":"ata.agent-invoke-result/0","outcome":"failed","agent":{"cli":"fixture","cli_version":"2","model":"m"},"transcript":"fail.log"}"#;
+    let failed = br#"{"schema":"urn:ata-protocol:schema:agent-invoke-result:0","outcome":"failed","agent":{"cli":"fixture","cli_version":"2","model":"m"},"transcript":"fail.log"}"#;
     let Some(InvocationResult::Failed(provenance)) = parse_invoke_reply(failed.to_vec()) else {
         panic!("expected failed reply");
     };
@@ -329,7 +329,9 @@ fn parse_invoke_reply_accepts_finished_and_failed_and_rejects_malformed() {
         Vec::new(),
         b"[]".to_vec(),
         format!("{valid_str}{valid_str}").into_bytes(),
-        valid_str.replace("result/0", "result/1").into_bytes(),
+        valid_str
+            .replace("invoke-result:0", "invoke-result:1")
+            .into_bytes(),
         valid_str
             .replace(r#""outcome":"finished""#, r#""outcome":"timeout""#)
             .into_bytes(),

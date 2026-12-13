@@ -3,7 +3,7 @@
     python3 tools/http-service/stage.py original <root>
     python3 tools/http-service/stage.py target <k|p1|p2|p3|p4|p5|p6> <out>
 
-The original goes to `<root>/drafts/app.py` (the manifest's `x-original-files`); a target goes to
+The original goes to `<root>/drafts/app.py` (the manifest's `original_files`); a target goes to
 `<out>/drafts-target/app.py` next to `k.py`, which the faulty targets import.
 """
 

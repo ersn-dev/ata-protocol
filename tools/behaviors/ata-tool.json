@@ -90,7 +90,7 @@
     "behaviors-hidden-pool": "pools/behaviors-hidden.jsonl",
     "behaviors-contract": "contract.json"
   },
-  "x-original-files": {
+  "original_files": {
     "behaviors": "src/behaviors.py"
   },
   "x-scenario-pools": {

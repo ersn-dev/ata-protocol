@@ -59,14 +59,14 @@
         "--json"
       ],
       "capture": {
-        "baseline": "/recorded/0/baseline"
+        "baseline": "/recorded/0/baseline_digest"
       },
       "exit": 0,
       "json": {
         "pending": [],
         "recorded": [
           {
-            "baseline": "$digest",
+            "baseline_digest": "$digest",
             "unit": "inc"
           }
         ]
@@ -111,9 +111,9 @@
       },
       "exit": 0,
       "json": {
-        "baseline": "${baseline}",
-        "contract": null,
-        "report": {
+        "baseline_digest": "${baseline}",
+        "contract_digest": null,
+        "comparison": {
           "counts": {
             "match": 3
           },
@@ -164,27 +164,27 @@
         "--json"
       ],
       "capture": {
-        "context": "/event/context"
+        "context": "/event/inputs_digest"
       },
       "exit": 0,
       "json": {
         "event": {
           "at": "$timestamp",
-          "baseline": "${baseline}",
-          "context": "$digest",
+          "baseline_digest": "${baseline}",
+          "inputs_digest": "$digest",
           "counts": {
             "match": 3
           },
-          "observations": "$digest",
+          "observations_digest": "$digest",
           "passed": true,
-          "plan": "$digest",
+          "plan_digest": "$digest",
           "reasons": [],
-          "report": "$digest",
+          "report_digest": "$digest",
           "original_revision": "$digest",
           "target_revision": "${target_revision}",
           "unit": "inc"
         },
-        "report": {
+        "comparison": {
           "counts": {
             "match": 3
           },
@@ -236,11 +236,11 @@
       "json": {
         "units": [
           {
-            "contract": null,
+            "contract_digest": null,
             "reasons": [],
             "status": "verified",
             "unit": "inc",
-            "unverifiable_decisions": []
+            "unauthenticated_decisions": []
           }
         ]
       }
@@ -261,13 +261,13 @@
       "json": {
         "units": [
           {
-            "contract": null,
+            "contract_digest": null,
             "reasons": [
               "target revision changed since gate"
             ],
             "status": "recorded",
             "unit": "inc",
-            "unverifiable_decisions": []
+            "unauthenticated_decisions": []
           }
         ]
       }
@@ -294,14 +294,14 @@
       "json": {
         "event": {
           "at": "$timestamp",
-          "context": "${context}",
+          "inputs_digest": "${context}",
           "counts": {},
           "passed": false,
           "reasons": "$messages",
-          "report": "$digest",
+          "report_digest": "$digest",
           "unit": "inc"
         },
-        "report": null
+        "comparison": null
       }
     }
   ]

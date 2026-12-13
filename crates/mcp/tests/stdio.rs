@@ -207,7 +207,7 @@ fn migrates_through_proposal_but_never_approves_it() {
             "ata_discover",
             "ata_files",
             "ata_gate",
-            "ata_propose",
+            "ata_propose_contract",
             "ata_record",
             "ata_status",
         ]
@@ -254,7 +254,7 @@ fn migrates_through_proposal_but_never_approves_it() {
     fs::write(&target, "def inc(n):\n    return n + 2\n").unwrap();
 
     let compare = client.tool("ata_compare", json!({"unit":"inc"}), false);
-    let mismatch = &compare["report"]["points"][0];
+    let mismatch = &compare["comparison"]["points"][0];
     let response = client.request(
         "tools/call",
         json!({"name":"ata_context", "arguments":{"unit":"inc"}}),
@@ -264,14 +264,14 @@ fn migrates_through_proposal_but_never_approves_it() {
     let context = &result["structuredContent"];
     let text = result["content"][0]["text"].as_str().unwrap();
     assert_eq!(text, canonical_json(context).unwrap());
-    assert_eq!(context["format"], "ata.agent-context/0");
+    assert_eq!(context["schema"], "urn:ata-protocol:schema:agent-context:0");
     assert_eq!(context["phase"], "work");
     assert_eq!(
         context["text"],
         json!([{"source":"tool:inc-fixture","body":"ata-context-fixture"}])
     );
     assert!(context["items"].as_array().unwrap().iter().any(|item| {
-        item["location"]["scenario"] == mismatch["scenario_id"]
+        item["location"]["scenario_id"] == mismatch["scenario_id"]
             && item["category"] == "ata/mismatch"
     }));
     // The ping orders the post-flush delivery record before reading it.
@@ -293,7 +293,7 @@ fn migrates_through_proposal_but_never_approves_it() {
         json!({"passed":true})
     );
     let contract = json!({
-        "schema": "urn:ata-protocol:schema:contract:1", "unit": "inc", "version": 1,
+        "schema": "urn:ata-protocol:schema:contract:1", "unit": "inc", "revision": 1,
         "compare": {"key_order": true, "messages": false},
         "rules": {"changed": {
             "category": "must-change",
@@ -302,7 +302,7 @@ fn migrates_through_proposal_but_never_approves_it() {
         }}
     });
     let proposal = client.tool(
-        "ata_propose",
+        "ata_propose_contract",
         json!({
             "unit":"inc", "contract":contract.to_string(), "reason":"Review a changed result",
         }),
@@ -373,7 +373,7 @@ fn unwritable_delivery_log_warns_without_aborting_server() {
     client.tool("ata_record", json!({}), false);
 
     let context = client.tool("ata_context", json!({"unit":"inc"}), false);
-    assert_eq!(context["format"], "ata.agent-context/0");
+    assert_eq!(context["schema"], "urn:ata-protocol:schema:agent-context:0");
 
     let status = client.tool("ata_status", json!({"unit":"inc"}), false);
     assert_eq!(status["units"][0]["status"], "recorded");

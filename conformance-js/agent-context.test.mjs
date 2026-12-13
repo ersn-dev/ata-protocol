@@ -6,12 +6,12 @@ import { canonicalJSON, extensionName, fields, isObject, isString, own, parse, p
 
 const sourcePattern = /^(ata|tool:[^/]+)$/u;
 const categoryPattern = /^(ata|tool:[^/]+)\/.+$/u;
-const contractCategories = ['preserve', 'must-change', 'out-of-scope', 'may-differ', 'new-requirement'];
-const contractResults = ['match', 'differs-as-allowed', 'meets-new-expectation', 'meets-requirement', 'fails'];
+const contractCategories = ['preserve', 'must-change', 'excluded', 'may-differ', 'new-requirement'];
+const contractResults = ['match', 'differs-as-allowed', 'meets-new-expectation', 'meets-requirement', 'mismatch'];
 
 function validateEnvelope(envelope) {
-  fields(envelope, ['format', 'unit', 'sides', 'phase', 'status', 'items', 'text', 'data']);
-  requireThat(envelope.format === 'ata.agent-context/0', 'invalid format');
+  fields(envelope, ['schema', 'unit', 'sides', 'phase', 'status', 'items', 'text', 'data']);
+  requireThat(envelope.schema === 'urn:ata-protocol:schema:agent-context:0', 'invalid schema');
   requireThat(isString(envelope.unit) && envelope.unit.length > 0, 'invalid unit');
   fields(envelope.sides, ['original', 'target']);
   requireThat(isString(envelope.sides.original) && isString(envelope.sides.target), 'invalid sides');

@@ -41,7 +41,7 @@ TOOL_IDS = {
                      "tag": "$x-calendar-", "units": ["calendar"]},
 }
 LEDGER_CONTRACT = {
-    "schema": "urn:ata-protocol:schema:contract:1", "unit": "ledger", "version": 1,
+    "schema": "urn:ata-protocol:schema:contract:1", "unit": "ledger", "revision": 1,
     "compare": {"key_order": True, "messages": False}, "rules": {},
 }
 LEDGER_REASON = "ledger: compare error classes, not implementation-specific messages"
@@ -135,14 +135,14 @@ class Session:
             self.compare[unit] = json.loads(proc.stdout) if proc.stdout.startswith("{") else None
             if self.compare[unit] is not None:
                 expected = self.approved_contract if unit == "ledger" else None
-                check(self.compare[unit]["contract"] == expected,
+                check(self.compare[unit]["contract_digest"] == expected,
                       f"{self.tool}: {unit} did not use the expected contract {expected}")
         self.gate = {unit: self.ata_cmd("gate", unit) for unit in gate_units}
         return self
 
     def points(self, unit):
         report = self.compare.get(unit)
-        return report["report"]["points"] if report else None
+        return report["comparison"]["points"] if report else None
 
     def statuses(self, unit):
         points = self.points(unit)
@@ -171,7 +171,7 @@ def comparable_objects(evidence):
             continue
         value = json.loads(content)
         if isinstance(value, dict) and value.get("schema") == "urn:ata-protocol:schema:evidence:1":
-            del value["context"]
+            del value["inputs_digest"]
             # The report's digest (and therefore filename) also depends on its context.
             reports.append(json.dumps(value, sort_keys=True))
         else:

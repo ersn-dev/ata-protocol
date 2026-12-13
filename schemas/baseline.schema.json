@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ata-protocol:schema:baseline:1",
-  "title": "ATA baseline set (provisional)",
+  "title": "ATA baseline set",
   "$comment": "Original-only evidence of one unit: no target or contract data. Readers also check distinct scenario ids, recompute each scenario_id, require exactly one observation per declared (scenario_id, point) with exactly its declared components, in scenario order then point name order, and canonical text. The canonical digest is the baseline set's identity.",
   "type": "object",
   "required": ["schema", "unit", "revision", "scenarios", "observations"],

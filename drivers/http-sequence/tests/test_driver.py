@@ -198,7 +198,7 @@ class DriverTest(unittest.TestCase):
         slots = {"app": "app.py", "launch": [sys.executable], "headers": ["content-type", "set-cookie"],
                  "observations": ["result"], **slots}
         return self.send("initialize", {
-            "protocols": ["ata-driver/0", "ata-driver-sequence/0"], "side": "target", "root": self.root,
+            "protocols": ["ata-driver-batch/0", "ata-driver-sequence/0"], "side": "target", "root": self.root,
             "slots": slots, "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
         })
 
@@ -216,7 +216,7 @@ class DriverTest(unittest.TestCase):
 
     def test_refuses_bad_initialize(self):
         refused = [
-            {"protocols": ["ata-driver/0"]},
+            {"protocols": ["ata-driver-batch/0"]},
             {"app": "/abs/app.py"},
             {"headers": ["Content-Type"]},
             {"observations": ["stdout"]},

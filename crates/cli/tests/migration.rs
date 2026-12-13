@@ -252,12 +252,12 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
     )
     .unwrap();
     let compare = fixture.json(&["compare", "inc"], 1);
-    let point = &compare["report"]["points"][0];
+    let point = &compare["comparison"]["points"][0];
     assert_eq!(point["outcomes"][0]["status"], "mismatch");
     let contract = ata_types::json::serde_json::json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": "inc",
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": true, "messages": false},
         "rules": {"new-value": {
             "category": "must-change",
@@ -319,7 +319,7 @@ fn port_retries_and_reports_the_gate() {
             "inc",
             "--attempts",
             "2",
-            "--deadline-s",
+            "--deadline-seconds",
             "5",
             "--json",
             "--",

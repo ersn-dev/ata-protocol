@@ -154,7 +154,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": false,
      "messages": false,
@@ -517,7 +517,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": false,
      "messages": false
@@ -831,7 +831,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": true,
      "messages": false
@@ -1119,7 +1119,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": false,
      "messages": true,
@@ -1204,7 +1204,7 @@
         "differences": [
          {
           "path": "after-call:$.result.error.kind",
-          "kind": "error_kind",
+          "kind": "error-kind",
           "expected": "\"error\"",
           "actual": "\"x-timeout\""
          },
@@ -1244,7 +1244,7 @@
         "differences": [
          {
           "path": "after-call:$.result",
-          "kind": "error_kind",
+          "kind": "error-kind",
           "expected": "\"ok\"",
           "actual": "\"error\""
          }
@@ -1351,7 +1351,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": false,
      "messages": false
@@ -1570,7 +1570,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": false,
      "messages": false
@@ -1791,7 +1791,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": false,
      "messages": false
@@ -1842,7 +1842,7 @@
    }
   },
   {
-   "name": "multi-point scenario under must-change and out-of-scope rules; a failed scenario is missing",
+   "name": "multi-point scenario under must-change and excluded rules; a failed scenario is missing",
    "scenarios": [
     {
      "scenario_id": "sha256:8a028e2270ce601a166e24439cb113cb2c137d6297854461e9aefaeac13f5ac1",
@@ -2031,32 +2031,32 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "drafts",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": true,
      "messages": false
     },
     "rules": {
      "id-created": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-rejected": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-still": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-unused": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "nowhere:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
@@ -2195,10 +2195,10 @@
       "point": "created",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-created",
         "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "out-of-scope"
+        "status": "excluded"
        },
        {
         "category": "preserve",
@@ -2211,10 +2211,10 @@
       "point": "rejected",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-rejected",
         "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "out-of-scope"
+        "status": "excluded"
        },
        {
         "category": "must-change",
@@ -2233,10 +2233,10 @@
       "point": "still",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-still",
         "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "out-of-scope"
+        "status": "excluded"
        },
        {
         "category": "preserve",
@@ -2460,32 +2460,32 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "drafts",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": true,
      "messages": false
     },
     "rules": {
      "id-created": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-rejected": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-still": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-unused": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "nowhere:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
@@ -2519,7 +2519,7 @@
       "point": "created",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-created",
         "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
         "status": "not-run"
@@ -2535,7 +2535,7 @@
       "point": "rejected",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-rejected",
         "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
         "status": "not-run"
@@ -2557,7 +2557,7 @@
       "point": "still",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-still",
         "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
         "status": "not-run"
@@ -2776,32 +2776,32 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "drafts",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": true,
      "messages": false
     },
     "rules": {
      "id-created": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-rejected": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-still": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-unused": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "nowhere:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
@@ -2941,10 +2941,10 @@
       "point": "created",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-created",
         "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "out-of-scope"
+        "status": "excluded"
        },
        {
         "category": "preserve",
@@ -2957,10 +2957,10 @@
       "point": "rejected",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-rejected",
         "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "out-of-scope"
+        "status": "excluded"
        },
        {
         "category": "must-change",
@@ -2979,10 +2979,10 @@
       "point": "still",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-still",
         "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "out-of-scope"
+        "status": "excluded"
        },
        {
         "category": "preserve",
@@ -3065,7 +3065,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": true,
      "messages": false
@@ -3348,32 +3348,32 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "drafts",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": true,
      "messages": false
     },
     "rules": {
      "id-created": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-rejected": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-still": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
      },
      "id-unused": {
-      "category": "out-of-scope",
+      "category": "excluded",
       "selector": {
        "path": "nowhere:$.result.ok{\"headers\"}{\"x-request-id\"}"
       }
@@ -3407,7 +3407,7 @@
       "point": "created",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-created",
         "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
         "status": "not-run"
@@ -3423,7 +3423,7 @@
       "point": "rejected",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-rejected",
         "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
         "status": "not-run"
@@ -3445,7 +3445,7 @@
       "point": "still",
       "outcomes": [
        {
-        "category": "out-of-scope",
+        "category": "excluded",
         "rule_id": "id-still",
         "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
         "status": "not-run"
@@ -3606,7 +3606,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": true,
      "messages": false
@@ -3884,7 +3884,7 @@
    "contract": {
     "schema": "urn:ata-protocol:schema:contract:1",
     "unit": "unit",
-    "version": 1,
+    "revision": 1,
     "compare": {
      "key_order": true,
      "messages": true
@@ -3954,7 +3954,7 @@
         "differences": [
          {
           "path": "after-call:$.result.error.native",
-          "kind": "error_kind",
+          "kind": "error-kind",
           "expected": "\"ValueError\"",
           "actual": "\"TypeError\""
          }
@@ -3972,7 +3972,7 @@
         "differences": [
          {
           "path": "after-call:$.result.error.native",
-          "kind": "error_kind",
+          "kind": "error-kind",
           "expected": "\"ValueError\""
          }
         ]
@@ -3991,7 +3991,7 @@
         "differences": [
          {
           "path": "after-call:$.result.error.native",
-          "kind": "error_kind",
+          "kind": "error-kind",
           "expected": "\"ValueError\"",
           "actual": "\"*main.pyErr\""
          }

@@ -91,7 +91,7 @@
     "ledger-pool": "pools/ledger.jsonl",
     "ledger-boundary-pool": "pools/ledger-boundary.jsonl"
   },
-  "x-original-files": {
+  "original_files": {
     "ledger-original": "src/ledger.py"
   },
   "x-scenario-pools": {

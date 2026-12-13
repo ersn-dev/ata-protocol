@@ -91,7 +91,7 @@ import sys
 
 initialize = json.loads(sys.stdin.readline())
 print(json.dumps({"jsonrpc": "2.0", "id": initialize["id"], "result": {
-    "protocol": "ata-driver/0", "name": "peer", "version": "1",
+    "protocol": "ata-driver-batch/0", "name": "peer", "version": "1",
     "execution": "batch", "observations": ["result"],
 }}), flush=True)
 sys.stdin.readline()
@@ -149,12 +149,12 @@ if mode not in ('eof', 'partial-eof'):
 #[test]
 fn negotiation_requires_offered_protocol_identity_and_capabilities() {
     let valid = json!({
-        "protocol": "ata-driver/0", "name": "peer", "version": "1",
+        "protocol": "ata-driver-batch/0", "name": "peer", "version": "1",
         "execution": "batch", "observations": ["result", "stdout"],
     });
     let declared = ["result".into(), "stdout".into()];
     for (field, value, expected) in [
-        ("protocol", json!("ata-driver/9"), "must negotiate"),
+        ("protocol", json!("ata-driver-batch/9"), "must negotiate"),
         ("execution", json!("sequence"), "must negotiate"),
         ("name", json!("other"), "disagrees with manifest"),
         ("version", json!("9"), "disagrees with manifest"),
@@ -265,7 +265,7 @@ sleeper = subprocess.Popen(["sleep", "30"])
 open(pidfile, "w").write(str(sleeper.pid))
 initialize = json.loads(sys.stdin.readline())
 print(json.dumps({"jsonrpc": "2.0", "id": initialize["id"], "result": {
-    "protocol": "ata-driver/0", "name": "peer", "version": "1",
+    "protocol": "ata-driver-batch/0", "name": "peer", "version": "1",
     "execution": "batch", "observations": ["result"],
 }}), flush=True)
 request = json.loads(sys.stdin.readline())

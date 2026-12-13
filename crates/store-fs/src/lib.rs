@@ -306,7 +306,7 @@ impl StoreTransaction for Transaction {
         let snapshot = self.take_snapshot()?;
         if !snapshot.trusted {
             return Err(error(
-                ErrorCode::UnverifiableHistory,
+                ErrorCode::UnauthenticatedHistory,
                 "local history must be recovered before committing",
             ));
         }
@@ -332,7 +332,7 @@ impl StoreTransaction for Transaction {
         }
         let key = read_key(&snapshot.local.key)?.ok_or_else(|| {
             error(
-                ErrorCode::UnverifiableHistory,
+                ErrorCode::UnauthenticatedHistory,
                 "local signing key disappeared",
             )
         })?;

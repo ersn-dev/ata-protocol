@@ -13,7 +13,8 @@ use ata_store_fs::FsStore;
 use ata_types::{
     api::{
         DecideRequest, ErrorCode, GateResponse, InitRequest, KernelApi, ProposalRequest,
-        ProposeRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus, UserDecisionApi,
+        ProposeContractRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
+        UserDecisionApi,
     },
     compare::{DiffKind, Status},
     contract::Category,
@@ -150,7 +151,7 @@ impl Fixture {
         contract_json: &str,
     ) -> Vec<String> {
         let proposed = kernel
-            .propose(ProposeRequest {
+            .propose_contract(ProposeContractRequest {
                 unit: unit.into(),
                 contract: contract_json.into(),
                 reason: "behavioral migration contract".into(),
@@ -200,7 +201,7 @@ fn scenario_ids() -> BTreeMap<String, String> {
         .collect();
     assert_eq!(pool_ids.len(), 10);
     let contract = parse_strict(&default_contract_text()).unwrap();
-    let new_req_id = contract["x-scenarios"][0]["scenario_id"]
+    let new_req_id = contract["new_requirement_scenarios"][0]["scenario_id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -243,7 +244,7 @@ fn assert_rejected_at(
         "unexpected reasons: {:?}",
         gate.event.reasons
     );
-    let report = gate.report.as_ref().expect("gate report");
+    let report = gate.comparison.as_ref().expect("gate report");
     let point = report
         .points
         .iter()
@@ -294,7 +295,7 @@ fn correct_target_gates_all_five_behavior_kinds_and_contract_categories() {
     assert_eq!(err.code, ErrorCode::SideFailure);
     assert!(
         err.message
-            .contains("unsupported-target: behaviors supports target python only; got 'go'"),
+            .contains("unsupported_target: behaviors supports target python only; got 'go'"),
         "{}",
         err.message
     );
@@ -303,7 +304,7 @@ fn correct_target_gates_all_five_behavior_kinds_and_contract_categories() {
     let review = fixture.approve_contract(&mut kernel, "behaviors", &default_contract_text());
     assert!(review.iter().any(|line| line.contains("may-differ")));
     assert!(review.iter().any(|line| line.contains("must-change")));
-    assert!(review.iter().any(|line| line.contains("out-of-scope")));
+    assert!(review.iter().any(|line| line.contains("excluded")));
     assert!(review.iter().any(|line| line.contains("new-requirement")));
 
     let ids = scenario_ids();
@@ -320,13 +321,13 @@ fn correct_target_gates_all_five_behavior_kinds_and_contract_categories() {
             ("match".into(), 11),
             ("meets-new-expectation".into(), 2),
             ("meets-requirement".into(), 1),
-            ("out-of-scope".into(), 2),
+            ("excluded".into(), 2),
         ])
     );
 
-    let report = visible.report.as_ref().unwrap();
+    let report = visible.comparison.as_ref().unwrap();
     // Baseline, expectation, and target stay separate on must-change; may-differ reports both
-    // differs-as-allowed and match; out-of-scope and baseline-free new-requirement are distinct.
+    // differs-as-allowed and match; excluded and baseline-free new-requirement are distinct.
     let h7_change = report
         .points
         .iter()
@@ -376,10 +377,10 @@ fn correct_target_gates_all_five_behavior_kinds_and_contract_categories() {
         h7_change
             .outcomes
             .iter()
-            .find(|o| o.category == Category::OutOfScope)
+            .find(|o| o.category == Category::Excluded)
             .unwrap()
             .status,
-        Status::OutOfScope
+        Status::Excluded
     );
     assert_eq!(
         h7_change
@@ -460,7 +461,7 @@ fn correct_target_gates_all_five_behavior_kinds_and_contract_categories() {
     );
 
     // Evidence report binds all artifacts and kernel checks.
-    let stored_report = fixture.read_object(visible.event.report.as_deref().unwrap());
+    let stored_report = fixture.read_object(visible.event.report_digest.as_deref().unwrap());
     assert_eq!(stored_report["passed"], true);
     assert_eq!(
         stored_report["kernel_checks"],
@@ -514,7 +515,7 @@ fn e1_through_e6_wrong_targets_are_rejected_with_exact_locations() {
         DiffKind::Value,
     );
     let mut_ok_diffs = &g2
-        .report
+        .comparison
         .as_ref()
         .unwrap()
         .points
@@ -757,7 +758,7 @@ fn new_requirement_rejects_baseline_conflict() {
     let conflicting = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": "behaviors",
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": true, "messages": true},
         "rules": {
             "bad-new-req": {
@@ -776,7 +777,7 @@ fn new_requirement_rejects_baseline_conflict() {
         }
     });
     let err = kernel
-        .propose(ProposeRequest {
+        .propose_contract(ProposeContractRequest {
             unit: "behaviors".into(),
             contract: conflicting.to_string(),
             reason: "invalid new-requirement on baseline scenario".into(),

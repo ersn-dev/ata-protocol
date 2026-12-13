@@ -7,7 +7,7 @@
     {"$ref": "#/$defs/observationRecord"}
   ],
   "$defs": {
-    "version": {"const": "urn:ata-protocol:schema:scenario:0"},
+    "schemaId": {"const": "urn:ata-protocol:schema:scenario:0"},
     "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"},
     "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])"},
     "extensionName": {"type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])"},
@@ -21,7 +21,7 @@
       "type": "object",
       "required": ["schema", "scenario_id", "body"],
       "properties": {
-        "schema": {"$ref": "#/$defs/version"},
+        "schema": {"$ref": "#/$defs/schemaId"},
         "scenario_id": {"$ref": "#/$defs/digest"},
         "body": {"$ref": "#/$defs/body"},
         "provenance": {
@@ -124,7 +124,7 @@
       "type": "object",
       "required": ["schema", "scenario_id", "point", "observation"],
       "properties": {
-        "schema": {"$ref": "#/$defs/version"},
+        "schema": {"$ref": "#/$defs/schemaId"},
         "scenario_id": {"$ref": "#/$defs/digest"},
         "point": {"$ref": "#/$defs/name"},
         "observation": {"$ref": "#/$defs/observation"}

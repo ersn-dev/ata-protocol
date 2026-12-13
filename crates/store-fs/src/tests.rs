@@ -67,7 +67,7 @@ fn record(traces: &[(&str, &str)]) -> Event {
             .iter()
             .map(|(unit, text)| RecordEntry {
                 unit: (*unit).into(),
-                baseline: digest(text),
+                baseline_digest: digest(text),
                 approval: None,
             })
             .collect(),
@@ -198,7 +198,7 @@ fn only_durable_log_append_publishes_a_whole_batch_at_every_crash_boundary() {
                 .commit(new, vec![staged("new-a"), staged("new-b")])
                 .unwrap();
             assert_eq!(
-                retried.prev.as_deref(),
+                retried.prev_digest.as_deref(),
                 Some(old_line.head().digest.as_str())
             );
         }

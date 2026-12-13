@@ -1,0 +1,351 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ata-protocol:schema:manifest:0",
+  "title": "ATA tool manifest",
+  "description": "How a tool's operations and components run. Paths, command resolution and file bindings are enforced by the host.",
+  "type": "object",
+  "required": [
+    "schema",
+    "name",
+    "version",
+    "operations",
+    "components",
+    "files"
+  ],
+  "properties": {
+    "schema": {
+      "const": "urn:ata-protocol:schema:manifest:0"
+    },
+    "name": {
+      "$ref": "#/$defs/name"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "operations": {
+      "type": "object",
+      "required": [
+        "discover",
+        "prepare"
+      ],
+      "properties": {
+        "discover": {
+          "$ref": "#/$defs/operation"
+        },
+        "prepare": {
+          "$ref": "#/$defs/operation"
+        },
+        "context": {
+          "$ref": "#/$defs/contextOperation"
+        },
+        "plan": {
+          "$ref": "#/$defs/operation"
+        }
+      },
+      "additionalProperties": false
+    },
+    "components": {
+      "type": "object",
+      "required": [
+        "drivers"
+      ],
+      "properties": {
+        "drivers": {
+          "type": "object",
+          "required": [
+            "original",
+            "target"
+          ],
+          "properties": {
+            "original": {
+              "$ref": "#/$defs/driver"
+            },
+            "target": {
+              "$ref": "#/$defs/driver"
+            }
+          },
+          "additionalProperties": false
+        },
+        "checkers": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/component"
+          }
+        },
+        "x-runners": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/component"
+          }
+        },
+        "x-runner": {
+          "$ref": "#/$defs/name"
+        }
+      },
+      "dependentRequired": {
+        "x-runners": [
+          "x-runner"
+        ],
+        "x-runner": [
+          "x-runners"
+        ]
+      },
+      "additionalProperties": false
+    },
+    "files": {
+      "$ref": "#/$defs/bindings"
+    },
+    "lock_files": {
+      "$ref": "#/$defs/bindings"
+    },
+    "original_files": {
+      "$ref": "#/$defs/bindings"
+    },
+    "required_commands": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "check",
+          "identity"
+        ],
+        "properties": {
+          "check": {
+            "$ref": "#/$defs/argv"
+          },
+          "identity": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "x-scenario-pools": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/name"
+      }
+    }
+  },
+  "patternProperties": {
+    "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])"
+    },
+    "argv": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "bindings": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "names": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/name"
+      }
+    },
+    "operation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "mode",
+            "command"
+          ],
+          "properties": {
+            "mode": {
+              "enum": [
+                "default",
+                "own"
+              ]
+            },
+            "command": {
+              "$ref": "#/$defs/argv"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "mode",
+            "base",
+            "command"
+          ],
+          "properties": {
+            "mode": {
+              "const": "refine"
+            },
+            "base": {
+              "$ref": "#/$defs/argv"
+            },
+            "command": {
+              "$ref": "#/$defs/argv"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "contextOperation": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/operation"
+        },
+        {
+          "type": "object",
+          "required": [
+            "mode",
+            "base",
+            "append"
+          ],
+          "properties": {
+            "mode": {
+              "const": "refine"
+            },
+            "base": {
+              "$ref": "#/$defs/argv"
+            },
+            "append": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "component": {
+      "type": "object",
+      "required": [
+        "version",
+        "command",
+        "files"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "$ref": "#/$defs/argv"
+        },
+        "files": {
+          "$ref": "#/$defs/names"
+        },
+        "inputs": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "$ref": "#/$defs/names"
+            },
+            "lock_files": {
+              "$ref": "#/$defs/names"
+            },
+            "artifacts": {
+              "$ref": "#/$defs/names"
+            }
+          },
+          "additionalProperties": false
+        },
+        "slots": {
+          "type": "object"
+        }
+      },
+      "patternProperties": {
+        "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+      },
+      "additionalProperties": false
+    },
+    "driver": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "command",
+        "files",
+        "execution"
+      ],
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "$ref": "#/$defs/argv"
+        },
+        "files": {
+          "$ref": "#/$defs/names"
+        },
+        "inputs": {
+          "type": "object",
+          "properties": {
+            "files": {
+              "$ref": "#/$defs/names"
+            },
+            "lock_files": {
+              "$ref": "#/$defs/names"
+            },
+            "artifacts": {
+              "$ref": "#/$defs/names"
+            }
+          },
+          "additionalProperties": false
+        },
+        "slots": {
+          "type": "object"
+        },
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "execution": {
+          "anyOf": [
+            {
+              "enum": [
+                "batch",
+                "sequence"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])"
+            }
+          ]
+        }
+      },
+      "patternProperties": {
+        "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+      },
+      "additionalProperties": false
+    }
+  }
+}

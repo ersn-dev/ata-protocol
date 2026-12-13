@@ -73,28 +73,28 @@ fn validate_location(location: &Json) -> Result<(), String> {
     let fields = json::fields(
         location,
         &[],
-        &["scenario", "observation", "path", "file", "line"],
+        &["scenario_id", "point", "path", "file", "line"],
         true,
     )?;
-    if let Some(scenario) = fields.get("scenario") {
-        json::text(scenario, "location scenario")?;
+    if let Some(scenario) = fields.get("scenario_id") {
+        json::text(scenario, "location scenario_id")?;
     }
     let observation = fields
-        .get("observation")
-        .map(|observation| json::text(observation, "location observation"))
+        .get("point")
+        .map(|observation| json::text(observation, "location point"))
         .transpose()?;
     if let Some(observation) = observation {
         if !is_name(observation) {
-            return Err("invalid location observation name".into());
+            return Err("invalid location point name".into());
         }
-        if !fields.contains_key("scenario") {
-            return Err("location observation requires a scenario".into());
+        if !fields.contains_key("scenario_id") {
+            return Err("location point requires a scenario_id".into());
         }
     }
     if let Some(path) = fields.get("path") {
         let path = PointPath::parse(json::text(path, "location path")?)?;
         if observation != Some(path.point.as_str()) {
-            return Err("location path must match its observation".into());
+            return Err("location path must match its point".into());
         }
     }
     if let Some(file) = fields.get("file") {
@@ -115,7 +115,7 @@ fn validate_contract(contract: &Json) -> Result<(), String> {
     if ![
         Category::Preserve,
         Category::MustChange,
-        Category::OutOfScope,
+        Category::Excluded,
         Category::MayDiffer,
         Category::NewRequirement,
     ]
@@ -126,7 +126,7 @@ fn validate_contract(contract: &Json) -> Result<(), String> {
     }
     if !matches!(
         result,
-        "match" | "differs-as-allowed" | "meets-new-expectation" | "meets-requirement" | "fails"
+        "match" | "differs-as-allowed" | "meets-new-expectation" | "meets-requirement" | "mismatch"
     ) {
         return Err("invalid contract result".into());
     }

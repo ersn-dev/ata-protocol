@@ -1,3 +1,3 @@
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver/0"],"side":"original","root":"$root","slots":{"module":"subject","import_root":".","observations":["result","stdout"]},"bindings":{"files":{},"lock_files":{},"artifacts":{}}}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver-batch/0"],"side":"original","root":"$root","slots":{"module":"subject","import_root":".","observations":["result","stdout"]},"bindings":{"files":{},"lock_files":{},"artifacts":{}}}}
 {"jsonrpc":"2.0","id":2,"method":"execute","params":{"scenarios":[{"scenario_id":"sha256:c981246d82162b54e58c445d7a298f7eb037e601885962239d99648dfbf4a632","body":{"steps":[{"action":"call","input":{"$map":[["fn","twice"],["args",[3]]]}}],"points":{"after-call":{"after_step":0,"components":["result","stdout"]}}}}]}}
 {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}

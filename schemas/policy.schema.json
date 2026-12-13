@@ -4,12 +4,12 @@
   "title": "ATA gate policy",
   "description": "One immutable gate policy revision per migration unit (ADR-029). Approval, hidden selection, and checker checks are enforced by the kernel.",
   "type": "object",
-  "required": ["schema", "unit", "version"],
+  "required": ["schema", "unit", "revision"],
   "properties": {
     "schema": { "const": "urn:ata-protocol:schema:policy:1" },
     "unit": { "type": "string", "minLength": 1 },
-    "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-    "hidden": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "hidden_count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
     "checks": {
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/name" },

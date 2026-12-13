@@ -11,8 +11,8 @@ use std::{
 use ata_runtime::response;
 use ata_types::{
     api::{
-        ApiError, DecideRequest, ErrorCode, InitRequest, ProposalRequest, ProposePolicyRequest,
-        ProposeRequest, RecordRequest, StatusRequest, UnitRequest, UserDecisionApi,
+        ApiError, DecideRequest, ErrorCode, InitRequest, ProposalRequest, ProposeContractRequest,
+        ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
     json::{canonical_json, serde_json::Value},
@@ -92,12 +92,12 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || {
                     println!("Recorded {} baselines", response.recorded.len());
                     for entry in &response.recorded {
-                        println!("  {:?}: {}", entry.unit, entry.baseline);
+                        println!("  {:?}: {}", entry.unit, entry.baseline_digest);
                     }
                     for entry in &response.pending {
                         println!(
                             "  {:?}: candidate {} needs approval: ata decide {} --approve",
-                            entry.unit, entry.candidate, entry.proposal
+                            entry.unit, entry.candidate_digest, entry.proposal
                         );
                     }
                 },
@@ -140,18 +140,18 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || response::compare(&response),
                 || {
                     println!("Target revision {:?}", response.target_revision);
-                    match &response.baseline {
+                    match &response.baseline_digest {
                         Some(baseline) => println!("Baseline {baseline}"),
                         None => println!("No baseline: evaluating contract requirements only"),
                     }
-                    match &response.contract {
+                    match &response.contract_digest {
                         Some(contract) => println!("Contract {contract}"),
                         None => println!("No approved contract: every point is preserved"),
                     }
-                    show_comparison(&response.report);
+                    show_comparison(&response.comparison);
                 },
             );
-            return Ok(response.report.complete() && response.report.no_mismatch());
+            return Ok(response.comparison.complete() && response.comparison.no_mismatch());
         }
         Command::Propose {
             unit,
@@ -165,11 +165,13 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
                     })?;
-                    ata_runtime::open(project)?.api().propose(ProposeRequest {
-                        unit,
-                        contract,
-                        reason,
-                    })?
+                    ata_runtime::open(project)?
+                        .api()
+                        .propose_contract(ProposeContractRequest {
+                            unit,
+                            contract,
+                            reason,
+                        })?
                 }
                 (None, Some(path)) => {
                     let policy = std::fs::read_to_string(&path).map_err(|err| ApiError {
@@ -251,7 +253,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || response::gate(&response),
                 || {
                     show_gate(&response.event);
-                    if let Some(report) = &response.report {
+                    if let Some(report) = &response.comparison {
                         show_comparison(report);
                     }
                 },
@@ -273,14 +275,14 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         for reason in &entry.reasons {
                             println!("  {}", reason.escape_debug());
                         }
-                        if let Some(contract) = &entry.contract {
+                        if let Some(contract) = &entry.contract_digest {
                             println!("  contract {contract}");
                         }
-                        if let Some(policy) = &entry.policy {
+                        if let Some(policy) = &entry.policy_digest {
                             println!("  policy {policy}");
                         }
-                        for proposal in &entry.unverifiable_decisions {
-                            println!("  Unverifiable decision for {proposal:?}");
+                        for proposal in &entry.unauthenticated_decisions {
+                            println!("  Unauthenticated decision for {proposal:?}");
                         }
                     }
                 },
@@ -289,10 +291,10 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         Command::Port {
             unit,
             attempts,
-            deadline_s,
+            deadline_seconds,
             agent,
         } => {
-            return port::run(project, unit, attempts, deadline_s, agent, &output);
+            return port::run(project, unit, attempts, deadline_seconds, agent, &output);
         }
     }
     Ok(true)
@@ -309,7 +311,7 @@ fn show_gate(gate: &GateEvent) {
     for reason in &gate.reasons {
         println!("  {}", reason.escape_debug());
     }
-    if let Some(report) = &gate.report {
+    if let Some(report) = &gate.report_digest {
         println!("  report {report}");
     }
 }
@@ -415,7 +417,7 @@ fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
         proposal.id, proposal.unit
     )?;
     writeln!(out, "  proposed: {}", proposal.at)?;
-    if let Some(candidate) = &proposal.candidate {
+    if let Some(candidate) = &proposal.candidate_digest {
         writeln!(out, "  candidate baseline: {candidate}")?;
     }
     if let Some(replaces) = &proposal.replaces {

@@ -12,7 +12,7 @@ pub(super) struct ProposalState {
     trusted: bool,
     decided: Option<(bool, u64)>,
     consumed: bool,
-    unverifiable: bool,
+    unauthenticated: bool,
 }
 
 /// Authority derived from the log: trusted records, approvals, active contracts, gates.
@@ -66,7 +66,7 @@ impl Ledger {
                         trusted,
                         decided: None,
                         consumed: false,
-                        unverifiable: false,
+                        unauthenticated: false,
                     });
                 }
                 Event::Approve(decision) | Event::Reject(decision) => {
@@ -81,7 +81,7 @@ impl Ledger {
                     if !trusted {
                         let proposal = &entry.proposal;
                         if approve
-                            && !entry.unverifiable
+                            && !entry.unauthenticated
                             && proposal.action == Action::SetContract
                             && decision.proposal_digest == proposal.digest()
                             && historical_active.get(&proposal.unit)
@@ -96,7 +96,7 @@ impl Ledger {
                                 .historical_contracts
                                 .insert(proposal.unit.clone(), digest);
                         } else if approve
-                            && !entry.unverifiable
+                            && !entry.unauthenticated
                             && proposal.action == Action::SetPolicy
                             && decision.proposal_digest == proposal.digest()
                             && historical_active_policy.get(&proposal.unit)
@@ -111,7 +111,7 @@ impl Ledger {
                                 .historical_policies
                                 .insert(proposal.unit.clone(), digest);
                         }
-                        entry.unverifiable = true;
+                        entry.unauthenticated = true;
                         continue;
                     }
                     if !entry.trusted
@@ -159,8 +159,8 @@ impl Ledger {
                                     .and_then(|&idx| ledger.proposals.get_mut(idx))
                                     .filter(|p| {
                                         p.allows_rerecord(&entry.unit, previous)
-                                            && p.proposal.candidate.as_deref()
-                                                == Some(&entry.baseline)
+                                            && p.proposal.candidate_digest.as_deref()
+                                                == Some(&entry.baseline_digest)
                                     })
                                     .ok_or_else(|| {
                                         invalid("invalid or reused re-record approval")
@@ -174,9 +174,10 @@ impl Ledger {
                             }
                             None => {}
                         }
-                        ledger
-                            .records
-                            .insert(entry.unit.clone(), (line.seq, entry.baseline.clone()));
+                        ledger.records.insert(
+                            entry.unit.clone(),
+                            (line.seq, entry.baseline_digest.clone()),
+                        );
                     }
                 }
                 Event::Gate(gate) if trusted => {
@@ -265,10 +266,10 @@ impl Ledger {
         }
     }
 
-    pub(super) fn unverifiable(&self, unit: &str) -> Vec<String> {
+    pub(super) fn unauthenticated(&self, unit: &str) -> Vec<String> {
         self.proposals
             .iter()
-            .filter(|p| p.proposal.unit == unit && (p.unverifiable || !p.trusted))
+            .filter(|p| p.proposal.unit == unit && (p.unauthenticated || !p.trusted))
             .map(|p| p.proposal.id.clone())
             .collect()
     }
@@ -294,7 +295,7 @@ impl Ledger {
                     && p.proposal.action == Action::ReRecord
                     && p.proposal.unit == unit
                     && p.proposal.replaces == Some(current)
-                    && p.proposal.candidate.as_deref() == Some(candidate)
+                    && p.proposal.candidate_digest.as_deref() == Some(candidate)
             })
             .map(|p| &p.proposal)
     }
@@ -318,7 +319,7 @@ impl Ledger {
             .map(|p| p.proposal.id.as_str())
             .collect();
         (self.proposals.len() + 1..)
-            .map(|n| format!("d-{n}"))
+            .map(|n| format!("p-{n}"))
             .find(|id| !existing.contains(id.as_str()))
             .expect("finite log cannot exhaust proposal ids")
     }

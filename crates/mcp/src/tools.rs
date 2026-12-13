@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use ata_runtime::response;
 use ata_types::api::{
-    AgentKernelApi, ApiError, ErrorCode, ProposeRequest, RecordRequest, StatusRequest, UnitRequest,
+    AgentKernelApi, ApiError, ErrorCode, ProposeContractRequest, RecordRequest, StatusRequest,
+    UnitRequest,
 };
 use ata_types::json::canonical_json;
 use serde::de::DeserializeOwned;
@@ -27,7 +28,7 @@ enum Tool {
     Files,
     Compare,
     Context,
-    Propose,
+    ProposeContract,
     Gate,
     Status,
 }
@@ -39,7 +40,7 @@ impl Tool {
         Self::Files,
         Self::Compare,
         Self::Context,
-        Self::Propose,
+        Self::ProposeContract,
         Self::Gate,
         Self::Status,
     ];
@@ -50,7 +51,7 @@ impl Tool {
             Self::Record => "ata_record",
             Self::Files => "ata_files",
             Self::Compare => "ata_compare",
-            Self::Propose => "ata_propose",
+            Self::ProposeContract => "ata_propose_contract",
             Self::Context => "ata_context",
             Self::Gate => "ata_gate",
             Self::Status => "ata_status",
@@ -85,7 +86,7 @@ impl Tool {
                 "Call first. Returns the ATA context envelope for a unit. Tool contributions are suggestions, not decisions.",
                 unit(),
             ),
-            Self::Propose => (
+            Self::ProposeContract => (
                 "Submit a candidate migration contract for user review (set-contract).",
                 object(
                     json!({
@@ -121,7 +122,7 @@ impl Tool {
             Self::Files => Request::Files(args.unit()?),
             Self::Compare => Request::Compare(args.unit()?),
             Self::Context => Request::Context(args.unit()?),
-            Self::Propose => Request::Propose(ProposeRequest {
+            Self::ProposeContract => Request::ProposeContract(ProposeContractRequest {
                 unit: args.required("unit")?,
                 contract: args.required("contract")?,
                 reason: args.required("reason")?,
@@ -158,7 +159,7 @@ enum Request {
     Files(UnitRequest),
     Compare(UnitRequest),
     Context(UnitRequest),
-    Propose(ProposeRequest),
+    ProposeContract(ProposeContractRequest),
     Gate(UnitRequest),
     Status(StatusRequest),
 }
@@ -179,10 +180,12 @@ fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<
         Request::Record(request) => response::agent_record(&api.agent_record(request)?),
         Request::Files(request) => response::files(&api.agent_files(request)?),
         Request::Compare(request) => {
-            json!({"report": response::comparison(&api.agent_compare(request)?)})
+            json!({"comparison": response::comparison(&api.agent_compare(request)?)})
         }
         Request::Context(_) => unreachable!("context requires runtime envelope composition"),
-        Request::Propose(request) => response::agent_propose(&api.agent_propose(request)?),
+        Request::ProposeContract(request) => {
+            response::agent_propose_contract(&api.agent_propose_contract(request)?)
+        }
         Request::Gate(request) => response::agent_gate(&api.agent_gate(request)?),
         Request::Status(request) => response::agent_status(&api.agent_status(request)?),
     })
@@ -322,7 +325,7 @@ mod tests {
                 recorded: vec!["u".into()],
                 pending: vec![AgentPendingUnit {
                     unit: "u".into(),
-                    proposal: "d-1".into(),
+                    proposal: "p-1".into(),
                 }],
             })
         }
@@ -344,9 +347,12 @@ mod tests {
             unreachable!()
         }
 
-        fn agent_propose(&mut self, _: ProposeRequest) -> Result<AgentProposalSummary, ApiError> {
+        fn agent_propose_contract(
+            &mut self,
+            _: ProposeContractRequest,
+        ) -> Result<AgentProposalSummary, ApiError> {
             Ok(AgentProposalSummary {
-                id: "d-2".into(),
+                id: "p-2".into(),
                 action: Action::SetContract,
             })
         }
@@ -403,7 +409,7 @@ mod tests {
         let mut api = FakeAgentKernel;
         assert_eq!(
             execute(&mut api, Request::Record(RecordRequest { units: None })).unwrap(),
-            json!({"recorded": [{"unit": "u"}], "pending": [{"unit": "u", "proposal": "d-1"}]})
+            json!({"recorded": [{"unit": "u"}], "pending": [{"unit": "u", "proposal": "p-1"}]})
         );
         assert_eq!(
             execute(&mut api, Request::Gate(UnitRequest { unit: "u".into() })).unwrap(),

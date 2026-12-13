@@ -1,4 +1,4 @@
-//! Baseline sets: the original-only evidence of one unit (ADR-019, provisional format).
+//! Baseline sets: the original-only evidence of one unit (ADR-019).
 //!
 //! A baseline set binds the unit, the original side's opaque revision, the scenarios in
 //! recording order and exactly one original observation per declared `(scenario_id, point)`,

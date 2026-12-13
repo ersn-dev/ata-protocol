@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ATA Python function driver: `ata-driver/0` over NDJSON JSON-RPC 2.0 on stdin/stdout.
+"""ATA Python function driver: `ata-driver-batch/0` over NDJSON JSON-RPC 2.0 on stdin/stdout.
 
 Protocol: ADR-018 (`docs/spec/tool-protocol.md`); scenario and observation records: ADR-016;
 usage and slots: README.md. Standard library only.
@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-PROTOCOL = "ata-driver/0"
+PROTOCOL = "ata-driver-batch/0"
 NAME = "python-function"
 VERSION = "0.1.0"
 SCHEMA = "urn:ata-protocol:schema:scenario:0"

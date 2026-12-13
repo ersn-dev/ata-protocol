@@ -343,7 +343,7 @@ fn run_check_passes_request_and_stamps_evidence_item() {
     assert_eq!(item.check.as_deref(), Some("ext-check"));
     assert_eq!(item.kind, "x-custom");
     assert_eq!(item.claim, "checked all scenarios");
-    assert_eq!(item.scenarios, expected_scenarios);
+    assert_eq!(item.scenarios_digest, expected_scenarios);
     assert_eq!(item.checker, checker_id);
     assert_eq!(item.status, EvidenceStatus::Pass);
 
@@ -383,6 +383,16 @@ fn run_check_passes_request_and_stamps_evidence_item() {
         captured["schema"],
         "urn:ata-protocol:schema:checker-request:0"
     );
+    let schema: Json = serde_json::from_str(include_str!(
+        "../../../../../schemas/checker-request.schema.json"
+    ))
+    .unwrap();
+    let validator = jsonschema::options().build(&schema).unwrap();
+    let errors: Vec<_> = validator
+        .iter_errors(&captured)
+        .map(|e| e.to_string())
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(captured["check"], "ext-check");
     assert_eq!(captured["kind"], "x-custom");
     assert_eq!(captured["checker"], json!(checker_id));

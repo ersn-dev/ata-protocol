@@ -160,7 +160,7 @@ fn point_report(
     let mut outcomes = Vec::new();
     let mut covered = Vec::new();
     for (index, rule) in contract.rules.iter().enumerate() {
-        if (reproduction && rule.category != Category::OutOfScope)
+        if (reproduction && rule.category != Category::Excluded)
             || !rule.applies(&planned.scenario_id, &planned.point)
         {
             continue;
@@ -214,10 +214,10 @@ fn point_report(
             continue;
         }
         let Some(baseline) = &planned.baseline else {
-            if rule.category == Category::OutOfScope && segments.is_empty() {
+            if rule.category == Category::Excluded && segments.is_empty() {
                 applied[index] = true;
                 if target.is_some() {
-                    outcome.status = Status::OutOfScope;
+                    outcome.status = Status::Excluded;
                 }
                 covered.push(rule_path);
                 outcomes.push(outcome);
@@ -228,7 +228,7 @@ fn point_report(
                 rule.id,
                 rule.category.as_str()
             ));
-            if rule.category != Category::OutOfScope {
+            if rule.category != Category::Excluded {
                 applied[index] = true;
                 if target.is_some() {
                     outcome.status = Status::Mismatch;
@@ -275,7 +275,7 @@ fn point_report(
         if let Some(segment) = ambiguity {
             // An ambiguous exclusion or permission grants nothing and remains unapplied unless
             // another selected point resolves it uniquely. Assertions still report a mismatch.
-            let is_relaxation = matches!(rule.category, Category::OutOfScope | Category::MayDiffer);
+            let is_relaxation = matches!(rule.category, Category::Excluded | Category::MayDiffer);
             applied[index] |= !is_relaxation;
             if target.is_some() {
                 if is_relaxation {
@@ -302,7 +302,7 @@ fn point_report(
             continue;
         }
         let located = matches!(in_baseline, Ok(Some(_))) || matches!(in_target, Some(Ok(Some(_))));
-        if matches!(rule.category, Category::OutOfScope | Category::MayDiffer) && !located {
+        if matches!(rule.category, Category::Excluded | Category::MayDiffer) && !located {
             continue;
         }
         applied[index] = true;
@@ -331,8 +331,8 @@ fn point_report(
                         Status::DiffersAsAllowed
                     };
                 }
-                Category::OutOfScope => {
-                    outcome.status = Status::OutOfScope;
+                Category::Excluded => {
+                    outcome.status = Status::Excluded;
                 }
                 Category::Preserve | Category::NewRequirement => {
                     unreachable!("preserve is implicit and new-requirement is handled above")
@@ -372,7 +372,7 @@ fn point_report(
             }
         } else {
             warnings.push(format!(
-                "point {prefix} has no baseline and no root new-requirement or out-of-scope rule"
+                "point {prefix} has no baseline and no root new-requirement or excluded rule"
             ));
             if target.is_some() {
                 outcome.status = Status::Mismatch;

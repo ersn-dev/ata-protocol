@@ -201,7 +201,7 @@
       ],
       "reply": {
         "error": {
-          "code": "driver-crashed",
+          "code": "driver_crashed",
           "message": "driver exited unexpectedly"
         }
       }

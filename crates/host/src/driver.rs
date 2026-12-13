@@ -20,7 +20,7 @@ use crate::{ProcessTree, json};
 /// The driver protocol negotiated for a declared execution shape.
 pub(crate) fn protocol(execution: &str) -> Option<&'static str> {
     match execution {
-        "batch" => Some("ata-driver/0"),
+        "batch" => Some("ata-driver-batch/0"),
         "sequence" => Some("ata-driver-sequence/0"),
         _ => None,
     }

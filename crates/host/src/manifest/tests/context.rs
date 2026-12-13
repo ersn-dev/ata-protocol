@@ -74,9 +74,9 @@ else:
     result = {
         'text': ['replacement'],
         'items': [{'severity': 'info', 'category': 'note', 'message': 'suggestion',
-                   'location': {'scenario': 's1', 'observation': 'after-call',
+                   'location': {'scenario_id': 's1', 'point': 'after-call',
                                 'path': 'after-call:$.result.ok[1]'},
-                   'contract': {'category': 'preserve', 'result': 'fails'},
+                   'contract': {'category': 'preserve', 'result': 'mismatch'},
                    'evidence': [{'kind': 'target', 'value': '[1,2]'}]},
                   {'severity': 'error', 'category': 'repair', 'message': 'repair hint'}],
         'data': {'ata': {'workspace': 'not-authoritative'}},
@@ -103,7 +103,7 @@ print(json.dumps({'ok': result}))
             contribution["items"][1]["location"]["path"],
             "after-call:$.result.ok[1]"
         );
-        assert_eq!(contribution["items"][1]["contract"]["result"], "fails");
+        assert_eq!(contribution["items"][1]["contract"]["result"], "mismatch");
         assert_eq!(contribution["items"][1]["evidence"][0]["value"], "[1,2]");
         assert_eq!(
             contribution["data"],
@@ -227,27 +227,27 @@ fn context_rejects_malformed_observation_locations_and_advisory_evidence() {
     for (field, value, error) in [
         (
             "location",
-            json!({"scenario":"s1", "observation":"first", "path":"$.result.ok"}),
+            json!({"scenario_id":"s1", "point":"first", "path":"$.result.ok"}),
             "must start",
         ),
         (
             "location",
-            json!({"scenario":"s1", "observation":"second", "path":"first:$"}),
+            json!({"scenario_id":"s1", "point":"second", "path":"first:$"}),
             "must match",
         ),
         (
             "location",
-            json!({"scenario":"s1", "path":"first:$"}),
+            json!({"scenario_id":"s1", "path":"first:$"}),
             "must match",
         ),
         (
             "location",
-            json!({"observation":"first", "path":"first:$"}),
+            json!({"point":"first", "path":"first:$"}),
             "requires a scenario",
         ),
         (
             "location",
-            json!({"scenario":"s1", "observation":"first", "path":"first:$.result.ok[01]"}),
+            json!({"scenario_id":"s1", "point":"first", "path":"first:$.result.ok[01]"}),
             "path",
         ),
         (
@@ -257,7 +257,7 @@ fn context_rejects_malformed_observation_locations_and_advisory_evidence() {
         ),
         (
             "contract",
-            json!({"category":"preserve", "result":"fails", "authority":"ata"}),
+            json!({"category":"preserve", "result":"mismatch", "authority":"ata"}),
             "unexpected member",
         ),
         (

@@ -57,14 +57,14 @@
         "--json"
       ],
       "capture": {
-        "baseline": "/recorded/0/baseline"
+        "baseline": "/recorded/0/baseline_digest"
       },
       "exit": 0,
       "json": {
         "pending": [],
         "recorded": [
           {
-            "baseline": "$digest",
+            "baseline_digest": "$digest",
             "unit": "inc"
           }
         ]
@@ -99,27 +99,27 @@
         "--json"
       ],
       "capture": {
-        "context": "/event/context"
+        "context": "/event/inputs_digest"
       },
       "exit": 0,
       "json": {
         "event": {
           "at": "$timestamp",
-          "baseline": "${baseline}",
-          "context": "$digest",
+          "baseline_digest": "${baseline}",
+          "inputs_digest": "$digest",
           "counts": {
             "match": 1
           },
-          "observations": "$digest",
+          "observations_digest": "$digest",
           "passed": true,
-          "plan": "$digest",
+          "plan_digest": "$digest",
           "reasons": [],
-          "report": "$digest",
+          "report_digest": "$digest",
           "original_revision": "$digest",
           "target_revision": "$digest",
           "unit": "inc"
         },
-        "report": {
+        "comparison": {
           "counts": {
             "match": 1
           },
@@ -164,11 +164,11 @@
       "json": {
         "units": [
           {
-            "contract": null,
+            "contract_digest": null,
             "reasons": [],
             "status": "verified",
             "unit": "inc",
-            "unverifiable_decisions": []
+            "unauthenticated_decisions": []
           }
         ]
       }
@@ -195,14 +195,14 @@
       "json": {
         "units": [
           {
-            "contract": null,
+            "contract_digest": null,
             "reasons": [
-              "unverifiable history: log rolled back before the pinned head",
+              "unauthenticated history: log rolled back before the pinned head",
               "historical baseline is unauthenticated"
             ],
             "status": "discovered",
             "unit": "inc",
-            "unverifiable_decisions": []
+            "unauthenticated_decisions": []
           }
         ]
       }
@@ -215,7 +215,7 @@
       ],
       "exit": 2,
       "json": {
-        "code": "unverifiable_history",
+        "code": "unauthenticated_history",
         "message": "$message"
       }
     },
@@ -227,7 +227,7 @@
       ],
       "exit": 2,
       "json": {
-        "code": "unverifiable_history",
+        "code": "unauthenticated_history",
         "message": "$message"
       }
     },
@@ -239,7 +239,7 @@
       ],
       "exit": 2,
       "json": {
-        "code": "unverifiable_history",
+        "code": "unauthenticated_history",
         "message": "$message"
       }
     },
@@ -272,8 +272,8 @@
       "json": {
         "pending": [
           {
-            "candidate": "${baseline}",
-            "proposal": "d-1",
+            "candidate_digest": "${baseline}",
+            "proposal": "p-1",
             "unit": "inc"
           }
         ],
@@ -282,14 +282,14 @@
     },
     {
       "decision": {
-        "proposal": "d-1",
+        "proposal": "p-1",
         "approve": true
       },
       "exit": 0,
       "json": {
         "decision": {
           "at": "$timestamp",
-          "proposal": "d-1",
+          "proposal": "p-1",
           "proposal_digest": "$digest"
         }
       }
@@ -305,7 +305,7 @@
         "pending": [],
         "recorded": [
           {
-            "baseline": "${baseline}",
+            "baseline_digest": "${baseline}",
             "unit": "inc"
           }
         ]
@@ -321,21 +321,21 @@
       "json": {
         "event": {
           "at": "$timestamp",
-          "baseline": "${baseline}",
-          "context": "${context}",
+          "baseline_digest": "${baseline}",
+          "inputs_digest": "${context}",
           "counts": {
             "match": 1
           },
-          "observations": "$digest",
+          "observations_digest": "$digest",
           "passed": true,
-          "plan": "$digest",
+          "plan_digest": "$digest",
           "reasons": [],
-          "report": "$digest",
+          "report_digest": "$digest",
           "original_revision": "$digest",
           "target_revision": "$digest",
           "unit": "inc"
         },
-        "report": {
+        "comparison": {
           "counts": {
             "match": 1
           },
@@ -368,11 +368,11 @@
       "json": {
         "units": [
           {
-            "contract": null,
+            "contract_digest": null,
             "reasons": [],
             "status": "verified",
             "unit": "inc",
-            "unverifiable_decisions": []
+            "unauthenticated_decisions": []
           }
         ]
       }

@@ -47,7 +47,7 @@ pub(crate) fn envelope(
         ata["checkers"] = json!(checkers);
     }
     let mut envelope = json!({
-        "format": "ata.agent-context/0",
+        "schema": "urn:ata-protocol:schema:agent-context:0",
         "unit": state.unit,
         "sides": {"original":session.original.side, "target":session.target.side},
         "phase": if state.review { "review" } else { "work" },
@@ -72,7 +72,7 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
                     "match",
                     "Target matches the baseline under the allowed rule.",
                 ),
-                Status::Match | Status::OutOfScope => continue,
+                Status::Match | Status::Excluded => continue,
                 Status::DiffersAsAllowed => (
                     "info",
                     "ata/contract",
@@ -94,19 +94,24 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
                 Status::Mismatch => (
                     "error",
                     "ata/mismatch",
-                    "fails",
+                    "mismatch",
                     "Target differs from the expected observation.",
                 ),
                 Status::Missing => (
                     "error",
                     "ata/contract",
-                    "fails",
+                    "mismatch",
                     "Target observation is missing.",
                 ),
-                Status::NotRun => ("error", "ata/contract", "fails", "Point was not verified."),
+                Status::NotRun => (
+                    "error",
+                    "ata/contract",
+                    "mismatch",
+                    "Point was not verified.",
+                ),
             };
             let contract = json!({"category":outcome.category.as_str(), "result":result});
-            let location = |path: &str| json!({"scenario":point.scenario_id, "observation":point.point, "path":path});
+            let location = |path: &str| json!({"scenario_id":point.scenario_id, "point":point.point, "path":path});
             if outcome.differences.is_empty() {
                 let root;
                 let path = match outcome.path.as_deref() {
@@ -171,10 +176,10 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
             "message":format!("Unexpected verification record: {}.", unexpected.kind.as_str()),
         });
         if !unexpected.scenario_id.is_empty() {
-            let mut location = json!({"scenario":unexpected.scenario_id});
+            let mut location = json!({"scenario_id":unexpected.scenario_id});
             if let Some(point) = unexpected.point {
                 location["path"] = json!(format!("{point}:$"));
-                location["observation"] = json!(point);
+                location["point"] = json!(point);
             }
             item["location"] = location;
         }

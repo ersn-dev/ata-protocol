@@ -34,9 +34,9 @@ in any language; each reads one JSON request on stdin and writes one JSON reply 
 | `components.checkers` | Optional: extra checks a gate policy can require |
 | `files`, `lock_files` | Every file that affects execution or evidence, by binding name |
 | `x-scenario-pools` | Draft: unit → binding name of its scenario pool |
-| `x-original-files` | Draft: original source files that make up the baseline revision |
+| `original_files` | original source files that make up the baseline revision |
 
-The original driver's entry and the `files` and `lock_files` it uses, `x-original-files`, and
+The original driver's entry and the `files` and `lock_files` it uses, `original_files`, and
 the scenario pool are hashed into the baseline's revision. Editing one later makes the baseline
 stale and the gate fails until a new baseline is approved, which is how ATA notices that the
 measurement changed under the target. Every other `files` and `lock_files` entry, and the whole
@@ -57,7 +57,7 @@ print(json.dumps({"ok": {"artifacts": {"target": "calc/calc.py"}}}))
 ```
 
 An unsupported situation is an explicit error, never a silent fallback:
-`{"error": {"code": "unsupported-target", "message": "…"}}`. `prepare` may also name a
+`{"error": {"code": "unsupported_target", "message": "…"}}`. `prepare` may also name a
 `target_artifact`, the built executable or library that the gate binds.
 
 ### 4. Drivers
@@ -129,7 +129,7 @@ the history column maps them to the directories.
 | --- | --- | --- | --- |
 | [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through `drivers/python-function`. | P1a |
 | [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that calls the binary `prepare` builds. | P3 |
-| [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `out-of-scope` migration contracts and frozen targets `k`, `p1`–`p6`. | P4 |
+| [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `excluded` migration contracts and frozen targets `k`, `p1`–`p6`. | P4 |
 | [`calc`](calc/) | Prototype fixture | The smallest complete tool: experimental pluggable runners (`components.x-runners`), `plan`, `target_artifact` binding, and dishonest-runner controls. | P2a/H11 |
 | [`behaviors`](behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement`. | P1b |
 | [`calendar`](calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec. | P2a/H12 |

@@ -27,7 +27,7 @@ impl Kernel {
                 return attempt.reason(err.to_string());
             }
         };
-        attempt.event.contract = contract.digest();
+        attempt.event.contract_digest = contract.digest();
         let policy = match ctx.active_policy(unit) {
             Ok(policy) => policy,
             Err(err) => {
@@ -35,11 +35,11 @@ impl Kernel {
                 return attempt.reason(err.to_string());
             }
         };
-        attempt.event.policy = policy.digest();
+        attempt.event.policy_digest = policy.digest();
         let baseline = match ctx.ledger.record(unit) {
             Some((_, baseline_digest)) => match ctx.baseline_set(baseline_digest) {
                 Ok(set) => {
-                    attempt.event.baseline = Some(baseline_digest.to_owned());
+                    attempt.event.baseline_digest = Some(baseline_digest.to_owned());
                     Some(set)
                 }
                 Err(err) => return attempt.reason(err.to_string()),
@@ -141,24 +141,24 @@ impl Kernel {
                 ));
             }
         }
-        if policy.hidden > eligible_ids.len() as u64 {
+        if policy.hidden_count > eligible_ids.len() as u64 {
             attempt.checks.bindings = "fail";
             return attempt.reason(format!(
                 "gate policy requires {} hidden scenarios, but only {} are eligible",
-                policy.hidden,
+                policy.hidden_count,
                 eligible_ids.len()
             ));
         }
 
-        if policy.hidden > 0 {
+        if policy.hidden_count > 0 {
             let hidden = match hidden_partition(
                 ctx.tx.as_mut(),
                 unit,
-                attempt.event.policy.as_deref(),
-                attempt.event.contract.as_deref(),
-                attempt.event.baseline.as_deref(),
+                attempt.event.policy_digest.as_deref(),
+                attempt.event.contract_digest.as_deref(),
+                attempt.event.baseline_digest.as_deref(),
                 &eligible_ids,
-                policy.hidden,
+                policy.hidden_count,
             ) {
                 Ok(ids) => ids,
                 Err(err) => {
@@ -382,13 +382,13 @@ impl Kernel {
             }
         }
         let mut kernel_bound = BTreeMap::new();
-        if let Some(baseline) = &attempt.event.baseline {
+        if let Some(baseline) = &attempt.event.baseline_digest {
             kernel_bound.insert("baseline-set".to_owned(), baseline.clone());
         }
-        if let Some(contract) = &attempt.event.contract {
+        if let Some(contract) = &attempt.event.contract_digest {
             kernel_bound.insert("contract".to_owned(), contract.clone());
         }
-        if let Some(policy_digest) = &attempt.event.policy {
+        if let Some(policy_digest) = &attempt.event.policy_digest {
             kernel_bound.insert("policy".to_owned(), policy_digest.clone());
         }
 
@@ -441,7 +441,7 @@ impl Kernel {
                     check: Some(check_id.clone()),
                     kind: spec.kind.clone(),
                     claim: format!("target preparation failed before check {check_id:?} ran"),
-                    scenarios: expected_scenarios_digest,
+                    scenarios_digest: expected_scenarios_digest,
                     checker: expected_identity.clone(),
                     bound: not_run_bound(),
                     status: EvidenceStatus::NotRun,
@@ -475,7 +475,7 @@ impl Kernel {
                         check: Some(check_id.clone()),
                         kind: spec.kind.clone(),
                         claim: format!("check {check_id:?} did not complete: {}", err.message),
-                        scenarios: expected_scenarios_digest,
+                        scenarios_digest: expected_scenarios_digest,
                         checker: expected_identity.clone(),
                         bound: not_run_bound(),
                         status: EvidenceStatus::NotRun,
@@ -501,7 +501,7 @@ impl Kernel {
                         && item.check.as_deref() == Some(check_id.as_str())
                         && item.kind == spec.kind
                         && &item.checker == expected_identity
-                        && item.scenarios == expected_scenarios_digest
+                        && item.scenarios_digest == expected_scenarios_digest
                         && !item.claim.is_empty()
                         && actual_keys == expected_keys
                         && item.bound.values().all(|v| is_digest(v))
@@ -633,23 +633,23 @@ impl Attempt {
         let event = &mut self.event;
         event.passed = event.reasons.is_empty();
         event.at = at;
-        event.plan = self.plan.as_deref().map(digest);
-        event.observations = self.observations.as_deref().map(digest);
+        event.plan_digest = self.plan.as_deref().map(digest);
+        event.observations_digest = self.observations.as_deref().map(digest);
         let mut bound = serde_json_map();
-        if let Some(baseline) = &event.baseline {
+        if let Some(baseline) = &event.baseline_digest {
             bound.insert("baseline-set".into(), json!(baseline));
         }
-        if let Some(contract) = &event.contract {
+        if let Some(contract) = &event.contract_digest {
             bound.insert("contract".into(), json!(contract));
         }
-        if let Some(policy) = &event.policy {
+        if let Some(policy) = &event.policy_digest {
             bound.insert("policy".into(), json!(policy));
         }
         let mut independence =
             json!({"fresh": false, "independent_generators": [], "execution_isolation": false});
         if let Some(commitment) = &self.hidden_commitment {
             independence["hidden"] = json!({
-                "commitment": commitment,
+                "commitment_digest": commitment,
                 "status": self.hidden_status,
             });
         }
@@ -672,7 +672,7 @@ impl Attempt {
         let checks = &self.checks;
         let mut report = json!({
             "schema": EVIDENCE_SCHEMA,
-            "context": event.context,
+            "inputs_digest": event.inputs_digest,
             "passed": event.passed,
             "bound": bound,
             "contract": self.contract_state,
@@ -686,15 +686,15 @@ impl Attempt {
             "items": self.public_items.iter().map(EvidenceItem::to_json).collect::<Vec<_>>(),
             "arms": arms,
         });
-        if let Some(plan) = &event.plan {
-            report["arm_plan"] = json!(plan);
+        if let Some(plan) = &event.plan_digest {
+            report["arm_plan_digest"] = json!(plan);
         }
-        if let Some(observations) = &event.observations {
-            report["target_observations"] = json!(observations);
+        if let Some(observations) = &event.observations_digest {
+            report["target_observations_digest"] = json!(observations);
         }
         let original_digest = self.original_observations.as_deref().map(digest);
         if let Some(digest) = &original_digest {
-            report["original_observations"] = json!(digest);
+            report["original_observations_digest"] = json!(digest);
         }
         if !event.reasons.is_empty() {
             report["reasons"] = json!(event.reasons);
@@ -724,7 +724,7 @@ impl Attempt {
             }
             let mut full_report = json!({
                 "schema": EVIDENCE_SCHEMA,
-                "context": event.context,
+                "inputs_digest": event.inputs_digest,
                 "passed": event.passed,
                 "bound": bound,
                 "contract": self.contract_state,
@@ -737,13 +737,13 @@ impl Attempt {
                 "independence": independence,
                 "items": self.full_items.iter().map(EvidenceItem::to_json).collect::<Vec<_>>(),
                 "arms": full_arms,
-                "arm_plan": digest(full_plan),
+                "arm_plan_digest": digest(full_plan),
             });
             if let Some(full_obs) = &self.full_observations {
-                full_report["target_observations"] = json!(digest(full_obs));
+                full_report["target_observations_digest"] = json!(digest(full_obs));
             }
             if let Some(full_orig) = &self.full_original_observations {
-                full_report["original_observations"] = json!(digest(full_orig));
+                full_report["original_observations_digest"] = json!(digest(full_orig));
             }
             if !self.full_reasons.is_empty() {
                 full_report["reasons"] = json!(self.full_reasons);
@@ -772,10 +772,10 @@ impl Attempt {
 
         let report = canonical_json(&report).expect("report is canonicalizable");
         let report_digest = digest(&report);
-        event.report = Some(report_digest.clone());
+        event.report_digest = Some(report_digest.clone());
         let objects = [
-            event.plan.clone().zip(self.plan),
-            event.observations.clone().zip(self.observations),
+            event.plan_digest.clone().zip(self.plan),
+            event.observations_digest.clone().zip(self.observations),
             original_digest.zip(self.original_observations),
             Some((report_digest, report)),
         ]
@@ -981,7 +981,7 @@ fn build_arm_plans(
     let public_plan = json!({
         "arms": [
             {"kind": "visible", "points": visible_points},
-            {"kind": "hidden", "commitment": commitment, "count": hidden_count},
+            {"kind": "hidden", "commitment_digest": commitment, "count": hidden_count},
         ]
     });
     (
@@ -1138,7 +1138,7 @@ pub(super) fn original_observations(report: &str) -> Result<Option<String>, Stri
         return Err("gate report is not canonical".into());
     }
     report_json
-        .get("original_observations")
+        .get("original_observations_digest")
         .map(|value| {
             value
                 .as_str()

@@ -8,7 +8,7 @@ import sys
 request = json.load(sys.stdin)
 pool = pathlib.Path(__file__).with_name("pools") / f"{request['unit']}.jsonl"
 if not pool.is_file():
-    print(json.dumps({"error": {"code": "unknown-unit", "message": f"no pool for {request['unit']!r}"}}))
+    print(json.dumps({"error": {"code": "unknown_unit", "message": f"no pool for {request['unit']!r}"}}))
     sys.exit(0)
 counts = collections.Counter(
     dict(json.loads(line)["body"]["steps"][0]["input"]["$map"])["fn"] for line in pool.read_text().splitlines()

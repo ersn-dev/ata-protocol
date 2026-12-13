@@ -124,7 +124,7 @@ impl Kernel {
         let contract = ctx.active_contract(unit)?;
         let baseline = match ctx.ledger.record(unit) {
             Some(_) => Some(ctx.trusted_baseline(unit)?),
-            None if ctx.ledger.untrusted_record(unit) => return Err(unverifiable_history()),
+            None if ctx.ledger.untrusted_record(unit) => return Err(unauthenticated_history()),
             None if ctx.history.recovery.is_some() => {
                 return Err(error(
                     ErrorCode::NotRecorded,
@@ -200,7 +200,7 @@ impl Kernel {
         scenarios: &[Scenario],
     ) -> Result<AgentHidden, ApiError> {
         let policy = ctx.active_policy(unit)?;
-        if policy.hidden == 0 {
+        if policy.hidden_count == 0 {
             return Ok(AgentHidden::None);
         }
         Ok(
@@ -211,7 +211,7 @@ impl Kernel {
                 contract.digest().as_deref(),
                 baseline_digest,
                 &eligible_ids(scenarios),
-                policy.hidden,
+                policy.hidden_count,
             )? {
                 Some(ids) => AgentHidden::Partitioned(ids),
                 None => AgentHidden::Unpartitioned,
@@ -432,7 +432,7 @@ impl Kernel {
             let gate = ctx.ledger.gate(unit);
             if ctx.history.recovery.is_none()
                 && let Some((seq, gate)) = gate
-                && gate.baseline.is_none()
+                && gate.baseline_digest.is_none()
             {
                 if !gate.passed {
                     if let Some(reasons) = reasons {
@@ -443,20 +443,20 @@ impl Kernel {
                 let contract = ctx.ledger.contract(unit);
                 if contract.is_none()
                     || contract.is_some_and(|(_, approved)| *approved >= seq)
-                    || contract.map(|(digest, _)| digest) != gate.contract.as_ref()
+                    || contract.map(|(digest, _)| digest) != gate.contract_digest.as_ref()
                 {
                     reason(format_args!("contract changed since gate"));
                 }
                 let policy = ctx.ledger.policy(unit);
                 if policy.is_some_and(|(_, approved)| *approved >= seq)
-                    || policy.map(|(digest, _)| digest) != gate.policy.as_ref()
+                    || policy.map(|(digest, _)| digest) != gate.policy_digest.as_ref()
                 {
                     reason(format_args!("policy changed since gate"));
                 }
                 if let Err(detail) = ctx.gate_evidence(gate) {
                     reason(format_args!("{detail}"));
                 }
-                if gate.context != self.context_digest(&ctx.session, unit) {
+                if gate.inputs_digest != self.context_digest(&ctx.session, unit) {
                     reason(format_args!("verification context changed since gate"));
                 }
                 match self.target.revision(unit.to_owned()) {
@@ -504,18 +504,18 @@ impl Kernel {
                 }
             }
             Some((seq, gate)) => {
-                if record_seq >= seq || gate.baseline.as_deref() != Some(baseline_digest) {
+                if record_seq >= seq || gate.baseline_digest.as_deref() != Some(baseline_digest) {
                     reason(format_args!("baseline changed since gate"));
                 }
                 let contract = ctx.ledger.contract(unit);
                 if contract.is_some_and(|(_, approved)| *approved >= seq)
-                    || contract.map(|(digest, _)| digest) != gate.contract.as_ref()
+                    || contract.map(|(digest, _)| digest) != gate.contract_digest.as_ref()
                 {
                     reason(format_args!("contract changed since gate"));
                 }
                 let policy = ctx.ledger.policy(unit);
                 if policy.is_some_and(|(_, approved)| *approved >= seq)
-                    || policy.map(|(digest, _)| digest) != gate.policy.as_ref()
+                    || policy.map(|(digest, _)| digest) != gate.policy_digest.as_ref()
                 {
                     reason(format_args!("policy changed since gate"));
                 }
@@ -525,7 +525,7 @@ impl Kernel {
                 if let Err(detail) = ctx.gate_evidence(gate) {
                     reason(format_args!("{detail}"));
                 }
-                if gate.context != self.context_digest(&ctx.session, unit) {
+                if gate.inputs_digest != self.context_digest(&ctx.session, unit) {
                     reason(format_args!("verification context changed since gate"));
                 }
                 match self.target.revision(unit.to_owned()) {
@@ -622,7 +622,7 @@ impl KernelApi for Kernel {
         for unit in units {
             if let Some(proposal) = approved.remove(&unit) {
                 let candidate = proposal
-                    .candidate
+                    .candidate_digest
                     .clone()
                     .expect("re-record has a candidate");
                 let text = ctx.object(&candidate)?;
@@ -634,12 +634,12 @@ impl KernelApi for Kernel {
                 });
                 entries.push(RecordEntry {
                     unit: unit.clone(),
-                    baseline: candidate.clone(),
+                    baseline_digest: candidate.clone(),
                     approval: Some(proposal.id.clone()),
                 });
                 recorded.push(RecordedUnit {
                     unit,
-                    baseline: candidate,
+                    baseline_digest: candidate,
                 });
                 continue;
             }
@@ -654,10 +654,13 @@ impl KernelApi for Kernel {
                 });
                 entries.push(RecordEntry {
                     unit: unit.clone(),
-                    baseline: baseline.clone(),
+                    baseline_digest: baseline.clone(),
                     approval: None,
                 });
-                recorded.push(RecordedUnit { unit, baseline });
+                recorded.push(RecordedUnit {
+                    unit,
+                    baseline_digest: baseline,
+                });
                 continue;
             }
             // Replacement, or first publication after recovery: stage for approval.
@@ -669,7 +672,7 @@ impl KernelApi for Kernel {
                         at: self.clock.now(),
                         unit: unit.clone(),
                         action: Action::ReRecord,
-                        candidate: Some(baseline.clone()),
+                        candidate_digest: Some(baseline.clone()),
                         replaces: Some(current),
                         contract_digest: None,
                         prior_contract_digest: None,
@@ -697,7 +700,7 @@ impl KernelApi for Kernel {
             pending.push(PendingUnit {
                 unit,
                 proposal,
-                candidate: baseline,
+                candidate_digest: baseline,
             });
         }
         if !entries.is_empty() {
@@ -746,13 +749,16 @@ impl KernelApi for Kernel {
         )?;
         Ok(CompareResponse {
             target_revision,
-            baseline,
-            contract,
-            report,
+            baseline_digest: baseline,
+            contract_digest: contract,
+            comparison: report,
         })
     }
 
-    fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError> {
+    fn propose_contract(
+        &mut self,
+        request: ProposeContractRequest,
+    ) -> Result<ProposeResponse, ApiError> {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
         ctx.unit(&request.unit)?;
@@ -782,10 +788,10 @@ impl KernelApi for Kernel {
             .map(|(digest, _)| digest.clone());
         if let Some(prior) = &prior {
             let active = ctx.contract_object(prior)?;
-            if candidate.version != active.version + 1 {
+            if candidate.revision != active.revision + 1 {
                 return Err(error(
                     ErrorCode::InvalidRequest,
-                    format!("a revision must have version {}", active.version + 1),
+                    format!("a revision must have revision {}", active.revision + 1),
                 ));
             }
         }
@@ -797,7 +803,7 @@ impl KernelApi for Kernel {
             at: self.clock.now(),
             unit: request.unit,
             action: Action::SetContract,
-            candidate: None,
+            candidate_digest: None,
             replaces: None,
             contract_digest: Some(contract_digest.clone()),
             prior_contract_digest: Some(prior),
@@ -836,10 +842,10 @@ impl KernelApi for Kernel {
         }
         let active = ctx.active_policy(&request.unit)?;
         let prior = active.digest();
-        if prior.is_some() && candidate.version != active.version + 1 {
+        if prior.is_some() && candidate.revision != active.revision + 1 {
             return Err(error(
                 ErrorCode::InvalidRequest,
-                format!("a revision must have version {}", active.version + 1),
+                format!("a revision must have revision {}", active.revision + 1),
             ));
         }
         let policy_digest = candidate
@@ -850,7 +856,7 @@ impl KernelApi for Kernel {
             at: self.clock.now(),
             unit: request.unit,
             action: Action::SetPolicy,
-            candidate: None,
+            candidate_digest: None,
             replaces: None,
             contract_digest: None,
             prior_contract_digest: None,
@@ -901,15 +907,15 @@ impl KernelApi for Kernel {
                 unit: unit.clone(),
                 at: String::new(),
                 passed: false,
-                context: self.context_digest(&ctx.session, &unit),
-                baseline: None,
-                contract: None,
-                policy: None,
+                inputs_digest: self.context_digest(&ctx.session, &unit),
+                baseline_digest: None,
+                contract_digest: None,
+                policy_digest: None,
                 original_revision: None,
                 target_revision: None,
-                plan: None,
-                observations: None,
-                report: None,
+                plan_digest: None,
+                observations_digest: None,
+                report_digest: None,
                 counts: BTreeMap::new(),
                 reasons: Vec::new(),
             },
@@ -919,14 +925,17 @@ impl KernelApi for Kernel {
         let (event, objects, report, private_bundle) = attempt.finish(self.clock.now());
         if let Some(bundle) = private_bundle {
             let report_digest = event
-                .report
+                .report_digest
                 .as_deref()
                 .expect("gate report digest is always assigned");
             let private_key = format!("gate-{}", &report_digest[7..]);
             ctx.tx.put_private(private_key, bundle)?;
         }
         ctx.tx.commit(Event::Gate(event.clone()), objects)?;
-        Ok(GateResponse { event, report })
+        Ok(GateResponse {
+            event,
+            comparison: report,
+        })
     }
 
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError> {
@@ -952,9 +961,9 @@ impl KernelApi for Kernel {
                 StatusEntry {
                     status,
                     reasons,
-                    unverifiable_decisions: ctx.ledger.unverifiable(&unit),
-                    contract,
-                    policy,
+                    unauthenticated_decisions: ctx.ledger.unauthenticated(&unit),
+                    contract_digest: contract,
+                    policy_digest: policy,
                     unit,
                 }
             })
@@ -977,7 +986,7 @@ impl UserDecisionApi for Kernel {
             ));
         }
         if !ctx.history.trusts(state.seq()) {
-            return Err(unverifiable_history());
+            return Err(unauthenticated_history());
         }
         if state.is_decided() {
             return Err(error(
@@ -1042,9 +1051,9 @@ fn invalid(message: impl Into<String>) -> ApiError {
     error(ErrorCode::InvalidStateFile, message)
 }
 
-fn unverifiable_history() -> ApiError {
+fn unauthenticated_history() -> ApiError {
     error(
-        ErrorCode::UnverifiableHistory,
+        ErrorCode::UnauthenticatedHistory,
         "local history cannot be authenticated; the user must authorize recovery",
     )
 }

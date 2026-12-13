@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ata-protocol:schema:agent-context:0",
-  "title": "ATA agent context envelope (prototype)",
+  "title": "ATA agent context envelope",
   "type": "object",
-  "required": ["format", "unit", "sides", "phase", "status", "items", "text", "data"],
+  "required": ["schema", "unit", "sides", "phase", "status", "items", "text", "data"],
   "properties": {
-    "format": {"const": "ata.agent-context/0"},
+    "schema": {"const": "urn:ata-protocol:schema:agent-context:0"},
     "unit": {"type": "string", "minLength": 1},
     "sides": {
       "type": "object",
@@ -33,7 +33,7 @@
   },
   "additionalProperties": false,
   "$defs": {
-    "source": {"pattern": "^(ata|tool:[^/]+)$", "type": "string"},
+    "source": {"pattern": "^(ata|tool:[^/]+)(?![\\s\\S])", "type": "string"},
     "item": {
       "type": "object",
       "required": ["id", "source", "severity", "category", "message"],
@@ -41,14 +41,14 @@
         "id": {"type": "string", "minLength": 1},
         "source": {"$ref": "#/$defs/source"},
         "severity": {"enum": ["error", "warning", "info"]},
-        "category": {"type": "string", "pattern": "^(ata|tool:[^/]+)/.+$"},
+        "category": {"type": "string", "pattern": "^(ata|tool:[^/]+)/.+(?![\\s\\S])"},
         "message": {"type": "string"},
         "contract": {
           "type": "object",
           "required": ["category", "result"],
           "properties": {
-            "category": {"enum": ["preserve", "must-change", "out-of-scope", "may-differ", "new-requirement"]},
-            "result": {"enum": ["match", "differs-as-allowed", "meets-new-expectation", "meets-requirement", "fails"]}
+            "category": {"enum": ["preserve", "must-change", "excluded", "may-differ", "new-requirement"]},
+            "result": {"enum": ["match", "differs-as-allowed", "meets-new-expectation", "meets-requirement", "mismatch"]}
           },
           "additionalProperties": false
         },
