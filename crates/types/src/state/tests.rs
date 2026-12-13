@@ -170,7 +170,7 @@ fn verification_context_digest_is_independent_of_capability_order() {
     let digest = verification_context("a/λ", &session, original.clone(), target.clone());
     assert_eq!(
         digest,
-        "sha256:4735c1f07dc60ebcdcfe6ca86b75f769bf4d95f9ecacc740c8f9bd26275c0aa0"
+        "sha256:40a1e668fcc79d824828fb78e7771df59e6d87c086143602e9b3fb13bd1dd603"
     );
     target.observations.reverse();
     assert_eq!(

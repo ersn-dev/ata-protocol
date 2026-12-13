@@ -253,7 +253,7 @@ The kernel works with scenarios, observations, migration contracts, and evidence
 | `context` | Optional; its hints reach the agent through `ata_context` | — |
 | `plan` | Optional; the runtime can run it, but `ata` and `ata-mcp` do not call it yet | — |
 | Drivers (one per side) | Required; reusable by path | Vendored layout and path-independent references ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)) |
-| Runner | Experimental (`components.x-runners`), used only by a prototype fixture | Kept only if a real tool needs it ([#89](https://github.com/ersn-dev/ata-protocol/issues/89)) |
+| Runner | Experimental (`components.x-runners`), used only by a prototype fixture | Kept only if a real tool needs it ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)) |
 | Checkers | Optional; a gate policy requires each by `{name, digest}`, listed by `ata checkers` | — |
 | Scenario generators | Not supported; static scenario pools | Contract recorded, reopened when a pool cannot cover a case ([#74](https://github.com/ersn-dev/ata-protocol/issues/74)) |
 

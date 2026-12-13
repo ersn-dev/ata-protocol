@@ -351,7 +351,7 @@ pub fn verification_context(
         identity.observations.dedup();
         serde_json::json!({
             "tool": identity.tool, "version": identity.version, "side": identity.side,
-            "observes": identity.observations,
+            "observations": identity.observations,
         })
     }
     let json = serde_json::json!({
