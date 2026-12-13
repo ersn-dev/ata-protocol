@@ -14,7 +14,9 @@
   <a href="docs/STATUS.md">Status</a> · <a href="docs/spec/">Specification</a> · <a href="docs/decisions.md">Decisions</a> · <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-ATA is a general-purpose software migration toolkit built for developers, coding agents, and independent migration tools.
+ATA is the middle layer of a code migration. **Tools** plug in on one side and supply migration knowledge: which units exist, how to build and run each side, and what to suggest for equivalence. **Agents** connect on the other side, through `ata-mcp` or a launcher, and write the target. ATA owns what neither side may decide: the scenarios and the hidden ones among them, comparison, approval, the gate, and the evidence.
+
+A tool turns one or more source runtimes into one or more target runtimes: rust-anything turns 11 languages into Rust, and X→Y is the narrowest case. An *X Anything* tool is a published tool; a project tool is the same thing for one project. A session ports to one target. Today a tool describes one source/target pair; tools covering several are planned in [#107](https://github.com/ersn-dev/ata-protocol/issues/107).
 
 - **For coding agents:** a migration loop with recorded baselines, precise mismatch evidence, and a gate whose verdict the agent cannot set or override through ATA's interfaces ([Limitations](#limitations) lists what that does not cover).
 - **For tool authors:** build your own *Go Anything* or *Java Anything* on top of ATA instead of rebuilding recording, replay, comparison, and state.

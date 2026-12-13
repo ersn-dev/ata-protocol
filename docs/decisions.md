@@ -185,10 +185,12 @@ Requires the gate to verify bindings and authority, re-execute reproducible base
 Defines one shared kernel API (`record`, `baseline`, `propose`, `proposal`, `decide`, `verify`, `gate`, `status`, `recover`) for all callers, enforcing local-only `decide`/`recover` authority and point-keyed reports without case-level waivers. Rejects direct state writes, client-side gate assembly, and freezing unexercised API endpoints before prototype evidence.
 
 ### <a id="adr-023"></a>ADR-023: Product scope: verification authority plus reusable migration infrastructure
-- **Status:** Accepted (revised 2026-12-06, 2026-12-07)
+- **Status:** Accepted (revised 2026-12-06, 2026-12-07, 2026-12-13)
 - **Spec:** [architecture.md](spec/architecture.md)
 
 Frames ATA as both an independent verification authority and ready-to-use migration infrastructure over an open standard, rather than a thin protocol layer, verification-only core, or hook-driven framework. Sharing common infrastructure lets false-pass classes discovered on one tool be fixed once for every tool.
+
+Revised 2026-12-13 ([#107](https://github.com/ersn-dev/ata-protocol/issues/107)): purpose. ATA is the middle layer of a code migration. Tools plug in on one side and supply migration knowledge: which units exist, how to build and run each side, and what to suggest for equivalence. Agents connect on the other side, through `ata-mcp` or a launcher, and write the target. ATA owns what neither side may decide: the scenarios and the hidden partition, comparison, approval, the gate, and the evidence; kernel authority never moves to a tool or an agent. A tool turns one or more source runtimes into one or more target runtimes and declares the combinations it supports; *X Anything* names a published tool, and a project tool is the same concept for one project. A session binds one tool and one of its targets; another target is another session. The session and manifest changes this needs are tracked in #107. Rejects a separate plugin concept beside tools, and a separate harness concept beside agents.
 
 ### <a id="adr-024"></a>ADR-024: Common migration infrastructure and closed verification kernel
 - **Status:** Accepted (revised 2026-12-06)
