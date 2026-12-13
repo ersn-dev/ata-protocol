@@ -9,6 +9,10 @@
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])" },
     "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])" },
     "note": { "type": "string", "minLength": 1 },
+    "standardKind": {
+      "description": "Standard check kinds (verification section 6.6, Proposed under ADR-030).",
+      "enum": ["no-recorded-answers", "no-original-invocation", "tests-not-reduced", "error-paths-exercised", "no-abort-on-error"]
+    },
     "path": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*:\\$" },
     "identity": {
       "type": "object",
@@ -37,6 +41,7 @@
         "kind": {
           "anyOf": [
             { "const": "differential" },
+            { "$ref": "#/$defs/standardKind" },
             { "type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])" }
           ]
         },

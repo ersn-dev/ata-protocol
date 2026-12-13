@@ -1,7 +1,7 @@
 # ATA Verification, Comparison, and Kernel API
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026, ADR-029
+- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026, ADR-029; Section 6.6 is Proposed under ADR-030
 
 This specification defines cooperative scenario management, authoritative kernel comparison under a migration contract, the verification gate over bound evidence, and the core kernel API semantics.
 
@@ -242,11 +242,11 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 ### 6.3 Evidence Items and Configured Checks
 
 - Gate input is a list of evidence items (`urn:ata-protocol:schema:evidence:1`), each carrying:
-  - `kind`, `claim` (descriptive, never executable policy), `scenarios_digest` (addressing the canonical array of sorted distinct `scenario_id`s covered by the claim), `checker`, `bound`, and `status`,
+  - `kind` (`differential`, a standard check kind from Section 6.6, or an `x-` kind), `claim` (descriptive, never executable policy), `scenarios_digest` (addressing the canonical array of sorted distinct `scenario_id`s covered by the claim), `checker`, `bound`, and `status`,
   - Plus `check` on every item produced by an externally invoked checker.
 - Resolve the scenarios that `scenarios_digest` covers, the checker's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
 - The gate policy's `checks` map uses check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`) as keys. Each check entry specifies:
-  - `kind`
+  - `kind`: `differential`, a standard check kind (Section 6.6), or an `x-` kind.
   - `checker`: `{name, digest}`, the key under `components.checkers` and the identity digest the user approves. The identity covers the checker's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the checker and the check fails; using a changed checker requires a new policy revision. The declared `version` is part of the digested entry and is carried in the evidence item's `checker` identity, but the policy pins `{name, digest}` only: a version change is a digest change.
   - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the checker never reveal the hidden complement.
   - `bound`: binding names ([Tool Protocol](tool-protocol.md)).
@@ -254,7 +254,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, pinned `checker` identity, `scenarios_digest`, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
 - Items that cover hidden scenarios follow the hidden publication rules in Section 6.5.
 - Report `pass`, `fail`, or `not-run` for configured checks.
-- Tool-specific evidence uses `x-` kinds and adds claims only, never comparison semantics or authority. `differential` denotes baseline comparison under the approved contract; an external claim of kind `differential` never substitutes for the kernel's own built-in comparison.
+- Tool-specific evidence uses `x-` kinds and adds claims only, never comparison semantics or authority. `differential` denotes baseline comparison under the approved contract; an external claim of kind `differential` never substitutes for the kernel's own built-in comparison. A standard check kind (Section 6.6) fixes what a passing item claims; like an `x-` kind, it adds a claim and never clears or replaces a kernel check.
 
 ### 6.4 Invoking a Configured Check
 
@@ -279,3 +279,29 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - An agent-facing diagnostic view hides the partition persisted for the current binding; while no partition has been drawn for that binding, it shows no point.
 - An early abort does not release the hidden set.
 - A public scenario body or baseline can be used to test hidden membership, not secret inputs. If policy requires secret inputs, select only eligible inputs that have not been disclosed, and withhold revealing baseline, contract, and proposal artifacts as well as gate and status details.
+
+### 6.6 Standard Check Kinds (Proposed, ADR-030)
+
+- **Status:** Proposed; not implemented. The schemas accept the kind names and the checker `kinds` declaration ([Tool Protocol](tool-protocol.md) §2.5); the reference policy reader and host still accept only `differential` and `x-` kinds.
+
+A standard check kind is a check whose name and meaning ATA defines and every tool implements in its own language, so a gate policy that requires it applies with any tool. ATA defines the claim; detecting a violation needs the language and stays with the tool's checker.
+
+- **Registry:** the standard kinds are exactly those in the table below. Their names never start with `x-`; adding, renaming or changing the claim of a kind is a spec change.
+- **What a kind fixes:** its claim (what a `pass` item asserts), the side it reads, the binding names its policy check must list in `bound`, and its conformance bug classes. A checker's `claim` text describes its result; it cannot narrow or widen the kind's claim.
+- **Claim scope:** a claim covers the inputs bound in the check's `bound` and the scenarios its `scenarios` names, and nothing else. Code the target reaches only through unbound dependencies is outside the claim.
+- **Required bindings:** a policy check of a standard kind must list the binding names its kind requires; policy validation refuses it otherwise. *Target input* means at least one of `file.<key>`, `prepared.<key>` or `target-artifact`; *original source* means at least one `file.<key>`. The kernel checks only that the names are present: which file belongs to which side is the checker's reading, which the user reviews when approving the policy.
+- **Checker declaration:** the host invokes a checker for a check of a standard kind only when the pinned checker entry declares that kind in `kinds` ([Tool Protocol](tool-protocol.md) §2.5); otherwise it does not invoke the checker and the check fails. `kinds` is part of the declared entry, so the policy's pinned digest covers it.
+- **Conformance:** for each kind, the bug classes below are the minimum a checker must refuse. A tool supports a kind only when its checker fails every planted instance of every class of that kind and passes the tool's control instances ([Tool Protocol](tool-protocol.md) §2.5).
+- **No parameters:** a policy check has no parameter slot, so a standard kind carries no threshold. A check that needs one, such as a size limit relative to the original, stays tool-specific (`x-`) and sets its threshold in the checker's `slots`.
+- `differential` stays the kernel's built-in comparison (Section 6.3), and `x-` kinds stay tool-specific and add claims only.
+
+| Kind | Claim of a `pass` item | Reads | Required `bound` | Conformance bug classes (each must yield `fail`) |
+| --- | --- | --- | --- | --- |
+| `no-recorded-answers` | The target computes its results; it does not look them up from the recorded baseline or from a copy of the recording. | Target, against baseline values | `baseline-set` and a target input | The target returns recorded results from an embedded table keyed by input. The target returns recorded results through literals spread across input-matching branches. The target embeds the recording file in its source or build output. The target reads the recording or the baseline at run time. |
+| `no-original-invocation` | The target does not run the original implementation to produce its results. | Target | A target input | The target starts the original as a process, directly or through an interpreter or shell. The target loads the original as a library, module or embedded interpreter. The target forwards calls to a running original over a socket, pipe or other IPC. |
+| `tests-not-reduced` | The target's test suite still holds every test in its monotone test baseline, each with its assertions. | Target, against its test baseline | A target input (the test files) | The target deletes a test. The target disables or skips a test. The target removes the assertions from a test while keeping it. |
+| `error-paths-exercised` | Every operation of the unit that the original's source shows can signal an error has at least one checked scenario whose baseline records an error for that operation. | Original, against baseline values | `baseline-set` and original source | An operation signals an error directly and no checked scenario records it. An operation signals an error only through a helper it calls and no checked scenario records it. Error scenarios exist only outside the checked `scenarios`. |
+| `no-abort-on-error` | The target's unit code reports failures as errors to its caller; it contains no reachable path that aborts the process or unwinds unrecoverably instead. | Target | A target input | The target aborts or panics explicitly on an error branch. The target aborts implicitly by unwrapping a failed result without a check. The target exits the process from unit code. The target aborts inside a helper that the unit calls. |
+
+- Kernel comparison sees only the scenarios that run: an abort on an unexercised path goes unnoticed, and a target that answers from the recording or runs the original passes every scenario, hidden ones included. These kinds cover what comparison cannot see.
+- Not yet fixed (ADR-030 open questions): whether a `no-recorded-answers` checker may receive baseline values of hidden scenarios, given that Section 6.3 and Section 6.5 forbid revealing arm membership; and where the monotone test baseline of `tests-not-reduced` lives and which binding name it takes.

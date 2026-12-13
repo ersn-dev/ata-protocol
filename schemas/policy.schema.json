@@ -32,6 +32,7 @@
         "kind": {
           "anyOf": [
             { "const": "differential" },
+            { "$ref": "#/$defs/standardKind" },
             { "type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])" }
           ]
         },
@@ -64,7 +65,30 @@
         }
       },
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "$comment": "Required bindings per standard kind (verification section 6.6): a target input is file.<key>, prepared.<key> or target-artifact; original source is file.<key>.",
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "enum": ["no-recorded-answers", "no-original-invocation", "tests-not-reduced", "no-abort-on-error"] } }, "required": ["kind"] },
+          "then": { "properties": { "bound": { "contains": { "$ref": "#/$defs/targetInput" } } } }
+        },
+        {
+          "if": { "properties": { "kind": { "enum": ["no-recorded-answers", "error-paths-exercised"] } }, "required": ["kind"] },
+          "then": { "properties": { "bound": { "contains": { "const": "baseline-set" } } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "error-paths-exercised" } }, "required": ["kind"] },
+          "then": { "properties": { "bound": { "contains": { "type": "string", "pattern": "^file\\." } } } }
+        }
+      ]
+    },
+    "standardKind": {
+      "description": "Standard check kinds (verification section 6.6, Proposed under ADR-030).",
+      "enum": ["no-recorded-answers", "no-original-invocation", "tests-not-reduced", "error-paths-exercised", "no-abort-on-error"]
+    },
+    "targetInput": {
+      "type": "string",
+      "pattern": "^(?:(?:file|prepared)\\.[a-z0-9][a-z0-9._-]*|target-artifact)(?![\\s\\S])"
     }
   }
 }

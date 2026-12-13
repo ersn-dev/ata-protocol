@@ -39,6 +39,7 @@ Append-only decision log for ATA.
 | [ADR-027](#adr-027) | Migration contract | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-028](#adr-028) | Agent context envelope | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-029](#adr-029) | Gate policy, evidence items and held-out partition | Accepted | [verification.md](spec/verification.md), [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-030](#adr-030) | Standard check kinds and checker conformance | Proposed | [verification.md](spec/verification.md), [tool-protocol.md](spec/tool-protocol.md) |
 
 ## Decisions
 
@@ -251,3 +252,39 @@ Specifies user-approved gate policies (`urn:ata-protocol:schema:policy:0` via `s
 Revised 2026-12-11 ([#53](https://github.com/ersn-dev/ata-protocol/issues/53)): each policy check pins its verifier as `{name, digest}`, and a verifier's identity digest covers its declared configuration, so editing the agent-writable manifest cannot swap the verifier a check requires; a changed verifier needs a new policy revision. Rejects requiring the `manifest` binding (blocks every port-side manifest edit) and pinning verifiers in the session at `ata init` (a second approval path next to policies).
 
 Revised 2026-12-13 ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)): a pinned checker identity covers the checker's declared entry (command, slots, declared inputs, extensions) and its implementation files, not the bytes of its declared inputs. Those inputs are what the checker examines and target evidence binds them, so an approved checker stays approved while the target it checks changes. Rejects hashing input bytes into the identity, which would invalidate the gate policy on every target build.
+
+### <a id="adr-030"></a>ADR-030: Standard check kinds and checker conformance
+- **Status:** Proposed
+- **Spec:** [verification.md](spec/verification.md) §6.6, [tool-protocol.md](spec/tool-protocol.md) §2.5
+
+**Context.** A policy check's `kind` is `differential` or an `x-` kind ([ADR-029](#adr-029)), so every tool brings its own checks and a gate policy names one tool's checks; it does not carry over to another tool. [#107](https://github.com/ersn-dev/ata-protocol/issues/107) found that the ways a target can cheat do not depend on the language, while detecting them does: rust-anything v5.3.1's `gate` checks (`literals`, `spawns`/`runtime`, `tests`, `error cases`, `panics`) map onto five language-neutral claims, and its `selftest` shows that a check has to prove it works. Comparison alone cannot refuse a target that answers from the recording or runs the original per call, because such a target also passes the hidden scenarios.
+
+**Decision.**
+- ATA defines five standard check kinds; policy, evidence and checker-request `kind` become `differential`, a standard kind, or an `x-` kind. Each kind fixes its claim, the side it reads, the binding names its policy check must list in `bound`, and the bug classes its checker must refuse ([verification.md](spec/verification.md) §6.6):
+
+  | Kind | Reads | Required `bound` | From rust-anything |
+  | --- | --- | --- | --- |
+  | `no-recorded-answers` | Target, against baseline values | `baseline-set` and a target input | `literals`, the recording-include part of `runtime` |
+  | `no-original-invocation` | Target | A target input | `spawns`, `runtime` |
+  | `tests-not-reduced` | Target, against its test baseline | A target input | `tests`, `tests baseline` |
+  | `error-paths-exercised` | Original, against baseline values | `baseline-set` and original source | `error cases` |
+  | `no-abort-on-error` | Target | A target input | `panics` |
+
+- The names are #107's candidates, unchanged: each states the property a `pass` asserts, so a failing item reads as the violation.
+- A `components.checkers` entry declares the standard kinds it implements in `kinds`. The host refuses to invoke a checker for a check of a standard kind it does not declare, and the check fails. `kinds` is part of the declared entry, so the pinned checker digest covers it.
+- Checker conformance: a tool supports a kind only when its checker fails a planted instance of every bug class of that kind and passes the tool's control instances. The tool supplies the instances in its own language and repository; a host command runs them through the ordinary checker request and records the result against the checker identity and the case-set digest. The runner, its formats and its host command are not specified yet.
+- Kinds take no parameters, because a policy check has no parameter slot. `size` (rust-anything's 3× threshold) stays tool-specific as an `x-` kind with its threshold in the checker's `slots`.
+- Unchanged: `x-` kinds stay tool-specific and add claims only; `differential` stays the kernel's built-in comparison; no standard kind clears or replaces a kernel check.
+
+**Consequences.**
+- A gate policy that requires a standard kind applies to any tool whose checker declares it; the user still pins a concrete checker by `{name, digest}`.
+- Policy validation checks only that the required binding names are present, never which side a `file.<key>` belongs to; the user reviews that when approving the policy.
+- Until the conformance runner exists, a `kinds` declaration is a claim the user approves by pinning the checker, not proven conformance.
+- The vocabulary rests on one tool. [#97](https://github.com/ersn-dev/ata-protocol/issues/97) (a clean-room TS/Node → Go tool) and [#116](https://github.com/ersn-dev/ata-protocol/issues/116) (an external tool and a second own pair) must confirm that the claims and bug classes are language-neutral before this decision is accepted.
+- Rejected: keeping only `x-` kinds (policies stay per tool and ATA collects evidence without being a standard); a parameter slot for policy checks now (one kind needs it, and its threshold does not carry across languages); kernel-side detection (it needs the target language).
+
+**Open questions.**
+- Whether a `no-recorded-answers` checker may receive baseline values of hidden scenarios. It needs them to recognize recorded answers, but [verification.md](spec/verification.md) §6.3 and §6.5 forbid revealing arm membership, and a checker that receives values only for the visible arm would reveal it; one that receives none cannot detect answers recorded for hidden scenarios.
+- Where the monotone test baseline of `tests-not-reduced` lives: in a tool file bound as `file.<key>` (agent-writable unless the policy pins its digest), or in ATA's log, which then needs a record type and a binding name.
+- Whether a gate requires a current conformance result for a checker before a standard-kind check counts, and the format of conformance cases and results.
+- Out of scope for this decision: a standard loosening summary in the verdict and a shrink-only expected-failure list ([#107](https://github.com/ersn-dev/ata-protocol/issues/107) rows 6 and 7).

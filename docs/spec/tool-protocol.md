@@ -1,7 +1,7 @@
 # ATA Tool Protocol, Transports, and Agent Context
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-028
+- **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-028; Section 2.5 is Proposed under ADR-030
 
 This specification defines how external migration tools, drivers, and agent clients integrate with ATA. The shared manifest format, wire protocols, evidence binding rules, and agent context envelope are open-standard contracts; shipped runtime defaults, shortcuts, and templates are implementation capabilities addressed by command or path, never by names built into a single runtime.
 
@@ -32,7 +32,7 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
 | `operations` | Required `discover` and `prepare`; optional `context`. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). |
 | `components.drivers` | How to execute scenarios on `original` and `target`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields. |
-| `components.checkers` | Named component entries for additional checks. A checker cannot select scenarios, approve decisions, or issue verdicts. |
+| `components.checkers` | Named component entries for additional checks, each optionally declaring the standard check kinds it implements (`kinds`, Section 2.5). A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `original_files` | Optional map from binding names to project-relative paths of the original source files that make up the baseline revision. |
 | `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
 | `scenario_pools` | Required map from unit identifiers to the `files` binding name of each unit's scenario pool. A unit that `discover` returns must have a pool here. |
@@ -51,6 +51,7 @@ Entries under `components` carry `version`, `command`, `files`, optional `inputs
 - `command` is an argument vector (Section 2.4). Instead of spelling a path, an element may reference a binding of the component: `{"file": "<key>"}` names one of its `files` or input `files`, and `{"artifact": "<key>"}` one of its input `artifacts`. Only the target driver may reference an artifact: originals are recorded from source, and a checker's pinned identity would not cover an executable the session builds. The declared entry then contains no paths (Section 5.3).
 - The host passes the implementation files and declared inputs as `bindings`: separate `files`, `lock_files`, and `artifacts` maps from local keys to resolved absolute paths.
 - The host passes `slots` (or `{}` if omitted) unchanged.
+- A checker entry may also carry `kinds` (Section 2.5).
 
 ### 2.3 Naming, Envelopes, and Value Encoding
 
@@ -74,6 +75,19 @@ Entries under `components` carry `version`, `command`, `files`, optional `inputs
 - **Dependencies:** The tool manages its own environment and dependencies using its own package manager and lock files. ATA resolves nothing and installs nothing. Prerequisite checks (`required_commands`) verify command identity and availability; they do not verify file integrity.
 - **Line endings:** Manifests and wire messages carry no host-specific path or line-ending convention, so a single manifest serves every platform. Bound files are hashed as raw bytes: a checkout that converts line endings binds a different revision, so projects must fix the line endings of bound files (for example, via `.gitattributes`).
 - **Symbolic links:** A bound path may pass through or end in a symbolic link. The host resolves the manifest path lexically, passes that path, and hashes the bytes the link resolves to, so a linked file binds like a copy of it; a dangling link is a missing file. A checkout without symbolic link support (common on Windows) stores the link text as a plain file, which binds different bytes and fails explicitly.
+
+### 2.5 Standard Check Kinds and Checker Conformance (Proposed, ADR-030)
+
+- **Status:** Proposed; not implemented. The manifest schema accepts `kinds`; the reference host neither reads it nor runs conformance cases.
+
+A standard check kind ([Verification](verification.md) §6.6) has a claim ATA defines and a detection the tool implements in its own language.
+
+- **Declaration:** a `components.checkers` entry may carry `kinds`, an array of distinct standard kind names that the checker implements; omitting it declares none. `x-` kinds and `differential` are not declared.
+- **Enforcement:** the host invokes a checker for a policy check of a standard kind only when the entry declares that kind; otherwise it does not invoke the checker and the check fails. The request carries the kind as for any check ([Verification](verification.md) §6.4).
+- **Pinning:** `kinds` is part of the declared entry, so the checker identity digest (Section 5.3) covers it. Declaring or dropping a kind changes the digest, and a policy that pins the old digest needs a new revision.
+- **Conformance cases:** the tool supplies them, in its own repository, never in the migrated project or in this repository's `conformance/`. For each declared kind they contain at least one planted instance of every bug class the kind lists ([Verification](verification.md) §6.6), each naming its class, and at least one control instance: a faithful target the checker must pass. An instance consists of the files that take the place of the checker's declared inputs, plus the baseline values or test baseline the kind reads.
+- **Conformance runs:** a host command runs the checker once per instance through the ordinary checker request (Section 3.1 framing, [Verification](verification.md) §6.4) and records a result binding the checker identity, the kind, the canonical digest of the case set, and each instance's class and status. A checker supports a kind only when every planted instance yields `fail` and every control instance yields `pass`.
+- **Not yet specified:** the host command, the case-set and result formats, and whether a gate requires a current conformance result for a checker before a standard-kind check counts. Until then, `kinds` is a claim the user approves by pinning the checker's digest in a gate policy.
 
 ---
 

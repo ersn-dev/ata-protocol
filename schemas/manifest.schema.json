@@ -321,6 +321,20 @@
         },
         "slots": {
           "type": "object"
+        },
+        "kinds": {
+          "description": "Standard check kinds this checker implements (tool protocol section 2.5, Proposed under ADR-030). Part of the declared entry, so the checker identity digest covers it.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "no-recorded-answers",
+              "no-original-invocation",
+              "tests-not-reduced",
+              "error-paths-exercised",
+              "no-abort-on-error"
+            ]
+          }
         }
       },
       "patternProperties": {
