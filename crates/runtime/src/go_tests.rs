@@ -10,7 +10,6 @@ use ata_types::{
 };
 
 use super::*;
-use crate::tool_tests::PROCESS_TEST;
 
 const GO_TOOL: &str = "textkit-go";
 const PYO3_TOOL: &str = "textkit-pyo3";
@@ -250,7 +249,6 @@ fn textkit_go_port_gates_and_mutant_is_caught() {
         eprintln!("skipping textkit Go port: no `go` on PATH");
         return;
     }
-    let _serial = PROCESS_TEST.lock().unwrap();
     let install = Install::new();
     let rows = install.functions.len();
 

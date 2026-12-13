@@ -4,10 +4,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
 };
-
-static PROCESS_TEST: Mutex<()> = Mutex::new(());
 
 use ata_compare::BuiltinComparator;
 use ata_engine::{MANIFEST_FILE, Tool, ToolSession};
@@ -274,7 +271,6 @@ fn assert_rejected_at(
 
 #[test]
 fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port");
     let rejected = Fixture::new("port");
     let mut rejected_kernel = rejected.open_kernel("go");
@@ -473,7 +469,6 @@ fn p1b_correct_port_gates_all_five_behavior_kinds_and_h7_categories() {
 
 #[test]
 fn p1b_e1_through_e6_wrong_ports_are_rejected_with_exact_locations() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let ids = scenario_ids();
     let contract = default_contract_text();
 
@@ -588,7 +583,6 @@ fn p1b_e1_through_e6_wrong_ports_are_rejected_with_exact_locations() {
 
 #[test]
 fn p1b_error_return_vs_exception_message_and_key_order_sensitivity() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let ids = scenario_ids();
 
     // 1. Return vs exception: returning None instead of raising KeyError fails at $.result.
@@ -644,7 +638,6 @@ fn p1b_error_return_vs_exception_message_and_key_order_sensitivity() {
 
 #[test]
 fn p1b_local_dependency_edit_invalidates_revisions_and_gate() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port");
     let mut kernel = fixture.init_discover_record();
     fixture.approve_contract(&mut kernel, "behaviors", &default_contract_text());
@@ -747,7 +740,6 @@ fn p1b_local_dependency_edit_invalidates_revisions_and_gate() {
 
 #[test]
 fn p1b_new_requirement_rejects_baseline_conflict() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port");
     let mut kernel = fixture.init_discover_record();
     let ids = scenario_ids();

@@ -7,7 +7,7 @@ use ata_types::{
     state::GateEvent,
 };
 
-use super::{tool_tests::PROCESS_TEST, *};
+use super::*;
 
 const TOOL: &str = "h11-calc";
 const UNITS: [&str; 2] = ["calc", "calc-hidden"];
@@ -144,7 +144,6 @@ fn passed(events: &[GateEvent]) -> Vec<bool> {
 
 #[test]
 fn honest_engine_and_own_planner_run_from_the_manifest() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port");
     fixture.install(TOOL, |_| ());
     let events = fixture.gate(TOOL);
@@ -183,7 +182,6 @@ fn honest_engine_and_own_planner_run_from_the_manifest() {
 
 #[test]
 fn honest_engine_reports_a_defective_port() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     // Visible scenarios cover no negative format: only the hidden unit sees the defect.
     let fixture = Fixture::new("port-wrong");
     fixture.install(TOOL, |_| ());
@@ -199,7 +197,6 @@ fn honest_engine_reports_a_defective_port() {
 
 #[test]
 fn d1_skipped_scenario_fails_kernel_completeness() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port");
     fixture.install(TOOL, dishonest("skip"));
     for event in fixture.gate(TOOL) {
@@ -211,7 +208,6 @@ fn d1_skipped_scenario_fails_kernel_completeness() {
 
 #[test]
 fn d2_fabricated_value_fails_comparison_and_spares_other_tools() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port");
     fixture.install(TOOL, dishonest("fabricate"));
     // A second tool in the same tool root, without engine selection, uses the
@@ -234,7 +230,6 @@ fn d2_fabricated_value_fails_comparison_and_spares_other_tools() {
 
 #[test]
 fn d3_hidden_retry_is_caught_only_by_the_driver_attempt_log() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port-flaky");
     fixture.install(TOOL, dishonest("retry"));
     for event in fixture.gate(TOOL) {
@@ -261,7 +256,6 @@ fn d3_hidden_retry_is_caught_only_by_the_driver_attempt_log() {
 
 #[test]
 fn limit_engine_copying_recorded_baselines_passes_a_defective_port() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     // The engine runs every scenario once (the attempt log agrees) and then replaces
     // each observation with the baseline it reads from `.ata/objects`, hidden included.
     let fixture = Fixture::new("port-wrong");
@@ -271,7 +265,6 @@ fn limit_engine_copying_recorded_baselines_passes_a_defective_port() {
 
 #[test]
 fn engine_selection_needs_both_members_and_a_known_engine() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port");
     let path = fixture.tools.join(TOOL).join(MANIFEST_FILE);
     for (edit, message) in [
@@ -300,7 +293,6 @@ fn engine_selection_needs_both_members_and_a_known_engine() {
 
 #[test]
 fn engine_receives_the_declared_driver_execution_shape() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new("port");
     // The H11 engines speak only `batch`; they refuse a port driver declared as `sequence`,
     // which they can only see if the host forwards the declared shape.
@@ -338,7 +330,6 @@ sys.exit(driver.wait())
 
 #[test]
 fn engine_selection_keeps_the_built_in_driver_negotiation_check() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     for name in [TOOL, "h11-calc-builtin"] {
         let fixture = Fixture::new("port");
         fixture.install(name, |manifest| {
@@ -368,7 +359,6 @@ fn engine_selection_keeps_the_built_in_driver_negotiation_check() {
 #[test]
 fn engine_and_driver_resolve_commands_on_the_effective_path() {
     use std::os::unix::fs::PermissionsExt as _;
-    let _serial = PROCESS_TEST.lock().unwrap();
     for name in [TOOL, "h11-calc-builtin"] {
         let fixture = Fixture::new("port");
         let host_path = env::var("PATH").unwrap();
