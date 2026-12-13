@@ -1,49 +1,22 @@
-package main
+package textkit
 
 import (
-	"bufio"
-	"bytes"
-	"errors"
 	"fmt"
-	"io"
-	"os"
 	"strings"
 )
 
-func main() {
-	in := bufio.NewReader(os.Stdin)
-	out := bufio.NewWriter(os.Stdout)
-	for {
-		line, err := in.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
-			out.WriteString(handle(line))
-			out.WriteByte('\n')
-			if ferr := out.Flush(); ferr != nil {
-				fmt.Fprintln(os.Stderr, "textkit-target:", ferr)
-				os.Exit(1)
-			}
-		}
-		if errors.Is(err, io.EOF) {
-			return
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "textkit-target:", err)
-			os.Exit(1)
-		}
-	}
+// Call answers one call request (`{"fn", "args", "kwargs"}`) with its reply object: the
+// interface the textkit-go driver links against.
+func Call(request []byte) []byte {
+	reply, _ := eval(request)
+	return []byte(reply)
 }
 
 func failure(format string, args ...any) string {
 	return jsonText(obj("failure", fmt.Sprintf(format, args...)))
 }
 
-// handle answers one dispatch request line.
-func handle(line []byte) string {
-	reply, _ := eval(line)
-	return reply
-}
-
-// eval answers one dispatch request line and returns any raised *pyErr.
+// eval answers one call request and returns any raised *pyErr.
 func eval(line []byte) (string, *pyErr) {
 	v, err := parseJSON(line)
 	if err != nil {
@@ -108,7 +81,7 @@ func eval(line []byte) (string, *pyErr) {
 	}
 	var reply *jsonObj
 	if perr != nil {
-		reply = obj("error", obj("native", "*main.pyErr", "message", perr.message))
+		reply = obj("error", obj("native", "*textkit.pyErr", "message", perr.message))
 	} else {
 		reply = obj("ok", toJSON(encode(result)))
 	}

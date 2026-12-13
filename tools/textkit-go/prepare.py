@@ -1,4 +1,4 @@
-"""Build the staged Go target module into the dispatch binary the Go driver runs."""
+"""Link the tool's Go driver with the staged Go target module into the target driver executable."""
 
 import json
 import os
@@ -21,8 +21,14 @@ def prepare(session):
     if not (module / "go.mod").is_file():
         return error("missing_artifacts", f"stage the Go target module with go.mod in {module}")
 
+    # The build links three modules: the tool's `build` (main) and `driver`, both bound files,
+    # and the staged target. An explicit go.work names exactly these, never an enclosing one.
+    tool = Path.cwd()
+    work = out / "bin" / "go.work"
+    modules = [tool / "build", tool / "driver", module]
+    uses = "".join(f"\t{json.dumps(path.as_posix())}\n" for path in modules)
     # -buildvcs=false: VCS stamps would change the bound binary's digest on every commit.
-    command = ["go", "-C", str(module), "build", "-trimpath", "-buildvcs=false"]
+    command = ["go", "-C", str(tool / "build"), "build", "-trimpath", "-buildvcs=false"]
     tags_file = module / "build-tags"
     try:
         tags = tags_file.read_text(encoding="utf-8").strip() if tags_file.is_file() else ""
@@ -33,15 +39,16 @@ def prepare(session):
     if tags:
         command += ["-tags", tags]
 
-    name = "textkit-target.exe" if os.name == "nt" else "textkit-target"
+    name = "textkit-driver.exe" if os.name == "nt" else "textkit-driver"
     binary = Path("bin") / name
     try:
-        (out / "bin").mkdir(exist_ok=True)
+        work.parent.mkdir(exist_ok=True)
+        work.write_text(f"go 1.22\n\nuse (\n{uses})\n", encoding="utf-8")
         result = subprocess.run(
             command + ["-o", str(out / binary), "."],
             stdin=subprocess.DEVNULL,
-            # The build reads only the staged module, never an enclosing workspace or GOFLAGS.
-            env={**os.environ, "GOFLAGS": "", "GOWORK": "off", "GOTOOLCHAIN": "local"},
+            # The build reads only these modules, never GOFLAGS or another toolchain.
+            env={**os.environ, "GOFLAGS": "", "GOWORK": str(work), "GOTOOLCHAIN": "local"},
             capture_output=True,
             text=True,
         )
@@ -49,7 +56,7 @@ def prepare(session):
         return error("build_failed", f"go build: {exc}")
     if result.returncode != 0:
         return error("build_failed", f"go build exited {result.returncode}: {result.stderr.strip()}")
-    return {"ok": {"artifacts": {"target": binary.as_posix()}, "target_artifact": "target"}}
+    return {"ok": {"artifacts": {"driver": binary.as_posix()}, "target_artifact": "driver"}}
 
 
 request = json.load(sys.stdin)

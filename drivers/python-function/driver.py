@@ -457,8 +457,11 @@ def _claim_channel():
 
 
 def main():
-    if sys.path and os.path.abspath(sys.path[0] or os.curdir) == _HERE:
-        del sys.path[0]  # the program must not import driver internals (`codecs` would shadow)
+    # The program must not import driver internals (`codecs` would shadow). Python puts the
+    # script's directory with symlinks resolved first, so a symlinked (vendored) driver works too.
+    script_dir = os.path.dirname(os.path.realpath(__file__))
+    if sys.path and os.path.realpath(sys.path[0] or os.curdir) == script_dir:
+        del sys.path[0]
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))  # ADR-015 nesting floor: 1024
     sys.set_int_max_str_digits(0)  # `$int` has no bound; nor may the Python version or env add one
     rpc_in, rpc_out = _claim_channel()

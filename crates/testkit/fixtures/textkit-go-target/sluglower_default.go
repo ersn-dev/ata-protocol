@@ -1,6 +1,6 @@
 //go:build !mutant_m04
 
-package main
+package textkit
 
 // slugLower is `str.lower()` in slugify.
 func slugLower(s string) string { return pyLower(s) }

@@ -1,6 +1,6 @@
 //go:build mutant_m04
 
-package main
+package textkit
 
 import "strings"
 

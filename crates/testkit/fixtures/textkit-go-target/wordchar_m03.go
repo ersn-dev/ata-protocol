@@ -1,6 +1,6 @@
 //go:build mutant_m03
 
-package main
+package textkit
 
 // M03: `\w` as Go regexp has it, ASCII only.
 func isWordChar(r rune) bool {

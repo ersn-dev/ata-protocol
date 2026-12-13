@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     env::split_paths,
     ffi::OsStr,
     fs,
@@ -125,6 +126,8 @@ pub(crate) fn json_digest(json: &Json) -> Result<String, String> {
 enum Argument {
     Text(String),
     File(PathBuf),
+    /// A prepared artifact by key, resolved after `prepare`.
+    Artifact(String),
 }
 
 enum Executable {
@@ -132,8 +135,73 @@ enum Executable {
     Name(String),
     /// A bound file.
     File(PathBuf),
+    /// A prepared artifact by key, launched directly (target driver only).
+    Artifact(String),
     /// The reserved executable `ata`: the host itself (tool protocol §2.4).
     Host,
+}
+
+/// What a command may name (tool protocol §2.4): its component's bound files, by key or by
+/// manifest path, and, for the target driver, its input artifacts by key.
+pub(crate) struct Scope<'a> {
+    /// File bindings the command may reference as `{"file": key}` or spell as a path.
+    pub(crate) files: Vec<(&'a str, &'a PathBuf)>,
+    /// Further bound paths the command may spell but not reference (an operation's lock files).
+    pub(crate) paths: Vec<&'a PathBuf>,
+    /// Input artifact keys the command may reference as `{"artifact": key}`; `None` where no
+    /// prepared artifact can be referenced (everything but the target driver).
+    pub(crate) artifacts: Option<&'a BTreeSet<String>>,
+}
+
+impl Scope<'_> {
+    fn bound(&self, path: &Path) -> bool {
+        self.paths().any(|file| file == path)
+    }
+
+    fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.files
+            .iter()
+            .map(|(_, path)| *path)
+            .chain(self.paths.iter().copied())
+    }
+
+    fn file(&self, key: &str) -> Result<PathBuf, String> {
+        self.files
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map(|(_, path)| (*path).clone())
+            .ok_or_else(|| format!("command file reference {key:?} names no file of this command"))
+    }
+
+    fn artifact(&self, key: &str) -> Result<String, String> {
+        match self.artifacts {
+            None => Err(format!(
+                "command artifact reference {key:?}: only the target driver can reference a prepared artifact"
+            )),
+            Some(artifacts) if artifacts.contains(key) => Ok(key.to_owned()),
+            Some(_) => Err(format!(
+                "command artifact reference {key:?} names no input artifact of this driver"
+            )),
+        }
+    }
+}
+
+/// An argv element `{"file": key}` or `{"artifact": key}`.
+enum Reference<'a> {
+    File(&'a str),
+    Artifact(&'a str),
+}
+
+fn reference(value: &Json) -> Result<Reference<'_>, String> {
+    let shape = || "a command reference is exactly {\"file\": key} or {\"artifact\": key}".into();
+    let object = value.as_object().filter(|object| object.len() == 1);
+    let (kind, key) = object.and_then(|o| o.iter().next()).ok_or_else(shape)?;
+    let key = key.as_str().filter(|key| is_name(key)).ok_or_else(shape)?;
+    match kind.as_str() {
+        "file" => Ok(Reference::File(key)),
+        "artifact" => Ok(Reference::Artifact(key)),
+        _ => Err(shape()),
+    }
 }
 
 pub(crate) struct Argv {
@@ -142,41 +210,59 @@ pub(crate) struct Argv {
 }
 
 impl Argv {
-    pub(crate) fn read<'a>(
-        json: &Json,
-        directory: &Path,
-        files: impl Iterator<Item = &'a PathBuf> + Clone,
-    ) -> Result<Self, String> {
+    pub(crate) fn read(json: &Json, directory: &Path, scope: &Scope<'_>) -> Result<Self, String> {
         let (executable, arguments) = list(json, "command")?
             .split_first()
             .ok_or("command must have an executable")?;
-        let executable = text(executable, "command executable")?;
-        let has_slash = executable.contains('/');
-        if !portable(executable, has_slash) || extension(Path::new(executable), &["bat", "cmd"]) {
-            return Err(format!("invalid command executable {executable:?}"));
-        }
-        let bound = |path: &Path| files.clone().any(|file| file == path);
         let file_argument = |arg: &str, path: PathBuf| {
-            if bound(&path) {
+            if scope.bound(&path) {
                 Ok(path)
             } else {
                 Err(format!("command path {arg:?} has no file binding"))
             }
         };
-        let executable = if executable == crate::host_command::NAME {
-            Executable::Host
-        } else if has_slash {
-            Executable::File(file_argument(
-                executable,
-                manifest_path(directory, executable)?,
-            )?)
+        let launchable = |path: PathBuf| {
+            if extension(&path, &["bat", "cmd"]) {
+                Err(format!("invalid command executable {}", path.display()))
+            } else {
+                Ok(Executable::File(path))
+            }
+        };
+        let executable = if executable.is_object() {
+            match reference(executable)? {
+                Reference::File(key) => launchable(scope.file(key)?)?,
+                Reference::Artifact(key) => Executable::Artifact(scope.artifact(key)?),
+            }
         } else {
-            Executable::Name(executable.to_owned())
+            let executable = text(executable, "command executable")?;
+            let has_slash = executable.contains('/');
+            if !portable(executable, has_slash) || extension(Path::new(executable), &["bat", "cmd"])
+            {
+                return Err(format!("invalid command executable {executable:?}"));
+            }
+            if executable == crate::host_command::NAME {
+                Executable::Host
+            } else if has_slash {
+                Executable::File(file_argument(
+                    executable,
+                    manifest_path(directory, executable)?,
+                )?)
+            } else {
+                Executable::Name(executable.to_owned())
+            }
         };
         let arguments = arguments
             .iter()
             .map(|value| {
-                let arg = value.as_str().ok_or("command arguments must be strings")?;
+                if value.is_object() {
+                    return match reference(value)? {
+                        Reference::File(key) => scope.file(key).map(Argument::File),
+                        Reference::Artifact(key) => scope.artifact(key).map(Argument::Artifact),
+                    };
+                }
+                let arg = value
+                    .as_str()
+                    .ok_or("command arguments must be strings or references")?;
                 if arg.contains('\0') {
                     return Err("command cannot contain NUL".into());
                 }
@@ -186,7 +272,7 @@ impl Argv {
                     return file_argument(arg, manifest_path(directory, arg)?).map(Argument::File);
                 }
                 if portable(arg, false)
-                    && let Some(path) = files.clone().find(|path| {
+                    && let Some(path) = scope.paths().find(|path| {
                         path.strip_prefix(directory)
                             .is_ok_and(|relative| relative == Path::new(arg))
                     })
@@ -208,13 +294,33 @@ impl Argv {
     }
 
     /// The process for this command. `host` is the host executable, required only when the
-    /// command names the host; `search` is never consulted for it.
+    /// command names the host; `search` is never consulted for it. `artifacts` maps input
+    /// artifact keys to their resolved paths (`bindings.artifacts`), required only when the
+    /// command references a prepared artifact.
     pub(crate) fn command(
         &self,
         directory: &Path,
         search: &OsStr,
         host: Option<&Path>,
+        artifacts: Option<&Fields>,
     ) -> Result<Command, String> {
+        let artifact = |key: &str| {
+            artifacts
+                .and_then(|artifacts| artifacts.get(key))
+                .and_then(Json::as_str)
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("command artifact {key:?} is not resolved"))
+        };
+        let launch = |path: PathBuf| {
+            if executable(&path) && !extension(&path, &["bat", "cmd"]) {
+                Ok(Command::new(path))
+            } else {
+                Err(format!(
+                    "command executable {} is not executable",
+                    path.display()
+                ))
+            }
+        };
         let mut command = match &self.executable {
             Executable::Host => {
                 let path = host.ok_or("host command without a host executable")?;
@@ -223,25 +329,23 @@ impl Argv {
                 }
                 Command::new(path)
             }
-            Executable::File(path) if executable(path) => Command::new(path),
-            Executable::File(path) => {
-                return Err(format!(
-                    "command executable {} is not executable",
-                    path.display()
-                ));
-            }
+            Executable::File(path) => launch(path.clone())?,
+            Executable::Artifact(key) => launch(artifact(key)?)?,
             Executable::Name(name) => Command::new(search_path(name, search)?),
         };
         for argument in &self.arguments {
-            match argument {
-                Argument::Text(arg) => command.arg(arg),
-                Argument::File(path) => {
-                    if !path.is_file() {
-                        return Err(format!("command file {} is missing", path.display()));
-                    }
-                    command.arg(path)
+            let path = match argument {
+                Argument::Text(arg) => {
+                    command.arg(arg);
+                    continue;
                 }
+                Argument::File(path) => path.clone(),
+                Argument::Artifact(key) => artifact(key)?,
             };
+            if !path.is_file() {
+                return Err(format!("command file {} is missing", path.display()));
+            }
+            command.arg(path);
         }
         command
             .current_dir(directory)
@@ -292,17 +396,70 @@ mod tests {
 
     use ata_types::json::serde_json::json;
 
-    use super::Argv;
+    use super::{Argv, Scope};
 
     #[test]
     fn file_arguments_follow_path_shape_not_file_suffix() {
         let directory = Path::new("/tool");
-        let unbound: [PathBuf; 0] = [];
+        let unbound = Scope {
+            files: Vec::new(),
+            paths: Vec::new(),
+            artifacts: None,
+        };
         // A bare argument with a script suffix is ordinary text unless a file binds it.
-        assert!(Argv::read(&json!(["run", "script.py"]), directory, unbound.iter()).is_ok());
-        let err = Argv::read(&json!(["run", "lib/script.py"]), directory, unbound.iter())
+        assert!(Argv::read(&json!(["run", "script.py"]), directory, &unbound).is_ok());
+        let err = Argv::read(&json!(["run", "lib/script.py"]), directory, &unbound)
             .err()
             .expect("unbound path argument");
         assert!(err.contains("has no file binding"), "{err}");
+    }
+
+    #[test]
+    fn references_name_only_what_the_command_binds() {
+        let directory = Path::new("/tool");
+        let driver = PathBuf::from("/tool/vendor/driver.py");
+        let lock = PathBuf::from("/tool/deps.lock");
+        let artifacts = ["driver".to_owned()].into();
+        let scope = |artifacts| Scope {
+            files: vec![("driver", &driver)],
+            paths: vec![&lock],
+            artifacts,
+        };
+        let read = |command, artifacts| {
+            Argv::read(&command, directory, &scope(artifacts))
+                .map(drop)
+                .err()
+                .unwrap_or_default()
+        };
+        assert_eq!(read(json!(["python3", {"file": "driver"}]), None), "");
+        assert_eq!(
+            read(json!([{"artifact": "driver"}, "-v"]), Some(&artifacts)),
+            ""
+        );
+        for (command, artifacts, expected) in [
+            (json!(["python3", {"file": "deps"}]), None, "names no file"),
+            (json!([{"file": "other"}]), None, "names no file"),
+            (
+                json!([{"artifact": "driver"}]),
+                None,
+                "only the target driver",
+            ),
+            (
+                json!(["run", {"artifact": "lib"}]),
+                Some(&artifacts),
+                "names no input artifact",
+            ),
+            (
+                json!([{"file": "driver", "artifact": "driver"}]),
+                None,
+                "exactly",
+            ),
+            (json!([{"path": "driver"}]), None, "exactly"),
+            (json!([{"file": "Driver"}]), None, "exactly"),
+            (json!(["run", 1]), None, "must be strings or references"),
+        ] {
+            let err = read(command.clone(), artifacts);
+            assert!(err.contains(expected), "{command}: {err}");
+        }
     }
 }

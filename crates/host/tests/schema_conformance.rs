@@ -53,3 +53,36 @@ fn manifest_schema_refuses_unknown_members_and_the_draft_identifier() {
         assert!(!validator.is_valid(&manifest), "{member}");
     }
 }
+
+#[test]
+fn manifest_schema_admits_file_references_everywhere_and_artifacts_in_drivers_only() {
+    let validator = validator();
+    let calc = parse_strict(
+        &fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let with = |pointer: &str, command| {
+        let mut manifest = calc.clone();
+        *manifest.pointer_mut(pointer).unwrap() = command;
+        validator.is_valid(&manifest)
+    };
+    let operation = "/operations/discover/command";
+    let driver = "/components/drivers/target/command";
+    assert!(with(operation, json!(["python3", {"file": "discover"}])));
+    assert!(with(
+        driver,
+        json!([{"artifact": "driver"}, {"file": "pool"}])
+    ));
+    for (pointer, command) in [
+        (operation, json!([{"artifact": "driver"}])),
+        (driver, json!([{"file": "a", "artifact": "b"}])),
+        (driver, json!([{"path": "driver.py"}])),
+        (driver, json!([{"file": "Not-A-Name"}])),
+        (driver, json!([{}])),
+    ] {
+        assert!(!with(pointer, command.clone()), "{pointer}: {command}");
+    }
+}

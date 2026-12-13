@@ -12,7 +12,7 @@
         "name": "python-function",
         "version": "0.1.0",
         "execution": "batch",
-        "command": ["python3", "../../drivers/python-function/driver.py"],
+        "command": ["python3", {"file": "python-function"}],
         "files": ["python-function", "default-codec"],
         "slots": {"module": "calc", "import_root": "src", "observations": ["result", "args_after", "stdout", "x-kwargs-after"]},
         "x-env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -21,7 +21,7 @@
         "name": "python-function",
         "version": "0.1.0",
         "execution": "batch",
-        "command": ["python3", "../../drivers/python-function/driver.py"],
+        "command": ["python3", {"file": "python-function"}],
         "files": ["python-function", "default-codec"],
         "slots": {"module": "calc", "import_root": "calc", "observations": ["result", "args_after", "stdout", "x-kwargs-after"]},
         "x-env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -31,8 +31,8 @@
   "files": {
     "discover": "discover.py",
     "prepare": "prepare.py",
-    "python-function": "../../drivers/python-function/driver.py",
-    "default-codec": "../../drivers/python-function/codecs/default.py",
+    "python-function": "vendor/python-function/driver.py",
+    "default-codec": "vendor/python-function/codecs/default.py",
     "calc-pool": "pools/calc.jsonl",
     "calc-hidden-pool": "pools/calc-hidden.jsonl"
   },

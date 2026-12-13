@@ -1,6 +1,6 @@
 //go:build mutant_m02
 
-package main
+package textkit
 
 import "golang.org/x/text/unicode/norm"
 

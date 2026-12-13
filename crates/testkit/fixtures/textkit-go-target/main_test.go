@@ -1,6 +1,6 @@
 //go:build !mutant_m01 && !mutant_m02 && !mutant_m03 && !mutant_m04 && !mutant_m05 && !mutant_m06 && !mutant_m07 && !mutant_m08 && !mutant_m09 && !mutant_m10 && !mutant_m11 && !mutant_m12
 
-package main
+package textkit
 
 import (
 	"strings"
@@ -108,7 +108,7 @@ func TestPythonSemantics(t *testing.T) {
 
 // The driver records the arguments as the program left them, omitted markers included.
 func TestArgsAfterEchoesInput(t *testing.T) {
-	reply := handle([]byte(`{"fn":"slugify","args":["x",{"$x-rust-anything-undefined":true}],"kwargs":{"$map":[["max_length",{"$int":"5"}]]}}`))
+	reply := string(Call([]byte(`{"fn":"slugify","args":["x",{"$x-rust-anything-undefined":true}],"kwargs":{"$map":[["max_length",{"$int":"5"}]]}}`)))
 	want := `{"ok":"x","args_after":["x",{"$x-rust-anything-undefined":true}],"kwargs_after":{"$map":[["max_length",5]]},"stdout":""}`
 	if reply != want {
 		t.Errorf("got  %s\nwant %s", reply, want)

@@ -28,24 +28,36 @@ fn checkout() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Copy a directory tree without Python caches, tests, or the repository's `vendor` links.
 fn copy_tree(source: &Path, target: &Path) {
     fs::create_dir_all(target).unwrap();
     for entry in fs::read_dir(source).unwrap() {
         let entry = entry.unwrap();
         let path = entry.path();
+        if ["__pycache__", "tests", "vendor"].contains(&entry.file_name().to_str().unwrap()) {
+            continue;
+        }
         if entry.file_type().unwrap().is_dir() {
-            if entry.file_name() != "__pycache__" && entry.file_name() != "tests" {
-                copy_tree(&path, &target.join(entry.file_name()));
-            }
+            copy_tree(&path, &target.join(entry.file_name()));
         } else {
             fs::copy(&path, target.join(entry.file_name())).unwrap();
         }
     }
 }
 
+/// How an installed tool vendors the shared Python driver under `vendor/python-function`.
+#[derive(Clone, Copy)]
+enum Vendor {
+    /// A copy inside the tool directory.
+    Copy,
+    /// A symlink to one shared copy outside the tool root.
+    #[cfg(unix)]
+    Symlink,
+}
+
 impl Fixture {
-    /// A project with the calc original, the given target variant staged in the workspace, and
-    /// the tool installed next to a copy of the Python driver (as `../../drivers`).
+    /// A project with the calc original and the given target variant staged in the workspace.
+    /// No shared driver sits next to the tool root: each installed tool vendors its own.
     fn new(variant: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
@@ -55,10 +67,6 @@ impl Fixture {
             &source.join(format!("project/{variant}")),
             &root.join("migrated/calc"),
         );
-        copy_tree(
-            &checkout().join("drivers/python-function"),
-            &temp.path().join("drivers/python-function"),
-        );
         Self {
             root,
             tools: temp.path().join("tools"),
@@ -67,10 +75,29 @@ impl Fixture {
         }
     }
 
-    /// Install the tool under `name`, letting `edit` change only its manifest.
+    /// Install the tool under `name` with a vendored copy of the driver, letting `edit` change
+    /// only its manifest.
     fn install(&self, name: &str, edit: impl FnOnce(&mut Json)) {
+        self.install_vendored(name, Vendor::Copy, edit);
+    }
+
+    fn install_vendored(&self, name: &str, vendor: Vendor, edit: impl FnOnce(&mut Json)) {
         let directory = self.tools.join(name);
         copy_tree(&checkout().join("tools").join(TOOL), &directory);
+        let driver = checkout().join("drivers/python-function");
+        let vendored = directory.join("vendor/python-function");
+        match vendor {
+            Vendor::Copy => copy_tree(&driver, &vendored),
+            #[cfg(unix)]
+            Vendor::Symlink => {
+                let shared = self._temp.path().join("shared/python-function");
+                if !shared.exists() {
+                    copy_tree(&driver, &shared);
+                }
+                fs::create_dir_all(vendored.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink(shared, vendored).unwrap();
+            }
+        }
         let path = directory.join(MANIFEST_FILE);
         let mut manifest = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
         manifest["name"] = json!(name);
@@ -138,7 +165,7 @@ fn dishonest(behaviour: &str) -> impl FnOnce(&mut Json) {
             "python3",
             "drivers/dishonest.py",
             behaviour,
-            "../../drivers/python-function/driver.py"
+            {"file": "python-function"}
         ]);
         target["files"] = json!(["dishonest-driver", "python-function", "default-codec"]);
     }
@@ -158,6 +185,23 @@ fn honest_drivers_gate_a_correct_target() {
     fixture.install(TOOL, |_| ());
     let events = fixture.gate(TOOL);
     assert_eq!(passed(&events), [true, true], "{}", reasons(&events[0]));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_driver_binds_the_same_revisions_as_a_copy() {
+    let gate = |vendor| {
+        let fixture = Fixture::new("target");
+        fixture.install_vendored(TOOL, vendor, |_| ());
+        fixture.gate(TOOL)
+    };
+    let (copied, linked) = (gate(Vendor::Copy), gate(Vendor::Symlink));
+    assert_eq!(passed(&linked), [true, true], "{}", reasons(&linked[0]));
+    // Bindings hash file bytes by key, so a symlink and a copy bind the same revisions.
+    for (copied, linked) in copied.iter().zip(&linked) {
+        assert_eq!(copied.original_revision, linked.original_revision);
+        assert_eq!(copied.target_revision, linked.target_revision);
+    }
 }
 
 #[test]
@@ -215,7 +259,7 @@ fn limit_driver_copying_recorded_baselines_passes_a_defective_target() {
 /// Target driver proxy that forwards everything but omits the declared `result` capability.
 const SHADY_DRIVER: &str = r#"
 import json, subprocess, sys
-driver = subprocess.Popen([sys.executable, "../../drivers/python-function/driver.py"],
+driver = subprocess.Popen([sys.executable, "vendor/python-function/driver.py"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 for line in sys.stdin.buffer:
     driver.stdin.write(line)

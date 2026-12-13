@@ -1,8 +1,9 @@
-// Command textkit-target is a Go target implementation of textkit's `words.py` (`slugify`, `word_counts`,
-// `chunk`, `page_count`, `mean`) behind the textkit-go dispatch protocol: one JSON request per
-// stdin line (`{"fn", "args", "kwargs"}`, ADR-015 values with rust-anything omitted-argument
-// markers), one reply per stdout line (`ok` or `error` with `args_after`, `kwargs_after` and
-// `stdout`, or `failure`). EOF on stdin ends the process.
+// Package textkit is a Go target implementation of textkit's `words.py` (`slugify`, `word_counts`,
+// `chunk`, `page_count`, `mean`) behind the call interface the textkit-go driver links against:
+// Call takes one JSON request (`{"fn", "args", "kwargs"}`, ADR-015 values with rust-anything
+// omitted-argument markers) and returns one JSON reply (`ok` or `error` with `args_after`,
+// `kwargs_after` and `stdout`, or `failure`). `prepare` links it with the driver into one
+// executable; the package never touches stdin or stdout.
 //
 // The target keeps the Python calling convention of the original: arguments bind like a CPython
 // call, with the rust-anything `call_args` rule for omitted arguments; ints are unbounded
@@ -32,4 +33,4 @@
 //	M10  page_count   int `//` truncates instead of flooring (floordiv_m10.go)     yes
 //	M11  page_count   int math through float64, wrong past 2^53 (pagecount_m11.go) yes
 //	M12  chunk        size <= 0 returns [] instead of raising (chunkguard_m12.go) yes
-package main
+package textkit

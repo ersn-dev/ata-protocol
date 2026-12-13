@@ -412,7 +412,7 @@ fn execute(
             }
         }
     }
-    let mut client = Client::start(&mut manifest.command(driver)?)?;
+    let mut client = Client::start(&mut manifest.command(driver, &bindings)?)?;
     client.initialize(
         side,
         root,

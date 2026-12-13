@@ -1,4 +1,4 @@
-package main
+package driver
 
 import (
 	"fmt"
@@ -190,7 +190,7 @@ func mapEntries(n *node) ([]*node, bool) {
 	return nil, false
 }
 
-// targetRequest is the dispatch request line for c (brief: "Dispatch protocol").
+// targetRequest is the call request for c: `{"fn", "args", "kwargs"}` with verbatim values.
 func targetRequest(c call) []byte {
 	b := append([]byte(`{"fn":`), appendString(nil, c.fn)...)
 	b = append(b, `,"args":[`...)
@@ -211,5 +211,5 @@ func targetRequest(c call) []byte {
 		b = append(b, entry.items[1].raw...)
 		b = append(b, ']')
 	}
-	return append(b, "]}}\n"...)
+	return append(b, "]}}"...)
 }

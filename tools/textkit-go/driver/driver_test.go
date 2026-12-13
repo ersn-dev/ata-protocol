@@ -1,95 +1,68 @@
-package main
+package driver
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
 
-const fakeTargetEnv = "GO_DISPATCH_FAKE_TARGET"
-
-func TestMain(m *testing.M) {
-	if os.Getenv(fakeTargetEnv) == "1" {
-		os.Exit(fakeTarget())
+// fakeCall is a tiny target Call: the request's fn picks the reply.
+func fakeCall(request []byte) []byte {
+	req, err := parseJSON(request)
+	if err != nil {
+		panic(err)
 	}
-	os.Exit(m.Run())
-}
-
-// fakeTarget is a tiny dispatch-protocol binary: the request's fn picks the reply.
-func fakeTarget() int {
-	in, out := bufio.NewReader(os.Stdin), bufio.NewWriter(os.Stdout)
-	for {
-		line, err := in.ReadBytes('\n')
-		if err != nil {
-			return 0
-		}
-		req, err := parseJSON(line)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "fake target:", err)
-			return 2
-		}
-		args, kwargs := string(req.member("args").raw), string(req.member("kwargs").raw)
-		var reply string
-		switch fn := req.member("fn").s; fn {
-		case "echo":
-			reply = fmt.Sprintf(`{"ok":%s,"args_after":%s,"kwargs_after":%s,"stdout":""}`, args, args, kwargs)
-		case "cwd":
-			wd, _ := os.Getwd()
-			reply = fmt.Sprintf(`{"ok":%s,"args_after":[],"kwargs_after":{"$map":[]},"stdout":""}`, appendString(nil, wd))
-		case "print":
-			reply = `{"ok":null,"args_after":[],"kwargs_after":{"$map":[]},"stdout":"h\u00e9llo\n"}`
-		case "append":
-			reply = `{"ok":null,"args_after":[["x"]],"kwargs_after":{"$map":[]},"stdout":""}`
-		case "raise":
-			reply = `{"error":{"native":"*errors.errorString","message":"bad\ud800"},` +
-				`"args_after":[1],"kwargs_after":{"$map":[]},"stdout":"so far"}`
-		case "trap":
-			reply = `{"error":{"kind":"x-trap","native":"RuntimeTrap"},` +
-				`"args_after":[],"kwargs_after":{"$map":[]},"stdout":""}`
-		case "float":
-			reply = `{"ok":1.5,"args_after":[],"kwargs_after":{"$map":[]},"stdout":""}`
-		case "crash":
-			return 3
-		case "garbage":
-			reply = `{"ok":1}`
-		default:
-			reply = fmt.Sprintf(`{"failure":%s}`, appendString(nil, "unknown export "+pyRepr(fn)))
-		}
-		out.WriteString(reply + "\n")
-		out.Flush()
+	args, kwargs := string(req.member("args").raw), string(req.member("kwargs").raw)
+	var reply string
+	switch fn := req.member("fn").s; fn {
+	case "echo":
+		reply = fmt.Sprintf(`{"ok":%s,"args_after":%s,"kwargs_after":%s,"stdout":""}`, args, args, kwargs)
+	case "print":
+		reply = `{"ok":null,"args_after":[],"kwargs_after":{"$map":[]},"stdout":"h\u00e9llo\n"}`
+	case "append":
+		reply = `{"ok":null,"args_after":[["x"]],"kwargs_after":{"$map":[]},"stdout":""}`
+	case "raise":
+		reply = `{"error":{"native":"*errors.errorString","message":"bad\ud800"},` +
+			`"args_after":[1],"kwargs_after":{"$map":[]},"stdout":"so far"}`
+	case "trap":
+		reply = `{"error":{"kind":"x-trap","native":"RuntimeTrap"},` +
+			`"args_after":[],"kwargs_after":{"$map":[]},"stdout":""}`
+	case "float":
+		reply = `{"ok":1.5,"args_after":[],"kwargs_after":{"$map":[]},"stdout":""}`
+	case "crash":
+		panic("target crashed")
+	case "garbage":
+		reply = `{"ok":1}`
+	default:
+		reply = fmt.Sprintf(`{"failure":%s}`, appendString(nil, "unknown export "+pyRepr(fn)))
 	}
+	return []byte(reply)
 }
 
 func sid(c byte) string { return "sha256:" + strings.Repeat(string(c), 64) }
 
-func initLine(root, targetPath, slots string) string {
+func initLine(root, artifactPath, slots string) string {
 	return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver-batch/0"],`+
-		`"side":"target","root":%s,"slots":%s,"bindings":{"files":{},"lock_files":{},"artifacts":{"target":%s}}}}`,
-		appendString(nil, root), slots, appendString(nil, targetPath))
+		`"side":"target","root":%s,"slots":%s,"bindings":{"files":{},"lock_files":{},"artifacts":{"driver":%s}}}}`,
+		appendString(nil, root), slots, appendString(nil, artifactPath))
 }
 
 const allObservations = `{"observations":["result","args_after","stdout","x-kwargs-after"]}`
 
-// session starts a driver whose target binary is this test binary in fake-target mode.
-func session(t *testing.T) (*driver, string) {
+// session starts an initialized driver linked with fakeCall.
+func session(t *testing.T) *driver {
 	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(fakeTargetEnv, "1")
 	root := t.TempDir()
-	d := &driver{}
-	got := decode(t, d.handle([]byte(initLine(root, exe, allObservations))))
+	d := &driver{call: fakeCall}
+	got := decode(t, d.handle([]byte(initLine(root, filepath.Join(root, "driver"), allObservations))))
 	delete(got["result"].(map[string]any), "x-pid")
 	assertEqual(t, got, `{"id":1,"jsonrpc":"2.0","result":{"execution":"batch","name":"go-dispatch",`+
-		`"observations":["result","args_after","stdout","x-kwargs-after"],"protocol":"ata-driver-batch/0","version":"0.1.0"}}`)
-	t.Cleanup(func() { d.closeTarget() })
-	return d, root
+		`"observations":["result","args_after","stdout","x-kwargs-after"],"protocol":"ata-driver-batch/0","version":"0.2.0"}}`)
+	return d
 }
 
 func decode(t *testing.T, text []byte) map[string]any {
@@ -136,14 +109,13 @@ func record(scenario byte, observation string) string {
 const all = `["result","args_after","stdout","x-kwargs-after"]`
 
 func TestExecuteObservations(t *testing.T) {
-	d, root := session(t)
+	d := session(t)
 	got := execute(t, d,
 		// ok: values, including the omitted-argument marker, pass through verbatim.
 		body("echo", `[{"$string":"a"},{"$x-rust-anything-undefined":true}]`, `[["n",{"$int":"99999999999999999999"}]]`, all),
 		body("print", `[]`, `[]`, `["stdout"]`),
 		body("append", `[[]]`, `[]`, `["args_after","result"]`),
 		body("raise", `[1]`, `[]`, all),
-		body("cwd", `[]`, `[]`, `["result"]`),
 		body("trap", `[]`, `[]`, `["result"]`),
 	)
 	assertEqual(t, got["result"], `{"failures":[],"observations":[`+
@@ -153,12 +125,11 @@ func TestExecuteObservations(t *testing.T) {
 		record('2', `{"args_after":[["x"]],"result":{"ok":null}}`)+","+
 		record('3', `{"result":{"error":{"kind":"error","native":"*errors.errorString",`+
 			`"message":"bad\ufffd"}},"args_after":[1],"stdout":{"$bytes":"c28gZmFy"},"x-kwargs-after":{"$map":[]}}`)+","+
-		record('4', fmt.Sprintf(`{"result":{"ok":%s}}`, appendString(nil, root)))+","+
-		record('5', `{"result":{"error":{"kind":"x-trap","native":"RuntimeTrap"}}}`)+`]}`)
+		record('4', `{"result":{"error":{"kind":"x-trap","native":"RuntimeTrap"}}}`)+`]}`)
 }
 
 func TestExecuteFailures(t *testing.T) {
-	d, _ := session(t)
+	d := session(t)
 	twoSteps := `{"steps":[{"action":"call","input":null},{"action":"call","input":null}],` +
 		`"points":{"p":{"after_step":0,"components":["result"]}}}`
 	afterOne := strings.Replace(body("echo", `[]`, `[]`, `["result"]`), `"after_step":0`, `"after_step":1`, 1)
@@ -187,7 +158,7 @@ func TestExecuteFailures(t *testing.T) {
 func TestTargetCrashAndProtocolViolationFailTheCall(t *testing.T) {
 	for _, fn := range []string{"crash", "garbage"} {
 		t.Run(fn, func(t *testing.T) {
-			d, _ := session(t)
+			d := session(t)
 			got := execute(t, d, body("echo", `[]`, `[]`, `["result"]`), body(fn, `[]`, `[]`, `["result"]`))
 			if _, ok := got["result"]; ok {
 				t.Fatalf("a %s target produced a result: %v", fn, got)
@@ -195,7 +166,7 @@ func TestTargetCrashAndProtocolViolationFailTheCall(t *testing.T) {
 			if code := got["error"].(map[string]any)["code"]; code != float64(infrastructure) {
 				t.Fatalf("code %v", code)
 			}
-			// The session stays failed rather than silently restarting the binary.
+			// The session stays failed rather than calling into a broken target again.
 			again := execute(t, d, body("echo", `[]`, `[]`, `["result"]`))
 			if _, ok := again["error"]; !ok {
 				t.Fatalf("call after a %s target succeeded: %v", fn, again)
@@ -205,14 +176,27 @@ func TestTargetCrashAndProtocolViolationFailTheCall(t *testing.T) {
 }
 
 func TestShutdown(t *testing.T) {
-	d, _ := session(t)
+	d := session(t)
 	assertEqual(t, decode(t, d.handle([]byte(`{"jsonrpc":"2.0","id":7,"method":"shutdown","params":{}}`))),
 		`{"id":7,"jsonrpc":"2.0","result":null}`)
-	if !d.finished || d.exitCode != 0 {
-		t.Fatalf("finished %v exit %d", d.finished, d.exitCode)
+	if !d.finished {
+		t.Fatal("shutdown did not finish the session")
 	}
-	if d.target.cmd.ProcessState == nil || !d.target.cmd.ProcessState.Success() {
-		t.Fatal("target binary was not reaped with a clean exit")
+}
+
+func TestServeExitsCleanlyOnlyAfterShutdown(t *testing.T) {
+	root := t.TempDir()
+	init := initLine(root, filepath.Join(root, "driver"), allObservations) + "\n"
+	var out strings.Builder
+	shutdown := `{"jsonrpc":"2.0","id":2,"method":"shutdown","params":{}}` + "\n"
+	if code := Serve(strings.NewReader(init+shutdown), &out, fakeCall); code != 0 {
+		t.Fatalf("exit %d after shutdown: %s", code, out.String())
+	}
+	if lines := strings.Count(out.String(), "\n"); lines != 2 {
+		t.Fatalf("%d reply lines: %s", lines, out.String())
+	}
+	if code := Serve(strings.NewReader(init), &strings.Builder{}, fakeCall); code != 1 {
+		t.Fatalf("exit %d without shutdown", code)
 	}
 }
 
@@ -227,14 +211,12 @@ func TestRequestErrors(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":1,"method":"execute","params":[]}`, "-32602", "params must be an object"},
 		{`{"jsonrpc":"2.0","id":1,"method":"execute","params":{"scenarios":[]}}`, "-32000", "not initialized"},
 		{`{"jsonrpc":"2.0","id":1,"method":"shutdown","params":{"x":1}}`, "-32602", "shutdown takes {}"},
-		{strings.Replace(initLine(root, "/bin/true", `{}`), `"ata-driver-batch/0"`, `"other"`, 1), "-32602", "protocols must include ata-driver-batch/0"},
-		{initLine("relative", "/bin/true", `{}`), "-32602", "root must be an absolute directory"},
-		{initLine(root, "/bin/true", `{"module":"m"}`), "-32602", "unknown slot member 'module'"},
-		{initLine(root, "/bin/true", `{"observations":["result","result"]}`), "-32602", "slot observations must be an array of distinct names"},
-		{initLine(root, "/bin/true", `{"observations":["result","x-heap"]}`), "-32602", "unsupported observations 'x-heap'"},
-		{strings.Replace(initLine(root, "/bin/true", `{}`), `{"target":`, `{"other":`, 1), "-32602", "bindings.artifacts must name the target binary as target"},
-		{initLine(root, "relative/target", `{}`), "-32602", "bindings.artifacts maps binding names to absolute paths"},
-		{initLine(root, root+"/missing", `{}`), "-32001", ""},
+		{strings.Replace(initLine(root, root+"/driver", `{}`), `"ata-driver-batch/0"`, `"other"`, 1), "-32602", "protocols must include ata-driver-batch/0"},
+		{initLine("relative", root+"/driver", `{}`), "-32602", "root must be an absolute directory"},
+		{initLine(root, root+"/driver", `{"module":"m"}`), "-32602", "unknown slot member 'module'"},
+		{initLine(root, root+"/driver", `{"observations":["result","result"]}`), "-32602", "slot observations must be an array of distinct names"},
+		{initLine(root, root+"/driver", `{"observations":["result","x-heap"]}`), "-32602", "unsupported observations 'x-heap'"},
+		{initLine(root, "relative/driver", `{}`), "-32602", "bindings.artifacts maps binding names to absolute paths"},
 	}
 	for _, c := range cases {
 		got := decode(t, (&driver{}).handle([]byte(c.line)))
@@ -249,9 +231,9 @@ func TestRequestErrors(t *testing.T) {
 }
 
 func TestInitializeWithoutObservationsDeclaresNone(t *testing.T) {
-	d := &driver{}
-	t.Cleanup(func() { d.closeTarget() })
-	got := decode(t, d.handle([]byte(initLine(t.TempDir(), "/bin/cat", `{}`))))
+	d := &driver{call: fakeCall}
+	root := t.TempDir()
+	got := decode(t, d.handle([]byte(initLine(root, filepath.Join(root, "driver"), `{}`))))
 	if obs := got["result"].(map[string]any)["observations"]; !reflect.DeepEqual(obs, []any{}) {
 		t.Fatalf("observations %v", obs)
 	}
@@ -344,7 +326,7 @@ func TestConformanceInvalidCalls(t *testing.T) {
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	d, _ := session(t)
+	d := session(t)
 	checked := 0
 	for _, c := range cases.Calls {
 		if c.Valid {

@@ -1,5 +1,5 @@
 {
-  "$comment": "ADR-029 gate policy and checker identity conformance. `cases` tests gate policy documents (`schemas/policy.schema.json`): `input` is JSON text; valid cases must match both RFC 8785 `canonical` text and its SHA-256 `digest`; invalid cases carry `rejected_by` (`schema` or `reader`). `checker_identities` tests checker identity digests per Tool Protocol §5.3: canonical JSON of `{\"entry\": <components.checkers entry>, \"files\": {<key>: sha256(raw bytes)}}` over the keys listed in `entry.files` only, matching `canonical` and `digest`.",
+  "$comment": "ADR-029 gate policy and checker identity conformance. `cases` tests gate policy documents (`schemas/policy.schema.json`): `input` is JSON text; valid cases must match both RFC 8785 `canonical` text and its SHA-256 `digest`; invalid cases carry `rejected_by` (`schema` or `reader`). `checker_identities` tests checker identity digests per Tool Protocol §5.3: canonical JSON of `{\"entry\": <components.checkers entry>, \"files\": {<key>: sha256(raw bytes)}}` over the keys listed in `entry.files` only, matching `canonical` and `digest`. A command element may be a file reference `{\"file\": <key>}`, which the entry carries as declared. A file spec with `link` is a symbolic link at `path` to a file at `link` (both relative to the manifest directory) holding `content`; its digest is that of the target's bytes, as for a copy. A reader that cannot create symbolic links may skip such a vector.",
   "cases": [
     {
       "name": "minimal policy",
@@ -551,6 +551,79 @@
       },
       "canonical": "{\"entry\":{\"command\":[\"python3\",\"a.py\"],\"files\":[\"z-file\",\"a-file\"],\"slots\":{\"a\":0,\"😀\":1,\"\":2},\"version\":\"1.0.0\"},\"files\":{\"a-file\":\"sha256:06edbcf4336165a271e6524025a6439c3caa3246fd0796f116772279707a5325\",\"z-file\":\"sha256:9a860eb1c3bcafbd5f091c199c94f3e3ebc55ecb9cae930cb2ff30ae84ccc5f9\"}}",
       "digest": "sha256:67c9783d61d1e388d59edf7034e915b2dfd71b7e7089bf85f26d88d391ecc1d8"
+    },
+    {
+      "name": "file reference in the command",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.0",
+        "command": [
+          "python3",
+          {
+            "file": "script"
+          }
+        ],
+        "files": [
+          "script"
+        ]
+      },
+      "files": {
+        "script": {
+          "path": "check.py",
+          "content": "print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",{\"file\":\"script\"}],\"files\":[\"script\"],\"version\":\"0.1.0\"},\"files\":{\"script\":\"sha256:9136580f71fa935499b849f671e6ebb8daefbb6a1806b7583e3312d5dcd4bc23\"}}",
+      "digest": "sha256:b0cfc63938da4048c64a3aa4c2981da3bb19203e420984b2aefd0b5f31216e7d"
+    },
+    {
+      "name": "file reference invariance (the referenced file moved)",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.0",
+        "command": [
+          "python3",
+          {
+            "file": "script"
+          }
+        ],
+        "files": [
+          "script"
+        ]
+      },
+      "files": {
+        "script": {
+          "path": "vendor/lint/check.py",
+          "content": "print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",{\"file\":\"script\"}],\"files\":[\"script\"],\"version\":\"0.1.0\"},\"files\":{\"script\":\"sha256:9136580f71fa935499b849f671e6ebb8daefbb6a1806b7583e3312d5dcd4bc23\"}}",
+      "digest": "sha256:b0cfc63938da4048c64a3aa4c2981da3bb19203e420984b2aefd0b5f31216e7d"
+    },
+    {
+      "name": "symlink invariance (the referenced file is a symlink to its bytes)",
+      "checker": "alpha",
+      "entry": {
+        "version": "0.1.0",
+        "command": [
+          "python3",
+          {
+            "file": "script"
+          }
+        ],
+        "files": [
+          "script"
+        ]
+      },
+      "files": {
+        "script": {
+          "path": "vendor/check.py",
+          "link": "shared/check.py",
+          "content": "print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')\n"
+        }
+      },
+      "canonical": "{\"entry\":{\"command\":[\"python3\",{\"file\":\"script\"}],\"files\":[\"script\"],\"version\":\"0.1.0\"},\"files\":{\"script\":\"sha256:9136580f71fa935499b849f671e6ebb8daefbb6a1806b7583e3312d5dcd4bc23\"}}",
+      "digest": "sha256:b0cfc63938da4048c64a3aa4c2981da3bb19203e420984b2aefd0b5f31216e7d"
     }
   ]
 }
