@@ -240,7 +240,7 @@ fn rig(units: &[&str], edits: &[i32], race_baseline: bool) -> (Orchestrator, Rc<
 #[test]
 fn mismatch_retries_and_gate_is_authoritative_even_with_bad_result() {
     let (mut runner, project) = rig(&["inc"], &[3, 2], false);
-    let report = runner.port_unit("inc".into(), 3).unwrap();
+    let report = runner.migrate_unit("inc".into(), 3).unwrap();
     assert!(report.gate.passed);
     assert_eq!(report.comparison.points[0].verdict(), Status::Match);
     let project = project.borrow();
@@ -251,7 +251,7 @@ fn mismatch_retries_and_gate_is_authoritative_even_with_bad_result() {
 #[test]
 fn exhaustion_gates_and_returns_latest_mismatch_without_deciding() {
     let (mut runner, project) = rig(&["inc"], &[4, 5], true);
-    let report = runner.port_unit("inc".into(), 2).unwrap();
+    let report = runner.migrate_unit("inc".into(), 2).unwrap();
     assert!(!report.gate.passed);
     let point = &report.comparison.points[0];
     assert_eq!(point.verdict(), Status::Mismatch);
@@ -266,7 +266,7 @@ fn exhaustion_gates_and_returns_latest_mismatch_without_deciding() {
 #[test]
 fn all_units_run_in_discovery_order() {
     let (mut runner, project) = rig(&["z", "a"], &[3, 2], false);
-    let reports = runner.port_all(1).unwrap();
+    let reports = runner.migrate_all(1).unwrap();
     assert!(!reports[0].gate.passed);
     assert!(reports[1].gate.passed);
     assert_eq!(project.borrow().gates, ["z", "a"]);

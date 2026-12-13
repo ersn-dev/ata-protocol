@@ -93,7 +93,7 @@ impl Fixture {
             "operations": {
                 "discover": {"mode": "default", "command": ["ata", "operation", "discover"]},
                 "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"],
-                    "slots": {"artifacts": {"port": "greet.py"}, "target_artifact": "port"}},
+                    "slots": {"artifacts": {"target": "greet.py"}, "target_artifact": "target"}},
             },
             "components": {"drivers": {
                 "original": driver("batch", "src/greet.py"),
@@ -181,7 +181,7 @@ fn command_driver_gates_a_program_port() {
     assert_eq!(gate["event"]["passed"], true, "{gate}");
     assert_eq!(gate["event"]["counts"], json!({"match": 5}), "{gate}");
 
-    // A defective port: a different greeting and usage exit status.
+    // A defective target: a different greeting and usage exit status.
     fixture.target(
         &ORIGINAL
             .replace("sys.exit(2)", "sys.exit(1)")

@@ -23,7 +23,7 @@ Only the kernel writes migration state. Every kernel write or validation-and-pub
 
 **Hidden arm confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, migration contract, proposal, or object reads. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
 
-This confidentiality holds for agent-facing results (MCP, agent context, `ata port`), not against tool processes or anything else running as the same OS user. Without execution isolation, drivers, operations and checkers run as the same OS user as the kernel and can read the hidden arm: the recorded baseline in `.ata/objects` (hidden scenarios included), the local key directory, and, for a checker that receives `scenarios: "selection"`, the selection minus the visible arm. The reference host provides no execution isolation, so gate evidence always reports `execution_isolation: false` ([Verification](verification.md)).
+This confidentiality holds for agent-facing results (MCP, agent context, `ata migrate`), not against tool processes or anything else running as the same OS user. Without execution isolation, drivers, operations and checkers run as the same OS user as the kernel and can read the hidden arm: the recorded baseline in `.ata/objects` (hidden scenarios included), the local key directory, and, for a checker that receives `scenarios: "selection"`, the selection minus the visible arm. The reference host provides no execution isolation, so gate evidence always reports `execution_isolation: false` ([Verification](verification.md)).
 
 ---
 

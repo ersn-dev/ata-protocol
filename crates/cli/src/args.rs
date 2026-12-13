@@ -70,10 +70,10 @@ pub(crate) enum Command {
     Gate { unit: String },
     /// Show the migration status and its reasons for one or all units.
     Status { unit: Option<String> },
-    /// Run a launcher that runs the porting agent, then gate one or all discovered units.
-    Port {
+    /// Run an agent launcher to migrate one or all discovered units, gating each after every attempt.
+    Migrate {
         unit: Option<String>,
-        /// Maximum porting attempts per unit.
+        /// Maximum migration attempts per unit.
         #[arg(long, default_value_t = 3)]
         attempts: usize,
         /// Per-attempt launcher deadline, in seconds.

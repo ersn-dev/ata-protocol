@@ -308,14 +308,14 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
 }
 
 #[test]
-fn port_retries_and_reports_the_gate() {
+fn migrate_retries_and_reports_the_gate() {
     let fixture = Fixture::new();
     fixture.init();
     let agent = fake_launcher_bin();
     let wrong = fixture
         .ata()
         .args([
-            "port",
+            "migrate",
             "inc",
             "--attempts",
             "2",
@@ -340,7 +340,7 @@ fn port_retries_and_reports_the_gate() {
 
     let right = fixture
         .ata()
-        .args(["port", "--json", "--"])
+        .args(["migrate", "--json", "--"])
         .arg(&agent)
         .output()
         .unwrap();

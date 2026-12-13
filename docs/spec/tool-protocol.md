@@ -255,7 +255,7 @@ Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` 
 
 ### 6.3 Launcher Invocation (Reference Orchestrator Interface)
 
-When an orchestrator invokes an external agent launcher for one port attempt, it runs the launcher command directly from the project root (without inheriting `ATA_CONTEXT_DELIVERY_LOG`, the MCP server's delivery-log variable, which the orchestrator passes only through the request's `mcp.env`). In the reference orchestrator (`ata port`), `mcp.command` is the `ata-mcp` next to the `ata` executable, or the absolute path in the `ATA_MCP` environment variable. The request:
+When an orchestrator invokes an external agent launcher for one migration attempt, it runs the launcher command directly from the project root (without inheriting `ATA_CONTEXT_DELIVERY_LOG`, the MCP server's delivery-log variable, which the orchestrator passes only through the request's `mcp.env`). In the reference orchestrator (`ata migrate`), `mcp.command` is the `ata-mcp` next to the `ata` executable, or the absolute path in the `ATA_MCP` environment variable. The request:
 
 - **Request on stdin:** Canonical JSON object with:
   - `schema`: `"urn:ata-protocol:schema:agent-invoke:0"`

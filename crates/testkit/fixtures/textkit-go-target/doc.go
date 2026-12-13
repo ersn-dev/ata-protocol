@@ -16,7 +16,7 @@
 //
 // # Planted wrong targets
 //
-// Building with the tag mutant_mNN swaps one helper for a realistic porting mistake. The
+// Building with the tag mutant_mNN swaps one helper for a realistic migration mistake. The
 // default build is the faithful target. Each mutated helper lives in <helper>_default.go
 // (`//go:build !mutant_mNN`) and <helper>_mNN.go.
 //
