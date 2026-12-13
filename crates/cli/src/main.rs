@@ -1,7 +1,9 @@
 //! Command-line front end to the embedded migration kernel.
 
 mod args;
+mod operation;
 mod port;
+mod scenarios;
 
 use std::{
     io::{self, IsTerminal, Write},
@@ -296,6 +298,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         } => {
             return port::run(project, unit, attempts, deadline_seconds, agent, &output);
         }
+        Command::Operation(operation) => return operation::run(operation),
+        Command::Scenarios(command) => return scenarios::run(command),
     }
     Ok(true)
 }

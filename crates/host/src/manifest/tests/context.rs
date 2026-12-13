@@ -67,6 +67,7 @@ assert request == {
     'session': {'root': str(pathlib.Path.cwd()), 'workspace': str(pathlib.Path.cwd() / 'work'),
                 'original': 'original', 'target': 'target'},
     'context': {'unit': 'calc', 'data': {'ata': {'workspace': 'work'}}},
+    'slots': {'hint': 1},
     **({'default_output': {'text': ['base']}} if sys.argv[1] == 'refine' else {}),
 }
 if sys.argv[1] == 'base':
@@ -88,9 +89,9 @@ print(json.dumps({'ok': result}))
     fixture.write("context.md", "bound text\n");
     let command = |stage| json!(["python3", "context.py", stage]);
     for operation in [
-        json!({"mode":"default", "command":command("single")}),
-        json!({"mode":"own", "command":command("single")}),
-        json!({"mode":"refine", "base":command("base"), "command":command("refine")}),
+        json!({"mode":"default", "command":command("single"), "slots":{"hint":1}}),
+        json!({"mode":"own", "command":command("single"), "slots":{"hint":1}}),
+        json!({"mode":"refine", "base":command("base"), "command":command("refine"), "slots":{"hint":1}}),
     ] {
         let contribution = fixture.context(operation).unwrap().unwrap();
         assert_eq!(
@@ -112,7 +113,7 @@ print(json.dumps({'ok': result}))
         );
     }
     let contribution = fixture
-        .context(json!({"mode":"refine", "base":command("base"), "append":"missing/../context.md"}))
+        .context(json!({"mode":"refine", "base":command("base"), "append":"missing/../context.md", "slots":{"hint":1}}))
         .unwrap()
         .unwrap();
     assert_eq!(contribution["text"][0]["body"], "base");

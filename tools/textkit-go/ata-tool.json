@@ -57,7 +57,7 @@
     "textkit-words": "src/textkit/words.py",
     "textkit-stack": "src/textkit/stack.py"
   },
-  "x-scenario-pools": {
+  "scenario_pools": {
     "textkit": "textkit-pool",
     "textkit-hidden": "textkit-hidden-pool"
   }

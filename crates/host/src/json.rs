@@ -258,7 +258,7 @@ fn extension(path: &Path, allowed: &[&str]) -> bool {
         .is_some_and(|ext| allowed.iter().any(|name| ext.eq_ignore_ascii_case(name)))
 }
 
-fn search_path(name: &str, search: &OsStr) -> Result<PathBuf, String> {
+pub(crate) fn search_path(name: &str, search: &OsStr) -> Result<PathBuf, String> {
     #[cfg(windows)]
     let candidates = [
         name.to_owned(),

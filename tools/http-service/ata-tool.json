@@ -48,7 +48,7 @@
   "original_files": {
     "drafts-app": "drafts/app.py"
   },
-  "x-scenario-pools": {
+  "scenario_pools": {
     "drafts": "drafts-pool"
   }
 }

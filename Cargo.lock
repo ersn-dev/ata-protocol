@@ -85,6 +85,7 @@ dependencies = [
 name = "ata-cli"
 version = "0.0.0"
 dependencies = [
+ "ata-host",
  "ata-orchestrator",
  "ata-runtime",
  "ata-testkit",

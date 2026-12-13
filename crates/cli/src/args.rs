@@ -83,6 +83,12 @@ pub(crate) enum Command {
         #[arg(last = true, required = true, num_args = 1.., allow_hyphen_values = true, value_name = "LAUNCHER")]
         agent: Vec<OsString>,
     },
+    /// Run a default tool operation (host command; reads the request on stdin).
+    #[command(subcommand)]
+    Operation(crate::operation::Operation),
+    /// Author scenario pools.
+    #[command(subcommand)]
+    Scenarios(crate::scenarios::Scenarios),
 }
 
 fn side_binding(input: &str) -> Result<SideBinding, &'static str> {

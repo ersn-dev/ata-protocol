@@ -102,7 +102,7 @@ fn checker_identity_conformance_vectors() {
                 },
                 "checkers": checkers_map
             },
-            "x-scenario-pools": {"unit": "pool"}
+            "scenario_pools": {"unit": "pool"}
         });
 
         let manifest_path = dir.path().join(MANIFEST_FILE);

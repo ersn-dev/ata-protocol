@@ -376,6 +376,11 @@ fn prepare_target_artifact_is_validated_and_bound_in_target_revision() {
     assert_ne!(rev_none, rev_a);
     assert_ne!(rev_a, rev_b);
 
+    // An interpreted target executed in place binds no prepared artifact.
+    let (no_artifact, rev_empty) = run_prepare(r#"{"ok":{"artifacts":{}}}"#).unwrap();
+    assert_eq!(no_artifact, None);
+    assert_ne!(rev_empty, rev_none);
+
     // Unknown or invalid target_artifact designations are refused.
     assert!(
         run_prepare(r#"{"ok":{"artifacts":{"a":"a.bin"},"target_artifact":"missing"}}"#)

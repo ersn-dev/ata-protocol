@@ -81,7 +81,7 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
         manifest["lock_files"] = json!({
             "cargo": "cargo.lock"
         });
-        manifest["x-scenario-pools"] = json!({"calc": "pool"});
+        manifest["scenario_pools"] = json!({"calc": "pool"});
         manifest["operations"] = json!({
             "discover": {"mode": "own", "command": ["python3", "stub.py"]},
             "prepare": {"mode": "own", "command": ["python3", "prep.py"]}

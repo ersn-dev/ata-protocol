@@ -10,7 +10,8 @@
     "version",
     "operations",
     "components",
-    "files"
+    "files",
+    "scenario_pools"
   ],
   "properties": {
     "schema": {
@@ -107,7 +108,8 @@
         "additionalProperties": false
       }
     },
-    "x-scenario-pools": {
+    "scenario_pools": {
+      "description": "Unit id to the binding name (in files) of its scenario pool. The default discover operation returns these units.",
       "type": "object",
       "propertyNames": {
         "$ref": "#/$defs/name"
@@ -167,6 +169,9 @@
             },
             "command": {
               "$ref": "#/$defs/argv"
+            },
+            "slots": {
+              "$ref": "#/$defs/operationSlots"
             }
           },
           "additionalProperties": false
@@ -187,11 +192,18 @@
             },
             "command": {
               "$ref": "#/$defs/argv"
+            },
+            "slots": {
+              "$ref": "#/$defs/operationSlots"
             }
           },
           "additionalProperties": false
         }
       ]
+    },
+    "operationSlots": {
+      "description": "Passed unchanged in every request of the operation; the default prepare reads build, artifacts and target_artifact (tool protocol section 3.3).",
+      "type": "object"
     },
     "contextOperation": {
       "oneOf": [
@@ -215,6 +227,9 @@
             "append": {
               "type": "string",
               "minLength": 1
+            },
+            "slots": {
+              "$ref": "#/$defs/operationSlots"
             }
           },
           "additionalProperties": false

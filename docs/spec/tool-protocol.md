@@ -30,12 +30,15 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `schema` | Must be `"urn:ata-protocol:schema:manifest:0"`. |
 | `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
-| `operations` | Required `discover` and `prepare`; optional `context`. Each entry declares its composition `mode` and how it runs. |
+| `operations` | Required `discover` and `prepare`; optional `context`. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). |
 | `components.drivers` | How to execute scenarios on `original` and `target`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields. |
 | `components.checkers` | Named component entries for additional checks. A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `original_files` | Optional map from binding names to project-relative paths of the original source files that make up the baseline revision. |
 | `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
+| `scenario_pools` | Required map from unit identifiers to the `files` binding name of each unit's scenario pool. A unit that `discover` returns must have a pool here. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring at most one final LF or CRLF. Use the exact same resolved executable for the check and subsequent calls. |
+
+**Scenario pool files:** UTF-8 JSON Lines, one scenario record `{scenario_id, body}` ([Data Model](data-model.md) §2.2) per LF-separated line (a final LF is optional), with distinct `scenario_id`s and at least one record. Readers recompute each `scenario_id` from its `body`. Any producer may write a pool (ADR-026). The reference host ships `ata scenarios encode` for authors: it reads one scenario `body` per line (values in the ADR-015 short or tagged form), writes the canonical pool records with computed `scenario_id`s in input order, and refuses invalid bodies or values and a scenario repeated after canonicalization, naming the line.
 
 ### 2.2 Component Entries and Bindings
 
@@ -52,18 +55,18 @@ Entries under `components` carry `version`, `command`, `files`, optional `inputs
 
 - Tool, component, slot, and binding names must match the whole pattern `^[a-z0-9][a-z0-9._-]*$`.
 - Versioned object envelopes permit `x-` extension members using the same name pattern after `x-` (`^x-[a-z0-9][a-z0-9._-]*$`). Named maps (such as `files` or `components.checkers`) contain entries, not extension metadata. Extensions confer no authority.
-- `x-` marks an experimental extension: there is no compatibility promise, and other implementations may ignore it. A member that the kernel or the shipped workflow depends on cannot stay `x-`; it is either promoted to a first-class name or removed. Tool-specific additions use the tool's own namespaces (driver `slots`, `tool:<name>` in agent context, checker names), not `x-`. Two members still await promotion: the manifest's `x-scenario-pools`, which the host reads to find each unit's pool, and the driver's `x-env`, which changes the driver's execution environment and is therefore bound in its side's revision through the driver entry.
+- `x-` marks an experimental extension: there is no compatibility promise, and other implementations may ignore it. A member that the kernel or the shipped workflow depends on cannot stay `x-`; it is either promoted to a first-class name or removed. Tool-specific additions use the tool's own namespaces (driver `slots`, `tool:<name>` in agent context, checker names), not `x-`. One member still awaits promotion: the driver's `x-env`, which changes the driver's execution environment and is therefore bound in its side's revision through the driver entry.
 - Program data uses the canonical value encoding defined in ADR-015, not plain configuration JSON.
 - Readers must reject duplicate JSON object members and must support the ADR-015 nesting depth floor inside envelopes.
 
 ### 2.4 Portable Paths, Process Launch, and Line Endings
 
 - **Direct execution:** Launch every argument vector directly without a shell or string interpolation. Run manifest commands with the manifest directory as their working directory.
-- **Portable relative paths:** Paths in manifest `files` and `lock_files`, in command arguments that name bound files, in `prepare` artifacts, and any paths read from `slots` must be relative paths whose segments are nonempty, separated by a single `/`, and contain no `\`, `:` or NUL; no segment may be `.`.
+- **Portable relative paths:** Paths in manifest `files` and `lock_files`, in command arguments that name bound files, in `prepare` artifacts (including the default `prepare`'s `slots.artifacts`), and any paths read from `slots` must be relative paths whose segments are nonempty, separated by a single `/`, and contain no `\`, `:` or NUL; no segment may be `.`.
   - `..` segments are allowed **only** in manifest paths and resolve lexically against the manifest directory.
   - Paths returned in tool replies must contain no `..` segments and must stay within their base directory.
   - Readers must reject any other path spelling.
-- **Executable resolution:** A command's executable (argv element 0) is treated as a path if and only if it contains `/`; otherwise it is a bare name searched only in the absolute entries of the session's `PATH` for a directly executable file (on Windows, `.exe` or `.com`). Batch files must not be launched. All remaining arguments pass verbatim. File paths in commands or `slots` must refer to bound files.
+- **Executable resolution:** A command's executable (argv element 0) is treated as a path if and only if it contains `/`; otherwise it is a bare name searched only in the absolute entries of the session's `PATH` for a directly executable file (on Windows, `.exe` or `.com`). Batch files must not be launched. All remaining arguments pass verbatim. File paths in commands or `slots` must refer to bound files, except the default `prepare`'s workspace-relative build arguments and `artifacts` (Section 3.3).
 - **Host commands:** An executable that is exactly `ata` names the ATA host, never a `PATH` entry: the host launches the `ata` executable of its own installation (in the reference host, the `ata` next to the running `ata` or `ata-mcp`) with the remaining arguments. Host subcommands provide the shipped language-neutral components and the `default` operations (Section 3.2), so a tool binds no file for them; evidence binds the host identity instead (Section 5.3). A host refuses a host command it cannot resolve.
 - **Host-sent absolute paths:** Absolute paths sent by the host (`root`, `workspace`, `bindings`) are native paths encoded as UTF-8. Tools treat them as opaque strings, and a host must refuse any path it cannot encode as UTF-8.
 - **Dependencies:** The tool manages its own environment and dependencies using its own package manager and lock files. ATA resolves nothing and installs nothing. Prerequisite checks (`required_commands`) verify command identity and availability; they do not verify file integrity.
@@ -78,7 +81,7 @@ An operation belongs to the protocol only when something outside the tool must i
 ### 3.1 Framing, Request Envelope, and Replies
 
 - **Framing:** Write one UTF-8 JSON object to stdin and close stdin; read one UTF-8 JSON object from stdout. Stderr is diagnostic only. The manifest schema version fixes the request and reply format.
-- **Request fields:** Requests carry `operation`, `session`, and the selected `unit` when applicable (`prepare` requires `unit`).
+- **Request fields:** Requests carry `operation`, `session`, `slots` (the operation entry's `slots`, or `{}` if omitted, passed unchanged), and the selected `unit` when applicable (`prepare` requires `unit`).
   - `session` contains absolute paths `root` (project root) and `workspace` (target workspace), plus opaque side IDs `original` and `target` whose meanings are pinned at enrollment ([State and Trust](state-and-trust.md)). The host passes them through and never requires a particular value.
   - `discover` receives the target before unit selection and may explicitly refuse it. Tools must never infer side IDs from driver names or languages. Operations receive the session's other side, making target-specific analysis legitimate.
 - **Reply & failure rules:** Successful process exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}` (for example, `unsupported_target`). Timeout, nonzero exit code, malformed JSON, or invalid reply payloads fail the operation immediately without fallback.
@@ -87,18 +90,28 @@ An operation belongs to the protocol only when something outside the tool must i
 
 | Mode | Behavior |
 | --- | --- |
-| `default` | Run the runtime-supplied `command`: a host command (Section 2.4) named explicitly by argument vector, such as `["ata", …]`, never by a runtime-specific built-in selector. |
+| `default` | Run the runtime-supplied `command`: a host command (Section 2.4) named explicitly by argument vector, never by a runtime-specific built-in selector. The default `discover` is `["ata", "operation", "discover"]` and the default `prepare` is `["ata", "operation", "prepare"]` (Section 3.3). |
 | `own` | Run the tool's declared `command` without a default. |
 | `refine` | Run the default `base` first. Pass the tool's `command` the original request augmented with `default_output` (the validated `ok` payload). The command returns the replacement payload. Refuse if either stage fails. |
 | `refine` with `append` | Valid for `context` only: append the bound UTF-8 text file named by `append` to the default contribution instead of running a refinement command. |
+
+Every operation entry may carry `slots`, an object passed unchanged in each request of the operation, in every stage. It configures the operation's command, as a component's `slots` configure the component (Section 5.1).
 
 ### 3.3 Operation Contracts
 
 | Operation | Requirement | Success Payload (`ok`) and Semantics |
 | --- | --- | --- |
 | `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. An IDL is a separate optional tool artifact (ADR-017). |
-| `prepare` | Required | `{"artifacts":{...}}` mapping binding names to paths relative to `session.workspace`. Must name every prepared output used for execution or evidence. Optional `target_artifact` designates a key from `artifacts` for the target executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
+| `prepare` | Required | `{"artifacts":{...}}` mapping binding names to paths relative to `session.workspace`. Must name every prepared output used for execution or evidence; the map may be empty when the target runs in place and nothing is prepared, and then target evidence binds no workspace file. Optional `target_artifact` designates a key from `artifacts` for the target executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
 | `context` | Optional | A contribution to the ATA agent context envelope in the contribution shape below. |
+
+**Default operations:** the host commands that a `default` or `refine` entry names. Each replies like any operation command, refusing with an `error` reply.
+
+- **Default `discover`** (`ata operation discover`) returns the keys of the manifest's `scenario_pools`, reading the manifest from its working directory (the manifest directory). It accepts every target; a tool that must refuse a target uses `own` or `refine`.
+- **Default `prepare`** (`ata operation prepare`) reads its configuration from the request's `slots`, whose members are all optional and no others are allowed except `x-` extensions:
+  - `build`: an argument vector run once per request with `session.workspace` as its working directory and no stdin. Its executable must be a bare name resolved as in Section 2.4; its arguments pass verbatim and may name workspace-relative paths. Its stdout and stderr are diagnostic. A failed start or nonzero exit refuses the operation with `build_failed`.
+  - `artifacts`: the `artifacts` map to return, `{}` if omitted. An interpreted target that declares no `build` lists its source files here so that target evidence binds them.
+  - `target_artifact`: returned as the reply's `target_artifact`.
 
 **Operation invariants:**
 - Omitted optional operations are unavailable; ATA agent context does not depend on a tool providing a `context` operation.
