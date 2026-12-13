@@ -50,7 +50,10 @@ pub(crate) fn fields(
 
 /// Whether `name` is a standard component or an `x-` extension component.
 pub fn is_component_name(name: &str) -> bool {
-    matches!(name, "result" | "args_after" | "stdout") || is_extension_member(name)
+    matches!(
+        name,
+        "result" | "args_after" | "stdout" | "stderr" | "exit_code" | "files"
+    ) || is_extension_member(name)
 }
 
 /// One content-addressed scenario: its id and the body the id hashes.

@@ -89,6 +89,11 @@ pub(crate) enum Command {
     /// Author scenario pools.
     #[command(subcommand)]
     Scenarios(crate::scenarios::Scenarios),
+    /// Run a shipped driver for a tool manifest (`["ata", "driver", <name>]`) on stdin/stdout.
+    Driver {
+        #[command(subcommand)]
+        name: crate::driver::Name,
+    },
 }
 
 fn side_binding(input: &str) -> Result<SideBinding, &'static str> {

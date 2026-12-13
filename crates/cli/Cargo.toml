@@ -16,11 +16,11 @@ ata-orchestrator = { path = "../orchestrator" }
 ata-runtime = { path = "../runtime" }
 ata-types = { path = "../types" }
 clap = { version = "4.5", features = ["derive"] }
+tempfile = "3"
 
 [dev-dependencies]
 ata-testkit = { path = "../testkit" }
 jiff = { version = "0.2", default-features = false, features = ["std"] }
-tempfile = "3"
 
 [lints]
 workspace = true

@@ -4,7 +4,7 @@
   "$defs": {
     "observationName": {
       "anyOf": [
-        {"enum": ["args_after", "stdout"]},
+        {"enum": ["args_after", "stdout", "stderr", "exit_code", "files"]},
         {"type": "string", "pattern": "^x-[a-z0-9][a-z0-9._/-]*(?![\\s\\S])"}
       ]
     }

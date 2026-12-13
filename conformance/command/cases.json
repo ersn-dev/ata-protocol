@@ -1,0 +1,215 @@
+{
+  "$comment": "Command observation profile (ADR-016, ADR-018, data-model.md §2.7). `runs` lists scenario bodies that are valid `scenario:0` records (`valid`: whether the profile accepts them; a rejected body must become a per-scenario `failures` entry, never an RPC error or observations). `observations` lists stand-alone point observation records (`valid`: boolean) enforcing the profile's component types: `stdout` and `stderr` are bytes, `exit_code` is an int, `files` is a map from string paths to bytes, and no other component is captured.",
+  "runs": [
+    {
+      "name": "one run with args only",
+      "valid": true,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["args", ["hello"]]]}}],
+        "points": {"done": {"after_step": 0, "components": ["stdout", "stderr", "exit_code", "files"]}}
+      }
+    },
+    {
+      "name": "empty args with stdin and env",
+      "valid": true,
+      "body": {
+        "steps": [
+          {
+            "action": "run",
+            "input": {"$map": [["args", []], ["stdin", {"$bytes": "aGk="}], ["env", {"$map": [["LANG", "C"]]}]]}
+          }
+        ],
+        "points": {"done": {"after_step": 0, "components": ["stdout", "exit_code"]}}
+      }
+    },
+    {
+      "name": "tagged string keys and tagged list",
+      "valid": true,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [[{"$string": "args"}, {"$list": [{"$string": "x"}]}]]}}],
+        "points": {"done": {"after_step": 0, "components": ["exit_code"]}}
+      }
+    },
+    {
+      "name": "two runs sharing the run directory with a point after each",
+      "valid": true,
+      "body": {
+        "steps": [
+          {"action": "run", "input": {"$map": [["args", ["first"]]]}},
+          {"action": "run", "input": {"$map": [["args", ["second"]]]}}
+        ],
+        "points": {
+          "after-first": {"after_step": 0, "components": ["files"]},
+          "after-second": {"after_step": 1, "components": ["stdout", "files"]}
+        }
+      }
+    },
+    {
+      "name": "step action other than run",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "call", "input": {"$map": [["args", []]]}}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "run step without input",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run"}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "input that is not a map",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run", "input": ["hello"]}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "input without args",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["stdin", {"$bytes": ""}]]}}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "args holding a non-string",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["args", [1]]]}}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "stdin as a string rather than bytes",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["args", []], ["stdin", "hi"]]}}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "env value that is not a string",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["args", []], ["env", {"$map": [["DEPTH", 1]]}]]}}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "env name containing =",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["args", []], ["env", {"$map": [["A=B", "x"]]}]]}}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "unknown input key",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["args", []], ["cwd", "build"]]}}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "component outside the profile",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["args", []]]}}],
+        "points": {"done": {"after_step": 0, "components": ["result"]}}
+      }
+    }
+  ],
+  "observations": [
+    {
+      "name": "every component",
+      "valid": true,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {
+          "stdout": {"$bytes": "aGkK"},
+          "stderr": {"$bytes": ""},
+          "exit_code": 0,
+          "files": {"$map": [["out/report.txt", {"$bytes": "eA=="}]]}
+        }
+      }
+    },
+    {
+      "name": "nonzero exit code and no declared file present",
+      "valid": true,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"exit_code": 3, "files": {"$map": []}}
+      }
+    },
+    {
+      "name": "stdout as a string rather than bytes",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"stdout": "hi\n"}
+      }
+    },
+    {
+      "name": "exit code as a string",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"exit_code": "0"}
+      }
+    },
+    {
+      "name": "files as a list",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"files": [{"$bytes": ""}]}
+      }
+    },
+    {
+      "name": "files keyed by a non-string",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"files": {"$map": [[1, {"$bytes": ""}]]}}
+      }
+    },
+    {
+      "name": "file content as a string",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"files": {"$map": [["out.txt", "x"]]}}
+      }
+    },
+    {
+      "name": "result component outside the profile",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"result": {"ok": 0}}
+      }
+    }
+  ]
+}

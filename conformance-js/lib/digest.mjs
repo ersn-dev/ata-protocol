@@ -6,7 +6,8 @@ export const digestText = (text) => `sha256:${createHash('sha256').update(text, 
 export const isDigest = (value) => isString(value) && /^sha256:[0-9a-f]{64}(?![\s\S])/u.test(value);
 
 const name = (value) => isString(value) && /^[a-z0-9][a-z0-9._-]*(?![\s\S])/u.test(value);
-const component = (value) => ['args_after', 'result', 'stdout'].includes(value) || extensionName(value);
+const STANDARD_COMPONENTS = ['args_after', 'exit_code', 'files', 'result', 'stderr', 'stdout'];
+const component = (value) => STANDARD_COMPONENTS.includes(value) || extensionName(value);
 
 function fixed(object, required, optional = []) {
   fields(object, required, [...required, ...optional], extensionName);

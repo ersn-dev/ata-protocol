@@ -176,7 +176,7 @@ The runner launches a driver process for one side of one session. Drivers speak 
   - Observations are buffered until the scenario completes; on a scenario failure, discard its buffered captures and return a `failures` entry with `scenario_id` and `reason`.
   - Steps sent out of order or outside an active scenario are JSON-RPC protocol errors, not requests to retry or reset.
   - A `step` `observations` result that omits a point anchored at that step or adds any unanchored point is a protocol error; a `failure` result stays scenario-local.
-- Only the runner and driver interpret `steps` or negotiated shape names; the kernel remains agnostic to execution shape. Drivers implementing single-call functions follow the normative function-call observation profile in [Data Model](data-model.md#26-function-call-observation-profile).
+- Only the runner and driver interpret `steps` or negotiated shape names; the kernel remains agnostic to execution shape. Drivers implementing single-call functions follow the normative function-call observation profile in [Data Model](data-model.md#26-function-call-observation-profile); drivers that run a program per step follow the normative [command observation profile](data-model.md#27-command-observation-profile). The reference host ships a command driver as the host command `["ata", "driver", "command"]` (Section 2.4), which negotiates `ata-driver-batch/0` or `ata-driver-sequence/0` as the manifest's `execution` declares.
 - A target program exception during scenario execution is reported inside `result.error` (ADR-016), whereas unrunnable scenarios (malformed inputs, missing exports, unrepresentable values) become `failures` entries and a call-wide driver or infrastructure failure must be returned as a JSON-RPC `error` failing the entire runner invocation.
 
 ---
@@ -188,7 +188,9 @@ The runner launches a driver process for one side of one session. Drivers speak 
 `slots` is the wire field for implementation-local configuration, not a universal hook mechanism. Only two driver settings carry shared standard semantics:
 
 - `value_codec`: selects a binding key in the driver's `files` (resolved through `bindings.files`) for native ↔ ADR-015 value conversion and optional driver error-kind specialization. The driver documents its codec ABI and the default behavior when `value_codec` is omitted, and separates archive-import compatibility profiles from the standard function-call observation profile. If the selected codec (configured or default) fails to load or cannot represent a required value, the driver must fail rather than falling back to another codec.
-- `observations`: declares supported observation component names (`result`, `args_after`, `stdout`, or `x-` extensions; ADR-016). Omitting `observations` declares no supported observations.
+- `observations`: declares supported observation component names (standard names such as `result`, `stdout` or `exit_code`, or `x-` extensions; ADR-016). Omitting `observations` declares no supported observations.
+
+A driver that implements a normative observation profile also reads the slots that profile defines, such as `program`, `env`, `output_files` and `timeout_seconds` of the [command observation profile](data-model.md#27-command-observation-profile). Any other slot is the driver's own configuration.
 
 ### 5.2 Session Scope
 
