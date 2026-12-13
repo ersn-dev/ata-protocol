@@ -278,30 +278,16 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn launcher_exit_kills_group_when_exited_leader_left_a_descendant() {
-        use std::{
-            fs, thread,
-            time::{Duration, Instant},
-        };
-
         let root = tempfile::tempdir().unwrap();
         let outcome = launcher(
             root.path(),
             r#"sleep 5 & printf '%s %s\n' "$$" "$!" > pids; exit 7"#,
             "",
         );
-        let pids = fs::read_to_string(root.path().join("pids")).unwrap();
+        let pids = std::fs::read_to_string(root.path().join("pids")).unwrap();
         let (leader, descendant) = pids.trim().split_once(' ').unwrap();
-        let descendant_alive = || match fs::read_to_string(format!("/proc/{descendant}/stat")) {
-            Ok(stat) => !matches!(stat.rsplit_once(") ").unwrap().1.as_bytes()[0], b'Z' | b'X'),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
-            Err(err) => panic!("cannot inspect descendant: {err}"),
-        };
-        let until = Instant::now() + Duration::from_millis(150);
-        while descendant_alive() && Instant::now() < until {
-            thread::sleep(Duration::from_millis(5));
-        }
         assert!(
-            !descendant_alive(),
+            descendant_dead(descendant),
             "exit left descendant {descendant} alive"
         );
         assert!(
