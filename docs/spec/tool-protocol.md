@@ -30,24 +30,40 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `schema` | Must be `"urn:ata-protocol:schema:manifest:0"`. |
 | `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
-| `operations` | Required `discover` and `prepare`; optional `context`. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). |
-| `components.drivers` | How to execute scenarios on `original` and `target`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields. |
-| `components.checkers` | Named component entries for additional checks. A checker cannot select scenarios, approve decisions, or issue verdicts. |
+| `operations` | Required `discover`; optional `context`. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). `prepare` belongs to each target (below). |
+| `sources` | Required map from the source name the tool declares to that source's section (below); exactly one entry in this version. |
+| `targets` | Required map from each target name the tool declares to that target's section (below); at least one entry. |
 | `original_files` | Optional map from binding names to project-relative paths of the original source files that make up the baseline revision. |
-| `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
+| `files`, `lock_files` | Maps from binding names to paths, shared by every target. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
 | `scenario_pools` | Required map from unit identifiers to the `files` binding name of each unit's scenario pool. A unit that `discover` returns must have a pool here. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring at most one final LF or CRLF. Use the exact same resolved executable for the check and subsequent calls. |
+
+**Sources:** a source section holds what one source runtime needs. Its one member is `driver`, a required driver entry with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields; it executes scenarios on the original. A source name matches the name pattern (Section 2.3) and is chosen by the tool; ATA never interprets it. A manifest declares exactly one source, whose driver records every unit; several sources, each unit's source runtime, and the sources a target accepts are reserved for a later version.
+
+**Targets:** the top level holds what does not depend on the target, which is also all a baseline binds (Section 5.3); each `targets` entry holds what one target needs. A target name matches the name pattern (Section 2.3) and is chosen by the tool; ATA never interprets it. A target section has these members:
+
+| Member | Meaning |
+| --- | --- |
+| `prepare` | Required operation entry (Section 3.2) that builds this target. |
+| `driver` | Required driver entry, as for a source, that executes scenarios on this target. |
+| `checkers` | Optional map of named component entries for additional checks on this target. A checker cannot select scenarios, approve decisions, or issue verdicts. |
+| `files`, `lock_files` | Optional maps from binding names to paths, bound only for this target. |
+| `sources` | Optional map from a declared source name to the section of that source × target combination, listing the sources this target accepts; omitted, it accepts every declared source. A key that names no declared source is refused, and `init` refuses a target that does not accept the manifest's source. A combination section has no members in this version except `x-` extensions. |
+
+- **Visible bindings:** an entry of a target section may name the top-level bindings and its own section's, never another target's. Top-level entries (`discover`, `context`, the source's driver, `scenario_pools`) name top-level bindings only.
+- **No overlap:** a section's binding keys must not repeat a top-level key, and no member appears at both levels, so a section neither inherits nor overrides a top-level entry. Different targets may use the same key.
+- **Sharing between targets:** a file two targets use is bound at the top level. An entry two targets use (a driver, a checker, a `prepare`) is repeated in each section; over the same files it has the same component identity (Section 5.3), so a checker pinned in one target's session is the same checker in another's.
 
 **Scenario pool files:** UTF-8 JSON Lines, one scenario record `{scenario_id, body}` ([Data Model](data-model.md) §2.2) per LF-separated line (a final LF is optional), with distinct `scenario_id`s and at least one record. Readers recompute each `scenario_id` from its `body`. Any producer may write a pool (ADR-026). The reference host ships `ata scenarios encode` for authors: it reads one scenario `body` per line (values in the ADR-015 short or tagged form), writes the canonical pool records with computed `scenario_id`s in input order, and refuses invalid bodies or values and a scenario repeated after canonicalization, naming the line.
 
 ### 2.2 Component Entries and Bindings
 
-A tool author composes three kinds of parts: the tool itself (manifest and operations), reusable drivers, and optional checkers. A value codec is driver-internal configuration selected through a driver slot (§5.1), not a component. Scenario production is open to any producer (ADR-026) and needs no manifest component.
+A tool author composes three kinds of parts: the tool itself (manifest and operations), its drivers, and optional checkers. A value codec is driver-internal configuration selected through a driver slot (§5.1), not a component. Scenario production is open to any producer (ADR-026) and needs no manifest component.
 
-Entries under `components` carry `version`, `command`, `files`, optional `inputs`, and optional `slots`:
+Component entries (a source's `driver`, and a target's `driver` and `checkers` entries) carry `version`, `command`, `files`, optional `inputs`, and optional `slots`:
 
-- `files` lists implementation binding keys (from top-level `files`). It may be empty only for a host command (Section 2.4), whose implementation is the host.
-- `inputs` lists keys from `files`, `lock_files`, and prepared `artifacts`, defaulting each list to empty.
+- `files` lists implementation binding keys from the `files` visible to the entry (Section 2.1). It may be empty only for a host command (Section 2.4), whose implementation is the host.
+- `inputs` lists keys from the visible `files` and `lock_files` and from prepared `artifacts`, defaulting each list to empty.
 - `command` is an argument vector (Section 2.4). Instead of spelling a path, an element may reference a binding of the component: `{"file": "<key>"}` names one of its `files` or input `files`, and `{"artifact": "<key>"}` one of its input `artifacts`. Only the target driver may reference an artifact: originals are recorded from source, and a checker's pinned identity would not cover an executable the session builds. The declared entry then contains no paths (Section 5.3).
 - The host passes the implementation files and declared inputs as `bindings`: separate `files`, `lock_files`, and `artifacts` maps from local keys to resolved absolute paths.
 - The host passes `slots` (or `{}` if omitted) unchanged.
@@ -55,7 +71,7 @@ Entries under `components` carry `version`, `command`, `files`, optional `inputs
 ### 2.3 Naming, Envelopes, and Value Encoding
 
 - Tool, component, slot, and binding names must match the whole pattern `^[a-z0-9][a-z0-9._-]*$`.
-- Versioned object envelopes permit `x-` extension members using the same name pattern after `x-` (`^x-[a-z0-9][a-z0-9._-]*$`). Named maps (such as `files` or `components.checkers`) contain entries, not extension metadata. Extensions confer no authority.
+- Versioned object envelopes permit `x-` extension members using the same name pattern after `x-` (`^x-[a-z0-9][a-z0-9._-]*$`). Named maps (such as `files`, `sources`, `targets` or a target's `checkers`) contain entries, not extension metadata. Extensions confer no authority.
 - `x-` marks an experimental extension: there is no compatibility promise, and other implementations may ignore it. A member that the kernel or the shipped workflow depends on cannot stay `x-`; it is either promoted to a first-class name or removed. Tool-specific additions use the tool's own namespaces (driver `slots`, `tool:<name>` in agent context, checker names), not `x-`. One member still awaits promotion: the driver's `x-env`, which changes the driver's execution environment and is therefore bound in its side's revision through the driver entry.
 - Program data uses the canonical value encoding defined in ADR-015, not plain configuration JSON.
 - Readers must reject duplicate JSON object members and must support the ADR-015 nesting depth floor inside envelopes.
@@ -68,7 +84,7 @@ Entries under `components` carry `version`, `command`, `files`, optional `inputs
   - Paths returned in tool replies must contain no `..` segments and must stay within their base directory.
   - Readers must reject any other path spelling.
 - **Executable resolution:** A command's executable (argv element 0) is treated as a path if and only if it contains `/`; otherwise it is a bare name searched only in the absolute entries of the session's `PATH` for a directly executable file (on Windows, `.exe` or `.com`). Batch files must not be launched. All remaining arguments pass verbatim. File paths in commands or `slots` must refer to bound files, except the default `prepare`'s workspace-relative build arguments and `artifacts` (Section 3.3).
-- **Binding references:** An argv element that is an object is a binding reference with exactly one member, `file` or `artifact`, whose value is a binding name; readers reject any other object. The host passes the resolved absolute path of the named binding: `{"file": key}` stands for the bound file exactly as its manifest path would, and `{"artifact": key}` for the prepared artifact resolved in the workspace after `prepare`. An operation's command may reference any `files` key; a component's command only what Section 2.2 allows. A reference in executable position is launched directly, never searched on `PATH`: a batch file is refused, and on Windows the resolved path must end in `.exe` or `.com`, so `prepare` returns the artifact path with the platform's suffix while the manifest names only the key.
+- **Binding references:** An argv element that is an object is a binding reference with exactly one member, `file` or `artifact`, whose value is a binding name; readers reject any other object. The host passes the resolved absolute path of the named binding: `{"file": key}` stands for the bound file exactly as its manifest path would, and `{"artifact": key}` for the prepared artifact resolved in the workspace after `prepare`. An operation's command may reference any `files` key visible to it (Section 2.1); a component's command only what Section 2.2 allows. A reference in executable position is launched directly, never searched on `PATH`: a batch file is refused, and on Windows the resolved path must end in `.exe` or `.com`, so `prepare` returns the artifact path with the platform's suffix while the manifest names only the key.
 - **Host commands:** An executable that is exactly `ata` names the ATA host, never a `PATH` entry: the host launches the `ata` executable of its own installation (in the reference host, the `ata` next to the running `ata` or `ata-mcp`) with the remaining arguments. Host subcommands provide the shipped language-neutral components and the `default` operations (Section 3.2), so a tool binds no file for them; evidence binds the host identity instead (Section 5.3). A host refuses a host command it cannot resolve.
 - **Host-sent absolute paths:** Absolute paths sent by the host (`root`, `workspace`, `bindings`) are native paths encoded as UTF-8. Tools treat them as opaque strings, and a host must refuse any path it cannot encode as UTF-8.
 - **Dependencies:** The tool manages its own environment and dependencies using its own package manager and lock files. ATA resolves nothing and installs nothing. Prerequisite checks (`required_commands`) verify command identity and availability; they do not verify file integrity.
@@ -85,9 +101,8 @@ An operation belongs to the protocol only when something outside the tool must i
 
 - **Framing:** Write one UTF-8 JSON object to stdin and close stdin; read one UTF-8 JSON object from stdout. Stderr is diagnostic only. The manifest schema version fixes the request and reply format.
 - **Request fields:** Requests carry `operation`, `session`, `slots` (the operation entry's `slots`, or `{}` if omitted, passed unchanged), and the selected `unit` when applicable (`prepare` requires `unit`).
-  - `session` contains absolute paths `root` (project root) and `workspace` (target workspace), plus opaque side IDs `original` and `target` whose meanings are pinned at enrollment ([State and Trust](state-and-trust.md)). The host passes them through and never requires a particular value.
-  - `discover` receives the target before unit selection and may explicitly refuse it. Tools must never infer side IDs from driver names or languages. Operations receive the session's other side, making target-specific analysis legitimate.
-- **Reply & failure rules:** Successful process exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}` (for example, `unsupported_target`). Timeout, nonzero exit code, malformed JSON, or invalid reply payloads fail the operation immediately without fallback.
+  - `session` contains absolute paths `root` (project root) and `workspace` (target workspace), plus `target`, the name of the session's target pinned at `init` ([State and Trust](state-and-trust.md)). The target is one the manifest declares, so every operation, `discover` included, may branch on it; target-specific analysis is legitimate.
+- **Reply & failure rules:** Successful process exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}` (for example, `build_failed`). Timeout, nonzero exit code, malformed JSON, or invalid reply payloads fail the operation immediately without fallback.
 
 ### 3.2 Composition Modes
 
@@ -105,13 +120,13 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
 | Operation | Requirement | Success Payload (`ok`) and Semantics |
 | --- | --- | --- |
 | `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. An IDL is a separate optional tool artifact (ADR-017). |
-| `prepare` | Required | `{"artifacts":{...}}` mapping binding names to paths relative to `session.workspace`. Must name every prepared output used for execution or evidence; the map may be empty when the target runs in place and nothing is prepared, and then target evidence binds no workspace file. Optional `target_artifact` designates a key from `artifacts` for the target executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
+| `prepare` | Required, per target | `{"artifacts":{...}}` mapping binding names to paths relative to `session.workspace`. Must name every prepared output used for execution or evidence; the map may be empty when the target runs in place and nothing is prepared, and then target evidence binds no workspace file. Optional `target_artifact` designates a key from `artifacts` for the target executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
 | `context` | Optional | A contribution to the ATA agent context envelope in the contribution shape below. |
 
 **Default operations:** the host commands that a `default` or `refine` entry names. Each replies like any operation command, refusing with an `error` reply.
 
-- **Default `discover`** (`ata operation discover`) returns the keys of the manifest's `scenario_pools`, reading the manifest from its working directory (the manifest directory). It accepts every target; a tool that must refuse a target uses `own` or `refine`.
-- **Default `prepare`** (`ata operation prepare`) reads its configuration from the request's `slots`, whose members are all optional and no others are allowed except `x-` extensions:
+- **Default `discover`** (`ata operation discover`) returns the keys of the manifest's `scenario_pools`, reading the manifest from its working directory (the manifest directory). It returns the same units for every target.
+- **Default `prepare`** (`ata operation prepare`) reads its configuration from the request's `slots`, the `slots` of the session target's `prepare` entry, whose members are all optional and no others are allowed except `x-` extensions:
   - `build`: an argument vector run once per request with `session.workspace` as its working directory and no stdin. Its executable must be a bare name resolved as in Section 2.4; its arguments pass verbatim and may name workspace-relative paths. Its stdout and stderr are diagnostic. A failed start or nonzero exit refuses the operation with `build_failed`.
   - `artifacts`: the `artifacts` map to return, `{}` if omitted. An interpreted target that declares no `build` lists its source files here so that target evidence binds them.
   - `target_artifact`: returned as the reply's `target_artifact`.
@@ -197,23 +212,23 @@ A driver that implements a normative observation profile also reads the slots th
 
 ### 5.2 Session Scope
 
-Composition is resolved per tool and per session from that tool's manifest. Each instance receives only its own configuration and bindings. A driver reused across concurrent sessions must not share a process or mutable codec state between them. Session scope separates behavior, not privilege: it does not provide security isolation.
+A session binds one tool and one of its declared targets ([State and Trust](state-and-trust.md)). Composition is resolved per session from that tool's manifest: the top level plus the selected target's section; other targets' sections and bindings take no part in the session. Each instance receives only its own configuration and bindings. A driver reused across concurrent sessions must not share a process or mutable codec state between them. Session scope separates behavior, not privilege: it does not provide security isolation.
 
 ### 5.3 Canonical Digests and Evidence Binding
 
 - All digests use `sha256:` followed by 64 lowercase hexadecimal digits.
 - Hash JSON artifacts over the canonical text defined in ADR-015 item 9, and hash non-JSON files over their raw bytes.
 - A component's `{name, version, digest}` identity uses the declared driver `name` or the named component's map key. Compute its `digest` over the canonical JSON map from the component's listed `files` binding keys to their file digests (even when there is only one file), including both implementations and active extensions.
-- A checker's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its components.checkers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a checker whose command, slots, declared inputs, extensions or files changed cannot satisfy a check approved for the old one. The bytes of its declared `inputs` are not part of the identity: they are what the checker examines, and target evidence binds them (`file.<key>`, `lock.<key>`, `prepared.<key>`), so an approved checker stays approved while the target it checks changes.
-- **Binding references:** A command reference (Section 2.4) enters the declared entry by key, never by path, and the bytes it names are bound by that binding: `file.<key>` (and the component's file map), or `prepared.<key>` for an artifact, which target evidence binds like every prepared artifact. Moving a referenced file to another path with identical bytes therefore leaves baselines and checker identities unchanged (target evidence still changes, because it binds the whole manifest), while moving a file that a command spells as a path changes the entry and with it everything the entry binds. The host hashes a referenced artifact as part of the target revision before launching it, and a change during collection invalidates the run like any other binding change.
+- A checker's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its checkers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a checker whose command, slots, declared inputs, extensions or files changed cannot satisfy a check approved for the old one. The bytes of its declared `inputs` are not part of the identity: they are what the checker examines, and target evidence binds them (`file.<key>`, `lock.<key>`, `prepared.<key>`), so an approved checker stays approved while the target it checks changes.
+- **Binding references:** A command reference (Section 2.4) enters the declared entry by key, never by path, and the bytes it names are bound by that binding: `file.<key>` (and the component's file map), or `prepared.<key>` for an artifact, which target evidence binds like every prepared artifact. Moving a referenced file to another path with identical bytes therefore leaves baselines and checker identities unchanged (target evidence still changes, because it binds the manifest), while moving a file that a command spells as a path changes the entry and with it everything the entry binds. The host hashes a referenced artifact as part of the target revision before launching it, and a change during collection invalidates the run like any other binding change.
 - **Host identity:** For a host command (Section 2.4), the host identity is the canonical JSON object `{"version": <the host's version>, "digest": <byte digest of the launched host executable>}`. It stands in for the files the host implements:
   - A component whose command is a host command adds it to its digest input: a checker hashes `{"entry", "files", "host"}`, and any other component hashes `{"files": <its map>, "host": <host identity>}` instead of the bare map.
-  - Target evidence binds the canonical digest of the host identity under the binding name `host` when any command in the manifest is a host command.
+  - Target evidence binds the canonical digest of the host identity under the binding name `host` when any command in the session's manifest view (below) is a host command.
   - A baseline binds the host identity when the original driver's command is a host command.
   - A host upgrade therefore invalidates the baselines, target evidence and checker approvals that depend on the host, and leaves the others valid.
 - Bind evidence by side:
-  - **Target evidence** binds the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components, plus the prepared artifacts it used.
-  - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, and the scenario pool. It never binds the canonical manifest digest or any target-side binding, so editing target-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
+  - **Target evidence** binds the session's manifest view and **every** `files` and `lock_files` entry visible in it, not only those belonging to currently selected components, plus the prepared artifacts it used. The manifest view is the canonical manifest with `targets` reduced to the session target's entry; its digest is the `manifest` binding. The sections and bindings of other targets are not bound, so editing another target leaves this target's evidence valid.
+  - **A baseline** binds only original-side inputs: the original driver entry (the source's `driver`) as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, and the scenario pool. It never binds the manifest digest or any target section or its bindings, so editing target-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
 - Binding names project as follows:
   - File bindings: `file.<key>`
   - Lock file bindings: `lock.<key>`
@@ -237,7 +252,8 @@ Workflows and MCP clients deliver migration context as an agent-client-independe
 | --- | --- |
 | `schema` | Must be `"urn:ata-protocol:schema:agent-context:0"`. |
 | `unit` | Nonempty identifier of the selected unit. |
-| `sides` | `{original, target}` pinned session side identities. |
+| `tool` | Name of the session's tool. |
+| `target` | Name of the session's target. |
 | `phase` | `"work"` or `"review"`. |
 | `status` | Derived unit status: `"discovered"`, `"recorded"`, or `"verified"`. |
 | `items` | Ordered array of findings. Each item has `id`, `source` (`"ata"` or `"tool:<name>"`), `severity` (`"error"`, `"warning"`, or `"info"`), `category` (`<source>/<local>`), `message`, and optional `contract` (`{category, result}`, where `result` is `match`, `differs-as-allowed`, `meets-new-expectation`, `meets-requirement`, or `mismatch`), `location`, `evidence` (array of `{kind, value}` distinguishing `"baseline"`, `"expectation"`, and `"target"`), and `x-` extensions. |
