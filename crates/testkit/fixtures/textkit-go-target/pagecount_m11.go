@@ -1,6 +1,6 @@
 //go:build mutant_m11
 
-package main
+package textkit
 
 import (
 	"math"

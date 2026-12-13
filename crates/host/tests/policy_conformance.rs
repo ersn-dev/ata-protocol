@@ -34,6 +34,14 @@ fn checker_identity_conformance_vectors() {
 
     for vector in vectors {
         let name = vector["name"].as_str().unwrap();
+        let linked = vector["files"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|spec| spec.get("link").is_some());
+        if linked && !cfg!(unix) {
+            continue; // creating symbolic links needs a privilege on Windows
+        }
         let checker_name = vector["checker"].as_str().unwrap();
         let entry = &vector["entry"];
         let expected_digest = vector["digest"].as_str().unwrap();
@@ -54,7 +62,16 @@ fn checker_identity_conformance_vectors() {
         for (key, spec) in vector["files"].as_object().unwrap() {
             let rel = spec["path"].as_str().unwrap();
             let content = spec["content"].as_str().unwrap();
-            write_relative(dir.path(), rel, content);
+            match spec.get("link").and_then(Json::as_str) {
+                None => write_relative(dir.path(), rel, content),
+                Some(link) => {
+                    write_relative(dir.path(), link, content);
+                    let path = dir.path().join(rel);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    #[cfg(unix)]
+                    std::os::unix::fs::symlink(dir.path().join(link), path).unwrap();
+                }
+            }
             files_map.insert(key.clone(), json!(rel));
         }
 
@@ -152,4 +169,13 @@ fn checker_identity_conformance_vectors() {
         digests_by_name["multi-file checker with unsorted keys, inputs, slots, and extension"],
         "changing input/lock file bytes must not alter checker identity digest"
     );
+    let reference = &digests_by_name["file reference in the command"];
+    assert_ne!(reference, base, "a reference is part of the declared entry");
+    let moved = "file reference invariance (the referenced file moved)";
+    assert_eq!(&digests_by_name[moved], reference, "{moved}");
+    #[cfg(unix)]
+    {
+        let linked = "symlink invariance (the referenced file is a symlink to its bytes)";
+        assert_eq!(&digests_by_name[linked], reference, "{linked}");
+    }
 }

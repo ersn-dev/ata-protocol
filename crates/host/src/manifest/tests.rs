@@ -7,6 +7,8 @@ mod checkers;
 mod context;
 #[cfg(unix)]
 mod host_command;
+#[cfg(unix)]
+mod references;
 
 #[test]
 fn draft_manifests_reject_invalid_commands_names_and_observations() {

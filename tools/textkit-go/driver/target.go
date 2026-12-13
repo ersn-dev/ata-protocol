@@ -1,60 +1,33 @@
-package main
+package driver
 
 import (
-	"bufio"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"os/exec"
 )
 
-// target is the session's target binary, speaking the dispatch protocol on its stdin/stdout.
+// target is the session's linked target: its Call function, run in this process.
 type target struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout *bufio.Reader
-	broken error // set once the binary crashed or broke the protocol; every later call fails
+	call   func(request []byte) []byte
+	broken error // set once the target panicked or broke the call interface; every later call fails
 }
 
-func startTarget(path, root string) (*target, error) {
-	cmd := exec.Command(path)
-	cmd.Dir = root
-	cmd.Stderr = os.Stderr
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	return &target{cmd: cmd, stdin: stdin, stdout: bufio.NewReader(stdout)}, nil
-}
-
-// call sends one request line and returns the decoded reply. Any error is call-wide.
-func (p *target) call(request []byte) (*reply, error) {
+// invoke sends one request and returns the decoded reply. Any error is call-wide.
+func (p *target) invoke(request []byte) (r *reply, err error) {
 	if p.broken != nil {
 		return nil, p.broken
 	}
-	if _, err := p.stdin.Write(request); err != nil {
-		return nil, p.fail("target binary refused the request: %v (%v)", err, p.exit())
-	}
-	line, err := p.stdout.ReadBytes('\n')
+	defer func() {
+		if v := recover(); v != nil {
+			r, err = nil, p.fail("target panicked: %v", v)
+		}
+	}()
+	n, err := parseJSON(p.call(request))
 	if err != nil {
-		return nil, p.fail("target binary ended without a reply: %v", p.exit())
+		return nil, p.fail("target sent invalid JSON: %v", err)
 	}
-	n, err := parseJSON(line)
-	if err != nil {
-		return nil, p.fail("target binary sent invalid JSON: %v", err)
-	}
-	r, err := decodeReply(n)
-	if err != nil {
-		return nil, p.fail("target binary broke the dispatch protocol: %v", err)
+	if r, err = decodeReply(n); err != nil {
+		return nil, p.fail("target broke the call interface: %v", err)
 	}
 	return r, nil
 }
@@ -64,29 +37,7 @@ func (p *target) fail(format string, a ...any) error {
 	return p.broken
 }
 
-// exit reaps a binary that stopped talking and describes how it ended.
-func (p *target) exit() string {
-	p.stdin.Close()
-	if err := p.cmd.Wait(); err != nil {
-		return err.Error()
-	}
-	return "exit status 0"
-}
-
-// close ends the session: EOF on the binary's stdin, then wait for a clean exit.
-func (p *target) close() error {
-	if p.broken != nil {
-		return p.broken
-	}
-	p.broken = errors.New("target binary already closed")
-	p.stdin.Close()
-	if err := p.cmd.Wait(); err != nil {
-		return fmt.Errorf("target binary did not exit cleanly: %v", err)
-	}
-	return nil
-}
-
-// reply is one decoded dispatch reply.
+// reply is one decoded call reply.
 type reply struct {
 	failure     *node // set for {"failure": ...}; nothing else is
 	ok          *node // one of ok and errorObj

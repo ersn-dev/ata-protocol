@@ -1,10 +1,11 @@
-// Command go-dispatch is an ATA batch driver: `ata-driver-batch/0` over NDJSON JSON-RPC 2.0 on
+// Package driver is an ATA batch driver: `ata-driver-batch/0` over NDJSON JSON-RPC 2.0 on
 // stdin/stdout (docs/spec/tool-protocol.md §4.2–4.4). It knows the driver protocol and the
-// observation records, not the program: each scenario's call goes to a target binary (the
-// `target` input artifact) over the line-delimited dispatch protocol, and the binary's
-// Python-convention replies become `result`, `args_after`, `stdout` and `x-kwargs-after`
-// components in the shapes drivers/python-function/driver.py records. Standard library only.
-package main
+// observation records, not the program: `prepare` links it with the target package into one
+// executable, each scenario's call goes to the target's Call function in this process, and
+// the target's Python-convention replies become `result`, `args_after`, `stdout` and
+// `x-kwargs-after` components in the shapes drivers/python-function/driver.py records.
+// Standard library only.
+package driver
 
 import (
 	"bufio"
@@ -21,7 +22,7 @@ import (
 const (
 	protocol = "ata-driver-batch/0"
 	name     = "go-dispatch"
-	version  = "0.1.0"
+	version  = "0.2.0"
 	schema   = "urn:ata-protocol:schema:scenario:0"
 )
 
@@ -51,18 +52,17 @@ func paramsError(format string, a ...any) error {
 }
 
 type driver struct {
-	target       *target
-	observations []string // the declared `observations` slot
+	call         func(request []byte) []byte // the linked target's Call
+	target       *target                     // set by initialize
+	observations []string                    // the declared `observations` slot
 	finished     bool
-	exitCode     int
 }
 
-func main() {
-	os.Exit(serve(os.Stdin, os.Stdout))
-}
-
-func serve(in io.Reader, out io.Writer) int {
-	d := &driver{}
+// Serve runs one driver session on in and out and returns the process exit code. call is
+// the target's Call function: it takes one call request (`{"fn", "args", "kwargs"}`) and
+// returns one reply object. The target must not write to stdout, which carries the protocol.
+func Serve(in io.Reader, out io.Writer, call func(request []byte) []byte) int {
+	d := &driver{call: call}
 	r, w := bufio.NewReader(in), bufio.NewWriter(out)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -70,12 +70,11 @@ func serve(in io.Reader, out io.Writer) int {
 			if reply := d.handle(line); reply != nil {
 				w.Write(append(reply, '\n'))
 				if err := w.Flush(); err != nil {
-					d.closeTarget()
 					return 1
 				}
 			}
 			if d.finished {
-				return d.exitCode
+				return 0
 			}
 		}
 		if err != nil {
@@ -83,15 +82,7 @@ func serve(in io.Reader, out io.Writer) int {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "go-dispatch driver: input ended without shutdown")
-	d.closeTarget()
 	return 1
-}
-
-func (d *driver) closeTarget() error {
-	if d.target == nil {
-		return nil
-	}
-	return d.target.close()
 }
 
 // handle turns one request line into reply text, or nil for a notification.
@@ -206,13 +197,8 @@ func (d *driver) initialize(params *node) ([]byte, error) {
 	if err := checkMembers(slots, []string{"observations"}, "slot", paramsError); err != nil {
 		return nil, err
 	}
-	artifacts, err := checkBindings(bindings)
-	if err != nil {
+	if err := checkBindings(bindings); err != nil {
 		return nil, err
-	}
-	binary := artifacts.member("target")
-	if binary == nil {
-		return nil, paramsError("bindings.artifacts must name the target binary as target")
 	}
 	observations := []string{}
 	if declared := slots.member("observations"); declared != nil {
@@ -233,11 +219,7 @@ func (d *driver) initialize(params *node) ([]byte, error) {
 			return nil, paramsError("unsupported observations %s", strings.Join(unsupported, ", "))
 		}
 	}
-	p, err := startTarget(binary.s, root.s)
-	if err != nil {
-		return nil, &rpcError{infrastructure, "cannot start the target binary: " + err.Error()}
-	}
-	d.target, d.observations = p, observations
+	d.target, d.observations = &target{call: d.call}, observations
 	b := append([]byte(`{"execution":"batch","name":`), appendString(nil, name)...)
 	b = append(b, `,"observations":[`...)
 	for i, o := range observations {
@@ -258,29 +240,29 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// checkBindings validates `bindings` and returns its `artifacts` map.
-func checkBindings(bindings *node) (*node, error) {
+// checkBindings validates `bindings`. The driver reads none of them: the target is linked in.
+func checkBindings(bindings *node) error {
 	if bindings == nil || bindings.kind != jObj || len(bindings.keys) != len(bindingMaps) {
-		return nil, paramsError("bindings must be exactly {files, lock_files, artifacts}")
+		return paramsError("bindings must be exactly {files, lock_files, artifacts}")
 	}
 	for _, what := range bindingMaps {
 		if bindings.member(what) == nil {
-			return nil, paramsError("bindings must be exactly {files, lock_files, artifacts}")
+			return paramsError("bindings must be exactly {files, lock_files, artifacts}")
 		}
 	}
 	for _, what := range bindingMaps {
 		entries := bindings.member(what)
 		if entries.kind != jObj {
-			return nil, paramsError("bindings.%s must be an object", what)
+			return paramsError("bindings.%s must be an object", what)
 		}
 		for i, key := range entries.keys {
 			path := entries.items[i]
 			if !namePattern.MatchString(key) || path.kind != jStr || !filepath.IsAbs(path.s) {
-				return nil, paramsError("bindings.%s maps binding names to absolute paths", what)
+				return paramsError("bindings.%s maps binding names to absolute paths", what)
 			}
 		}
 	}
-	return bindings.member("artifacts"), nil
+	return nil
 }
 
 func (d *driver) execute(params *node) ([]byte, error) {
@@ -346,7 +328,7 @@ func (d *driver) run(sid string, body *node) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, err := d.target.call(targetRequest(c))
+	r, err := d.target.invoke(targetRequest(c))
 	if err != nil {
 		return nil, err
 	}
@@ -388,9 +370,5 @@ func (d *driver) shutdown(params *node) ([]byte, error) {
 		return nil, paramsError("shutdown takes {}")
 	}
 	d.finished = true
-	if err := d.closeTarget(); err != nil {
-		d.exitCode = 1
-		return nil, &rpcError{infrastructure, err.Error()}
-	}
 	return []byte("null"), nil
 }

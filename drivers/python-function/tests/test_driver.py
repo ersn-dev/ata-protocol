@@ -80,6 +80,11 @@ SAMPLE = textwrap.dedent(
         return [1.5, -0.0, float("nan"), float("inf"), float("-inf"), 1e21, 100.0, 1e-7]
 
 
+    def driver_importable():
+        import importlib.util
+        return importlib.util.find_spec("driver") is not None
+
+
     def big():
         return [2 ** 53 - 1, 2 ** 53, -(2 ** 64)]
 
@@ -186,11 +191,11 @@ def strict_loads(text):
 
 
 class Session:
-    def __init__(self, root):
+    def __init__(self, root, driver=DRIVER):
         env = dict(os.environ, PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1")
         self.stderr = tempfile.TemporaryFile()
         self.proc = subprocess.Popen(
-            [sys.executable, DRIVER],
+            [sys.executable, driver],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=self.stderr,
@@ -295,6 +300,21 @@ class DriverTest(unittest.TestCase):
 
 
 class ProtocolTest(DriverTest):
+    def test_program_cannot_import_driver_internals_even_through_a_symlink(self):
+        self.initialize()
+        self.assertEqual(self.observe(call("driver_importable")), {"result": {"ok": False}})
+        if os.name == "nt":
+            return  # creating symlinks needs a privilege on Windows
+        # A tool may vendor the driver as a symlink: Python then puts the link target's
+        # directory, not the link's, on sys.path.
+        with tempfile.TemporaryDirectory() as vendor:
+            link = os.path.join(vendor, "python-function")
+            os.symlink(DRIVER_DIR, link)
+            self.session = Session(self.tmp.name, os.path.join(link, "driver.py"))
+            self.addCleanup(self.session.close)
+            self.initialize()
+            self.assertEqual(self.observe(call("driver_importable")), {"result": {"ok": False}})
+
     def test_batch_wire_transcript(self):
         fixture = Path(__file__).resolve().parent / "fixtures" / "driver-session"
         with (fixture / "session.requests.ndjson").open("rb") as stream:

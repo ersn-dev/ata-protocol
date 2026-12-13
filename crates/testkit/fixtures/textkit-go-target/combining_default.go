@@ -1,6 +1,6 @@
 //go:build !mutant_m01
 
-package main
+package textkit
 
 import (
 	"strings"

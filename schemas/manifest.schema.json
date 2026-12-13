@@ -129,11 +129,61 @@
       "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])"
     },
     "argv": {
+      "description": "A command: the executable, then its arguments. An element may reference a bound file by its `files` key instead of spelling its path.",
       "type": "array",
       "minItems": 1,
       "items": {
-        "type": "string"
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/fileReference"
+          }
+        ]
       }
+    },
+    "driverArgv": {
+      "description": "A driver command: like `argv`, and an element may also reference one of the driver's input `artifacts` by key. Only the target driver can declare input artifacts.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/$defs/fileReference"
+          },
+          {
+            "$ref": "#/$defs/artifactReference"
+          }
+        ]
+      }
+    },
+    "fileReference": {
+      "type": "object",
+      "required": [
+        "file"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/name"
+        }
+      },
+      "additionalProperties": false
+    },
+    "artifactReference": {
+      "type": "object",
+      "required": [
+        "artifact"
+      ],
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/name"
+        }
+      },
+      "additionalProperties": false
     },
     "bindings": {
       "type": "object",
@@ -293,7 +343,7 @@
           "minLength": 1
         },
         "command": {
-          "$ref": "#/$defs/argv"
+          "$ref": "#/$defs/driverArgv"
         },
         "files": {
           "$ref": "#/$defs/names"

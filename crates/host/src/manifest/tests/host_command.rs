@@ -47,7 +47,7 @@ fn commands_named_ata_launch_the_host_executable_not_a_path_entry() {
         tool.0.discover(&json!({})).unwrap(),
         json!({"units": ["inc"]})
     );
-    let command = tool.0.command(&tool.0.original).unwrap();
+    let command = tool.0.command(&tool.0.original, &json!({})).unwrap();
     assert_eq!(command.get_program(), host.as_os_str());
     assert_eq!(
         command.get_args().collect::<Vec<_>>(),

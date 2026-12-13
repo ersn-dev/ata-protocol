@@ -1,7 +1,7 @@
 {
   "schema": "urn:ata-protocol:schema:manifest:0",
   "name": "textkit-go",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "operations": {
     "discover": {"mode": "own", "command": ["python3", "discover.py"]},
     "prepare": {"mode": "own", "command": ["python3", "prepare.py"]}
@@ -24,15 +24,14 @@
       },
       "target": {
         "name": "go-dispatch",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "execution": "batch",
-        "command": ["go", "-C", "driver", "run", "main.go", "jsonx.go", "plan.go", "target.go"],
-        "files": ["go-driver-driver-test", "go-driver-jsonx", "go-driver-jsonx-test", "go-driver-main", "go-driver-plan", "go-driver-target", "go-driver-go-mod"],
-        "inputs": {"artifacts": ["target"]},
+        "command": [{"artifact": "driver"}],
+        "files": ["go-build-go-mod", "go-build-main", "go-driver-driver", "go-driver-go-mod", "go-driver-jsonx", "go-driver-plan", "go-driver-target"],
+        "inputs": {"artifacts": ["driver"]},
         "slots": {
           "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
-        },
-        "x-env": {"GOFLAGS": "", "GOWORK": "off", "GOTOOLCHAIN": "local"}
+        }
       }
     }
   },
@@ -42,13 +41,13 @@
     "python-function": "../../drivers/python-function/driver.py",
     "default-codec": "../../drivers/python-function/codecs/default.py",
     "rust-anything-codec": "../../drivers/python-function/codecs/rust_anything.py",
-    "go-driver-driver-test": "driver/driver_test.go",
+    "go-build-go-mod": "build/go.mod",
+    "go-build-main": "build/main.go",
+    "go-driver-driver": "driver/driver.go",
+    "go-driver-go-mod": "driver/go.mod",
     "go-driver-jsonx": "driver/jsonx.go",
-    "go-driver-jsonx-test": "driver/jsonx_test.go",
-    "go-driver-main": "driver/main.go",
     "go-driver-plan": "driver/plan.go",
     "go-driver-target": "driver/target.go",
-    "go-driver-go-mod": "driver/go.mod",
     "textkit-pool": "../textkit-pyo3/pools/textkit.jsonl",
     "textkit-hidden-pool": "../textkit-pyo3/pools/textkit-hidden.jsonl"
   },

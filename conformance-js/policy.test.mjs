@@ -123,4 +123,12 @@ test('checker identity sensitivity and invariance relationships', () => {
     computedDigests.get('input file and lock file content invariance'),
     computedDigests.get('multi-file checker with unsorted keys, inputs, slots, and extension'),
   );
+  const reference = computedDigests.get('file reference in the command');
+  assert.notEqual(reference, base);
+  for (const invariant of [
+    'file reference invariance (the referenced file moved)',
+    'symlink invariance (the referenced file is a symlink to its bytes)',
+  ]) {
+    assert.equal(computedDigests.get(invariant), reference, invariant);
+  }
 });

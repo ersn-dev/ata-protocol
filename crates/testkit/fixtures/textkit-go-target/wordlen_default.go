@@ -1,6 +1,6 @@
 //go:build !mutant_m08
 
-package main
+package textkit
 
 import "unicode/utf8"
 

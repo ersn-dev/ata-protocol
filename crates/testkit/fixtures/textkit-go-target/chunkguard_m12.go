@@ -1,6 +1,6 @@
 //go:build mutant_m12
 
-package main
+package textkit
 
 // M12: returns no chunks instead of raising ValueError.
 func nonPositiveSize() (any, *pyErr) { return pyList{}, nil }

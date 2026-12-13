@@ -38,6 +38,7 @@ Python function or an HTTP service.
 my-tool/
     ata-tool.json       manifest
     pools/my-unit.jsonl scenarios to record and replay
+    vendor/             shared components the tool uses, such as a driver
 ```
 
 Commands run with the manifest directory as their working directory, without a shell. Write your
@@ -144,16 +145,54 @@ program is whatever `prepare` builds or names in the workspace. A whole `batch` 
 within the host's 30-second driver call limit, so use `sequence` for long pools or slow
 programs.
 
-Reference any other driver from the manifest by path and bind its files; `slots` configure it:
+Vendor the driver inside your tool directory, bind each of its files, and name the driver
+file in `command` by its binding key; `slots` configure it:
 
 ```json
 "original": {
   "name": "python-function", "version": "0.1.0", "execution": "batch",
-  "command": ["python3", "../../drivers/python-function/driver.py"],
+  "command": ["python3", {"file": "python-function"}],
   "files": ["python-function", "default-codec"],
   "slots": {"module": "calc", "import_root": "src", "observations": ["result", "args_after", "stdout", "x-kwargs-after"]}
 }
 ```
+
+```json
+"files": {
+  "python-function": "vendor/python-function/driver.py",
+  "default-codec": "vendor/python-function/codecs/default.py"
+}
+```
+
+`{"file": "python-function"}` passes the bound file's path. Because the entry names the key,
+not the path, moving the file to another path with the same bytes keeps recorded baselines and
+checker approvals valid; a path spelled in `command` would not.
+
+#### Vendoring a shared component
+
+ATA resolves and installs nothing, so a tool carries the components it uses. Put each one
+under the tool directory, by copy, Git submodule or symbolic link, and keep every path in
+`files` inside the tool directory. A tool installed under a tool root then runs as it is, without
+relying on where it was developed; a `..` path works only where the files it reaches happen to exist.
+
+- **List every file a component reads.** A multi-file component is bound only as far as its
+  `files` go: `python-function` loads `codecs/default.py` next to `driver.py`, so both are
+  listed. An unlisted file can change without changing any revision.
+- **Copies and links bind the same.** File bindings hash bytes by key, so a copy and a
+  symbolic link to the same bytes give the same revisions. The host resolves `..` in a manifest
+  path lexically, before any link. A link that points nowhere is a missing file.
+- **Windows.** A checkout without symbolic link support (Git's default on Windows) stores a
+  link as a small text file: the tool then fails with a missing or changed file. Enable
+  symbolic links (Developer Mode and `git config core.symlinks true`) or vendor a copy.
+
+This repository's [`calc`](calc/) links `vendor/python-function` to
+[`drivers/python-function`](../drivers/python-function/); install it with `cp -RL` to copy the
+linked files.
+
+A compiled driver can be built by `prepare` and launched directly: list its key in the target
+driver's `inputs.artifacts` and use `{"artifact": "<key>"}` as the executable. `prepare` returns
+the artifact path, with `.exe` on Windows, and the host binds its bytes as `prepared.<key>`.
+[`textkit-go`](textkit-go/) links its Go driver with the target this way into one process.
 
 How a driver converts native values to ATA values is a driver setting: `python-function` takes
 a *value codec* through `slots.value_codec`. A codec is part of its driver, not a separate part
@@ -212,7 +251,7 @@ the history column maps them to the directories.
 | Directory | Kind | Purpose | History |
 | --- | --- | --- | --- |
 | [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through `drivers/python-function`. | P1a |
-| [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that calls the binary `prepare` builds. | P3 |
+| [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that `prepare` links with the target into one executable. | P3 |
 | [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `excluded` migration contracts and frozen targets `k`, `p1`–`p6`. | P4 |
 | [`calc`](calc/) | Prototype fixture | The smallest complete tool, with dishonest target driver controls (`drivers/dishonest.py`). | P2a/H11 |
 | [`behaviors`](behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement`. | P1b |

@@ -194,7 +194,7 @@ ata status
 
 `ata port` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
 
-**Current limits for tool authors:** `x-` manifest keys such as the driver's `x-env` are drafts; drivers are referenced by file path, with no packaging yet; a manifest describes one original/target pair. A second target is a separate session; it reuses the same baseline when its original side is identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
+**Current limits for tool authors:** `x-` manifest keys such as the driver's `x-env` are drafts; a tool vendors the drivers it uses and binds their files (or runs a shipped one such as `ata driver command`), with no packaging yet; a manifest describes one original/target pair. A second target is a separate session; it reuses the same baseline when its original side is identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
 ## Migration contracts
 

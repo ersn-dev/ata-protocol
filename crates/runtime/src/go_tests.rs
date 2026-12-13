@@ -140,10 +140,12 @@ impl Install {
                 &["discover.py", "prepare.py"],
             );
             if tool == GO_TOOL {
-                copy_tree(
-                    &source_tools.join(tool).join("driver"),
-                    &installed.join("driver"),
-                );
+                for module in ["build", "driver"] {
+                    copy_tree(
+                        &source_tools.join(tool).join(module),
+                        &installed.join(module),
+                    );
+                }
             }
             fs::write(installed.join("small.jsonl"), &small).unwrap();
             let mut manifest = parse_strict(
@@ -261,7 +263,7 @@ fn textkit_go_target_gates_and_mutant_is_caught() {
     let baseline = go.baseline(unit("textkit")).unwrap();
     assert_eq!(baseline.observations.len(), rows);
 
-    // Without relaxing error_native, the Go target's "*main.pyErr" fails on Python's "ValueError".
+    // Without relaxing error_native, the Go target's "*textkit.pyErr" fails on Python's "ValueError".
     let strict = go.compare(unit("textkit")).unwrap();
     assert!(
         strict.comparison.points.iter().any(|point| {
@@ -272,7 +274,7 @@ fn textkit_go_target_gates_and_mutant_is_caught() {
                     .any(|diff| diff.path == "after-call:$.result.error.native")
             })
         }),
-        "expected default error_native: true to catch ValueError vs *main.pyErr"
+        "expected default error_native: true to catch ValueError vs *textkit.pyErr"
     );
 
     for id in ["textkit", "textkit-hidden"] {

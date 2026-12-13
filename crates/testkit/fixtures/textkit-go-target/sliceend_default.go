@@ -1,6 +1,6 @@
 //go:build !mutant_m06
 
-package main
+package textkit
 
 import "math/big"
 

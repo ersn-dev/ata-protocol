@@ -21,7 +21,7 @@ use ata_types::{
 
 use crate::{
     ToolSession, contribution, host_command,
-    json::{self, Argv},
+    json::{self, Argv, Scope},
     operation,
 };
 
@@ -334,6 +334,7 @@ impl Manifest {
                 &self.directory,
                 &env::var_os("PATH").unwrap_or_default(),
                 self.host.as_deref(),
+                None,
             )?,
             operation,
             request,
@@ -353,11 +354,15 @@ impl Manifest {
         Ok(self.files[key].clone())
     }
 
-    pub(crate) fn command(&self, driver: &Driver) -> Result<Command, String> {
-        let mut command =
-            driver
-                .command
-                .command(&self.directory, &driver.search_path(), self.host.as_deref())?;
+    /// The driver's process; `bindings` are its resolved `initialize` bindings, whose
+    /// `artifacts` a command referencing a prepared artifact launches or passes.
+    pub(crate) fn command(&self, driver: &Driver, bindings: &Json) -> Result<Command, String> {
+        let mut command = driver.command.command(
+            &self.directory,
+            &driver.search_path(),
+            self.host.as_deref(),
+            bindings["artifacts"].as_object(),
+        )?;
         command.envs(&driver.env);
         Ok(command)
     }
@@ -535,6 +540,7 @@ impl Manifest {
                 &self.directory,
                 &env::var_os("PATH").unwrap_or_default(),
                 self.host.as_deref(),
+                None,
             )?,
             "checker",
             req,
@@ -669,7 +675,14 @@ impl Driver {
         let command = Argv::read(
             &fields["command"],
             directory,
-            bound.iter().map(|key| &files[key]),
+            &Scope {
+                files: bound
+                    .iter()
+                    .map(|key| (key.as_str(), &files[key]))
+                    .collect(),
+                paths: Vec::new(),
+                artifacts: Some(&inputs.artifacts),
+            },
         )?;
         let slots = fields.get("slots").cloned().unwrap_or_else(|| json!({}));
         let slots_map = slots.as_object().ok_or("driver slots must be an object")?;
@@ -761,7 +774,15 @@ impl Checker {
         let command = Argv::read(
             &fields["command"],
             directory,
-            bound.iter().chain(&inputs.files).map(|key| &files[key]),
+            &Scope {
+                files: bound
+                    .iter()
+                    .chain(&inputs.files)
+                    .map(|key| (key.as_str(), &files[key]))
+                    .collect(),
+                paths: Vec::new(),
+                artifacts: None,
+            },
         )?;
         let slots = fields.get("slots").cloned().unwrap_or_else(|| json!({}));
         if !slots.is_object() {
@@ -1002,7 +1023,15 @@ fn operation(
         return Err("operation slots must be an object".into());
     }
     let bound = || files.values().chain(locks.values());
-    let command = |value| Argv::read(value, directory, bound());
+    let scope = Scope {
+        files: files
+            .iter()
+            .map(|(key, path)| (key.as_str(), path))
+            .collect(),
+        paths: locks.values().collect(),
+        artifacts: None,
+    };
+    let command = |value| Argv::read(value, directory, &scope);
     let mode = match (
         fields["mode"].as_str(),
         fields.get("base"),
