@@ -222,7 +222,7 @@ Contracts are approved by the user. Agents and tools may propose changes; they c
 
 ## Architecture
 
-ATA sits between two ends that can each be anything. Drivers are the connectors: a driver for a language or runtime plugs that end in, and every migration from or to it can reuse it. ATA in the middle stays the same. A tool, such as an *X Anything* tool, configures ATA for a family of migrations; an agent harness connects from the other side and writes the target; ATA decides.
+ATA sits between two ends that can each be anything. Drivers are the connectors: a driver for a language or runtime plugs that end in, and every migration from or to it can reuse it. ATA in the middle stays the same. A tool, such as an *X Anything* tool, configures ATA for a family of migrations; an agent connects from the other side, through MCP or a launcher, and writes the target; ATA decides.
 
 ```mermaid
 flowchart LR
@@ -239,7 +239,7 @@ flowchart LR
     end
     from <==> d1 <==> core <==> d2 <==> to
     tool([Tool · X Anything]) -.->|manifest · operations| core
-    ag([Agent harness]) -.->|MCP · launcher| core
+    ag([Agent]) -.->|MCP · launcher| core
 ```
 
 The ends shown are illustrations of the design; the drivers that exist today cover Python functions and HTTP services.
