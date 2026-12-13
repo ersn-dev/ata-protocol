@@ -226,6 +226,8 @@ Revised 2026-12-13 ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)): 
 
 Revised 2026-12-13 ([#113](https://github.com/ersn-dev/ata-protocol/issues/113)): the reference workflow command is `ata migrate`, not `ata port`, and a launcher invocation is one migration attempt. `run` became `port` in #87 while "port" also named the target side; #89 removed that meaning, so `port` was the only place the project did not say migration, and it collided with network ports in the HTTP drivers. The orchestrator API follows (`MigrationReport`, `MigrationError`, `migrate_unit`, `migrate_all`). Rejects `run`, which does not say what runs, and a `port` alias before the first release.
 
+Revised 2026-12-13 ([#113](https://github.com/ersn-dev/ata-protocol/issues/113)): agent guidance ships as command help, MCP `instructions` and `docs/agents.md`. The rules for the agent that writes the target have one source (`ata_orchestrator::AGENT_RULES`): `ata migrate` sends them in the launch `instruction`, `ata-mcp` sends them as its `initialize` `instructions`, so a client connected without `ata migrate` receives them too, and `docs/agents.md` repeats them verbatim. Harness and tool guidance lives only in command help and `docs/agents.md`, never in MCP, which serves the agent the harness measures; tool-specific guidance stays with the tool's `context` operation. Rejects an `ata guide` command, which would add vocabulary and a second copy of the rules.
+
 ### <a id="adr-026"></a>ADR-026: Cooperative scenario management
 - **Status:** Accepted
 - **Spec:** [verification.md](spec/verification.md)
