@@ -105,6 +105,7 @@ fn dispatch(
                 "protocolVersion":version,
                 "capabilities":{"tools":{}},
                 "serverInfo":{"name":"ata-mcp", "version":env!("CARGO_PKG_VERSION")},
+                "instructions":ata_orchestrator::AGENT_RULES,
             }))
         }
         "notifications/initialized" | "ping" => {

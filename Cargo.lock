@@ -126,6 +126,7 @@ dependencies = [
 name = "ata-mcp"
 version = "0.0.0"
 dependencies = [
+ "ata-orchestrator",
  "ata-runtime",
  "ata-testkit",
  "ata-types",

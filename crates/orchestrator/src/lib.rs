@@ -11,7 +11,7 @@ use ata_types::{
 };
 
 pub use agent::{
-    AgentError, AgentIdentity, AgentInvoker, AgentOutcome, AgentProvenance, AgentTask,
+    AGENT_RULES, AgentError, AgentIdentity, AgentInvoker, AgentOutcome, AgentProvenance, AgentTask,
     InvocationResult, InvokeRequest, McpLaunch, invoke_request, parse_invoke_reply,
 };
 

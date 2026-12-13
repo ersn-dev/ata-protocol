@@ -251,7 +251,7 @@ Workflows and MCP clients deliver migration context as an agent-client-independe
 
 ### 6.2 `ata_context` MCP Tool
 
-Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, and history recovery exist only on the local user decision channel).
+Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, and history recovery exist only on the local user decision channel). The reference server (`ata-mcp`) sends the agent rules for writing the target, and only those, in the `initialize` result's `instructions`.
 
 ### 6.3 Launcher Invocation (Reference Orchestrator Interface)
 
@@ -262,7 +262,7 @@ When an orchestrator invokes an external agent launcher for one migration attemp
   - `unit`: target unit ID
   - `workspace`: project-relative target workspace path
   - `mcp`: `{"command": [...], "cwd": ".", "env": {...}}` specifying how the launcher starts ATA's MCP server
-  - `instruction`: agent prompt instructing it to call `ata_context` for `unit` first and work within the target workspace without editing `.ata/`
+  - `instruction`: agent prompt naming `unit` and the target workspace, followed by the same agent rules `ata-mcp` sends as MCP `instructions` (Section 6.2)
   - `deadline_seconds`: positive integer per-attempt timeout in seconds
 - **Reply on stdout:** JSON object with:
   - `schema`: `"urn:ata-protocol:schema:agent-invoke-result:0"`

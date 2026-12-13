@@ -225,11 +225,13 @@ mod tests {
             r#"cat > request.json; printf '%s' "$1""#,
             r#"{"schema":"urn:ata-protocol:schema:agent-invoke-result:0","outcome":"failed","agent":{"cli":"fixture","cli_version":"1","model":"test"},"transcript":"tr.log"}"#,
         );
-        let instruction = "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.";
-        let expected = concat!(
-            r#"{"deadline_seconds":1,"instruction":""#,
-            "Call the ata_context tool for unit inc before anything else, then do the work it describes in the target workspace. Do not edit .ata/.",
-            r#"","mcp":{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}},"schema":"urn:ata-protocol:schema:agent-invoke:0","unit":"inc","workspace":"relative migrated"}"#,
+        let instruction = format!(
+            "You are migrating unit inc; the target workspace is relative migrated.\n\n{}",
+            ata_orchestrator::AGENT_RULES
+        );
+        let expected = format!(
+            r#"{{"deadline_seconds":1,"instruction":{},"mcp":{{"command":["/fixture/ata-mcp","--stdio"],"cwd":".","env":{{"ATA_CONTEXT_DELIVERY_LOG":"/fixture/delivery"}}}},"schema":"urn:ata-protocol:schema:agent-invoke:0","unit":"inc","workspace":"relative migrated"}}"#,
+            ata_types::json::canonical_json(&instruction.as_str().into()).unwrap()
         );
         assert_eq!(
             std::fs::read(root.path().join("request.json")).unwrap(),
@@ -237,7 +239,7 @@ mod tests {
         );
         assert_eq!(
             outcome.instruction_digest,
-            ata_types::json::digest(instruction)
+            ata_types::json::digest(&instruction)
         );
         let InvocationResult::Failed(provenance) = outcome.result else {
             panic!(
