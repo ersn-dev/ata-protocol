@@ -18,6 +18,7 @@ use crate::{invalid_request, io_failure};
 pub(crate) enum Scenarios {
     /// Read one scenario body per line on stdin and write the canonical pool, with each
     /// computed `scenario_id`, to stdout.
+    #[command(after_long_help = crate::args::ENCODE_HELP)]
     Encode,
 }
 

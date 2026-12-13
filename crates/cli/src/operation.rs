@@ -11,8 +11,10 @@ use crate::{canonical, invalid_request, io_failure};
 #[derive(Subcommand)]
 pub(crate) enum Operation {
     /// Reply with the units of the manifest's `scenario_pools`.
+    #[command(after_long_help = crate::args::DISCOVER_HELP)]
     Discover,
     /// Run the optional `slots.build` step in the workspace and bind `slots.artifacts`.
+    #[command(after_long_help = crate::args::PREPARE_HELP)]
     Prepare,
 }
 

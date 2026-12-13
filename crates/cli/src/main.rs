@@ -21,12 +21,11 @@ use ata_types::{
     json::{canonical_json, serde_json::Value},
     state::{Action, GateEvent, Proposal},
 };
-use clap::Parser;
 
 use args::{Args, Command};
 
 fn main() -> ExitCode {
-    let args = Args::parse();
+    let args = args::parse();
     let json = args.json;
     match execute(args) {
         Ok(true) => ExitCode::SUCCESS,
