@@ -117,7 +117,7 @@ fn exercise_runtime(agent: PathBuf) {
     };
     assert!(passed.gate.passed, "{:?}", passed.gate.reasons);
     assert_eq!(passed.gate.counts["match"], 2);
-    assert_eq!(passed.gate.baseline, failed.gate.baseline);
+    assert_eq!(passed.gate.baseline_digest, failed.gate.baseline_digest);
     drop(correct);
 
     let log = fs::read_to_string(root.join(".ata/log.jsonl")).unwrap();

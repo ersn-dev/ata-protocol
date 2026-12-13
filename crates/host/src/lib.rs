@@ -1,4 +1,4 @@
-//! Draft-0 tool composition: the runner part of the original and target sides.
+//! Tool composition: the runner part of the original and target sides.
 //!
 //! The runner reads a unit's scenario pool (ADR-016 records, `scenario_id` checked against
 //! the body), launches the manifest's driver for the side and executes the selection with the
@@ -8,7 +8,7 @@
 //! discovery returns the tool's opaque unit ids.
 //!
 //! Tool manifests use `x-scenario-pools` (unit to input JSONL file binding),
-//! `x-original-files` (file bindings relative to the session root) and `x-env`
+//! `original_files` (file bindings relative to the session root) and `x-env`
 //! (driver environment additions). The host checks the common `observations`
 //! slot and that `value_codec` names one of the driver's file bindings, then
 //! passes the slots unchanged. Driver `initialize` carries `bindings`: the
@@ -54,7 +54,7 @@ use crate::{
     manifest::{Driver, Manifest},
 };
 
-/// Filename of an installed draft-0 tool manifest.
+/// Filename of an installed tool manifest.
 pub const MANIFEST_FILE: &str = "ata-tool.json";
 
 /// A validated tool manifest, ready to bind to session sides.
@@ -93,7 +93,7 @@ struct Prepared {
 }
 
 impl Tool {
-    /// Read a manifest at an installed path and validate its name and draft-0 subset.
+    /// Read a manifest at an installed path and validate its name.
     pub fn load(path: PathBuf, name: String) -> Result<Self, SideError> {
         let path = std::path::absolute(path).map_err(|err| failure(err.to_string()))?;
         let manifest = Manifest::read(path.clone(), &name)

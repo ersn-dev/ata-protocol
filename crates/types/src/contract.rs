@@ -1,7 +1,7 @@
 //! Migration contracts (ADR-020, ADR-027) and the shared `<point>:<path>` selector syntax.
 //!
-//! Supports `preserve` (implicit), `may-differ`, `out-of-scope`, `must-change`, and
-//! `new-requirement` (with optional baseline-free scenarios carried in `x-scenarios`).
+//! Supports `preserve` (implicit), `may-differ`, `excluded`, `must-change`, and
+//! `new-requirement` (with optional baseline-free scenarios carried in `new_requirement_scenarios`).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -40,7 +40,7 @@ const CONTRACT: Shape = Shape::Object(
             ),
         ),
         (
-            "x-scenarios",
+            "new_requirement_scenarios",
             Shape::Array(&Shape::Object(&[("body", SCENARIO_BODY)], &Shape::Plain)),
         ),
     ],
@@ -79,7 +79,7 @@ pub enum Category {
     /// Permitted difference below the point root.
     MayDiffer,
     /// Excluded from comparison.
-    OutOfScope,
+    Excluded,
     /// Compare against an approved expectation.
     MustChange,
     /// Baseline-free requirement on a point root.
@@ -92,7 +92,7 @@ impl Category {
         match self {
             Self::Preserve => "preserve",
             Self::MayDiffer => "may-differ",
-            Self::OutOfScope => "out-of-scope",
+            Self::Excluded => "excluded",
             Self::MustChange => "must-change",
             Self::NewRequirement => "new-requirement",
         }
@@ -392,7 +392,7 @@ pub(crate) fn resolve<'a>(observation: &'a Observation, segments: &[Segment]) ->
 pub struct Rule {
     /// Stable rule id.
     pub id: String,
-    /// `may-differ`, `out-of-scope`, `must-change` or `new-requirement`.
+    /// `may-differ`, `excluded`, `must-change` or `new-requirement`.
     pub category: Category,
     /// Exact scenario, when selected.
     pub scenario: Option<String>,
@@ -417,12 +417,12 @@ pub struct Contract {
     /// The opaque unit id.
     pub unit: String,
     /// Positive revision number.
-    pub version: u64,
+    pub revision: u64,
     /// Comparison settings.
     pub compare: CompareSettings,
     /// Rules in id order.
     pub rules: Vec<Rule>,
-    /// Optional baseline-free scenarios declared in `x-scenarios`.
+    /// Optional baseline-free scenarios declared in `new_requirement_scenarios`.
     pub scenarios: Vec<Scenario>,
     canonical: String,
 }
@@ -432,7 +432,7 @@ impl Contract {
     pub fn implicit(unit: &str) -> Self {
         Self {
             unit: unit.to_owned(),
-            version: 0,
+            revision: 0,
             compare: CompareSettings::default(),
             rules: Vec::new(),
             scenarios: Vec::new(),
@@ -466,7 +466,14 @@ impl Contract {
         let members = object(json)?;
         fields(
             members,
-            &["schema", "unit", "version", "compare", "rules"],
+            &[
+                "schema",
+                "unit",
+                "revision",
+                "compare",
+                "rules",
+                "new_requirement_scenarios",
+            ],
             true,
         )?;
         if members.get("schema").and_then(Json::as_str) != Some(SCHEMA) {
@@ -476,11 +483,11 @@ impl Contract {
         if unit.is_empty() {
             return Err(error("$.unit", "unit must not be empty"));
         }
-        let version = members
-            .get("version")
+        let revision = members
+            .get("revision")
             .and_then(safe_uint)
             .filter(|&n| n > 0)
-            .ok_or_else(|| error("$.version", "version must be a positive safe integer"))?;
+            .ok_or_else(|| error("$.revision", "revision must be a positive safe integer"))?;
         let compare = object(
             members
                 .get("compare")
@@ -533,11 +540,12 @@ impl Contract {
             }
         }
         let mut scenarios = Vec::new();
-        if let Some(entries) = members.get("x-scenarios") {
-            let list = array(entries).map_err(|err| error("$.x-scenarios", err.reason))?;
+        if let Some(entries) = members.get("new_requirement_scenarios") {
+            let list =
+                array(entries).map_err(|err| error("$.new_requirement_scenarios", err.reason))?;
             let mut seen = BTreeSet::new();
             for (index, entry) in list.iter().enumerate() {
-                let at = format!("$.x-scenarios[{index}]");
+                let at = format!("$.new_requirement_scenarios[{index}]");
                 let scenario = Scenario::from_json(entry).map_err(|err| error(&at, err.reason))?;
                 if !seen.insert(scenario.scenario_id.clone()) {
                     return Err(error(
@@ -559,7 +567,7 @@ impl Contract {
         }
         Ok(Self {
             unit: unit.to_owned(),
-            version,
+            revision,
             compare,
             rules,
             scenarios,
@@ -579,7 +587,7 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
     }
     let category = match members.get("category").and_then(Json::as_str) {
         Some("may-differ") => Category::MayDiffer,
-        Some("out-of-scope") => Category::OutOfScope,
+        Some("excluded") => Category::Excluded,
         Some("must-change") => Category::MustChange,
         Some("new-requirement") => Category::NewRequirement,
         Some("preserve") => return Err("preserve is implicit and cannot be a rule".into()),

@@ -199,7 +199,7 @@ def run(corpus_dir, timeout=600.0):
         init = driver.call(
             "initialize",
             {
-                "protocols": ["ata-driver/0"],
+                "protocols": ["ata-driver-batch/0"],
                 "side": "original",
                 "root": DRIVER_ROOT,
                 "slots": slots,

@@ -17,7 +17,7 @@
         "baseline",
         "files",
         "compare",
-        "propose",
+        "propose_contract",
         "propose_policy",
         "proposal",
         "decide",
@@ -63,7 +63,7 @@
       "$ref": "#/$defs/compareExchange"
     },
     {
-      "$ref": "#/$defs/proposeExchange"
+      "$ref": "#/$defs/proposeContractExchange"
     },
     {
       "$ref": "#/$defs/proposePolicyExchange"
@@ -199,18 +199,18 @@
         }
       }
     },
-    "proposeExchange": {
+    "proposeContractExchange": {
       "if": {
         "properties": {
           "operation": {
-            "const": "propose"
+            "const": "propose_contract"
           }
         }
       },
       "then": {
         "properties": {
           "request": {
-            "$ref": "#/$defs/proposeRequest"
+            "$ref": "#/$defs/proposeContractRequest"
           },
           "response": {
             "$ref": "#/$defs/proposeResponse"
@@ -315,7 +315,7 @@
     },
     "digest": {
       "type": "string",
-      "pattern": "^sha256:[0-9a-f]{64}$"
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
     },
     "empty": {
       "type": "object",
@@ -349,14 +349,15 @@
             "side_failure",
             "unsupported_observation",
             "invalid_state_file",
-            "unverifiable_history",
+            "unauthenticated_history",
             "locked",
             "invalid_request",
             "review_required",
             "unknown_proposal",
             "proposal_changed",
             "already_decided",
-            "storage_failure"
+            "storage_failure",
+            "agent_failure"
           ]
         },
         "message": {
@@ -440,13 +441,13 @@
             "type": "object",
             "required": [
               "unit",
-              "baseline"
+              "baseline_digest"
             ],
             "properties": {
               "unit": {
                 "type": "string"
               },
-              "baseline": {
+              "baseline_digest": {
                 "$ref": "#/$defs/digest"
               }
             },
@@ -460,7 +461,7 @@
             "required": [
               "unit",
               "proposal",
-              "candidate"
+              "candidate_digest"
             ],
             "properties": {
               "unit": {
@@ -469,7 +470,7 @@
               "proposal": {
                 "type": "string"
               },
-              "candidate": {
+              "candidate_digest": {
                 "$ref": "#/$defs/digest"
               }
             },
@@ -482,11 +483,11 @@
     "baselineResponse": {
       "type": "object",
       "required": [
-        "baseline",
+        "baseline_digest",
         "text"
       ],
       "properties": {
-        "baseline": {
+        "baseline_digest": {
           "$ref": "#/$defs/digest"
         },
         "text": {
@@ -515,15 +516,15 @@
       "type": "object",
       "required": [
         "target_revision",
-        "baseline",
-        "contract",
-        "report"
+        "baseline_digest",
+        "contract_digest",
+        "comparison"
       ],
       "properties": {
         "target_revision": {
           "type": "string"
         },
-        "baseline": {
+        "baseline_digest": {
           "oneOf": [
             {
               "type": "null"
@@ -533,7 +534,7 @@
             }
           ]
         },
-        "contract": {
+        "contract_digest": {
           "oneOf": [
             {
               "type": "null"
@@ -543,17 +544,17 @@
             }
           ]
         },
-        "report": {
-          "$ref": "#/$defs/report"
+        "comparison": {
+          "$ref": "#/$defs/comparison"
         }
       },
       "additionalProperties": false
     },
-    "report": {
+    "comparison": {
       "$comment": "One evidence arm with diagnostic warnings; not a verdict.",
       "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/arm"
     },
-    "proposeRequest": {
+    "proposeContractRequest": {
       "type": "object",
       "required": [
         "unit",
@@ -685,7 +686,7 @@
       "type": "object",
       "required": [
         "event",
-        "report"
+        "comparison"
       ],
       "properties": {
         "event": {
@@ -693,13 +694,13 @@
           "$ref": "urn:ata-protocol:schema:log:0#/$defs/gate",
           "unevaluatedProperties": false
         },
-        "report": {
+        "comparison": {
           "oneOf": [
             {
               "type": "null"
             },
             {
-              "$ref": "#/$defs/report"
+              "$ref": "#/$defs/comparison"
             }
           ]
         }
@@ -729,8 +730,8 @@
               "unit",
               "status",
               "reasons",
-              "unverifiable_decisions",
-              "contract"
+              "unauthenticated_decisions",
+              "contract_digest"
             ],
             "properties": {
               "unit": {
@@ -749,13 +750,13 @@
                   "type": "string"
                 }
               },
-              "unverifiable_decisions": {
+              "unauthenticated_decisions": {
                 "type": "array",
                 "items": {
                   "type": "string"
                 }
               },
-              "contract": {
+              "contract_digest": {
                 "oneOf": [
                   {
                     "type": "null"
@@ -765,7 +766,7 @@
                   }
                 ]
               },
-              "policy": {
+              "policy_digest": {
                 "oneOf": [
                   {
                     "type": "null"
@@ -809,7 +810,7 @@
       "properties": {
         "recovered": {
           "enum": [
-            "unknown_key",
+            "unknown-key",
             "rollback",
             "fork"
           ]

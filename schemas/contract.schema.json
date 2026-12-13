@@ -4,16 +4,20 @@
   "title": "ATA migration contract",
   "description": "One immutable contract revision per migration unit. Approval, selector resolution, conflicts and baseline checks are enforced by the kernel.",
   "type": "object",
-  "required": ["schema", "unit", "version", "compare", "rules"],
+  "required": ["schema", "unit", "revision", "compare", "rules"],
   "properties": {
     "schema": {"const": "urn:ata-protocol:schema:contract:1"},
     "unit": {"type": "string", "minLength": 1},
-    "version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
     "compare": {"$ref": "#/$defs/compare"},
     "rules": {
       "type": "object",
       "propertyNames": {"pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])"},
       "additionalProperties": {"$ref": "#/$defs/rule"}
+    },
+    "new_requirement_scenarios": {
+      "type": "array",
+      "items": {"$ref": "urn:ata-protocol:schema:scenario:0#/$defs/embeddedScenario"}
     }
   },
   "patternProperties": {"^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true},
@@ -34,10 +38,10 @@
       "type": "object",
       "required": ["path"],
       "properties": {
-        "scenario": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}(?![\\s\\S])"},
+        "scenario": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"},
         "path": {
           "type": "string",
-          "description": "First filter only. Use the shared whole-string path parser from CONTRACT.md before resolving a rule.",
+          "description": "First filter only. Parsed as a point path (data-model §4.3) before a rule is resolved.",
           "pattern": "^[a-z0-9][a-z0-9._-]*:\\$[^\\r\\n]*(?![\\s\\S])"
         }
       },
@@ -51,7 +55,7 @@
       "type": "object",
       "required": ["category", "selector"],
       "properties": {
-        "category": {"enum": ["may-differ", "out-of-scope", "must-change", "new-requirement"]},
+        "category": {"enum": ["may-differ", "excluded", "must-change", "new-requirement"]},
         "selector": {"$ref": "#/$defs/selector"},
         "expected": {"$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation"}
       },

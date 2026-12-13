@@ -641,9 +641,9 @@ impl Harness {
             .unwrap();
     }
 
-    fn propose(&mut self, contract: &str) -> Result<String, ApiError> {
+    fn propose_contract(&mut self, contract: &str) -> Result<String, ApiError> {
         self.kernel
-            .propose(ProposeRequest {
+            .propose_contract(ProposeContractRequest {
                 unit: UNIT.into(),
                 contract: contract.into(),
                 reason: "test".into(),
@@ -662,7 +662,7 @@ impl Harness {
     }
 
     fn private_bundle(&self, gate: &GateEvent) -> serde_json::Value {
-        let report_digest = gate.report.as_deref().unwrap();
+        let report_digest = gate.report_digest.as_deref().unwrap();
         let key = format!("gate-{}", &report_digest[7..]);
         let raw = self.store.0.borrow().private.get(&key).unwrap().clone();
         serde_json::from_str(&raw).unwrap()
@@ -679,11 +679,11 @@ fn request() -> UnitRequest {
     UnitRequest { unit: UNIT.into() }
 }
 
-fn contract(version: u64, rules: serde_json::Value) -> String {
+fn contract(revision: u64, rules: serde_json::Value) -> String {
     json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": UNIT,
-        "version": version,
+        "revision": revision,
         "compare": {"key_order": true, "messages": false},
         "rules": rules,
     })
@@ -698,7 +698,7 @@ fn status_rules(expected_status: i64) -> serde_json::Value {
             "expected": {"result": {"ok": {"$map": [["status", expected_status]]}}}
         },
         "request-id": {
-            "category": "out-of-scope",
+            "category": "excluded",
             "selector": {"scenario": multi_id(), "path": "rejected:$.result.ok{\"id\"}"}
         }
     })
@@ -724,13 +724,13 @@ fn agent_projection_only_marks_current_authenticated_proposals_for_review() {
     h.record();
     assert!(!h.agent_status().review);
 
-    let rejected = h.propose(&contract(1, status_rules(421))).unwrap();
+    let rejected = h.propose_contract(&contract(1, status_rules(421))).unwrap();
     assert!(h.agent_status().review);
     h.decide(&rejected, false);
     assert!(!h.agent_status().review);
 
-    let accepted = h.propose(&contract(1, status_rules(422))).unwrap();
-    h.propose(&contract(1, status_rules(423))).unwrap();
+    let accepted = h.propose_contract(&contract(1, status_rules(422))).unwrap();
+    h.propose_contract(&contract(1, status_rules(423))).unwrap();
     h.approve(&accepted);
     assert!(!h.agent_status().review, "sibling contract is stale");
 
@@ -743,7 +743,7 @@ fn agent_projection_only_marks_current_authenticated_proposals_for_review() {
     h.record();
     assert!(!h.agent_status().review, "other replacement is stale");
 
-    h.propose(&contract(2, status_rules(424))).unwrap();
+    h.propose_contract(&contract(2, status_rules(424))).unwrap();
     assert!(h.agent_status().review);
     // Losing local enrollment leaves the same undecided proposal unauthenticated.
     h.store.0.borrow_mut().key_unavailable = true;
@@ -770,7 +770,7 @@ fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
     assert_eq!(status.last_gate, Some(false));
     let payload = format!("{status:?}");
     assert!(!payload.contains(&gate.reasons[0]));
-    assert!(!payload.contains(&gate.report.unwrap()));
+    assert!(!payload.contains(&gate.report_digest.unwrap()));
 
     h.store.0.borrow_mut().key_unavailable = true;
     let status = h.agent_status();
@@ -782,11 +782,11 @@ fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
 fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics() {
     let mut h = Harness::new();
     h.record();
-    let approved = h.propose(&contract(1, status_rules(500))).unwrap();
+    let approved = h.propose_contract(&contract(1, status_rules(500))).unwrap();
     h.approve(&approved);
     h.set_target("rejected", 422, "target-2");
     let user = h.kernel.compare(request()).unwrap();
-    assert!(!user.report.warnings.is_empty());
+    assert!(!user.comparison.warnings.is_empty());
     let agent = h.kernel.agent_compare(request()).unwrap();
     assert!(agent.warnings.is_empty());
     let point = agent.points.iter().find(|p| p.point == "rejected").unwrap();
@@ -801,12 +801,12 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
     assert_eq!(diff.expected.as_deref(), Some("500"));
     assert_eq!(diff.actual.as_deref(), Some("422"));
     let text = agent.to_json().to_string();
-    assert!(!text.contains(user.baseline.as_deref().unwrap()));
-    assert!(!text.contains(user.contract.as_deref().unwrap()));
+    assert!(!text.contains(user.baseline_digest.as_deref().unwrap()));
+    assert!(!text.contains(user.contract_digest.as_deref().unwrap()));
 
     *h.target_reply.borrow_mut() = TargetReply::Fail;
     assert_eq!(
-        h.kernel.compare(request()).unwrap().report.failures[0].1,
+        h.kernel.compare(request()).unwrap().comparison.failures[0].1,
         "connection dropped"
     );
     let agent = h.kernel.agent_compare(request()).unwrap();
@@ -834,7 +834,7 @@ fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics
 #[test]
 fn agent_projection_preserves_error_codes_without_disclosing_side_or_object_details() {
     let mut h = Harness::new();
-    let baseline = h.record().recorded.remove(0).baseline;
+    let baseline = h.record().recorded.remove(0).baseline_digest;
     for (prepare_fails, diagnostic) in [(true, "build failed"), (false, "driver crashed")] {
         h.prepare_fails.set(prepare_fails);
         *h.target_reply.borrow_mut() = TargetReply::Crash;
@@ -861,7 +861,7 @@ fn one_and_multi_point_scenarios_share_the_gate_and_status_path() {
     assert_eq!(h.record().recorded.len(), 1);
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     assert_eq!(report.points.len(), 4);
     assert_eq!(report.assertions(), 4);
     assert_eq!(h.status().status, UnitStatus::Verified);
@@ -871,17 +871,17 @@ fn one_and_multi_point_scenarios_share_the_gate_and_status_path() {
 fn must_change_meets_the_expectation_and_the_excluded_field_is_not_verified() {
     let mut h = Harness::new();
     h.record();
-    let id = h.propose(&contract(1, status_rules(422))).unwrap();
+    let id = h.propose_contract(&contract(1, status_rules(422))).unwrap();
     // A proposal alone has no authority: the 422 target still fails.
     h.set_target("rejected", 422, "target-2");
     assert!(!h.gate().event.passed);
     h.approve(&id);
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     assert_eq!(
         statuses(&report, "rejected"),
-        ["out-of-scope", "meets-new-expectation", "match"]
+        ["excluded", "meets-new-expectation", "match"]
     );
     let point = report
         .points
@@ -907,7 +907,7 @@ fn must_change_meets_the_expectation_and_the_excluded_field_is_not_verified() {
     h.set_target("rejected", 500, "target-2");
     let gate = h.gate();
     assert!(!gate.event.passed);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     let point = report
         .points
         .iter()
@@ -925,11 +925,11 @@ fn must_change_meets_the_expectation_and_the_excluded_field_is_not_verified() {
 fn an_expectation_equal_to_the_baseline_warns_without_changing_the_verdict() {
     let mut h = Harness::new();
     h.record();
-    let id = h.propose(&contract(1, status_rules(500))).unwrap();
+    let id = h.propose_contract(&contract(1, status_rules(500))).unwrap();
     h.approve(&id);
     let gate = h.gate();
     assert!(gate.event.passed);
-    assert_eq!(gate.report.unwrap().warnings.len(), 1);
+    assert_eq!(gate.comparison.unwrap().warnings.len(), 1);
 }
 
 #[test]
@@ -937,12 +937,12 @@ fn a_gate_with_only_exclusions_cannot_pass() {
     let mut h = Harness::new();
     h.record();
     let rules = json!({
-        "a": {"category": "out-of-scope", "selector": {"path": "created:$"}},
-        "b": {"category": "out-of-scope", "selector": {"path": "rejected:$"}},
-        "c": {"category": "out-of-scope", "selector": {"path": "still:$"}},
-        "d": {"category": "out-of-scope", "selector": {"path": "pong:$.result"}},
+        "a": {"category": "excluded", "selector": {"path": "created:$"}},
+        "b": {"category": "excluded", "selector": {"path": "rejected:$"}},
+        "c": {"category": "excluded", "selector": {"path": "still:$"}},
+        "d": {"category": "excluded", "selector": {"path": "pong:$.result"}},
     });
-    let id = h.propose(&contract(1, rules)).unwrap();
+    let id = h.propose_contract(&contract(1, rules)).unwrap();
     h.approve(&id);
     let gate = h.gate();
     assert!(!gate.event.passed);
@@ -952,12 +952,12 @@ fn a_gate_with_only_exclusions_cannot_pass() {
             .iter()
             .any(|r| r.contains("no behavioral assertion"))
     );
-    assert_eq!(gate.report.unwrap().assertions(), 0);
+    assert_eq!(gate.comparison.unwrap().assertions(), 0);
     assert_eq!(h.status().status, UnitStatus::Recorded);
 }
 
 #[test]
-fn invalid_category_rules_and_out_of_scope_selectors_are_refused_at_proposal() {
+fn invalid_category_rules_and_excluded_selectors_are_refused_at_proposal() {
     let mut h = Harness::new();
     h.record();
     let baseline_free = Scenario::from_body(json!({
@@ -1001,11 +1001,11 @@ fn invalid_category_rules_and_out_of_scope_selectors_are_refused_at_proposal() {
             "expected": {"result": {"ok": 42}}
         }}),
     ] {
-        let err = h.propose(&contract(1, bad.clone())).unwrap_err();
+        let err = h.propose_contract(&contract(1, bad.clone())).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidRequest, "{bad}");
     }
 
-    // `x-scenarios` cannot duplicate, overlap baselines, or lack a `new-requirement` rule.
+    // `new_requirement_scenarios` cannot duplicate, overlap baselines, or lack a `new-requirement` rule.
     let mut dup: serde_json::Value = serde_json::from_str(&contract(
         1,
         json!({"r": {
@@ -1015,16 +1015,16 @@ fn invalid_category_rules_and_out_of_scope_selectors_are_refused_at_proposal() {
         }}),
     ))
     .unwrap();
-    dup["x-scenarios"] = json!([baseline_free.to_json(), baseline_free.to_json()]);
+    dup["new_requirement_scenarios"] = json!([baseline_free.to_json(), baseline_free.to_json()]);
     assert_eq!(
-        h.propose(&dup.to_string()).unwrap_err().code,
+        h.propose_contract(&dup.to_string()).unwrap_err().code,
         ErrorCode::InvalidRequest
     );
 
     let mut unused: serde_json::Value = serde_json::from_str(&contract(1, json!({}))).unwrap();
-    unused["x-scenarios"] = json!([baseline_free.to_json()]);
+    unused["new_requirement_scenarios"] = json!([baseline_free.to_json()]);
     assert_eq!(
-        h.propose(&unused.to_string()).unwrap_err().code,
+        h.propose_contract(&unused.to_string()).unwrap_err().code,
         ErrorCode::InvalidRequest
     );
 
@@ -1037,23 +1037,27 @@ fn invalid_category_rules_and_out_of_scope_selectors_are_refused_at_proposal() {
         }}),
     ))
     .unwrap();
-    overlaps_baseline["x-scenarios"] = json!([scenarios()[0].to_json()]);
+    overlaps_baseline["new_requirement_scenarios"] = json!([scenarios()[0].to_json()]);
     assert_eq!(
-        h.propose(&overlaps_baseline.to_string()).unwrap_err().code,
+        h.propose_contract(&overlaps_baseline.to_string())
+            .unwrap_err()
+            .code,
         ErrorCode::InvalidRequest
     );
 
-    let unknown = json!({"r": {"category": "out-of-scope", "selector": {"scenario": multi_id(), "path": "nowhere:$"}}});
+    let unknown = json!({"r": {"category": "excluded", "selector": {"scenario": multi_id(), "path": "nowhere:$"}}});
     assert_eq!(
-        h.propose(&contract(1, unknown)).unwrap_err().code,
+        h.propose_contract(&contract(1, unknown)).unwrap_err().code,
         ErrorCode::InvalidRequest
     );
     let overlapping = json!({
-        "a": {"category": "out-of-scope", "selector": {"path": "created:$.result"}},
-        "b": {"category": "out-of-scope", "selector": {"path": "created:$.result.ok"}},
+        "a": {"category": "excluded", "selector": {"path": "created:$.result"}},
+        "b": {"category": "excluded", "selector": {"path": "created:$.result.ok"}},
     });
     assert_eq!(
-        h.propose(&contract(1, overlapping)).unwrap_err().code,
+        h.propose_contract(&contract(1, overlapping))
+            .unwrap_err()
+            .code,
         ErrorCode::InvalidRequest
     );
 }
@@ -1062,8 +1066,8 @@ fn invalid_category_rules_and_out_of_scope_selectors_are_refused_at_proposal() {
 fn contract_approval_binds_the_current_prior_and_revisions_invalidate_verdicts() {
     let mut h = Harness::new();
     h.record();
-    let first = h.propose(&contract(1, status_rules(422))).unwrap();
-    let rival = h.propose(&contract(1, json!({}))).unwrap();
+    let first = h.propose_contract(&contract(1, status_rules(422))).unwrap();
+    let rival = h.propose_contract(&contract(1, json!({}))).unwrap();
     h.approve(&first);
     // The rival was proposed against no contract; that prior is no longer current.
     let reviewed = h
@@ -1085,11 +1089,11 @@ fn contract_approval_binds_the_current_prior_and_revisions_invalidate_verdicts()
     assert!(h.gate().event.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
     // Version must increment by one; a metadata-only revision still invalidates the gate.
-    assert!(h.propose(&contract(3, status_rules(422))).is_err());
+    assert!(h.propose_contract(&contract(3, status_rules(422))).is_err());
     let mut revised: serde_json::Value =
         serde_json::from_str(&contract(2, status_rules(422))).unwrap();
     revised["x-note"] = json!("metadata only");
-    let second = h.propose(&revised.to_string()).unwrap();
+    let second = h.propose_contract(&revised.to_string()).unwrap();
     h.approve(&second);
     let status = h.status();
     assert_eq!(status.status, UnitStatus::Recorded);
@@ -1113,7 +1117,7 @@ fn completeness_failures_are_missing_not_mismatches() {
         *h.target_reply.borrow_mut() = target_reply;
         let gate = h.gate();
         assert!(!gate.event.passed);
-        let report = gate.report.unwrap();
+        let report = gate.comparison.unwrap();
         assert_eq!(statuses(&report, "still"), expected);
         assert!(report.no_mismatch());
     }
@@ -1121,14 +1125,14 @@ fn completeness_failures_are_missing_not_mismatches() {
     *h.target_reply.borrow_mut() = TargetReply::Drop("pong");
     let omitted = h.gate();
     assert!(!omitted.event.passed);
-    let omitted = omitted.report.unwrap();
+    let omitted = omitted.comparison.unwrap();
     assert_eq!(statuses(&omitted, "pong"), ["missing"]);
     assert_eq!(statuses(&omitted, "rejected"), ["match"]);
     assert!(omitted.no_mismatch());
     *h.target_reply.borrow_mut() = TargetReply::Duplicate;
     let gate = h.gate();
     assert!(!gate.event.passed);
-    assert_eq!(gate.report.unwrap().unexpected.len(), 1);
+    assert_eq!(gate.comparison.unwrap().unexpected.len(), 1);
 }
 
 #[test]
@@ -1172,7 +1176,7 @@ fn reproduction_compares_the_same_received_record_it_publishes() {
     assert!(!gate.event.passed);
     let report = report_object(&h, &gate.event);
     assert_eq!(report["kernel_checks"]["baseline_reproduction"], "fail");
-    let address = report["original_observations"].as_str().unwrap();
+    let address = report["original_observations_digest"].as_str().unwrap();
     let records: Vec<serde_json::Value> =
         serde_json::from_str(&h.store.0.borrow().objects[address]).unwrap();
     assert_eq!(records.last().unwrap(), &received);
@@ -1197,8 +1201,8 @@ fn replay_artifacts_retain_both_wire_envelopes_and_normalize_values() {
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     let report = report_object(&h, &gate.event);
-    let original_address = report["original_observations"].as_str().unwrap();
-    let target_address = report["target_observations"].as_str().unwrap();
+    let original_address = report["original_observations_digest"].as_str().unwrap();
+    let target_address = report["target_observations_digest"].as_str().unwrap();
     let store = h.store.0.borrow();
     for (address, mut expected) in [(original_address, received), (target_address, target_reply)] {
         let records: Vec<serde_json::Value> =
@@ -1222,10 +1226,10 @@ fn only_an_approved_exclusion_relaxes_reproduction() {
     for (category, expected) in [
         (None, false),
         (Some("must-change"), false),
-        (Some("out-of-scope"), true),
+        (Some("excluded"), true),
     ] {
         let mut h = Harness::new();
-        let baseline = h.record().recorded[0].baseline.clone();
+        let baseline = h.record().recorded[0].baseline_digest.clone();
         if let Some(category) = category {
             let mut rule = json!({
                 "category": category,
@@ -1235,17 +1239,17 @@ fn only_an_approved_exclusion_relaxes_reproduction() {
                 rule["expected"] = json!({"result": {"ok": {"$map": [["id", "target-2"]]}}});
             }
             let rules = json!({"request-id": rule});
-            let id = h.propose(&contract(1, rules)).unwrap();
+            let id = h.propose_contract(&contract(1, rules)).unwrap();
             h.approve(&id);
             h.set_target("rejected", 500, "target-2");
             let initial = h.gate();
             assert!(initial.event.passed);
             assert_eq!(
-                statuses(&initial.report.unwrap(), "rejected")[0],
+                statuses(&initial.comparison.unwrap(), "rejected")[0],
                 if category == "must-change" {
                     "meets-new-expectation"
                 } else {
-                    "out-of-scope"
+                    "excluded"
                 }
             );
         }
@@ -1263,8 +1267,11 @@ fn only_an_approved_exclusion_relaxes_reproduction() {
             signed["kernel_checks"]["baseline_reproduction"],
             if expected { "pass" } else { "fail" }
         );
-        assert_eq!(gate.event.baseline.as_deref(), Some(baseline.as_str()));
-        let replay_address = signed["original_observations"].as_str().unwrap();
+        assert_eq!(
+            gate.event.baseline_digest.as_deref(),
+            Some(baseline.as_str())
+        );
+        let replay_address = signed["original_observations_digest"].as_str().unwrap();
         let mut store = h.store.0.borrow_mut();
         let replay: serde_json::Value =
             serde_json::from_str(&store.objects[replay_address]).unwrap();
@@ -1279,7 +1286,7 @@ fn only_an_approved_exclusion_relaxes_reproduction() {
             drop(store);
             assert_eq!(h.status().status, UnitStatus::Recorded);
         } else {
-            assert!(gate.event.observations.is_none());
+            assert!(gate.event.observations_digest.is_none());
         }
     }
 }
@@ -1293,10 +1300,10 @@ fn an_exclusion_ambiguous_on_either_original_side_grants_nothing() {
         }
         h.record();
         let id = h
-            .propose(&contract(
+            .propose_contract(&contract(
                 1,
                 json!({"status": {
-                    "category": "out-of-scope",
+                    "category": "excluded",
                     "selector": {"path": "rejected:$.result.ok{\"status\"}"}
                 }}),
             ))
@@ -1313,7 +1320,7 @@ fn an_exclusion_ambiguous_on_either_original_side_grants_nothing() {
                 .unwrap()
                 .contains("does not resolve uniquely")
         );
-        assert!(gate.event.observations.is_none());
+        assert!(gate.event.observations_digest.is_none());
     }
 }
 
@@ -1322,9 +1329,9 @@ fn an_unreadable_approved_contract_is_a_state_failure_not_the_default() {
     for corrupt in [false, true] {
         let mut h = Harness::new();
         h.record();
-        let id = h.propose(&contract(1, json!({}))).unwrap();
+        let id = h.propose_contract(&contract(1, json!({}))).unwrap();
         h.approve(&id);
-        let address = h.status().contract.unwrap();
+        let address = h.status().contract_digest.unwrap();
         if corrupt {
             h.store
                 .0
@@ -1340,7 +1347,7 @@ fn an_unreadable_approved_contract_is_a_state_failure_not_the_default() {
         );
         let gate = h.gate();
         assert!(!gate.event.passed);
-        assert!(gate.event.contract.is_none());
+        assert!(gate.event.contract_digest.is_none());
         let report = report_object(&h, &gate.event);
         assert_eq!(
             report["contract"],
@@ -1357,10 +1364,10 @@ fn an_unresolved_exclusion_is_listed_on_the_signed_arm() {
     let mut h = Harness::new();
     h.record();
     let id = h
-        .propose(&contract(
+        .propose_contract(&contract(
             1,
             json!({"unused": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {"path": "rejected:$.result.ok{\"absent\"}"}
             }}),
         ))
@@ -1370,22 +1377,22 @@ fn an_unresolved_exclusion_is_listed_on_the_signed_arm() {
     assert!(gate.event.passed);
     let report = report_object(&h, &gate.event);
     assert_eq!(report["arms"][0]["unapplied"], json!(["unused"]));
-    assert_eq!(statuses(&gate.report.unwrap(), "rejected"), ["match"]);
+    assert_eq!(statuses(&gate.comparison.unwrap(), "rejected"), ["match"]);
 }
 
 #[test]
 fn replacing_a_baseline_requires_approval_even_for_identical_content() {
     let mut h = Harness::new();
-    let first = h.record().recorded[0].baseline.clone();
+    let first = h.record().recorded[0].baseline_digest.clone();
     let staged = h.record();
     assert!(staged.recorded.is_empty());
-    assert_eq!(staged.pending[0].candidate, first);
+    assert_eq!(staged.pending[0].candidate_digest, first);
     // Recording again reuses the pending proposal instead of minting another.
     assert_eq!(h.record().pending[0].proposal, staged.pending[0].proposal);
     assert!(h.gate().event.passed);
     h.approve(&staged.pending[0].proposal);
     let published = h.record();
-    assert_eq!(published.recorded[0].baseline, first);
+    assert_eq!(published.recorded[0].baseline_digest, first);
     // An intervening publication invalidates the gate even with identical bytes.
     assert!(
         h.status()
@@ -1398,25 +1405,25 @@ fn replacing_a_baseline_requires_approval_even_for_identical_content() {
 }
 
 #[test]
-fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
+fn unauthenticated_history_refuses_writes_and_recovery_needs_baseline_approval() {
     let mut h = Harness::new();
     h.record();
-    let id = h.propose(&contract(1, status_rules(422))).unwrap();
+    let id = h.propose_contract(&contract(1, status_rules(422))).unwrap();
     h.approve(&id);
     h.set_target("rejected", 422, "target-2");
     let gate = h.gate();
     assert!(gate.event.passed);
-    let historical = gate.event.contract.unwrap();
+    let historical = gate.event.contract_digest.unwrap();
     // Roll back the last line (the passing gate) while the external pin stays.
     h.store.0.borrow_mut().log.pop();
     for err in [
         h.kernel.discover().unwrap_err(),
         h.kernel.record(RecordRequest { units: None }).unwrap_err(),
         h.kernel.gate(request()).unwrap_err(),
-        h.propose(&contract(1, json!({}))).unwrap_err(),
+        h.propose_contract(&contract(1, json!({}))).unwrap_err(),
         h.kernel.baseline(request()).unwrap_err(),
     ] {
-        assert_eq!(err.code, ErrorCode::UnverifiableHistory);
+        assert_eq!(err.code, ErrorCode::UnauthenticatedHistory);
     }
     let status = h.status();
     assert_eq!(status.status, UnitStatus::Discovered);
@@ -1445,7 +1452,7 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
         staged.recorded.is_empty(),
         "first publication after recovery needs approval"
     );
-    assert_eq!(h.status().contract, None);
+    assert_eq!(h.status().contract_digest, None);
     let reviewed = h
         .kernel
         .proposal(ProposalRequest {
@@ -1464,7 +1471,7 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     // The historical contract approval has no authority: 422 is a mismatch again.
     let gate = h.gate();
     assert!(!gate.event.passed);
-    assert!(gate.event.contract.is_none());
+    assert!(gate.event.contract_digest.is_none());
     let report = report_object(&h, &gate.event);
     assert_eq!(
         report["contract"],
@@ -1476,7 +1483,7 @@ fn unverifiable_history_refuses_writes_and_recovery_needs_baseline_approval() {
     assert!(h.gate().event.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
     h.set_target("rejected", 422, "target-2");
-    let again = h.propose(&contract(1, status_rules(422))).unwrap();
+    let again = h.propose_contract(&contract(1, status_rules(422))).unwrap();
     h.approve(&again);
     assert!(h.gate().event.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
@@ -1487,7 +1494,7 @@ fn forged_decisions_in_trusted_history_are_invalid_state() {
     let mut h = Harness::new();
     h.record();
     let forged = Event::Approve(Decision {
-        proposal: "d-9".into(),
+        proposal: "p-9".into(),
         proposal_digest: digest("x"),
         at: AT.into(),
     });
@@ -1515,7 +1522,7 @@ fn stale_original_revision_fails_and_lock_contention_propagates() {
 }
 
 fn report_object(h: &Harness, gate: &GateEvent) -> serde_json::Value {
-    let address = gate.report.clone().unwrap();
+    let address = gate.report_digest.clone().unwrap();
     let text = h.store.0.borrow().objects[&address].clone();
     serde_json::from_str(&text).unwrap()
 }
@@ -1531,7 +1538,7 @@ fn without_an_approved_contract_error_messages_are_compared() {
     h.set_target("pong", -1, "different message");
     let gate = h.gate();
     assert!(!gate.event.passed);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     assert_eq!(statuses(&report, "pong"), ["mismatch"]);
     let point = report.points.iter().find(|p| p.point == "pong").unwrap();
     assert_eq!(
@@ -1541,7 +1548,7 @@ fn without_an_approved_contract_error_messages_are_compared() {
     // Only an approved contract can turn message comparison off.
     let mut relaxed: serde_json::Value = serde_json::from_str(&contract(1, json!({}))).unwrap();
     relaxed["compare"]["messages"] = json!(false);
-    let id = h.propose(&relaxed.to_string()).unwrap();
+    let id = h.propose_contract(&relaxed.to_string()).unwrap();
     h.approve(&id);
     assert!(h.gate().event.passed);
 }
@@ -1554,7 +1561,7 @@ fn status_is_not_verified_when_gate_evidence_disappears() {
     let gate = h.gate().event;
     assert!(gate.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
-    let report = gate.report.clone().unwrap();
+    let report = gate.report_digest.clone().unwrap();
     let text = h.store.0.borrow_mut().objects.remove(&report).unwrap();
     let status = h.status();
     assert_eq!(status.status, UnitStatus::Recorded);
@@ -1567,7 +1574,7 @@ fn status_is_not_verified_when_gate_evidence_disappears() {
         status.reasons
     );
     h.store.0.borrow_mut().objects.insert(report, text);
-    let observations = gate.observations.unwrap();
+    let observations = gate.observations_digest.unwrap();
     h.store.0.borrow_mut().objects.remove(&observations);
     assert_eq!(h.status().status, UnitStatus::Recorded);
 }
@@ -1582,11 +1589,11 @@ fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
         .unwrap()
         .commit(
             Event::Propose(Proposal {
-                id: "d-1".into(),
+                id: "p-1".into(),
                 at: AT.into(),
                 unit: UNIT.into(),
                 action: Action::SetContract,
-                candidate: None,
+                candidate_digest: None,
                 replaces: None,
                 contract_digest: Some(address.clone()),
                 prior_contract_digest: Some(None),
@@ -1603,7 +1610,7 @@ fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
     let err = h
         .kernel
         .proposal(ProposalRequest {
-            proposal: "d-1".into(),
+            proposal: "p-1".into(),
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidStateFile);
@@ -1615,12 +1622,12 @@ fn contract_revision_review_shows_old_and_new_assertions() {
     // Review finding 5: 422 back to 500 under the same rule id must be visible.
     let mut h = Harness::new();
     h.record();
-    let first = h.propose(&contract(1, status_rules(422))).unwrap();
+    let first = h.propose_contract(&contract(1, status_rules(422))).unwrap();
     h.approve(&first);
     let mut rules = status_rules(500);
-    rules["request-id"]["category"] = json!("out-of-scope");
+    rules["request-id"]["category"] = json!("excluded");
     rules.as_object_mut().unwrap().remove("request-id");
-    let second = h.propose(&contract(2, rules)).unwrap();
+    let second = h.propose_contract(&contract(2, rules)).unwrap();
     let review = h
         .kernel
         .proposal(ProposalRequest { proposal: second })
@@ -1644,9 +1651,9 @@ fn contract_revision_review_shows_old_and_new_assertions() {
 fn contract_revision_review_identifies_a_removed_assertion() {
     let mut h = Harness::new();
     h.record();
-    let first = h.propose(&contract(1, status_rules(422))).unwrap();
+    let first = h.propose_contract(&contract(1, status_rules(422))).unwrap();
     h.approve(&first);
-    let second = h.propose(&contract(2, json!({}))).unwrap();
+    let second = h.propose_contract(&contract(2, json!({}))).unwrap();
     let review = h
         .kernel
         .proposal(ProposalRequest { proposal: second })
@@ -1674,7 +1681,7 @@ fn a_failed_prepare_reports_every_planned_point_as_not_run() {
     h.prepare_fails.set(true);
     let gate = h.gate();
     assert!(!gate.event.passed);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     assert_eq!(report.points.len(), 4);
     assert!(
         report
@@ -1695,20 +1702,22 @@ fn root_expectations_must_assert_exactly_the_declared_components() {
     let empty = json!({"r": {"category": "must-change",
         "selector": {"scenario": multi_id(), "path": "created:$"}, "expected": {}}});
     assert_eq!(
-        h.propose(&contract(1, empty)).unwrap_err().code,
+        h.propose_contract(&contract(1, empty)).unwrap_err().code,
         ErrorCode::InvalidRequest
     );
     let undeclared = json!({"r": {"category": "must-change",
         "selector": {"scenario": multi_id(), "path": "created:$.stdout"},
         "expected": {"stdout": {"$bytes": ""}}}});
     assert_eq!(
-        h.propose(&contract(1, undeclared)).unwrap_err().code,
+        h.propose_contract(&contract(1, undeclared))
+            .unwrap_err()
+            .code,
         ErrorCode::InvalidRequest
     );
     let whole = json!({"r": {"category": "must-change",
         "selector": {"scenario": multi_id(), "path": "created:$"},
         "expected": {"result": {"ok": {"$map": [["status", 201], ["id", "req-1"]]}}}}});
-    assert!(h.propose(&contract(1, whole)).is_ok());
+    assert!(h.propose_contract(&contract(1, whole)).is_ok());
 }
 
 fn evidence_validator() -> jsonschema::Validator {
@@ -1740,7 +1749,7 @@ fn signed_reports_validate_against_the_evidence_schema_for_pass_and_preflight_fa
     let mut h = Harness::new();
     // Preflight failure: a discovered unit without a baseline.
     let failed = h.gate().event;
-    assert!(!failed.passed && failed.plan.is_none() && failed.baseline.is_none());
+    assert!(!failed.passed && failed.plan_digest.is_none() && failed.baseline_digest.is_none());
     let object = report_object(&h, &failed);
     assert!(
         validator.is_valid(&object),
@@ -1750,11 +1759,11 @@ fn signed_reports_validate_against_the_evidence_schema_for_pass_and_preflight_fa
             .map(|e| e.to_string())
             .collect::<Vec<_>>()
     );
-    assert!(object.get("arm_plan").is_none());
+    assert!(object.get("arm_plan_digest").is_none());
     assert_eq!(object["contract"], json!({"state": "none"}));
-    assert!(object.get("original_observations").is_none());
+    assert!(object.get("original_observations_digest").is_none());
     h.record();
-    let id = h.propose(&contract(1, status_rules(422))).unwrap();
+    let id = h.propose_contract(&contract(1, status_rules(422))).unwrap();
     h.approve(&id);
     h.set_target("rejected", 422, "target-2");
     let passed = h.gate().event;
@@ -1762,7 +1771,7 @@ fn signed_reports_validate_against_the_evidence_schema_for_pass_and_preflight_fa
     let object = report_object(&h, &passed);
     assert_eq!(
         object["contract"],
-        json!({"state": "approved", "digest": passed.contract})
+        json!({"state": "approved", "digest": passed.contract_digest})
     );
     assert!(
         validator.is_valid(&object),
@@ -1794,10 +1803,10 @@ fn signed_report_for_an_ambiguous_exclusion_validates_against_the_evidence_schem
     let mut h = Harness::new();
     h.record();
     let id = h
-        .propose(&contract(
+        .propose_contract(&contract(
             1,
             json!({"status": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {"path": "rejected:$.result.ok{\"status\"}"}
             }}),
         ))
@@ -1808,7 +1817,7 @@ fn signed_report_for_an_ambiguous_exclusion_validates_against_the_evidence_schem
     let gate = h.gate();
     assert!(!gate.event.passed);
     assert_eq!(
-        statuses(gate.report.as_ref().unwrap(), "rejected"),
+        statuses(gate.comparison.as_ref().unwrap(), "rejected"),
         ["not-run", "mismatch"]
     );
     let object = report_object(&h, &gate.event);
@@ -1830,13 +1839,13 @@ fn signed_report_for_an_ambiguous_exclusion_validates_against_the_evidence_schem
 fn ambiguous_target_does_not_suppress_expectation_equal_to_baseline_warning() {
     let mut h = Harness::new();
     h.record();
-    let id = h.propose(&contract(1, status_rules(500))).unwrap();
+    let id = h.propose_contract(&contract(1, status_rules(500))).unwrap();
     h.approve(&id);
     set_ambiguous_status_target(&h);
 
     let gate = h.gate();
     assert!(!gate.event.passed);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     assert!(
         report
             .warnings
@@ -1861,7 +1870,7 @@ fn may_differ_reports_match_vs_differs_as_allowed_and_fails_on_sibling_mismatch(
     let mut h = Harness::new();
     h.record();
     let id = h
-        .propose(&contract(
+        .propose_contract(&contract(
             1,
             json!({"request-id": {
                 "category": "may-differ",
@@ -1877,7 +1886,7 @@ fn may_differ_reports_match_vs_differs_as_allowed_and_fails_on_sibling_mismatch(
     assert_eq!(gate.event.counts.get("differs-as-allowed"), None);
     assert_eq!(gate.event.counts["match"], 5);
     assert_eq!(
-        statuses(gate.report.as_ref().unwrap(), "rejected"),
+        statuses(gate.comparison.as_ref().unwrap(), "rejected"),
         ["match", "match"]
     );
     let object = report_object(&h, &gate.event);
@@ -1893,7 +1902,7 @@ fn may_differ_reports_match_vs_differs_as_allowed_and_fails_on_sibling_mismatch(
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     assert_eq!(gate.event.counts["differs-as-allowed"], 1);
     assert_eq!(gate.event.counts["match"], 4);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     assert_eq!(
         statuses(&report, "rejected"),
         ["differs-as-allowed", "match"]
@@ -1919,7 +1928,7 @@ fn may_differ_reports_match_vs_differs_as_allowed_and_fails_on_sibling_mismatch(
     h.set_target("rejected", 422, "target-2");
     let gate = h.gate();
     assert!(!gate.event.passed);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     assert_eq!(
         statuses(&report, "rejected"),
         ["differs-as-allowed", "mismatch"]
@@ -1943,17 +1952,17 @@ fn may_differ_reports_match_vs_differs_as_allowed_and_fails_on_sibling_mismatch(
 
 #[test]
 fn may_differ_preserves_non_vacuity_and_does_not_relax_baseline_reproduction() {
-    // Non-vacuity: `may-differ` + `out-of-scope` covering all components evaluates 0 assertions.
+    // Non-vacuity: `may-differ` + `excluded` covering all components evaluates 0 assertions.
     let mut h = Harness::new();
     h.record();
     let id = h
-        .propose(&contract(
+        .propose_contract(&contract(
             1,
             json!({
-                "a": {"category": "out-of-scope", "selector": {"path": "created:$"}},
+                "a": {"category": "excluded", "selector": {"path": "created:$"}},
                 "b": {"category": "may-differ", "selector": {"path": "rejected:$.result"}},
-                "c": {"category": "out-of-scope", "selector": {"path": "still:$"}},
-                "d": {"category": "out-of-scope", "selector": {"path": "pong:$"}},
+                "c": {"category": "excluded", "selector": {"path": "still:$"}},
+                "d": {"category": "excluded", "selector": {"path": "pong:$"}},
             }),
         ))
         .unwrap();
@@ -1966,13 +1975,13 @@ fn may_differ_preserves_non_vacuity_and_does_not_relax_baseline_reproduction() {
             .iter()
             .any(|r| r.contains("no behavioral assertion"))
     );
-    assert_eq!(gate.report.unwrap().assertions(), 0);
+    assert_eq!(gate.comparison.unwrap().assertions(), 0);
 
     // Baseline reproduction: `may-differ` does not relax original replay.
     let mut h = Harness::new();
     h.record();
     let id = h
-        .propose(&contract(
+        .propose_contract(&contract(
             1,
             json!({"request-id": {
                 "category": "may-differ",
@@ -2006,7 +2015,7 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
     .unwrap();
     let extra_id = extra.scenario_id.clone();
 
-    // Multi-point `x-scenarios` without covering the second point is refused.
+    // Multi-point `new_requirement_scenarios` without covering the second point is refused.
     let mut incomplete: serde_json::Value = serde_json::from_str(&contract(
         1,
         json!({"req": {
@@ -2016,13 +2025,15 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
         }}),
     ))
     .unwrap();
-    incomplete["x-scenarios"] = json!([extra.to_json()]);
+    incomplete["new_requirement_scenarios"] = json!([extra.to_json()]);
     assert_eq!(
-        h.propose(&incomplete.to_string()).unwrap_err().code,
+        h.propose_contract(&incomplete.to_string())
+            .unwrap_err()
+            .code,
         ErrorCode::InvalidRequest
     );
 
-    // Covering `added` with `new-requirement` and `ignored` with root `out-of-scope` succeeds.
+    // Covering `added` with `new-requirement` and `ignored` with root `excluded` succeeds.
     let mut doc: serde_json::Value = serde_json::from_str(&contract(
         1,
         json!({
@@ -2032,14 +2043,14 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
                 "expected": {"result": {"ok": 77}}
             },
             "ign": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {"scenario": extra_id, "path": "ignored:$"}
             }
         }),
     ))
     .unwrap();
-    doc["x-scenarios"] = json!([extra.to_json()]);
-    let id = h.propose(&doc.to_string()).unwrap();
+    doc["new_requirement_scenarios"] = json!([extra.to_json()]);
+    let id = h.propose_contract(&doc.to_string()).unwrap();
     h.approve(&id);
 
     // 1. Target meets expectation -> `meets-requirement`, no baseline on the point.
@@ -2055,8 +2066,8 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     assert_eq!(gate.event.counts["match"], 4);
     assert_eq!(gate.event.counts["meets-requirement"], 1);
-    assert_eq!(gate.event.counts["out-of-scope"], 1);
-    let report = gate.report.unwrap();
+    assert_eq!(gate.event.counts["excluded"], 1);
+    let report = gate.comparison.unwrap();
     assert_eq!(report.assertions(), 5);
     let added = report.points.iter().find(|p| p.point == "added").unwrap();
     assert!(added.baseline.is_none());
@@ -2089,7 +2100,7 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
     );
     let gate = h.gate();
     assert!(!gate.event.passed);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     let added = report.points.iter().find(|p| p.point == "added").unwrap();
     assert_eq!(added.outcomes[0].status.as_str(), "mismatch");
     assert_eq!(added.outcomes[0].differences[0].path, "added:$.result.ok");
@@ -2107,7 +2118,7 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
         .remove(&(extra_id.clone(), "added".into()));
     let gate = h.gate();
     assert!(!gate.event.passed);
-    let report = gate.report.unwrap();
+    let report = gate.comparison.unwrap();
     assert_eq!(statuses(&report, "added"), ["missing"]);
     assert!(report.no_mismatch());
 
@@ -2124,18 +2135,20 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
                 "expected": {"result": {"ok": {"$map": [["status", 201], ["id", "req-1"]]}}}
             },
             "ign_rejected": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {"scenario": multi_id(), "path": "rejected:$"}
             },
             "ign_still": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {"scenario": multi_id(), "path": "still:$"}
             }
         }),
     ))
     .unwrap();
-    conflict_doc["x-scenarios"] = json!([baseline_scenario.to_json()]);
-    let pid = conflict_h.propose(&conflict_doc.to_string()).unwrap();
+    conflict_doc["new_requirement_scenarios"] = json!([baseline_scenario.to_json()]);
+    let pid = conflict_h
+        .propose_contract(&conflict_doc.to_string())
+        .unwrap();
     conflict_h.approve(&pid);
     conflict_h.record();
     let gate = conflict_h.gate();
@@ -2150,7 +2163,7 @@ fn ambiguous_may_differ_grants_nothing_and_fails_on_difference() {
     let mut h = Harness::new();
     h.record();
     let id = h
-        .propose(&contract(
+        .propose_contract(&contract(
             1,
             json!({"status": {
                 "category": "may-differ",
@@ -2164,7 +2177,7 @@ fn ambiguous_may_differ_grants_nothing_and_fails_on_difference() {
     let gate = h.gate();
     assert!(!gate.event.passed);
     assert_eq!(
-        statuses(gate.report.as_ref().unwrap(), "rejected"),
+        statuses(gate.comparison.as_ref().unwrap(), "rejected"),
         ["not-run", "mismatch"]
     );
     let object = report_object(&h, &gate.event);
@@ -2296,14 +2309,14 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
                 "expected": {"result": {"ok": 77}}
             },
             "ign": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {"scenario": extra_id, "path": "ignored:$"}
             }
         }),
     ))
     .unwrap();
-    doc["x-scenarios"] = json!([extra.to_json()]);
-    let id = h.propose(&doc.to_string()).unwrap();
+    doc["new_requirement_scenarios"] = json!([extra.to_json()]);
+    let id = h.propose_contract(&doc.to_string()).unwrap();
     h.approve(&id);
 
     // 1. Before passing the gate, compare and agent_snapshot evaluate the baseline-free contract.
@@ -2316,9 +2329,9 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
         Observation::from_json(&json!({"result": {"ok": "ignored-val"}})).unwrap(),
     );
     let compare = h.kernel.compare(UnitRequest { unit: UNIT.into() }).unwrap();
-    assert!(compare.baseline.is_none());
-    assert!(compare.contract.is_some());
-    assert!(!compare.report.no_mismatch());
+    assert!(compare.baseline_digest.is_none());
+    assert!(compare.contract_digest.is_some());
+    assert!(!compare.comparison.no_mismatch());
     let snap = h
         .kernel
         .agent_snapshot(UnitRequest { unit: UNIT.into() })
@@ -2333,11 +2346,11 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
     );
     let gate = h.gate();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
-    assert!(gate.event.baseline.is_none());
+    assert!(gate.event.baseline_digest.is_none());
     assert!(gate.event.original_revision.is_none());
-    assert!(gate.event.contract.is_some());
+    assert!(gate.event.contract_digest.is_some());
     assert_eq!(gate.event.counts["meets-requirement"], 1);
-    assert_eq!(gate.event.counts["out-of-scope"], 1);
+    assert_eq!(gate.event.counts["excluded"], 1);
     let object = report_object(&h, &gate.event);
     assert!(
         validator.is_valid(&object),
@@ -2348,7 +2361,7 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
         object["kernel_checks"]["baseline_reproduction"],
         "not-applicable"
     );
-    assert!(object.get("original_observations").is_none());
+    assert!(object.get("original_observations_digest").is_none());
     assert!(object["bound"].get("baseline-set").is_none());
     assert_eq!(h.status().status, UnitStatus::Verified);
 
@@ -2363,26 +2376,26 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
             .any(|r| r.contains("target revision changed since gate"))
     );
 
-    // 4. Out-of-scope alone on a zero-baseline scenario is refused at proposal time.
+    // 4. Excluded alone on a zero-baseline scenario is refused at proposal time.
     let mut vacuous_h = Harness::new();
     let mut vacuous_doc: serde_json::Value = serde_json::from_str(&contract(
         1,
         json!({
             "ign_added": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {"scenario": extra_id, "path": "added:$"}
             },
             "ign_ignored": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {"scenario": extra_id, "path": "ignored:$"}
             }
         }),
     ))
     .unwrap();
-    vacuous_doc["x-scenarios"] = json!([extra.to_json()]);
+    vacuous_doc["new_requirement_scenarios"] = json!([extra.to_json()]);
     assert_eq!(
         vacuous_h
-            .propose(&vacuous_doc.to_string())
+            .propose_contract(&vacuous_doc.to_string())
             .unwrap_err()
             .code,
         ErrorCode::InvalidRequest
@@ -2392,7 +2405,7 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
     h.store.0.borrow_mut().log.pop();
     h.kernel.recover().unwrap();
     h.kernel.discover().unwrap();
-    let id2 = h.propose(&doc.to_string()).unwrap();
+    let id2 = h.propose_contract(&doc.to_string()).unwrap();
     h.approve(&id2);
     let post_recovery_gate = h.gate();
     assert!(!post_recovery_gate.event.passed);
@@ -2409,8 +2422,8 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
 #[test]
 fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_decisions() {
     let mut h = Harness::new();
-    let baseline = h.record().recorded.remove(0).baseline;
-    let id = h.propose(&contract(1, json!({}))).unwrap();
+    let baseline = h.record().recorded.remove(0).baseline_digest;
+    let id = h.propose_contract(&contract(1, json!({}))).unwrap();
 
     // Even a Kernel constructed directly for the agent channel refuses user-only decide/recover.
     let mut agent = Kernel::new_agent(
@@ -2478,9 +2491,9 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
         ErrorCode::ReviewRequired
     );
 
-    // AgentKernelApi::agent_propose and agent_status remain available in review without leaking digests.
+    // AgentKernelApi::agent_propose_contract and agent_status remain available in review without leaking digests.
     let summary = agent
-        .agent_propose(ProposeRequest {
+        .agent_propose_contract(ProposeContractRequest {
             unit: UNIT.into(),
             contract: contract(1, json!({})),
             reason: "agent proposal in review".into(),
@@ -2511,20 +2524,20 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
     h.store.0.borrow_mut().locked = false;
 }
 
-fn policy_doc(version: u64, hidden: u64, checks: serde_json::Value) -> String {
+fn policy_doc(revision: u64, hidden: u64, checks: serde_json::Value) -> String {
     json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": UNIT,
-        "version": version,
-        "hidden": hidden,
+        "revision": revision,
+        "hidden_count": hidden,
         "checks": checks,
     })
     .to_string()
 }
 
-fn approve_policy(h: &mut Harness, version: u64, hidden: u64) {
+fn approve_policy(h: &mut Harness, revision: u64, hidden: u64) {
     let proposal = h
-        .propose_policy(&policy_doc(version, hidden, json!({})))
+        .propose_policy(&policy_doc(revision, hidden, json!({})))
         .unwrap();
     h.approve(&proposal);
 }
@@ -2555,13 +2568,13 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
     h.record();
     assert!(h.gate().event.passed);
     assert_eq!(h.status().status, UnitStatus::Verified);
-    assert_eq!(h.status().policy, None);
+    assert_eq!(h.status().policy_digest, None);
 
     // Wrong unit and invalid JSON are rejected.
     let bad_unit = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "other-unit",
-        "version": 1
+        "revision": 1
     })
     .to_string();
     assert_eq!(
@@ -2580,9 +2593,9 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
             .propose_policy(ProposePolicyRequest {
                 unit: UNIT.into(),
                 policy:
-                    r#"{"schema":"urn:ata-protocol:schema:policy:1","unit":"drafts","version":0}"#
+                    r#"{"schema":"urn:ata-protocol:schema:policy:1","unit":"drafts","revision":0}"#
                         .into(),
-                reason: "bad version".into(),
+                reason: "bad revision".into(),
             })
             .unwrap_err()
             .code,
@@ -2622,7 +2635,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
     assert_eq!(p1.prior_policy_digest, Some(None));
 
     // Pending policy proposal does not activate policy yet, but marks agent review.
-    assert_eq!(h.status().policy, None);
+    assert_eq!(h.status().policy_digest, None);
     assert!(h.agent_status().review);
 
     // Review shows initial adoption details and full canonical document.
@@ -2639,7 +2652,12 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
             .any(|l| l.contains("old policy: none (initial adoption)"))
     );
     assert!(review1.review.iter().any(|l| l.contains(&p1_digest)));
-    assert!(review1.review.iter().any(|l| l.contains("hidden: 0 -> 2")));
+    assert!(
+        review1
+            .review
+            .iter()
+            .any(|l| l.contains("hidden_count: 0 -> 2"))
+    );
     assert!(
         review1
             .review
@@ -2684,7 +2702,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
 
     // Activating policy sets status().policy and invalidates the prior passing gate.
     let st = h.status();
-    assert_eq!(st.policy.as_deref(), Some(p1_digest.as_str()));
+    assert_eq!(st.policy_digest.as_deref(), Some(p1_digest.as_str()));
     assert_eq!(st.status, UnitStatus::Recorded);
     assert!(
         st.reasons.iter().any(|r| r == "policy changed since gate"),
@@ -2692,13 +2710,13 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
         st.reasons
     );
 
-    // Monotonic version enforcement: v1 or v3 rejected while v1 is active.
+    // Monotonic revision enforcement: v1 or v3 rejected while v1 is active.
     assert_eq!(
         h.kernel
             .propose_policy(ProposePolicyRequest {
                 unit: UNIT.into(),
                 policy: policy_doc(1, 2, json!({})),
-                reason: "repeat version".into(),
+                reason: "repeat revision".into(),
             })
             .unwrap_err()
             .code,
@@ -2709,7 +2727,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
             .propose_policy(ProposePolicyRequest {
                 unit: UNIT.into(),
                 policy: policy_doc(3, 2, json!({})),
-                reason: "skipped version".into(),
+                reason: "skipped revision".into(),
             })
             .unwrap_err()
             .code,
@@ -2787,7 +2805,7 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
     // Losing key makes the historical policy unauthenticated in status.
     h.store.0.borrow_mut().key_unavailable = true;
     let untrusted = h.status();
-    assert_eq!(untrusted.policy, None);
+    assert_eq!(untrusted.policy_digest, None);
     assert!(
         untrusted
             .reasons
@@ -2811,7 +2829,7 @@ fn x_scenario(input: i64) -> Scenario {
 }
 
 fn public_report_json(h: &Harness, gate: &GateEvent) -> serde_json::Value {
-    let digest_str = gate.report.as_deref().unwrap();
+    let digest_str = gate.report_digest.as_deref().unwrap();
     let raw = h.store.0.borrow().objects.get(digest_str).unwrap().clone();
     serde_json::from_str(&raw).unwrap()
 }
@@ -2823,7 +2841,7 @@ fn assert_zero_hidden_leak(
     gate_resp: &GateResponse,
     secret_needles: &[&str],
 ) {
-    let report_digest = gate_resp.event.report.as_deref().unwrap();
+    let report_digest = gate_resp.event.report_digest.as_deref().unwrap();
     let private_key = format!("gate-{}", &report_digest[7..]);
     let bundle = h.private_bundle(&gate_resp.event);
     let hidden_ids: Vec<String> = bundle["hidden_ids"]
@@ -2865,7 +2883,7 @@ fn assert_zero_hidden_leak(
     let gate_resp_text = format!(
         "{:?} {:?}",
         gate_resp.event,
-        gate_resp.report.as_ref().map(|r| r.to_json())
+        gate_resp.comparison.as_ref().map(|r| r.to_json())
     );
     for needle in &forbidden {
         assert!(
@@ -2920,12 +2938,12 @@ fn gate_policy_rejection_allows_reproposal_and_regating_restores_verified() {
 
     let rejected = h.propose_policy(&policy_doc(1, 1, json!({}))).unwrap();
     h.decide(&rejected, false);
-    assert_eq!(h.status().policy, None);
+    assert_eq!(h.status().policy_digest, None);
     assert_eq!(h.status().status, UnitStatus::Verified);
 
     let accepted = h.propose_policy(&policy_doc(1, 1, json!({}))).unwrap();
     h.approve(&accepted);
-    assert!(h.status().policy.is_some());
+    assert!(h.status().policy_digest.is_some());
     assert_eq!(h.status().status, UnitStatus::Recorded);
 
     let gate = h.gate();
@@ -2986,11 +3004,11 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     // 3. hidden = 1 of 2: single target.run with all scenarios in original order,
     //    multi-point scenario kept in one arm, commitment computed before prepare, random sampling.
     //    Each approved policy revision draws a fresh partition.
-    let mut version = 3;
+    let mut revision = 3;
     let mut seen_hidden = std::collections::BTreeSet::new();
     for _ in 0..8 {
-        approve_policy(&mut h, version, 1);
-        version += 1;
+        approve_policy(&mut h, revision, 1);
+        revision += 1;
         h.run_calls.borrow_mut().clear();
         let gate = h.gate();
         assert!(gate.event.passed, "{:?}", gate.event.reasons);
@@ -3006,12 +3024,12 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
         assert_eq!(held_ids.len(), 1);
         let expected_commitment = digest(canonical_json(&json!(held_ids)).unwrap());
         assert_eq!(
-            report_json["independence"]["hidden"]["commitment"],
+            report_json["independence"]["hidden"]["commitment_digest"],
             expected_commitment
         );
         assert_eq!(bundle["hidden_commitment"], expected_commitment);
 
-        let visible_report = gate.report.as_ref().unwrap();
+        let visible_report = gate.comparison.as_ref().unwrap();
         let held_arm = &report_json["arms"][1];
         assert_eq!(held_arm["kind"], "hidden");
         assert!(held_arm["points"].as_array().unwrap().is_empty());
@@ -3041,23 +3059,23 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     );
 
     // 4. hidden == n (2 of 2): passes with empty visible points and empty public observations.
-    approve_policy(&mut h, version, 2);
-    version += 1;
+    approve_policy(&mut h, revision, 2);
+    revision += 1;
     let gate_all = h.gate();
     assert!(gate_all.event.passed, "{:?}", gate_all.event.reasons);
-    assert!(gate_all.report.as_ref().unwrap().points.is_empty());
+    assert!(gate_all.comparison.as_ref().unwrap().points.is_empty());
     assert_eq!(gate_all.event.counts["match"], 4);
     assert_eq!(h.status().status, UnitStatus::Verified);
 
-    let obs_digest = gate_all.event.observations.as_deref().unwrap();
+    let obs_digest = gate_all.event.observations_digest.as_deref().unwrap();
     assert_eq!(h.store.0.borrow().objects[obs_digest], "[]");
     let all_report = public_report_json(&h, &gate_all.event);
     assert!(validator.is_valid(&all_report));
-    let orig_digest = all_report["original_observations"].as_str().unwrap();
+    let orig_digest = all_report["original_observations_digest"].as_str().unwrap();
     assert_eq!(h.store.0.borrow().objects[orig_digest], "[]");
     assert_eq!(all_report["arms"][1]["counts"]["match"], 4);
 
-    // 5. Uniform sampling k=2 from n=4 (2 baseline + 2 x-scenarios).
+    // 5. Uniform sampling k=2 from n=4 (2 baseline + 2 new_requirement_scenarios).
     let x1 = x_scenario(10);
     let x2 = x_scenario(11);
     let ok_obs = observation(200, "x-ok");
@@ -3070,7 +3088,7 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     let contract_4 = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": UNIT,
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": true, "messages": false},
         "rules": {
             "x1-req": {
@@ -3084,15 +3102,15 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
                 "expected": ok_obs.to_json()
             }
         },
-        "x-scenarios": [x1.to_json(), x2.to_json()]
+        "new_requirement_scenarios": [x1.to_json(), x2.to_json()]
     })
     .to_string();
-    let c1 = h.propose(&contract_4).unwrap();
+    let c1 = h.propose_contract(&contract_4).unwrap();
     h.approve(&c1);
     let mut subsets = std::collections::BTreeSet::new();
     for _ in 0..8 {
-        approve_policy(&mut h, version, 2);
-        version += 1;
+        approve_policy(&mut h, revision, 2);
+        revision += 1;
         let gate = h.gate();
         assert!(gate.event.passed, "{:?}", gate.event.reasons);
         let ids = hidden_ids(&h.private_bundle(&gate.event));
@@ -3108,7 +3126,7 @@ fn hidden_early_abort_sets_not_run_and_keeps_secrecy() {
     let validator = evidence_validator();
     for prepare_fails in [true, false] {
         let mut h = Harness::new();
-        let baseline_digest = h.record().recorded.remove(0).baseline;
+        let baseline_digest = h.record().recorded.remove(0).baseline_digest;
         let p = h.propose_policy(&policy_doc(1, 1, json!({}))).unwrap();
         h.approve(&p);
 
@@ -3150,7 +3168,7 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
     // 1. Mismatch in hidden arm (hidden == 2 so both scenarios are hidden).
     {
         let mut h = Harness::new();
-        let baseline_digest = h.record().recorded.remove(0).baseline;
+        let baseline_digest = h.record().recorded.remove(0).baseline_digest;
         let p = h.propose_policy(&policy_doc(1, 2, json!({}))).unwrap();
         h.approve(&p);
         let secret_val = "secret-mismatch-val-991";
@@ -3182,7 +3200,7 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
     // 2. Missing point in hidden arm.
     {
         let mut h = Harness::new();
-        let baseline_digest = h.record().recorded.remove(0).baseline;
+        let baseline_digest = h.record().recorded.remove(0).baseline_digest;
         let p = h.propose_policy(&policy_doc(1, 2, json!({}))).unwrap();
         h.approve(&p);
         *h.target_reply.borrow_mut() = TargetReply::Drop("rejected");
@@ -3202,7 +3220,7 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
     // 3. Failure reported for hidden scenario.
     {
         let mut h = Harness::new();
-        let baseline_digest = h.record().recorded.remove(0).baseline;
+        let baseline_digest = h.record().recorded.remove(0).baseline_digest;
         let p = h.propose_policy(&policy_doc(1, 2, json!({}))).unwrap();
         h.approve(&p);
         *h.target_reply.borrow_mut() = TargetReply::Fail;
@@ -3224,7 +3242,7 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
     // 4. Unapplied rule & rule warning on hidden scenario stay in private bundle only.
     {
         let mut h = Harness::new();
-        let baseline_digest = h.record().recorded.remove(0).baseline;
+        let baseline_digest = h.record().recorded.remove(0).baseline_digest;
         let p = h.propose_policy(&policy_doc(1, 2, json!({}))).unwrap();
         h.approve(&p);
         let rule_id = "secret-unapplied-rule";
@@ -3237,9 +3255,9 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
                 }
             }),
         );
-        let c_id = h.propose(&c_text).unwrap();
+        let c_id = h.propose_contract(&c_text).unwrap();
         h.approve(&c_id);
-        let contract_digest = h.status().contract.unwrap();
+        let contract_digest = h.status().contract_digest.unwrap();
         let gate = h.gate();
         assert!(gate.event.passed, "{:?}", gate.event.reasons);
         let report_json = public_report_json(&h, &gate.event);
@@ -3268,9 +3286,9 @@ fn configured_checks_verification_and_negative_controls() {
         digest: digest("ext-diff-binary"),
     };
 
-    let make_policy = |version: u64, hidden: u64, bound: serde_json::Value| {
+    let make_policy = |revision: u64, hidden: u64, bound: serde_json::Value| {
         policy_doc(
-            version,
+            revision,
             hidden,
             json!({
                 "diff-check": {
@@ -3285,7 +3303,7 @@ fn configured_checks_verification_and_negative_controls() {
 
     // 1. Passing check with hidden > 0: checker receives ALL eligible_ids, item stamped & redacted.
     let mut h = Harness::new();
-    let baseline_digest = h.record().recorded.remove(0).baseline;
+    let baseline_digest = h.record().recorded.remove(0).baseline_digest;
     *h.checkers.borrow_mut() = vec![checker_id.clone()];
     let p1 = h
         .propose_policy(&make_policy(
@@ -3309,7 +3327,7 @@ fn configured_checks_verification_and_negative_controls() {
                 check: Some(req.check.clone()),
                 kind: req.kind.clone(),
                 claim,
-                scenarios: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
+                scenarios_digest: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
                 checker: checker.clone(),
                 bound,
                 status: EvidenceStatus::Pass,
@@ -3344,7 +3362,7 @@ fn configured_checks_verification_and_negative_controls() {
     //    and redacts chatty claim in both public items and GateEvent.reasons.
     {
         let mut h = Harness::new();
-        let baseline_digest = h.record().recorded.remove(0).baseline;
+        let baseline_digest = h.record().recorded.remove(0).baseline_digest;
         *h.checkers.borrow_mut() = vec![checker_id.clone()];
         let p1 = h
             .propose_policy(&make_policy(
@@ -3364,7 +3382,7 @@ fn configured_checks_verification_and_negative_controls() {
                 check: Some(req.check.clone()),
                 kind: req.kind.clone(),
                 claim: format!("failed on secret-claim-99 {}", req.scenario_ids[0]),
-                scenarios: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
+                scenarios_digest: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
                 checker: checker.clone(),
                 bound,
                 status: EvidenceStatus::Fail,
@@ -3403,7 +3421,7 @@ fn configured_checks_verification_and_negative_controls() {
     // 3. run_check Err fails gate and records redacted not-run item.
     {
         let mut h = Harness::new();
-        let baseline_digest = h.record().recorded.remove(0).baseline;
+        let baseline_digest = h.record().recorded.remove(0).baseline_digest;
         *h.checkers.borrow_mut() = vec![checker_id.clone()];
         let p1 = h
             .propose_policy(&make_policy(
@@ -3454,7 +3472,7 @@ fn configured_checks_verification_and_negative_controls() {
                 check: Some(req.check.clone()),
                 kind: req.kind.clone(),
                 claim: "differential passed".into(),
-                scenarios: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
+                scenarios_digest: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
                 checker: checker.clone(),
                 bound,
                 status: EvidenceStatus::Pass,
@@ -3480,17 +3498,17 @@ fn configured_checks_verification_and_negative_controls() {
     );
     *h.target_values.borrow_mut() = original_values();
 
-    // 6. Passing differential check NEVER satisfies non-vacuity when all points are out-of-scope.
+    // 6. Passing differential check NEVER satisfies non-vacuity when all points are excluded.
     let oos_contract = contract(
         1,
         json!({
-            "skip-created": {"category": "out-of-scope", "selector": {"path": "created:$"}},
-            "skip-rejected": {"category": "out-of-scope", "selector": {"path": "rejected:$"}},
-            "skip-still": {"category": "out-of-scope", "selector": {"path": "still:$"}},
-            "skip-pong": {"category": "out-of-scope", "selector": {"path": "pong:$"}}
+            "skip-created": {"category": "excluded", "selector": {"path": "created:$"}},
+            "skip-rejected": {"category": "excluded", "selector": {"path": "rejected:$"}},
+            "skip-still": {"category": "excluded", "selector": {"path": "still:$"}},
+            "skip-pong": {"category": "excluded", "selector": {"path": "pong:$"}}
         }),
     );
-    let c_oos = h.propose(&oos_contract).unwrap();
+    let c_oos = h.propose_contract(&oos_contract).unwrap();
     h.approve(&c_oos);
     let vacuous_gate = h.gate();
     assert!(!vacuous_gate.event.passed);
@@ -3511,7 +3529,7 @@ fn configured_checks_verification_and_negative_controls() {
         |item| item.check = None,
         |item| item.kind = "x-other".into(),
         |item| item.checker.digest = digest("tampered-checker"),
-        |item| item.scenarios = digest("tampered-scenarios"),
+        |item| item.scenarios_digest = digest("tampered-scenarios"),
         |item| {
             item.bound
                 .insert("policy".into(), digest("wrong-policy-digest"));
@@ -3538,7 +3556,7 @@ fn configured_checks_verification_and_negative_controls() {
                 check: Some(req.check.clone()),
                 kind: req.kind.clone(),
                 claim: "ok".into(),
-                scenarios: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
+                scenarios_digest: digest(canonical_json(&json!(req.scenario_ids)).unwrap()),
                 checker: checker.clone(),
                 bound,
                 status: EvidenceStatus::Pass,
@@ -3599,7 +3617,7 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
     // 1. target.run error without a 71-char scenario_id is still unconditionally redacted when hidden > 0.
     {
         let mut h = Harness::new();
-        let baseline_digest = h.record().recorded.remove(0).baseline;
+        let baseline_digest = h.record().recorded.remove(0).baseline_digest;
         let p = h.propose_policy(&policy_doc(1, 1, json!({}))).unwrap();
         h.approve(&p);
         *h.target_reply.borrow_mut() = TargetReply::Crash;
@@ -3628,7 +3646,7 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
         let p = h.propose_policy(&policy_doc(1, 1, json!({}))).unwrap();
         h.approve(&p);
         let c_id = h
-            .propose(&contract(
+            .propose_contract(&contract(
                 1,
                 json!({
                     "pong-wild": {
@@ -3654,8 +3672,8 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
 
         // Re-draw through policy revisions until single_id() is selected as the hidden arm.
         let mut saw_single_hidden = false;
-        for version in 2..10 {
-            approve_policy(&mut h, version, 1);
+        for revision in 2..10 {
+            approve_policy(&mut h, revision, 1);
             let gate = h.gate();
             let bundle = h.private_bundle(&gate.event);
             let held_id = bundle["hidden_ids"][0].as_str().unwrap();
@@ -3764,7 +3782,7 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
     let first = h.gate();
     assert!(first.event.passed, "{:?}", first.event.reasons);
     let commitment =
-        public_report_json(&h, &first.event)["independence"]["hidden"]["commitment"].clone();
+        public_report_json(&h, &first.event)["independence"]["hidden"]["commitment_digest"].clone();
     let [held] = hidden_ids(&h.private_bundle(&first.event))
         .try_into()
         .unwrap();
@@ -3787,7 +3805,7 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
                 .any(|r| r == "hidden arm failed comparison")
         );
         assert_eq!(
-            public_report_json(&h, &gate.event)["independence"]["hidden"]["commitment"],
+            public_report_json(&h, &gate.event)["independence"]["hidden"]["commitment_digest"],
             commitment
         );
         let report = h.kernel.agent_compare(request()).unwrap();
@@ -3814,7 +3832,7 @@ fn contract_review_notes_error_native_relaxation_and_rejects_native_selector_whe
     let invalid = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": UNIT,
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": true, "messages": true, "error_native": false},
         "rules": {
             "native-rule": {
@@ -3823,17 +3841,17 @@ fn contract_review_notes_error_native_relaxation_and_rejects_native_selector_whe
             }
         }
     });
-    let err = h.propose(&invalid.to_string()).unwrap_err();
+    let err = h.propose_contract(&invalid.to_string()).unwrap_err();
     assert!(err.message.contains("native selector"), "{err:?}");
 
     let relaxed = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": UNIT,
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": true, "messages": true, "error_native": false},
         "rules": {}
     });
-    let id = h.propose(&relaxed.to_string()).unwrap();
+    let id = h.propose_contract(&relaxed.to_string()).unwrap();
     let review = h
         .kernel
         .proposal(ProposalRequest { proposal: id })

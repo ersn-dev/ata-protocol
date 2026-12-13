@@ -5,7 +5,7 @@
     "observationName": {
       "anyOf": [
         {"enum": ["args_after", "stdout"]},
-        {"type": "string", "pattern": "^x-[a-z0-9][a-z0-9._/-]*$"}
+        {"type": "string", "pattern": "^x-[a-z0-9][a-z0-9._/-]*(?![\\s\\S])"}
       ]
     }
   }

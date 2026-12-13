@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ata-protocol:schema:checker-request:0",
+  "title": "ATA checker request",
+  "description": "Sent on stdin to a configured checker for one policy check. The reply is {\"ok\": {\"claim\": ..., \"status\": \"pass\" | \"fail\"}}; the host binds it to this request.",
+  "type": "object",
+  "required": ["schema", "check", "kind", "checker", "scenario_ids", "bound", "slots", "bindings"],
+  "properties": {
+    "schema": { "const": "urn:ata-protocol:schema:checker-request:0" },
+    "check": { "$ref": "#/$defs/name" },
+    "kind": {
+      "anyOf": [
+        { "const": "differential" },
+        { "type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])" }
+      ]
+    },
+    "checker": {
+      "type": "object",
+      "required": ["name", "version", "digest"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "version": { "type": "string", "minLength": 1 },
+        "digest": { "$ref": "#/$defs/digest" }
+      },
+      "additionalProperties": false
+    },
+    "scenario_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/digest" } },
+    "bound": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^(?:(?:file|lock|prepared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool)(?![\\s\\S])"
+      },
+      "additionalProperties": { "$ref": "#/$defs/digest" }
+    },
+    "slots": { "type": "object" },
+    "bindings": {
+      "type": "object",
+      "required": ["files", "lock_files", "artifacts"],
+      "properties": {
+        "files": { "$ref": "#/$defs/paths" },
+        "lock_files": { "$ref": "#/$defs/paths" },
+        "artifacts": { "$ref": "#/$defs/paths" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])" },
+    "paths": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    }
+  }
+}

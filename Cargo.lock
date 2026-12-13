@@ -106,6 +106,7 @@ name = "ata-host"
 version = "0.0.0"
 dependencies = [
  "ata-types",
+ "jsonschema",
  "process-wrap",
  "rustix",
  "tempfile",

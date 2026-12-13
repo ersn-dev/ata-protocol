@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use ata_types::api::{
     AgentGateResponse, AgentKernelApi, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
     AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, FilesResponse, KernelApi,
-    ProposeRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
+    ProposeContractRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
 };
 use ata_types::compare::CompareReport;
 
@@ -133,8 +133,13 @@ impl AgentKernelApi for Kernel {
         })
     }
 
-    fn agent_propose(&mut self, request: ProposeRequest) -> Result<AgentProposalSummary, ApiError> {
-        let proposal = self.as_agent(|kernel| kernel.propose(request))?.proposal;
+    fn agent_propose_contract(
+        &mut self,
+        request: ProposeContractRequest,
+    ) -> Result<AgentProposalSummary, ApiError> {
+        let proposal = self
+            .as_agent(|kernel| kernel.propose_contract(request))?
+            .proposal;
         Ok(AgentProposalSummary {
             id: proposal.id,
             action: proposal.action,
@@ -172,16 +177,17 @@ pub fn sanitize_agent_error(err: ApiError) -> ApiError {
             "The tool cannot produce an observation the recording requires."
         }
         ErrorCode::InvalidStateFile => "The migration state is inconsistent.",
-        ErrorCode::UnverifiableHistory => "The migration history cannot be authenticated.",
+        ErrorCode::UnauthenticatedHistory => "The migration history cannot be authenticated.",
         ErrorCode::Locked => "Another operation holds the project lock.",
         ErrorCode::InvalidRequest => "The migration operation rejected the request.",
         ErrorCode::ReviewRequired => {
-            "A proposal awaits a user decision. Only ata_context, ata_status and ata_propose are available in review."
+            "A proposal awaits a user decision. Only ata_context, ata_status and ata_propose_contract are available in review."
         }
         ErrorCode::UnknownProposal => "The proposal does not exist.",
         ErrorCode::ProposalChanged => "The proposal changed.",
         ErrorCode::AlreadyDecided => "The proposal already has a decision.",
         ErrorCode::StorageFailure => "ATA could not read or write the migration state.",
+        ErrorCode::AgentFailure => "The launcher or agent failed.",
     };
     error(err.code, message)
 }

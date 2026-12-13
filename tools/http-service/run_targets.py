@@ -5,7 +5,7 @@
 A tool-side smoke check, not the checker: this script drives the scenario pool step by step
 over `ata-driver-sequence/0` (as the runner does), runs the original twice to show its
 observations reproduce, and applies `contract.json` in the narrow form this tool needs
-(`must-change` at one status, `out-of-scope` headers) to list each target's differences. It exits
+(`must-change` at one status, `excluded` headers) to list each target's differences. It exits
 1 when a target's differences are not the frozen ones from the preregistered expectations. The kernel's verdict
 comes from the real pipeline.
 """
@@ -116,7 +116,7 @@ def contract_view():
         if rule["category"] == "must-change" and path == '$.result.ok{"status"}':
             status = dict(rule["expected"]["result"]["ok"]["$map"])["status"]
             expected[(NAMES[rule["selector"]["scenario"]], point)] = json.dumps(status)
-        elif rule["category"] == "out-of-scope" and path.startswith('$.result.ok{"headers"}{'):
+        elif rule["category"] == "excluded" and path.startswith('$.result.ok{"headers"}{'):
             scope = rule["selector"].get("scenario"), point
             excluded.setdefault(scope, set()).add(json.loads(path[len('$.result.ok{"headers"}{'):-1]))
         else:

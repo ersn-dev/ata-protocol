@@ -102,7 +102,7 @@ fn signatures_bind_the_whole_canonical_line() {
         assert!(!line.authenticates(&other), "{name}");
         let previous = Head {
             seq: line.seq - 1,
-            digest: line.prev.clone().unwrap(),
+            digest: line.prev_digest.clone().unwrap(),
         };
         assert_eq!(
             LogEvent::new(line.event.clone(), Some(previous), &key).unwrap(),
@@ -234,13 +234,13 @@ fn propose_replaces_enforces_positive_safe_integer_bounds() {
     let line = |replaces: serde_json::Value| {
         canonical_json(&serde_json::json!({
             "seq": 1,
-            "prev": null,
+            "prev_digest": null,
             "event": "propose",
-            "id": "d-1",
+            "id": "p-1",
             "at": "2026-12-04T10:11:12Z",
             "unit": "a",
             "action": "re-record",
-            "candidate": candidate,
+            "candidate_digest": candidate,
             "replaces": replaces,
             "reason": "refresh",
             "sig": sig,

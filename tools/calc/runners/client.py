@@ -1,10 +1,10 @@
-"""Shared runner plumbing: read the runner request, talk `ata-driver/0` to the driver."""
+"""Shared runner plumbing: read the runner request, talk `ata-driver-batch/0` to the driver."""
 
 import json
 import subprocess
 import sys
 
-PROTOCOL = "ata-driver/0"
+PROTOCOL = "ata-driver-batch/0"
 
 
 class Driver:
@@ -67,4 +67,4 @@ def reply(driver, observations, failures):
 
 
 def refuse(message):
-    json.dump({"error": {"code": "runner-failed", "message": message}}, sys.stdout)
+    json.dump({"error": {"code": "runner_failed", "message": message}}, sys.stdout)

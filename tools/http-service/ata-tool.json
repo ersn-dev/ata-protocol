@@ -45,7 +45,7 @@
     "drafts-pool": "pools/drafts.jsonl",
     "drafts-contract": "contract.json"
   },
-  "x-original-files": {
+  "original_files": {
     "drafts-app": "drafts/app.py"
   },
   "x-scenario-pools": {

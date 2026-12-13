@@ -52,7 +52,7 @@
     "textkit-pool": "../textkit-pyo3/pools/textkit.jsonl",
     "textkit-hidden-pool": "../textkit-pyo3/pools/textkit-hidden.jsonl"
   },
-  "x-original-files": {
+  "original_files": {
     "textkit-init": "src/textkit/__init__.py",
     "textkit-words": "src/textkit/words.py",
     "textkit-stack": "src/textkit/stack.py"

@@ -67,7 +67,7 @@ func fakeTarget() int {
 func sid(c byte) string { return "sha256:" + strings.Repeat(string(c), 64) }
 
 func initLine(root, targetPath, slots string) string {
-	return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver/0"],`+
+	return fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver-batch/0"],`+
 		`"side":"target","root":%s,"slots":%s,"bindings":{"files":{},"lock_files":{},"artifacts":{"target":%s}}}}`,
 		appendString(nil, root), slots, appendString(nil, targetPath))
 }
@@ -87,7 +87,7 @@ func session(t *testing.T) (*driver, string) {
 	got := decode(t, d.handle([]byte(initLine(root, exe, allObservations))))
 	delete(got["result"].(map[string]any), "x-pid")
 	assertEqual(t, got, `{"id":1,"jsonrpc":"2.0","result":{"execution":"batch","name":"go-dispatch",`+
-		`"observations":["result","args_after","stdout","x-kwargs-after"],"protocol":"ata-driver/0","version":"0.1.0"}}`)
+		`"observations":["result","args_after","stdout","x-kwargs-after"],"protocol":"ata-driver-batch/0","version":"0.1.0"}}`)
 	t.Cleanup(func() { d.closeTarget() })
 	return d, root
 }
@@ -227,7 +227,7 @@ func TestRequestErrors(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":1,"method":"execute","params":[]}`, "-32602", "params must be an object"},
 		{`{"jsonrpc":"2.0","id":1,"method":"execute","params":{"scenarios":[]}}`, "-32000", "not initialized"},
 		{`{"jsonrpc":"2.0","id":1,"method":"shutdown","params":{"x":1}}`, "-32602", "shutdown takes {}"},
-		{strings.Replace(initLine(root, "/bin/true", `{}`), `"ata-driver/0"`, `"other"`, 1), "-32602", "protocols must include ata-driver/0"},
+		{strings.Replace(initLine(root, "/bin/true", `{}`), `"ata-driver-batch/0"`, `"other"`, 1), "-32602", "protocols must include ata-driver-batch/0"},
 		{initLine("relative", "/bin/true", `{}`), "-32602", "root must be an absolute directory"},
 		{initLine(root, "/bin/true", `{"module":"m"}`), "-32602", "unknown slot member 'module'"},
 		{initLine(root, "/bin/true", `{"observations":["result","result"]}`), "-32602", "slot observations must be an array of distinct names"},

@@ -30,7 +30,7 @@
     },
     "item": {
       "type": "object",
-      "required": ["kind", "claim", "scenarios", "checker", "bound", "status"],
+      "required": ["kind", "claim", "scenarios_digest", "checker", "bound", "status"],
       "properties": {
         "schema": { "$ref": "#/$defs/schemaId" },
         "check": { "$ref": "#/$defs/name" },
@@ -41,7 +41,7 @@
           ]
         },
         "claim": { "$ref": "#/$defs/note" },
-        "scenarios": { "$ref": "#/$defs/digest" },
+        "scenarios_digest": { "$ref": "#/$defs/digest" },
         "checker": { "$ref": "#/$defs/identity" },
         "bound": { "$ref": "#/$defs/bound" },
         "status": { "enum": ["pass", "fail", "not-run"] }
@@ -68,9 +68,9 @@
       "properties": {
         "hidden": {
           "type": "object",
-          "required": ["commitment", "status"],
+          "required": ["commitment_digest", "status"],
           "properties": {
-            "commitment": { "$ref": "#/$defs/digest" },
+            "commitment_digest": { "$ref": "#/$defs/digest" },
             "status": { "enum": ["used", "not-run"] }
           },
           "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
@@ -90,7 +90,7 @@
       "required": ["path", "kind"],
       "properties": {
         "path": { "$ref": "#/$defs/path" },
-        "kind": { "enum": ["type", "value", "missing", "extra", "length", "error_kind", "message"] },
+        "kind": { "enum": ["type", "value", "missing", "extra", "length", "error-kind", "message"] },
         "expected": { "type": "string" },
         "actual": { "type": "string" }
       },
@@ -101,8 +101,8 @@
       "type": "object",
       "required": ["category", "status"],
       "properties": {
-        "category": { "enum": ["preserve", "may-differ", "out-of-scope", "must-change", "new-requirement"] },
-        "status": { "enum": ["match", "differs-as-allowed", "out-of-scope", "meets-new-expectation", "meets-requirement", "mismatch", "missing", "not-run"] },
+        "category": { "enum": ["preserve", "may-differ", "excluded", "must-change", "new-requirement"] },
+        "status": { "enum": ["match", "differs-as-allowed", "excluded", "meets-new-expectation", "meets-requirement", "mismatch", "missing", "not-run"] },
         "rule_id": { "$ref": "#/$defs/name" },
         "path": { "$ref": "#/$defs/path" },
         "expectation": { "$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation" },
@@ -113,7 +113,7 @@
         { "if": { "properties": { "category": { "not": { "const": "preserve" } } } }, "then": { "required": ["rule_id", "path"] } },
         { "if": { "properties": { "category": { "const": "preserve" } } }, "then": { "properties": { "status": { "enum": ["match", "mismatch", "missing", "not-run"] } } } },
         { "if": { "properties": { "category": { "const": "may-differ" } } }, "then": { "properties": { "status": { "enum": ["match", "differs-as-allowed", "missing", "not-run"] } } } },
-        { "if": { "properties": { "category": { "const": "out-of-scope" } } }, "then": { "properties": { "status": { "enum": ["out-of-scope", "missing", "not-run"] } } } },
+        { "if": { "properties": { "category": { "const": "excluded" } } }, "then": { "properties": { "status": { "enum": ["excluded", "missing", "not-run"] } } } },
         { "if": { "properties": { "category": { "const": "must-change" } } }, "then": { "properties": { "status": { "enum": ["meets-new-expectation", "mismatch", "missing", "not-run"] } } } },
         { "if": { "properties": { "category": { "const": "new-requirement" } } }, "then": { "properties": { "status": { "enum": ["meets-requirement", "mismatch", "missing", "not-run"] } } } },
         { "if": { "properties": { "status": { "enum": ["mismatch", "differs-as-allowed"] } } }, "then": { "required": ["differences"] }, "else": { "properties": { "differences": false } } },
@@ -156,7 +156,7 @@
         "reason": { "$ref": "#/$defs/note" },
         "counts": {
           "type": "object",
-          "propertyNames": { "enum": ["match", "differs-as-allowed", "out-of-scope", "meets-new-expectation", "meets-requirement", "mismatch", "missing", "not-run"] },
+          "propertyNames": { "enum": ["match", "differs-as-allowed", "excluded", "meets-new-expectation", "meets-requirement", "mismatch", "missing", "not-run"] },
           "additionalProperties": { "type": "integer", "minimum": 1 }
         },
         "points": { "type": "array", "items": { "$ref": "#/$defs/point" } },
@@ -182,16 +182,16 @@
     "report": {
       "type": "object",
       "$comment": "A failed attempt binds only what it resolved: no plan digest if the plan was not built, no target records if replay was not reached, no baseline set if none was trusted.",
-      "required": ["context", "passed", "bound", "contract", "kernel_checks", "independence", "items", "arms"],
+      "required": ["inputs_digest", "passed", "bound", "contract", "kernel_checks", "independence", "items", "arms"],
       "properties": {
         "schema": { "$ref": "#/$defs/schemaId" },
-        "context": { "$ref": "#/$defs/digest" },
+        "inputs_digest": { "$ref": "#/$defs/digest" },
         "passed": { "type": "boolean" },
         "bound": { "$ref": "#/$defs/bound" },
         "contract": { "$ref": "#/$defs/contractState" },
-        "arm_plan": { "$ref": "#/$defs/digest" },
-        "target_observations": { "$ref": "#/$defs/digest" },
-        "original_observations": { "$ref": "#/$defs/digest" },
+        "arm_plan_digest": { "$ref": "#/$defs/digest" },
+        "target_observations_digest": { "$ref": "#/$defs/digest" },
+        "original_observations_digest": { "$ref": "#/$defs/digest" },
         "kernel_checks": { "$ref": "#/$defs/kernelChecks" },
         "independence": { "$ref": "#/$defs/independence" },
         "items": { "type": "array", "items": { "$ref": "#/$defs/item" } },
@@ -202,14 +202,14 @@
       "if": { "properties": { "passed": { "const": false } } },
       "then": { "required": ["reasons"] },
       "else": {
-        "required": ["arm_plan", "target_observations"],
+        "required": ["arm_plan_digest", "target_observations_digest"],
         "oneOf": [
           {
-            "required": ["original_observations"],
+            "required": ["original_observations_digest"],
             "properties": { "bound": { "required": ["baseline-set"] } }
           },
           {
-            "not": { "required": ["original_observations"] },
+            "not": { "required": ["original_observations_digest"] },
             "properties": {
               "bound": {
                 "required": ["contract"],

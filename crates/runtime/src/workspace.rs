@@ -5,7 +5,7 @@ use std::{
 
 use ata_types::{
     api::{ApiError, ErrorCode},
-    sides::is_selector,
+    sides::is_identifier,
     state::SideBinding,
 };
 
@@ -17,11 +17,11 @@ pub(super) fn resolve(
     code: ErrorCode,
 ) -> Result<PathBuf, ApiError> {
     for (kind, binding) in [("original", original), ("target", target)] {
-        for (field, selector) in [("tool", &binding.tool), ("side", &binding.side)] {
-            if !is_selector(selector) {
+        for (field, identifier) in [("tool", &binding.tool), ("side", &binding.side)] {
+            if !is_identifier(identifier) {
                 return Err(ApiError {
                     code,
-                    message: format!("invalid {kind} {field} selector {selector:?}"),
+                    message: format!("invalid {kind} {field} identifier {identifier:?}"),
                 });
             }
         }

@@ -111,7 +111,7 @@ fn point_observation_reader_and_schema_agree_and_preserve_received_evidence() {
 
 fn contract(rule: Json) -> Json {
     json!({
-        "schema": "urn:ata-protocol:schema:contract:1", "unit": "u", "version": 1,
+        "schema": "urn:ata-protocol:schema:contract:1", "unit": "u", "revision": 1,
         "compare": {"key_order": true, "messages": true},
         "rules": {"r": rule},
     })
@@ -124,7 +124,7 @@ fn contract_metadata_names_follow_the_shared_pattern() {
         include_str!("../../../schemas/contract.schema.json"),
     );
     let rule = |extra: Json| {
-        let mut rule = json!({"category": "out-of-scope", "selector": {"path": "p:$.result"}});
+        let mut rule = json!({"category": "excluded", "selector": {"path": "p:$.result"}});
         rule.as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
@@ -136,7 +136,7 @@ fn contract_metadata_names_follow_the_shared_pattern() {
     for bad in [
         contract(rule(json!({"x-": 1}))),
         contract(rule(json!({"x-Upper": 1}))),
-        contract(json!({"category": "out-of-scope", "selector": {"path": "p:$.result", "x-": 1}})),
+        contract(json!({"category": "excluded", "selector": {"path": "p:$.result", "x-": 1}})),
         {
             let mut c = contract(rule(json!({})));
             c["x-"] = json!(1);

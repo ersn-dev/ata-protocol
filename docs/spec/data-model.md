@@ -68,6 +68,8 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 
 ### 2.1 Naming & Extension Rules
 
+- **Casing:** Member names, error codes, and operation names are `snake_case`. Status, outcome, and kind values, binding names, and extension keys are `kebab-case`. Observation component names such as `args_after` are exempt: they enter `scenario_id`, so renaming one would change every identifier.
+- **Digest members:** A member that references another artifact by digest ends in `_digest` (`baseline_digest`, `scenarios_digest`). A bare `digest` is kept where the object describes the digested thing itself: a component identity `{name, version, digest}`, a log head `{seq, digest}`, a contract state `{state, digest}`, and a host revision identity.
 - **Standard name pattern:** Action names, observation point names, component names, and producer names match `[a-z0-9][a-z0-9._-]*` over the entire string (no trailing newline).
 - **Extension metadata (`x-`):** Objects with fixed fields reject unlisted members except `x-<name>` members (matching `^x-[a-z0-9][a-z0-9._-]*$` over the whole string). `x-` members carry metadata rather than program data and do not affect comparison. Entries in `points` and `observation` maps are declarations and components, not `x-` metadata.
 
@@ -114,7 +116,7 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 
 - **Conformance:** [function-call/cases.json](../../conformance/function-call/cases.json)
 
-A single-call function driver implements this normative profile on top of `scenario:0` and `ata-driver/0` ([tool-protocol.md](tool-protocol.md) §4):
+A single-call function driver implements this normative profile on top of `scenario:0` and `ata-driver-batch/0` ([tool-protocol.md](tool-protocol.md) §4):
 
 - **Scenario body:** Exactly one step in `steps`, with `action: "call"` and a required `input` holding an ADR-015 `$map` with required string `"fn"`, required list `"args"`, optional `"kwargs"` (`$map` with string keys), and no other keys. Every declared point must have `after_step: 0`.
 - **Omitting optional arguments:** The standard profile defines no sentinel value for omitted arguments; omit optional trailing arguments by shortening `args` or pass named arguments in `kwargs`. Any omitted-argument sentinel (such as `$x-rust-anything-undefined` and trailing-argument binding) belongs strictly to its import profile and is not part of this profile.
@@ -178,9 +180,10 @@ A **migration contract** is one user-approved, signed, immutable, versioned docu
 | --- | --- |
 | `schema` | `"urn:ata-protocol:schema:contract:1"` |
 | `unit` | Nonempty string identifying the enrolled/gated unit; must equal the proposal unit and gated unit. |
-| `version` | Positive JSON safe integer (`1..9007199254740991`). |
+| `revision` | Positive JSON safe integer (`1..9007199254740991`). |
 | `compare` | Object with required booleans `key_order` (whether relative order of paired map entries matters) and `messages` (whether `result.error.message` is compared), plus optional boolean `error_native` (whether `result.error.native` is compared; defaults to `true` when omitted). |
 | `rules` | Map keyed by stable rule IDs matching `[a-z0-9][a-z0-9._-]*` over the whole string. Entries are rule objects, not `x-` metadata. |
+| `new_requirement_scenarios` | Optional array of baseline-free scenarios (`scenario:0` records) that `new-requirement` rules may select. |
 | `x-<name>` | Optional opaque metadata on the contract root, `compare`, `rule`, or `selector`. Included in the canonical contract digest, but carries no policy meaning. |
 
 When no approved contract is active in trusted history for a unit, comparison defaults to an empty rule set with `key_order: true`, `messages: true`, and `error_native: true` (every observation point is `preserve`, nothing is permitted to differ or excluded). This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
@@ -193,9 +196,9 @@ Five categories govern verification outcomes and remain distinct in every eviden
 | --- | --- | --- | --- |
 | `preserve` | Implicit default | Not written as a rule `category` | Compares the remaining behavior against the baseline. Reports `match` or `mismatch`. |
 | `may-differ` | Yes | `selector.path` must be strictly below point root (cannot be `<point>:$`); `selector.scenario` optional; `expected` forbidden. | Permits differences from the baseline at the selected subtree. Reports `differs-as-allowed`, or `match` under `may-differ` if equal (never counted as verified preservation). |
-| `out-of-scope` | Yes | `selector.path` may be point root or subtree; `selector.scenario` optional; `expected` forbidden. | Excludes the selected path or observation from comparison; listed separately as `out-of-scope` and not counted as verified. |
+| `excluded` | Yes | `selector.path` may be point root or subtree; `selector.scenario` optional; `expected` forbidden. | Excludes the selected path or observation from comparison; listed separately as `excluded` and not counted as verified. |
 | `must-change` | Yes | `selector.scenario` required (exact `sha256:...` ID with a baseline); `expected` observation required. | Compares the target at `selector.path` against `expected` (baseline subtree may be absent). Reports `meets-new-expectation` or `mismatch`. Differing from the baseline alone does not pass; the kernel warns if `expected` compares equal to the baseline. |
-| `new-requirement` | Yes | `selector.scenario` required (exact `sha256:...` ID without a baseline); `selector.path` must be point root (`<point>:$`); `expected` observation required. | Asserts the entire observation for a baseline-free scenario. Reports `meets-requirement` or `mismatch`. Every point of a baseline-free scenario requires a root `new-requirement` or a root `out-of-scope`. |
+| `new-requirement` | Yes | `selector.scenario` required (exact `sha256:...` ID without a baseline); `selector.path` must be point root (`<point>:$`); `expected` observation required. | Asserts the entire observation for a baseline-free scenario. Reports `meets-requirement` or `mismatch`. Every point of a baseline-free scenario requires a root `new-requirement` or a root `excluded`. |
 
 Additional normative rules:
 

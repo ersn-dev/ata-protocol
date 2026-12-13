@@ -29,8 +29,8 @@ pub struct SideIdentity {
     pub observations: Vec<String>,
 }
 
-/// Whether a tool name or side id is a valid selector.
-pub fn is_selector(name: &str) -> bool {
+/// Whether a tool name or side id is a valid identifier.
+pub fn is_identifier(name: &str) -> bool {
     !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
 }
 
@@ -87,7 +87,7 @@ pub struct EvidenceItem {
     /// Human-readable claim evaluated by the checker.
     pub claim: String,
     /// Digest of the scenarios covered by this item.
-    pub scenarios: String,
+    pub scenarios_digest: String,
     /// Identity of the checker that produced this item.
     pub checker: ComponentIdentity,
     /// Artifact bindings attested by this evidence item.

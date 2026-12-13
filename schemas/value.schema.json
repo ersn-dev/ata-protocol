@@ -50,7 +50,7 @@
     },
     "intTag": {
       "properties": {
-        "$int": { "type": "string", "pattern": "^(0|-?[1-9][0-9]*)$" },
+        "$int": { "type": "string", "pattern": "^(0|-?[1-9][0-9]*)(?![\\s\\S])" },
         "native": { "$ref": "#/$defs/native" }
       },
       "required": ["$int"],
@@ -78,7 +78,7 @@
       "properties": {
         "$bytes": {
           "type": "string",
-          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$"
+          "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?(?![\\s\\S])"
         },
         "native": { "$ref": "#/$defs/native" }
       },
@@ -111,7 +111,7 @@
     },
     "extensionTag": {
       "description": "Exactly one $x-<name> member, plus an optional native note. The payload is any JSON value.",
-      "propertyNames": { "pattern": "^(\\$x-[a-z0-9][a-z0-9._/-]*|native)$" },
+      "propertyNames": { "pattern": "^(\\$x-[a-z0-9][a-z0-9._/-]*|native)(?![\\s\\S])" },
       "properties": { "native": { "$ref": "#/$defs/native" } },
       "minProperties": 1,
       "maxProperties": 2,

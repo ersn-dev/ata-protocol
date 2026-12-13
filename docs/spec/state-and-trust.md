@@ -46,7 +46,7 @@ The kernel addresses scenario, baseline, migration contract, plan, target observ
   - `seq`: strictly sequential integer starting from `1`.
   - `prev`: `null` on `seq = 1`; otherwise the `sha256:` canonical digest of the previous event line (including its `sig`).
   - `sig`: `hmac-sha256:` followed by 64 lowercase hex digits.
-- Writers emit canonical lines. `prev` and `sig` cover the canonical serialization (ADR-015 item 9) of the parsed event with every member it holds; `sig` is computed over the canonical event without `sig` or trailing LF using a 32-byte random local key.
+- Writers emit canonical lines. `prev_digest` and `sig` cover the canonical serialization (ADR-015 item 9) of the parsed event with every member it holds; `sig` is computed over the canonical event without `sig` or trailing LF using a 32-byte random local key.
 - A reader must not reject a log line solely because its on-disk text formatting is non-canonical, provided the parsed canonical digest and signature verify.
 
 ### 3.2 External Local Pin and Enrollment
@@ -63,16 +63,16 @@ The kernel addresses scenario, baseline, migration contract, plan, target observ
 | Event | Semantics |
 | --- | --- |
 | `discover` | Commits the complete set of distinct opaque unit IDs returned for the pinned session, without an IDL. The latest trusted `discover` event determines the known units after restart. Rediscovery may remove a unit from that set, but does not erase its prior evidence. |
-| `record` | Publishes original evidence for one unit or a batch of distinct units (`unit`, `baseline` digest, and `approval` proposal ID when required). |
-| `propose` | Records a `re-record`, `set-contract`, or `set-policy` proposal. The kernel allocates unique proposal IDs (`d-<n>`) under the lock. |
-| `approve` / `reject` | Records a user decision naming the proposal ID (`d-<n>`) and the canonical proposal-body digest (excluding `seq`, `prev`, and `sig`). |
+| `record` | Publishes original evidence for one unit or a batch of distinct units (`unit`, `baseline_digest`, and `approval` proposal ID when required). |
+| `propose` | Records a `re-record`, `set-contract`, or `set-policy` proposal. The kernel allocates unique proposal IDs (`p-<n>`) under the lock. |
+| `approve` / `reject` | Records a user decision naming the proposal ID (`p-<n>`) and the canonical proposal-body digest (excluding `seq`, `prev_digest`, and `sig`). |
 | `gate` | Records a verification gate attempt and its canonical report digest. |
 | `recover` | Authorizes a new trusted suffix after loss of history trust, naming the recovery reason and replaced pin (or `null`). |
 
 ### 3.4 Durable Publication and Chain Verification
 
 - **Publication order:** Durably publish new `.ata/objects/` files before appending to `.ata/log.jsonl`, and never overwrite existing objects. Make objects, log data, and directory entries durable in that order of publication. The durable log line is the commit point for a batch.
-- **Tail handling:** Ignore an unterminated final line in `.ata/log.jsonl` and replace it on the next append. Any other unreadable line, broken `prev` link, or wrong `seq` fails with `invalid_state_file`.
+- **Tail handling:** Ignore an unterminated final line in `.ata/log.jsonl` and replace it on the next append. Any other unreadable line, broken `prev_digest` link, or wrong `seq` fails with `invalid_state_file`.
 - **Pin advancement:** Never report a successful write until the external local pin has advanced to the new head.
 - **Load verification:** Verify the entire chain from `seq = 1` and verify that it reaches the pinned head (subject to the recovery rules in Section 4). Verify local HMAC signatures from the start or from the latest authorized `recover` event. A fully authenticated tail may advance an earlier pin after an interrupted update. Any bad signature within the locally trusted suffix fails with `invalid_state_file`.
 
@@ -82,18 +82,18 @@ The kernel addresses scenario, baseline, migration contract, plan, target observ
 
 History trust is lost when any of the following occurs:
 
-- `unknown_key`: no usable local key exists for the enrollment.
+- `unknown-key`: no usable local key exists for the enrollment.
 - `rollback`: the project log stops short of the locally pinned head.
 - `fork`: the log entry at the pinned `seq` has a different digest than the pinned head.
 
 **Consequences of lost trust:**
 - No historical proposal, decision, baseline publication, or gate in the unauthenticated history retains authority.
-- Refuse ordinary log writes and gating with `unverifiable_history`.
+- Refuse ordinary log writes and gating with `unauthenticated_history`.
 - Read-only diagnostics may inspect historical bytes, but must clearly label them unauthenticated.
 
 **Authorized recovery:**
 - Only the user may explicitly authorize recovery through the local decision channel.
-- The kernel appends a signed `recover` event naming the reason (`unknown_key`, `rollback`, or `fork`) and the replaced pin (or `null`), starting a new trusted suffix.
+- The kernel appends a signed `recover` event naming the reason (`unknown-key`, `rollback`, or `fork`) and the replaced pin (or `null`), starting a new trusted suffix.
 - A `recover` event can finish an interrupted pin update only if it verifies for this enrollment and names the still-held pin.
 - Recovery neither activates any migration contract nor elects any baseline.
 
@@ -120,7 +120,7 @@ History trust is lost when any of the following occurs:
   - That exact scenario must have a `new-requirement` rule in the candidate migration contract.
   - When approving that exact contract, the user must explicitly confirm treating the named scenario as baseline-free despite incomplete history.
 - If a historical baseline for the scenario is known to exist but is unavailable or unauthenticated, restore or adopt it instead; never reclassify it as absent.
-- Contract exclusions (`out-of-scope`) never authorize baseline-free eligibility.
+- Contract exclusions (`excluded`) never authorize baseline-free eligibility.
 
 ---
 
@@ -130,16 +130,16 @@ History trust is lost when any of the following occurs:
 
 - Any user, tool, or agent may submit a candidate migration contract. The kernel validates the document, stores it immutably, and appends a `propose` event for `set-contract` containing `unit`, `reason`, `prior_contract_digest` (`null` on first adoption), and `contract_digest`.
 - The `unit` is the opaque ID of the selected unit under the pinned session; the candidate contract's `unit` must equal it.
-- An exact scenario selector (`selector.scenario`) must resolve against the scenario and observation point declarations of either the unit's trusted baseline set or a stored scenario record whose address the proposal lists in `scenarios`; nothing else is in scope ([Verification](verification.md)).
-- **Versioning:** First adoption in a trusted history has `prior_contract_digest: null` and may use any positive integer version. Every subsequent revision must increment the active version by exactly `1`. Changing comparison settings (`key_order`, `messages`) is a contract change just like changing a rule.
+- An exact scenario selector (`selector.scenario`) must resolve against the scenario and observation point declarations of either the unit's trusted baseline set or a stored scenario record whose address the proposal lists in `new_requirement_scenarios`; nothing else can be selected ([Verification](verification.md)).
+- **Versioning:** First adoption in a trusted history has `prior_contract_digest: null` and may use any positive integer `revision`. Every subsequent revision must increment the active `revision` by exactly `1`. Changing comparison settings (`key_order`, `messages`) is a contract change just like changing a rule.
 
 ### 6.2 Local Review Requirements
 
 The local review presentation must show:
 - The unit, old and new contract digests, proposal digest, and field/rule diff.
-- Flagged relaxations: relaxed comparison settings, added or widened `may-differ` permissions and `out-of-scope` exclusions, and removals or replacements that weaken assertions where detectable; show all assertion changes.
+- Flagged relaxations: relaxed comparison settings, added or widened `may-differ` permissions and `excluded` exclusions, and removals or replacements that weaken assertions where detectable; show all assertion changes.
 - Warnings for: selectors covering every scenario at a point (omitting `scenario`), whole-point exclusions, permissions or exclusions covering a whole component or whole `result` branch, and selectors widened to an ancestor path.
-- Explicit notice that an `out-of-scope` exclusion also exempts its locations from baseline reproduction at the gate.
+- Explicit notice that an `excluded` exclusion also exempts its locations from baseline reproduction at the gate.
 - For initial adoption: the full contract document, all exceptions, and any disabled comparisons.
 - Public projections must never reveal hidden scenario IDs or grant access to private artifacts.
 
@@ -166,8 +166,8 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 | `verified` | Only when the **latest** trusted `gate` event for the unit passed and still binds the current inputs, selection, baseline publications, and active approved migration contract (if any). |
 
 - **Non-vacuity:** A gate whose report evaluates no behavioral assertion (a `preserve` comparison against a baseline, a `must-change` expectation, or a `new-requirement` on a selected observation point) cannot pass.
-- An eligible baseline-free unit can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` permissions and `out-of-scope` exclusions alone do not qualify.
-- Unverifiable history, loss of trust in the contract a gate bound, a later failed gate, a replaced baseline, or any changed input binding prevents a unit from remaining `verified`.
+- An eligible baseline-free unit can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` permissions and `excluded` exclusions alone do not qualify.
+- Unauthenticated history, loss of trust in the contract a gate bound, a later failed gate, a replaced baseline, or any changed input binding prevents a unit from remaining `verified`.
 - Status outputs must report reasons, including when historical baselines or contracts exist on disk but are untrusted.
 
 ---

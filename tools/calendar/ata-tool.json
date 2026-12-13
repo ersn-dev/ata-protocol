@@ -90,7 +90,7 @@
     "calendar-codec": "calendar_codec.py",
     "calendar-pool": "pools/calendar.jsonl"
   },
-  "x-original-files": {
+  "original_files": {
     "calendar-original": "src/workdays.py"
   },
   "x-scenario-pools": {

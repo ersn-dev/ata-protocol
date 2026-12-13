@@ -9,7 +9,7 @@ if target == "python":
 else:
     print(json.dumps({
         "error": {
-            "code": "unsupported-target",
+            "code": "unsupported_target",
             "message": f"behaviors supports target python only; got {target!r}",
         }
     }))

@@ -13,7 +13,7 @@ use ata_types::{
     api::{
         AgentGateResponse, AgentKernelApi, AgentProposalSummary, AgentRecordResponse,
         AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, FilesResponse,
-        InitRequest, KernelApi, ProposeRequest, RecordRequest, StatusRequest, UnitRequest,
+        InitRequest, KernelApi, ProposeContractRequest, RecordRequest, StatusRequest, UnitRequest,
         UserDecisionApi,
     },
     compare::CompareReport,
@@ -142,8 +142,11 @@ impl AgentKernelApi for AgentRuntime {
         self.runtime.kernel.agent_snapshot(request)
     }
 
-    fn agent_propose(&mut self, request: ProposeRequest) -> Result<AgentProposalSummary, ApiError> {
-        self.runtime.kernel.agent_propose(request)
+    fn agent_propose_contract(
+        &mut self,
+        request: ProposeContractRequest,
+    ) -> Result<AgentProposalSummary, ApiError> {
+        self.runtime.kernel.agent_propose_contract(request)
     }
 
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {

@@ -14,11 +14,11 @@ def error(code, message):
 
 def prepare(session, unit):
     if unit != "drafts":
-        return error("unknown-unit", f"http-service has unit drafts only; got {unit!r}")
+        return error("unknown_unit", f"http-service has unit drafts only; got {unit!r}")
     out = Path(session["workspace"])
     directory = out / PACKAGE
     if not (directory / ENTRY).is_file():
-        return error("missing-artifacts", f"stage the target service as {directory / ENTRY}")
+        return error("missing_artifacts", f"stage the target service as {directory / ENTRY}")
     artifacts = {}
     for path in sorted(directory.glob("*.py")):
         if not path.is_file():

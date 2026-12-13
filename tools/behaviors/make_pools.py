@@ -86,9 +86,9 @@ def build_artifacts(codec):
     contract = {
         "schema": CONTRACT_SCHEMA,
         "unit": "behaviors",
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": True, "messages": True},
-        "x-scenarios": [json.loads(new_line)],
+        "new_requirement_scenarios": [json.loads(new_line)],
         "rules": {
             "err-msg-may-differ": {
                 "category": "may-differ",
@@ -113,7 +113,7 @@ def build_artifacts(codec):
                 },
             },
             "report-change-trace": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {
                     "scenario": ids["h7_change"],
                     "path": 'after-call:$.result.ok{"trace"}',
@@ -135,7 +135,7 @@ def build_artifacts(codec):
                 },
             },
             "report-match-trace": {
-                "category": "out-of-scope",
+                "category": "excluded",
                 "selector": {
                     "scenario": ids["h7_may_match"],
                     "path": 'after-call:$.result.ok{"trace"}',

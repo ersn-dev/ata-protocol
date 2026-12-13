@@ -96,12 +96,12 @@ impl Kernel {
                     review.push(format!("  old: {}", describe(old)));
                     review.push(format!("  new: {}", describe(rule)));
                     if old.category == Category::MustChange
-                        && matches!(rule.category, Category::OutOfScope | Category::MayDiffer)
+                        && matches!(rule.category, Category::Excluded | Category::MayDiffer)
                     {
                         review.push(format!(
                             "weakened: rule {:?} turns an assertion into {}",
                             rule.id,
-                            if rule.category == Category::OutOfScope {
+                            if rule.category == Category::Excluded {
                                 "an exclusion"
                             } else {
                                 "a permission"
@@ -109,7 +109,7 @@ impl Kernel {
                         ));
                     }
                     if old.category == Category::NewRequirement
-                        && rule.category == Category::OutOfScope
+                        && rule.category == Category::Excluded
                     {
                         review.push(format!(
                             "weakened: rule {:?} turns a requirement into an exclusion",
@@ -131,8 +131,8 @@ impl Kernel {
                 }
                 None => review.push(format!("{change} rule {:?}: {}", rule.id, describe(rule))),
             }
-            if matches!(rule.category, Category::OutOfScope | Category::MayDiffer) {
-                let is_exclusion = rule.category == Category::OutOfScope;
+            if matches!(rule.category, Category::Excluded | Category::MayDiffer) {
+                let is_exclusion = rule.category == Category::Excluded;
                 if is_exclusion {
                     review.push(format!(
                         "warning: rule {:?} also exempts its selected locations from baseline reproduction",
@@ -222,12 +222,15 @@ impl Kernel {
             format!("new policy: {}", proposal.artifact()),
             format!("proposal: {}", proposal.digest()),
         ];
-        let old_hidden = prior.as_ref().map_or(0, |p| p.hidden);
-        review.push(format!("hidden: {} -> {}", old_hidden, candidate.hidden));
-        if candidate.hidden < old_hidden {
+        let old_hidden = prior.as_ref().map_or(0, |p| p.hidden_count);
+        review.push(format!(
+            "hidden_count: {} -> {}",
+            old_hidden, candidate.hidden_count
+        ));
+        if candidate.hidden_count < old_hidden {
             review.push(format!(
                 "weakened: hidden count reduced from {} to {}",
-                old_hidden, candidate.hidden
+                old_hidden, candidate.hidden_count
             ));
         }
         let describe = |check: &CheckPolicy| {

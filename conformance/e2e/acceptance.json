@@ -57,14 +57,14 @@
         "--json"
       ],
       "capture": {
-        "baseline": "/recorded/0/baseline"
+        "baseline": "/recorded/0/baseline_digest"
       },
       "exit": 0,
       "json": {
         "pending": [],
         "recorded": [
           {
-            "baseline": "$digest",
+            "baseline_digest": "$digest",
             "unit": "inc"
           }
         ]
@@ -99,14 +99,14 @@
         "--json"
       ],
       "capture": {
-        "scenario": "/report/points/0/scenario_id",
+        "scenario": "/comparison/points/0/scenario_id",
         "revision": "/target_revision"
       },
       "exit": 1,
       "json": {
-        "baseline": "${baseline}",
-        "contract": null,
-        "report": {
+        "baseline_digest": "${baseline}",
+        "contract_digest": null,
+        "comparison": {
           "counts": {
             "mismatch": 1
           },
@@ -155,7 +155,7 @@
         "write": {
           "schema": "urn:ata-protocol:schema:contract:1",
           "unit": "inc",
-          "version": 1,
+          "revision": 1,
           "compare": {
             "key_order": true,
             "messages": false
@@ -193,7 +193,7 @@
           "action": "set-contract",
           "at": "$timestamp",
           "contract_digest": "$digest",
-          "id": "d-1",
+          "id": "p-1",
           "prior_contract_digest": null,
           "reason": "An intentional change",
           "unit": "inc"
@@ -203,7 +203,7 @@
     {
       "argv": [
         "decide",
-        "d-1",
+        "p-1",
         "--approve",
         "--json"
       ],
@@ -220,30 +220,30 @@
         "--json"
       ],
       "capture": {
-        "context": "/event/context",
+        "context": "/event/inputs_digest",
         "original_revision": "/event/original_revision"
       },
       "exit": 1,
       "json": {
         "event": {
           "at": "$timestamp",
-          "baseline": "${baseline}",
-          "context": "$digest",
+          "baseline_digest": "${baseline}",
+          "inputs_digest": "$digest",
           "counts": {
             "mismatch": 1
           },
-          "observations": "$digest",
+          "observations_digest": "$digest",
           "passed": false,
-          "plan": "$digest",
+          "plan_digest": "$digest",
           "reasons": [
             "mismatches outside the approved contract"
           ],
-          "report": "$digest",
+          "report_digest": "$digest",
           "original_revision": "$digest",
           "target_revision": "${revision}",
           "unit": "inc"
         },
-        "report": {
+        "comparison": {
           "counts": {
             "mismatch": 1
           },
@@ -287,14 +287,14 @@
     },
     {
       "decision": {
-        "proposal": "d-1",
+        "proposal": "p-1",
         "approve": true
       },
       "exit": 0,
       "json": {
         "decision": {
           "at": "$timestamp",
-          "proposal": "d-1",
+          "proposal": "p-1",
           "proposal_digest": "$digest"
         }
       }
@@ -306,29 +306,29 @@
         "--json"
       ],
       "capture": {
-        "contract": "/event/contract"
+        "contract": "/event/contract_digest"
       },
       "exit": 0,
       "json": {
         "event": {
           "at": "$timestamp",
-          "baseline": "${baseline}",
-          "context": "${context}",
-          "contract": "$digest",
+          "baseline_digest": "${baseline}",
+          "inputs_digest": "${context}",
+          "contract_digest": "$digest",
           "counts": {
             "match": 1,
             "meets-new-expectation": 1
           },
-          "observations": "$digest",
+          "observations_digest": "$digest",
           "passed": true,
-          "plan": "$digest",
+          "plan_digest": "$digest",
           "reasons": [],
-          "report": "$digest",
+          "report_digest": "$digest",
           "original_revision": "${original_revision}",
           "target_revision": "${revision}",
           "unit": "inc"
         },
-        "report": {
+        "comparison": {
           "counts": {
             "match": 1,
             "meets-new-expectation": 1
@@ -388,9 +388,9 @@
       ],
       "exit": 1,
       "json": {
-        "baseline": "${baseline}",
-        "contract": "${contract}",
-        "report": {
+        "baseline_digest": "${baseline}",
+        "contract_digest": "${contract}",
+        "comparison": {
           "counts": {
             "match": 1,
             "mismatch": 1
@@ -461,23 +461,23 @@
       "json": {
         "event": {
           "at": "$timestamp",
-          "baseline": "${baseline}",
-          "context": "${context}",
-          "contract": "${contract}",
+          "baseline_digest": "${baseline}",
+          "inputs_digest": "${context}",
+          "contract_digest": "${contract}",
           "counts": {
             "match": 1,
             "meets-new-expectation": 1
           },
-          "observations": "$digest",
+          "observations_digest": "$digest",
           "passed": true,
-          "plan": "$digest",
+          "plan_digest": "$digest",
           "reasons": [],
-          "report": "$digest",
+          "report_digest": "$digest",
           "original_revision": "${original_revision}",
           "target_revision": "${revision}",
           "unit": "inc"
         },
-        "report": {
+        "comparison": {
           "counts": {
             "match": 1,
             "meets-new-expectation": 1
@@ -533,11 +533,11 @@
       "json": {
         "units": [
           {
-            "contract": "${contract}",
+            "contract_digest": "${contract}",
             "reasons": [],
             "status": "verified",
             "unit": "inc",
-            "unverifiable_decisions": []
+            "unauthenticated_decisions": []
           }
         ]
       }

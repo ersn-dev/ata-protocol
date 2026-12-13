@@ -13,13 +13,18 @@ pub(super) fn run(
     project: PathBuf,
     unit: Option<String>,
     attempts: usize,
-    deadline_s: NonZeroU32,
+    deadline_seconds: NonZeroU32,
     agent: Vec<OsString>,
     output: &Output,
 ) -> Result<bool, ApiError> {
     let runtime = ata_runtime::open(project)?;
     let workspace = runtime.session().workspace.clone();
-    let agent = CommandAgent::new(runtime.root().to_owned(), agent, deadline_s, mcp_launch()?);
+    let agent = CommandAgent::new(
+        runtime.root().to_owned(),
+        agent,
+        deadline_seconds,
+        mcp_launch()?,
+    );
     let mut orchestrator = Orchestrator::new(runtime.into_api(), Box::new(agent), workspace);
     let reports = match unit {
         Some(unit) => orchestrator
@@ -34,10 +39,16 @@ pub(super) fn run(
             if output.json {
                 eprintln!(
                     "{}",
-                    canonical(json!({"code": "agent_failure", "message": error.to_string()}))
+                    canonical(
+                        json!({"code": ErrorCode::AgentFailure.as_str(), "message": error.to_string()})
+                    )
                 );
             } else {
-                eprintln!("agent_failure: {}", error.to_string().escape_debug());
+                eprintln!(
+                    "{}: {}",
+                    ErrorCode::AgentFailure.as_str(),
+                    error.to_string().escape_debug()
+                );
             }
             return Ok(false);
         }

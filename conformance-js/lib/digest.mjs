@@ -67,11 +67,11 @@ function observation(document) {
 }
 
 function contract(document) {
-  fixed(document, ['schema', 'unit', 'version', 'compare', 'rules']);
-  document.version = plain(document.version);
+  fixed(document, ['schema', 'unit', 'revision', 'compare', 'rules']);
+  document.revision = plain(document.revision);
   requireThat(document.schema === 'urn:ata-protocol:schema:contract:1'
     && isString(document.unit) && document.unit.length > 0
-    && Number.isSafeInteger(document.version) && document.version >= 1, 'invalid contract');
+    && Number.isSafeInteger(document.revision) && document.revision >= 1, 'invalid contract');
   fixed(document.compare, ['key_order', 'messages'], ['error_native']);
   requireThat(
     isBoolean(document.compare.key_order)
@@ -84,7 +84,7 @@ function contract(document) {
     requireThat(name(id), 'invalid rule id');
     requireThat(isObject(rule), 'invalid rule');
     const asserts = rule.category === 'must-change' || rule.category === 'new-requirement';
-    requireThat(asserts || rule.category === 'may-differ' || rule.category === 'out-of-scope', 'invalid rule category');
+    requireThat(asserts || rule.category === 'may-differ' || rule.category === 'excluded', 'invalid rule category');
     fixed(rule, asserts ? ['category', 'selector', 'expected'] : ['category', 'selector']);
     fixed(rule.selector, asserts ? ['scenario', 'path'] : ['path'], ['scenario', 'path']);
     const { path } = rule.selector;

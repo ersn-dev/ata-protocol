@@ -27,7 +27,6 @@ use crate::{
 };
 
 const SCHEMA: &str = "urn:ata-protocol:schema:manifest:0";
-const DRAFT_SCHEMA: &str = "urn:ata-protocol:schema:manifest:draft-0";
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(300);
 const CONTEXT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -130,10 +129,10 @@ impl Manifest {
                 "components",
                 "files",
             ],
-            &["lock_files", "required_commands"],
+            &["lock_files", "required_commands", "original_files"],
             true,
         )?;
-        if fields["schema"] != SCHEMA && fields["schema"] != DRAFT_SCHEMA {
+        if fields["schema"] != SCHEMA {
             return Err("unsupported tool manifest schema".into());
         }
         if fields["name"] != expected || !is_name(expected) {
@@ -199,7 +198,7 @@ impl Manifest {
         let target = Driver::read(&drivers["target"], &directory, &files, &locks)
             .map_err(|err| format!("target driver: {err}"))?;
         let originals = fields
-            .get("x-original-files")
+            .get("original_files")
             .map(|value| bindings(value, None))
             .transpose()?
             .unwrap_or_default();
@@ -481,7 +480,7 @@ impl Manifest {
             bound.insert("target-artifact".into(), digest);
         }
         json::json_digest(
-            &json!({"format":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact-paths":prepared.artifacts}),
+            &json!({"format":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact_paths":prepared.artifacts}),
         )
     }
 
@@ -591,7 +590,7 @@ impl Manifest {
             check: Some(request.check.clone()),
             kind: request.kind.clone(),
             claim,
-            scenarios: scenarios_digest,
+            scenarios_digest,
             checker: checker_id,
             bound,
             status,
@@ -662,9 +661,7 @@ fn require_empty(value: Option<&Json>, field: &str) -> Result<(), String> {
             .as_object()
             .ok_or_else(|| format!("{field} must be an object"))?;
         if !entries.is_empty() {
-            return Err(format!(
-                "{field} are not supported by the draft tool adapter"
-            ));
+            return Err(format!("{field} are not supported"));
         }
     }
     Ok(())

@@ -46,7 +46,7 @@ impl Event {
                 require(
                     !event.baselines.is_empty()
                         && event.baselines.iter().all(|entry| {
-                            is_digest(&entry.baseline)
+                            is_digest(&entry.baseline_digest)
                                 && units.insert(&entry.unit)
                                 && entry.approval.as_deref().is_none_or(proposal_id)
                         }),
@@ -107,7 +107,7 @@ impl FromStr for Head {
 
 /// Why a project needs a new locally authenticated suffix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub enum RecoveryReason {
     /// No key enrolled for this canonical project path.
     UnknownKey,
@@ -121,9 +121,9 @@ impl RecoveryReason {
     /// A status explanation for untrusted history.
     pub fn description(self) -> &'static str {
         match self {
-            Self::UnknownKey => "unverifiable history: unknown local signing key",
-            Self::Rollback => "unverifiable history: log rolled back before the pinned head",
-            Self::Fork => "unverifiable history: log forked from the pinned head",
+            Self::UnknownKey => "unauthenticated history: unknown local signing key",
+            Self::Rollback => "unauthenticated history: log rolled back before the pinned head",
+            Self::Fork => "unauthenticated history: log forked from the pinned head",
         }
     }
 }
@@ -148,7 +148,7 @@ pub struct LogEvent {
     pub seq: u64,
     /// Digest of the preceding canonical line; null for sequence one.
     #[serde(deserialize_with = "nullable")]
-    pub prev: Option<String>,
+    pub prev_digest: Option<String>,
     /// The transition.
     #[serde(flatten)]
     pub event: Event,
@@ -159,7 +159,7 @@ pub struct LogEvent {
 impl LogEvent {
     /// Sign one event to append to the given head.
     pub fn new(event: Event, previous: Option<Head>, key: &SigningKey) -> Result<Self, ApiError> {
-        let (seq, prev) = if let Some(head) = previous {
+        let (seq, prev_digest) = if let Some(head) = previous {
             head.validate()?;
             (head.seq + 1, Some(head.digest))
         } else {
@@ -167,7 +167,7 @@ impl LogEvent {
         };
         let mut log = Self {
             seq,
-            prev,
+            prev_digest,
             event,
             sig: String::new(),
         };
@@ -207,9 +207,9 @@ impl FromStr for LogEvent {
         require(
             (1..=MAX_SAFE_INT).contains(&line.seq)
                 && if line.seq == 1 {
-                    line.prev.is_none()
+                    line.prev_digest.is_none()
                 } else {
-                    line.prev.as_deref().is_some_and(is_digest)
+                    line.prev_digest.as_deref().is_some_and(is_digest)
                 },
             "invalid log position",
         )?;
@@ -247,7 +247,8 @@ impl History {
         for line in &events {
             let seq = previous.as_ref().map_or(1, |head| head.seq + 1);
             require(
-                line.seq == seq && line.prev.as_ref() == previous.as_ref().map(|head| &head.digest),
+                line.seq == seq
+                    && line.prev_digest.as_ref() == previous.as_ref().map(|head| &head.digest),
                 "broken log chain",
             )?;
             let head = line.head();

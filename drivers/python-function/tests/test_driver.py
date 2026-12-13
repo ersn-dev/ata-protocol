@@ -261,7 +261,7 @@ class DriverTest(unittest.TestCase):
             files["value-codec"] = self.codec
         bindings = {"files": files, "lock_files": {}, "artifacts": {}}
         return {
-            "protocols": ["ata-driver/0"],
+            "protocols": ["ata-driver-batch/0"],
             "side": "original",
             "root": DRIVER_DIR,
             "slots": slots,
@@ -326,7 +326,7 @@ class ProtocolTest(DriverTest):
 
     def test_initialize_and_shutdown(self):
         result = self.initialize()
-        self.assertEqual(result["protocol"], "ata-driver/0")
+        self.assertEqual(result["protocol"], "ata-driver-batch/0")
         self.assertEqual(result["execution"], "batch")
         self.assertEqual(result["observations"], ["result", "args_after", "x-kwargs-after", "stdout"])
         self.assertEqual(result["x-pid"], self.session.proc.pid)
@@ -506,7 +506,7 @@ class CallTest(DriverTest):
         init = session.request(
             "initialize",
             {
-                "protocols": ["ata-driver/0"],
+                "protocols": ["ata-driver-batch/0"],
                 "side": "original",
                 "root": DRIVER_DIR,
                 "slots": {

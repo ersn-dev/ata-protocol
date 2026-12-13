@@ -24,7 +24,7 @@ pub enum ErrorCode {
     /// Project state is malformed or disagrees with its commit event.
     InvalidStateFile,
     /// Local history or the requested baseline has not been authenticated.
-    UnverifiableHistory,
+    UnauthenticatedHistory,
     /// Another operation holds the project lock.
     Locked,
     /// Request fields are inconsistent or invalid.
@@ -39,6 +39,8 @@ pub enum ErrorCode {
     AlreadyDecided,
     /// State or the local key could not be read or written.
     StorageFailure,
+    /// The launcher or agent failed outside any kernel operation (reported by the CLI only).
+    AgentFailure,
 }
 
 impl ErrorCode {
@@ -52,7 +54,7 @@ impl ErrorCode {
             Self::SideFailure => "side_failure",
             Self::UnsupportedObservation => "unsupported_observation",
             Self::InvalidStateFile => "invalid_state_file",
-            Self::UnverifiableHistory => "unverifiable_history",
+            Self::UnauthenticatedHistory => "unauthenticated_history",
             Self::Locked => "locked",
             Self::InvalidRequest => "invalid_request",
             Self::ReviewRequired => "review_required",
@@ -60,6 +62,7 @@ impl ErrorCode {
             Self::ProposalChanged => "proposal_changed",
             Self::AlreadyDecided => "already_decided",
             Self::StorageFailure => "storage_failure",
+            Self::AgentFailure => "agent_failure",
         }
     }
 }
@@ -119,7 +122,7 @@ pub struct RecordedUnit {
     /// Unit that was recorded.
     pub unit: String,
     /// Digest of its baseline set.
-    pub baseline: String,
+    pub baseline_digest: String,
 }
 
 /// A candidate staged for user approval instead of being published.
@@ -130,7 +133,7 @@ pub struct PendingUnit {
     /// The `re-record` proposal to review.
     pub proposal: String,
     /// Digest of the staged candidate baseline set.
-    pub candidate: String,
+    pub candidate_digest: String,
 }
 
 /// The publications and staged candidates of one record operation.
@@ -160,7 +163,7 @@ pub struct FilesResponse {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BaselineResponse {
     /// Digest of the canonical baseline text.
-    pub baseline: String,
+    pub baseline_digest: String,
     /// Canonical JSON baseline text.
     pub text: String,
 }
@@ -168,8 +171,11 @@ pub struct BaselineResponse {
 impl From<&BaselineSet> for BaselineResponse {
     fn from(set: &BaselineSet) -> Self {
         let text = set.to_canonical();
-        let baseline = crate::json::digest(&text);
-        Self { baseline, text }
+        let baseline_digest = crate::json::digest(&text);
+        Self {
+            baseline_digest,
+            text,
+        }
     }
 }
 
@@ -179,16 +185,16 @@ pub struct CompareResponse {
     /// Revision prepared and run.
     pub target_revision: String,
     /// The baseline set compared against, absent for purely baseline-free units.
-    pub baseline: Option<String>,
+    pub baseline_digest: Option<String>,
     /// The active approved contract, absent for the implicit all-preserve contract.
-    pub contract: Option<String>,
+    pub contract_digest: Option<String>,
     /// Point-keyed comparison.
-    pub report: CompareReport,
+    pub comparison: CompareReport,
 }
 
 /// Submit a candidate migration contract for a unit (`set-contract`).
 #[derive(Debug, Clone)]
-pub struct ProposeRequest {
+pub struct ProposeContractRequest {
     /// The unit id.
     pub unit: String,
     /// The candidate contract document (JSON text).
@@ -257,7 +263,7 @@ pub struct GateResponse {
     /// The committed gate body, including outcome and reasons.
     pub event: GateEvent,
     /// The comparison, when the gate reached it.
-    pub report: Option<CompareReport>,
+    pub comparison: Option<CompareReport>,
 }
 
 /// Result of a user-authorized recovery.
@@ -295,11 +301,11 @@ pub struct StatusEntry {
     /// Why verification does not hold.
     pub reasons: Vec<String>,
     /// Proposal ids with decisions that cannot be authenticated.
-    pub unverifiable_decisions: Vec<String>,
+    pub unauthenticated_decisions: Vec<String>,
     /// Digest of the active approved contract, if any.
-    pub contract: Option<String>,
+    pub contract_digest: Option<String>,
     /// Digest of the active approved gate policy, if any.
-    pub policy: Option<String>,
+    pub policy_digest: Option<String>,
 }
 
 /// Current progress, never persisted as state.
@@ -382,7 +388,10 @@ pub trait KernelApi {
     /// Build, run and compare without writing migration state.
     fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError>;
     /// Submit a candidate contract; the log signature is not user approval.
-    fn propose(&mut self, request: ProposeRequest) -> Result<ProposeResponse, ApiError>;
+    fn propose_contract(
+        &mut self,
+        request: ProposeContractRequest,
+    ) -> Result<ProposeResponse, ApiError>;
     /// Submit a candidate gate policy; the log signature is not user approval.
     fn propose_policy(
         &mut self,
@@ -417,7 +426,10 @@ pub trait AgentKernelApi {
     /// Read progress and visible findings from the same project transaction.
     fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError>;
     /// Submit a candidate contract and return redacted proposal metadata.
-    fn agent_propose(&mut self, request: ProposeRequest) -> Result<AgentProposalSummary, ApiError>;
+    fn agent_propose_contract(
+        &mut self,
+        request: ProposeContractRequest,
+    ) -> Result<AgentProposalSummary, ApiError>;
     /// Run the verification gate and return only the pass/fail verdict.
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError>;
     /// Read the kernel's agent-facing unit status without private diagnostics.

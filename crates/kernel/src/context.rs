@@ -7,7 +7,7 @@ use ata_types::state::{Event, GateEvent, History, Session, StoreTransaction};
 
 use crate::gate::{original_observations, validate_replay_records};
 use crate::ledger::Ledger;
-use crate::{error, invalid, unknown, unverifiable_history};
+use crate::{error, invalid, unauthenticated_history, unknown};
 
 pub(super) struct Context {
     pub(super) tx: Box<dyn StoreTransaction>,
@@ -21,7 +21,7 @@ impl Context {
         self.history
             .trusted_from
             .map(|_| ())
-            .ok_or_else(unverifiable_history)
+            .ok_or_else(unauthenticated_history)
     }
 
     /// Units of the latest trusted discovery. Read-only callers may fall back to the latest
@@ -108,32 +108,32 @@ impl Context {
             self.object(address)
                 .map_err(|err| format!("gate evidence {address} cannot be resolved: {err}"))
         };
-        if let Some(contract) = &gate.contract {
+        if let Some(contract) = &gate.contract_digest {
             self.contract_object(contract)
                 .map_err(|err| err.to_string())?;
         }
-        if let Some(policy) = &gate.policy {
+        if let Some(policy) = &gate.policy_digest {
             self.policy_object(policy).map_err(|err| err.to_string())?;
         }
-        let plan = object(address(&gate.plan)?)?;
+        let plan = object(address(&gate.plan_digest)?)?;
         let json = parse_strict(&plan).map_err(|err| err.to_string())?;
         validate_plain(&json)?;
         if canonical_json(&json)? != plan {
             return Err("gate plan is not canonical".into());
         }
-        validate_replay_records(&object(address(&gate.observations)?)?)?;
+        validate_replay_records(&object(address(&gate.observations_digest)?)?)?;
         let report = gate
-            .report
+            .report_digest
             .as_deref()
             .ok_or("a passing gate does not address its report")?;
         let text = object(report)?;
         let original = original_observations(&text)?;
-        if gate.baseline.is_some() {
+        if gate.baseline_digest.is_some() {
             let original =
                 original.ok_or("a passing gate does not address its original replay records")?;
             validate_replay_records(&object(&original)?)?;
         } else {
-            if gate.contract.is_none() {
+            if gate.contract_digest.is_none() {
                 return Err("a baseline-free passing gate must bind an approved contract".into());
             }
             if original.is_some() {
@@ -164,7 +164,7 @@ impl Context {
                 }
                 Ok(set)
             }
-            None if self.ledger.untrusted_record(unit) => Err(unverifiable_history()),
+            None if self.ledger.untrusted_record(unit) => Err(unauthenticated_history()),
             None => Err(error(
                 ErrorCode::NotRecorded,
                 format!("no trusted baseline for {unit:?}"),

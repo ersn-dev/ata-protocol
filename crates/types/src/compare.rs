@@ -15,7 +15,7 @@ pub enum Status {
     /// Permitted difference at an allowed sub-path.
     DiffersAsAllowed,
     /// Excluded; not compared or verified.
-    OutOfScope,
+    Excluded,
     /// The target meets the approved expectation.
     MeetsNewExpectation,
     /// The target meets the approved baseline-free requirement.
@@ -34,7 +34,7 @@ impl Status {
         match self {
             Self::Match => "match",
             Self::DiffersAsAllowed => "differs-as-allowed",
-            Self::OutOfScope => "out-of-scope",
+            Self::Excluded => "excluded",
             Self::MeetsNewExpectation => "meets-new-expectation",
             Self::MeetsRequirement => "meets-requirement",
             Self::Mismatch => "mismatch",
@@ -72,7 +72,7 @@ impl DiffKind {
             Self::Missing => "missing",
             Self::Extra => "extra",
             Self::Length => "length",
-            Self::ErrorKind => "error_kind",
+            Self::ErrorKind => "error-kind",
             Self::Message => "message",
         }
     }

@@ -1,7 +1,7 @@
 use ata_types::{
     api::{
-        AgentUnitState, DecideRequest, ProposalRequest, ProposePolicyRequest, ProposeRequest,
-        RecordRequest, UnitRequest, UnitStatus,
+        AgentUnitState, DecideRequest, ProposalRequest, ProposeContractRequest,
+        ProposePolicyRequest, RecordRequest, UnitRequest, UnitStatus,
     },
     compare::{CompareReport, Diff, DiffKind, Outcome as CompareOutcome, PointReport, Status},
     contract::Category,
@@ -225,7 +225,7 @@ print(json.dumps({'ok': {'artifacts': {
         let compare = kernel.compare(unit("textkit")).unwrap();
         assert_eq!(
             compare
-                .report
+                .comparison
                 .points
                 .iter()
                 .map(|point| point.verdict())
@@ -264,7 +264,7 @@ fn textkit_tool_refuses_go_and_gates_python_target() {
     assert_eq!(err.code, ErrorCode::SideFailure);
     assert!(
         err.message
-            .contains("unsupported-target: textkit-pyo3 supports target rust-pyo3 only; got 'go'")
+            .contains("unsupported_target: textkit-pyo3 supports target rust-pyo3 only; got 'go'")
     );
 
     let python = Fixture::new();
@@ -369,11 +369,11 @@ print(json.dumps({'ok': {
     .unwrap();
     runtime
         .api()
-        .propose(ProposeRequest {
+        .propose_contract(ProposeContractRequest {
             unit: "textkit".into(),
             contract: json!({
                 "schema":"urn:ata-protocol:schema:contract:1", "unit":"textkit",
-                "version":1, "compare":{"key_order":true, "messages":true}, "rules":{},
+                "revision":1, "compare":{"key_order":true, "messages":true}, "rules":{},
             })
             .to_string(),
             reason: "exercise pending review".into(),
@@ -459,7 +459,7 @@ fn textkit_tool_binds_an_available_native_target() {
     assert_ne!(changed.target_revision, original_revision);
     assert!(
         changed
-            .report
+            .comparison
             .points
             .iter()
             .all(|point| point.verdict() == Status::Match)
@@ -587,7 +587,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     fs::write(package.join(&native[1]), []).unwrap();
     let err = kernel.files(unit("textkit")).unwrap_err();
     assert_eq!(err.code, ErrorCode::SideFailure);
-    for expected in ["ambiguous-native", &native[0], &native[1]] {
+    for expected in ["ambiguous_native", &native[0], &native[1]] {
         assert!(err.message.contains(expected), "{}", err.message);
     }
 }
@@ -716,7 +716,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
     assert_eq!(items[0]["category"], "ata/mismatch");
     assert_eq!(
         items[0]["contract"],
-        json!({"category": "new-requirement", "result": "fails"})
+        json!({"category": "new-requirement", "result": "mismatch"})
     );
     assert_eq!(
         items[0]["evidence"],
@@ -762,7 +762,7 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
             units: Some(vec!["textkit".into()]),
         })
         .unwrap();
-    let baseline_digest = record.recorded[0].baseline.clone();
+    let baseline_digest = record.recorded[0].baseline_digest.clone();
     let baseline = runtime.api().baseline(unit("textkit")).unwrap();
     let slugify_id = baseline.scenarios[0].scenario_id.clone();
     let chunk_match_id = baseline.scenarios[2].scenario_id.clone();
@@ -783,9 +783,9 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": "textkit",
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": true, "messages": true},
-        "x-scenarios": [new_req.to_json()],
+        "new_requirement_scenarios": [new_req.to_json()],
         "rules": {
             "may-diff-slugify": {
                 "category": "may-differ",
@@ -809,7 +809,7 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
     });
     let proposal = runtime
         .api()
-        .propose(ProposeRequest {
+        .propose_contract(ProposeContractRequest {
             unit: "textkit".into(),
             contract: contract.to_string(),
             reason: "exercise may-differ and baseline-free new-requirement".into(),
@@ -851,8 +851,8 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
     assert!(failing_items.iter().any(|item| {
         item["severity"] == "error"
             && item["category"] == "ata/mismatch"
-            && item["contract"] == json!({"category": "new-requirement", "result": "fails"})
-            && item["location"]["scenario"] == new_req.scenario_id
+            && item["contract"] == json!({"category": "new-requirement", "result": "mismatch"})
+            && item["location"]["scenario_id"] == new_req.scenario_id
             && item["location"]["path"] == "after-call:$.result.ok"
             && item["evidence"]
                 == json!([
@@ -864,7 +864,7 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
         item["severity"] == "info"
             && item["category"] == "ata/contract"
             && item["contract"] == json!({"category": "may-differ", "result": "differs-as-allowed"})
-            && item["location"]["scenario"] == slugify_id
+            && item["location"]["scenario_id"] == slugify_id
             && item["evidence"][0]["kind"] == "baseline"
             && item["evidence"][1] == json!({"kind": "target", "value": "\"allowed-diff\""})
     }));
@@ -872,7 +872,7 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
         item["severity"] == "info"
             && item["category"] == "ata/contract"
             && item["contract"] == json!({"category": "may-differ", "result": "match"})
-            && item["location"]["scenario"] == chunk_match_id
+            && item["location"]["scenario_id"] == chunk_match_id
             && item.get("evidence").is_none()
     }));
 
@@ -885,7 +885,7 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
             && item["category"] == "ata/contract"
             && item["contract"]
                 == json!({"category": "new-requirement", "result": "meets-requirement"})
-            && item["location"]["scenario"] == new_req.scenario_id
+            && item["location"]["scenario_id"] == new_req.scenario_id
             && item["location"]["path"] == "after-call:$"
     }));
     let gate = runtime.api().gate(unit("textkit")).unwrap().event;
@@ -916,9 +916,9 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": "textkit",
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": true, "messages": true},
-        "x-scenarios": [new_req.to_json()],
+        "new_requirement_scenarios": [new_req.to_json()],
         "rules": {
             "brand-new-req": {
                 "category": "new-requirement",
@@ -934,7 +934,7 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
     });
     let proposal = runtime
         .api()
-        .propose(ProposeRequest {
+        .propose_contract(ProposeContractRequest {
             unit: "textkit".into(),
             contract: contract.to_string(),
             reason: "zero-baseline requirement".into(),
@@ -965,13 +965,13 @@ fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
                 == json!({"category": "new-requirement", "result": "meets-requirement"})
     }));
     let compare = runtime.api().compare(unit("textkit")).unwrap();
-    assert!(compare.baseline.is_none());
-    assert!(compare.report.no_mismatch());
+    assert!(compare.baseline_digest.is_none());
+    assert!(compare.comparison.no_mismatch());
 
     // Gate passes without baseline and transitions unit directly from Discovered -> Verified.
     let gate = runtime.api().gate(unit("textkit")).unwrap().event;
     assert!(gate.passed, "{:?}", gate.reasons);
-    assert!(gate.baseline.is_none());
+    assert!(gate.baseline_digest.is_none());
     assert!(gate.original_revision.is_none());
     assert_eq!(gate.counts["meets-requirement"], 1);
     let status = runtime
@@ -1064,7 +1064,7 @@ fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": "textkit",
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": true, "messages": true},
         "rules": {
             "allow": {
@@ -1075,7 +1075,7 @@ fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
     });
     runtime
         .api()
-        .propose(ProposeRequest {
+        .propose_contract(ProposeContractRequest {
             unit: "textkit".into(),
             contract: contract.to_string(),
             reason: "trigger review phase".into(),
@@ -1210,7 +1210,7 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
             units: Some(vec!["textkit".into()]),
         })
         .unwrap();
-    let baseline_digest = rec.recorded[0].baseline.clone();
+    let baseline_digest = rec.recorded[0].baseline_digest.clone();
     let baseline = runtime.api().baseline(unit("textkit")).unwrap();
     assert_eq!(baseline.scenarios.len(), 5);
     let mut all_ids: Vec<String> = baseline
@@ -1223,8 +1223,8 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
     let policy = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "textkit",
-        "version": 1,
-        "hidden": 2,
+        "revision": 1,
+        "hidden_count": 2,
         "checks": {
             "target-check": {
                 "kind": "x-target-check",
@@ -1238,7 +1238,10 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
 
     let gate = runtime.api().gate(unit("textkit")).unwrap();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
-    assert_eq!(gate.event.policy.as_deref(), Some(policy_digest.as_str()));
+    assert_eq!(
+        gate.event.policy_digest.as_deref(),
+        Some(policy_digest.as_str())
+    );
     assert_eq!(gate.event.counts["match"], 5);
 
     let status = runtime
@@ -1249,7 +1252,7 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
         .unwrap();
     assert_eq!(status.units[0].status, UnitStatus::Verified);
     assert_eq!(
-        status.units[0].policy.as_deref(),
+        status.units[0].policy_digest.as_deref(),
         Some(policy_digest.as_str())
     );
 
@@ -1284,7 +1287,7 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
     assert!(captured["bindings"]["files"].get("checker").is_some());
 
     // Check public evidence report in .ata/objects/.
-    let report_digest = gate.event.report.as_deref().unwrap();
+    let report_digest = gate.event.report_digest.as_deref().unwrap();
     let report_hex = &report_digest[7..];
     let public_report_text =
         fs::read_to_string(fixture.root.join(".ata/objects").join(report_hex)).unwrap();
@@ -1404,8 +1407,8 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
     let policy = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "textkit",
-        "version": 1,
-        "hidden": 2,
+        "revision": 1,
+        "hidden_count": 2,
         "checks": {
             "lint": {
                 "kind": "x-lint",
@@ -1442,8 +1445,8 @@ fn passing_differential_external_check_never_clears_behavioral_mismatch() {
     let policy = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "textkit",
-        "version": 1,
-        "hidden": 1,
+        "revision": 1,
+        "hidden_count": 1,
         "checks": {
             "ext-diff": {
                 "kind": "differential",
@@ -1465,7 +1468,7 @@ fn passing_differential_external_check_never_clears_behavioral_mismatch() {
 
     let gate = runtime.api().gate(unit("textkit")).unwrap();
     assert!(!gate.event.passed);
-    let report_hex = &gate.event.report.as_deref().unwrap()[7..];
+    let report_hex = &gate.event.report_digest.as_deref().unwrap()[7..];
     let report = parse_strict(
         &fs::read_to_string(fixture.root.join(".ata/objects").join(report_hex)).unwrap(),
     )
@@ -1499,8 +1502,8 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
         json!({
             "schema": "urn:ata-protocol:schema:policy:1",
             "unit": "textkit",
-            "version": version,
-            "hidden": 2,
+            "revision": version,
+            "hidden_count": 2,
             "checks": {
                 "target-check": {
                     "kind": "x-target-check",
@@ -1516,7 +1519,7 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
     // Invalid checker output fails the gate cleanly.
     let failed_gate = runtime.api().gate(unit("textkit")).unwrap();
     assert!(!failed_gate.event.passed);
-    let report_hex = &failed_gate.event.report.as_deref().unwrap()[7..];
+    let report_hex = &failed_gate.event.report_digest.as_deref().unwrap()[7..];
     let failed_report = parse_strict(
         &fs::read_to_string(fixture.root.join(".ata/objects").join(report_hex)).unwrap(),
     )
@@ -1598,8 +1601,8 @@ fn policy_update_invalidates_prior_passing_gate() {
     let v1 = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "textkit",
-        "version": 1,
-        "hidden": 2
+        "revision": 1,
+        "hidden_count": 2
     });
     approve_policy(&mut runtime, "textkit", &v1);
     assert!(runtime.api().gate(unit("textkit")).unwrap().event.passed);
@@ -1618,8 +1621,8 @@ fn policy_update_invalidates_prior_passing_gate() {
     let v2 = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "textkit",
-        "version": 2,
-        "hidden": 1
+        "revision": 2,
+        "hidden_count": 1
     });
     approve_policy(&mut runtime, "textkit", &v2);
     let status = runtime
@@ -1661,7 +1664,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
     let policy = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "textkit",
-        "version": 1,
+        "revision": 1,
         "checks": {
             "lint": {
                 "kind": "x-lint",
@@ -1742,7 +1745,7 @@ fn runtime_checkers_and_context_expose_policy_accepted_identities() {
     let policy = json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "textkit",
-        "version": 1,
+        "revision": 1,
         "checks": {
             "target-check": {
                 "kind": "x-target-check",

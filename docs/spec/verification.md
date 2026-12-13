@@ -47,10 +47,10 @@ The kernel validates the exact same JSON migration contract document at proposal
 
 - `schema`: `"urn:ata-protocol:schema:contract:1"`
 - `unit`: opaque unit ID; must equal the proposal unit and, at comparison, the gated unit.
-- `version`: positive integer (`>= 1`).
+- `revision`: positive integer (`>= 1`).
 - `compare`: object with required boolean `key_order`, required boolean `messages`, and optional boolean `error_native` (defaults to `true` when omitted).
 - `rules`: map keyed by stable rule IDs using the shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
-  - Each rule has `category` (one of `may-differ`, `out-of-scope`, `must-change`, `new-requirement`; never implicit `preserve`) and `selector` (required `path`, optional exact `scenario` ID).
+  - Each rule has `category` (one of `may-differ`, `excluded`, `must-change`, `new-requirement`; never implicit `preserve`) and `selector` (required `path`, optional exact `scenario` ID).
   - Only `must-change` and `new-requirement` rules carry `expected` (an observation object), which is required for both.
 - `x-` extension members are permitted on the document, `compare`, each rule, and each selector; they are opaque metadata, not policy. Entries of `rules` are rule IDs, not metadata members.
 - The contract's canonical digest covers the entire canonical document, including `x-` metadata.
@@ -92,11 +92,11 @@ Comparison operates by ADR-015 value type without implicit coercion:
 - Inside an ADR-015 value, only `[n]` (zero-based list index in canonical decimal, at most `2^53 - 1`; larger indices are malformed) and `{canonical key}` (map entry) are permitted, e.g., `after-call:$.result.ok{"k"}`.
 - Parse `{canonical key}` as JSON rather than scanning to the first `}`. Use a single whole-string semantic parser for selectors and diagnostics; reject noncanonical keys, malformed segments, and trailing characters. Selectors cannot address value-level `native` notes or members inside opaque extension payloads.
 - **Scoping and uniqueness:**
-  - An exact `selector.scenario` must name a scenario and point in scope (at proposal: declared by the unit's trusted baseline set or by a scenario record listed in the proposal's `scenarios`; at gate: applies only if that scenario is selected).
+  - An exact `selector.scenario` must name a scenario and point of the unit (at proposal: declared by the unit's trusted baseline set or by a scenario record listed in the proposal's `new_requirement_scenarios`; at gate: applies only if that scenario is selected).
   - A selector omitting `scenario` covers every selected scenario declaring that point (including hidden scenarios), without itself selecting scenarios.
   - Match parsed path segments, never string prefixes.
   - Reject overlapping rules and selectors that cannot resolve uniquely — including entry paths whose note-free key is not an ADR-015 key or occurs more than once in either observation or the expectation.
-  - A `may-differ` permission or `out-of-scope` exclusion applies only when its location resolves in the baseline or the target observation; with no such location it grants nothing and is reported as unapplied.
+  - A `may-differ` permission or `excluded` exclusion applies only when its location resolves in the baseline or the target observation; with no such location it grants nothing and is reported as unapplied.
   - A rule covers differences **only at or below** its selected path: ignoring a list element does not hide a length difference at the list, and changing a child's expectation does not hide a type or order difference at its parent.
 
 ### 3.6 Contract Categories and Expectations
@@ -105,9 +105,9 @@ Comparison operates by ADR-015 value type without implicit coercion:
 | --- | --- |
 | `preserve` | Default for any uncovered remainder: compare against baseline (`match` or `mismatch`). |
 | `may-differ` | Permit baseline differences at a selected subtree strictly below the point root (`differs-as-allowed`). If equal, report `match` under `may-differ`, never verified preservation. |
-| `out-of-scope` | Exclude behavior at the selected path (`out-of-scope`). Neither compared nor counted as verified; also exempts its locations from baseline reproduction at the gate. |
+| `excluded` | Exclude behavior at the selected path (`excluded`). Neither compared nor counted as verified; also exempts its locations from baseline reproduction at the gate. |
 | `must-change` | For an exact scenario and point with a baseline, compare the target at the selected path with `expected` (`meets-new-expectation` or `mismatch`). The baseline subtree may be absent. Warn if `expected` compares equal to the baseline; differing from the baseline alone does not pass. |
-| `new-requirement` | For an exact scenario without a baseline, assert the entire point observation against `expected` (`meets-requirement` or `mismatch`). Every point of a baseline-free scenario requires either a root `new-requirement` or a root `out-of-scope` rule. |
+| `new-requirement` | For an exact scenario without a baseline, assert the entire point observation against `expected` (`meets-requirement` or `mismatch`). Every point of a baseline-free scenario requires either a root `new-requirement` or a root `excluded` rule. |
 
 **Expectation rules:**
 - `expected` is an observation whose selected subtree (including the root when selected) forms the assertion; the asserted path must resolve inside `expected`.
@@ -121,13 +121,13 @@ Comparison operates by ADR-015 value type without implicit coercion:
 
 Report points in kernel plan order, containing one outcome per applicable rule plus one for any default `preserve` remainder. Each explicit outcome includes its rule ID and selector path.
 
-Each difference entry contains `path`, `kind` (`type`, `value`, `missing`, `extra`, `length`, `error_kind`, or `message`), and optional `expected` and `actual` canonical JSON text strings:
+Each difference entry contains `path`, `kind` (`type`, `value`, `missing`, `extra`, `length`, `error-kind`, or `message`), and optional `expected` and `actual` canonical JSON text strings:
 - Omit an absent side rather than serializing it as `null`; omit `native` notes from value details, and omit a value detail entirely if stripping `native` notes renders it invalid under ADR-015.
 - `expected` comes from the baseline or the contract's `expected` observation, whichever is being compared.
 - Ordering of differences within a point: `result` first, then remaining components in declaration order.
 - Lists: report `length` differences first, then compare shared index positions.
 - Maps: report at most one `value` difference at the map node itself for either a required `key_order` difference or a difference beneath an entry lacking a unique canonical-key path (do not emit entry-level diagnostics for non-unique key entries; retain original records for review). Report other entry differences in `expected` order, followed by extra target entries in target order.
-- Return vs. error reports `error_kind` at `<point>:$.result` with `expected`/`actual` sides `"ok"` and `"error"` (as JSON text). Different error kinds and native error names report `error_kind` at `<point>:$.result.error.kind` and `<point>:$.result.error.native`, and different messages report `message` at `<point>:$.result.error.message` (in that order).
+- Return vs. error reports `error-kind` at `<point>:$.result` with `expected`/`actual` sides `"ok"` and `"error"` (as JSON text). Different error kinds and native error names report `error-kind` at `<point>:$.result.error.kind` and `<point>:$.result.error.native`, and different messages report `message` at `<point>:$.result.error.message` (in that order).
 
 ---
 
@@ -162,8 +162,8 @@ Only the kernel can establish that a migration unit is `verified`.
 External evidence items and policy checks add claims; they never replace or clear any kernel check. None of the following checks are optional:
 
 1. **Authority and bindings:** Verify authority and require all pinned inputs (including the active contract) to remain unchanged through completion.
-2. **Baseline reproduction on original:** Have the host re-execute selected `reproduced` baseline inputs on `original`. Canonical point-keyed observations must match the recorded baseline **exactly**, except at locations excluded by an approved `out-of-scope` rule for that `(scenario_id, point)`:
-   - Resolve `out-of-scope` selectors against both the recorded baseline and the re-executed original under Section 3.5; an ambiguous match in either grants nothing. No other contract category relaxes reproduction.
+2. **Baseline reproduction on original:** Have the host re-execute selected `reproduced` baseline inputs on `original`. Canonical point-keyed observations must match the recorded baseline **exactly**, except at locations excluded by an approved `excluded` rule for that `(scenario_id, point)`:
+   - Resolve `excluded` selectors against both the recorded baseline and the re-executed original under Section 3.5; an ambiguous match in either grants nothing. No other contract category relaxes reproduction.
    - The exclusion covers only value comparison: reproduction still requires exactly one usable record for each baseline `(scenario_id, point)` with its exact declared components.
    - Keep both baseline and reproduced records unmodified (exclusions edit no record, and values remain in canonical form).
    - Report each baseline's kind (`reproduced` vs. `observed`) separately from the reproduction check. Reproduction does not apply to passive `observed` captures, and an `observed` baseline cannot substitute after a reproduction failure.
@@ -174,14 +174,14 @@ External evidence items and policy checks add claims; they never replace or clea
 
 ### 4.4 Publishing the Attempt and Gate Freshness
 
-- **Report and log publication:** The signed `gate` log event addresses the canonical report by digest. The report binds the gate context, policy, and actual inputs, and addresses the frozen plan, full target observation records in receipt order, original replay records (when collected), baseline set, and approved contract (or records its absence).
+- **Report and log publication:** The signed `gate` log event addresses the canonical report by digest. The report binds the gate inputs (`inputs_digest`), policy, and actual inputs, and addresses the frozen plan, full target observation records in receipt order, original replay records (when collected), baseline set, and approved contract (or records its absence).
 - **Whole-record preservation:** Keep both sides' observation records whole — preserving every envelope member including `schema` and `x-` metadata, serialized per ADR-015 item 9. Neither side is projected for storage. Keep diagnostic projections separate from evidence sources, and never fill a missing replay record from a baseline or expectation.
 - **Check statuses and counts:** Report each kernel check as `pass`, `fail`, `not-run`, or `not-applicable` (`not-applicable` means the check did not apply, never that it was skipped). For each arm, report point outcomes in plan order (including `missing` and `not-run`), with counts broken down by contract category and outcome status — never a single verified count. Report unexpected and duplicate observation keys in receipt order. Failed attempts provide reasons; warnings do not alter the verdict.
 - **Admission vs. preflight failures:**
-  - Requests refused before admission (invalid request, unknown unit, unverifiable history) write no `gate` event.
+  - Requests refused before admission (invalid request, unknown unit, unauthenticated history) write no `gate` event.
   - After admitting a valid request for a known unit in trusted history, publish all failures — including preflight failures such as an unsatisfiable partition or unresolved required binding — as failed `gate` events. If the plan could not be built, omit its digest and record that it was not built; report unreached checks as `not-run`, include only resolved bindings, omit an incomplete context digest, and leave target records empty if no replay was reached. Never invent a digest for an unresolved artifact or claim an unbuilt plan ran.
   - A committed failed `gate` event supersedes any earlier pass; failure to publish the event is an operation error, not a committed verdict. Publication of hidden evidence follows the hidden publication rules (Section 6.5).
-- **Gate freshness:** Derive unit status per [State and Trust](state-and-trust.md). A passing gate remains current only while its report and evidence resolve by digest, its context matches current inputs, selection, and policy, and the baseline publications and contract approval it used remain current and trusted. Revalidate against the attempt's stored plan rather than resampling at status time. Any intervening baseline publication invalidates the gate, even if the bytes are identical. Diagnostic comparisons never publish a verdict.
+- **Gate freshness:** Derive unit status per [State and Trust](state-and-trust.md). A passing gate remains current only while its report and evidence resolve by digest, its `inputs_digest` matches current inputs, selection, and policy, and the baseline publications and contract approval it used remain current and trusted. Revalidate against the attempt's stored plan rather than resampling at status time. Any intervening baseline publication invalidates the gate, even if the bytes are identical. Diagnostic comparisons never publish a verdict.
 
 ---
 
@@ -192,19 +192,19 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 | Operation | Core Semantics |
 | --- | --- |
 | `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. |
-| `propose`, `propose_policy` | Submit a candidate migration contract (`set-contract`) or gate policy (`set-policy`) and review reason for a unit. The kernel validates the candidate and binds the current `prior_contract_digest` or `prior_policy_digest` and exact candidate digest to the stored proposal. |
+| `propose_contract`, `propose_policy` | Submit a candidate migration contract (`set-contract`) or gate policy (`set-policy`) and review reason for a unit. The kernel validates the candidate and binds the current `prior_contract_digest` or `prior_policy_digest` and exact candidate digest to the stored proposal. |
 | `proposal`, `decide` | Retrieve a proposal and its digest for review; `approve` or `reject` that exact proposal through the local user decision channel only. Only a trusted, current approval activates the candidate. MCP and orchestrators may propose, never decide. |
-| `compare`, `gate` | Return or address a point-keyed report broken down by contract category (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any scoped evidence items and is the sole path that publishes a trusted verdict; diagnostic `verify` is not a gate. |
+| `compare`, `gate` | Return or address a point-keyed comparison (one evidence arm) broken down by contract category (`preserve`, `may-differ`, `excluded`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any evidence items the policy requires and is the sole path that publishes a trusted verdict; diagnostic `verify` is not a gate. |
 | `status` | Return derived unit status (`discovered`, `recorded`, `verified`) and reasons, never an independent client verdict. |
 | `recover` | Start a new trusted history suffix after lost authority, through the local user decision channel only. MCP and orchestrators cannot recover. |
 
 **Shared API invariants:**
 - One-point and multi-point scenarios share the exact same observation keys and report structure.
 - Reports keep baseline, expectation, and target observations strictly separate.
-- Missing observations, unrun observation points, and execution failures are never reported as behavior mismatches; an `out-of-scope` exclusion is never a verified match.
+- Missing observations, unrun observation points, and execution failures are never reported as behavior mismatches; an `excluded` exclusion is never a verified match.
 - There are no case-level waivers: all approved exceptions belong to the migration contract.
 - API views return only artifact references and projections permitted by hidden publication policy.
-- This defines operational semantics rather than a frozen wire schema or error-precedence table for operations outside the core verification slice; it does not prescribe runner–driver execution, tool commands, or `ata.agent-context/0`.
+- This defines operational semantics rather than a frozen wire schema or error-precedence table for operations outside the core verification slice; it does not prescribe runner–driver execution, tool commands, or `urn:ata-protocol:schema:agent-context:0`.
 
 ---
 
@@ -215,14 +215,14 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - A gate policy document (`urn:ata-protocol:schema:policy:1`) declares:
   - `schema`: `"urn:ata-protocol:schema:policy:1"`
   - `unit`: opaque unit ID; must equal the proposal unit and, at gate time, the gated unit.
-  - `version`: positive integer (`>= 1`).
-  - Optional `hidden`: non-negative integer count of scenarios to hide (defaults to `0` when omitted or when no policy is active).
+  - `revision`: positive integer (`>= 1`).
+  - Optional `hidden_count`: non-negative integer count of scenarios to hide (defaults to `0` when omitted or when no policy is active).
   - Optional `checks`: map of required external checks keyed by check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
   - Optional `x-` opaque extension metadata members.
 - Gate policy adoption (`set-policy`) follows the same local decision authority and lifecycle rules as migration contracts ([State and Trust](state-and-trust.md)):
-  - Any caller may submit `propose_policy`, which validates the candidate policy, binds `prior_policy_digest` (`null` on first adoption) and `policy_digest`, and stores the proposal. Every subsequent revision must increment the active policy `version` by `1`.
+  - Any caller may submit `propose_policy`, which validates the candidate policy, binds `prior_policy_digest` (`null` on first adoption) and `policy_digest`, and stores the proposal. Every subsequent revision must increment the active policy `revision` by `1`.
   - Only a trusted `approve` through the local user decision channel activates the candidate policy.
-  - Any change to the active policy invalidates prior gate verdicts. When no approved policy is active, the kernel evaluates with `hidden: 0` and no configured checks.
+  - Any change to the active policy invalidates prior gate verdicts. When no approved policy is active, the kernel evaluates with `hidden_count: 0` and no configured checks.
 
 ### 6.2 Hidden Partition
 
@@ -243,17 +243,17 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 ### 6.3 Evidence Items and Configured Checks
 
 - Gate input is a list of evidence items (`urn:ata-protocol:schema:evidence:1`), each carrying:
-  - `kind`, `claim` (descriptive, never executable policy), `scenarios` (addressing the canonical array of sorted distinct `scenario_id`s covered by the claim), `checker`, `bound`, and `status`,
+  - `kind`, `claim` (descriptive, never executable policy), `scenarios_digest` (addressing the canonical array of sorted distinct `scenario_id`s covered by the claim), `checker`, `bound`, and `status`,
   - Plus `check` on every item produced by an externally invoked checker.
-- Resolve the `scenarios` scope, the checker's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
+- Resolve the scenarios that `scenarios_digest` covers, the checker's pinned `{name, version, digest}` identity ([Tool Protocol](tool-protocol.md)), and every applicable input binding. A stale or invalid item cannot satisfy a check.
 - The gate policy's `checks` map uses check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`) as keys. Each check entry specifies:
   - `kind`
   - `checker`: `{name, digest}`, the key under `components.checkers` and the identity digest the user approves. The identity covers the checker's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the checker and the check fails; using a changed checker requires a new policy revision. `version` is not pinned.
   - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the checker never reveal the hidden complement.
   - `bound`: binding names ([Tool Protocol](tool-protocol.md)).
 - The host invokes each configured check once, stamps the resulting item's `check` field with its check ID, and records the result for that invocation.
-- Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, pinned `checker` identity, `scenarios` scope, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
-- Items whose scope includes hidden scenarios follow the hidden publication rules in Section 6.5.
+- Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, pinned `checker` identity, `scenarios_digest`, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
+- Items that cover hidden scenarios follow the hidden publication rules in Section 6.5.
 - Report `pass`, `fail`, or `not-run` for configured checks.
 - Tool-specific evidence uses `x-` kinds and adds claims only, never comparison semantics or authority. `differential` denotes baseline comparison under the approved contract; an external claim of kind `differential` never substitutes for the kernel's own built-in comparison.
 
@@ -269,7 +269,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
   - `bound`: required `bound` digest map
   - `slots` and `bindings`: the checker's configured slots and resolved bindings
 - The reply on stdout is `{"ok":{"claim":"…","status":"pass"}}` or status `"fail"`.
-- The host binds that single reply to this invocation's check ID, `kind`, `checker` identity, scope digest, and input bindings. The invoked program cannot relabel its result; command errors fail the invocation and never satisfy the check.
+- The host binds that single reply to this invocation's check ID, `kind`, `checker` identity, `scenarios_digest`, and input bindings. The invoked program cannot relabel its result; command errors fail the invocation and never satisfy the check.
 
 ### 6.5 Hidden Publication
 

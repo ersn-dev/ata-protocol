@@ -10,7 +10,7 @@ use sha2::Sha256;
 
 use crate::api::{ApiError, ErrorCode};
 use crate::json::{canonical_json, digest, is_digest, parse_strict};
-use crate::sides::is_selector;
+use crate::sides::is_identifier;
 use crate::value::MAX_SAFE_INT;
 
 mod log;
@@ -67,8 +67,8 @@ impl FromStr for Session {
                 &value.target.side,
             ]
             .into_iter()
-            .all(|name| is_selector(name)),
-            "invalid tool or side selector",
+            .all(|name| is_identifier(name)),
+            "invalid tool or side identifier",
         )?;
         require(
             !value.workspace.contains(['\\', ':', '\0'])
@@ -112,7 +112,7 @@ pub struct Proposal {
         default,
         deserialize_with = "present"
     )]
-    pub candidate: Option<String>,
+    pub candidate_digest: Option<String>,
     /// `re-record`: sequence of the trusted record event replaced, or null if none.
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -164,7 +164,7 @@ impl Proposal {
         require(
             match self.action {
                 Action::ReRecord => {
-                    self.candidate.as_deref().is_some_and(is_digest)
+                    self.candidate_digest.as_deref().is_some_and(is_digest)
                         && self
                             .replaces
                             .is_some_and(|seq| seq.is_none_or(|n| (1..=MAX_SAFE_INT).contains(&n)))
@@ -179,7 +179,7 @@ impl Proposal {
                             .prior_contract_digest
                             .as_ref()
                             .is_some_and(|prior| prior.as_deref().is_none_or(is_digest))
-                        && self.candidate.is_none()
+                        && self.candidate_digest.is_none()
                         && self.replaces.is_none()
                         && self.policy_digest.is_none()
                         && self.prior_policy_digest.is_none()
@@ -190,7 +190,7 @@ impl Proposal {
                             .prior_policy_digest
                             .as_ref()
                             .is_some_and(|prior| prior.as_deref().is_none_or(is_digest))
-                        && self.candidate.is_none()
+                        && self.candidate_digest.is_none()
                         && self.replaces.is_none()
                         && self.contract_digest.is_none()
                         && self.prior_contract_digest.is_none()
@@ -202,7 +202,7 @@ impl Proposal {
 
     /// The object the proposal stages: the candidate baseline set, contract, or gate policy.
     pub fn artifact(&self) -> &str {
-        self.candidate
+        self.candidate_digest
             .as_deref()
             .or(self.contract_digest.as_deref())
             .or(self.policy_digest.as_deref())
@@ -229,7 +229,7 @@ pub struct RecordEntry {
     /// The unit id.
     pub unit: String,
     /// Digest of the canonical baseline set.
-    pub baseline: String,
+    pub baseline_digest: String,
     /// The approved `re-record` proposal consumed by this publication, when required.
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -269,29 +269,29 @@ pub struct GateEvent {
     pub at: String,
     /// The kernel verdict.
     pub passed: bool,
-    /// Digest of the unit, session and side identities.
-    pub context: String,
+    /// Digest of the gate inputs: the unit, session and side identities.
+    pub inputs_digest: String,
     /// Trusted baseline set used, if resolved.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
-    pub baseline: Option<String>,
+    pub baseline_digest: Option<String>,
     /// Active approved contract used; absent for the implicit all-preserve contract.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
-    pub contract: Option<String>,
+    pub contract_digest: Option<String>,
     /// Active approved gate policy used; absent for the implicit policy.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
-    pub policy: Option<String>,
+    pub policy_digest: Option<String>,
     /// Original revision at the start of the gate, if available.
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -312,21 +312,21 @@ pub struct GateEvent {
         default,
         deserialize_with = "present"
     )]
-    pub plan: Option<String>,
+    pub plan_digest: Option<String>,
     /// The full target observation records in receipt order, if replay was reached.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
-    pub observations: Option<String>,
+    pub observations_digest: Option<String>,
     /// The evidence report.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
-    pub report: Option<String>,
+    pub report_digest: Option<String>,
     /// Outcome counts by status.
     pub counts: BTreeMap<String, u64>,
     /// Failures, empty on a pass.
@@ -337,14 +337,14 @@ impl GateEvent {
     fn validate(&self) -> Result<(), ApiError> {
         require(utc(&self.at), "invalid UTC time")?;
         require(
-            is_digest(&self.context)
+            is_digest(&self.inputs_digest)
                 && [
-                    &self.baseline,
-                    &self.contract,
-                    &self.policy,
-                    &self.plan,
-                    &self.observations,
-                    &self.report,
+                    &self.baseline_digest,
+                    &self.contract_digest,
+                    &self.policy_digest,
+                    &self.plan_digest,
+                    &self.observations_digest,
+                    &self.report_digest,
                 ]
                 .into_iter()
                 .all(|d| d.as_deref().is_none_or(is_digest)),
@@ -356,7 +356,7 @@ impl GateEvent {
                     k.as_str(),
                     "match"
                         | "differs-as-allowed"
-                        | "out-of-scope"
+                        | "excluded"
                         | "meets-new-expectation"
                         | "meets-requirement"
                         | "mismatch"
@@ -369,14 +369,14 @@ impl GateEvent {
         require(
             if self.passed {
                 self.reasons.is_empty()
-                    && ((self.baseline.is_some() && self.original_revision.is_some())
-                        || (self.baseline.is_none()
+                    && ((self.baseline_digest.is_some() && self.original_revision.is_some())
+                        || (self.baseline_digest.is_none()
                             && self.original_revision.is_none()
-                            && self.contract.is_some()))
+                            && self.contract_digest.is_some()))
                     && self.target_revision.is_some()
-                    && self.plan.is_some()
-                    && self.observations.is_some()
-                    && self.report.is_some()
+                    && self.plan_digest.is_some()
+                    && self.observations_digest.is_some()
+                    && self.report_digest.is_some()
             } else {
                 !self.reasons.is_empty()
             },
@@ -530,7 +530,7 @@ fn hex(s: &str, len: usize) -> bool {
 }
 
 fn proposal_id(s: &str) -> bool {
-    s.strip_prefix("d-").is_some_and(|n| {
+    s.strip_prefix("p-").is_some_and(|n| {
         !n.starts_with('0') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
     })
 }

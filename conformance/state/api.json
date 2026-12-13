@@ -83,7 +83,7 @@
           "unit": "a"
         },
         "response": {
-          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
           "text": "{\"schema\":\"urn:ata-protocol:schema:baseline:1\"}"
         }
       }
@@ -98,14 +98,14 @@
         },
         "response": {
           "target_revision": "r2",
-          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-          "report": {
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "comparison": {
             "kind": "visible",
             "counts": {
               "match": 1,
               "meets-new-expectation": 1,
-              "out-of-scope": 1
+              "excluded": 1
             },
             "points": [
               {
@@ -113,8 +113,8 @@
                 "point": "rejected",
                 "outcomes": [
                   {
-                    "category": "out-of-scope",
-                    "status": "out-of-scope",
+                    "category": "excluded",
+                    "status": "excluded",
                     "rule_id": "request-id",
                     "path": "rejected:$.result.ok{\"id\"}"
                   },
@@ -187,7 +187,7 @@
       "name": "propose without a contract",
       "valid": false,
       "exchange": {
-        "operation": "propose",
+        "operation": "propose_contract",
         "request": {
           "unit": "a",
           "reason": "r"
@@ -198,7 +198,7 @@
       "name": "propose",
       "valid": true,
       "exchange": {
-        "operation": "propose",
+        "operation": "propose_contract",
         "request": {
           "unit": "a/λ",
           "contract": "{\"schema\":\"urn:ata-protocol:schema:contract:1\"}",
@@ -206,7 +206,7 @@
         },
         "response": {
           "proposal": {
-            "id": "d-1",
+            "id": "p-1",
             "at": "2026-12-04T10:11:12Z",
             "unit": "a/λ",
             "action": "set-contract",
@@ -223,11 +223,11 @@
       "exchange": {
         "operation": "proposal",
         "request": {
-          "proposal": "d-1"
+          "proposal": "p-1"
         },
         "response": {
           "proposal": {
-            "id": "d-1",
+            "id": "p-1",
             "at": "2026-12-04T10:11:12Z",
             "unit": "a/λ",
             "action": "set-contract",
@@ -248,13 +248,13 @@
       "exchange": {
         "operation": "decide",
         "request": {
-          "proposal": "d-1",
+          "proposal": "p-1",
           "proposal_digest": "sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5",
           "approve": true
         },
         "response": {
           "decision": {
-            "proposal": "d-1",
+            "proposal": "p-1",
             "proposal_digest": "sha256:e0a41dd17580026925915d8992d50be6b1b0e660a6e432656e89f27125f5bfa5",
             "at": "2026-12-04T10:11:12Z"
           }
@@ -267,7 +267,7 @@
       "exchange": {
         "operation": "decide",
         "request": {
-          "proposal": "d-1",
+          "proposal": "p-1",
           "approve": true
         }
       }
@@ -296,27 +296,27 @@
             "unit": "a/λ",
             "at": "2026-12-04T10:11:12Z",
             "passed": true,
-            "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-            "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "inputs_digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
             "original_revision": "r1",
             "target_revision": "r2",
-            "plan": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "observations": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "report": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "plan_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "observations_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "report_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "counts": {
               "match": 1,
               "meets-new-expectation": 1,
-              "out-of-scope": 1
+              "excluded": 1
             },
             "reasons": []
           },
-          "report": {
+          "comparison": {
             "kind": "visible",
             "counts": {
               "match": 1,
               "meets-new-expectation": 1,
-              "out-of-scope": 1
+              "excluded": 1
             },
             "points": [
               {
@@ -324,8 +324,8 @@
                 "point": "rejected",
                 "outcomes": [
                   {
-                    "category": "out-of-scope",
-                    "status": "out-of-scope",
+                    "category": "excluded",
+                    "status": "excluded",
                     "rule_id": "request-id",
                     "path": "rejected:$.result.ok{\"id\"}"
                   },
@@ -407,14 +407,14 @@
             "unit": "a/λ",
             "at": "2026-12-04T10:11:12Z",
             "passed": false,
-            "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-            "report": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "inputs_digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "report_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "counts": {},
             "reasons": [
               "no trusted baseline for this unit"
             ]
           },
-          "report": null
+          "comparison": null
         }
       }
     },
@@ -431,23 +431,23 @@
             "unit": "a/λ",
             "at": "2026-12-04T10:11:12Z",
             "passed": true,
-            "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-            "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "inputs_digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
             "original_revision": "r1",
             "target_revision": "r2",
-            "plan": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "observations": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "report": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "plan_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "observations_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "report_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "counts": {
               "match": 1,
               "meets-new-expectation": 1,
-              "out-of-scope": 1
+              "excluded": 1
             },
             "reasons": [],
             "sig": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000000"
           },
-          "report": null
+          "comparison": null
         }
       }
     },
@@ -463,12 +463,12 @@
               "unit": "a/λ",
               "status": "recorded",
               "reasons": [
-                "unverifiable history: log rolled back before the pinned head"
+                "unauthenticated history: log rolled back before the pinned head"
               ],
-              "unverifiable_decisions": [
-                "d-1"
+              "unauthenticated_decisions": [
+                "p-1"
               ],
-              "contract": null
+              "contract_digest": null
             }
           ]
         }
@@ -481,7 +481,7 @@
         "operation": "record",
         "request": {},
         "error": {
-          "code": "unverifiable_history",
+          "code": "unauthenticated_history",
           "message": "local history cannot be authenticated; the user must authorize recovery"
         }
       }
@@ -525,9 +525,9 @@
         },
         "response": {
           "target_revision": "r2",
-          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-          "report": {
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "comparison": {
             "kind": "visible",
             "counts": {
               "differs-as-allowed": 1,
@@ -715,14 +715,14 @@
             "unit": "a/λ",
             "at": "2026-12-04T10:11:12Z",
             "passed": true,
-            "context": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-            "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "inputs_digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
             "original_revision": "r1",
             "target_revision": "r2",
-            "plan": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "observations": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "report": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "plan_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "observations_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "report_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
             "counts": {
               "differs-as-allowed": 1,
               "match": 1,
@@ -730,7 +730,7 @@
             },
             "reasons": []
           },
-          "report": {
+          "comparison": {
             "kind": "visible",
             "counts": {
               "differs-as-allowed": 1,
@@ -835,9 +835,9 @@
         },
         "response": {
           "target_revision": "r2",
-          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-          "report": {
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "comparison": {
             "kind": "visible",
             "counts": {
               "differs-as-allowed": 1
@@ -872,9 +872,9 @@
         },
         "response": {
           "target_revision": "r2",
-          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-          "report": {
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "comparison": {
             "kind": "visible",
             "counts": {
               "match": 1
@@ -914,9 +914,9 @@
         },
         "response": {
           "target_revision": "r2",
-          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-          "report": {
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "comparison": {
             "kind": "visible",
             "counts": {
               "meets-requirement": 1
@@ -964,9 +964,9 @@
         },
         "response": {
           "target_revision": "r2",
-          "baseline": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-          "contract": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-          "report": {
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "comparison": {
             "kind": "visible",
             "counts": {
               "match": 1

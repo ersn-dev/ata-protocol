@@ -3,18 +3,18 @@
   "$id": "urn:ata-protocol:schema:log:0",
   "title": "ATA signed state log line",
   "type": "object",
-  "required": ["seq", "prev", "event", "sig"],
+  "required": ["seq", "prev_digest", "event", "sig"],
   "properties": {
     "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
-    "prev": { "type": ["string", "null"] },
+    "prev_digest": { "type": ["string", "null"] },
     "event": {
       "enum": ["discover", "record", "propose", "approve", "reject", "gate", "recover"]
     },
-    "sig": { "type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}$" }
+    "sig": { "type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}(?![\\s\\S])" }
   },
   "if": { "properties": { "seq": { "const": 1 } } },
-  "then": { "properties": { "prev": { "type": "null" } } },
-  "else": { "properties": { "prev": { "$ref": "#/$defs/digest" } } },
+  "then": { "properties": { "prev_digest": { "type": "null" } } },
+  "else": { "properties": { "prev_digest": { "$ref": "#/$defs/digest" } } },
   "oneOf": [
     { "$ref": "#/$defs/discover" },
     { "$ref": "#/$defs/record" },
@@ -25,9 +25,9 @@
   ],
   "unevaluatedProperties": false,
   "$defs": {
-    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-    "proposalId": { "type": "string", "pattern": "^d-[1-9][0-9]*$" },
-    "time": { "type": "string", "format": "date-time", "pattern": "(?:[Zz]|[+]00:00)$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])" },
+    "proposalId": { "type": "string", "pattern": "^p-[1-9][0-9]*(?![\\s\\S])" },
+    "time": { "type": "string", "format": "date-time", "pattern": "(?:[Zz]|[+]00:00)(?![\\s\\S])" },
     "discover": {
       "required": ["at", "units"],
       "properties": {
@@ -48,10 +48,10 @@
           "minItems": 1,
           "items": {
             "type": "object",
-            "required": ["unit", "baseline"],
+            "required": ["unit", "baseline_digest"],
             "properties": {
               "unit": { "type": "string" },
-              "baseline": { "$ref": "#/$defs/digest" },
+              "baseline_digest": { "$ref": "#/$defs/digest" },
               "approval": { "$ref": "#/$defs/proposalId" }
             },
             "additionalProperties": false
@@ -67,7 +67,7 @@
         "at": { "$ref": "#/$defs/time" },
         "unit": { "type": "string" },
         "action": { "enum": ["re-record", "set-contract", "set-policy"] },
-        "candidate": { "$ref": "#/$defs/digest" },
+        "candidate_digest": { "$ref": "#/$defs/digest" },
         "replaces": {
           "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }]
         },
@@ -85,7 +85,7 @@
         {
           "if": { "properties": { "action": { "const": "re-record" } } },
           "then": {
-            "required": ["candidate", "replaces"],
+            "required": ["candidate_digest", "replaces"],
             "not": {
               "anyOf": [
                 { "required": ["contract_digest"] },
@@ -102,7 +102,7 @@
             "required": ["contract_digest", "prior_contract_digest"],
             "not": {
               "anyOf": [
-                { "required": ["candidate"] },
+                { "required": ["candidate_digest"] },
                 { "required": ["replaces"] },
                 { "required": ["policy_digest"] },
                 { "required": ["prior_policy_digest"] }
@@ -116,7 +116,7 @@
             "required": ["policy_digest", "prior_policy_digest"],
             "not": {
               "anyOf": [
-                { "required": ["candidate"] },
+                { "required": ["candidate_digest"] },
                 { "required": ["replaces"] },
                 { "required": ["contract_digest"] },
                 { "required": ["prior_contract_digest"] }
@@ -136,28 +136,28 @@
       }
     },
     "gate": {
-      "required": ["unit", "at", "passed", "context", "counts", "reasons"],
+      "required": ["unit", "at", "passed", "inputs_digest", "counts", "reasons"],
       "properties": {
         "event": { "const": "gate" },
         "unit": { "type": "string" },
         "at": { "$ref": "#/$defs/time" },
         "passed": { "type": "boolean" },
-        "context": { "$ref": "#/$defs/digest" },
-        "baseline": { "$ref": "#/$defs/digest" },
-        "contract": { "$ref": "#/$defs/digest" },
-        "policy": { "$ref": "#/$defs/digest" },
+        "inputs_digest": { "$ref": "#/$defs/digest" },
+        "baseline_digest": { "$ref": "#/$defs/digest" },
+        "contract_digest": { "$ref": "#/$defs/digest" },
+        "policy_digest": { "$ref": "#/$defs/digest" },
         "original_revision": { "type": "string" },
         "target_revision": { "type": "string" },
-        "plan": { "$ref": "#/$defs/digest" },
-        "observations": { "$ref": "#/$defs/digest" },
-        "report": { "$ref": "#/$defs/digest" },
+        "plan_digest": { "$ref": "#/$defs/digest" },
+        "observations_digest": { "$ref": "#/$defs/digest" },
+        "report_digest": { "$ref": "#/$defs/digest" },
         "counts": {
           "type": "object",
           "propertyNames": {
             "enum": [
               "match",
               "differs-as-allowed",
-              "out-of-scope",
+              "excluded",
               "meets-new-expectation",
               "meets-requirement",
               "mismatch",
@@ -171,12 +171,12 @@
       },
       "if": { "properties": { "passed": { "const": true } } },
       "then": {
-        "required": ["target_revision", "plan", "observations", "report"],
+        "required": ["target_revision", "plan_digest", "observations_digest", "report_digest"],
         "oneOf": [
-          { "required": ["baseline", "original_revision"] },
+          { "required": ["baseline_digest", "original_revision"] },
           {
-            "required": ["contract"],
-            "not": { "anyOf": [{ "required": ["baseline"] }, { "required": ["original_revision"] }] }
+            "required": ["contract_digest"],
+            "not": { "anyOf": [{ "required": ["baseline_digest"] }, { "required": ["original_revision"] }] }
           }
         ],
         "properties": { "reasons": { "maxItems": 0 } }
@@ -188,7 +188,7 @@
       "properties": {
         "event": { "const": "recover" },
         "at": { "$ref": "#/$defs/time" },
-        "reason": { "enum": ["unknown_key", "rollback", "fork"] },
+        "reason": { "enum": ["unknown-key", "rollback", "fork"] },
         "replaces": {
           "oneOf": [{ "type": "null" }, { "$ref": "urn:ata-protocol:schema:head:0" }]
         }

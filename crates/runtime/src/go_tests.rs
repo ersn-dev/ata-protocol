@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, process::Command};
 
 use ata_types::{
-    api::{DecideRequest, ProposalRequest, ProposeRequest, RecordRequest, UnitRequest},
+    api::{DecideRequest, ProposalRequest, ProposeContractRequest, RecordRequest, UnitRequest},
     compare::Status,
     json::{canonical_json, parse_strict, serde_json::json},
     sides::OriginalSide as _,
@@ -214,12 +214,12 @@ fn approve_kind_only_contract(kernel: &mut Kernel, unit: &str) {
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": unit,
-        "version": 1,
+        "revision": 1,
         "compare": {"key_order": true, "messages": false, "error_native": false},
         "rules": {}
     });
     let proposal = api
-        .propose(ProposeRequest {
+        .propose_contract(ProposeContractRequest {
             unit: unit.into(),
             contract: contract.to_string(),
             reason: "compare Python exception kinds, not CPython message text".into(),
@@ -264,7 +264,7 @@ fn textkit_go_target_gates_and_mutant_is_caught() {
     // Without relaxing error_native, the Go target's "*main.pyErr" fails on Python's "ValueError".
     let strict = go.compare(unit("textkit")).unwrap();
     assert!(
-        strict.report.points.iter().any(|point| {
+        strict.comparison.points.iter().any(|point| {
             point.outcomes.iter().any(|outcome| {
                 outcome
                     .differences
@@ -281,14 +281,14 @@ fn textkit_go_target_gates_and_mutant_is_caught() {
 
     let compare = go.compare(unit("textkit")).unwrap();
     let mismatched = compare
-        .report
+        .comparison
         .points
         .iter()
         .filter(|point| point.verdict() != Status::Match)
         .map(|point| (&point.scenario_id, &point.point))
         .collect::<Vec<_>>();
     assert!(mismatched.is_empty(), "{mismatched:?}");
-    assert_eq!(compare.report.points.len(), rows);
+    assert_eq!(compare.comparison.points.len(), rows);
     for id in ["textkit", "textkit-hidden"] {
         let event = go.gate(unit(id)).unwrap().event;
         assert!(event.passed, "{id}: {:?}", event.reasons);
@@ -313,7 +313,7 @@ fn textkit_go_target_gates_and_mutant_is_caught() {
     let mutant = go.compare(unit("textkit")).unwrap();
     assert_ne!(mutant.target_revision, compare.target_revision);
     let caught = mutant
-        .report
+        .comparison
         .points
         .iter()
         .filter(|point| point.verdict() == Status::Mismatch)

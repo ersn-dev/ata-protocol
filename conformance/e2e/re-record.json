@@ -57,14 +57,14 @@
         "--json"
       ],
       "capture": {
-        "original": "/recorded/0/baseline"
+        "original": "/recorded/0/baseline_digest"
       },
       "exit": 0,
       "json": {
         "pending": [],
         "recorded": [
           {
-            "baseline": "$digest",
+            "baseline_digest": "$digest",
             "unit": "inc"
           }
         ]
@@ -89,14 +89,14 @@
         "--json"
       ],
       "capture": {
-        "changed": "/pending/0/candidate"
+        "changed": "/pending/0/candidate_digest"
       },
       "exit": 0,
       "json": {
         "pending": [
           {
-            "candidate": "$digest",
-            "proposal": "d-1",
+            "candidate_digest": "$digest",
+            "proposal": "p-1",
             "unit": "inc"
           }
         ],
@@ -105,14 +105,14 @@
     },
     {
       "decision": {
-        "proposal": "d-1",
+        "proposal": "p-1",
         "approve": true
       },
       "exit": 0,
       "json": {
         "decision": {
           "at": "$timestamp",
-          "proposal": "d-1",
+          "proposal": "p-1",
           "proposal_digest": "$digest"
         }
       }
@@ -128,7 +128,7 @@
         "pending": [],
         "recorded": [
           {
-            "baseline": "${changed}",
+            "baseline_digest": "${changed}",
             "unit": "inc"
           }
         ]
@@ -150,8 +150,8 @@
       "json": {
         "pending": [
           {
-            "candidate": "${original}",
-            "proposal": "d-2",
+            "candidate_digest": "${original}",
+            "proposal": "p-2",
             "unit": "inc"
           }
         ],
@@ -160,14 +160,14 @@
     },
     {
       "decision": {
-        "proposal": "d-2",
+        "proposal": "p-2",
         "approve": true
       },
       "exit": 0,
       "json": {
         "decision": {
           "at": "$timestamp",
-          "proposal": "d-2",
+          "proposal": "p-2",
           "proposal_digest": "$digest"
         }
       }
@@ -183,7 +183,7 @@
         "pending": [],
         "recorded": [
           {
-            "baseline": "${original}",
+            "baseline_digest": "${original}",
             "unit": "inc"
           }
         ]
@@ -199,8 +199,8 @@
       "json": {
         "pending": [
           {
-            "candidate": "${original}",
-            "proposal": "d-3",
+            "candidate_digest": "${original}",
+            "proposal": "p-3",
             "unit": "inc"
           }
         ],

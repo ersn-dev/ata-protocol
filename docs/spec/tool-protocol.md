@@ -33,6 +33,7 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `operations` | Required `discover` and `prepare`; optional `context`, `plan`. Each entry declares its composition `mode` and how it runs. |
 | `components.drivers` | How to execute scenarios on `original` and `target`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields. |
 | `components.checkers` | Named component entries for additional checks. A checker cannot select scenarios, approve decisions, or issue verdicts. |
+| `original_files` | Optional map from binding names to project-relative paths of the original source files that make up the baseline revision. |
 | `components.x-runners`, `components.x-runner` | Experimental: named execution implementations that replace the host's built-in runner, and the key of the selected one; specify both or neither. Not part of the stable tool model. |
 | `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring at most one final LF or CRLF. Use the exact same resolved executable for the check and subsequent calls. |
@@ -79,7 +80,7 @@ An operation belongs to the protocol only when something outside the tool must i
 - **Request fields:** Requests carry `operation`, `session`, and the selected `unit` when applicable (`prepare` requires `unit`).
   - `session` contains absolute paths `root` (project root) and `workspace` (target workspace), plus opaque side IDs `original` and `target` whose meanings are pinned at enrollment ([State and Trust](state-and-trust.md)). The host passes them through and never requires a particular value.
   - `discover` receives the target before unit selection and may explicitly refuse it. Tools must never infer side IDs from driver names or languages. Operations receive the session's other side, making target-specific analysis legitimate.
-- **Reply & failure rules:** Successful process exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}` (for example, `unsupported-target`). Timeout, nonzero exit code, malformed JSON, or invalid reply payloads fail the operation immediately without fallback.
+- **Reply & failure rules:** Successful process exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}` (for example, `unsupported_target`). Timeout, nonzero exit code, malformed JSON, or invalid reply payloads fail the operation immediately without fallback.
 
 ### 3.2 Composition Modes
 
@@ -109,7 +110,7 @@ An operation belongs to the protocol only when something outside the tool must i
 
 ### 3.4 Tool Contributions (`context`, `plan`)
 
-- `context` and `plan` commands receive the ordinary operation request; `context` also receives `unit` and `context` (the read-only `ata.agent-context/0` envelope). A `refine` command additionally receives `default_output`.
+- `context` and `plan` commands receive the ordinary operation request; `context` also receives `unit` and `context` (the read-only `urn:ata-protocol:schema:agent-context:0` envelope). A `refine` command additionally receives `default_output`.
 - All modes return `{"ok":{...}}` using the same contribution shape:
   - Optional `items`: envelope items without `id` or `source`, using local category names; each entry has `severity` (`error`, `warning`, or `info`), `category`, and `message`.
   - Optional `text`: an array of strings.
@@ -153,7 +154,7 @@ The runner launches a driver process for one side of one session. Drivers speak 
 | Method | Parameters | Result |
 | --- | --- | --- |
 | `initialize` | Offered `protocols`, `side`, absolute `root` for driver-local relative paths, `slots` passed unchanged (or `{}`), and `bindings` (`files`, `lock_files`, `artifacts` maps from local keys to resolved absolute paths, restricted to this driver). | Selected `protocol`, driver `name`, `version`, `execution`, supported `observations`. |
-| `execute` | Under `ata-driver/0` (`batch`): `scenarios`, the assigned array of `{scenario_id, body}`. | `observations` and `failures` in the runner reply shapes above. |
+| `execute` | Under `ata-driver-batch/0` (`batch`): `scenarios`, the assigned array of `{scenario_id, body}`. | `observations` and `failures` in the runner reply shapes above. |
 | `begin` | Under `ata-driver-sequence/0` (`sequence`): `scenario_id` and `step_count` (positive length of the scenario's `steps` array). Starts fresh driver-managed scenario state; at most one scenario may be active. | `null`. |
 | `step` | Under `ata-driver-sequence/0` (`sequence`): `scenario_id`, `index` (zero-based consecutive step index), `step` (the ADR-016 step), and `points` (point names mapped to their declared `components` arrays, empty if none are anchored at this step). | `{"observations":[...]}` for exactly those points, captured after executing this step, or `{"failure":{"reason":"…"}}` if the scenario cannot continue. |
 | `shutdown` | `{}` | `null`, followed by a successful process exit. |
@@ -209,22 +210,22 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 
 ## 6. Agent Context Envelope, `ata_context`, and Launcher Invocation (ADR-002, ADR-028)
 
-### 6.1 Agent Context Envelope (`ata.agent-context/0`)
+### 6.1 Agent Context Envelope (`urn:ata-protocol:schema:agent-context:0`)
 
-Workflows and MCP clients deliver migration context as a harness-independent JSON envelope with schema `urn:ata-protocol:schema:agent-context:0` and `format: "ata.agent-context/0"`.
+Workflows and MCP clients deliver migration context as a harness-independent JSON envelope whose `schema` is `urn:ata-protocol:schema:agent-context:0`.
 
 | Field | Semantics |
 | --- | --- |
-| `format` | Must be `"ata.agent-context/0"`. |
+| `schema` | Must be `"urn:ata-protocol:schema:agent-context:0"`. |
 | `unit` | Nonempty identifier of the selected unit. |
 | `sides` | `{original, target}` pinned session side identities. |
 | `phase` | `"work"` or `"review"`. |
 | `status` | Derived unit status: `"discovered"`, `"recorded"`, or `"verified"`. |
-| `items` | Ordered array of findings. Each item has `id`, `source` (`"ata"` or `"tool:<name>"`), `severity` (`"error"`, `"warning"`, or `"info"`), `category` (`<source>/<local>`), `message`, and optional `contract` (`{category, result}`), `location`, `evidence` (array of `{kind, value}` distinguishing `"baseline"`, `"expectation"`, and `"target"`), and `x-` extensions. |
+| `items` | Ordered array of findings. Each item has `id`, `source` (`"ata"` or `"tool:<name>"`), `severity` (`"error"`, `"warning"`, or `"info"`), `category` (`<source>/<local>`), `message`, and optional `contract` (`{category, result}`, where `result` is `match`, `differs-as-allowed`, `meets-new-expectation`, `meets-requirement`, or `mismatch`), `location`, `evidence` (array of `{kind, value}` distinguishing `"baseline"`, `"expectation"`, and `"target"`), and `x-` extensions. |
 | `text` | Array of `{source, body}` entries. |
 | `data` | Object keyed by source namespace (`"ata"` or `"tool:<name>"`). |
 
-- **Locations:** An observation `location` identifies the `scenario` (`scenario_id`), `observation` (observation point name), and `path` using the point-qualified path syntax in [Verification](verification.md). File locations and references are relative to the project root.
+- **Locations:** An observation `location` identifies the `scenario_id`, `point` (observation point name), and `path` using the point-qualified path syntax in [Verification](verification.md). File locations and references are relative to the project root.
 - **Projection and confidentiality:** ATA builds its portion of the envelope from the kernel's read-only visible projection and the relevant target workspace state after partitioning. Context and other agent-facing results must never expose unreleased hidden inputs, hidden observations, or references that resolve to them.
 - **Tool integration:** When configured, the tool's `context` operation receives this ATA-constructed envelope as `context` and returns a contribution (Section 3.4). Tool contributions are merged into `items`, `text`, and `data` under `tool:<name>`; no tool contribution can replace or alter ATA's fields or items.
 - **Cross-harness determinism:** Identical logical inputs must produce the exact same canonical envelope bytes across harnesses. Harness identity, wall-clock timestamps, process IDs, and invocation details are never inputs to the envelope.
@@ -238,14 +239,14 @@ Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` 
 When an orchestrator invokes an external agent launcher for one port attempt, it runs the launcher command directly from the project root (without inheriting legacy task variables such as `ATA_UNIT`, `ATA_TARGET_WORKSPACE`, or `ATA_CONTEXT_DELIVERY_LOG`):
 
 - **Request on stdin:** Canonical JSON object with:
-  - `format`: `"ata.agent-invoke/0"`
+  - `schema`: `"urn:ata-protocol:schema:agent-invoke:0"`
   - `unit`: target unit ID
   - `workspace`: project-relative target workspace path
   - `mcp`: `{"command": [...], "cwd": ".", "env": {...}}` specifying how the launcher starts ATA's MCP server
   - `instruction`: agent prompt instructing it to call `ata_context` for `unit` first and work within the target workspace without editing `.ata/`
-  - `deadline_s`: positive integer per-attempt timeout in seconds
+  - `deadline_seconds`: positive integer per-attempt timeout in seconds
 - **Reply on stdout:** JSON object with:
-  - `format`: `"ata.agent-invoke-result/0"`
+  - `schema`: `"urn:ata-protocol:schema:agent-invoke-result:0"`
   - `outcome`: `"finished"` or `"failed"`
   - `agent`: `{"cli": "...", "cli_version": "...", "model": "..."}` (nonempty strings without NUL)
   - `transcript`: nonempty launcher-reported transcript reference

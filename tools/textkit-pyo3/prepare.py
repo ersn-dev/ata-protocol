@@ -27,7 +27,7 @@ def package_files(directory, ancestors=frozenset()):
 def prepare(session):
     target = session["target"]
     if target != "rust-pyo3":
-        return error("unsupported-target", f"textkit-pyo3 supports target rust-pyo3 only; got {target!r}")
+        return error("unsupported_target", f"textkit-pyo3 supports target rust-pyo3 only; got {target!r}")
 
     out = Path(session["workspace"])
     package = out / "python" / "textkit_rs"
@@ -36,9 +36,9 @@ def prepare(session):
     native = [path for path in candidates if path.is_file()]
     if len(native) > 1:
         matches = ", ".join(path.name for path in native)
-        return error("ambiguous-native", f"multiple importable textkit_rs._native extensions: {matches}")
+        return error("ambiguous_native", f"multiple importable textkit_rs._native extensions: {matches}")
     if not wrapper.is_file() or not native:
-        return error("missing-artifacts", f"stage textkit_rs with __init__.py and one _native extension in {package}")
+        return error("missing_artifacts", f"stage textkit_rs with __init__.py and one _native extension in {package}")
 
     try:
         artifacts = {}
@@ -52,7 +52,7 @@ def prepare(session):
                 binding = "package-" + path.relative_to(package).as_posix().encode("utf-8").hex()
             artifacts[binding] = relative
     except (OSError, ValueError) as exc:
-        return error("invalid-artifacts", str(exc))
+        return error("invalid_artifacts", str(exc))
     return {"ok": {"artifacts": artifacts}}
 
 

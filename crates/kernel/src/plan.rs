@@ -151,7 +151,7 @@ fn validate_x_scenarios(rules: &[Rule], scenarios: &[Scenario]) -> Result<(), St
                 ));
             }
             if !(rule.category == Category::NewRequirement
-                || (rule.category == Category::OutOfScope && rule.path.segments.is_empty()))
+                || (rule.category == Category::Excluded && rule.path.segments.is_empty()))
             {
                 return Err(format!(
                     "rule {:?} ({}) requires a baseline and cannot target baseline-free scenario {id}",
@@ -164,11 +164,11 @@ fn validate_x_scenarios(rules: &[Rule], scenarios: &[Scenario]) -> Result<(), St
             let covered = rules.iter().any(|rule| {
                 rule.applies(id, &point.name)
                     && (rule.category == Category::NewRequirement
-                        || (rule.category == Category::OutOfScope && rule.path.segments.is_empty()))
+                        || (rule.category == Category::Excluded && rule.path.segments.is_empty()))
             });
             if !covered {
                 return Err(format!(
-                    "baseline-free scenario {id} point {:?} requires a new-requirement or root out-of-scope rule",
+                    "baseline-free scenario {id} point {:?} requires a new-requirement or root excluded rule",
                     point.name
                 ));
             }
@@ -190,7 +190,7 @@ pub(super) fn validate_contract_for_unit(
             return Err(error(
                 ErrorCode::InvalidRequest,
                 format!(
-                    "x-scenarios entry {} already has a baseline; use must-change instead",
+                    "new_requirement_scenarios entry {} already has a baseline; use must-change instead",
                     scenario.scenario_id
                 ),
             ));
@@ -216,7 +216,7 @@ pub(super) fn validate_contract_for_unit(
                 return Err(error(
                     ErrorCode::InvalidRequest,
                     format!(
-                        "rule {:?}: new-requirement scenario {scenario_id} must be declared in x-scenarios",
+                        "rule {:?}: new-requirement scenario {scenario_id} must be declared in new_requirement_scenarios",
                         rule.id
                     ),
                 ));
@@ -236,7 +236,7 @@ pub(super) fn validate_contract_for_unit(
             continue;
         };
         if let Some(scenario) = x_scenario(scenario_id) {
-            if !(rule.category == Category::OutOfScope && rule.path.segments.is_empty()) {
+            if !(rule.category == Category::Excluded && rule.path.segments.is_empty()) {
                 return Err(error(
                     ErrorCode::InvalidRequest,
                     format!(

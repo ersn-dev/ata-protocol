@@ -23,7 +23,7 @@ pub struct McpLaunch {
     pub env: BTreeMap<String, String>,
 }
 
-/// Canonical `ata.agent-invoke/0` request payload and instruction digest.
+/// Canonical `urn:ata-protocol:schema:agent-invoke:0` request payload and instruction digest.
 #[derive(Debug, Clone)]
 pub struct InvokeRequest {
     /// Canonical JSON payload written to the launcher's stdin.
@@ -95,11 +95,11 @@ pub struct AgentOutcome {
     pub stderr_dropped_bytes: u64,
 }
 
-/// Build the canonical `ata.agent-invoke/0` request and instruction digest for a task.
+/// Build the canonical `urn:ata-protocol:schema:agent-invoke:0` request and instruction digest for a task.
 pub fn invoke_request(
     task: AgentTask,
     mcp: McpLaunch,
-    deadline_s: NonZeroU32,
+    deadline_seconds: NonZeroU32,
 ) -> Result<InvokeRequest, AgentError> {
     let unit = task.unit;
     let instruction = format!(
@@ -107,12 +107,12 @@ pub fn invoke_request(
     );
     let instruction_digest = digest(&instruction);
     let json = canonical_json(&json!({
-        "format": "ata.agent-invoke/0",
+        "schema": "urn:ata-protocol:schema:agent-invoke:0",
         "unit": unit,
         "workspace": task.workspace,
         "mcp": {"command": mcp.command, "cwd": ".", "env": mcp.env},
         "instruction": instruction,
-        "deadline_s": deadline_s,
+        "deadline_seconds": deadline_seconds,
     }))
     .map_err(|message| AgentError { message })?;
     Ok(InvokeRequest {
@@ -121,12 +121,14 @@ pub fn invoke_request(
     })
 }
 
-/// Parse a launcher stdout payload as an `ata.agent-invoke-result/0` reply.
+/// Parse a launcher stdout payload as an `urn:ata-protocol:schema:agent-invoke-result:0` reply.
 pub fn parse_invoke_reply(stdout: Vec<u8>) -> Option<InvocationResult> {
     let Value::Object(mut reply) = parse_strict(std::str::from_utf8(&stdout).ok()?).ok()? else {
         return None;
     };
-    if reply.len() != 4 || reply.get("format")?.as_str()? != "ata.agent-invoke-result/0" {
+    if reply.len() != 4
+        || reply.get("schema")?.as_str()? != "urn:ata-protocol:schema:agent-invoke-result:0"
+    {
         return None;
     }
     let Value::Object(mut agent) = reply.remove("agent")? else {

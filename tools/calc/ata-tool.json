@@ -47,6 +47,6 @@
     "calc-pool": "pools/calc.jsonl",
     "calc-hidden-pool": "pools/calc-hidden.jsonl"
   },
-  "x-original-files": {"calc": "src/calc.py"},
+  "original_files": {"calc": "src/calc.py"},
   "x-scenario-pools": {"calc": "calc-pool", "calc-hidden": "calc-hidden-pool"}
 }
