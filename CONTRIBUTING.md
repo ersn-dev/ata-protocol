@@ -21,6 +21,14 @@ A driver or checker proposed for this repository should be reusable beyond one m
 come with its own tests. Changes to what the kernel accepts as evidence are spec changes and
 follow the RFC tier below.
 
+## Questions and ideas
+
+Use [Discussions](https://github.com/ersn-dev/ata-protocol/discussions) for anything that is not
+yet a unit of work: questions go to Q&A, early proposals to Ideas, and tools, drivers, or
+migrations built with ATA to Show and tell. An idea becomes an issue once it has a concrete scope
+and someone to pick it up. Report security vulnerabilities privately as described in
+[`SECURITY.md`](SECURITY.md).
+
 ## Workflow
 
 ATA uses an adaptive 3-tier workflow:
