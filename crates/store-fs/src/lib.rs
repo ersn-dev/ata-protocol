@@ -1,11 +1,13 @@
 //! Durable immutable objects, signed history, and local enrollment for repository state.
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek as _, SeekFrom, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
+use std::sync::{Mutex, PoisonError};
 
 use ata_types::api::{ApiError, ErrorCode};
 use ata_types::json::digest;
@@ -13,6 +15,83 @@ use ata_types::state::{
     Event, Head, History, LogEvent, RecoveryEvent, RecoveryReason, SESSION_SCHEMA, Session,
     SideBinding, SigningKey, StagedObject, Store, StoreTransaction,
 };
+
+/// Canonical lock paths held by a transaction in this process.
+static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Exclusive hold on a repository's `.ata/lock`.
+///
+/// On Unix this is a POSIX record lock (`fcntl` `F_SETLK`), not `flock`: a child forked by
+/// another thread duplicates every descriptor until it execs, and an `flock` lock follows those
+/// duplicates, so it would stay taken for a moment after its owner released it. Record locks
+/// belong to the process and are never inherited. Because they belong to the process, `HELD`
+/// keeps two transactions of one process apart, and the lock file is opened only while its path
+/// is held there: closing any descriptor of the file drops the process's record lock.
+struct RepositoryLock {
+    /// Closed before `path` leaves `HELD`.
+    file: Option<File>,
+    path: PathBuf,
+}
+
+impl RepositoryLock {
+    fn acquire(path: &Path) -> Result<Self, ApiError> {
+        if !HELD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_path_buf())
+        {
+            return Err(locked());
+        }
+        let mut lock = Self {
+            file: None,
+            path: path.to_path_buf(),
+        };
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .map_err(|err| io_error(path, err))?;
+        lock_exclusive(&file, path)?;
+        lock.file = Some(file);
+        Ok(lock)
+    }
+}
+
+impl Drop for RepositoryLock {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        HELD.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.path);
+    }
+}
+
+#[cfg(unix)]
+fn lock_exclusive(file: &File, path: &Path) -> Result<(), ApiError> {
+    use rustix::fs::{FlockOperation, fcntl_lock};
+    use rustix::io::Errno;
+    match fcntl_lock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(()),
+        Err(Errno::AGAIN | Errno::ACCESS) => Err(locked()),
+        Err(err) => Err(io_error(path, err.into())),
+    }
+}
+
+/// Windows handles are not inherited by child processes, so the file lock cannot outlive its
+/// owner there.
+#[cfg(windows)]
+fn lock_exclusive(file: &File, path: &Path) -> Result<(), ApiError> {
+    file.try_lock().map_err(|err| match err {
+        fs::TryLockError::WouldBlock => locked(),
+        fs::TryLockError::Error(err) => io_error(path, err),
+    })
+}
+
+fn locked() -> ApiError {
+    error(ErrorCode::Locked, "repository is locked")
+}
 
 /// Filesystem implementation of the state store for one repository root.
 pub struct FsStore {
@@ -50,23 +129,13 @@ impl FsStore {
         ensure_directory(&dir, false)?;
         let path = dir.join("lock");
         state_path(&path, false)?;
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|err| io_error(&path, err))?;
-        file.try_lock().map_err(|err| match err {
-            TryLockError::WouldBlock => error(ErrorCode::Locked, "repository is locked"),
-            TryLockError::Error(err) => io_error(&path, err),
-        })?;
+        let lock = RepositoryLock::acquire(&path)?;
         Ok(Transaction {
             dir,
             canonical_root: root,
             key_dir: self.key_dir.clone(),
             snapshot: None,
-            _lock: file,
+            _lock: lock,
             #[cfg(test)]
             crash: None,
         })
@@ -93,7 +162,7 @@ struct Transaction {
     canonical_root: PathBuf,
     key_dir: Option<PathBuf>,
     snapshot: Option<Snapshot>,
-    _lock: File,
+    _lock: RepositoryLock,
     #[cfg(test)]
     crash: Option<Boundary>,
 }

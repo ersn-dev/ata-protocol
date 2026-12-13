@@ -1,5 +1,3 @@
-use std::sync::Mutex;
-
 use ata_types::{
     api::{
         AgentUnitState, DecideRequest, ProposalRequest, ProposePolicyRequest, ProposeRequest,
@@ -17,9 +15,6 @@ use super::*;
 
 const TOOL: &str = "textkit-pyo3";
 const ORIGINAL_FILES: [&str; 3] = ["__init__.py", "stack.py", "words.py"];
-
-// Concurrent forks briefly inherit other tests' close-on-exec repository locks.
-pub(crate) static PROCESS_TEST: Mutex<()> = Mutex::new(());
 
 struct Fixture {
     root: PathBuf,
@@ -263,7 +258,6 @@ fn copy_files(source: &Path, out: &Path, files: &[&str]) {
 
 #[test]
 fn textkit_tool_refuses_go_and_gates_python_port() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let rejected = Fixture::new();
     rejected.install_tool(false);
     let err = rejected.bind("go").discover().unwrap_err();
@@ -280,7 +274,6 @@ fn textkit_tool_refuses_go_and_gates_python_port() {
 
 #[test]
 fn context_projects_latest_visible_findings_and_preserves_ata_fields() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     fixture.install_tool(true);
     let directory = fixture.tools.join(TOOL);
@@ -423,7 +416,6 @@ print(json.dumps({'ok': {
 #[test]
 fn textkit_tool_binds_an_available_native_port() {
     const NATIVE_FILES: [&str; 2] = ["__init__.py", "_native.abi3.so"];
-    let _serial = PROCESS_TEST.lock().unwrap();
 
     // A locally built PyO3 `textkit_rs` package (rust-anything 47d5302's port); CI has none.
     let package = env::var_os("ATA_TEXTKIT_NATIVE").map(PathBuf::from);
@@ -475,7 +467,6 @@ fn textkit_tool_binds_an_available_native_port() {
 
 #[test]
 fn installed_tool_search_preserves_root_and_named_directory_order() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     fixture.install_tool(false);
     let earlier = fixture._temp.path().join("earlier");
@@ -516,7 +507,6 @@ fn native_filenames() -> Vec<String> {
 
 #[test]
 fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     fixture.install_tool(false);
     let package = fixture.out.join("python/textkit_rs");
@@ -762,7 +752,6 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
 
 #[test]
 fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     fixture.install_tool(true);
     let mut runtime = fixture.runtime("rust-pyo3");
@@ -906,7 +895,6 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
 
 #[test]
 fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     fixture.install_tool(true);
     let mut runtime = fixture.runtime("rust-pyo3");
@@ -1064,7 +1052,6 @@ fn open_plan_and_failed_init_do_not_create_state_directory() {
 
 #[test]
 fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     fixture.install_tool(false);
     let mut runtime = fixture.runtime("rust-pyo3");
@@ -1211,7 +1198,6 @@ print(json.dumps({"ok": {"claim": "port verified", "status": "pass"}}))
 
 #[test]
 fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     let capture = fixture._temp.path().join("checker-request.json");
     install_checker_fixture(&fixture, CHECKER_SCRIPT_OK, Some(&capture));
@@ -1397,7 +1383,6 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
 
 #[test]
 fn failing_external_check_rejects_matching_port() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     install_checker_fixture(
         &fixture,
@@ -1444,7 +1429,6 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
 
 #[test]
 fn passing_differential_external_check_never_clears_behavioral_mismatch() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     install_checker_fixture(&fixture, CHECKER_SCRIPT_OK, None);
     let mut runtime = fixture.runtime("rust-pyo3");
@@ -1497,7 +1481,6 @@ fn passing_differential_external_check_never_clears_behavioral_mismatch() {
 
 #[test]
 fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     install_checker_fixture(
         &fixture,
@@ -1602,7 +1585,6 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
 
 #[test]
 fn policy_update_invalidates_prior_passing_gate() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     install_checker_fixture(&fixture, CHECKER_SCRIPT_OK, None);
     let mut runtime = fixture.runtime("rust-pyo3");
@@ -1658,7 +1640,6 @@ fn policy_update_invalidates_prior_passing_gate() {
 
 #[test]
 fn editing_checker_command_after_approval_fails_gate() {
-    let _serial = PROCESS_TEST.lock().unwrap();
     let fixture = Fixture::new();
     install_checker_fixture(
         &fixture,
@@ -1719,8 +1700,6 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
 
 #[test]
 fn runtime_checkers_and_context_expose_policy_accepted_identities() {
-    let _serial = PROCESS_TEST.lock().unwrap();
-
     // Zero-checker tool: Runtime::checkers() is empty and data.ata.checkers is omitted.
     let empty_fixture = Fixture::new();
     empty_fixture.install_tool(true);

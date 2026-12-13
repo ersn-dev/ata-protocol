@@ -10,5 +10,8 @@ license.workspace = true
 ata-types = { path = "../types" }
 getrandom = "0.3"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [lints]
 workspace = true

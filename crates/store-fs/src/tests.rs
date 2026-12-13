@@ -118,6 +118,26 @@ fn lock_and_enrolled_authority_are_bound_to_the_canonical_checkout() {
     assert!(original.transaction().unwrap().history().unwrap().trusts(1));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_child_holding_the_lock_descriptor_does_not_hold_the_lock() {
+    use rustix::io::{FdFlags, fcntl_setfd};
+    let ws = Workspace::new();
+    ws.init();
+    let tx = ws.store().transaction().unwrap();
+    // Every forked child holds the descriptor until it execs; this one keeps it for good.
+    fcntl_setfd(tx._lock.file.as_ref().unwrap(), FdFlags::empty()).unwrap();
+    let mut child = std::process::Command::new("sleep")
+        .arg("5")
+        .spawn()
+        .unwrap();
+    drop(tx);
+    let reacquired = ws.store().transaction();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(reacquired.is_ok(), "{:?}", reacquired.err());
+}
+
 #[test]
 fn only_durable_log_append_publishes_a_whole_batch_at_every_crash_boundary() {
     for boundary in [
