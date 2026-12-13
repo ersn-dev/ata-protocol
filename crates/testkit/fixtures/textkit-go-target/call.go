@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// param is one parameter of a ported function's Python signature.
+// param is one parameter of a migrated function's Python signature.
 type param struct {
 	name   string
 	kwOnly bool

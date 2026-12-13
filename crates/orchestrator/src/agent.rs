@@ -5,7 +5,7 @@ use ata_types::json::{
     serde_json::{Map, Value, json},
 };
 
-/// The identifiers for one port attempt. Context itself is delivered through MCP.
+/// The identifiers for one migration attempt. Context itself is delivered through MCP.
 #[derive(Debug)]
 pub struct AgentTask {
     /// Unit id.
@@ -182,7 +182,7 @@ impl From<io::Error> for AgentError {
     }
 }
 
-/// Invokes an agent for one port attempt. The agent may edit the target workspace.
+/// Invokes an agent for one migration attempt. The agent may edit the target workspace.
 pub trait AgentInvoker {
     /// Run the task and collect the launcher result.
     fn invoke(&mut self, task: AgentTask) -> Result<AgentOutcome, AgentError>;

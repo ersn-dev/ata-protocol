@@ -1,6 +1,8 @@
 use std::{collections::BTreeMap, env, ffi::OsString, num::NonZeroU32, path::PathBuf};
 
-use ata_orchestrator::{InvocationResult, McpLaunch, Orchestrator, PortError, PortReport};
+use ata_orchestrator::{
+    InvocationResult, McpLaunch, MigrationError, MigrationReport, Orchestrator,
+};
 use ata_runtime::{CommandAgent, response};
 use ata_types::{
     api::{ApiError, ErrorCode},
@@ -28,14 +30,14 @@ pub(super) fn run(
     let mut orchestrator = Orchestrator::new(runtime.into_api(), Box::new(agent), workspace);
     let reports = match unit {
         Some(unit) => orchestrator
-            .port_unit(unit, attempts)
+            .migrate_unit(unit, attempts)
             .map(|report| vec![report]),
-        None => orchestrator.port_all(attempts),
+        None => orchestrator.migrate_all(attempts),
     };
     let reports = match reports {
         Ok(reports) => reports,
-        Err(PortError::Kernel(error)) => return Err(error),
-        Err(PortError::Agent(error)) => {
+        Err(MigrationError::Kernel(error)) => return Err(error),
+        Err(MigrationError::Agent(error)) => {
             if output.json {
                 eprintln!(
                     "{}",
@@ -108,7 +110,7 @@ fn invalid_request(message: impl Into<String>) -> ApiError {
     }
 }
 
-fn port_json(report: &PortReport) -> Value {
+fn port_json(report: &MigrationReport) -> Value {
     let attempts: Vec<_> = report
         .attempts
         .iter()
@@ -145,7 +147,7 @@ fn port_json(report: &PortReport) -> Value {
     })
 }
 
-fn show_port(report: &PortReport) {
+fn show_port(report: &MigrationReport) {
     println!(
         "{:?}: {} agent attempts",
         report.unit,

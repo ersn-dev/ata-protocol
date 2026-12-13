@@ -15,17 +15,17 @@ pub use agent::{
     InvocationResult, InvokeRequest, McpLaunch, invoke_request, parse_invoke_reply,
 };
 
-/// Automatic porting over the kernel API. Does not propose or decide.
+/// Automatic migration over the kernel API. Does not propose or decide.
 pub struct Orchestrator {
     kernel: Box<dyn KernelApi>,
     agent: Box<dyn AgentInvoker>,
     workspace: String,
 }
 
-/// The completed attempts and evidence for one `ata port` run of a unit, including a gate that failed.
+/// The completed attempts and evidence for one `ata migrate` run of a unit, including a gate that failed.
 #[derive(Debug)]
-pub struct PortReport {
-    /// The ported unit id.
+pub struct MigrationReport {
+    /// The migrated unit id.
     pub unit: String,
     /// Agent output for each attempt, in invocation order.
     pub attempts: Vec<AgentOutcome>,
@@ -35,16 +35,16 @@ pub struct PortReport {
     pub gate: GateEvent,
 }
 
-/// A failure to perform a porting operation, distinct from a committed failed gate.
+/// A failure to perform a migration operation, distinct from a committed failed gate.
 #[derive(Debug)]
-pub enum PortError {
+pub enum MigrationError {
     /// The kernel could not perform an operation.
     Kernel(ApiError),
     /// The agent could not be invoked.
     Agent(AgentError),
 }
 
-impl fmt::Display for PortError {
+impl fmt::Display for MigrationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Kernel(error) => error.fmt(f),
@@ -53,7 +53,7 @@ impl fmt::Display for PortError {
     }
 }
 
-impl Error for PortError {
+impl Error for MigrationError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Kernel(error) => Some(error),
@@ -62,13 +62,13 @@ impl Error for PortError {
     }
 }
 
-impl From<ApiError> for PortError {
+impl From<ApiError> for MigrationError {
     fn from(error: ApiError) -> Self {
         Self::Kernel(error)
     }
 }
 
-impl From<AgentError> for PortError {
+impl From<AgentError> for MigrationError {
     fn from(error: AgentError) -> Self {
         Self::Agent(error)
     }
@@ -88,12 +88,12 @@ impl Orchestrator {
         }
     }
 
-    /// Discover and port one unit. `max_attempts` must be positive.
-    pub fn port_unit(
+    /// Discover and migrate one unit. `max_attempts` must be positive.
+    pub fn migrate_unit(
         &mut self,
         unit: String,
         max_attempts: usize,
-    ) -> Result<PortReport, PortError> {
+    ) -> Result<MigrationReport, MigrationError> {
         validate_attempts(max_attempts)?;
         if !self.kernel.discover()?.units.contains(&unit) {
             return Err(ApiError {
@@ -102,17 +102,20 @@ impl Orchestrator {
             }
             .into());
         }
-        self.port_discovered(unit, max_attempts)
+        self.migrate_discovered(unit, max_attempts)
     }
 
-    /// Discover and port every unit in discovery order. `max_attempts` applies to each unit.
-    pub fn port_all(&mut self, max_attempts: usize) -> Result<Vec<PortReport>, PortError> {
+    /// Discover and migrate every unit in discovery order. `max_attempts` applies to each unit.
+    pub fn migrate_all(
+        &mut self,
+        max_attempts: usize,
+    ) -> Result<Vec<MigrationReport>, MigrationError> {
         validate_attempts(max_attempts)?;
         self.kernel
             .discover()?
             .units
             .into_iter()
-            .map(|unit| self.port_discovered(unit, max_attempts))
+            .map(|unit| self.migrate_discovered(unit, max_attempts))
             .collect()
     }
 
@@ -129,11 +132,11 @@ impl Orchestrator {
         self.kernel.baseline(request()).map(drop)
     }
 
-    fn port_discovered(
+    fn migrate_discovered(
         &mut self,
         unit: String,
         max_attempts: usize,
-    ) -> Result<PortReport, PortError> {
+    ) -> Result<MigrationReport, MigrationError> {
         let request = || UnitRequest { unit: unit.clone() };
         self.ensure_recorded(&unit)?;
         self.kernel.files(request())?;
@@ -152,7 +155,7 @@ impl Orchestrator {
             }
         }
         let gate = self.kernel.gate(request())?.event;
-        Ok(PortReport {
+        Ok(MigrationReport {
             unit,
             attempts,
             comparison: comparison.expect("positive attempt limit"),

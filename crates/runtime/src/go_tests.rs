@@ -14,7 +14,7 @@ use super::*;
 const GO_TOOL: &str = "textkit-go";
 const PYO3_TOOL: &str = "textkit-pyo3";
 const ORIGINAL_FILES: [&str; 3] = ["__init__.py", "stack.py", "words.py"];
-/// A planted slugify porting mistake (see the target fixture's package doc comment).
+/// A planted slugify migration mistake (see the target fixture's package doc comment).
 const SLUGIFY_MUTANT: &str = "mutant_m01";
 /// Pool rows kept per function, in pool order.
 const ROWS_PER_FUNCTION: usize = 12;

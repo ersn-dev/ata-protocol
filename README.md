@@ -16,7 +16,7 @@
 
 ATA is the middle layer of a code migration. **Tools** plug in on one side and supply migration knowledge: which units exist, how to build and run each side, and what to suggest for equivalence. **Agents** connect on the other side, through `ata-mcp` or a launcher, and write the target. ATA owns what neither side may decide: the scenarios and the hidden ones among them, comparison, approval, the gate, and the evidence.
 
-A tool turns one or more source runtimes into one or more target runtimes: rust-anything turns 11 languages into Rust, and X→Y is the narrowest case. An *X Anything* tool is a published tool; a project tool is the same thing for one project. A session ports to one target. Today a tool describes one source/target pair; tools covering several are planned in [#107](https://github.com/ersn-dev/ata-protocol/issues/107).
+A tool turns one or more source runtimes into one or more target runtimes: rust-anything turns 11 languages into Rust, and X→Y is the narrowest case. An *X Anything* tool is a published tool; a project tool is the same thing for one project. A session migrates to one target. Today a tool describes one source/target pair; tools covering several are planned in [#107](https://github.com/ersn-dev/ata-protocol/issues/107).
 
 - **For coding agents:** a migration loop with recorded baselines, precise mismatch evidence, and a gate whose verdict the agent cannot set or override through ATA's interfaces ([Limitations](#limitations) lists what that does not cover).
 - **For tool authors:** build your own *Go Anything* or *Java Anything* on top of ATA instead of rebuilding recording, replay, comparison, and state.
@@ -84,7 +84,7 @@ sequenceDiagram
     participant ATA
     participant Agent
     User->>ATA: ata init, discover, record
-    User->>ATA: ata port -- <agent launcher>
+    User->>ATA: ata migrate -- <agent launcher>
     loop each attempt, until a comparison has no mismatch
         ATA->>Agent: unit, workspace, MCP access
         Agent->>ATA: ata_context (findings, contract, tool hints)
@@ -99,7 +99,7 @@ sequenceDiagram
 A real gate on a deliberately wrong target, written by the repository's test launcher `ata-fake-launcher` (output abridged):
 
 ```console
-$ ata port --attempts 1 -- ata-fake-launcher --wrong
+$ ata migrate --attempts 1 -- ata-fake-launcher --wrong
 "inc": 1 agent attempts
   Attempt 1: finished
   sha256:e399166d… after-call: preserve match
@@ -131,7 +131,7 @@ You do not need a dedicated *Python-to-Node* product to migrate one Node.js serv
 
 Why a project tool at all, if an agent does the work? Because it is the measurement the agent must pass. ATA's kernel knows no languages, so the project tool says how to find units, how to build the target, and how to run each side.
 
-Keep the project tool out of the porting agent's reach. ATA does not pin all of it: `ata init` binds the tool name and side IDs, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `original_files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
+Keep the project tool out of the migrating agent's reach. ATA does not pin all of it: `ata init` binds the tool name and side IDs, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `original_files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
 
 1. **Write the project tool** (or ask your agent to) in a directory outside the target workspace and outside what the agent can write: an `ata-tool.json` that reuses a shipped driver such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/), and the scenarios to record (`ata scenarios encode` turns scenario bodies into a pool). The default `discover` and `prepare` need no script.
 2. **Bind it and record the original yourself,** before an agent starts (the first baseline of a unit is published without an approval step):
@@ -140,7 +140,7 @@ Keep the project tool out of the porting agent's reach. ATA does not pin all of 
    ata init --original notes:original --target notes:target --workspace migrated
    ata discover && ata record
    ```
-3. **Hand the migration to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the target, and calls `ata_compare` and `ata_gate` until the gate passes.
+3. **Hand the migration to an agent**, through `ata migrate -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the target, and calls `ata_compare` and `ata_gate` until the gate passes.
 4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`.
 
 The goal is to drop step 1 for common cases: ready-made operations (now shipped) and a generic command driver, so that a project tool is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
@@ -190,11 +190,11 @@ Everything specific to your tool stays inside these commands and your own code: 
 ata init --original go-anything:original --target go-anything:target --workspace migrated
 ata discover
 ata record                    # baseline from the original
-ata port -- my-agent-launcher  # agent ports each unit; ATA verifies and gates it
+ata migrate -- my-agent-launcher  # the agent migrates each unit; ATA verifies and gates it
 ata status
 ```
 
-`ata port` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
+`ata migrate` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
 
 **Current limits for tool authors:** `x-` manifest keys such as the driver's `x-env` are drafts; a tool vendors the drivers it uses and binds their files (or runs a shipped one such as `ata driver command`), with no packaging yet; a manifest describes one original/target pair. A second target is a separate session; it reuses the same baseline when its original side is identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
@@ -284,7 +284,7 @@ These results establish parts of the verification infrastructure. They do not ye
 - A finite set of scenarios cannot establish equivalence over every input; verification is only as good as its scenarios, observations, and comparison rules.
 - The runtime is not a sandbox, and the gate evidence says so (`execution_isolation: false`). Tools, drivers, checkers and the agent run as your OS user. A target-side driver or runner that reads recorded baselines from `.ata/objects` can return them as the target's observations and pass a wrong target; a runtime test demonstrates this with a dishonest driver ([STATUS.md](docs/STATUS.md)). Execution isolation is open work ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)).
 - ATA does not pin the whole project tool. The baseline binds the original side and a gate policy pins its required checkers, but `prepare`, the target driver and the rest of the target side are only recorded in the gate evidence: changing them does not fail the gate (a pinned checker's files aside). Keep the project tool where the agent cannot write.
-- The agent cannot approve anything through `ata-mcp`, but an agent with a shell as the same OS user is not stopped by ATA. It can read the local HMAC key and pinned head in the local authority directory (`~/.local/share/ata` by default), and it can run the `ata` CLI, which is the user's interface: `ata compare` there shows results for hidden scenarios that `ata-mcp` and `ata port` withhold. `ata decide` and `ata recover` require an interactive terminal; that prevents accidental approval, not a determined one.
+- The agent cannot approve anything through `ata-mcp`, but an agent with a shell as the same OS user is not stopped by ATA. It can read the local HMAC key and pinned head in the local authority directory (`~/.local/share/ata` by default), and it can run the `ata` CLI, which is the user's interface: `ata compare` there shows results for hidden scenarios that `ata-mcp` and `ata migrate` withhold. `ata decide` and `ata recover` require an interactive terminal; that prevents accidental approval, not a determined one.
 - The first baseline of a unit is published without an approval step, and an agent can record it through `ata_record`. Only replacing a baseline, or a first record after `ata recover`, waits for `ata decide`. Record the original yourself before an agent starts.
 - Hidden scenarios hide the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)) is in place.
 - Several parts of the accepted standard are not implemented yet (see the tables above and [STATUS.md](docs/STATUS.md)).
@@ -302,7 +302,7 @@ cargo build --locked --workspace
 cargo run --bin ata -- --help
 ```
 
-The build places `ata` and `ata-mcp` in `target/debug/`. `ata port` starts the `ata-mcp` next to `ata` (or the one named by `ATA_MCP`); for an MCP client of your own, add `target/debug` to `PATH` or give the client the absolute path.
+The build places `ata` and `ata-mcp` in `target/debug/`. `ata migrate` starts the `ata-mcp` next to `ata` (or the one named by `ATA_MCP`); for an MCP client of your own, add `target/debug` to `PATH` or give the client the absolute path.
 
 `ata init` enrolls the checkout in a local authority directory outside it: `$XDG_DATA_HOME/ata`, by default `~/.local/share/ata`. The signing key, pinned history head, session pin and private gate data live in its `keys/`, `heads/`, `sessions/` and `private/` directories, each under the checkout's enrollment ID (the hex SHA-256 of the canonical checkout path). A moved or cloned checkout goes through `ata recover`. If `.ata/` was deleted, `ata` refuses to start a new session at the same path and names the enrollment: restore `.ata/`, or delete that enrollment's entries to start over.
 

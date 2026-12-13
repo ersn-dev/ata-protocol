@@ -2,8 +2,8 @@
 
 mod args;
 mod driver;
+mod migrate;
 mod operation;
-mod port;
 mod scenarios;
 
 use std::{
@@ -291,13 +291,13 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
-        Command::Port {
+        Command::Migrate {
             unit,
             attempts,
             deadline_seconds,
             agent,
         } => {
-            return port::run(project, unit, attempts, deadline_seconds, agent, &output);
+            return migrate::run(project, unit, attempts, deadline_seconds, agent, &output);
         }
         Command::Operation(operation) => return operation::run(operation),
         Command::Scenarios(command) => return scenarios::run(command),

@@ -1,4 +1,4 @@
-//! The port loop using a draft tool and the fake launcher subprocess.
+//! The migration loop using a draft tool and the fake launcher subprocess.
 
 use std::{env, fs, num::NonZeroU32, path::PathBuf, process::Command};
 
@@ -80,7 +80,7 @@ fn exercise_runtime(agent: PathBuf) {
         )),
         workspace.clone(),
     );
-    let failed = wrong.port_unit("inc".into(), 1).unwrap();
+    let failed = wrong.migrate_unit("inc".into(), 1).unwrap();
     assert!(!failed.gate.passed);
     let [wrong_case, correct_case] = failed.comparison.points.as_slice() else {
         panic!("expected both baseline points")
@@ -111,7 +111,7 @@ fn exercise_runtime(agent: PathBuf) {
         )),
         workspace,
     );
-    let reports = correct.port_all(2).unwrap();
+    let reports = correct.migrate_all(2).unwrap();
     let [passed] = reports.as_slice() else {
         panic!("expected the inc target")
     };
