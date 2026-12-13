@@ -141,7 +141,7 @@ Keep the project tool out of the porting agent's reach. ATA does not pin all of 
 3. **Hand the migration to an agent**, through `ata port -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the target, and calls `ata_compare` and `ata_gate` until the gate passes.
 4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`.
 
-The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a project tool is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). If a project tool proves useful beyond one project, it grows into an *X Anything* tool.
+The goal is to drop step 1 for common cases: `ata init` with ready-made operations and a generic command driver, so that a project tool is configuration rather than code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)). A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
 
 ## Building an *X Anything* tool today
 
@@ -222,7 +222,7 @@ Contracts are approved by the user. Agents and tools may propose changes; they c
 
 ## Architecture
 
-ATA sits between two ends that can each be anything. Drivers are the connectors: a driver for a language or runtime plugs that end in, and every migration from or to it can reuse it. ATA in the middle stays the same.
+ATA sits between two ends that can each be anything. Drivers are the connectors: a driver for a language or runtime plugs that end in, and every migration from or to it can reuse it. ATA in the middle stays the same. A tool, such as an *X Anything* tool, configures ATA for a family of migrations; an agent harness connects from the other side and writes the target; ATA decides.
 
 ```mermaid
 flowchart LR
@@ -238,7 +238,8 @@ flowchart LR
         t1[Rust crate] ~~~ t2[Go service] ~~~ t3[FastAPI app] ~~~ t4[(PostgreSQL schema)]
     end
     from <==> d1 <==> core <==> d2 <==> to
-    ag([Agent · X Anything tool]) -.->|MCP · CLI| core
+    tool([Tool · X Anything]) -.->|manifest · operations| core
+    ag([Agent harness]) -.->|MCP · launcher| core
 ```
 
 The ends shown are illustrations of the design; the drivers that exist today cover Python functions and HTTP services.
