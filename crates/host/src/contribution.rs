@@ -1,4 +1,4 @@
-//! Tool contributions to `plan` and `context` (ADR-018).
+//! Tool contributions to the agent context (`context` operation, ADR-018).
 //!
 //! The command returns optional `items` (without `id` or `source`, local categories),
 //! `text` (strings) and `data` (an object in the tool's namespace). The host stamps the
@@ -29,7 +29,7 @@ pub(crate) fn check_context_size(payload: &Json) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn validate(operation: &str, payload: &Json) -> Result<(), String> {
+pub(crate) fn validate(payload: &Json) -> Result<(), String> {
     let fields = json::fields(payload, &[], &["items", "text", "data"], false)?;
     if let Some(items) = fields.get("items") {
         for (index, item) in json::list(items, "items")?.iter().enumerate() {
@@ -43,7 +43,7 @@ pub(crate) fn validate(operation: &str, payload: &Json) -> Result<(), String> {
             let category = json::text(&members["category"], "item category")?;
             if !SEVERITIES.contains(&severity) || !is_name(category) {
                 return Err(format!(
-                    "{operation} item {index}: invalid severity or category"
+                    "context item {index}: invalid severity or category"
                 ));
             }
             json::text(&members["message"], "item message")?;
@@ -61,10 +61,10 @@ pub(crate) fn validate(operation: &str, payload: &Json) -> Result<(), String> {
     if let Some(text) = fields.get("text")
         && !json::list(text, "text")?.iter().all(Json::is_string)
     {
-        return Err(format!("{operation} text entries must be strings"));
+        return Err("context text entries must be strings".into());
     }
     if fields.get("data").is_some_and(|data| !data.is_object()) {
-        return Err(format!("{operation} data must be an object"));
+        return Err("context data must be an object".into());
     }
     Ok(())
 }
@@ -150,8 +150,8 @@ fn validate_evidence(evidence: &Json) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn stamp(tool: &str, operation: &str, mut payload: Json) -> Result<Json, String> {
-    validate(operation, &payload)?;
+pub(crate) fn stamp(tool: &str, mut payload: Json) -> Result<Json, String> {
+    validate(&payload)?;
     let fields = payload.as_object_mut().expect("validated contribution");
     let array = |value| match value {
         Some(Json::Array(items)) => items,
@@ -160,15 +160,13 @@ pub(crate) fn stamp(tool: &str, operation: &str, mut payload: Json) -> Result<Js
     };
     let source = format!("tool:{tool}");
     let mut items = array(fields.remove("items"));
-    if operation == "context" {
-        items.sort_by_key(|item| {
-            SEVERITIES
-                .iter()
-                .position(|severity| item["severity"] == *severity)
-        });
-    }
+    items.sort_by_key(|item| {
+        SEVERITIES
+            .iter()
+            .position(|severity| item["severity"] == *severity)
+    });
     for (index, item) in items.iter_mut().enumerate() {
-        item["id"] = json!(format!("{source}/{operation}/{index}"));
+        item["id"] = json!(format!("{source}/context/{index}"));
         item["source"] = json!(source);
         item["category"] = json!(format!(
             "{source}/{}",

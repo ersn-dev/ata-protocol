@@ -148,4 +148,7 @@ Rules at existing block boundaries:
 - Schemas are hand-written JSON Schema; Rust types follow them, never the reverse.
 - Conformance tests are language-independent JSON fixtures.
 - The founding draft is input, not the spec; the spec changes only through accepted architecture decisions (`type:arch` issue, recorded in [`docs/decisions.md`](docs/decisions.md)).
-- Use `x-` for experimental extensions to an existing format.
+- Use `x-` for experimental extensions to an existing format. A key the kernel or the shipped
+  workflow depends on cannot stay `x-`: promote it to a first-class name or remove it.
+  Tool-specific additions use the tool's own namespaces (driver `slots`, `tool:<name>` in agent
+  context, checker names), not `x-`.

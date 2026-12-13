@@ -186,8 +186,8 @@ def strict_loads(text):
 
 
 class Session:
-    def __init__(self, root, extra_env=None):
-        env = dict(os.environ, PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1", **(extra_env or {}))
+    def __init__(self, root):
+        env = dict(os.environ, PYTHONHASHSEED="0", PYTHONDONTWRITEBYTECODE="1")
         self.stderr = tempfile.TemporaryFile()
         self.proc = subprocess.Popen(
             [sys.executable, DRIVER],
@@ -434,19 +434,6 @@ class ProtocolTest(DriverTest):
         sid = "sha256:" + "ab" * 32
         reply = self.session.request("execute", {"scenarios": [{"scenario_id": sid, "body": call("add", [1])}]})
         self.assertEqual(reply["result"]["observations"][0]["scenario_id"], sid)
-
-    def test_attempt_log_records_each_scenario_attempt(self):
-        log = os.path.join(self.tmp.name, "attempts.jsonl")
-        open(log, "w").close()
-        self.session.close()
-        self.session = Session(self.tmp.name, {"ATA_ATTEMPT_LOG": log})
-        self.addCleanup(self.session.close)
-        pid = self.initialize()["x-pid"]
-        self.execute(call("add", [1, 2]), call("no_such_export"))
-        self.execute(call("add", [1, 2]))
-        with open(log, encoding="utf-8") as f:
-            records = [strict_loads(line) for line in f]
-        self.assertEqual(records, [{"pid": pid, "scenario_id": digest(i)} for i in (0, 1, 0)])
 
 
 class CallTest(DriverTest):

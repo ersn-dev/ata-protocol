@@ -23,8 +23,6 @@ const (
 	name     = "go-dispatch"
 	version  = "0.1.0"
 	schema   = "urn:ata-protocol:schema:scenario:0"
-	// attemptLogEnv names the host-owned attempt log (drivers/python-function README).
-	attemptLogEnv = "ATA_ATTEMPT_LOG"
 )
 
 var (
@@ -307,9 +305,6 @@ func (d *driver) execute(params *node) ([]byte, error) {
 	records, failures := []byte{}, []byte{}
 	for _, item := range scenarios.items {
 		sid := item.member("scenario_id").s
-		if err := recordAttempt(sid); err != nil {
-			return nil, &rpcError{infrastructure, "attempt log: " + err.Error()}
-		}
 		out, err := d.run(sid, item.member("body"))
 		if u, ok := err.(*unrunnable); ok {
 			if len(failures) > 0 {
@@ -335,25 +330,6 @@ func (d *driver) execute(params *node) ([]byte, error) {
 	b = append(b, `],"observations":[`...)
 	b = append(b, records...)
 	return append(b, "]}"...), nil
-}
-
-// recordAttempt appends one attempt record before running a scenario, if the host asked.
-func recordAttempt(sid string) error {
-	path, ok := os.LookupEnv(attemptLogEnv)
-	if !ok {
-		return nil
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		return err
-	}
-	line := fmt.Appendf(nil, `{"pid":%d,"scenario_id":`, os.Getpid())
-	line = append(appendString(line, sid), "}\n"...)
-	_, err = f.Write(line)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
 }
 
 // run dispatches one scenario and returns its observation records in point order. An

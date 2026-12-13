@@ -99,7 +99,7 @@
       "unevaluatedProperties": false
     },
     "embeddedScenario": {
-      "$comment": "A scenario inside another document (baseline set, runner request): no schema or provenance.",
+      "$comment": "A scenario inside another document (baseline set): no schema or provenance.",
       "type": "object",
       "required": ["scenario_id", "body"],
       "properties": {

@@ -20,6 +20,7 @@ impl Fixture {
         let mut manifest =
             json::parse(include_bytes!("../../../../../tools/calc/ata-tool.json")).unwrap();
         manifest["files"]["context-doc"] = json!("context.md");
+        manifest["files"]["context-script"] = json!("context.py");
         if let Some(operation) = operation {
             manifest["operations"]["context"] = operation;
         }
@@ -56,7 +57,7 @@ fn context_modes_compose_without_replacing_ata() {
             .is_none()
     );
     fixture.write(
-        "plan.py",
+        "context.py",
         r#"
 import json, pathlib, sys
 request = json.load(sys.stdin)
@@ -85,7 +86,7 @@ print(json.dumps({'ok': result}))
 "#,
     );
     fixture.write("context.md", "bound text\n");
-    let command = |stage| json!(["python3", "plan.py", stage]);
+    let command = |stage| json!(["python3", "context.py", stage]);
     for operation in [
         json!({"mode":"default", "command":command("single")}),
         json!({"mode":"own", "command":command("single")}),
@@ -127,9 +128,9 @@ print(json.dumps({'ok': result}))
 #[test]
 fn context_rejects_failed_stages_and_forged_authority() {
     let fixture = Fixture::new();
-    let command = json!(["python3", "plan.py", "base"]);
+    let command = json!(["python3", "context.py", "base"]);
     let refine =
-        json!({"mode":"refine", "base":command, "command":["python3", "plan.py", "refine"]});
+        json!({"mode":"refine", "base":command, "command":["python3", "context.py", "refine"]});
     for (payload, error) in [
         (
             json!({"error":{"code":"blocked", "message":"no reply"}}),
@@ -150,7 +151,7 @@ fn context_rejects_failed_stages_and_forged_authority() {
     ] {
         fixture.write("reply.json", payload.to_string());
         fixture.write(
-            "plan.py",
+            "context.py",
             r#"
 import pathlib, sys
 sys.stdin.read()
@@ -165,7 +166,7 @@ else:
         assert!(err.message.contains(error), "{err:?}");
         assert!(!fixture.0.path().join("refined").exists());
     }
-    fixture.write("plan.py", "import sys\nsys.stdin.read()\nsys.exit(2)\n");
+    fixture.write("context.py", "import sys\nsys.stdin.read()\nsys.exit(2)\n");
     let err = fixture
         .context(json!({"mode":"own", "command":command}))
         .unwrap_err();
@@ -176,7 +177,7 @@ else:
 fn context_limits_canonical_bytes_before_refinement_and_after_append() {
     let fixture = Fixture::new();
     fixture.write(
-        "plan.py",
+        "context.py",
         r#"
 import json, sys
 sys.stdin.read()
@@ -185,7 +186,7 @@ print(json.dumps({'ok': {'text': ['x' * int(sys.argv[1])]}}, indent=2))
 "#,
     );
     let overhead = r#"{"text":[""]}"#.len();
-    let command = |len: usize| json!(["python3", "plan.py", len.to_string()]);
+    let command = |len: usize| json!(["python3", "context.py", len.to_string()]);
     let limit = MAX_CONTEXT_BYTES - overhead;
     let own = |len| json!({"mode":"own", "command":command(len)});
     let contribution = fixture.context(own(limit)).unwrap().unwrap();
@@ -220,10 +221,10 @@ print(json.dumps({'ok': {'text': ['x' * int(sys.argv[1])]}}, indent=2))
 fn context_rejects_malformed_observation_locations_and_advisory_evidence() {
     let fixture = Fixture::new();
     fixture.write(
-        "plan.py",
+        "context.py",
         "import pathlib, sys\nsys.stdin.read()\nprint(pathlib.Path('reply.json').read_text())\n",
     );
-    let own = json!({"mode":"own", "command":["python3", "plan.py"]});
+    let own = json!({"mode":"own", "command":["python3", "context.py"]});
     for (field, value, error) in [
         (
             "location",
@@ -288,11 +289,11 @@ fn context_rejects_malformed_observation_locations_and_advisory_evidence() {
 fn context_checks_bound_append_content_before_starting_base() {
     let fixture = Fixture::new();
     fixture.write(
-        "plan.py",
+        "context.py",
         "import pathlib, sys\nsys.stdin.read()\npathlib.Path('started').touch()\nprint('{\"ok\":{}}')\n",
     );
     let append = json!({
-        "mode":"refine", "base":["python3", "plan.py"], "append":"context.md",
+        "mode":"refine", "base":["python3", "context.py"], "append":"context.md",
     });
     let check = |error| {
         let err = fixture.context(append.clone()).unwrap_err();

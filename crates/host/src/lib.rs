@@ -20,11 +20,8 @@
 //! not builds. Their bytes are bound in the target revision. A prepared path
 //! may refer to a symlink in the workspace; these processes are not a sandbox.
 //!
-//! A tool may select one of its `components.x-runners` with `components.x-runner`
-//! (see `runner_command`); both sides then run through that runner command
-//! instead of the built-in exchange, and the runner's identity enters the
-//! original revision. Operations run in `default`, `own` or `refine` mode; a `plan` operation
-//! is available through [`Tool::plan`]; without one, planning is unavailable.
+//! The runner is this built-in loop; a tool cannot replace it. Operations run in `default`,
+//! `own` or `refine` mode.
 
 mod batch;
 mod contribution;
@@ -33,7 +30,6 @@ mod json;
 mod manifest;
 mod operation;
 mod process;
-mod runner_command;
 mod sequence;
 
 pub use process::ProcessTree;
@@ -118,15 +114,6 @@ impl Tool {
             session,
             prepared: None,
         }
-    }
-
-    /// Run the tool's `plan` operation for a unit and return its stamped contribution
-    /// (`items`, `text`, `data`) to the agent-context envelope.
-    /// The command's stdout, including the reply envelope, is limited to 1 MiB.
-    pub fn plan(&self, session: ToolSession, unit: String) -> Result<Json, SideError> {
-        let input = session.operation_input().map_err(failure)?;
-        let payload = self.0.plan(&input, &unit).map_err(failure)?;
-        contribution::stamp(&self.0.name, "plan", payload).map_err(failure)
     }
 
     /// Run the optional `context` operation against the ATA envelope and return only
@@ -410,19 +397,6 @@ fn execute(
                 ));
             }
         }
-    }
-    if let Some(runner) = &manifest.runner {
-        let invocation = runner_command::Invocation {
-            manifest,
-            runner,
-            driver,
-            bindings: &bindings,
-            side,
-            root,
-        };
-        return batch::run(scenarios, |params, decode| {
-            invocation.run(scenarios, params, decode)
-        });
     }
     let mut client = Client::start(&mut manifest.command(driver)?)?;
     client.initialize(

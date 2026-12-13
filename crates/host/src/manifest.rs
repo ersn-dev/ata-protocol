@@ -23,7 +23,6 @@ use crate::{
     ToolSession, contribution,
     json::{self, Argv},
     operation,
-    runner_command::ATTEMPT_LOG_ENV,
 };
 
 const SCHEMA: &str = "urn:ata-protocol:schema:manifest:0";
@@ -38,12 +37,9 @@ pub(crate) struct Manifest {
     canonical_digest: String,
     discover: Operation,
     prepare: Operation,
-    plan: Option<Operation>,
     context: Option<Operation>,
     pub(crate) original: Driver,
     pub(crate) target: Driver,
-    /// The selected runner; `None` runs the built-in exchange.
-    pub(crate) runner: Option<Runner>,
     checkers: BTreeMap<String, Checker>,
     files: Bindings,
     locks: Bindings,
@@ -76,20 +72,6 @@ pub(crate) struct Driver {
     /// `initialize` bindings: resolved `files` and `lock_files`; `artifacts` are added at launch.
     bindings: Json,
     env: BTreeMap<String, String>,
-    /// `x-attempt-log`: the driver appends one record per scenario attempt to the file
-    /// named by `ATA_ATTEMPT_LOG`, and a selected runner's reply is checked against it.
-    pub(crate) attempt_log: bool,
-    config_digest: String,
-}
-
-/// A runner component (`components.x-runners` entry), invoked as a command.
-pub(crate) struct Runner {
-    pub(crate) name: String,
-    pub(crate) version: String,
-    command: Argv,
-    files: BTreeSet<String>,
-    pub(crate) slots: Json,
-    pub(crate) bindings: Json,
     config_digest: String,
 }
 
@@ -154,7 +136,7 @@ impl Manifest {
         let operations = json::fields(
             &fields["operations"],
             &["discover", "prepare"],
-            &["context", "plan"],
+            &["context"],
             true,
         )?;
         let operation = |name: &str| {
@@ -166,29 +148,13 @@ impl Manifest {
         };
         let discover = operation("discover")?.expect("required operation");
         let prepare = operation("prepare")?.expect("required operation");
-        let plan = operation("plan")?;
         let context = operation("context")?;
-        let components = json::fields(
-            &fields["components"],
-            &["drivers"],
-            &["checkers", "x-runners", "x-runner"],
-            true,
-        )?;
+        let components = json::fields(&fields["components"], &["drivers"], &["checkers"], true)?;
         let checkers = components
             .get("checkers")
             .map(|entries| read_checkers(entries, &directory, &files, &locks))
             .transpose()?
             .unwrap_or_default();
-        let runner = match (components.get("x-runners"), components.get("x-runner")) {
-            (None, None) => None,
-            (Some(runners), Some(selected)) => Some(select_runner(
-                runners,
-                json::text(selected, "components.x-runner")?,
-                &directory,
-                &files,
-            )?),
-            _ => return Err("components.x-runners and components.x-runner occur together".into()),
-        };
         let drivers = json::fields(&components["drivers"], &["original", "target"], &[], true)?;
         let original = Driver::read(&drivers["original"], &directory, &files, &locks)
             .map_err(|err| format!("original driver: {err}"))?;
@@ -224,11 +190,9 @@ impl Manifest {
             directory,
             discover,
             prepare,
-            plan,
             context,
             original,
             target,
-            runner,
             checkers,
             files,
             locks,
@@ -257,18 +221,6 @@ impl Manifest {
         prepared_output(&self.compose("prepare", &self.prepare, request, check)?)
     }
 
-    /// Run the tool's `plan` operation and return its `ok` payload, which the caller stamps.
-    pub(crate) fn plan(&self, session: &Json, unit: &str) -> Result<Json, String> {
-        let operation = self
-            .plan
-            .as_ref()
-            .ok_or_else(|| format!("tool {:?} offers no plan operation", self.name))?;
-        let request = operation_request("plan", session, Some(unit));
-        self.compose("plan", operation, request, |output| {
-            contribution::validate("plan", output)
-        })
-    }
-
     pub(crate) fn context(
         &self,
         session: &ToolSession,
@@ -283,10 +235,10 @@ impl Manifest {
             json!({"operation":"context", "session":session, "unit":unit, "context":envelope});
         let payload = self.compose("context", context, request, |output| {
             contribution::check_context_size(output)?;
-            contribution::validate("context", output)
+            contribution::validate(output)
         })?;
         contribution::check_context_size(&payload)?;
-        contribution::stamp(&self.name, "context", payload).map(Some)
+        contribution::stamp(&self.name, payload).map(Some)
     }
 
     /// Run an operation in its composition mode. `check` validates the default stage's
@@ -362,38 +314,7 @@ impl Manifest {
             .command
             .command(&self.directory, &driver.search_path())?;
         command.envs(&driver.env);
-        // The attempt log belongs to one runner invocation, never to an inherited setting.
-        command.env_remove(ATTEMPT_LOG_ENV);
         Ok(command)
-    }
-
-    /// The selected runner's command, in the manifest directory. The runner launches the
-    /// driver in the runner's environment, so the driver's environment additions go here.
-    pub(crate) fn runner_command(
-        &self,
-        runner: &Runner,
-        driver: &Driver,
-    ) -> Result<Command, String> {
-        let mut command = runner
-            .command
-            .command(&self.directory, &driver.search_path())?;
-        command.envs(&driver.env);
-        Ok(command)
-    }
-
-    /// The exact argv used by built-in launches, with an absolute executable and cwd.
-    pub(crate) fn driver_launch(&self, driver: &Driver) -> Result<(Vec<String>, String), String> {
-        let command = self.command(driver)?;
-        let utf8 = |text: &std::ffi::OsStr| {
-            text.to_str()
-                .map(str::to_owned)
-                .ok_or("driver command must be UTF-8")
-        };
-        let argv = std::iter::once(command.get_program())
-            .chain(command.get_args())
-            .map(utf8)
-            .collect::<Result<_, _>>()?;
-        Ok((argv, utf8(self.directory.as_os_str())?))
     }
 
     /// The driver's `initialize` bindings, with its input artifacts resolved in the workspace.
@@ -444,16 +365,7 @@ impl Manifest {
         for key in &self.original.locks {
             original.insert(format!("lock.{key}"), byte_digest(&self.locks[key])?);
         }
-        let mut revision = json!({"format":"point/0", "driver":self.original.config_digest, "files":original, "scenario-pool":digest(pool)});
-        if let Some(runner) = &self.runner {
-            // The runner runs the original side too: its identity is part of the recording.
-            let mut files = BTreeMap::new();
-            for key in &runner.files {
-                files.insert(key.clone(), byte_digest(&self.files[key])?);
-            }
-            revision["runner"] = json!({"name":runner.name, "version":runner.version,
-                "config":runner.config_digest, "digest":json::json_digest(&json!(files))?});
-        }
+        let revision = json!({"format":"point/0", "driver":self.original.config_digest, "files":original, "scenario-pool":digest(pool)});
         json::json_digest(&revision)
     }
 
@@ -744,12 +656,6 @@ impl Driver {
         if cfg!(windows) && Command::new("").envs(&env).get_envs().count() != env.len() {
             return Err("driver x-env has duplicate case-insensitive names on Windows".into());
         }
-        let attempt_log = match fields.get("x-attempt-log") {
-            None => false,
-            Some(flag) => flag
-                .as_bool()
-                .ok_or("driver x-attempt-log must be a boolean")?,
-        };
         Ok(Self {
             name,
             version,
@@ -762,7 +668,6 @@ impl Driver {
             slots,
             bindings: json!({"files": resolved, "lock_files": resolved_locks, "artifacts": {}}),
             env,
-            attempt_log,
             config_digest: json::json_digest(json)?,
         })
     }
@@ -773,62 +678,6 @@ impl Driver {
             |path| Cow::Borrowed(OsStr::new(path)),
         )
     }
-}
-
-impl Runner {
-    fn read(name: &str, json: &Json, directory: &Path, files: &Bindings) -> Result<Self, String> {
-        let fields = json::fields(
-            json,
-            &["version", "command", "files"],
-            &["slots", "inputs"],
-            true,
-        )?;
-        if !is_name(name) {
-            return Err("invalid runner name".into());
-        }
-        require_empty(fields.get("inputs"), "runner inputs")?;
-        let version = json::text(&fields["version"], "runner version")?.to_owned();
-        let (bound, resolved) = component_files(&fields["files"], files, "runner")?;
-        let command = Argv::read(
-            &fields["command"],
-            directory,
-            bound.iter().map(|key| &files[key]),
-        )?;
-        let slots = fields.get("slots").cloned().unwrap_or_else(|| json!({}));
-        if !slots.is_object() {
-            return Err("runner slots must be an object".into());
-        }
-        Ok(Self {
-            name: name.to_owned(),
-            version,
-            command,
-            files: bound,
-            slots,
-            bindings: json!({"files": resolved, "lock_files": {}, "artifacts": {}}),
-            config_digest: json::json_digest(json)?,
-        })
-    }
-}
-
-/// Validate every runner entry, but keep only the selected one: unselected runners never run.
-fn select_runner(
-    runners: &Json,
-    selected: &str,
-    directory: &Path,
-    files: &Bindings,
-) -> Result<Runner, String> {
-    let mut chosen = None;
-    for (name, entry) in runners
-        .as_object()
-        .ok_or("components.x-runners must be an object")?
-    {
-        let runner = Runner::read(name, entry, directory, files)
-            .map_err(|err| format!("runner {name:?}: {err}"))?;
-        if name == selected {
-            chosen = Some(runner);
-        }
-    }
-    chosen.ok_or_else(|| format!("selected runner {selected:?} is not in components.x-runners"))
 }
 
 impl Checker {

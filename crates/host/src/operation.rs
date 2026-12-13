@@ -190,18 +190,5 @@ mod tests {
             );
             assert!(dead_soon(&pid), "descendant {pid} survived overflow");
         }
-
-        #[test]
-        fn oversized_runner_reply_fails_at_the_runner_cap() {
-            let limit = crate::runner_command::MAX_REPLY_BYTES;
-            assert_eq!(limit, 16 * 1024 * 1024);
-            let script = format!("{HOLDER} head -c {} /dev/zero; wait", limit + 1);
-            let (result, pid, _) = launch(&script, Duration::from_secs(20), limit);
-            assert_eq!(
-                result.unwrap_err(),
-                format!("discover: command reply exceeds {limit} bytes")
-            );
-            assert!(dead_soon(&pid), "descendant {pid} survived overflow");
-        }
     }
 }

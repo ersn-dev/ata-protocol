@@ -13,7 +13,7 @@ A tool is a logical unit defined by a manifest, not a single process. Its compon
 
 | Channel | Transport | Purpose |
 | --- | --- | --- |
-| Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, context contributions, planning, and runner / checker invocations. Requires no JSON-RPC server or SDK. |
+| Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, context contributions, and checker invocations. Requires no JSON-RPC server or SDK. |
 | Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by the runner for scenario execution (`batch` or `sequence`). This is runner–driver traffic, not kernel-to-tool traffic. |
 | Agent front-end | MCP (Model Context Protocol) | Exposes read-only context (`ata_context`) and non-deciding migration operations to AI agents. Workflows may also call the public kernel and runtime APIs directly. |
 
@@ -30,11 +30,10 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `schema` | Must be `"urn:ata-protocol:schema:manifest:0"`. |
 | `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
-| `operations` | Required `discover` and `prepare`; optional `context`, `plan`. Each entry declares its composition `mode` and how it runs. |
+| `operations` | Required `discover` and `prepare`; optional `context`. Each entry declares its composition `mode` and how it runs. |
 | `components.drivers` | How to execute scenarios on `original` and `target`: at most one entry per side, with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields. |
 | `components.checkers` | Named component entries for additional checks. A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `original_files` | Optional map from binding names to project-relative paths of the original source files that make up the baseline revision. |
-| `components.x-runners`, `components.x-runner` | Experimental: named execution implementations that replace the host's built-in runner, and the key of the selected one; specify both or neither. Not part of the stable tool model. |
 | `files`, `lock_files` | Maps from binding names to paths. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring at most one final LF or CRLF. Use the exact same resolved executable for the check and subsequent calls. |
 
@@ -53,6 +52,7 @@ Entries under `components` carry `version`, `command`, `files`, optional `inputs
 
 - Tool, component, slot, and binding names must match the whole pattern `^[a-z0-9][a-z0-9._-]*$`.
 - Versioned object envelopes permit `x-` extension members using the same name pattern after `x-` (`^x-[a-z0-9][a-z0-9._-]*$`). Named maps (such as `files` or `components.checkers`) contain entries, not extension metadata. Extensions confer no authority.
+- `x-` marks an experimental extension: there is no compatibility promise, and other implementations may ignore it. A member that the kernel or the shipped workflow depends on cannot stay `x-`; it is either promoted to a first-class name or removed. Tool-specific additions use the tool's own namespaces (driver `slots`, `tool:<name>` in agent context, checker names), not `x-`. Two members still await promotion: the manifest's `x-scenario-pools`, which the host reads to find each unit's pool, and the driver's `x-env`, which changes the driver's execution environment and is therefore bound in its side's revision through the driver entry.
 - Program data uses the canonical value encoding defined in ADR-015, not plain configuration JSON.
 - Readers must reject duplicate JSON object members and must support the ADR-015 nesting depth floor inside envelopes.
 
@@ -98,19 +98,18 @@ An operation belongs to the protocol only when something outside the tool must i
 | `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. An IDL is a separate optional tool artifact (ADR-017). |
 | `prepare` | Required | `{"artifacts":{...}}` mapping binding names to paths relative to `session.workspace`. Must name every prepared output used for execution or evidence. Optional `target_artifact` designates a key from `artifacts` for the target executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
 | `context` | Optional | A contribution to the ATA agent context envelope in the contribution shape below. |
-| `plan` | Optional | Proposal contributions in the contribution shape below. There is no standard strategy or plan language. |
 
 **Operation invariants:**
 - Omitted optional operations are unavailable; ATA agent context does not depend on a tool providing a `context` operation.
 - Before starting requested work, refuse missing or incompatible requirements explicitly and name what is unsupported; there is no generic fallback that makes an unsupported migration appear supported.
 - Discovery does not require drivers.
 - Cutover (rebinding callers to the target) is a tool-owned step after the gate, outside ATA; there is no operation for it.
-- Run only the selected runner (or experimental `x-runner`), and do not skip configured inputs or checks the work calls for.
+- Execute scenarios only through the host's built-in runner and the configured drivers, and do not skip configured inputs or checks the work calls for.
 - Before use, validate prepared outputs and reject ambiguous artifact resolution; bind what actually runs.
 
-### 3.4 Tool Contributions (`context`, `plan`)
+### 3.4 Tool Contributions (`context`)
 
-- `context` and `plan` commands receive the ordinary operation request; `context` also receives `unit` and `context` (the read-only `urn:ata-protocol:schema:agent-context:0` envelope). A `refine` command additionally receives `default_output`.
+- `context` commands receive the ordinary operation request plus `unit` and `context` (the read-only `urn:ata-protocol:schema:agent-context:0` envelope). A `refine` command additionally receives `default_output`.
 - All modes return `{"ok":{...}}` using the same contribution shape:
   - Optional `items`: envelope items without `id` or `source`, using local category names; each entry has `severity` (`error`, `warning`, or `info`), `category`, and `message`.
   - Optional `text`: an array of strings.
@@ -123,23 +122,18 @@ An operation belongs to the protocol only when something outside the tool must i
 
 ## 4. Runner and Driver Protocol (ADR-002, ADR-018)
 
-### 4.1 Runner Invocation and Framing
+### 4.1 The Runner
 
-The runner is the host's built-in execution loop that launches drivers; an experimental `components.x-runners` entry replaces it with a command, which receives the request below. The host invokes the runner once per side and scenario selection, using the one-shot operation command framing and failure rules (Section 3.1). The kernel supplies the frozen ordered `{scenario_id, body}` list and receives the reply; the kernel does not supply execution configuration.
+The runner is the host's built-in execution loop that launches drivers. It is part of the host, not a tool component, and a tool cannot replace it. The host runs it once per side and scenario selection. The kernel supplies the frozen ordered `{scenario_id, body}` list and receives the reply; the kernel does not supply execution configuration.
 
-- **Runner request:**
-  - `schema`: `"urn:ata-protocol:schema:runner-request:0"`
-  - `side`: `"original"` or `"target"`
-  - `scenarios`: ordered array of `{scenario_id, body}`
-  - `slots` and `bindings`: the runner's configured slots and resolved bindings
-  - `driver`: `{name, version, execution, command, cwd, root, slots, bindings}`, where `command` is the resolved argument vector (with absolute executable), `cwd` is an absolute path, and `root`, `slots`, and `bindings` are for driver initialization. The runner runs `command` directly in `cwd` and the session environment.
-- **Runner reply:** `{"ok":{"observations":[...],"failures":[...]}}` or a command error.
+- **Execution:** The runner launches the side's driver (Section 4.2), checks its negotiation (Section 4.4), and sends each assigned scenario to the driver exactly once by construction: one `execute` carrying the whole selection under `batch`, or one `begin` and one `step` per step under `sequence`. It never retries a scenario. What a driver does inside a call is outside this guarantee (Section 5.3).
+- **Runner reply:** `{observations, failures}` collected from the driver.
   - Observations use the canonical format in ADR-016.
   - Each failure entry is `{scenario_id, reason}` with no observations for that scenario.
   - Reject replies containing unassigned or repeated failure IDs, or any failure accompanied by observations for the same scenario.
-  - A failed runner invocation leaves all its assigned observation points `not-run` ([Verification](verification.md)).
+  - A failed runner invocation (the driver cannot start, negotiation fails, or a call fails) leaves all its assigned observation points `not-run` ([Verification](verification.md)).
   - A valid reply covers every assigned scenario, but is not itself a completeness claim: every planned point of an assigned scenario without a usable record in that reply is `missing` (carrying the failure reason when the reply reports that scenario as failed).
-- **Confidentiality:** Runner requests must exclude baselines, expectations, hidden arm labels, pool provenance, and comparison policy.
+- **Confidentiality:** Driver requests carry only scenario ids and bodies; they must exclude baselines, expectations, hidden arm labels, pool provenance, and comparison policy.
 
 ### 4.2 Driver JSON-RPC 2.0 Transport
 
@@ -194,7 +188,7 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 - A checker's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its components.checkers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a checker whose command, slots, inputs, extensions or files changed cannot satisfy a check approved for the old one.
 - Bind evidence by side:
   - **Target evidence** binds the canonical manifest and **every** named `files` and `lock_files` entry, not only those belonging to currently selected components, plus the prepared artifacts it used.
-  - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, the selected runner's entry and `files` (the runner also runs the original side), and the scenario pool. It never binds the canonical manifest digest or any target-side binding, so editing target-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
+  - **A baseline** binds only original-side inputs: the original driver entry as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, and the scenario pool. It never binds the canonical manifest digest or any target-side binding, so editing target-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
 - Binding names project as follows:
   - File bindings: `file.<key>`
   - Lock file bindings: `lock.<key>`
@@ -204,7 +198,7 @@ Composition is resolved per tool and per session from that tool's manifest. Each
 - A named migration contract file's byte digest never replaces the approved contract's canonical digest.
 - Refuse binding name collisions and unresolved references before process launch or, for prepared artifacts, before use.
 - Any binding that changes during collection invalidates that run; any binding that changes later invalidates the evidence that depended on it.
-- Bindings identify required inputs; they do not by themselves prove that an unconfined runner actually executed them, loaded them, or avoided hidden retries.
+- Bindings identify required inputs; they do not by themselves prove that an unconfined runner or driver actually executed them, loaded them, or avoided hidden retries. The built-in runner sends each scenario once (Section 4.1); a retry inside a driver is a documented gap ([State and Trust](state-and-trust.md#8-trust-boundaries-and-security-assumptions-adr-019)).
 
 ---
 

@@ -179,8 +179,7 @@ impl Client {
     }
 }
 
-/// Check a driver's `initialize` result against the manifest's driver entry. The built-in
-/// exchange and the runner command boundary (on the result a runner forwards) share it.
+/// Check a driver's `initialize` result against the manifest's driver entry.
 pub(crate) fn negotiation(
     result: &Json,
     name: &str,
