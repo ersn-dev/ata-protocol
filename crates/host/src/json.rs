@@ -127,8 +127,17 @@ enum Argument {
     File(PathBuf),
 }
 
+enum Executable {
+    /// A bare name, searched on `PATH`.
+    Name(String),
+    /// A bound file.
+    File(PathBuf),
+    /// The reserved executable `ata`: the host itself (tool protocol §2.4).
+    Host,
+}
+
 pub(crate) struct Argv {
-    executable: Argument,
+    executable: Executable,
     arguments: Vec<Argument>,
 }
 
@@ -149,15 +158,20 @@ impl Argv {
         let bound = |path: &Path| files.clone().any(|file| file == path);
         let file_argument = |arg: &str, path: PathBuf| {
             if bound(&path) {
-                Ok(Argument::File(path))
+                Ok(path)
             } else {
                 Err(format!("command path {arg:?} has no file binding"))
             }
         };
-        let executable = if has_slash {
-            file_argument(executable, manifest_path(directory, executable)?)?
+        let executable = if executable == crate::host_command::NAME {
+            Executable::Host
+        } else if has_slash {
+            Executable::File(file_argument(
+                executable,
+                manifest_path(directory, executable)?,
+            )?)
         } else {
-            Argument::Text(executable.to_owned())
+            Executable::Name(executable.to_owned())
         };
         let arguments = arguments
             .iter()
@@ -169,7 +183,7 @@ impl Argv {
                 // A non-option argument with a path separator must name a bound file; a bare
                 // argument is a file only when it equals a bound file's manifest-relative path.
                 if !arg.starts_with('-') && arg.contains(['/', '\\']) {
-                    return file_argument(arg, manifest_path(directory, arg)?);
+                    return file_argument(arg, manifest_path(directory, arg)?).map(Argument::File);
                 }
                 if portable(arg, false)
                     && let Some(path) = files.clone().find(|path| {
@@ -188,16 +202,35 @@ impl Argv {
         })
     }
 
-    pub(crate) fn command(&self, directory: &Path, search: &OsStr) -> Result<Command, String> {
+    /// Whether the executable is the host itself.
+    pub(crate) fn names_host(&self) -> bool {
+        matches!(self.executable, Executable::Host)
+    }
+
+    /// The process for this command. `host` is the host executable, required only when the
+    /// command names the host; `search` is never consulted for it.
+    pub(crate) fn command(
+        &self,
+        directory: &Path,
+        search: &OsStr,
+        host: Option<&Path>,
+    ) -> Result<Command, String> {
         let mut command = match &self.executable {
-            Argument::File(path) if executable(path) => Command::new(path),
-            Argument::File(path) => {
+            Executable::Host => {
+                let path = host.ok_or("host command without a host executable")?;
+                if !path.is_file() {
+                    return Err(format!("host executable {} is missing", path.display()));
+                }
+                Command::new(path)
+            }
+            Executable::File(path) if executable(path) => Command::new(path),
+            Executable::File(path) => {
                 return Err(format!(
                     "command executable {} is not executable",
                     path.display()
                 ));
             }
-            Argument::Text(name) => Command::new(search_path(name, search)?),
+            Executable::Name(name) => Command::new(search_path(name, search)?),
         };
         for argument in &self.arguments {
             match argument {

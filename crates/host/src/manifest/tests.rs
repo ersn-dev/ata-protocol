@@ -5,6 +5,8 @@ use ata_types::scenario::Scenario;
 
 mod checkers;
 mod context;
+#[cfg(unix)]
+mod host_command;
 
 #[test]
 fn draft_manifests_reject_invalid_commands_names_and_observations() {

@@ -26,6 +26,7 @@
 mod batch;
 mod contribution;
 mod driver;
+mod host_command;
 mod json;
 mod manifest;
 mod operation;
