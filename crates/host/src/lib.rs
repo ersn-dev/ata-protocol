@@ -55,6 +55,18 @@ use crate::{
 /// Filename of an installed tool manifest.
 pub const MANIFEST_FILE: &str = "ata-tool.json";
 
+/// Resolve a bare executable name on `search` the way the host resolves a command's executable
+/// (tool protocol §2.4): only absolute entries, only directly executable files.
+pub fn search_path(name: &str, search: &std::ffi::OsStr) -> Result<PathBuf, String> {
+    json::search_path(name, search)
+}
+
+/// Check a portable relative path without `..` segments (tool protocol §2.4), as slot and reply
+/// paths must be, and return it as a relative native path.
+pub fn portable_path(path: &str) -> Result<PathBuf, String> {
+    json::reply_path(path)
+}
+
 /// A validated tool manifest, ready to bind to session sides.
 pub struct Tool(Arc<Manifest>);
 

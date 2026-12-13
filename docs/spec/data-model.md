@@ -86,11 +86,12 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 
 ### 2.3 Observation Components & `result`
 
-- **Standard component names:** `result`, `args_after`, `stdout`. Additional components use `x-<name>` (`^x-[a-z0-9][a-z0-9._-]*$`).
+- **Standard component names:** `result`, `args_after`, `stdout`, `stderr`, `exit_code`, `files`. Additional components use `x-<name>` (`^x-[a-z0-9][a-z0-9._-]*$`).
 - All components hold canonical values **except** `result`, which is an object holding **exactly one** of:
   - `ok`: a canonical value, or
   - `error`: an object with required `kind` (`"error"` by default, or `x-<name>` when configured by a tool or profile for semantic/trap distinctions) and optional string `message` and `native` fields (`absent` is distinct from empty `""`). `native` holds the readable runtime error type or class name; whether `native` and `message` are compared is controlled by the migration contract (§4.1).
 - `args_after` records post-step argument state; `stdout` records program output (never driver transport output).
+- `stderr` records the program's diagnostic output as `$bytes`, `exit_code` its process exit status as an `int`, and `files` the declared output files it left as a `$map` from each declared relative path (a string) to the file's `$bytes`. Their capture rules are defined by the command observation profile (§2.7).
 - An empty capture (such as `""` or `[]`) is a valid value; a missing capture is not. A program error can be observed as `result.error`, whereas a capture or execution infrastructure failure is not a program result.
 
 ### 2.4 Scenario Identity & Producer Provenance
@@ -129,6 +130,29 @@ A single-call function driver implements this normative profile on top of `scena
   - **Call-wide JSON-RPC `error`:** transport/framing errors, invalid JSON or request envelope, invalid `initialize`/`execute`/`shutdown` params, session-state errors, infrastructure/load failures, or unrecoverable runtime/process crashes.
   - **Per-scenario `failures` entry (`{scenario_id, reason}`, zero observations for that scenario):** malformed scenario body or call input shape, undecodable ADR-015 input or unsupported component, unknown or non-callable `fn` export, pre-call argument-binding failure, or an unrepresentable component value requested by any declared point.
   - **Observed `result.error`:** the callable was invoked and raised/returned a program error. All declared components (`args_after`, `stdout`, `x-kwargs-after`) are still captured and emitted.
+
+### 2.7 Command Observation Profile
+
+- **Conformance:** [command/cases.json](../../conformance/command/cases.json)
+
+A command driver runs a program once per step and observes it from outside the process. It implements this normative profile on top of `scenario:0` and either `ata-driver-batch/0` or `ata-driver-sequence/0` ([tool-protocol.md](tool-protocol.md) §4); the runner offers the protocol of the manifest's declared `execution`.
+
+- **Scenario body:** One or more steps, each with `action: "run"` and a required `input` holding an ADR-015 `$map` with string keys: required `"args"` (a list of strings), optional `"stdin"` (`$bytes`, empty when omitted), optional `"env"` (a `$map` from variable names to string values), and no other keys. Points may follow any step. The program and run directory are driver configuration, so scenario inputs carry no host paths.
+- **Program:** The driver launches the configured program directly, without a shell, with the step's `args` appended to the configured argument vector. It writes `stdin` to the program and closes it.
+- **Run directory:** Each scenario starts in a fresh, empty working directory that the driver creates and removes after the scenario. The scenario's steps share it, so a file one step writes is visible to later steps; nothing carries over between scenarios.
+- **Environment:** The program starts with an empty environment, then the configured variables, then the step's `env`; a step variable replaces a configured one of the same name. Nothing is inherited from the driver or host, so the environment is part of the scenario and the driver configuration. A variable name is nonempty and contains no `=` or NUL; no name or value contains NUL.
+- **Configuration:** Driver `slots` ([tool-protocol.md](tool-protocol.md) §5.1) hold the profile's settings. Paths in them follow the portable path rules of [tool-protocol.md](tool-protocol.md) §2.4 without `..` segments:
+  - `program` (required): the nonempty argument vector prefix. Each element is a string passed verbatim, or `{"path": "<relative path>"}` naming an existing file under the driver's `root` (the project root on the original side, the target workspace on the target side), passed as its absolute path. A string first element is a bare executable name resolved as in tool-protocol §2.4 and must not contain `/`; a path element names the executable by path. Batch files are not launched.
+  - `env` (optional): an object of string variables set for every step.
+  - `output_files` (optional): distinct relative paths in the run directory, in the order `files` reports them.
+  - `timeout_seconds` (optional): a positive integer bounding each step's wall-clock time; the driver documents its default.
+- **Observation components** (each describes the step the point follows):
+  - `stdout`, `stderr`: `$bytes` of the unnormalized bytes the program wrote to that stream (`{"$bytes": ""}` when empty).
+  - `exit_code`: the exit status as an `int`: the POSIX exit status, or the Windows exit code as an unsigned 32-bit integer.
+  - `files`: a `$map` from each declared output path that is a regular file after the step, in declaration order, to its `$bytes`. A declared path that does not exist is omitted, so `{"$map": []}` records that the program wrote none.
+- **Scenario failure vs. RPC error:**
+  - **Per-scenario `failures` entry** (`failure` under `ata-driver-sequence/0`): a step or input outside this profile, a component outside this profile, a step that exceeds its timeout, a program that ends without an exit status (for example, terminated by a POSIX signal), a declared output path that exists but is not a regular file, or a capture exceeding a documented driver bound.
+  - **Call-wide JSON-RPC `error`:** invalid `initialize` parameters or slots (including a program that cannot be resolved), a run directory that cannot be created, or a program that cannot be started.
 
 ## 3. Optional Neutral Interface Description (IDL) (ADR-005, ADR-017)
 
@@ -220,7 +244,7 @@ Contract selectors and kernel comparison diagnostics share one whole-string path
 Grammar and segment rules:
 
 1. **Point root:** Every selector starts with `<point>:$`, where `<point>` matches `[a-z0-9][a-z0-9._-]*`.
-2. **Component segment:** Optional `.<component>` selects a declared component (`result`, `args_after`, `stdout`, or an `x-...` component name). An `x-` component name is read whole, including dots, up to `[`, `{`, or end-of-string.
+2. **Component segment:** Optional `.<component>` selects a declared component (`result`, `args_after`, `stdout`, `stderr`, `exit_code`, `files`, or an `x-...` component name). An `x-` component name is read whole, including dots, up to `[`, `{`, or end-of-string.
 3. **Result branch segments:** Under `.result`, `.ok` or `.error` selects the branch; `.kind`, `.native`, or `.message` may follow `.error`.
 4. **Value traversal segments:** Within a canonical value, only two segment forms are allowed:
    - `[n]` — zero-based list index in canonical decimal (`0` or `[1-9][0-9]*`, no leading zeros, no exponent) with `0 <= n <= 2^53 - 1`. Larger indices are malformed selectors.

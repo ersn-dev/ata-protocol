@@ -100,14 +100,51 @@ An unsupported situation is an explicit error, never a silent fallback:
 ### 4. Drivers
 
 A driver executes scenarios on one side and reports observations, over JSON-RPC 2.0 on
-stdin/stdout. Reuse one of the drivers in [`drivers/`](../drivers/):
+stdin/stdout. Reuse the driver built into `ata` or one of the drivers in [`drivers/`](../drivers/):
 
 | Driver | Executes | Execution |
 | --- | --- | --- |
+| `command` (`["ata", "driver", "command"]`) | Programs in any language, run once per step: stdout, stderr, exit code, declared output files | `batch` or `sequence` |
 | [`python-function`](../drivers/python-function/) | Python callables: results, errors, mutated arguments, stdout | `batch` |
 | [`http-sequence`](../drivers/http-sequence/) | Stateful HTTP services in any language: status, headers, body | `sequence` |
 
-Reference a driver from the manifest by path and bind its files; `slots` configure it:
+**The `command` driver.** `ata driver command` ships inside `ata`, so a manifest names it as a host command and copies
+or binds no driver file; evidence binds the `ata` executable instead. It runs the program
+directly, without a shell, once per scenario step, and implements the
+[command observation profile](../docs/spec/data-model.md#27-command-observation-profile):
+
+```json
+"original": {
+  "name": "command", "version": "0.1.0", "execution": "batch",
+  "command": ["ata", "driver", "command"], "files": [],
+  "slots": {
+    "program": ["python3", {"path": "src/greet.py"}],
+    "output_files": ["greeting.txt"],
+    "observations": ["stdout", "stderr", "exit_code", "files"]
+  }
+},
+"target": {
+  "name": "command", "version": "0.1.0", "execution": "sequence",
+  "command": ["ata", "driver", "command"], "files": [],
+  "slots": {"program": [{"path": "bin/greet"}], "output_files": ["greeting.txt"], "observations": ["stdout", "stderr", "exit_code", "files"]}
+}
+```
+
+| Slot | Meaning |
+| --- | --- |
+| `program` | Required argument vector prefix. A string passes verbatim, and a first string is an executable name looked up on `PATH`. `{"path": "…"}` names a file relative to the side's root, the project on the original side and the target workspace on the target side. |
+| `env` | Variables set for every step. The program sees only these and the step's `env`; nothing is inherited, so `PATH` or `HOME` are unset unless declared. |
+| `output_files` | Paths relative to the run directory whose contents `files` reports after each step. A path that does not exist is left out. |
+| `timeout_seconds` | Per-step limit, 10 by default. A step that exceeds it fails its scenario. |
+
+Each step is `{"action": "run", "input": {"$map": [["args", […]], ["stdin", {"$bytes": "…"}], ["env", {"$map": [["NAME", "value"]]}]]}}`;
+`stdin` and `env` are optional. A scenario's steps share a fresh, empty working directory, so
+one step can read what an earlier step wrote; the next scenario starts empty. The target's
+program is whatever `prepare` builds or names in the workspace. A whole `batch` must finish
+within the host's 30-second driver call limit, so use `sequence` for long pools or slow
+programs.
+
+Reference any other driver from the manifest by path and bind its files; `slots` configure it:
 
 ```json
 "original": {

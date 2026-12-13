@@ -1,6 +1,7 @@
 //! Command-line front end to the embedded migration kernel.
 
 mod args;
+mod driver;
 mod operation;
 mod port;
 mod scenarios;
@@ -300,6 +301,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         }
         Command::Operation(operation) => return operation::run(operation),
         Command::Scenarios(command) => return scenarios::run(command),
+        Command::Driver { name } => return Ok(driver::run(name)),
     }
     Ok(true)
 }
