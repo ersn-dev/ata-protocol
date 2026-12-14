@@ -17,6 +17,26 @@ A tool is a logical unit defined by a manifest, not a single process. Its compon
 | Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by the runner for scenario execution (`batch` or `sequence`). This is runner–driver traffic, not kernel-to-tool traffic. |
 | Agent front-end | MCP (Model Context Protocol) | Exposes read-only context (`ata_context`) and non-deciding migration operations to AI agents. Workflows may also call the public kernel and runtime APIs directly. |
 
+### 1.1 Extension Points
+
+This section is informative: it indexes, for tool authors, where a tool may use a built-in default or bring its own program. The sections it links are normative.
+
+| Point | Built in | Bring your own | Contract |
+| --- | --- | --- | --- |
+| Units | `ata operation discover`: the units of `scenario_pools` | `discover` command | §2.1, §3.3 |
+| Target build | `ata operation prepare`, configured by `slots.build`, `slots.artifacts` and `slots.target_artifact` | `prepare` command per target | §2.1, §3.3 |
+| Execution, each side | `ata driver command`: one program per scenario step (data-model §2.7) | driver in any language, `batch` or `sequence` | §4 |
+| Value conversion inside a driver | the driver's default codec | `value_codec` slot | §5.1 |
+| Scenarios | `ata scenarios encode` | any producer that writes a scenario pool (ADR-026) | §2.1 |
+| Comparison | exact; per-unit differences only through a user-approved contract | driver-reported error kinds (`x-` names) | [Verification](verification.md), [Data Model](data-model.md) |
+| Additional checks | — | checkers in a target section, required by the user's gate policy | §2.1, [Verification](verification.md) |
+| Agent context | ATA's envelope through `ata_context` | `context` operation that adds a contribution | §3.4, §6 |
+| Agent connection | `ata-mcp` | launcher started by the orchestrator | §6.2, §6.3 |
+
+Fixed by ATA, never replaceable by a tool: the runner (§4.1), the hidden partition of scenarios, comparison and contract approval, the gate, and the evidence and history (state-and-trust).
+
+Reserved for a later version: several sources per manifest (§2.1). `x-` members, the driver's `x-env` and `x-` execution shapes included, are experimental (§2.3).
+
 ---
 
 ## 2. Tool Manifest (ADR-018, ADR-025)

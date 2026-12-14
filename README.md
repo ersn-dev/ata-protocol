@@ -151,6 +151,25 @@ For common cases step 1 is configuration, not code ([#38](https://github.com/ers
 
 A tool is a directory with an `ata-tool.json` manifest and the commands it names. It does not import ATA or link against its Rust code: every operation is a command that reads one JSON request on stdin and writes one JSON reply on stdout. [`tools/textkit-pyo3`](tools/textkit-pyo3/) is a complete example that verifies rust-anything's PyO3 port of a Python module.
 
+### What your tool can change
+
+Every step of a migration has a built-in default in ATA. Your tool keeps it, configures it in its manifest, or brings its own program for it, written in any language. Your tool never changes how ATA verifies: the hidden scenarios, the comparison the user approved, and the gate stay with ATA.
+
+| To… | Built in | Bring your own |
+|---|---|---|
+| list the units to migrate | list them in `scenario_pools` | a `discover` command |
+| build the target | a build command in `slots.build` | a `prepare` command |
+| run the original or the target | `ata driver command`, which runs a program per scenario step | a driver in any language |
+| write scenarios | `ata scenarios encode` | any program that writes a scenario pool |
+| compare results | exact equality; the user approves differences per unit in a contract | drivers that report errors as shared `x-` kinds |
+| add checks to the gate | — | a checker that the user's gate policy requires |
+| tell the agent about a unit | ATA's findings, read through `ata_context` | a `context` command that adds your hints |
+| connect an agent | `ata-mcp` | a launcher that `ata migrate` starts |
+
+Planned: several sources per tool and `ata init --manifest` for a manifest that is not installed ([#120](https://github.com/ersn-dev/ata-protocol/issues/120)), a comparison per source and target ([#95](https://github.com/ersn-dev/ata-protocol/issues/95)), commands your tool offers the agent, and launchers installed like tools ([#122](https://github.com/ersn-dev/ata-protocol/issues/122)). The exact contract of each point is in [tool-protocol §1.1](docs/spec/tool-protocol.md#11-extension-points).
+
+The steps below build a tool end to end.
+
 **1. Describe the source and its targets in a manifest.** One manifest declares one source (the original) and one or more targets: how to find units, how to build each target, and how to execute the source and each target. The sketch below is abridged; a real manifest also binds its files and scenario inputs, as in `textkit-pyo3`.
 
 ```json
@@ -200,7 +219,7 @@ ata status
 
 `ata migrate` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`.
 
-**Current limits for tool authors:** `x-` manifest keys such as the driver's `x-env` are drafts; a tool vendors the drivers it uses and binds their files (or runs a shipped one such as `ata driver command`), with no packaging yet; a manifest describes one original/target pair. A second target is a separate session; it reuses the same baseline when its original side is identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
+**Current limits for tool authors:** `x-` manifest keys such as the driver's `x-env` are drafts; a tool vendors the drivers it uses and binds their files (or runs a shipped one such as `ata driver command`), with no packaging yet; a manifest declares one source. A second target is a separate session; it reuses the same baseline when its original side is identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
 ## Migration contracts
 
@@ -254,16 +273,7 @@ Inside, ATA separates reusable migration infrastructure from a closed verificati
 
 The kernel works with scenarios, observations, migration contracts, and evidence; it knows nothing about Python, Rust, HTTP, or any migration strategy. "Closed" refers to its authority, not to the visibility of its source.
 
-| Extension point | Today | Planned |
-|---|---|---|
-| `discover`, `prepare` | Required; ATA ships defaults (`ata operation discover`, `ata operation prepare`), or the tool supplies the command | — |
-| `context` | Optional; its hints reach the agent through `ata_context` | — |
-| Drivers (one per side) | Required; reusable by path | Vendored layout and path-independent references ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)) |
-| Runner | Built into the host; not replaceable ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)) | — |
-| Checkers | Optional; a gate policy requires each by `{name, digest}`, listed by `ata checkers` | — |
-| Scenario generators | Not supported; static scenario pools | Contract recorded, reopened when a pool cannot cover a case ([#74](https://github.com/ersn-dev/ata-protocol/issues/74)) |
-
-`diagnose` and `switch` were removed from the protocol ([#67](https://github.com/ersn-dev/ata-protocol/issues/67)): switching over to the target is the tool's own step after the gate.
+What a tool can change at each step, built in or with its own program, is listed under [What your tool can change](#what-your-tool-can-change).
 
 See [ADR-023](docs/decisions.md#adr-023) and [ADR-024](docs/decisions.md#adr-024) for the decisions behind this split, and the [specification](docs/spec/) for the standard that independent implementations can follow without Rust.
 
