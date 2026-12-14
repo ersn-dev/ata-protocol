@@ -164,7 +164,7 @@ impl Manifest {
             .map(|value| bindings(value, Some(&directory)))
             .transpose()?
             .unwrap_or_default();
-        let operations = json::fields(&fields["operations"], &["discover"], &["context"], true)?;
+        let operations = json::fields(&fields["operations"], &["discover"], &["context"], false)?;
         let operation = |name: &str| {
             operations
                 .get(name)

@@ -30,7 +30,7 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `schema` | Must be `"urn:ata-protocol:schema:manifest:0"`. |
 | `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
-| `operations` | Required `discover`; optional `context`. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). `prepare` belongs to each target (below). |
+| `operations` | Required `discover`; optional `context`; no other members, `x-` names included. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). `prepare` belongs to each target (below). |
 | `sources` | Required map from the source name the tool declares to that source's section (below); exactly one entry in this version. |
 | `targets` | Required map from each target name the tool declares to that target's section (below); at least one entry. |
 | `original_files` | Optional map from binding names to project-relative paths of the original source files that make up the baseline revision. |

@@ -697,8 +697,8 @@ fn side_identities_name_the_source_and_the_target() {
 }
 
 #[test]
-fn diagnose_and_switch_are_not_operations() {
-    for operation in ["diagnose", "switch"] {
+fn only_declared_operations_are_accepted() {
+    for operation in ["diagnose", "switch", "x-analyze"] {
         let (_temp, tool) = inc_fixture(|manifest| {
             manifest["operations"][operation] =
                 json!({"mode": "own", "command": ["python3", "operation.py", operation]});
