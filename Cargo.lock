@@ -163,7 +163,7 @@ name = "ata-store-fs"
 version = "0.0.0"
 dependencies = [
  "ata-types",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "rustix",
 ]
 
