@@ -20,7 +20,7 @@ tempfile = "3"
 
 [dev-dependencies]
 ata-testkit = { path = "../testkit" }
-jiff = { version = "0.2", default-features = false, features = ["std"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

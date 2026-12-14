@@ -13,7 +13,7 @@ ata-kernel = { path = "../kernel" }
 ata-orchestrator = { path = "../orchestrator" }
 ata-store-fs = { path = "../store-fs" }
 ata-types = { path = "../types" }
-jiff = { version = "0.2", default-features = false, features = ["std"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 ata-testkit = { path = "../testkit" }
