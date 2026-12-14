@@ -17,8 +17,8 @@ fn a_file_reference_keeps_the_baseline_when_the_file_moves() {
     let revision = |driver: &str, command: Json| {
         let (temp, tool) = inc_fixture(|manifest| {
             manifest["files"]["driver"] = json!(driver);
-            for side in ["original", "target"] {
-                manifest["components"]["drivers"][side]["command"] = command.clone();
+            for driver in ["/sources/original/driver", "/targets/target/driver"] {
+                manifest.pointer_mut(driver).unwrap()["command"] = command.clone();
             }
         });
         // `inc_fixture` writes each file's name as its bytes: keep the driver's bytes as it moves.
@@ -43,7 +43,7 @@ fn a_file_reference_keeps_the_baseline_when_the_file_moves() {
 #[test]
 fn only_the_target_driver_references_prepared_artifacts() {
     let (_temp, tool) = inc_fixture(|manifest| {
-        let original = &mut manifest["components"]["drivers"]["original"];
+        let original = &mut manifest["sources"]["original"]["driver"];
         original["command"] = json!([{"artifact": "lib"}]);
         original["inputs"] = json!({"artifacts": ["lib"]});
     });
@@ -54,7 +54,7 @@ fn only_the_target_driver_references_prepared_artifacts() {
     );
 
     let (_temp, tool) = inc_fixture(|manifest| {
-        manifest["components"]["checkers"] = json!({"lint": {
+        manifest["targets"]["target"]["checkers"] = json!({"lint": {
             "version": "1", "command": [{"artifact": "lib"}], "files": ["driver"],
             "inputs": {"artifacts": ["lib"]},
         }});
@@ -63,7 +63,7 @@ fn only_the_target_driver_references_prepared_artifacts() {
     assert!(err.contains("only the target driver"), "{err}");
 
     let (_temp, tool) = inc_fixture(|manifest| {
-        manifest["components"]["drivers"]["target"]["command"] = json!([{"artifact": "lib"}]);
+        manifest["targets"]["target"]["driver"]["command"] = json!([{"artifact": "lib"}]);
     });
     let err = tool.err().expect("artifact outside the driver inputs");
     assert!(err.contains("names no input artifact"), "{err}");
@@ -74,8 +74,9 @@ fn an_artifact_driver_is_launched_directly_and_bound_around_the_run() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
     let (temp, tool) = inc_fixture(|manifest| {
         manifest["files"]["prepare"] = json!("prepare.py");
-        manifest["operations"]["prepare"]["command"] = json!(["python3", {"file": "prepare"}]);
-        let target = &mut manifest["components"]["drivers"]["target"];
+        manifest["targets"]["target"]["prepare"]["command"] =
+            json!(["python3", {"file": "prepare"}]);
+        let target = &mut manifest["targets"]["target"]["driver"];
         target["command"] = json!([{"artifact": "driver"}]);
         target["inputs"] = json!({"artifacts": ["driver"]});
     });
@@ -119,8 +120,7 @@ fn an_artifact_driver_is_launched_directly_and_bound_around_the_run() {
     let mut target = tool.target(ToolSession {
         root: root.clone(),
         workspace,
-        original: "original".into(),
-        target: "python".into(),
+        target: "target".into(),
     });
     let mut run = || {
         let revision = target.prepare("inc".into()).map_err(|err| err.message)?;

@@ -9,14 +9,11 @@ const signature = (value) => isString(value) && /^hmac-sha256:[0-9a-f]{64}(?![\s
 const isPathPart = (part) => part !== '' && part !== '..' && !/[\\:\u0000/]/u.test(part);
 
 function session(record) {
-  fields(record, ['schema', 'project_id', 'original', 'target', 'workspace']);
+  fields(record, ['schema', 'project_id', 'tool', 'target', 'workspace']);
   requireThat(record.schema === sessionVersion && isString(record.project_id)
     && /^[a-f0-9]{32}(?![\s\S])/u.test(record.project_id), 'invalid session identity');
-  for (const side of [record.original, record.target]) {
-    fields(side, ['tool', 'side']);
-    requireThat(Object.values(side).every((value) => isString(value) && value !== '.' && isPathPart(value)),
-      'invalid tool/side selector');
-  }
+  requireThat([record.tool, record.target].every((value) => isString(value)
+    && /^[a-z0-9][a-z0-9._-]*(?![\s\S])/u.test(value)), 'invalid tool or target name');
   requireThat(isString(record.workspace), 'invalid workspace path');
   const parts = record.workspace.split('/');
   requireThat(parts.every(isPathPart) && parts.find((part) => part !== '.') !== '.ata', 'invalid workspace path');

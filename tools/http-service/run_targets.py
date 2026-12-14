@@ -41,11 +41,18 @@ EXPECTED = {
 }
 
 
+def driver_entry(side):
+    """The manifest's driver entry for the `original` side (source) or the `target` side."""
+    if side == "original":
+        return next(iter(MANIFEST["sources"].values()))["driver"]
+    return next(iter(MANIFEST["targets"].values()))["driver"]
+
+
 class DriverClient:
     """A minimal runner side of `ata-driver-sequence/0`."""
 
     def __init__(self, side, root, slots):
-        env = {**os.environ, **MANIFEST["components"]["drivers"][side].get("x-env", {})}
+        env = {**os.environ, **driver_entry(side).get("x-env", {})}
         self.process = subprocess.Popen(
             [sys.executable, DRIVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env
         )
@@ -90,7 +97,7 @@ class DriverClient:
 
 
 def run_side(side, root):
-    slots = MANIFEST["components"]["drivers"][side]["slots"]
+    slots = driver_entry(side)["slots"]
     client = DriverClient(side, root, slots)
     try:
         return {sid: client.run(sid, body) for sid, body in

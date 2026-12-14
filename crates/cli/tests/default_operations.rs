@@ -71,21 +71,8 @@ impl Session {
         self.project.path().join("migrated")
     }
 
-    fn start(&self, tool: &str, side: &str) -> Value {
-        let original = format!("{tool}:original");
-        let target = format!("{tool}:{side}");
-        self.json(
-            &[
-                "init",
-                "--original",
-                &original,
-                "--target",
-                &target,
-                "--workspace",
-                "migrated",
-            ],
-            0,
-        );
+    fn start(&self, tool: &str) -> Value {
+        self.json(&["init", "--tool", tool, "--workspace", "migrated"], 0);
         let discovered = self.json(&["discover"], 0);
         self.json(&["record"], 0);
         fs::create_dir_all(self.workspace()).unwrap();
@@ -150,14 +137,17 @@ fn ad_hoc_tool(directory: &Path) {
   "name": "ad-hoc",
   "version": "0.1.0",
   "operations": {{
-    "discover": {{"mode": "default", "command": ["ata", "operation", "discover"]}},
+    "discover": {{"mode": "default", "command": ["ata", "operation", "discover"]}}
+  }},
+  "sources": {{"python": {{"driver": {}}}}},
+  "targets": {{"python": {{
     "prepare": {{"mode": "default", "command": ["ata", "operation", "prepare"],
       "slots": {{
         "build": ["python3", "-c", "import shutil; shutil.copyfile('draft.py', 'subject.py')"],
         "artifacts": {{"subject": "subject.py"}}
-      }}}}
-  }},
-  "components": {{"drivers": {{"original": {}, "target": {}}}}},
+      }}}},
+    "driver": {}
+  }}}},
   "files": {{"driver": "driver.py", "codec": "codecs/default.py", "pool": "pool.jsonl"}},
   "original_files": {{"subject": "src/subject.py"}},
   "scenario_pools": {{"inc": "pool"}}
@@ -173,7 +163,7 @@ fn ad_hoc_tool_with_default_operations_and_a_build_step_gates() {
     let tools = tempfile::tempdir().unwrap();
     ad_hoc_tool(&tools.path().join("ad-hoc"));
     let session = Session::new(fake_project(INC_PROGRAM), tools.path().to_owned());
-    let discovered = session.start("ad-hoc", "python");
+    let discovered = session.start("ad-hoc");
     assert_eq!(discovered["units"], parse_strict(r#"["inc"]"#).unwrap());
 
     // Nothing to build from yet: the default prepare reports the failed build step.
@@ -217,7 +207,7 @@ fn repository_tool_without_operation_scripts_gates() {
     )
     .unwrap();
     let session = Session::new(project, repository().join("tools"));
-    let discovered = session.start("calendar", "python");
+    let discovered = session.start("calendar");
     assert_eq!(
         discovered["units"],
         parse_strict(r#"["calendar"]"#).unwrap()

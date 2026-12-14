@@ -13,10 +13,8 @@
     {
       "argv": [
         "init",
-        "--original",
-        "inc-fixture:original",
-        "--target",
-        "inc-fixture:target",
+        "--tool",
+        "inc-fixture",
         "--workspace",
         "migrated",
         "--json"
@@ -24,17 +22,11 @@
       "exit": 0,
       "json": {
         "session": {
-          "original": {
-            "tool": "inc-fixture",
-            "side": "original"
-          },
+          "tool": "inc-fixture",
+          "target": "target",
           "workspace": "migrated",
           "project_id": "$project_id",
-          "schema": "urn:ata-protocol:schema:session:1",
-          "target": {
-            "tool": "inc-fixture",
-            "side": "target"
-          }
+          "schema": "urn:ata-protocol:schema:session:1"
         }
       }
     },

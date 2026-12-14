@@ -369,16 +369,17 @@
     "initRequest": {
       "type": "object",
       "required": [
-        "original",
+        "tool",
         "target",
         "workspace"
       ],
       "properties": {
-        "original": {
-          "$ref": "urn:ata-protocol:schema:session:1#/$defs/side"
+        "tool": {
+          "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
         },
         "target": {
-          "$ref": "urn:ata-protocol:schema:session:1#/$defs/side"
+          "description": "A target the tool's manifest declares; the front end resolves it before the kernel initializes the session.",
+          "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
         },
         "workspace": {
           "type": "string"

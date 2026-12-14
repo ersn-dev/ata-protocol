@@ -70,7 +70,7 @@ fn manifest_schema_admits_file_references_everywhere_and_artifacts_in_drivers_on
         validator.is_valid(&manifest)
     };
     let operation = "/operations/discover/command";
-    let driver = "/components/drivers/target/command";
+    let driver = "/targets/python/driver/command";
     assert!(with(operation, json!(["python3", {"file": "discover"}])));
     assert!(with(
         driver,

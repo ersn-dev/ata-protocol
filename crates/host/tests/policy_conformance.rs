@@ -95,42 +95,39 @@ fn checker_identity_conformance_vectors() {
             "files": files_map,
             "lock_files": locks_map,
             "operations": {
-                "discover": {"mode": "own", "command": ["python3", "stub.py"]},
-                "prepare": {"mode": "own", "command": ["python3", "stub.py"]}
+                "discover": {"mode": "own", "command": ["python3", "stub.py"]}
             },
-            "components": {
-                "drivers": {
-                    "original": {
-                        "name": "stub-orig",
-                        "version": "1",
-                        "execution": "batch",
-                        "command": ["python3", "stub.py"],
-                        "files": ["stub"],
-                        "slots": {"observations": ["result"]}
-                    },
-                    "target": {
-                        "name": "stub-target",
-                        "version": "1",
-                        "execution": "batch",
-                        "command": ["python3", "stub.py"],
-                        "files": ["stub"],
-                        "slots": {"observations": ["result"]}
-                    }
+            "sources": {"original": {"driver": {
+                "name": "stub-orig",
+                "version": "1",
+                "execution": "batch",
+                "command": ["python3", "stub.py"],
+                "files": ["stub"],
+                "slots": {"observations": ["result"]}
+            }}},
+            "targets": {"target": {
+                "prepare": {"mode": "own", "command": ["python3", "stub.py"]},
+                "driver": {
+                    "name": "stub-target",
+                    "version": "1",
+                    "execution": "batch",
+                    "command": ["python3", "stub.py"],
+                    "files": ["stub"],
+                    "slots": {"observations": ["result"]}
                 },
                 "checkers": checkers_map
-            },
+            }},
             "scenario_pools": {"unit": "pool"}
         });
 
         let manifest_path = dir.path().join(MANIFEST_FILE);
         fs::write(&manifest_path, manifest.to_string()).unwrap();
 
-        let tool = Tool::load(manifest_path, "policy-conformance".into())
+        let tool = Tool::load(manifest_path, "policy-conformance".into(), None)
             .unwrap_or_else(|err| panic!("{name}: Tool::load failed: {}", err.message));
         let session = ToolSession {
             root: dir.path().canonicalize().unwrap(),
             workspace: workspace.canonicalize().unwrap(),
-            original: "original".into(),
             target: "target".into(),
         };
         let ids = tool

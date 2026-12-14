@@ -10,7 +10,7 @@ use sha2::Sha256;
 
 use crate::api::{ApiError, ErrorCode};
 use crate::json::{canonical_json, digest, is_digest, parse_strict};
-use crate::sides::is_identifier;
+use crate::scenario::is_name;
 use crate::value::MAX_SAFE_INT;
 
 mod log;
@@ -18,16 +18,6 @@ pub use log::*;
 
 /// Session document schema id.
 pub const SESSION_SCHEMA: &str = "urn:ata-protocol:schema:session:1";
-
-/// One session side: the installed tool that serves it and the side's opaque ID.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct SideBinding {
-    /// Installed tool whose manifest serves this side.
-    pub tool: String,
-    /// Opaque side ID pinned at enrollment; never compared to a fixed value.
-    pub side: String,
-}
 
 /// Persistent configuration and project identity.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -37,10 +27,10 @@ pub struct Session {
     pub schema: String,
     /// Random project id, 32 lowercase hexadecimal digits.
     pub project_id: String,
-    /// Original side binding.
-    pub original: SideBinding,
-    /// Target side binding; a session pins exactly one target.
-    pub target: SideBinding,
+    /// Installed tool whose manifest serves both sides.
+    pub tool: String,
+    /// One of the target names the tool's manifest declares; a session pins exactly one.
+    pub target: String,
     /// Target workspace: a slash-separated directory relative to the project root.
     pub workspace: String,
 }
@@ -60,15 +50,8 @@ impl FromStr for Session {
         require(value.schema == SESSION_SCHEMA, "unknown session schema")?;
         require(hex(&value.project_id, 32), "invalid project id")?;
         require(
-            [
-                &value.original.tool,
-                &value.original.side,
-                &value.target.tool,
-                &value.target.side,
-            ]
-            .into_iter()
-            .all(|name| is_identifier(name)),
-            "invalid tool or side identifier",
+            is_name(&value.tool) && is_name(&value.target),
+            "invalid tool or target name",
         )?;
         require(
             !value.workspace.contains(['\\', ':', '\0'])
@@ -448,8 +431,8 @@ pub trait StoreTransaction {
     /// Generate a project id and key, and persist the session.
     fn initialize(
         &mut self,
-        original: SideBinding,
-        target: SideBinding,
+        tool: String,
+        target: String,
         workspace: String,
     ) -> Result<Session, ApiError>;
     /// Read an immutable object by its expected `sha256:` digest.

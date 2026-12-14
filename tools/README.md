@@ -15,7 +15,7 @@ scenario pool and a value codec, with no operation scripts. The
 
 | Part | ATA ships | You **must** write | You **may** | **Never** |
 | --- | --- | --- | --- | --- |
-| `discover` | `ata operation discover`: the units of `scenario_pools` | — | An `own` or `refine` command, e.g. to refuse a target | Bypass the kernel's unit record |
+| `discover` | `ata operation discover`: the units of `scenario_pools` | — | An `own` or `refine` command, e.g. to refuse a target the manifest cannot filter | Bypass the kernel's unit record |
 | `prepare` | `ata operation prepare`: an optional build step, then binds the declared artifacts | — | An `own` or `refine` command: per-unit outputs, code or bridge generation | Execute an unbound file |
 | Scenario pool | `ata scenarios encode`: canonical encoding and `scenario_id`s | The scenario bodies: steps and observation points | Produce scenarios from fuzzers, existing tests or captures | Partition into visible and hidden |
 | Driver | `python-function` (batch) and `http-sequence` (sequence) in [`drivers/`](../drivers/), referenced by path | One, if neither fits (e.g. another language) | Reuse a driver or write one | Use a non-protocol execution shape |
@@ -49,13 +49,24 @@ own in any language; each reads one JSON request on stdin and writes one JSON re
 | Member | Today |
 | --- | --- |
 | `schema`, `name`, `version` | `"urn:ata-protocol:schema:manifest:0"`, a lowercase name, any version string |
-| `operations.discover`, `operations.prepare` | Required: the default `{"mode": "default", "command": ["ata", "operation", "discover"]}` (or `"prepare"`), or your own `{"mode": "own", "command": [...]}`; optional `slots` configure the command |
+| `operations.discover` | Required: the default `{"mode": "default", "command": ["ata", "operation", "discover"]}`, or your own `{"mode": "own", "command": [...]}`; optional `slots` configure the command |
 | `operations.context` | Optional, see step 6 |
-| `components.drivers.original`, `components.drivers.target` | Required: how each side executes scenarios |
-| `components.checkers` | Optional: extra checks a gate policy can require |
-| `files`, `lock_files` | Every file that affects execution or evidence, by binding name |
+| `sources.<S>.driver` | Required, exactly one source: the name `S` and the driver that executes the original's scenarios |
+| `targets.<R>.prepare` | Required per target: the `prepare` operation, same shape as `discover` (`"prepare"` in the default command) |
+| `targets.<R>.driver` | Required per target: the driver that executes the target's scenarios |
+| `targets.<R>.checkers` | Optional: extra checks a gate policy can require |
+| `targets.<R>.files`, `targets.<R>.lock_files` | Optional: bindings only this target uses; a key must not repeat a top-level key |
+| `targets.<R>.sources` | Optional: the sources this target accepts, each `{}`; omitted, every declared source |
+| `files`, `lock_files` | Every shared file that affects execution or evidence, by binding name |
 | `scenario_pools` | Unit → binding name of its scenario pool |
 | `original_files` | original source files that make up the baseline revision |
+
+A tool declares one source (the original side) and one or more targets (the migration targets it
+can build). `ata init --tool T --target R` selects the target `R`; without `--target`, the only
+declared target is used, and a tool with several targets refuses and names them. ATA never
+interprets these names, it only checks them against the manifest. A target's entries may use
+top-level bindings and its own; a top-level entry, including the source's driver, uses top-level
+bindings only. The sections of targets that a session does not select take no part in it.
 
 The original driver's entry and the `files` and `lock_files` it uses, `original_files`, and
 the scenario pool are hashed into the baseline's revision. Editing one later makes the baseline
@@ -84,8 +95,9 @@ command name found on `PATH`.
 
 Write your own command (`own`, or `refine` to rewrite the default's reply) when the defaults do
 not fit: to refuse a target, or to name different files per unit. Its request carries
-`session`: absolute `root` (project) and `workspace` (target workspace) paths and the side IDs
-chosen at `ata init`, plus the entry's `slots`; `prepare` also receives the `unit`.
+`session`: absolute `root` (project) and `workspace` (target workspace) paths and `target`, the
+declared target name chosen at `ata init`, plus the entry's `slots`; `prepare` also receives the
+`unit`.
 
 ```python
 # discover.py: reply with the units, or refuse explicitly
@@ -115,19 +127,26 @@ directly, without a shell, once per scenario step, and implements the
 [command observation profile](../docs/spec/data-model.md#27-command-observation-profile):
 
 ```json
-"original": {
-  "name": "command", "version": "0.1.0", "execution": "batch",
-  "command": ["ata", "driver", "command"], "files": [],
-  "slots": {
-    "program": ["python3", {"path": "src/greet.py"}],
-    "output_files": ["greeting.txt"],
-    "observations": ["stdout", "stderr", "exit_code", "files"]
-  }
+"sources": {
+  "python": {"driver": {
+    "name": "command", "version": "0.1.0", "execution": "batch",
+    "command": ["ata", "driver", "command"], "files": [],
+    "slots": {
+      "program": ["python3", {"path": "src/greet.py"}],
+      "output_files": ["greeting.txt"],
+      "observations": ["stdout", "stderr", "exit_code", "files"]
+    }
+  }}
 },
-"target": {
-  "name": "command", "version": "0.1.0", "execution": "sequence",
-  "command": ["ata", "driver", "command"], "files": [],
-  "slots": {"program": [{"path": "bin/greet"}], "output_files": ["greeting.txt"], "observations": ["stdout", "stderr", "exit_code", "files"]}
+"targets": {
+  "go": {
+    "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"]},
+    "driver": {
+      "name": "command", "version": "0.1.0", "execution": "sequence",
+      "command": ["ata", "driver", "command"], "files": [],
+      "slots": {"program": [{"path": "bin/greet"}], "output_files": ["greeting.txt"], "observations": ["stdout", "stderr", "exit_code", "files"]}
+    }
+  }
 }
 ```
 
@@ -149,11 +168,13 @@ Vendor the driver inside your tool directory, bind each of its files, and name t
 file in `command` by its binding key; `slots` configure it:
 
 ```json
-"original": {
-  "name": "python-function", "version": "0.1.0", "execution": "batch",
-  "command": ["python3", {"file": "python-function"}],
-  "files": ["python-function", "default-codec"],
-  "slots": {"module": "calc", "import_root": "src", "observations": ["result", "args_after", "stdout", "x-kwargs-after"]}
+"sources": {
+  "python": {"driver": {
+    "name": "python-function", "version": "0.1.0", "execution": "batch",
+    "command": ["python3", {"file": "python-function"}],
+    "files": ["python-function", "default-codec"],
+    "slots": {"module": "calc", "import_root": "src", "observations": ["result", "args_after", "stdout", "x-kwargs-after"]}
+  }}
 }
 ```
 
@@ -225,7 +246,7 @@ scenario, naming the line.
 
 - `operations.context`: add hints to the context the agent reads through `ata_context`. Your
   contribution is stamped with your tool's name and cannot change ATA's own findings.
-- `components.checkers`: an extra check, such as a type checker, that runs at the gate when the
+- `targets.<R>.checkers`: an extra check, such as a type checker, that runs at the gate when the
   user's gate policy requires it. The policy pins the checker's identity digest, which covers
   its manifest entry and files, so changing either needs a new policy revision.
 
@@ -235,12 +256,13 @@ None of these can approve a migration contract, mark a unit verified, or overrid
 
 ```sh
 export ATA_TOOL_PATH=/path/to/my-tool          # or install under ~/.config/ata/tools/my-tool/
-ata init --original my-tool:original --target my-tool:target --workspace migrated
+ata init --tool my-tool --target go --workspace migrated   # --target may be omitted for a single target
 ata discover && ata record
 ```
 
-`ATA_TOOL_PATH` may name a tool directory directly or a directory of tools. The part after `:`
-is the side ID your operations receive; side IDs are opaque, so any name works on either side.
+`ATA_TOOL_PATH` may name a tool directory directly or a directory of tools. `--target` names a
+target declared in `targets`; your operations receive it as `session.target`, resolved even when
+you omit the flag.
 
 ## Tools in this repository
 

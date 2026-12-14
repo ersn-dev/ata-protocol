@@ -549,7 +549,7 @@ impl Kernel {
 impl KernelApi for Kernel {
     fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError> {
         let mut tx = self.store.lock()?;
-        let session = tx.initialize(request.original, request.target, request.workspace)?;
+        let session = tx.initialize(request.tool, request.target, request.workspace)?;
         Ok(InitResponse { session })
     }
 

@@ -14,7 +14,7 @@ use std::{
 use ata_runtime::response;
 use ata_types::{
     api::{
-        ApiError, DecideRequest, ErrorCode, InitRequest, ProposalRequest, ProposeContractRequest,
+        ApiError, DecideRequest, ErrorCode, ProposalRequest, ProposeContractRequest,
         ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
@@ -50,18 +50,11 @@ fn execute(args: Args) -> Result<bool, ApiError> {
     let output = Output { json };
     match command {
         Command::Init {
-            original,
+            tool,
             target,
             workspace,
         } => {
-            let runtime = ata_runtime::init(
-                project,
-                InitRequest {
-                    original,
-                    target,
-                    workspace,
-                },
-            )?;
+            let runtime = ata_runtime::init(project, tool, target, workspace)?;
             output.emit(
                 || response::init(runtime.session()),
                 || {

@@ -67,7 +67,7 @@ function readPolicy(text) {
 }
 
 // Tool Protocol §5.3: checker identity digest over canonical JSON of
-// {"entry": <components.checkers entry as declared>, "files": {<key>: sha256(raw bytes)}}
+// {"entry": <the target's checkers entry as declared>, "files": {<key>: sha256(raw bytes)}}
 // where `files` covers only the keys listed in `entry.files`.
 function computeCheckerIdentity(entry, files) {
   const normalizedEntry = plain(parse(JSON.stringify(entry)));

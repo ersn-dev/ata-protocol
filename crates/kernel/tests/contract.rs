@@ -70,14 +70,14 @@ impl StoreTransaction for Transaction {
 
     fn initialize(
         &mut self,
-        original: SideBinding,
-        target: SideBinding,
+        tool: String,
+        target: String,
         workspace: String,
     ) -> Result<Session, ApiError> {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: "1".repeat(32),
-            original,
+            tool,
             target,
             workspace,
         };
@@ -275,7 +275,7 @@ impl OriginalSide for FakeOriginal {
         SideIdentity {
             tool: "test".into(),
             version: "1".into(),
-            side: "original".into(),
+            name: "original".into(),
             observations: Vec::new(),
         }
     }
@@ -357,7 +357,7 @@ impl TargetSide for Target {
         SideIdentity {
             tool: "test".into(),
             version: "1".into(),
-            side: "target".into(),
+            name: "target".into(),
             observations: vec!["result".into()],
         }
     }
@@ -581,14 +581,8 @@ impl Harness {
         harness
             .kernel
             .init(InitRequest {
-                original: SideBinding {
-                    tool: "test".into(),
-                    side: "original".into(),
-                },
-                target: SideBinding {
-                    tool: "test".into(),
-                    side: "target".into(),
-                },
+                tool: "test".into(),
+                target: "target".into(),
                 workspace: "migrated".into(),
             })
             .unwrap();

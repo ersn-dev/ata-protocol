@@ -9,18 +9,11 @@
         "python3",
         "discover.py"
       ]
-    },
-    "prepare": {
-      "mode": "own",
-      "command": [
-        "python3",
-        "prepare.py"
-      ]
     }
   },
-  "components": {
-    "drivers": {
-      "original": {
+  "sources": {
+    "python": {
+      "driver": {
         "name": "python-function",
         "version": "0.1.0",
         "execution": "batch",
@@ -48,8 +41,19 @@
           "PYTHONDONTWRITEBYTECODE": "1",
           "PYTHONPATH": "deps"
         }
+      }
+    }
+  },
+  "targets": {
+    "python": {
+      "prepare": {
+        "mode": "own",
+        "command": [
+          "python3",
+          "prepare.py"
+        ]
       },
-      "target": {
+      "driver": {
         "name": "python-function",
         "version": "0.1.0",
         "execution": "batch",
@@ -77,12 +81,14 @@
           "PYTHONDONTWRITEBYTECODE": "1",
           "PYTHONPATH": "deps"
         }
+      },
+      "files": {
+        "prepare": "prepare.py"
       }
     }
   },
   "files": {
     "discover": "discover.py",
-    "prepare": "prepare.py",
     "python-function": "../../drivers/python-function/driver.py",
     "default-codec": "../../drivers/python-function/codecs/default.py",
     "shared-dep": "deps/shared_dep.py",

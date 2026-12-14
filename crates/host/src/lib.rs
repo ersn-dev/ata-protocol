@@ -7,6 +7,12 @@
 //! failures; the kernel never sees steps or the execution shape. No IDL is synthesized:
 //! discovery returns the tool's opaque unit ids.
 //!
+//! A manifest declares one source and named targets; a tool binds to one target at load,
+//! whose section (`prepare`, `driver`, `checkers`, own `files` and `lock_files`) joins the
+//! top level. ATA only checks that the names are declared, never interprets them. Target
+//! evidence binds the manifest view (the manifest with `targets` reduced to the session
+//! target) and its visible files, so editing another target leaves it valid.
+//!
 //! Tool manifests use `scenario_pools` (unit to input JSONL file binding),
 //! `original_files` (file bindings relative to the session root) and `x-env`
 //! (driver environment additions). The host checks the common `observations`
@@ -77,9 +83,7 @@ pub struct ToolSession {
     pub root: PathBuf,
     /// Absolute target workspace path.
     pub workspace: PathBuf,
-    /// Selected original side identifier.
-    pub original: String,
-    /// Selected target identity, including unsupported discovery candidates.
+    /// The session's target name, pinned at `init`; one the manifest declares.
     pub target: String,
 }
 
@@ -103,16 +107,22 @@ struct Prepared {
 }
 
 impl Tool {
-    /// Read a manifest at an installed path and validate its name.
-    pub fn load(path: PathBuf, name: String) -> Result<Self, SideError> {
+    /// Read a manifest at an installed path, validate its name and resolve its target: `None`
+    /// selects the only declared target; a named target must be declared and accept the
+    /// manifest's source. ATA never interprets source or target names.
+    pub fn load(path: PathBuf, name: String, target: Option<&str>) -> Result<Self, SideError> {
         let path = std::path::absolute(path).map_err(|err| failure(err.to_string()))?;
-        let manifest = Manifest::read(path.clone(), &name)
+        let manifest = Manifest::read(path.clone(), &name, target)
             .map_err(|err| failure(format!("{}: {err}", path.display())))?;
         Ok(Self(Arc::new(manifest)))
     }
 
-    /// Bind the manifest's original side to the session's opaque original side ID. Like the
-    /// target side ID, it is never compared with a literal (tool protocol §3.1).
+    /// The resolved target name.
+    pub fn target_name(&self) -> &str {
+        &self.0.target_name
+    }
+
+    /// Bind the manifest's source driver to the session as the original side.
     pub fn original(&self, session: ToolSession) -> ToolOriginal {
         ToolOriginal {
             manifest: Arc::clone(&self.0),
@@ -120,8 +130,7 @@ impl Tool {
         }
     }
 
-    /// Bind the manifest's target driver to the session's selected target identity.
-    /// Discovery, not side binding, decides which target identities are supported.
+    /// Bind the resolved target section's driver, `prepare` and checkers to the session.
     pub fn target(&self, session: ToolSession) -> ToolTarget {
         ToolTarget {
             manifest: Arc::clone(&self.0),
@@ -149,14 +158,14 @@ impl ToolSession {
         Ok(
             serde_json::json!({"root":self.root.to_str().ok_or("session root must be UTF-8")?,
             "workspace":self.workspace.to_str().ok_or("session workspace must be UTF-8")?,
-            "original":self.original,"target":self.target}),
+            "target":self.target}),
         )
     }
 }
 
 impl OriginalSide for ToolOriginal {
     fn identity(&self) -> SideIdentity {
-        identity(&self.manifest, &self.session.original, Vec::new())
+        identity(&self.manifest, &self.manifest.source_name, Vec::new())
     }
 
     fn discover(&mut self) -> Result<Vec<String>, SideError> {
@@ -218,7 +227,7 @@ impl TargetSide for ToolTarget {
     fn identity(&self) -> SideIdentity {
         identity(
             &self.manifest,
-            &self.session.target,
+            &self.manifest.target_name,
             self.manifest.target.observations.clone(),
         )
     }
@@ -439,11 +448,11 @@ fn failure(message: impl Into<String>) -> SideError {
     }
 }
 
-fn identity(manifest: &Manifest, side: &str, observations: Vec<String>) -> SideIdentity {
+fn identity(manifest: &Manifest, name: &str, observations: Vec<String>) -> SideIdentity {
     SideIdentity {
         tool: manifest.name.clone(),
         version: manifest.version.clone(),
-        side: side.to_owned(),
+        name: name.to_owned(),
         observations,
     }
 }

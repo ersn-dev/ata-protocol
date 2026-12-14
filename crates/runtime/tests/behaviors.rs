@@ -20,10 +20,11 @@ use ata_types::{
     contract::Category,
     json::{parse_strict, serde_json::Value as Json, serde_json::json},
     sides::TargetSide as _,
-    state::{SideBinding, Store},
+    state::Store,
 };
 
 const TOOL: &str = "behaviors";
+const TARGET: &str = "python";
 const UNITS: [&str; 2] = ["behaviors", "behaviors-hidden"];
 
 fn checkout() -> PathBuf {
@@ -89,34 +90,26 @@ impl Fixture {
         }
     }
 
-    fn bindings() -> (SideBinding, SideBinding) {
-        let binding = |side: &str| SideBinding {
-            tool: TOOL.into(),
-            side: side.into(),
-        };
-        (binding("original"), binding("python"))
-    }
-
     fn store(&self) -> FsStore {
         FsStore::with_key_dir(self.root.clone(), self.key.clone())
     }
 
-    fn open_kernel(&self, target_side: &str) -> Kernel {
-        let original = SideBinding {
-            tool: TOOL.into(),
-            side: "original".into(),
-        };
-        let target = SideBinding {
-            tool: TOOL.into(),
-            side: target_side.into(),
-        };
-        let tool = Tool::load(self.tool_dir.join(MANIFEST_FILE), TOOL.into()).unwrap();
-        let session = ToolSession {
+    fn session(&self) -> ToolSession {
+        ToolSession {
             root: self.root.clone(),
             workspace: self.workspace.clone(),
-            original: original.side.clone(),
-            target: target.side.clone(),
-        };
+            target: TARGET.into(),
+        }
+    }
+
+    fn load(&self, target: Option<&str>) -> Result<Tool, ata_types::sides::SideError> {
+        Tool::load(self.tool_dir.join(MANIFEST_FILE), TOOL.into(), target)
+    }
+
+    fn open_kernel(&self) -> Kernel {
+        let tool = self.load(None).unwrap();
+        assert_eq!(tool.target_name(), TARGET);
+        let session = self.session();
         let original_side = tool.original(session.clone());
         let target_side = tool.target(session);
         Kernel::new(
@@ -129,12 +122,11 @@ impl Fixture {
     }
 
     fn init_discover_record(&self) -> Kernel {
-        let (original, target) = Self::bindings();
-        let mut kernel = self.open_kernel("python");
+        let mut kernel = self.open_kernel();
         kernel
             .init(InitRequest {
-                original,
-                target,
+                tool: TOOL.into(),
+                target: TARGET.into(),
                 workspace: "migrated".into(),
             })
             .unwrap();
@@ -276,26 +268,12 @@ fn assert_rejected_at(
 #[test]
 fn correct_target_gates_all_five_behavior_kinds_and_contract_categories() {
     let fixture = Fixture::new("target");
-    let rejected = Fixture::new("target");
-    let mut rejected_kernel = rejected.open_kernel("go");
-    rejected_kernel
-        .init(InitRequest {
-            original: SideBinding {
-                tool: TOOL.into(),
-                side: "original".into(),
-            },
-            target: SideBinding {
-                tool: TOOL.into(),
-                side: "go".into(),
-            },
-            workspace: "migrated".into(),
-        })
-        .unwrap();
-    let err = rejected_kernel.discover().unwrap_err();
-    assert_eq!(err.code, ErrorCode::SideFailure);
+    let Err(err) = fixture.load(Some("go")) else {
+        panic!("an undeclared target loaded");
+    };
     assert!(
         err.message
-            .contains("unsupported_target: behaviors supports target python only; got 'go'"),
+            .contains("target \"go\" is not declared; declared targets: python"),
         "{}",
         err.message
     );
@@ -677,13 +655,10 @@ fn local_dependency_edit_invalidates_revisions_and_gate() {
     );
 
     // TargetSide::run refuses stale revision after prepare.
-    let tool = Tool::load(fixture.tool_dir.join(MANIFEST_FILE), TOOL.into()).unwrap();
-    let mut target = tool.target(ToolSession {
-        root: fixture.root.clone(),
-        workspace: fixture.workspace.clone(),
-        original: "original".into(),
-        target: "python".into(),
-    });
+    let mut target = fixture
+        .load(Some(TARGET))
+        .unwrap()
+        .target(fixture.session());
     let prepared_rev = target.prepare("behaviors".into()).unwrap();
     fs::write(&target_dep, &orig_target_dep).unwrap();
     let run_err = target

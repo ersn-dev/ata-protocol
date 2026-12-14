@@ -3,29 +3,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ata_types::{
-    api::{ApiError, ErrorCode},
-    sides::is_identifier,
-    state::SideBinding,
-};
+use ata_types::api::{ApiError, ErrorCode};
 
-pub(super) fn resolve(
-    root: &Path,
-    original: &SideBinding,
-    target: &SideBinding,
-    workspace: &str,
-    code: ErrorCode,
-) -> Result<PathBuf, ApiError> {
-    for (kind, binding) in [("original", original), ("target", target)] {
-        for (field, identifier) in [("tool", &binding.tool), ("side", &binding.side)] {
-            if !is_identifier(identifier) {
-                return Err(ApiError {
-                    code,
-                    message: format!("invalid {kind} {field} identifier {identifier:?}"),
-                });
-            }
-        }
-    }
+pub(super) fn resolve(root: &Path, workspace: &str, code: ErrorCode) -> Result<PathBuf, ApiError> {
     resolve_workspace(root, workspace).map_err(|message| ApiError { code, message })
 }
 

@@ -11,9 +11,13 @@ use ata_types::{
     state::{SESSION_SCHEMA, Session},
 };
 
+use ata_host::ToolTarget;
+
 use super::*;
 
 const TOOL: &str = "textkit-pyo3";
+const SOURCE: &str = "python";
+const TARGET: &str = "rust-pyo3";
 const ORIGINAL_FILES: [&str; 3] = ["__init__.py", "stack.py", "words.py"];
 
 struct Fixture {
@@ -96,12 +100,12 @@ print(json.dumps({'ok': {'artifacts': {
 "#,
             )
             .unwrap();
-            manifest["operations"]["prepare"]["command"][1] = json!("prepare-python.py");
-            manifest["files"]["prepare"] = json!("prepare-python.py");
-            let drivers = &mut manifest["components"]["drivers"];
-            drivers["target"]["slots"]["module"] = json!("textkit.words");
-            for side in ["original", "target"] {
-                let driver = &mut drivers[side];
+            let target = &mut manifest["targets"][TARGET];
+            target["prepare"]["command"][1] = json!("prepare-python.py");
+            target["files"]["prepare"] = json!("prepare-python.py");
+            target["driver"]["slots"]["module"] = json!("textkit.words");
+            for (section, name) in [("sources", SOURCE), ("targets", TARGET)] {
+                let driver = &mut manifest[section][name]["driver"];
                 driver["slots"]
                     .as_object_mut()
                     .unwrap()
@@ -116,64 +120,40 @@ print(json.dumps({'ok': {'artifacts': {
         fs::write(tool.join(MANIFEST_FILE), canonical_json(&manifest).unwrap()).unwrap();
     }
 
-    fn bind(&self, target_side: &str) -> Kernel {
-        let original = SideBinding {
-            tool: TOOL.into(),
-            side: "original".into(),
-        };
-        let target = SideBinding {
-            tool: TOOL.into(),
-            side: target_side.into(),
-        };
-        let mut kernel = self.open(&original, &target);
+    fn bind(&self) -> Kernel {
+        let mut kernel = self.open();
         kernel
             .init(InitRequest {
-                original,
-                target,
+                tool: TOOL.into(),
+                target: TARGET.into(),
                 workspace: "migrated".into(),
             })
             .unwrap();
         kernel
     }
 
-    fn open(&self, original: &SideBinding, target: &SideBinding) -> Kernel {
-        let store = FsStore::with_key_dir(self.root.clone(), self.key.clone());
+    fn bind_in(&self, target: Option<&str>) -> Result<(Kernel, Tool), ApiError> {
         bind_in(
-            store,
+            FsStore::with_key_dir(self.root.clone(), self.key.clone()),
             &self.root,
-            original,
+            TOOL,
             target,
             &self.workspace,
             std::slice::from_ref(&self.tools),
             false,
         )
-        .unwrap()
-        .0
     }
 
-    fn runtime(&self, target_side: &str) -> Runtime {
-        let original_binding = SideBinding {
-            tool: TOOL.into(),
-            side: "original".into(),
-        };
-        let target = SideBinding {
-            tool: TOOL.into(),
-            side: target_side.into(),
-        };
-        let (mut kernel, original) = bind_in(
-            FsStore::with_key_dir(self.root.clone(), self.key.clone()),
-            &self.root,
-            &original_binding,
-            &target,
-            &self.workspace,
-            std::slice::from_ref(&self.tools),
-            false,
-        )
-        .unwrap();
+    fn open(&self) -> Kernel {
+        self.bind_in(Some(TARGET)).unwrap().0
+    }
+
+    fn runtime(&self) -> Runtime {
+        let (mut kernel, tool) = self.bind_in(None).unwrap();
         let session = kernel
             .init(InitRequest {
-                original: original_binding,
-                target,
+                tool: TOOL.into(),
+                target: tool.target_name().into(),
                 workspace: "migrated".into(),
             })
             .unwrap()
@@ -181,36 +161,37 @@ print(json.dumps({'ok': {'artifacts': {
         kernel.discover().unwrap();
         Runtime {
             kernel,
-            original,
+            tool,
             session,
             root: self.root.clone(),
             workspace: self.workspace.clone(),
         }
     }
 
-    /// Rebind the saved session to the installed tools, as a new `ata` process does.
+    /// Rebind the saved session to the installed tool, as a new `ata` process does.
     fn reopen(&self, session: Session) -> Runtime {
-        let (kernel, original) = bind_in(
-            FsStore::with_key_dir(self.root.clone(), self.key.clone()),
-            &self.root,
-            &session.original,
-            &session.target,
-            &self.workspace,
-            std::slice::from_ref(&self.tools),
-            false,
-        )
-        .unwrap();
+        let (kernel, tool) = self.bind_in(Some(&session.target)).unwrap();
         Runtime {
             kernel,
-            original,
+            tool,
             session,
             root: self.root.clone(),
             workspace: self.workspace.clone(),
         }
+    }
+
+    fn target(&self) -> ToolTarget {
+        Tool::load(
+            self.tools.join(TOOL).join(MANIFEST_FILE),
+            TOOL.into(),
+            Some(TARGET),
+        )
+        .unwrap()
+        .target(tool_session(&self.root, &self.workspace, TARGET))
     }
 
     fn run(&self) -> String {
-        let mut kernel = self.bind("rust-pyo3");
+        let mut kernel = self.bind();
         let units = kernel.discover().unwrap().units;
         assert_eq!(units, ["textkit", "textkit-hidden"]);
         kernel.record(RecordRequest { units: None }).unwrap();
@@ -260,11 +241,15 @@ fn copy_files(source: &Path, dest: &Path, files: &[&str]) {
 fn textkit_tool_refuses_go_and_gates_python_target() {
     let rejected = Fixture::new();
     rejected.install_tool(false);
-    let err = rejected.bind("go").discover().unwrap_err();
+    let Err(err) = rejected.bind_in(Some("go")) else {
+        panic!("an undeclared target bound");
+    };
     assert_eq!(err.code, ErrorCode::SideFailure);
     assert!(
         err.message
-            .contains("unsupported_target: textkit-pyo3 supports target rust-pyo3 only; got 'go'")
+            .contains("target \"go\" is not declared; declared targets: rust-pyo3"),
+        "{}",
+        err.message
     );
 
     let python = Fixture::new();
@@ -298,44 +283,7 @@ print(json.dumps({'ok': {
 "#,
     )
     .unwrap();
-    let (mut kernel, original) = bind_in(
-        FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone()),
-        &fixture.root,
-        &SideBinding {
-            tool: TOOL.into(),
-            side: "original".into(),
-        },
-        &SideBinding {
-            tool: TOOL.into(),
-            side: "rust-pyo3".into(),
-        },
-        &fixture.workspace,
-        std::slice::from_ref(&fixture.tools),
-        false,
-    )
-    .unwrap();
-    let session = kernel
-        .init(InitRequest {
-            original: SideBinding {
-                tool: TOOL.into(),
-                side: "original".into(),
-            },
-            target: SideBinding {
-                tool: TOOL.into(),
-                side: "rust-pyo3".into(),
-            },
-            workspace: "migrated".into(),
-        })
-        .unwrap()
-        .session;
-    kernel.discover().unwrap();
-    let mut runtime = Runtime {
-        kernel,
-        original,
-        session,
-        root: fixture.root.clone(),
-        workspace: fixture.workspace.clone(),
-    };
+    let mut runtime = fixture.runtime();
     let discovered = runtime.context(unit("textkit")).unwrap();
     assert_eq!(discovered["status"], "discovered");
     assert_eq!(discovered["phase"], "work");
@@ -444,18 +392,7 @@ fn textkit_tool_binds_an_available_native_target() {
         .unwrap()
         .write_all(b"\n")
         .unwrap();
-    let original = SideBinding {
-        tool: TOOL.into(),
-        side: "original".into(),
-    };
-    let target = SideBinding {
-        tool: TOOL.into(),
-        side: "rust-pyo3".into(),
-    };
-    let changed = native
-        .open(&original, &target)
-        .compare(unit("textkit"))
-        .unwrap();
+    let changed = native.open().compare(unit("textkit")).unwrap();
     assert_ne!(changed.target_revision, original_revision);
     assert!(
         changed
@@ -476,21 +413,17 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
     fs::write(named.join(MANIFEST_FILE), "{}").unwrap();
     let direct_tool = fixture.tools.join(TOOL);
     fs::copy(direct_tool.join(MANIFEST_FILE), earlier.join(MANIFEST_FILE)).unwrap();
-    let binding = SideBinding {
-        tool: TOOL.into(),
-        side: "original".into(),
-    };
     for roots in [
         vec![earlier, direct_tool.clone()],
         vec![named, direct_tool.clone()],
     ] {
-        let Err(err) = load(&binding, &roots, true) else {
+        let Err(err) = load(TOOL, None, &roots, true) else {
             panic!("a later tool overrode the first named manifest");
         };
         assert!(err.message.contains("missing"), "{}", err.message);
     }
-    assert!(load(&binding, std::slice::from_ref(&direct_tool), true).is_ok());
-    assert!(load(&binding, &[direct_tool], false).is_err());
+    assert!(load(TOOL, None, std::slice::from_ref(&direct_tool), true).is_ok());
+    assert!(load(TOOL, None, &[direct_tool], false).is_err());
 }
 
 fn native_filenames() -> Vec<String> {
@@ -521,7 +454,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     let cache = package.join("__pycache__/value.pyc");
     fs::write(&cache, b"cache").unwrap();
 
-    let mut kernel = fixture.bind("rust-pyo3");
+    let mut kernel = fixture.bind();
     kernel.discover().unwrap();
     let mut paths = kernel.files(unit("textkit")).unwrap().files;
     paths.sort();
@@ -534,13 +467,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
         ]
     );
 
-    let tool = Tool::load(fixture.tools.join(TOOL).join(MANIFEST_FILE), TOOL.into()).unwrap();
-    let mut target = tool.target(ToolSession {
-        root: fixture.root.clone(),
-        workspace: fixture.workspace.clone(),
-        original: "original".into(),
-        target: "rust-pyo3".into(),
-    });
+    let mut target = fixture.target();
     let initial = target.prepare("textkit".into()).unwrap();
     fs::write(cache, b"updated cache").unwrap();
     assert_eq!(initial, target.revision("textkit".into()).unwrap());
@@ -597,14 +524,8 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
     let session = Session {
         schema: SESSION_SCHEMA.into(),
         project_id: "0".repeat(32),
-        original: SideBinding {
-            tool: "p".into(),
-            side: "original".into(),
-        },
-        target: SideBinding {
-            tool: "p".into(),
-            side: "target".into(),
-        },
+        tool: "p".into(),
+        target: "target".into(),
         workspace: "migrated".into(),
     };
     let state = AgentUnitState {
@@ -755,7 +676,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
 fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
     let fixture = Fixture::new();
     fixture.install_tool(true);
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     let record = runtime
         .api()
         .record(RecordRequest {
@@ -898,7 +819,7 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
 fn zero_baseline_unit_verifies_and_gates_through_runtime_and_context() {
     let fixture = Fixture::new();
     fixture.install_tool(true);
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     // Do NOT call `record`: the unit stays at `Discovered` with zero baseline.
     let new_req = Scenario::from_body(json!({
         "steps": [{
@@ -988,42 +909,22 @@ fn failed_init_does_not_create_state_directory() {
     let fixture = Fixture::new();
     assert!(!fixture.root.join(".ata").exists());
 
-    let bad_binding = SideBinding {
-        tool: "missing-tool".into(),
-        side: "original".into(),
-    };
-    let good_binding = SideBinding {
-        tool: TOOL.into(),
-        side: "original".into(),
-    };
     assert_eq!(
-        workspace::resolve(
-            &fixture.root,
-            &good_binding,
-            &good_binding,
-            ".ata/migrated",
-            ErrorCode::InvalidRequest,
-        )
-        .unwrap_err()
-        .code,
+        workspace::resolve(&fixture.root, ".ata/migrated", ErrorCode::InvalidRequest)
+            .unwrap_err()
+            .code,
         ErrorCode::InvalidRequest
     );
     assert!(!fixture.root.join(".ata").exists());
 
-    let resolved = workspace::resolve(
-        &fixture.root,
-        &bad_binding,
-        &good_binding,
-        "migrated",
-        ErrorCode::InvalidRequest,
-    )
-    .unwrap();
+    let resolved =
+        workspace::resolve(&fixture.root, "migrated", ErrorCode::InvalidRequest).unwrap();
     assert_eq!(
         bind_in(
             FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone()),
             &fixture.root,
-            &bad_binding,
-            &good_binding,
+            "missing-tool",
+            None,
             &resolved,
             std::slice::from_ref(&fixture.tools),
             false,
@@ -1040,7 +941,7 @@ fn failed_init_does_not_create_state_directory() {
 fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
     let fixture = Fixture::new();
     fixture.install_tool(false);
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     runtime.api().record(RecordRequest { units: None }).unwrap();
 
     // Propose a contract so the unit enters review.
@@ -1098,8 +999,9 @@ fn install_checker_fixture(fixture: &Fixture, script_body: &str, capture: Option
 
     let manifest_path = tool.join(MANIFEST_FILE);
     let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
-    manifest["files"]["checker"] = json!("checker.py");
-    manifest["components"]["checkers"] = json!({
+    let target = &mut manifest["targets"][TARGET];
+    target["files"]["checker"] = json!("checker.py");
+    target["checkers"] = json!({
         "target-checker": {
             "version": "1.0.0",
             "command": ["python3", "checker.py"],
@@ -1115,17 +1017,7 @@ fn install_checker_fixture(fixture: &Fixture, script_body: &str, capture: Option
 
 /// The installed `target-checker` checker pinned as a gate policy expects it.
 fn target_checker_pin(fixture: &Fixture) -> ata_types::json::serde_json::Value {
-    let tool = Tool::load(fixture.tools.join(TOOL).join(MANIFEST_FILE), TOOL.into()).unwrap();
-    let identity = tool
-        .target(ToolSession {
-            root: fixture.root.clone(),
-            workspace: fixture.workspace.clone(),
-            original: "original".into(),
-            target: "rust-pyo3".into(),
-        })
-        .checkers()
-        .unwrap()
-        .remove(0);
+    let identity = fixture.target().checkers().unwrap().remove(0);
     assert_eq!(identity.name, "target-checker");
     json!({"name": identity.name, "digest": identity.digest})
 }
@@ -1188,7 +1080,7 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
     let capture = fixture._temp.path().join("checker-request.json");
     install_checker_fixture(&fixture, CHECKER_SCRIPT_OK, Some(&capture));
 
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     let rec = runtime
         .api()
         .record(RecordRequest {
@@ -1382,7 +1274,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
 "#,
         None,
     );
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     runtime
         .api()
         .record(RecordRequest {
@@ -1420,7 +1312,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
 fn passing_differential_external_check_never_clears_behavioral_mismatch() {
     let fixture = Fixture::new();
     install_checker_fixture(&fixture, CHECKER_SCRIPT_OK, None);
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     runtime
         .api()
         .record(RecordRequest {
@@ -1476,7 +1368,7 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
         "import sys; sys.stdin.read(); print('{bad')\n",
         None,
     );
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     runtime
         .api()
         .record(RecordRequest {
@@ -1542,13 +1434,7 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
         UnitStatus::Verified
     );
 
-    let tool = Tool::load(fixture.tools.join(TOOL).join(MANIFEST_FILE), TOOL.into()).unwrap();
-    let target = tool.target(ToolSession {
-        root: fixture.root.clone(),
-        workspace: fixture.workspace.clone(),
-        original: "original".into(),
-        target: "rust-pyo3".into(),
-    });
+    let target = fixture.target();
     let before_digest = target.checkers().unwrap()[0].digest.clone();
 
     // Mutating the checker implementation file invalidates Verified and changes checker digest.
@@ -1576,7 +1462,7 @@ fn invalid_checker_fails_gate_and_mutated_checker_invalidates_verified() {
 fn policy_update_invalidates_prior_passing_gate() {
     let fixture = Fixture::new();
     install_checker_fixture(&fixture, CHECKER_SCRIPT_OK, None);
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     runtime
         .api()
         .record(RecordRequest {
@@ -1639,7 +1525,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
 "#,
         None,
     );
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     runtime
         .api()
         .record(RecordRequest {
@@ -1667,7 +1553,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
     // Swap the approved command for one that always passes; its files stay untouched.
     let manifest_path = fixture.tools.join(TOOL).join(MANIFEST_FILE);
     let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
-    manifest["components"]["checkers"]["target-checker"]["command"] = json!([
+    manifest["targets"][TARGET]["checkers"]["target-checker"]["command"] = json!([
         "python3",
         "-c",
         "import sys; sys.stdin.read(); print('{\"ok\":{\"claim\":\"ok\",\"status\":\"pass\"}}')"
@@ -1692,7 +1578,7 @@ fn runtime_checkers_and_context_expose_policy_accepted_identities() {
     // Zero-checker tool: Runtime::checkers() is empty and data.ata.checkers is omitted.
     let empty_fixture = Fixture::new();
     empty_fixture.install_tool(true);
-    let mut empty_runtime = empty_fixture.runtime("rust-pyo3");
+    let mut empty_runtime = empty_fixture.runtime();
     assert!(empty_runtime.checkers().unwrap().is_empty());
     let empty_ctx = empty_runtime.context(unit("textkit")).unwrap();
     assert!(empty_ctx["data"]["ata"].get("checkers").is_none());
@@ -1702,7 +1588,7 @@ fn runtime_checkers_and_context_expose_policy_accepted_identities() {
     // {name, version, digest} identity accepted by a gate policy.
     let fixture = Fixture::new();
     install_checker_fixture(&fixture, CHECKER_SCRIPT_OK, None);
-    let mut runtime = fixture.runtime("rust-pyo3");
+    let mut runtime = fixture.runtime();
     runtime
         .api()
         .record(RecordRequest {

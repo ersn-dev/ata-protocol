@@ -10,24 +10,11 @@
         "operation",
         "discover"
       ]
-    },
-    "prepare": {
-      "mode": "default",
-      "command": [
-        "ata",
-        "operation",
-        "prepare"
-      ],
-      "slots": {
-        "artifacts": {
-          "target-module": "python/workdays.py"
-        }
-      }
     }
   },
-  "components": {
-    "drivers": {
-      "original": {
+  "sources": {
+    "python": {
+      "driver": {
         "name": "python-function",
         "version": "0.1.0",
         "execution": "batch",
@@ -56,8 +43,25 @@
           "PYTHONDONTWRITEBYTECODE": "1",
           "CODEC_TOOL": "calendar"
         }
+      }
+    }
+  },
+  "targets": {
+    "python": {
+      "prepare": {
+        "mode": "default",
+        "command": [
+          "ata",
+          "operation",
+          "prepare"
+        ],
+        "slots": {
+          "artifacts": {
+            "target-module": "python/workdays.py"
+          }
+        }
       },
-      "target": {
+      "driver": {
         "name": "python-function",
         "version": "0.1.0",
         "execution": "batch",

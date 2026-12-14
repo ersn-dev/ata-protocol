@@ -29,14 +29,10 @@ impl Workspace {
     }
 
     fn init(&self) -> Session {
-        let binding = |id: &str| SideBinding {
-            tool: "test".into(),
-            side: id.into(),
-        };
         self.store()
             .lock()
             .unwrap()
-            .initialize(binding("original"), binding("target"), "migrated".into())
+            .initialize("test".into(), "target".into(), "migrated".into())
             .unwrap()
     }
 }
@@ -381,15 +377,11 @@ fn reinitializing_after_deleting_state_requires_removing_the_enrollment() {
     let local = ws.store().transaction().unwrap().local_paths().unwrap();
     fs::remove_dir_all(ws.root.join(".ata")).unwrap();
 
-    let binding = |id: &str| SideBinding {
-        tool: "test".into(),
-        side: id.into(),
-    };
     let err = ws
         .store()
         .lock()
         .unwrap()
-        .initialize(binding("original"), binding("target"), "migrated".into())
+        .initialize("test".into(), "target".into(), "migrated".into())
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidStateFile);
     assert!(err.message.contains(&local.enrollment), "{}", err.message);
@@ -441,15 +433,11 @@ fn altered_or_removed_session_cannot_bypass_enrollment_pin() {
         ws.store().lock().unwrap().session().unwrap_err().code,
         ErrorCode::InvalidStateFile
     );
-    let binding = |id: &str| SideBinding {
-        tool: "test".into(),
-        side: id.into(),
-    };
     assert_eq!(
         ws.store()
             .lock()
             .unwrap()
-            .initialize(binding("original"), binding("target"), "migrated".into())
+            .initialize("test".into(), "target".into(), "migrated".into())
             .unwrap_err()
             .code,
         ErrorCode::InvalidStateFile

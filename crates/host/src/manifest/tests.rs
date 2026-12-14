@@ -1,6 +1,6 @@
 use crate::{MANIFEST_FILE, Tool, json};
 
-use ata_types::json::serde_json::json;
+use ata_types::json::serde_json::{Value, json};
 use ata_types::scenario::Scenario;
 
 mod checkers;
@@ -28,17 +28,17 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
             "must match the installed name",
         ),
         (
-            "/components/drivers/target/slots/observations",
+            "/targets/rust-pyo3/driver/slots/observations",
             json!(["x-Bad"]),
             "invalid",
         ),
         (
-            "/components/drivers/target/slots/observations",
+            "/targets/rust-pyo3/driver/slots/observations",
             json!(["stdout", "stdout"]),
             "repeated",
         ),
         (
-            "/components/drivers/target/slots/observations",
+            "/targets/rust-pyo3/driver/slots/observations",
             json!("stdout"),
             "must be an array",
         ),
@@ -48,7 +48,7 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
             "invalid command executable",
         ),
         (
-            "/components/drivers/target/slots",
+            "/targets/rust-pyo3/driver/slots",
             json!({"x-opaque": {"$float": 9007199254740992_u64}}),
             "number",
         ),
@@ -56,7 +56,7 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
         let mut invalid = manifest.clone();
         *invalid.pointer_mut(pointer).unwrap() = value;
         std::fs::write(&path, invalid.to_string()).unwrap();
-        let Err(err) = Tool::load(path.clone(), "textkit-pyo3".into()) else {
+        let Err(err) = Tool::load(path.clone(), "textkit-pyo3".into(), None) else {
             panic!("accepted invalid manifest member {pointer}");
         };
         assert!(err.message.contains(expected), "{pointer}: {}", err.message);
@@ -66,7 +66,7 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
         prototype.trim_start_matches('{')
     );
     std::fs::write(&path, duplicate).unwrap();
-    let Err(err) = Tool::load(path, "textkit-pyo3".into()) else {
+    let Err(err) = Tool::load(path, "textkit-pyo3".into(), None) else {
         panic!("accepted duplicate member in extension data");
     };
     assert!(err.message.contains("duplicate"), "{}", err.message);
@@ -80,10 +80,10 @@ fn environment_bindings_respect_host_key_equivalence() {
         "../../../../tools/textkit-pyo3/ata-tool.json"
     ))
     .unwrap();
-    manifest["components"]["drivers"]["target"]["x-env"] =
+    manifest["targets"]["rust-pyo3"]["driver"]["x-env"] =
         json!({"PythonPath": "first", "PYTHONPATH": "second"});
     std::fs::write(&path, manifest.to_string()).unwrap();
-    let result = Tool::load(path, "textkit-pyo3".into());
+    let result = Tool::load(path, "textkit-pyo3".into(), None);
     if cfg!(windows) {
         let Err(err) = result else {
             panic!("accepted two bindings for one Windows environment variable");
@@ -134,19 +134,19 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
         )
     };
     fs::write(&path, manifest.to_string()).unwrap();
-    let tool = Tool::load(path.clone(), "inc-fixture".into()).unwrap();
+    let tool = Tool::load(path.clone(), "inc-fixture".into(), None).unwrap();
     let reply = run(&tool).unwrap();
     assert_eq!(
         reply.observations[0].observation.to_json(),
         json!({"stdout":{"$bytes":"MQo="}})
     );
 
-    manifest["components"]["drivers"]["target"]["slots"]
+    manifest["targets"]["target"]["driver"]["slots"]
         .as_object_mut()
         .unwrap()
         .remove("observations");
     fs::write(&path, manifest.to_string()).unwrap();
-    let tool = Tool::load(path, "inc-fixture".into()).unwrap();
+    let tool = Tool::load(path, "inc-fixture".into(), None).unwrap();
     assert!(tool.0.target.observations.is_empty());
     let err = run(&tool).unwrap_err();
     assert!(
@@ -156,23 +156,166 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
 }
 
 #[test]
-fn manifest_components_are_drivers_checkers_and_extensions_only() {
-    let prototype = include_str!("../../../../tools/textkit-pyo3/ata-tool.json");
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join(MANIFEST_FILE);
-    let mut manifest = json::parse(prototype.as_bytes()).unwrap();
-    manifest["components"]["generators"] = json!({"extra": {
+fn target_sections_hold_prepare_driver_checkers_bindings_and_extensions_only() {
+    let generator = json!({"extra": {
         "version":"1", "command":["python3", "discover.py"], "files":["discover"]
     }});
-    std::fs::write(&path, manifest.to_string()).unwrap();
-    let Err(error) = Tool::load(path, "textkit-pyo3".into()) else {
-        panic!("manifest with a generators component was accepted");
+    for (parent, member) in [
+        ("/targets/target", "generators"),
+        ("", "components"),
+        ("/sources/original", "checkers"),
+    ] {
+        let (_temp, tool) = inc_fixture(|manifest| {
+            manifest.pointer_mut(parent).unwrap()[member] = generator.clone();
+        });
+        let err = tool.err().expect("manifest with a misplaced member");
+        assert!(
+            err.contains(&format!("unexpected member \"{member}\"")),
+            "{err}"
+        );
+    }
+    let (_temp, tool) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["x-note"] = json!("free");
+        manifest["sources"]["original"]["x-note"] = json!("free");
+    });
+    tool.unwrap();
+}
+
+#[test]
+fn a_single_target_resolves_without_a_name() {
+    let (_temp, tool) = inc_fixture(|_| ());
+    assert_eq!(tool.unwrap().target_name(), "target");
+    let (_temp, tool) = inc_fixture_for(Some("target"), |_| ());
+    assert_eq!(tool.unwrap().target_name(), "target");
+}
+
+#[test]
+fn an_ambiguous_or_undeclared_target_is_refused_naming_the_declared_targets() {
+    let second = |manifest: &mut Value| {
+        manifest["targets"]["other"] = manifest["targets"]["target"].clone();
     };
+    let (_temp, tool) = inc_fixture(second);
+    let err = tool.err().expect("several targets without a choice");
+    assert!(err.contains("choose one of: other, target"), "{err}");
+
+    let (_temp, tool) = inc_fixture_for(Some("other"), second);
+    assert_eq!(tool.unwrap().target_name(), "other");
+
+    let (_temp, tool) = inc_fixture_for(Some("missing"), second);
+    let err = tool.err().expect("undeclared target");
     assert!(
-        error.message.contains("unexpected member \"generators\""),
-        "{}",
-        error.message
+        err.contains("target \"missing\" is not declared; declared targets: other, target"),
+        "{err}"
     );
+}
+
+#[test]
+fn target_sources_must_name_declared_sources_and_accept_the_manifest_source() {
+    let (_temp, tool) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["sources"] = json!({"original": {"x-note": 1}});
+    });
+    tool.unwrap();
+
+    let (_temp, tool) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["sources"] = json!({"original": {}, "elsewhere": {}});
+    });
+    let err = tool.err().expect("undeclared source in a target");
+    assert!(err.contains("undeclared source \"elsewhere\""), "{err}");
+
+    let (_temp, tool) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["sources"] = json!({});
+    });
+    let err = tool.err().expect("target refusing the source");
+    assert!(err.contains("does not accept source \"original\""), "{err}");
+
+    let (_temp, tool) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["sources"] = json!({"original": {"unknown": 1}});
+    });
+    let err = tool.err().expect("combination member");
+    assert!(err.contains("unexpected member \"unknown\""), "{err}");
+}
+
+#[test]
+fn section_bindings_must_not_repeat_top_level_keys() {
+    for member in ["files", "lock_files"] {
+        let (_temp, tool) = inc_fixture(|manifest| {
+            let key = if member == "files" { "pool" } else { "deps" };
+            manifest["targets"]["target"][member] = json!({ key: "other.txt" });
+        });
+        let err = tool.err().expect("section key repeating a top-level key");
+        assert!(err.contains("repeats a top-level key"), "{err}");
+    }
+}
+
+#[test]
+fn target_entries_see_section_bindings_and_top_level_entries_do_not() {
+    let section_file = |manifest: &mut Value| {
+        manifest["targets"]["target"]["files"] = json!({"own": "src/subject.py"});
+    };
+    let (_temp, tool) = inc_fixture(|manifest| {
+        section_file(manifest);
+        let target = &mut manifest["targets"]["target"];
+        target["driver"]["files"] = json!(["driver", "codec", "own"]);
+        target["prepare"]["command"] = json!(["python3", {"file": "own"}]);
+    });
+    let tool = tool.unwrap();
+    assert!(tool.0.files.contains_key("own"));
+    assert!(tool.0.target.files.contains("own"));
+
+    for (pointer, value) in [
+        ("/sources/original/driver/files", json!(["driver", "own"])),
+        (
+            "/operations/discover/command",
+            json!(["python3", {"file": "own"}]),
+        ),
+        ("/scenario_pools/inc", json!("own")),
+    ] {
+        let (_temp, tool) = inc_fixture(|manifest| {
+            section_file(manifest);
+            *manifest.pointer_mut(pointer).unwrap() = value;
+        });
+        assert!(tool.is_err(), "{pointer} resolved a section binding");
+    }
+}
+
+#[test]
+fn editing_another_target_leaves_the_view_and_target_revision_unchanged() {
+    use super::PreparedOutput;
+
+    let other = |manifest: &mut Value| {
+        let mut other = manifest["targets"]["target"].clone();
+        other["files"] = json!({"other-impl": "other.py"});
+        manifest["targets"]["other"] = other;
+    };
+    let (temp, tool) = inc_fixture_for(Some("target"), other);
+    let tool = tool.unwrap();
+    std::fs::write(temp.path().join("operation.py"), "").unwrap();
+    let workspace = temp.path().join("migrated");
+    std::fs::create_dir(&workspace).unwrap();
+    let prepared = PreparedOutput {
+        artifacts: Default::default(),
+        target_artifact: None,
+    };
+    let revision = || tool.0.target_revision(&workspace, &prepared).unwrap();
+    let (view, before) = (tool.0.view_digest.clone(), revision());
+    assert!(!tool.0.files.contains_key("other-impl"));
+
+    let path = temp.path().join(MANIFEST_FILE);
+    let mut manifest = json::parse(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["targets"]["other"]["driver"]["slots"]["import_root"] = json!("elsewhere");
+    manifest["targets"]["third"] = json!({"broken": true});
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    tool.0.ensure_current().unwrap();
+    assert_eq!(revision(), before);
+    let reloaded = Tool::load(path.clone(), "inc-fixture".into(), Some("target")).unwrap();
+    assert_eq!(reloaded.0.view_digest, view);
+
+    // The selected target's own section is part of the view.
+    manifest["targets"]["target"]["driver"]["slots"]["import_root"] = json!("elsewhere");
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    assert!(tool.0.ensure_current().is_err());
+    let reloaded = Tool::load(path, "inc-fixture".into(), Some("target")).unwrap();
+    assert_ne!(reloaded.0.view_digest, view);
 }
 
 #[test]
@@ -181,7 +324,7 @@ fn driver_bindings_resolve_only_the_driver_files() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
     std::fs::write(&path, prototype).unwrap();
-    let tool = Tool::load(path.clone(), "textkit-pyo3".into()).unwrap();
+    let tool = Tool::load(path.clone(), "textkit-pyo3".into(), None).unwrap();
     let driver = &tool.0.original;
     assert_eq!(driver.slots["value_codec"], "rust-anything-codec");
     let files = driver.bindings["files"].as_object().unwrap();
@@ -204,9 +347,9 @@ fn driver_bindings_resolve_only_the_driver_files() {
     assert_eq!(driver.bindings["artifacts"], json!({}));
 
     let mut manifest = json::parse(prototype.as_bytes()).unwrap();
-    manifest["components"]["drivers"]["target"]["slots"]["value_codec"] = json!("textkit-pool");
+    manifest["targets"]["rust-pyo3"]["driver"]["slots"]["value_codec"] = json!("textkit-pool");
     std::fs::write(&path, manifest.to_string()).unwrap();
-    let Err(error) = Tool::load(path, "textkit-pyo3".into()) else {
+    let Err(error) = Tool::load(path, "textkit-pyo3".into(), None) else {
         panic!("value_codec naming a file outside the driver files was accepted");
     };
     assert!(
@@ -225,7 +368,7 @@ fn oversized_operation_reply_terminates_the_command() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
     fs::write(&path, include_str!("../../../../tools/calc/ata-tool.json")).unwrap();
-    let tool = Tool::load(path, "calc".into()).unwrap();
+    let tool = Tool::load(path, "calc".into(), None).unwrap();
     let discover = temp.path().join("discover.py");
     let limit = crate::operation::MAX_REPLY_BYTES;
     let script = |extra| {
@@ -301,7 +444,7 @@ fn lexical_command_file_is_the_one_bound_and_executed() {
     let mut manifest = json::parse(include_bytes!("../../../../tools/calc/ata-tool.json")).unwrap();
     manifest["operations"]["discover"]["command"][1] = json!("link/../discover.py");
     fs::write(&path, manifest.to_string()).unwrap();
-    let tool = Tool::load(path, "calc".into()).unwrap();
+    let tool = Tool::load(path, "calc".into(), None).unwrap();
     assert_eq!(
         tool.0.discover(&json!({})).unwrap(),
         json!({"units": ["calc"]})
@@ -322,7 +465,12 @@ fn prepare_target_artifact_is_validated_and_bound_in_target_revision() {
     let mut manifest =
         json::parse(include_str!("../../../../tools/calc/ata-tool.json").as_bytes()).unwrap();
     manifest["files"]["prep"] = json!("prep.py");
-    manifest["operations"]["prepare"]["command"] = json!(["python3", "prep.py"]);
+    manifest["targets"]["python"]["prepare"]["command"] = json!(["python3", "prep.py"]);
+    // The section's own prepare script is replaced by the top-level stub.
+    manifest["targets"]["python"]
+        .as_object_mut()
+        .unwrap()
+        .remove("files");
     for relative in manifest["files"].as_object().unwrap().values() {
         let rel = relative.as_str().unwrap();
         if !rel.starts_with("..") {
@@ -338,12 +486,12 @@ fn prepare_target_artifact_is_validated_and_bound_in_target_revision() {
         .unwrap()
         .retain(|_, v| !v.as_str().unwrap().starts_with(".."));
     // Point the drivers at the local stub file so target_revision can hash every bound file.
-    manifest["components"]["drivers"]["original"]["files"] = json!(["prep"]);
-    manifest["components"]["drivers"]["original"]["command"] = json!(["python3", "prep.py"]);
-    manifest["components"]["drivers"]["target"]["files"] = json!(["prep"]);
-    manifest["components"]["drivers"]["target"]["command"] = json!(["python3", "prep.py"]);
-    manifest["components"]["drivers"]["target"]["slots"] = json!({"observations": ["result"]});
-    manifest["components"]["drivers"]["original"]["slots"] = json!({"observations": ["result"]});
+    manifest["sources"]["python"]["driver"]["files"] = json!(["prep"]);
+    manifest["sources"]["python"]["driver"]["command"] = json!(["python3", "prep.py"]);
+    manifest["targets"]["python"]["driver"]["files"] = json!(["prep"]);
+    manifest["targets"]["python"]["driver"]["command"] = json!(["python3", "prep.py"]);
+    manifest["targets"]["python"]["driver"]["slots"] = json!({"observations": ["result"]});
+    manifest["sources"]["python"]["driver"]["slots"] = json!({"observations": ["result"]});
     fs::write(&path, manifest.to_string()).unwrap();
 
     let prep = temp.path().join("prep.py");
@@ -353,7 +501,7 @@ fn prepare_target_artifact_is_validated_and_bound_in_target_revision() {
             format!("import sys; sys.stdin.read(); print({reply:?})\n"),
         )
         .unwrap();
-        let tool = Tool::load(path.clone(), "calc".into()).unwrap();
+        let tool = Tool::load(path.clone(), "calc".into(), None).unwrap();
         tool.0.prepare(&json!({}), "calc").map(|prepared| {
             let rev = tool.0.target_revision(&workspace, &prepared).unwrap();
             (prepared.target_artifact, rev)
@@ -397,8 +545,14 @@ fn prepare_target_artifact_is_validated_and_bound_in_target_revision() {
 }
 
 /// The `inc` fixture manifest in a fresh directory with stub bytes for every bound file.
-fn inc_fixture(
-    edit: impl FnOnce(&mut ata_types::json::serde_json::Value),
+fn inc_fixture(edit: impl FnOnce(&mut Value)) -> (tempfile::TempDir, Result<Tool, String>) {
+    inc_fixture_for(None, edit)
+}
+
+/// [`inc_fixture`] loaded for `target`.
+fn inc_fixture_for(
+    target: Option<&str>,
+    edit: impl FnOnce(&mut Value),
 ) -> (tempfile::TempDir, Result<Tool, String>) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -421,7 +575,7 @@ fn inc_fixture(
     edit(&mut manifest);
     let path = root.join(MANIFEST_FILE);
     std::fs::write(&path, manifest.to_string()).unwrap();
-    let tool = Tool::load(path, "inc-fixture".into()).map_err(|err| err.message);
+    let tool = Tool::load(path, "inc-fixture".into(), target).map_err(|err| err.message);
     (temp, tool)
 }
 
@@ -430,10 +584,10 @@ fn driver_inputs_are_passed_and_bound_and_slots_default_to_empty() {
     use super::PreparedOutput;
 
     let (temp, tool) = inc_fixture(|manifest| {
-        let original = &mut manifest["components"]["drivers"]["original"];
+        let original = &mut manifest["sources"]["original"]["driver"];
         original.as_object_mut().unwrap().remove("slots");
         original["inputs"] = json!({"files": ["pool"]});
-        manifest["components"]["drivers"]["target"]["inputs"] =
+        manifest["targets"]["target"]["driver"]["inputs"] =
             json!({"lock_files": ["deps"], "artifacts": ["lib"]});
     });
     let tool = tool.unwrap();
@@ -476,7 +630,7 @@ fn driver_inputs_are_passed_and_bound_and_slots_default_to_empty() {
     assert!(tool.0.driver_bindings(&tool.0.target, None).is_err());
 
     let (_temp, tool) = inc_fixture(|manifest| {
-        manifest["components"]["drivers"]["original"]["inputs"] = json!({"artifacts": ["lib"]});
+        manifest["sources"]["original"]["driver"]["inputs"] = json!({"artifacts": ["lib"]});
     });
     let err = tool.err().expect("original driver with input artifacts");
     assert!(
@@ -490,7 +644,7 @@ fn baseline_binds_original_lock_inputs_but_no_target_side_binding() {
     use ata_types::json::serde_json::Value;
 
     let original_lock = |manifest: &mut Value| {
-        manifest["components"]["drivers"]["original"]["inputs"] = json!({"lock_files": ["deps"]});
+        manifest["sources"]["original"]["driver"]["inputs"] = json!({"lock_files": ["deps"]});
     };
     let (temp, tool) = inc_fixture(original_lock);
     let tool = tool.unwrap();
@@ -506,13 +660,13 @@ fn baseline_binds_original_lock_inputs_but_no_target_side_binding() {
     let (target_temp, target_edited) = inc_fixture(|manifest| {
         original_lock(manifest);
         manifest["files"]["target-impl"] = json!("target.py");
-        let target = &mut manifest["components"]["drivers"]["target"];
+        let target = &mut manifest["targets"]["target"]["driver"];
         target["slots"]["import_root"] = json!("other");
         target["files"] = json!(["driver", "codec", "target-impl"]);
         target["inputs"] = json!({"lock_files": ["deps"]});
     });
     let target_edited = target_edited.unwrap();
-    assert_ne!(target_edited.0.canonical_digest, tool.0.canonical_digest);
+    assert_ne!(target_edited.0.view_digest, tool.0.view_digest);
     let target_root = target_temp.path().canonicalize().unwrap();
     assert_eq!(
         target_edited
@@ -528,17 +682,18 @@ fn baseline_binds_original_lock_inputs_but_no_target_side_binding() {
 }
 
 #[test]
-fn original_side_id_is_opaque_and_named_in_the_identity() {
-    use ata_types::sides::OriginalSide;
+fn side_identities_name_the_source_and_the_target() {
+    use ata_types::sides::{OriginalSide, TargetSide};
 
     let (temp, tool) = inc_fixture(|_| ());
-    let original = tool.unwrap().original(crate::ToolSession {
+    let tool = tool.unwrap();
+    let session = crate::ToolSession {
         root: temp.path().to_owned(),
         workspace: temp.path().join("migrated"),
-        original: "legacy-py".into(),
-        target: "rust".into(),
-    });
-    assert_eq!(original.identity().side, "legacy-py");
+        target: "target".into(),
+    };
+    assert_eq!(tool.original(session.clone()).identity().name, "original");
+    assert_eq!(tool.target(session).identity().name, "target");
 }
 
 #[test]

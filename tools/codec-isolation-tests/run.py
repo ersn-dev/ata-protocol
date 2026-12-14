@@ -120,8 +120,7 @@ class Session:
         return proposal["contract_digest"]
 
     def run(self, gate_units, rendezvous=None):
-        for args in (("init", "--original", f"{self.tool}:original", "--target", f"{self.tool}:python",
-                      "--workspace", "migrated"), ("discover",), ("record",)):
+        for args in (("init", "--tool", self.tool, "--workspace", "migrated"), ("discover",), ("record",)):
             proc = self.ata_cmd(*args, rendezvous=rendezvous if args[0] == "record" else None)
             check(proc.returncode == 0, f"{self.tool}: ata {args[0]} failed: {proc.stderr[-500:]}")
         if self.tool == "ledger":

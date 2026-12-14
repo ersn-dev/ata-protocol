@@ -11,11 +11,7 @@ use std::time::Duration;
 
 use ata_orchestrator::{AGENT_RULES, AgentTask, McpLaunch, invoke_request};
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
-use ata_types::{
-    api::InitRequest,
-    json::{canonical_json, digest},
-    state::SideBinding,
-};
+use ata_types::json::{canonical_json, digest};
 use serde_json::{Value as Json, json};
 
 const BIN: &str = env!("CARGO_BIN_EXE_ata-mcp");
@@ -186,17 +182,9 @@ fn migrates_through_proposal_but_never_approves_it() {
     if let Some(project) = env::var_os(INIT_PROJECT_ENV) {
         ata_runtime::init(
             PathBuf::from(project),
-            InitRequest {
-                original: SideBinding {
-                    tool: "inc-fixture".into(),
-                    side: "original".into(),
-                },
-                target: SideBinding {
-                    tool: "inc-fixture".into(),
-                    side: "target".into(),
-                },
-                workspace: "migrated".into(),
-            },
+            "inc-fixture".into(),
+            None,
+            "migrated".into(),
         )
         .unwrap();
         return;
@@ -246,8 +234,8 @@ fn migrates_through_proposal_but_never_approves_it() {
         json!({
             "name": "ata_init",
             "arguments": {
-                "original": {"tool": "inc-fixture", "side": "original"},
-                "target": {"tool": "inc-fixture", "side": "target"},
+                "tool": "inc-fixture",
+                "target": "target",
                 "workspace": "migrated",
             },
         }),

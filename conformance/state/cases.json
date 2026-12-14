@@ -5,30 +5,37 @@
     {
       "name": "session",
       "format": "session",
-      "input": "{\"schema\": \"urn:ata-protocol:schema:session:1\", \"project_id\": \"0123456789abcdef0123456789abcdef\", \"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"}, \"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}, \"workspace\": \"migrated\"}",
+      "input": "{\"schema\": \"urn:ata-protocol:schema:session:1\", \"project_id\": \"0123456789abcdef0123456789abcdef\", \"tool\": \"fake\", \"target\": \"fake-dst\", \"workspace\": \"migrated\"}",
       "valid": true,
-      "canonical": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"},\"workspace\":\"migrated\"}"
+      "canonical": "{\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\",\"tool\":\"fake\",\"workspace\":\"migrated\"}"
     },
     {
       "name": "parent traversal in workspace",
       "format": "session",
-      "input": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"workspace\":\"migrated/../..\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
+      "input": "{\"tool\":\"fake\",\"workspace\":\"migrated/../..\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\"}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "path traversal in tool selector",
+      "name": "path traversal in tool name",
       "format": "session",
-      "input": "{\"original\":{\"side\":\"src\",\"tool\":\"../evil\"},\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
+      "input": "{\"tool\":\"../evil\",\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\"}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "duplicate member",
       "format": "session",
-      "input": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"workspace\":\"x\",\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
+      "input": "{\"tool\":\"fake\",\"workspace\":\"x\",\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\"}",
       "valid": false,
       "rejected_by": "reader"
+    },
+    {
+      "name": "side bindings are not a session",
+      "format": "session",
+      "input": "{\"original\":{\"side\":\"fake-src\",\"tool\":\"fake\"},\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":{\"side\":\"fake-dst\",\"tool\":\"fake\"}}",
+      "valid": false,
+      "rejected_by": "schema"
     },
     {
       "name": "head",

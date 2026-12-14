@@ -25,7 +25,7 @@ impl Fixture {
             manifest["operations"]["context"] = operation;
         }
         self.write(MANIFEST_FILE, manifest.to_string());
-        Tool::load(self.0.path().join(MANIFEST_FILE), "calc".into())
+        Tool::load(self.0.path().join(MANIFEST_FILE), "calc".into(), None)
     }
 
     fn context(&self, operation: Json) -> Result<Option<Json>, ata_types::sides::SideError> {
@@ -38,8 +38,7 @@ impl Fixture {
             ToolSession {
                 workspace: root.join("work"),
                 root,
-                original: "original".into(),
-                target: "target".into(),
+                target: "python".into(),
             },
             "calc".into(),
             json!({"unit":"calc", "data":{"ata":{"workspace":"work"}}}),
@@ -65,7 +64,7 @@ assert request == {
     'operation': 'context',
     'unit': 'calc',
     'session': {'root': str(pathlib.Path.cwd()), 'workspace': str(pathlib.Path.cwd() / 'work'),
-                'original': 'original', 'target': 'target'},
+                'target': 'python'},
     'context': {'unit': 'calc', 'data': {'ata': {'workspace': 'work'}}},
     'slots': {'hint': 1},
     **({'default_output': {'text': ['base']}} if sys.argv[1] == 'refine' else {}),

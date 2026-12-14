@@ -3,12 +3,18 @@
   "$id": "urn:ata-protocol:schema:session:1",
   "title": "ATA migration session",
   "type": "object",
-  "required": ["schema", "project_id", "original", "target", "workspace"],
+  "required": ["schema", "project_id", "tool", "target", "workspace"],
   "properties": {
     "schema": { "const": "urn:ata-protocol:schema:session:1" },
     "project_id": { "type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])" },
-    "original": { "$ref": "#/$defs/side" },
-    "target": { "$ref": "#/$defs/side" },
+    "tool": {
+      "description": "The installed tool whose manifest serves both sides.",
+      "$ref": "#/$defs/name"
+    },
+    "target": {
+      "description": "One of the target names the tool's manifest declares under `targets`.",
+      "$ref": "#/$defs/name"
+    },
     "workspace": {
       "type": "string",
       "pattern": "^(?:(?![.][.](?:/|(?![\\s\\S])))[^/\\\\:\u0000]+/)*(?![.][.](?![\\s\\S]))[^/\\\\:\u0000]+(?![\\s\\S])"
@@ -16,19 +22,9 @@
   },
   "additionalProperties": false,
   "$defs": {
-    "side": {
-      "type": "object",
-      "required": ["tool", "side"],
-      "properties": {
-        "tool": { "$ref": "#/$defs/identifier" },
-        "side": { "$ref": "#/$defs/identifier" }
-      },
-      "additionalProperties": false
-    },
-    "identifier": {
+    "name": {
       "type": "string",
-      "pattern": "^[^/\\\\:\u0000]+(?![\\s\\S])",
-      "not": { "enum": [".", ".."] }
+      "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])"
     }
   }
 }

@@ -83,27 +83,25 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
         });
         manifest["scenario_pools"] = json!({"calc": "pool"});
         manifest["operations"] = json!({
-            "discover": {"mode": "own", "command": ["python3", "stub.py"]},
-            "prepare": {"mode": "own", "command": ["python3", "prep.py"]}
+            "discover": {"mode": "own", "command": ["python3", "stub.py"]}
         });
-        manifest["components"] = json!({
-            "drivers": {
-                "original": {
-                    "name": "stub-orig",
-                    "version": "1",
-                    "execution": "batch",
-                    "command": ["python3", "stub.py"],
-                    "files": ["stub"],
-                    "slots": {"observations": ["result"]}
-                },
-                "target": {
-                    "name": "stub-target",
-                    "version": "1",
-                    "execution": "batch",
-                    "command": ["python3", "stub.py"],
-                    "files": ["stub"],
-                    "slots": {"observations": ["result"]}
-                }
+        manifest["sources"] = json!({"original": {"driver": {
+            "name": "stub-orig",
+            "version": "1",
+            "execution": "batch",
+            "command": ["python3", "stub.py"],
+            "files": ["stub"],
+            "slots": {"observations": ["result"]}
+        }}});
+        manifest["targets"] = json!({"target": {
+            "prepare": {"mode": "own", "command": ["python3", "prep.py"]},
+            "driver": {
+                "name": "stub-target",
+                "version": "1",
+                "execution": "batch",
+                "command": ["python3", "stub.py"],
+                "files": ["stub"],
+                "slots": {"observations": ["result"]}
             },
             "checkers": {
                 "zeta": {
@@ -124,20 +122,19 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
                     "files": ["stub"]
                 }
             }
-        });
+        }});
         manifest
     }
 
     fn load(&self, manifest: &Json) -> Result<Tool, ata_types::sides::SideError> {
         self.write(MANIFEST_FILE, manifest.to_string());
-        Tool::load(self.dir.path().join(MANIFEST_FILE), "calc".into())
+        Tool::load(self.dir.path().join(MANIFEST_FILE), "calc".into(), None)
     }
 
     fn session(&self) -> ToolSession {
         ToolSession {
             root: self.root(),
             workspace: self.workspace.canonicalize().unwrap(),
-            original: "original".into(),
             target: "target".into(),
         }
     }
@@ -187,7 +184,7 @@ fn checkers_manifest_parsing_validation_and_sorted_identities() {
     assert_eq!(ids[1].name, "zeta");
     assert_eq!(ids[1].version, "1.0.0");
     let root = fixture.root();
-    let components = &base["components"]["checkers"];
+    let components = &base["targets"]["target"]["checkers"];
     assert_eq!(
         ids[0].digest,
         json::json_digest(&json!({
@@ -215,7 +212,7 @@ fn checkers_manifest_parsing_validation_and_sorted_identities() {
     ];
     for (member, value) in edits {
         let mut edited = base.clone();
-        edited["components"]["checkers"]["zeta"][member] = value;
+        edited["targets"]["target"]["checkers"]["zeta"][member] = value;
         let edited_ids = fixture
             .load(&edited)
             .unwrap()
@@ -245,7 +242,7 @@ fn checkers_manifest_parsing_validation_and_sorted_identities() {
 
     // Invalid checker manifests are rejected cleanly.
     let invalid_cases: Vec<(Json, &str)> = vec![
-        (json!([]), "components.checkers must be an object"),
+        (json!([]), "checkers must be an object"),
         (
             json!({"BadName": {"version": "1", "command": ["python3", "stub.py"], "files": ["stub"]}}),
             "invalid checker name",
@@ -298,7 +295,7 @@ fn checkers_manifest_parsing_validation_and_sorted_identities() {
 
     for (checkers_json, expected) in invalid_cases {
         let mut manifest = base.clone();
-        manifest["components"]["checkers"] = checkers_json;
+        manifest["targets"]["target"]["checkers"] = checkers_json;
         let Err(err) = fixture.load(&manifest) else {
             panic!("expected invalid checker manifest ({expected}) to fail");
         };
@@ -311,7 +308,7 @@ fn checkers_manifest_parsing_validation_and_sorted_identities() {
 
     // Command args may reference inputs.files as well as checker.files.
     let mut manifest = base;
-    manifest["components"]["checkers"]["with_input_arg"] = json!({
+    manifest["targets"]["target"]["checkers"]["with_input_arg"] = json!({
         "version": "1",
         "command": ["python3", "stub.py", "helper.txt"],
         "files": ["stub"],
@@ -522,7 +519,7 @@ print(json.dumps({"ok": {"claim": "ok", "status": "pass"}}))
 fn run_check_rejects_invalid_requests_and_missing_inputs() {
     let fixture = CheckerFixture::new();
     let mut manifest = fixture.base_manifest();
-    manifest["components"]["checkers"]["needs-missing-art"] = json!({
+    manifest["targets"]["target"]["checkers"]["needs-missing-art"] = json!({
         "version": "1",
         "command": ["python3", "stub.py"],
         "files": ["stub"],
