@@ -153,7 +153,8 @@ pub trait TargetSide {
     fn revision(&mut self, unit: String) -> Result<String, SideError>;
     /// Prepare (build), returning the revision prepared.
     fn prepare(&mut self, unit: String) -> Result<String, SideError>;
-    /// Execute the given scenarios on the target at `revision`. Inputs only.
+    /// Execute the given scenarios on the target at `revision`. Inputs only. Fails when the
+    /// target revision is not `revision` before or after execution.
     fn run(
         &mut self,
         unit: String,
@@ -164,7 +165,8 @@ pub trait TargetSide {
     fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
         Ok(Vec::new())
     }
-    /// Run a policy-configured checker check at `revision`.
+    /// Run a policy-configured checker check at `revision`. Fails when the target revision is
+    /// not `revision` before or after the check.
     fn run_check(
         &mut self,
         _unit: String,

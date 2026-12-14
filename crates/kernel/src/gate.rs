@@ -329,11 +329,8 @@ impl Kernel {
                 Err(err) => attempt.reason(side_failure("original.revision", err).to_string()),
             }
         }
-        match self.target.revision(unit.to_owned()) {
-            Ok(after) if after == revision => {}
-            Ok(_) => attempt.reason("target revision changed during gate"),
-            Err(err) => attempt.reason(side_failure("target.revision", err).to_string()),
-        }
+        // No target revision probe here: `run` and `run_check` already fail when the target
+        // revision differs from `revision` after they execute.
     }
 
     fn run_configured_checks(
