@@ -8,12 +8,12 @@ license.workspace = true
 
 [dependencies]
 base64 = "0.23"
-hmac = "0.12"
+hmac = "0.13"
 serde = { version = "1", features = ["derive"] }
 # arbitrary_precision keeps number tokens as written, so `3` and `3.0` stay apart (ADR-015);
 # unbounded_depth lets the reader accept the nesting ADR-015 requires.
 serde_json = { version = "1", features = ["arbitrary_precision", "unbounded_depth"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [dev-dependencies]
 jsonschema = { version = "0.64", default-features = false, features = ["arbitrary-precision"] }

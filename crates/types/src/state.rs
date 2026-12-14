@@ -1,15 +1,14 @@
 //! Project state (ADR-019). Owned by the state slice.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::str::FromStr;
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit as _, Mac};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Sha256;
 
 use crate::api::{ApiError, ErrorCode};
-use crate::json::{canonical_json, digest, is_digest, parse_strict};
+use crate::json::{canonical_json, digest, is_digest, parse_strict, prefixed_hex};
 use crate::scenario::is_name;
 use crate::value::MAX_SAFE_INT;
 
@@ -384,12 +383,7 @@ impl SigningKey {
     }
 
     fn sign(&self, text: &str) -> String {
-        let mut signature = String::with_capacity(76);
-        signature.push_str("hmac-sha256:");
-        for byte in self.mac(text).finalize().into_bytes() {
-            write!(signature, "{byte:02x}").expect("writing to a string");
-        }
-        signature
+        prefixed_hex("hmac-sha256:", &self.mac(text).finalize().into_bytes())
     }
 
     fn verifies(&self, text: &str, signature: &str) -> bool {

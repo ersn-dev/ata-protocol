@@ -10,15 +10,35 @@ use crate::value::{DecodeError, MAX_DEPTH, error, nesting_depth};
 
 /// The SHA-256 digest of `bytes`, prefixed by `sha256:`.
 pub fn digest(bytes: impl AsRef<[u8]>) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes.as_ref()))
+    prefixed_hex("sha256:", &Sha256::digest(bytes.as_ref()))
 }
 
 /// The SHA-256 digest of everything `reader` yields, prefixed by `sha256:`, without buffering
 /// it whole (for large files such as executables).
 pub fn reader_digest(mut reader: impl std::io::Read) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
-    std::io::copy(&mut reader, &mut hasher)?;
-    Ok(format!("sha256:{:x}", hasher.finalize()))
+    let mut buffer = [0; 8192];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(&buffer[..read]),
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(prefixed_hex("sha256:", &hasher.finalize()))
+}
+
+/// `prefix` followed by `bytes` as lowercase hex.
+pub(crate) fn prefixed_hex(prefix: &str, bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(prefix.len() + 2 * bytes.len());
+    text.push_str(prefix);
+    for byte in bytes {
+        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        text.push(char::from(DIGITS[usize::from(byte & 0xf)]));
+    }
+    text
 }
 
 /// Whether `text` is formatted as `sha256:` followed by 64 lowercase hex digits.
