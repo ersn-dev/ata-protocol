@@ -23,15 +23,10 @@ pub struct SideIdentity {
     pub tool: String,
     /// The tool version.
     pub version: String,
-    /// The selected side identifier.
-    pub side: String,
+    /// The tool's source name (original side) or target name (target side).
+    pub name: String,
     /// Supported observation component names; empty for the original side.
     pub observations: Vec<String>,
-}
-
-/// Whether a tool name or side id is a valid identifier.
-pub fn is_identifier(name: &str) -> bool {
-    !name.is_empty() && !matches!(name, "." | "..") && !name.contains(['/', '\\', ':', '\0'])
 }
 
 /// Whether `name` is an `x-` extension member followed by the shared name pattern.

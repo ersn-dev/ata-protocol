@@ -49,7 +49,7 @@ this section is the order of work and the traps.
 Write the harness outside the target workspace, in a directory the agent that writes the target
 cannot write. The recorded baseline binds the original side (the original driver entry and the
 files it uses, `original_files`, the scenario pool), so later edits there make the baseline stale
-and the gate fails. The target side (`prepare`, the target driver, the rest of the manifest) is
+and the gate fails. The target side (a target's `prepare`, driver and its other entries, the rest of the manifest) is
 only recorded in the gate evidence: an agent that can edit it can change how its own target is
 measured, and the gate still passes
 ([state-and-trust §8](spec/state-and-trust.md#8-trust-boundaries-and-security-assumptions-adr-019)).
@@ -62,12 +62,21 @@ operations then need no script:
 
 ```json
 "operations": {
-  "discover": {"mode": "default", "command": ["ata", "operation", "discover"]},
-  "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"],
-    "slots": {"build": ["go", "build", "-o", "bin/target", "."],
-              "artifacts": {"target": "bin/target"}, "target_artifact": "target"}}
+  "discover": {"mode": "default", "command": ["ata", "operation", "discover"]}
+},
+"targets": {
+  "go": {
+    "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"],
+      "slots": {"build": ["go", "build", "-o", "bin/target", "."],
+                "artifacts": {"target": "bin/target"}, "target_artifact": "target"}}
+    // plus the target's "driver", and a top-level "sources" entry with the original's driver
+  }
 }
 ```
+
+The manifest declares one source and at least one target; `prepare` and the target driver live in
+the target's section, and `ata init --tool T --target R` selects it (`--target` may be omitted when
+there is only one). ATA only checks that the names are declared; it never interprets them.
 
 `ata operation discover` returns the units of `scenario_pools`. `ata operation prepare` runs the
 optional `slots.build` argument vector in the target workspace (its executable is a bare name on
@@ -112,7 +121,7 @@ them into visible and hidden: the kernel does that, under the user's gate policy
 
 ### What to leave to the user
 
-- `ata init`: binds the tool, the side IDs and the target workspace for the project.
+- `ata init --tool T [--target R] --workspace W`: binds the tool, the target and the target workspace for the project.
 - Recording: the first baseline of a unit is published without an approval step, so the user
   records the original with `ata record` before the writing agent starts
   ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)).
@@ -134,8 +143,9 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
 
 ### Protocol in brief
 
-- **Manifest** `ata-tool.json`: operations, components (one driver per side, optional checkers),
-  `files` and `lock_files` bindings, `scenario_pools`, `original_files`
+- **Manifest** `ata-tool.json`: `discover` and optional `context` operations, one `sources` entry
+  (the original's driver), `targets` (each with `prepare`, a driver and optional checkers), `files` and
+  `lock_files` bindings, `scenario_pools`, `original_files`
   ([tool-protocol §2](spec/tool-protocol.md#2-tool-manifest-adr-018-adr-025)).
 - **Operations** `discover`, `prepare` and optional `context`: one JSON request on stdin, one
   `{"ok": …}` or `{"error": …}` reply on stdout, in `default`, `refine` or `own` mode. Refuse an

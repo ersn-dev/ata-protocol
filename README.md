@@ -133,25 +133,25 @@ Why a project tool at all, if an agent does the work? Because it is the measurem
 
 [`docs/agents.md`](docs/agents.md) tells an agent what to do in each role: writing the target, or setting up the project tool for another agent.
 
-Keep the project tool out of the migrating agent's reach. ATA does not pin all of it: `ata init` binds the tool name and side IDs, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `original_files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
+Keep the project tool out of the migrating agent's reach. ATA does not pin all of it: `ata init` binds the tool name and the target, and the recorded baseline binds the original side (its driver entry, files and lock files, the original sources listed in `original_files`, and the scenario pool), so the gate rejects later edits there as a stale baseline. The target side, `prepare` and the target driver, is not pinned: the gate evidence records its digest, but a changed `prepare` or target driver still passes. An agent that can edit them can change how its own target is measured (see [Limitations](#limitations)).
 
 1. **Write the project tool** (or ask your agent to) in a directory outside the target workspace and outside what the agent can write: an `ata-tool.json` that uses the default `discover` and `prepare` (no script) and a driver: the built-in `["ata", "driver", "command"]` for anything run from a command line, or a vendored one such as [`http-sequence`](drivers/http-sequence/) or [`python-function`](drivers/python-function/). Add the scenarios to record (`ata scenarios encode` turns scenario bodies into a pool).
 2. **Bind it and record the original yourself,** before an agent starts (the first baseline of a unit is published without an approval step):
    ```sh
    export ATA_TOOL_PATH=$PWD/tool
-   ata init --original notes:original --target notes:target --workspace migrated
+   ata init --tool notes --workspace migrated
    ata discover && ata record
    ```
 3. **Hand the migration to an agent**, through `ata migrate -- <launcher>` or by giving the agent `ata-mcp` (started with the same `ATA_TOOL_PATH`). It reads the findings with `ata_context`, writes the target, and calls `ata_compare` and `ata_gate` until the gate passes.
 4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`.
 
-For common cases step 1 is configuration, not code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `crates/cli/tests/command_driver.rs` gates such a manifest end to end. Still open: a runtime without a shipped driver needs one written, the HTTP sequence driver is not yet a host subcommand, a driver call is limited to 30 seconds ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)), and `ata init` still takes opaque side IDs ([#107](https://github.com/ersn-dev/ata-protocol/issues/107)). A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
+For common cases step 1 is configuration, not code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `crates/cli/tests/command_driver.rs` gates such a manifest end to end. Still open: a runtime without a shipped driver needs one written, the HTTP sequence driver is not yet a host subcommand, a driver call is limited to 30 seconds ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)). A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
 
 ## Building an *X Anything* tool today
 
 A tool is a directory with an `ata-tool.json` manifest and the commands it names. It does not import ATA or link against its Rust code: every operation is a command that reads one JSON request on stdin and writes one JSON reply on stdout. [`tools/textkit-pyo3`](tools/textkit-pyo3/) is a complete example that verifies rust-anything's PyO3 port of a Python module.
 
-**1. Describe both sides in a manifest.** One manifest covers one migration pair: how to find units, how to build the target, and how to execute each side. The sketch below is abridged; a real manifest also binds its files and scenario inputs, as in `textkit-pyo3`.
+**1. Describe the source and its targets in a manifest.** One manifest declares one source (the original) and one or more targets: how to find units, how to build each target, and how to execute the source and each target. The sketch below is abridged; a real manifest also binds its files and scenario inputs, as in `textkit-pyo3`.
 
 ```json
 {
@@ -159,15 +159,17 @@ A tool is a directory with an `ata-tool.json` manifest and the commands it names
   "name": "go-anything",
   "version": "0.1.0",
   "operations": {
-    "discover": {"mode": "default", "command": ["ata", "operation", "discover"]},
-    "prepare":  {"mode": "own", "command": ["python3", "prepare.py"]}
+    "discover": {"mode": "default", "command": ["ata", "operation", "discover"]}
   },
-  "components": {
-    "drivers": {
-      "original": {"name": "python-function", "version": "0.1.0", "execution": "batch",
-                   "command": ["python3", "drivers/python-function/driver.py"], "slots": {"module": "calc"}},
-      "target":   {"name": "go-function", "version": "0.1.0", "execution": "batch",
-                   "command": ["go-function-driver"], "slots": {"package": "calc"}}
+  "sources": {
+    "python": {"driver": {"name": "python-function", "version": "0.1.0", "execution": "batch",
+                          "command": ["python3", "drivers/python-function/driver.py"], "slots": {"module": "calc"}}}
+  },
+  "targets": {
+    "go": {
+      "prepare": {"mode": "own", "command": ["python3", "prepare.py"]},
+      "driver": {"name": "go-function", "version": "0.1.0", "execution": "batch",
+                 "command": ["go-function-driver"], "slots": {"package": "calc"}}
     }
   }
 }
@@ -177,19 +179,19 @@ A tool is a directory with an `ata-tool.json` manifest and the commands it names
 
 | Operation | Receives | Returns |
 |---|---|---|
-| `discover` | The session (`root`, `workspace`, side IDs) | `{"ok": {"units": ["calc", …]}}`: the units to migrate |
+| `discover` | The session (`root`, `workspace`, `target`) | `{"ok": {"units": ["calc", …]}}`: the units to migrate |
 | `prepare` | The session and one `unit` | `{"ok": {"artifacts": {…}, "target_artifact": …}}`: the built target's files under the target workspace |
 
 Everything specific to your tool stays inside these commands and your own code: type mapping, bridge generation, migration strategy.
 
 **3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Reuse [`drivers/python-function`](drivers/python-function/) (Python callables) or [`drivers/http-sequence`](drivers/http-sequence/) (stateful HTTP services), or write one for your target language; once written, it serves every tool for that language.
 
-**4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `components.checkers` adds extra checks, such as a type checker, that run at the gate when the user's gate policy requires them. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata checkers` (or `ata checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`.
+**4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context`. `targets.<R>.checkers` adds extra checks, such as a type checker, that run at the gate when the user's gate policy requires them. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata checkers` (or `ata checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`.
 
 **5. Install and run.** Put the tool directory under `~/.config/ata/tools/<name>/` (`$XDG_CONFIG_HOME/ata/tools/<name>/` when that is set), or list it in `ATA_TOOL_PATH`. When `ATA_TOOL_PATH` is set, ATA searches only those directories, not `~/.config`. Then, in the project to migrate:
 
 ```sh
-ata init --original go-anything:original --target go-anything:target --workspace migrated
+ata init --tool go-anything --target go --workspace migrated
 ata discover
 ata record                    # baseline from the original
 ata migrate -- my-agent-launcher  # the agent migrates each unit; ATA verifies and gates it

@@ -9,9 +9,10 @@
     "name",
     "version",
     "operations",
-    "components",
+    "sources",
     "files",
-    "scenario_pools"
+    "scenario_pools",
+    "targets"
   ],
   "properties": {
     "schema": {
@@ -27,14 +28,10 @@
     "operations": {
       "type": "object",
       "required": [
-        "discover",
-        "prepare"
+        "discover"
       ],
       "properties": {
         "discover": {
-          "$ref": "#/$defs/operation"
-        },
-        "prepare": {
           "$ref": "#/$defs/operation"
         },
         "context": {
@@ -43,39 +40,28 @@
       },
       "additionalProperties": false
     },
-    "components": {
+    "sources": {
+      "description": "The source name the tool declares to that source's section. Exactly one source in this version; its driver records every unit.",
       "type": "object",
-      "required": [
-        "drivers"
-      ],
-      "properties": {
-        "drivers": {
-          "type": "object",
-          "required": [
-            "original",
-            "target"
-          ],
-          "properties": {
-            "original": {
-              "$ref": "#/$defs/driver"
-            },
-            "target": {
-              "$ref": "#/$defs/driver"
-            }
-          },
-          "additionalProperties": false
-        },
-        "checkers": {
-          "type": "object",
-          "propertyNames": {
-            "$ref": "#/$defs/name"
-          },
-          "additionalProperties": {
-            "$ref": "#/$defs/component"
-          }
-        }
+      "minProperties": 1,
+      "maxProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/name"
       },
-      "additionalProperties": false
+      "additionalProperties": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "targets": {
+      "description": "Each target name the tool declares to that target's section. A session selects one; the other sections and their bindings take no part in it.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/target"
+      }
     },
     "files": {
       "$ref": "#/$defs/bindings"
@@ -194,6 +180,75 @@
         "type": "string",
         "minLength": 1
       }
+    },
+    "source": {
+      "description": "What one source runtime needs. Its driver names top-level bindings only.",
+      "type": "object",
+      "required": [
+        "driver"
+      ],
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/driver"
+        }
+      },
+      "patternProperties": {
+        "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+      },
+      "additionalProperties": false
+    },
+    "target": {
+      "description": "What one target needs. Entries may name top-level bindings and this section's own; binding keys must not repeat a top-level key.",
+      "type": "object",
+      "required": [
+        "prepare",
+        "driver"
+      ],
+      "properties": {
+        "prepare": {
+          "$ref": "#/$defs/operation"
+        },
+        "driver": {
+          "$ref": "#/$defs/driver"
+        },
+        "checkers": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/component"
+          }
+        },
+        "files": {
+          "$ref": "#/$defs/bindings"
+        },
+        "lock_files": {
+          "$ref": "#/$defs/bindings"
+        },
+        "sources": {
+          "description": "The sources this target accepts, each to its combination section; omitted, every declared source. Keys must name declared sources.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/combination"
+          }
+        }
+      },
+      "patternProperties": {
+        "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+      },
+      "additionalProperties": false
+    },
+    "combination": {
+      "description": "One source × target combination. No members yet except extensions.",
+      "type": "object",
+      "patternProperties": {
+        "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+      },
+      "additionalProperties": false
     },
     "names": {
       "type": "array",

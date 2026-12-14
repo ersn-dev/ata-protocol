@@ -10,11 +10,11 @@ const contractCategories = ['preserve', 'must-change', 'excluded', 'may-differ',
 const contractResults = ['match', 'differs-as-allowed', 'meets-new-expectation', 'meets-requirement', 'mismatch'];
 
 function validateEnvelope(envelope) {
-  fields(envelope, ['schema', 'unit', 'sides', 'phase', 'status', 'items', 'text', 'data']);
+  fields(envelope, ['schema', 'unit', 'tool', 'target', 'phase', 'status', 'items', 'text', 'data']);
   requireThat(envelope.schema === 'urn:ata-protocol:schema:agent-context:0', 'invalid schema');
   requireThat(isString(envelope.unit) && envelope.unit.length > 0, 'invalid unit');
-  fields(envelope.sides, ['original', 'target']);
-  requireThat(isString(envelope.sides.original) && isString(envelope.sides.target), 'invalid sides');
+  requireThat([envelope.tool, envelope.target].every((value) => isString(value) && value.length > 0),
+    'invalid tool or target');
   requireThat(['work', 'review'].includes(envelope.phase), 'invalid phase');
   requireThat(['discovered', 'recorded', 'verified'].includes(envelope.status), 'invalid status');
   requireThat(Array.isArray(envelope.items), 'items must be an array');

@@ -66,14 +66,9 @@ fn textkit_go_original_revision_equals_textkit_pyo3() {
     original_project(&root);
     let revision = |tool: &str, target: &str, id: &str| {
         let manifest = checkout().join("tools").join(tool).join(MANIFEST_FILE);
-        Tool::load(manifest, tool.into())
+        Tool::load(manifest, tool.into(), Some(target))
             .unwrap()
-            .original(ToolSession {
-                root: root.clone(),
-                workspace: root.join("migrated"),
-                original: "original".into(),
-                target: target.into(),
-            })
+            .original(tool_session(&root, &root.join("migrated"), target))
             .revision(id.into())
             .unwrap()
     };
@@ -173,19 +168,11 @@ impl Install {
         let root = self.temp.path().join(project);
         original_project(&root);
         let workspace = root.join("migrated");
-        let original = SideBinding {
-            tool: tool.into(),
-            side: "original".into(),
-        };
-        let target = SideBinding {
-            tool: tool.into(),
-            side: target.into(),
-        };
         let mut kernel = bind_in(
             FsStore::with_key_dir(root.clone(), self.keys.join(project)),
             &root,
-            &original,
-            &target,
+            tool,
+            Some(target),
             &workspace,
             std::slice::from_ref(&self.tools),
             false,
@@ -194,8 +181,8 @@ impl Install {
         .0;
         kernel
             .init(InitRequest {
-                original,
-                target,
+                tool: tool.into(),
+                target: target.into(),
                 workspace: "migrated".into(),
             })
             .unwrap();

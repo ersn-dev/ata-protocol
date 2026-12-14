@@ -3,44 +3,92 @@
   "name": "http-service",
   "version": "0.1.0",
   "operations": {
-    "discover": {"mode": "own", "command": ["python3", "discover.py"]},
-    "prepare": {"mode": "own", "command": ["python3", "prepare.py"]}
+    "discover": {
+      "mode": "own",
+      "command": [
+        "python3",
+        "discover.py"
+      ]
+    }
   },
-  "components": {
-    "drivers": {
-      "original": {
+  "sources": {
+    "http": {
+      "driver": {
         "name": "http-sequence",
         "version": "0.1.0",
         "execution": "sequence",
-        "command": ["python3", "../../drivers/http-sequence/driver.py"],
-        "files": ["http-sequence"],
+        "command": [
+          "python3",
+          "../../drivers/http-sequence/driver.py"
+        ],
+        "files": [
+          "http-sequence"
+        ],
         "slots": {
           "app": "drafts/app.py",
-          "launch": ["python3"],
-          "headers": ["content-type", "location", "x-request-id"],
-          "observations": ["result"]
+          "launch": [
+            "python3"
+          ],
+          "headers": [
+            "content-type",
+            "location",
+            "x-request-id"
+          ],
+          "observations": [
+            "result"
+          ]
         },
-        "x-env": {"PYTHONDONTWRITEBYTECODE": "1"}
+        "x-env": {
+          "PYTHONDONTWRITEBYTECODE": "1"
+        }
+      }
+    }
+  },
+  "targets": {
+    "drafts": {
+      "prepare": {
+        "mode": "own",
+        "command": [
+          "python3",
+          "prepare.py"
+        ]
       },
-      "target": {
+      "driver": {
         "name": "http-sequence",
         "version": "0.1.0",
         "execution": "sequence",
-        "command": ["python3", "../../drivers/http-sequence/driver.py"],
-        "files": ["http-sequence"],
+        "command": [
+          "python3",
+          "../../drivers/http-sequence/driver.py"
+        ],
+        "files": [
+          "http-sequence"
+        ],
         "slots": {
           "app": "drafts-target/app.py",
-          "launch": ["python3"],
-          "headers": ["content-type", "location", "x-request-id"],
-          "observations": ["result"]
+          "launch": [
+            "python3"
+          ],
+          "headers": [
+            "content-type",
+            "location",
+            "x-request-id"
+          ],
+          "observations": [
+            "result"
+          ]
         },
-        "x-env": {"PYTHONDONTWRITEBYTECODE": "1"}
+        "x-env": {
+          "PYTHONDONTWRITEBYTECODE": "1"
+        }
+      },
+      "files": {
+        "prepare": "prepare.py"
       }
     }
   },
   "files": {
     "discover": "discover.py",
-    "prepare": "prepare.py",
     "http-sequence": "../../drivers/http-sequence/driver.py",
     "drafts-pool": "pools/drafts.jsonl",
     "drafts-contract": "contract.json"

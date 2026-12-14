@@ -30,7 +30,7 @@ fn commands_named_ata_launch_the_host_executable_not_a_path_entry() {
     let path = decoy.path().to_str().unwrap().to_owned();
     let (temp, tool) = inc_fixture(|manifest| {
         manifest["operations"]["discover"]["command"] = json!(["ata", "discover"]);
-        let original = &mut manifest["components"]["drivers"]["original"];
+        let original = &mut manifest["sources"]["original"]["driver"];
         original["command"] = json!(["ata", "driver", "command"]);
         original["x-env"]["PATH"] = json!(path);
     });
@@ -92,15 +92,14 @@ fn evidence_binds_the_host_identity_where_the_host_runs() {
 
     // A host driver on the original side records with the host: its identity binds the baseline.
     let seen = revisions(|manifest| {
-        manifest["components"]["drivers"]["original"]["command"] =
-            json!(["ata", "driver", "command"]);
+        manifest["sources"]["original"]["driver"]["command"] = json!(["ata", "driver", "command"]);
     });
     assert_ne!(seen[0].0, seen[1].0);
     assert_ne!(seen[0].1, seen[1].1);
 
     // A host checker's pinned identity changes with the host; a file-bound checker's does not.
     let seen = revisions(|manifest| {
-        manifest["components"]["checkers"] = json!({
+        manifest["targets"]["target"]["checkers"] = json!({
             "host-check": {"version": "1", "command": ["ata", "check"], "files": []},
             "own-check": {"version": "1", "command": ["python3", "driver.py"], "files": ["driver"]}
         });

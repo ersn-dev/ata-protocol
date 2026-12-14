@@ -153,24 +153,24 @@ fn chains_verify_against_the_local_pin_and_key() {
 
 #[test]
 fn verification_context_digest_is_independent_of_capability_order() {
-    let session: Session = r#"{"original":{"side":"fake-src","tool":"fake"},"project_id":"0123456789abcdef0123456789abcdef","schema":"urn:ata-protocol:schema:session:1","target":{"side":"fake-dst","tool":"fake"},"workspace":"migrated"}"#
+    let session: Session = r#"{"project_id":"0123456789abcdef0123456789abcdef","schema":"urn:ata-protocol:schema:session:1","target":"fake-dst","tool":"fake","workspace":"migrated"}"#
         .parse()
         .unwrap();
     let original = SideIdentity {
         tool: "fake".into(),
         version: "0.1.0".into(),
-        side: "fake-src".into(),
+        name: "fake-src".into(),
         observations: vec![],
     };
     let mut target = SideIdentity {
-        side: "fake-dst".into(),
+        name: "fake-dst".into(),
         observations: vec!["stdout".into(), "args_after".into()],
         ..original.clone()
     };
     let digest = verification_context("a/λ", &session, original.clone(), target.clone());
     assert_eq!(
         digest,
-        "sha256:40a1e668fcc79d824828fb78e7771df59e6d87c086143602e9b3fb13bd1dd603"
+        "sha256:37abab8815f9ad0d4327ab8286e1a8cdff19532cb0df183430bff2a1c9154066"
     );
     target.observations.reverse();
     assert_eq!(

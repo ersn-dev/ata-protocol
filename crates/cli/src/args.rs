@@ -1,13 +1,12 @@
 use std::{ffi::OsString, num::NonZeroU32, path::PathBuf};
 
-use ata_types::state::SideBinding;
 use clap::{ArgGroup, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 const AGENTS_DOC: &str = "https://github.com/ersn-dev/ata-protocol/blob/main/docs/agents.md";
 
 const ATA_HELP: &str = "\
 Workflow:
-  ata init --original TOOL:SIDE --target TOOL:SIDE --workspace DIR
+  ata init --tool TOOL [--target TARGET] --workspace DIR
   ata discover          commit the unit ids the tool reports
   ata record            record the original's baseline for each unit
   ata migrate -- CMD    run an agent launcher per unit; each attempt is gated
@@ -109,12 +108,12 @@ pub(crate) struct Args {
 pub(crate) enum Command {
     /// Set up a migration session.
     Init {
-        /// Installed original side (TOOL:SIDE).
-        #[arg(long, value_parser = side_binding)]
-        original: SideBinding,
-        /// Installed target side (TOOL:SIDE).
-        #[arg(long, value_parser = side_binding)]
-        target: SideBinding,
+        /// Installed tool whose manifest serves both sides.
+        #[arg(long)]
+        tool: String,
+        /// One of the targets the tool declares; required when it declares several.
+        #[arg(long)]
+        target: Option<String>,
         /// Project-relative target workspace.
         #[arg(long)]
         workspace: String,
@@ -183,15 +182,4 @@ pub(crate) enum Command {
         #[command(subcommand)]
         name: crate::driver::Name,
     },
-}
-
-fn side_binding(input: &str) -> Result<SideBinding, &'static str> {
-    let (tool, side) = input
-        .split_once(':')
-        .filter(|(tool, side)| !tool.is_empty() && !side.is_empty())
-        .ok_or("expected TOOL:SIDE")?;
-    Ok(SideBinding {
-        tool: tool.into(),
-        side: side.into(),
-    })
 }

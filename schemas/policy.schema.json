@@ -36,7 +36,7 @@
           ]
         },
         "checker": {
-          "description": "The required checker: a key under components.checkers and its identity digest. Evidence from any other identity cannot satisfy the check.",
+          "description": "The required checker: a key under the session target's checkers and its identity digest. Evidence from any other identity cannot satisfy the check.",
           "type": "object",
           "required": ["name", "digest"],
           "properties": {

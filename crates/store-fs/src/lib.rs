@@ -13,7 +13,7 @@ use ata_types::api::{ApiError, ErrorCode};
 use ata_types::json::digest;
 use ata_types::state::{
     Event, Head, History, LogEvent, RecoveryEvent, RecoveryReason, SESSION_SCHEMA, Session,
-    SideBinding, SigningKey, StagedObject, Store, StoreTransaction,
+    SigningKey, StagedObject, Store, StoreTransaction,
 };
 
 /// Canonical lock paths held by a transaction in this process.
@@ -192,8 +192,8 @@ impl StoreTransaction for Transaction {
 
     fn initialize(
         &mut self,
-        original: SideBinding,
-        target: SideBinding,
+        tool: String,
+        target: String,
         workspace: String,
     ) -> Result<Session, ApiError> {
         if self.session()?.is_some() {
@@ -206,7 +206,7 @@ impl StoreTransaction for Transaction {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: random_hex::<16>()?,
-            original,
+            tool,
             target,
             workspace,
         };

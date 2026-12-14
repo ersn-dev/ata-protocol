@@ -7,29 +7,17 @@
       "exchange": {
         "operation": "init",
         "request": {
-          "original": {
-            "tool": "fake",
-            "side": "fake-src"
-          },
-          "target": {
-            "tool": "fake",
-            "side": "fake-dst"
-          },
+          "tool": "fake",
+          "target": "fake-dst",
           "workspace": "migrated"
         },
         "response": {
           "session": {
-            "original": {
-              "tool": "fake",
-              "side": "fake-src"
-            },
+            "tool": "fake",
+            "target": "fake-dst",
             "workspace": "migrated",
             "project_id": "0123456789abcdef0123456789abcdef",
-            "schema": "urn:ata-protocol:schema:session:1",
-            "target": {
-              "tool": "fake",
-              "side": "fake-dst"
-            }
+            "schema": "urn:ata-protocol:schema:session:1"
           }
         }
       }

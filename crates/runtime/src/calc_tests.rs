@@ -12,6 +12,7 @@ use ata_types::{
 use super::*;
 
 const TOOL: &str = "calc";
+const TARGET: &str = "python";
 const UNITS: [&str; 2] = ["calc", "calc-hidden"];
 const INCOMPLETE: &str =
     "target observations are incomplete: missing, unexpected or unusable records";
@@ -105,28 +106,19 @@ impl Fixture {
         fs::write(path, manifest.to_string()).unwrap();
     }
 
-    fn bindings(name: &str) -> (SideBinding, SideBinding) {
-        let binding = |side: &str| SideBinding {
-            tool: name.into(),
-            side: side.into(),
-        };
-        (binding("original"), binding("python"))
-    }
-
     fn store(&self) -> FsStore {
         FsStore::with_key_dir(self.root.clone(), self.key.clone())
     }
 
     /// Initialize, discover and record both units, then gate them.
     fn gate(&self, name: &str) -> Vec<GateEvent> {
-        let (original, target) = Self::bindings(name);
         let workspace = self.root.join("migrated");
         let roots = std::slice::from_ref(&self.tools);
         let (mut kernel, _) = bind_in(
             self.store(),
             &self.root,
-            &original,
-            &target,
+            name,
+            None,
             &workspace,
             roots,
             false,
@@ -134,8 +126,8 @@ impl Fixture {
         .unwrap();
         kernel
             .init(InitRequest {
-                original,
-                target,
+                tool: name.into(),
+                target: TARGET.into(),
                 workspace: "migrated".into(),
             })
             .unwrap();
@@ -160,7 +152,7 @@ fn dishonest(behaviour: &str) -> impl FnOnce(&mut Json) {
     let behaviour = behaviour.to_owned();
     move |manifest| {
         manifest["files"]["dishonest-driver"] = json!("drivers/dishonest.py");
-        let target = &mut manifest["components"]["drivers"]["target"];
+        let target = &mut manifest["targets"][TARGET]["driver"];
         target["command"] = json!([
             "python3",
             "drivers/dishonest.py",
@@ -280,7 +272,7 @@ sys.exit(driver.wait())
 fn built_in_runner_checks_the_driver_negotiation() {
     let fixture = Fixture::new("target");
     fixture.install(TOOL, |manifest| {
-        let target = &mut manifest["components"]["drivers"]["target"];
+        let target = &mut manifest["targets"][TARGET]["driver"];
         target["command"] = json!(["python3", "shady.py"]);
         target["files"] = json!(["shady", "python-function", "default-codec"]);
         manifest["files"]["shady"] = json!("shady.py");
@@ -300,6 +292,7 @@ fn built_in_runner_checks_the_driver_negotiation() {
 #[test]
 fn drivers_resolve_commands_on_the_effective_path() {
     use std::os::unix::fs::PermissionsExt as _;
+    const SOURCE: &str = "python";
     let fixture = Fixture::new("target");
     let host_path = env::var("PATH").unwrap();
     let directory = fixture.tools.join(TOOL);
@@ -314,8 +307,8 @@ fn drivers_resolve_commands_on_the_effective_path() {
     )
     .unwrap();
     fixture.install(TOOL, |manifest| {
-        for side in ["original", "target"] {
-            let driver = &mut manifest["components"]["drivers"][side];
+        for (section, name) in [("sources", SOURCE), ("targets", TARGET)] {
+            let driver = &mut manifest[section][name]["driver"];
             driver["command"][0] = json!("tool-python");
             driver["x-env"]["PATH"] = json!(path.to_str().unwrap());
         }

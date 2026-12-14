@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::baseline::BaselineSet;
 use crate::compare::CompareReport;
-use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, Session, SideBinding};
+use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, Session};
 
 /// Stable error identifiers for all clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,10 +87,10 @@ impl std::error::Error for ApiError {}
 /// Set up a migration session.
 #[derive(Debug, Clone)]
 pub struct InitRequest {
-    /// Original tool and side.
-    pub original: SideBinding,
-    /// Target tool and side.
-    pub target: SideBinding,
+    /// Installed tool whose manifest serves both sides.
+    pub tool: String,
+    /// The declared target to migrate to, resolved against the tool's manifest by the caller.
+    pub target: String,
     /// Project-relative target workspace directory.
     pub workspace: String,
 }

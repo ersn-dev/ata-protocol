@@ -185,10 +185,7 @@ mod tests {
         },
         compare::{CompareReport, Outcome as CompareOutcome, PointReport, Status as CompareStatus},
         contract::Category,
-        state::{
-            Action, Decision, GateEvent, Proposal, RecoveryReason, SESSION_SCHEMA, Session,
-            SideBinding,
-        },
+        state::{Action, Decision, GateEvent, Proposal, RecoveryReason, SESSION_SCHEMA, Session},
     };
     use serde_json::{Value, json};
 
@@ -278,14 +275,8 @@ mod tests {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: "0".repeat(32),
-            original: SideBinding {
-                tool: "src".into(),
-                side: "original".into(),
-            },
-            target: SideBinding {
-                tool: "dst".into(),
-                side: "target".into(),
-            },
+            tool: "calc".into(),
+            target: "python".into(),
             workspace: "migrated".into(),
         };
         let prop = Proposal {
@@ -340,8 +331,8 @@ mod tests {
             (
                 "init",
                 json!({
-                    "original": {"tool": "src", "side": "original"},
-                    "target": {"tool": "dst", "side": "target"},
+                    "tool": "calc",
+                    "target": "python",
                     "workspace": "migrated",
                 }),
                 init(&session),

@@ -92,12 +92,12 @@ impl Fixture {
             "version": "0.1.0",
             "operations": {
                 "discover": {"mode": "default", "command": ["ata", "operation", "discover"]},
+            },
+            "sources": {"python": {"driver": driver("batch", "src/greet.py")}},
+            "targets": {"python": {
                 "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"],
                     "slots": {"artifacts": {"target": "greet.py"}, "target_artifact": "target"}},
-            },
-            "components": {"drivers": {
-                "original": driver("batch", "src/greet.py"),
-                "target": driver("sequence", "greet.py"),
+                "driver": driver("sequence", "greet.py"),
             }},
             "files": {"pool": "pool.jsonl"},
             "original_files": {"greet": "src/greet.py"},
@@ -162,18 +162,7 @@ fn difference_paths(value: &Value, paths: &mut Vec<String>) {
 fn command_driver_gates_a_program_port() {
     let fixture = Fixture::new();
     fixture.target(ORIGINAL);
-    fixture.ata(
-        &[
-            "init",
-            "--original",
-            "greet:original",
-            "--target",
-            "greet:target",
-            "--workspace",
-            "migrated",
-        ],
-        0,
-    );
+    fixture.ata(&["init", "--tool", "greet", "--workspace", "migrated"], 0);
     assert_eq!(fixture.ata(&["discover"], 0)["units"], json!(["greet"]));
     assert_eq!(fixture.ata(&["record"], 0)["recorded"][0]["unit"], "greet");
 

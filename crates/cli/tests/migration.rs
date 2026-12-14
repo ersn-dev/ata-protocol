@@ -61,15 +61,7 @@ impl Fixture {
 
     fn init(&self) {
         let response = self.json(
-            &[
-                "init",
-                "--original",
-                "inc-fixture:original",
-                "--target",
-                "inc-fixture:target",
-                "--workspace",
-                "migrated",
-            ],
+            &["init", "--tool", "inc-fixture", "--workspace", "migrated"],
             0,
         );
         assert_eq!(response["session"]["workspace"], "migrated");
@@ -108,57 +100,64 @@ fn read_json(output: &[u8]) -> Value {
 fn rejects_invalid_selectors_and_workspaces() {
     let fixture = Fixture::new();
     assert_eq!(fixture.json(&["status"], 2)["code"], "no_session");
-    for (original, target, workspace, detail) in [
+    for (tool, target, workspace, code, detail) in [
         (
-            "../inc-fixture:original",
-            "inc-fixture:target",
+            "../inc-fixture",
+            None,
             "migrated",
-            "original tool",
+            "invalid_request",
+            "\"../inc-fixture\"",
         ),
         (
-            "not-installed:original",
-            "inc-fixture:../target",
+            "not-installed",
+            Some("../target"),
             "migrated",
-            "target side",
+            "invalid_request",
+            "\"../target\"",
         ),
         (
-            "inc-fixture:original",
-            "inc-fixture:target",
+            "inc-fixture",
+            None,
             "migrated/../other",
+            "invalid_request",
             "project-relative",
         ),
+        ("inc-fixture", None, ".", "invalid_request", "outside .ata"),
         (
-            "inc-fixture:original",
-            "inc-fixture:target",
-            ".",
-            "outside .ata",
-        ),
-        (
-            "inc-fixture:original",
-            "inc-fixture:target",
+            "inc-fixture",
+            None,
             ".ata/attestations",
+            "invalid_request",
             "outside .ata",
         ),
         (
-            "inc-fixture:original",
-            "inc-fixture:target",
+            "inc-fixture",
+            None,
             "src/subject.py",
+            "invalid_request",
             "not a directory",
         ),
+        (
+            "not-installed",
+            None,
+            "migrated",
+            "side_failure",
+            "is not installed",
+        ),
+        (
+            "inc-fixture",
+            Some("go"),
+            "migrated",
+            "side_failure",
+            "target \"go\" is not declared; declared targets: target",
+        ),
     ] {
-        let error = fixture.json(
-            &[
-                "init",
-                "--original",
-                original,
-                "--target",
-                target,
-                "--workspace",
-                workspace,
-            ],
-            2,
-        );
-        assert_eq!(error["code"], "invalid_request");
+        let mut args = vec!["init", "--tool", tool, "--workspace", workspace];
+        if let Some(target) = target {
+            args.extend(["--target", target]);
+        }
+        let error = fixture.json(&args, 2);
+        assert_eq!(error["code"], code, "{error}");
         assert!(
             error["message"].as_str().unwrap().contains(detail),
             "{error}"
@@ -169,7 +168,7 @@ fn rejects_invalid_selectors_and_workspaces() {
     fixture.init();
     let path = fixture.root().join(".ata/session.json");
     let mut session = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
-    session["target"]["side"] = Value::from("../target");
+    session["target"] = Value::from("../target");
     fs::write(path, canonical_json(&session).unwrap()).unwrap();
     assert_eq!(fixture.json(&["status"], 2)["code"], "invalid_state_file");
 }
@@ -184,15 +183,7 @@ fn resolves_symlinks_at_init_and_reopen() {
     let outside = tempfile::tempdir().unwrap();
     let init = |path, code| {
         fixture.json(
-            &[
-                "init",
-                "--original",
-                "inc-fixture:original",
-                "--target",
-                "inc-fixture:target",
-                "--workspace",
-                path,
-            ],
+            &["init", "--tool", "inc-fixture", "--workspace", path],
             code,
         )
     };
@@ -379,8 +370,9 @@ fn checkers_command_lists_empty_and_declared_checkers() {
     .unwrap();
     let manifest_path = fixture.tool_dir.join("ata-tool.json");
     let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
-    manifest["files"]["checker"] = ata_types::json::serde_json::json!("checker.py");
-    manifest["components"]["checkers"] = ata_types::json::serde_json::json!({
+    manifest["targets"]["target"]["files"]["checker"] =
+        ata_types::json::serde_json::json!("checker.py");
+    manifest["targets"]["target"]["checkers"] = ata_types::json::serde_json::json!({
         "lint": {
             "version": "1.2.3",
             "command": ["python3", "checker.py"],

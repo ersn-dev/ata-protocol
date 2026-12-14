@@ -37,7 +37,7 @@ pub enum CheckScenarios {
 /// The checker a [`CheckPolicy`] requires, pinned by name and identity digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PinnedChecker {
-    /// Key under `components.checkers`, matching the shared name pattern.
+    /// Key under the session target's `checkers`, matching the shared name pattern.
     pub name: String,
     /// The checker's identity digest; evidence from any other identity cannot satisfy the check.
     pub digest: String,

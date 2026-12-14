@@ -32,16 +32,24 @@ const CONTEXT_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) struct Manifest {
     pub(crate) name: String,
     pub(crate) version: String,
+    /// The manifest's one source name.
+    pub(crate) source_name: String,
+    /// The resolved session target name.
+    pub(crate) target_name: String,
     path: PathBuf,
     directory: PathBuf,
-    canonical_digest: String,
+    /// Digest of the manifest view: the canonical manifest with `targets` reduced to the
+    /// resolved target's section (tool protocol §5.3).
+    view_digest: String,
     discover: Operation,
     prepare: Operation,
     context: Option<Operation>,
     pub(crate) original: Driver,
     pub(crate) target: Driver,
     checkers: BTreeMap<String, Checker>,
+    /// The visible `files`: the top level plus the resolved target section's.
     files: Bindings,
+    /// The visible `lock_files`: the top level plus the resolved target section's.
     locks: Bindings,
     originals: Bindings,
     pools: BTreeMap<String, String>,
@@ -92,7 +100,7 @@ pub(crate) struct Driver {
     config_digest: String,
 }
 
-/// A checker component (`components.checkers` entry), invoked as a one-shot command.
+/// A checker component (a target's `checkers` entry), invoked as a one-shot command.
 pub(crate) struct Checker {
     pub(crate) name: String,
     pub(crate) version: String,
@@ -102,7 +110,7 @@ pub(crate) struct Checker {
     input_locks: BTreeSet<String>,
     input_artifacts: BTreeSet<String>,
     pub(crate) slots: Json,
-    /// The `components.checkers` entry as declared; part of the identity digest.
+    /// The `checkers` entry as declared; part of the identity digest.
     entry: Json,
 }
 
@@ -115,7 +123,11 @@ pub(crate) struct PreparedOutput {
 }
 
 impl Manifest {
-    pub(crate) fn read(path: PathBuf, expected: &str) -> Result<Self, String> {
+    pub(crate) fn read(
+        path: PathBuf,
+        expected: &str,
+        target: Option<&str>,
+    ) -> Result<Self, String> {
         let json = json::parse(&json::read(&path)?)?;
         validate_plain(&json)?;
         let fields = json::fields(
@@ -125,7 +137,8 @@ impl Manifest {
                 "name",
                 "version",
                 "operations",
-                "components",
+                "sources",
+                "targets",
                 "files",
                 "scenario_pools",
             ],
@@ -151,36 +164,122 @@ impl Manifest {
             .map(|value| bindings(value, Some(&directory)))
             .transpose()?
             .unwrap_or_default();
-        let operations = json::fields(
-            &fields["operations"],
-            &["discover", "prepare"],
-            &["context"],
-            true,
-        )?;
+        let operations = json::fields(&fields["operations"], &["discover"], &["context"], true)?;
         let operation = |name: &str| {
             operations
                 .get(name)
-                .map(|entry| operation(entry, name == "context", &directory, &files, &locks))
+                .map(|entry| operation_entry(entry, name == "context", &directory, &files, &locks))
                 .transpose()
                 .map_err(|err| format!("{name} operation: {err}"))
         };
         let discover = operation("discover")?.expect("required operation");
-        let prepare = operation("prepare")?.expect("required operation");
         let context = operation("context")?;
-        let components = json::fields(&fields["components"], &["drivers"], &["checkers"], true)?;
-        let checkers = components
-            .get("checkers")
-            .map(|entries| read_checkers(entries, &directory, &files, &locks))
-            .transpose()?
-            .unwrap_or_default();
-        let drivers = json::fields(&components["drivers"], &["original", "target"], &[], true)?;
-        let original = Driver::read(&drivers["original"], &directory, &files, &locks)
-            .map_err(|err| format!("original driver: {err}"))?;
-        if !original.artifacts.is_empty() {
-            return Err("original driver: inputs cannot name prepared artifacts".into());
+
+        let sources = fields["sources"]
+            .as_object()
+            .ok_or("sources must be an object")?;
+        let [(source_name, source)] = sources.iter().collect::<Vec<_>>()[..] else {
+            return Err("sources must declare exactly one source".into());
+        };
+        if !is_name(source_name) {
+            return Err(format!("invalid source name {source_name:?}"));
         }
-        let target = Driver::read(&drivers["target"], &directory, &files, &locks)
-            .map_err(|err| format!("target driver: {err}"))?;
+        let source = json::fields(source, &["driver"], &[], true)
+            .map_err(|err| format!("source {source_name:?}: {err}"))?;
+        let original = Driver::read(&source["driver"], &directory, &files, &locks)
+            .map_err(|err| format!("source {source_name:?} driver: {err}"))?;
+        if !original.artifacts.is_empty() {
+            return Err(format!(
+                "source {source_name:?} driver: inputs cannot name prepared artifacts"
+            ));
+        }
+
+        let targets = fields["targets"]
+            .as_object()
+            .ok_or("targets must be an object")?;
+        if let Some(name) = targets.keys().find(|name| !is_name(name)) {
+            return Err(format!("invalid target name {name:?}"));
+        }
+        let declared = || targets.keys().cloned().collect::<Vec<_>>().join(", ");
+        let target_name = match target {
+            Some(name) if targets.contains_key(name) => name.to_owned(),
+            Some(name) => {
+                return Err(format!(
+                    "target {name:?} is not declared; declared targets: {}",
+                    declared()
+                ));
+            }
+            None if targets.len() == 1 => targets.keys().next().expect("one target").clone(),
+            None if targets.is_empty() => return Err("targets must declare a target".into()),
+            None => {
+                return Err(format!(
+                    "the manifest declares several targets; choose one of: {}",
+                    declared()
+                ));
+            }
+        };
+        let section = json::fields(
+            &targets[&target_name],
+            &["prepare", "driver"],
+            &["checkers", "files", "lock_files", "sources"],
+            true,
+        )
+        .map_err(|err| format!("target {target_name:?}: {err}"))?;
+        let in_target = |err: String| format!("target {target_name:?}: {err}");
+        if let Some(accepted) = section.get("sources") {
+            let accepted = accepted
+                .as_object()
+                .ok_or_else(|| in_target("sources must be an object".into()))?;
+            for (name, combination) in accepted {
+                if !sources.contains_key(name) {
+                    return Err(in_target(format!(
+                        "sources names undeclared source {name:?}"
+                    )));
+                }
+                json::fields(combination, &[], &[], true)
+                    .map_err(|err| in_target(format!("source {name:?}: {err}")))?;
+            }
+            if !accepted.contains_key(source_name) {
+                return Err(in_target(format!("does not accept source {source_name:?}")));
+            }
+        }
+        let visible = |member: &str, top: &Bindings| -> Result<Bindings, String> {
+            let mut merged = top.clone();
+            let Some(value) = section.get(member) else {
+                return Ok(merged);
+            };
+            for (key, path) in bindings(value, Some(&directory)).map_err(in_target)? {
+                if merged.insert(key.clone(), path).is_some() {
+                    return Err(in_target(format!(
+                        "{member} key {key:?} repeats a top-level key"
+                    )));
+                }
+            }
+            Ok(merged)
+        };
+        let visible_files = visible("files", &files)?;
+        let visible_locks = visible("lock_files", &locks)?;
+        let prepare = operation_entry(
+            &section["prepare"],
+            false,
+            &directory,
+            &visible_files,
+            &visible_locks,
+        )
+        .map_err(|err| in_target(format!("prepare operation: {err}")))?;
+        let target = Driver::read(
+            &section["driver"],
+            &directory,
+            &visible_files,
+            &visible_locks,
+        )
+        .map_err(|err| in_target(format!("driver: {err}")))?;
+        let checkers = section
+            .get("checkers")
+            .map(|entries| read_checkers(entries, &directory, &visible_files, &visible_locks))
+            .transpose()
+            .map_err(in_target)?
+            .unwrap_or_default();
         let originals = fields
             .get("original_files")
             .map(|value| bindings(value, None))
@@ -199,6 +298,7 @@ impl Manifest {
             }
             pools.insert(unit.clone(), binding.to_owned());
         }
+        // Only the manifest view is parsed, so this covers exactly its commands.
         let names_host = [&discover, &prepare]
             .into_iter()
             .chain(&context)
@@ -210,10 +310,14 @@ impl Manifest {
                 .values()
                 .any(|checker| checker.command.names_host());
         let host = names_host.then(host_command::executable).transpose()?;
+        let version = json::text(&fields["version"], "version")?.to_owned();
+        let source_name = source_name.clone();
         Ok(Self {
             name: expected.to_owned(),
-            version: json::text(&fields["version"], "version")?.to_owned(),
-            canonical_digest: json::json_digest(&json)?,
+            version,
+            source_name,
+            view_digest: view_digest(json, &target_name)?,
+            target_name,
             path,
             directory,
             discover,
@@ -222,8 +326,8 @@ impl Manifest {
             original,
             target,
             checkers,
-            files,
-            locks,
+            files: visible_files,
+            locks: visible_locks,
             originals,
             pools,
             host,
@@ -394,11 +498,11 @@ impl Manifest {
         Ok(bindings)
     }
 
+    /// Refuse a change to the manifest view since binding; other targets may change.
     pub(crate) fn ensure_current(&self) -> Result<(), String> {
         let json = json::parse(&json::read(&self.path)?)?;
         validate_plain(&json)?;
-        let digest = json::json_digest(&json)?;
-        if digest != self.canonical_digest {
+        if view_digest(json, &self.target_name).ok().as_ref() != Some(&self.view_digest) {
             return Err("tool manifest changed after binding".into());
         }
         Ok(())
@@ -423,6 +527,8 @@ impl Manifest {
         json::json_digest(&revision)
     }
 
+    /// The target revision: the manifest view, every visible `files` and `lock_files` entry,
+    /// the prepared artifacts and, when the view names the host, the host identity.
     pub(crate) fn target_revision(
         &self,
         workspace: &Path,
@@ -449,7 +555,7 @@ impl Manifest {
             bound.insert("host".into(), json::json_digest(&self.host_identity()?)?);
         }
         json::json_digest(
-            &json!({"format":"point/0", "manifest":self.canonical_digest, "bound":bound, "artifact_paths":prepared.artifacts}),
+            &json!({"format":"point/0", "manifest":self.view_digest, "bound":bound, "artifact_paths":prepared.artifacts}),
         )
     }
 
@@ -579,7 +685,7 @@ impl Manifest {
         let mut bound = BTreeMap::new();
         for key in request.bound_keys.iter().collect::<BTreeSet<_>>() {
             let digest = match key.as_str() {
-                "manifest" => self.canonical_digest.clone(),
+                "manifest" => self.view_digest.clone(),
                 "scenario-pool" => byte_digest(&self.pool(unit)?)?,
                 "target-artifact" => {
                     let artifact = prepared.target_artifact.as_deref().ok_or(
@@ -625,6 +731,17 @@ impl Manifest {
         }
         Ok(bound)
     }
+}
+
+/// The digest of the manifest view: `json` with `targets` reduced to the `target` entry.
+fn view_digest(mut json: Json, target: &str) -> Result<String, String> {
+    let section = json
+        .get_mut("targets")
+        .and_then(Json::as_object_mut)
+        .and_then(|targets| targets.remove(target))
+        .ok_or_else(|| format!("target {target:?} is not declared"))?;
+    json["targets"] = json!({ target: section });
+    json::json_digest(&json)
 }
 
 fn require_empty(value: Option<&Json>, field: &str) -> Result<(), String> {
@@ -842,10 +959,7 @@ fn read_checkers(
     locks: &Bindings,
 ) -> Result<BTreeMap<String, Checker>, String> {
     let mut map = BTreeMap::new();
-    for (name, entry) in checkers
-        .as_object()
-        .ok_or("components.checkers must be an object")?
-    {
+    for (name, entry) in checkers.as_object().ok_or("checkers must be an object")? {
         let checker = Checker::read(name, entry, directory, files, locks)
             .map_err(|err| format!("checker {name:?}: {err}"))?;
         map.insert(name.clone(), checker);
@@ -1005,7 +1119,7 @@ fn bindings(value: &Json, directory: Option<&Path>) -> Result<Bindings, String> 
 }
 
 /// Parse an operation entry; `append` admits the context-only `refine` with `append`.
-fn operation(
+fn operation_entry(
     value: &Json,
     append: bool,
     directory: &Path,

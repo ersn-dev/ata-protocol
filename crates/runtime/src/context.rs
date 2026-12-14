@@ -49,7 +49,8 @@ pub(crate) fn envelope(
     let mut envelope = json!({
         "schema": "urn:ata-protocol:schema:agent-context:0",
         "unit": state.unit,
-        "sides": {"original":session.original.side, "target":session.target.side},
+        "tool": session.tool,
+        "target": session.target,
         "phase": if state.review { "review" } else { "work" },
         "status": status,
         "items": [],

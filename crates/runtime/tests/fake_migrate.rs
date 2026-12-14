@@ -6,9 +6,9 @@ use ata_orchestrator::{McpLaunch, Orchestrator};
 use ata_runtime::CommandAgent;
 use ata_testkit::{INC_PROGRAM, fake_launcher_bin, fake_project, install_test_tool};
 use ata_types::{
-    api::{InitRequest, StatusRequest, UnitStatus},
+    api::{StatusRequest, UnitStatus},
     compare::Status,
-    state::{Event, LogEvent, SideBinding},
+    state::{Event, LogEvent},
 };
 
 const CHILD_AGENT: &str = "ATA_ORCHESTRATOR_E2E_AGENT";
@@ -50,21 +50,8 @@ fn gates_failed_and_corrected_fake_targets() {
 
 fn exercise_runtime(agent: PathBuf) {
     let root = env::current_dir().unwrap();
-    let runtime = ata_runtime::init(
-        root.clone(),
-        InitRequest {
-            original: SideBinding {
-                tool: "inc-fixture".into(),
-                side: "original".into(),
-            },
-            target: SideBinding {
-                tool: "inc-fixture".into(),
-                side: "target".into(),
-            },
-            workspace: "migrated".into(),
-        },
-    )
-    .unwrap();
+    let runtime =
+        ata_runtime::init(root.clone(), "inc-fixture".into(), None, "migrated".into()).unwrap();
     let workspace = runtime.session().workspace.clone();
     let mcp = || McpLaunch {
         command: vec![root.join("ata-mcp").to_str().unwrap().into()],

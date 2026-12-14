@@ -350,7 +350,7 @@ pub fn verification_context(
         identity.observations.sort_unstable();
         identity.observations.dedup();
         serde_json::json!({
-            "tool": identity.tool, "version": identity.version, "side": identity.side,
+            "tool": identity.tool, "version": identity.version, "name": identity.name,
             "observations": identity.observations,
         })
     }
