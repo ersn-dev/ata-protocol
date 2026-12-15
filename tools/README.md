@@ -22,7 +22,7 @@ scenario pool and a value codec, with no operation scripts. The
 | Codec | The `python-function` default codec | — | Own codec via the `value_codec` slot | Change canonical encoding |
 | Runner | Built-in | — | — | Replace it |
 | Agent context | ATA envelope | — | `context` contribution | Alter ATA fields |
-| Comparison | Exact equality; the contract can accept differences | — | Propose a contract (the user approves it) | Tolerances or custom relations |
+| Comparison | Exact equality by default (`key_order`, `messages`, `error_native`); tool combination defaults and per-unit contracts override | — | Set `targets.<R>.sources.<S>.compare`, or propose a contract (the user approves it) | Tolerances or custom relations |
 | Gate policy | Without an approved policy: `hidden: 0`, no checks | — | Propose a policy (the user approves it) | Approve it |
 | Checkers | None | — | Lint, types, performance | Clear a kernel mismatch |
 | Workflow | `ata migrate` | — | A custom workflow over the CLI or MCP | Mark a unit `verified` outside the gate |
@@ -56,7 +56,8 @@ own in any language; each reads one JSON request on stdin and writes one JSON re
 | `targets.<R>.driver` | Required per target: the driver that executes the target's scenarios |
 | `targets.<R>.checkers` | Optional: extra checks a gate policy can require |
 | `targets.<R>.files`, `targets.<R>.lock_files` | Optional: bindings only this target uses; a key must not repeat a top-level key |
-| `targets.<R>.sources` | Optional: the sources this target accepts, each `{}`; omitted, every declared source |
+| `targets.<R>.sources` | Optional: the sources this target accepts, each `{}` or `{"compare": …}`; omitted, every declared source |
+| `targets.<R>.sources.<S>.compare` | Optional: comparison flags (`key_order`, `messages`, `error_native`) for that source × target combination; exact (`true`) when omitted, overridden per unit by a contract |
 | `files`, `lock_files` | Every shared file that affects execution or evidence, by binding name |
 | `scenario_pools` | Unit → binding name of its scenario pool |
 | `original_files` | original source files that make up the baseline revision |
@@ -74,6 +75,29 @@ stale and the gate fails until a new baseline is approved, which is how ATA noti
 measurement changed under the target. Every other `files` and `lock_files` entry, and the whole
 manifest, is hashed into the target's revision: the gate evidence records it, but a change there
 does not fail the gate unless it touches a checker that the gate policy pins.
+
+**Comparison per source × target combination.** By default, comparison is exact (`key_order`,
+`messages`, and `error_native` all `true`). A tool can set `targets.<R>.sources.<S>.compare`
+for a source × target combination; an approved migration contract overrides it per unit:
+
+```json
+"targets": {
+  "go": {
+    "sources": {
+      "python": {
+        "compare": {"key_order": true, "messages": false, "error_native": false}
+      }
+    }
+  }
+}
+```
+
+When a cross-language tool turns off `messages` and `error_native` because native error names
+and runtime message strings differ across languages, map runtime errors to shared `x-` error
+kinds on both sides: implement `error_kind(exc)` in Python's `value_codec`
+([`python-function` Codec ABI](../drivers/python-function/README.md#codec-abi)) and emit the same
+`x-` `kind` in the target driver's `result.error`. ATA still compares `result.error.kind`, so
+wrong error categories fail the gate without per-unit contract approvals.
 
 ### 3. `discover` and `prepare`
 

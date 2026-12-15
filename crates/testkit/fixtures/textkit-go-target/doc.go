@@ -33,4 +33,5 @@
 //	M10  page_count   int `//` truncates instead of flooring (floordiv_m10.go)     yes
 //	M11  page_count   int math through float64, wrong past 2^53 (pagecount_m11.go) yes
 //	M12  chunk        size <= 0 returns [] instead of raising (chunkguard_m12.go) yes
+//	mutant_wrong_err_kind  chunk  size <= 0 raises TypeError instead of ValueError (chunkguard_wrong_err_kind.go)  yes
 package textkit

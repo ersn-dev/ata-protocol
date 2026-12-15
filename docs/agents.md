@@ -103,6 +103,16 @@ file they read is listed in `files` ([tools/README §4](../tools/README.md#4-dri
 shipped driver fits, the migration needs a driver for that runtime, which is tool work, not
 harness work.
 
+### Cross-language comparison and error kinds
+
+Comparison defaults to exact (`key_order`, `messages`, and `error_native` all `true`). When
+error messages or native exception names differ across languages, set
+`targets.<R>.sources.<S>.compare` (for example `messages: false` and `error_native: false`) and
+map runtime errors to shared `x-` error kinds on both sides—via `error_kind(exc)` in Python's
+`value_codec` and the error `kind` reported by the target driver—so wrong error categories still
+fail without per-unit contracts. `ata init` prints the comparison in force; per-unit overrides
+still go through `ata_propose_contract` (MCP) or `ata propose` + `ata decide` (CLI).
+
 ### Scenarios
 
 Write one scenario body per line (steps and observation points, values in the
@@ -121,7 +131,7 @@ them into visible and hidden: the kernel does that, under the user's gate policy
 
 ### What to leave to the user
 
-- `ata init --tool T [--target R] --workspace W`: binds the tool, the target and the target workspace for the project.
+- `ata init --tool T [--target R] --workspace W`: binds the tool, the target and the target workspace for the project, and prints the comparison in force.
 - Recording: the first baseline of a unit is published without an approval step, so the user
   records the original with `ata record` before the writing agent starts
   ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)).
@@ -144,8 +154,9 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
 ### Protocol in brief
 
 - **Manifest** `ata-tool.json`: `discover` and optional `context` operations, one `sources` entry
-  (the original's driver), `targets` (each with `prepare`, a driver and optional checkers), `files` and
-  `lock_files` bindings, `scenario_pools`, `original_files`
+  (the original's driver), `targets` (each with `prepare`, a driver, optional checkers, and
+  optional `sources.<S>.compare`), `files` and `lock_files` bindings, `scenario_pools`,
+  `original_files`
   ([tool-protocol §2](spec/tool-protocol.md#2-tool-manifest-adr-018-adr-025)).
 - **Operations** `discover`, `prepare` and optional `context`: one JSON request on stdin, one
   `{"ok": …}` or `{"error": …}` reply on stdout, in `default`, `refine` or `own` mode. Refuse an

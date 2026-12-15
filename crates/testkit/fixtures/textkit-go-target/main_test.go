@@ -1,4 +1,4 @@
-//go:build !mutant_m01 && !mutant_m02 && !mutant_m03 && !mutant_m04 && !mutant_m05 && !mutant_m06 && !mutant_m07 && !mutant_m08 && !mutant_m09 && !mutant_m10 && !mutant_m11 && !mutant_m12
+//go:build !mutant_m01 && !mutant_m02 && !mutant_m03 && !mutant_m04 && !mutant_m05 && !mutant_m06 && !mutant_m07 && !mutant_m08 && !mutant_m09 && !mutant_m10 && !mutant_m11 && !mutant_m12 && !mutant_wrong_err_kind
 
 package textkit
 
@@ -112,5 +112,30 @@ func TestArgsAfterEchoesInput(t *testing.T) {
 	want := `{"ok":"x","args_after":["x",{"$x-rust-anything-undefined":true}],"kwargs_after":{"$map":[["max_length",5]]},"stdout":""}`
 	if reply != want {
 		t.Errorf("got  %s\nwant %s", reply, want)
+	}
+}
+
+func TestErrorKindsEmitted(t *testing.T) {
+	cases := []struct{ request, wantKind string }{
+		{`{"fn":"chunk","args":[[],-1],"kwargs":{"$map":[]}}`, "x-value-error"},
+		{`{"fn":"slugify","args":[5],"kwargs":{"$map":[]}}`, "x-type-error"},
+		{`{"fn":"slugify","args":["a",5],"kwargs":{"$map":[]}}`, "x-attribute-error"},
+		{`{"fn":"chunk","args":[{"$map":[["a",1]]},1],"kwargs":{"$map":[]}}`, "x-key-error"},
+		{`{"fn":"page_count","args":[1,0],"kwargs":{"$map":[]}}`, "x-zero-division"},
+		{`{"fn":"mean","args":[[{"$int":"1` + strings.Repeat("0", 400) + `"}]],"kwargs":{"$map":[]}}`, "x-overflow"},
+	}
+	for _, c := range cases {
+		v, err := parseJSON(Call([]byte(c.request)))
+		if err != nil {
+			t.Fatalf("%s: %v", c.request, err)
+		}
+		e, ok := v.(*jsonObj).get("error")
+		if !ok {
+			t.Fatalf("%s: expected error reply", c.request)
+		}
+		got, _ := e.(*jsonObj).get("kind")
+		if got != c.wantKind {
+			t.Errorf("%s: kind = %v, want %q", c.request, got, c.wantKind)
+		}
 	}
 }

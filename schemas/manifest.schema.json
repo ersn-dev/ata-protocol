@@ -242,9 +242,36 @@
       },
       "additionalProperties": false
     },
-    "combination": {
-      "description": "One source × target combination. No members yet except extensions.",
+    "compare": {
       "type": "object",
+      "required": [
+        "key_order",
+        "messages"
+      ],
+      "properties": {
+        "key_order": {
+          "type": "boolean"
+        },
+        "messages": {
+          "type": "boolean"
+        },
+        "error_native": {
+          "type": "boolean"
+        }
+      },
+      "patternProperties": {
+        "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+      },
+      "additionalProperties": false
+    },
+    "combination": {
+      "description": "One source × target combination. Holds optional default comparison settings for this pair when no unit contract is active.",
+      "type": "object",
+      "properties": {
+        "compare": {
+          "$ref": "#/$defs/compare"
+        }
+      },
       "patternProperties": {
         "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
       },

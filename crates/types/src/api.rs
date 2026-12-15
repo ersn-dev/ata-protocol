@@ -3,7 +3,7 @@
 use std::fmt;
 
 use crate::baseline::BaselineSet;
-use crate::compare::CompareReport;
+use crate::compare::{CompareReport, ComparisonInForce};
 use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, Session};
 
 /// Stable error identifiers for all clients.
@@ -190,6 +190,10 @@ pub struct CompareResponse {
     pub contract_digest: Option<String>,
     /// Point-keyed comparison.
     pub comparison: CompareReport,
+    /// Comparison settings in force and where they came from.
+    pub comparison_in_force: ComparisonInForce,
+    /// Number of compared error pairs checked by error kind only.
+    pub errors_checked_by_kind_only: u64,
 }
 
 /// Submit a candidate migration contract for a unit (`set-contract`).
@@ -264,6 +268,10 @@ pub struct GateResponse {
     pub event: GateEvent,
     /// The comparison, when the gate reached it.
     pub comparison: Option<CompareReport>,
+    /// Comparison settings in force and where they came from.
+    pub comparison_in_force: ComparisonInForce,
+    /// Number of compared error pairs checked by error kind only (visible + hidden arms).
+    pub errors_checked_by_kind_only: u64,
 }
 
 /// Result of a user-authorized recovery.

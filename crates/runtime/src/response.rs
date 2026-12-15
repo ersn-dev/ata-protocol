@@ -381,6 +381,8 @@ mod tests {
                     target_revision: "t1".into(),
                     baseline_digest: Some(digest('2')),
                     contract_digest: None,
+                    comparison_in_force: ata_types::compare::ComparisonInForce::default(),
+                    errors_checked_by_kind_only: 0,
                     comparison: sample_report(),
                 }),
             ),
@@ -436,6 +438,8 @@ mod tests {
                 json!({ "unit": "calc" }),
                 gate(&GateResponse {
                     event: gate_event,
+                    comparison_in_force: ata_types::compare::ComparisonInForce::default(),
+                    errors_checked_by_kind_only: 0,
                     comparison: Some(sample_report()),
                 }),
             ),

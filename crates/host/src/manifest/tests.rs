@@ -756,3 +756,104 @@ fn refine_composes_every_operation_and_checks_the_default_stage() {
         "{err}"
     );
 }
+
+#[test]
+fn target_source_compare_settings_are_parsed_validated_and_bound_to_target_only() {
+    use super::PreparedOutput;
+    use ata_types::contract::CompareSettings;
+    use ata_types::sides::TargetSide;
+
+    // Default: no compare member means None.
+    let (_temp, tool) = inc_fixture(|_| ());
+    let tool = tool.unwrap();
+    assert_eq!(tool.source_name(), "original");
+    assert_eq!(tool.compare(), None);
+
+    // Valid compare with error_native omitted (defaults to true) and x- extension.
+    let (temp, tool) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["sources"] = json!({
+            "original": {
+                "compare": {
+                    "key_order": false,
+                    "messages": false,
+                    "x-note": "relaxed"
+                }
+            }
+        });
+    });
+    let tool = tool.unwrap();
+    let expected = CompareSettings {
+        key_order: false,
+        messages: false,
+        error_native: true,
+    };
+    assert_eq!(tool.compare(), Some(expected));
+    let session = crate::ToolSession {
+        root: temp.path().to_owned(),
+        workspace: temp.path().join("migrated"),
+        target: "target".into(),
+    };
+    assert_eq!(tool.target(session).default_compare(), Some(expected));
+
+    // Invalid compare members are rejected.
+    for (bad, expected_err) in [
+        (json!("not-an-object"), "compare must be an object"),
+        (json!({"key_order": true}), "messages must be a boolean"),
+        (json!({"messages": true}), "key_order must be a boolean"),
+        (
+            json!({"key_order": true, "messages": false, "error_native": "no"}),
+            "error_native must be a boolean",
+        ),
+        (
+            json!({"key_order": true, "messages": false, "unknown": true}),
+            "unexpected member \"unknown\"",
+        ),
+    ] {
+        let (_temp, tool) = inc_fixture(|manifest| {
+            manifest["targets"]["target"]["sources"] = json!({
+                "original": { "compare": bad }
+            });
+        });
+        let err = tool.err().expect("invalid compare rejected");
+        assert!(err.contains(expected_err), "{err}");
+    }
+
+    // Changing compare changes view_digest and target_revision, while original_revision stays unchanged.
+    let (temp_a, tool_a) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["sources"] = json!({
+            "original": {
+                "compare": { "key_order": true, "messages": true, "error_native": true }
+            }
+        });
+    });
+    let tool_a = tool_a.unwrap();
+    std::fs::write(temp_a.path().join("operation.py"), "").unwrap();
+    let workspace_a = temp_a.path().join("migrated");
+    std::fs::create_dir(&workspace_a).unwrap();
+    let prepared = PreparedOutput {
+        artifacts: Default::default(),
+        target_artifact: None,
+    };
+    let root_a = temp_a.path().canonicalize().unwrap();
+    let orig_a = tool_a.0.original_revision(&root_a, b"pool").unwrap();
+    let tgt_a = tool_a.0.target_revision(&workspace_a, &prepared).unwrap();
+
+    let (temp_b, tool_b) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["sources"] = json!({
+            "original": {
+                "compare": { "key_order": true, "messages": false, "error_native": false }
+            }
+        });
+    });
+    let tool_b = tool_b.unwrap();
+    std::fs::write(temp_b.path().join("operation.py"), "").unwrap();
+    let workspace_b = temp_b.path().join("migrated");
+    std::fs::create_dir(&workspace_b).unwrap();
+    let root_b = temp_b.path().canonicalize().unwrap();
+    let orig_b = tool_b.0.original_revision(&root_b, b"pool").unwrap();
+    let tgt_b = tool_b.0.target_revision(&workspace_b, &prepared).unwrap();
+
+    assert_ne!(tool_a.0.view_digest, tool_b.0.view_digest);
+    assert_ne!(tgt_a, tgt_b);
+    assert_eq!(orig_a, orig_b);
+}

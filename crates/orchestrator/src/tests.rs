@@ -128,6 +128,8 @@ impl KernelApi for MemoryKernel {
             target_revision: actual.to_string(),
             baseline_digest: Some(set.digest()),
             contract_digest: None,
+            comparison_in_force: ata_types::compare::ComparisonInForce::default(),
+            errors_checked_by_kind_only: 0,
             comparison: CompareReport {
                 arm_kind: "visible".into(),
                 points: vec![PointReport {
@@ -191,6 +193,8 @@ impl KernelApi for MemoryKernel {
                     vec!["unresolved mismatch".into()]
                 },
             },
+            comparison_in_force: ata_types::compare::ComparisonInForce::default(),
+            errors_checked_by_kind_only: 0,
             comparison: None,
         })
     }

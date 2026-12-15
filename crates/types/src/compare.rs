@@ -4,8 +4,74 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value as Json, json};
 
-use crate::contract::{Category, Contract};
-use crate::scenario::{ExecutionReply, Observation};
+use crate::contract::{Category, CompareSettings, Contract};
+use crate::scenario::{ExecutionReply, Observation, Outcome as ResultOutcome};
+
+/// Where the comparison settings in force came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComparisonSource {
+    /// ATA's strictest built-in default.
+    Default,
+    /// The tool manifest's `targets.<target>.sources.<source>.compare` setting.
+    Tool,
+    /// An approved unit migration contract.
+    Contract,
+}
+
+impl ComparisonSource {
+    /// The wire/label name.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Tool => "tool",
+            Self::Contract => "contract",
+        }
+    }
+}
+
+/// Comparison settings in force and where they came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComparisonInForce {
+    /// The active comparison settings.
+    pub settings: CompareSettings,
+    /// Where `settings` came from.
+    pub source: ComparisonSource,
+}
+
+impl Default for ComparisonInForce {
+    fn default() -> Self {
+        Self {
+            settings: CompareSettings::default(),
+            source: ComparisonSource::Default,
+        }
+    }
+}
+
+/// Counts of failing points grouped by error tier and other failures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ErrorTierSummary {
+    /// Failing points with an `error-kind` difference (excluding `.result.error.native`).
+    pub error_kind: usize,
+    /// Failing points with a `.result.error.native` difference.
+    pub native: usize,
+    /// Failing points with a `message` difference.
+    pub message: usize,
+    /// Failing points with other differences, missing/not-run outcomes, or report-level
+    /// unexpected/failure records.
+    pub other: usize,
+}
+
+impl ErrorTierSummary {
+    /// Whether the report failed exclusively on error messages.
+    pub const fn only_messages(&self) -> bool {
+        self.message > 0 && self.error_kind == 0 && self.native == 0 && self.other == 0
+    }
+
+    /// Whether any failing point hit an error tier (`error-kind`, `native`, or `message`).
+    pub const fn has_error_tiers(&self) -> bool {
+        self.error_kind > 0 || self.native > 0 || self.message > 0
+    }
+}
 
 /// Outcome status of one category outcome at one point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -267,6 +333,95 @@ impl CompareReport {
             .count()
     }
 
+    /// Summarize failing points by error tier (`error-kind`, `native`, `message`) and other failures.
+    pub fn error_tier_summary(&self) -> ErrorTierSummary {
+        let mut summary = ErrorTierSummary::default();
+        if !self.unexpected.is_empty() || !self.failures.is_empty() {
+            summary.other += self.unexpected.len() + self.failures.len();
+        }
+        for point in &self.points {
+            let mut has_error_kind = false;
+            let mut has_native = false;
+            let mut has_message = false;
+            let mut has_other = false;
+            for outcome in &point.outcomes {
+                match outcome.status {
+                    Status::Missing | Status::NotRun => {
+                        has_other = true;
+                    }
+                    Status::Mismatch => {
+                        if outcome.differences.is_empty() {
+                            has_other = true;
+                        }
+                        for diff in &outcome.differences {
+                            match diff.kind {
+                                DiffKind::ErrorKind => {
+                                    if diff.path.ends_with(".result.error.native") {
+                                        has_native = true;
+                                    } else {
+                                        has_error_kind = true;
+                                    }
+                                }
+                                DiffKind::Message => {
+                                    has_message = true;
+                                }
+                                DiffKind::Type
+                                | DiffKind::Value
+                                | DiffKind::Missing
+                                | DiffKind::Extra
+                                | DiffKind::Length => {
+                                    has_other = true;
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if has_error_kind {
+                summary.error_kind += 1;
+            }
+            if has_native {
+                summary.native += 1;
+            }
+            if has_message {
+                summary.message += 1;
+            }
+            if has_other {
+                summary.other += 1;
+            }
+        }
+        summary
+    }
+
+    /// Count compared points where both baseline and target returned an error while neither
+    /// `messages` nor `error_native` is compared.
+    pub fn errors_checked_by_kind_only(&self, settings: CompareSettings) -> u64 {
+        if settings.messages || settings.error_native {
+            return 0;
+        }
+        self.points
+            .iter()
+            .filter(|point| {
+                let compared = point.outcomes.iter().any(|o| {
+                    !matches!(
+                        o.status,
+                        Status::Excluded | Status::Missing | Status::NotRun
+                    )
+                });
+                compared
+                    && matches!(
+                        point.baseline.as_ref().and_then(|o| o.result.as_ref()),
+                        Some(ResultOutcome::Error(_))
+                    )
+                    && matches!(
+                        point.target.as_ref().and_then(|o| o.result.as_ref()),
+                        Some(ResultOutcome::Error(_))
+                    )
+            })
+            .count() as u64
+    }
+
     /// The report's points, unexpected records and diagnostics as JSON (evidence arm shape).
     pub fn to_json(&self) -> Json {
         let points: Vec<Json> = self.points.iter().map(point_json).collect();
@@ -363,4 +518,226 @@ pub trait Comparator {
 
     /// Checks exact original replay, allowing only approved, unambiguous exclusions.
     fn reproduce(&self, request: CompareRequest) -> CompareReport;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenario::{ErrorInfo, Observation, Outcome as ResultOutcome};
+    use crate::value::{Data, Value};
+
+    fn error_obs(kind: &str, native: Option<&str>, message: Option<&str>) -> Observation {
+        Observation {
+            result: Some(ResultOutcome::Error(ErrorInfo {
+                kind: kind.to_owned(),
+                native: native.map(str::to_owned),
+                message: message.map(str::to_owned),
+            })),
+            values: BTreeMap::new(),
+        }
+    }
+
+    fn ok_obs() -> Observation {
+        Observation {
+            result: Some(ResultOutcome::Ok(Value {
+                data: Data::Bool(true),
+                native: None,
+            })),
+            values: BTreeMap::new(),
+        }
+    }
+
+    fn point_with(
+        status: Status,
+        differences: Vec<Diff>,
+        baseline: Option<Observation>,
+        target: Option<Observation>,
+    ) -> PointReport {
+        PointReport {
+            scenario_id: "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+                .into(),
+            point: "after-call".into(),
+            outcomes: vec![Outcome {
+                category: Category::Preserve,
+                rule_id: None,
+                path: None,
+                status,
+                expectation: None,
+                differences,
+            }],
+            baseline_kind: None,
+            baseline,
+            target,
+        }
+    }
+
+    fn report_with(points: Vec<PointReport>) -> CompareReport {
+        CompareReport {
+            arm_kind: "visible".into(),
+            points,
+            unexpected: Vec::new(),
+            failures: Vec::new(),
+            unapplied: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn error_tier_summary_detects_only_messages() {
+        let report = report_with(vec![point_with(
+            Status::Mismatch,
+            vec![Diff {
+                path: "after-call:$.result.error.message".into(),
+                kind: DiffKind::Message,
+                expected: Some("\"old\"".into()),
+                actual: Some("\"new\"".into()),
+            }],
+            None,
+            None,
+        )]);
+        let summary = report.error_tier_summary();
+        assert_eq!(
+            summary,
+            ErrorTierSummary {
+                error_kind: 0,
+                native: 0,
+                message: 1,
+                other: 0,
+            }
+        );
+        assert!(summary.only_messages());
+        assert!(summary.has_error_tiers());
+
+        // Unexpected records or scenario failures disqualify only_messages().
+        let mut with_unexpected = report.clone();
+        with_unexpected.unexpected.push(Unexpected {
+            scenario_id: "s".into(),
+            point: None,
+            kind: UnexpectedKind::Extra,
+        });
+        assert!(!with_unexpected.error_tier_summary().only_messages());
+
+        let mut with_failure = report;
+        with_failure.failures.push(("s".into(), "crash".into()));
+        assert!(!with_failure.error_tier_summary().only_messages());
+    }
+
+    #[test]
+    fn error_tier_summary_distinguishes_kind_native_message_and_other() {
+        let report = report_with(vec![
+            point_with(
+                Status::Mismatch,
+                vec![
+                    Diff {
+                        path: "after-call:$.result.error.kind".into(),
+                        kind: DiffKind::ErrorKind,
+                        expected: Some("\"value\"".into()),
+                        actual: Some("\"type\"".into()),
+                    },
+                    Diff {
+                        path: "after-call:$.result.error.native".into(),
+                        kind: DiffKind::ErrorKind,
+                        expected: Some("\"ValueError\"".into()),
+                        actual: Some("\"TypeError\"".into()),
+                    },
+                    Diff {
+                        path: "after-call:$.result.error.message".into(),
+                        kind: DiffKind::Message,
+                        expected: Some("\"a\"".into()),
+                        actual: Some("\"b\"".into()),
+                    },
+                ],
+                None,
+                None,
+            ),
+            point_with(
+                Status::Mismatch,
+                vec![Diff {
+                    path: "after-call:$.result".into(),
+                    kind: DiffKind::ErrorKind,
+                    expected: Some("\"ok\"".into()),
+                    actual: Some("\"error\"".into()),
+                }],
+                None,
+                None,
+            ),
+            point_with(
+                Status::Mismatch,
+                vec![Diff {
+                    path: "after-call:$.result.ok".into(),
+                    kind: DiffKind::Value,
+                    expected: Some("1".into()),
+                    actual: Some("2".into()),
+                }],
+                None,
+                None,
+            ),
+            point_with(Status::Missing, Vec::new(), None, None),
+            point_with(Status::Match, Vec::new(), None, None),
+        ]);
+        let summary = report.error_tier_summary();
+        assert_eq!(
+            summary,
+            ErrorTierSummary {
+                error_kind: 2,
+                native: 1,
+                message: 1,
+                other: 2,
+            }
+        );
+        assert!(!summary.only_messages());
+        assert!(summary.has_error_tiers());
+    }
+
+    #[test]
+    fn errors_checked_by_kind_only_counts_compared_error_pairs_when_relaxed() {
+        let report = report_with(vec![
+            point_with(
+                Status::Match,
+                Vec::new(),
+                Some(error_obs("value", Some("ValueError"), Some("a"))),
+                Some(error_obs("value", Some("InvalidInput"), Some("b"))),
+            ),
+            point_with(
+                Status::Excluded,
+                Vec::new(),
+                Some(error_obs("value", None, None)),
+                Some(error_obs("value", None, None)),
+            ),
+            point_with(
+                Status::Missing,
+                Vec::new(),
+                Some(error_obs("value", None, None)),
+                Some(error_obs("value", None, None)),
+            ),
+            point_with(Status::Match, Vec::new(), Some(ok_obs()), Some(ok_obs())),
+            point_with(
+                Status::Mismatch,
+                Vec::new(),
+                Some(error_obs("value", None, None)),
+                Some(ok_obs()),
+            ),
+        ]);
+
+        let kind_only = CompareSettings {
+            key_order: true,
+            messages: false,
+            error_native: false,
+        };
+        assert_eq!(report.errors_checked_by_kind_only(kind_only), 1);
+
+        let with_native = CompareSettings {
+            key_order: true,
+            messages: false,
+            error_native: true,
+        };
+        assert_eq!(report.errors_checked_by_kind_only(with_native), 0);
+
+        let with_messages = CompareSettings {
+            key_order: true,
+            messages: true,
+            error_native: false,
+        };
+        assert_eq!(report.errors_checked_by_kind_only(with_messages), 0);
+    }
 }

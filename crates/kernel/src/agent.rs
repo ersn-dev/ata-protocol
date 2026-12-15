@@ -58,7 +58,7 @@ impl Kernel {
     }
 
     fn agent_compare_in(&mut self, ctx: &Context, unit: &str) -> Result<CompareReport, ApiError> {
-        let ((), mut report) = self
+        let ((), mut report, _, _) = self
             .compare_in(ctx, unit, true, |_, _, _| ())
             .map_err(sanitize_agent_error)?;
         report.failures.clear();

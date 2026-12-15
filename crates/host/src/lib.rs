@@ -45,6 +45,7 @@ pub use process::ProcessTree;
 use std::{path::PathBuf, sync::Arc};
 
 use ata_types::{
+    contract::CompareSettings,
     json::serde_json::{self, Value as Json},
     scenario::{ExecutionReply, Scenario},
     sides::{
@@ -117,9 +118,19 @@ impl Tool {
         Ok(Self(Arc::new(manifest)))
     }
 
+    /// The manifest's source name.
+    pub fn source_name(&self) -> &str {
+        &self.0.source_name
+    }
+
     /// The resolved target name.
     pub fn target_name(&self) -> &str {
         &self.0.target_name
+    }
+
+    /// Optional comparison settings declared for the resolved source × target combination.
+    pub fn compare(&self) -> Option<CompareSettings> {
+        self.0.compare
     }
 
     /// Bind the manifest's source driver to the session as the original side.
@@ -274,6 +285,10 @@ impl TargetSide for ToolTarget {
 
     fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
         self.manifest.checkers().map_err(failure)
+    }
+
+    fn default_compare(&self) -> Option<CompareSettings> {
+        self.manifest.compare
     }
 
     fn run_check(

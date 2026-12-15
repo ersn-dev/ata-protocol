@@ -15,8 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
-use ata_types::compare::{Comparator, CompareReport, CompareRequest};
-use ata_types::contract::Contract;
+use ata_types::compare::{
+    Comparator, CompareReport, CompareRequest, ComparisonInForce, ComparisonSource, Status,
+};
+use ata_types::contract::{CompareSettings, Contract};
 use ata_types::json::digest;
 use ata_types::policy::GatePolicy;
 use ata_types::scenario::Scenario;
@@ -120,8 +122,12 @@ impl Kernel {
         unit: &str,
         filter_for_agent: bool,
         metadata: impl FnOnce(Option<&BaselineSet>, &Contract, &str) -> T,
-    ) -> Result<(T, CompareReport), ApiError> {
-        let contract = ctx.active_contract(unit)?;
+    ) -> Result<(T, CompareReport, ComparisonInForce, u64), ApiError> {
+        let (contract, source) = ctx.active_contract(unit, self.target.default_compare())?;
+        let comparison_in_force = ComparisonInForce {
+            settings: contract.compare,
+            source,
+        };
         let baseline = match ctx.ledger.record(unit) {
             Some(_) => Some(ctx.trusted_baseline(unit)?),
             None if ctx.ledger.untrusted_record(unit) => return Err(unauthenticated_history()),
@@ -187,7 +193,17 @@ impl Kernel {
                 warnings: Vec::new(),
             },
         };
-        Ok((metadata, report))
+        let errors_checked_by_kind_only = count_errors_checked_by_kind_only(
+            &report,
+            baseline.as_ref(),
+            comparison_in_force.settings,
+        );
+        Ok((
+            metadata,
+            report,
+            comparison_in_force,
+            errors_checked_by_kind_only,
+        ))
     }
 
     /// The agent view hides the partition persisted for the current bound inputs; before the
@@ -735,7 +751,12 @@ impl KernelApi for Kernel {
         ctx.unit(&request.unit)?;
         self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let filter_for_agent = self.agent_channel;
-        let ((target_revision, baseline, contract), report) = self.compare_in(
+        let (
+            (target_revision, baseline, contract),
+            report,
+            comparison_in_force,
+            errors_checked_by_kind_only,
+        ) = self.compare_in(
             &ctx,
             &request.unit,
             filter_for_agent,
@@ -752,6 +773,8 @@ impl KernelApi for Kernel {
             baseline_digest: baseline,
             contract_digest: contract,
             comparison: report,
+            comparison_in_force,
+            errors_checked_by_kind_only,
         })
     }
 
@@ -902,6 +925,13 @@ impl KernelApi for Kernel {
             return Err(unknown(&unit));
         }
         self.require_agent_work(&ctx, |pending| pending == unit)?;
+        let default_comparison = match self.target.default_compare() {
+            Some(settings) => ComparisonInForce {
+                settings,
+                source: ComparisonSource::Tool,
+            },
+            None => ComparisonInForce::default(),
+        };
         let mut attempt = Attempt::new(
             GateEvent {
                 unit: unit.clone(),
@@ -920,9 +950,17 @@ impl KernelApi for Kernel {
                 reasons: Vec::new(),
             },
             ctx.ledger.contract_state(&unit),
+            default_comparison,
         );
         self.gate_checks(&unit, &mut ctx, &mut attempt);
-        let (event, objects, report, private_bundle) = attempt.finish(self.clock.now());
+        let (
+            event,
+            objects,
+            report,
+            private_bundle,
+            comparison_in_force,
+            errors_checked_by_kind_only,
+        ) = attempt.finish(self.clock.now());
         if let Some(bundle) = private_bundle {
             let report_digest = event
                 .report_digest
@@ -935,6 +973,8 @@ impl KernelApi for Kernel {
         Ok(GateResponse {
             event,
             comparison: report,
+            comparison_in_force,
+            errors_checked_by_kind_only,
         })
     }
 
@@ -1060,4 +1100,52 @@ fn unauthenticated_history() -> ApiError {
 
 fn side_failure(method: &str, err: SideError) -> ApiError {
     error(ErrorCode::SideFailure, format!("{method}: {}", err.message))
+}
+
+pub(crate) fn count_errors_checked_by_kind_only(
+    report: &CompareReport,
+    baseline: Option<&BaselineSet>,
+    settings: CompareSettings,
+) -> u64 {
+    if settings.messages || settings.error_native {
+        return 0;
+    }
+    let baseline_errors: BTreeSet<(&str, &str)> = baseline
+        .into_iter()
+        .flat_map(|set| &set.observations)
+        .filter(|obs| {
+            matches!(
+                obs.observation.result,
+                Some(ata_types::scenario::Outcome::Error(_))
+            )
+        })
+        .map(|obs| (obs.scenario_id.as_str(), obs.point.as_str()))
+        .collect();
+    report
+        .points
+        .iter()
+        .filter(|point| {
+            let compared = point.outcomes.iter().any(|o| {
+                !matches!(
+                    o.status,
+                    Status::Excluded | Status::Missing | Status::NotRun
+                )
+            });
+            if !compared {
+                return false;
+            }
+            if point.baseline.is_some() || point.target.is_some() {
+                matches!(
+                    point.baseline.as_ref().and_then(|o| o.result.as_ref()),
+                    Some(ata_types::scenario::Outcome::Error(_))
+                ) && matches!(
+                    point.target.as_ref().and_then(|o| o.result.as_ref()),
+                    Some(ata_types::scenario::Outcome::Error(_))
+                )
+            } else {
+                point.verdict() == Status::Match
+                    && baseline_errors.contains(&(point.scenario_id.as_str(), point.point.as_str()))
+            }
+        })
+        .count() as u64
 }

@@ -10,6 +10,7 @@ use std::{
 };
 
 use ata_types::{
+    contract::CompareSettings,
     json::{
         canonical_json, digest,
         serde_json::{Map, Value as Json, json},
@@ -36,6 +37,8 @@ pub(crate) struct Manifest {
     pub(crate) source_name: String,
     /// The resolved session target name.
     pub(crate) target_name: String,
+    /// Optional tool-level comparison settings for `(source_name, target_name)`.
+    pub(crate) compare: Option<CompareSettings>,
     path: PathBuf,
     directory: PathBuf,
     /// Digest of the manifest view: the canonical manifest with `targets` reduced to the
@@ -226,6 +229,7 @@ impl Manifest {
         )
         .map_err(|err| format!("target {target_name:?}: {err}"))?;
         let in_target = |err: String| format!("target {target_name:?}: {err}");
+        let mut compare = None;
         if let Some(accepted) = section.get("sources") {
             let accepted = accepted
                 .as_object()
@@ -236,8 +240,16 @@ impl Manifest {
                         "sources names undeclared source {name:?}"
                     )));
                 }
-                json::fields(combination, &[], &[], true)
+                let combo = json::fields(combination, &[], &["compare"], true)
                     .map_err(|err| in_target(format!("source {name:?}: {err}")))?;
+                let parsed = combo
+                    .get("compare")
+                    .map(CompareSettings::from_json)
+                    .transpose()
+                    .map_err(|err| in_target(format!("source {name:?}: compare: {err}")))?;
+                if name == source_name {
+                    compare = parsed;
+                }
             }
             if !accepted.contains_key(source_name) {
                 return Err(in_target(format!("does not accept source {source_name:?}")));
@@ -318,6 +330,7 @@ impl Manifest {
             source_name,
             view_digest: view_digest(json, &target_name)?,
             target_name,
+            compare,
             path,
             directory,
             discover,

@@ -57,7 +57,7 @@ The kernel validates the exact same JSON migration contract document at proposal
 
 ### 3.2 Absence or Untrusted State of a Contract
 
-- **No approved contract active:** When trusted history has activated no contract for the unit, the kernel compares as under a contract with empty `rules`, `key_order: true`, `messages: true`, and `error_native: true` — every observation point is `preserve`, and nothing is permitted or excluded. The report must state that no contract is active.
+- **No approved contract active:** When trusted history has activated no contract for the unit, the kernel compares as under a contract with empty `rules` — every observation point is `preserve`, and nothing is permitted or excluded — using the tool's `targets.<R>.sources.<S>.compare` if declared for the session's source × target combination ([Tool Protocol](tool-protocol.md) §2.1), or the all-exact default (`key_order: true`, `messages: true`, `error_native: true`) otherwise. An active approved unit contract replaces the tool's combination `compare`. The report must state that no contract is active; the verdict names the comparison settings in force, their source (active unit contract, tool combination `compare`, or all-exact default), and how many errors were checked by kind only.
 - **No fallback for errors or lost trust:**
   - A pending, rejected, or stale proposal never takes effect.
   - A contract approved only in unauthenticated history has no authority; the report must mark it unauthenticated, not absent.
@@ -128,6 +128,7 @@ Each difference entry contains `path`, `kind` (`type`, `value`, `missing`, `extr
 - Lists: report `length` differences first, then compare shared index positions.
 - Maps: report at most one `value` difference at the map node itself for either a required `key_order` difference or a difference beneath an entry lacking a unique canonical-key path (do not emit entry-level diagnostics for non-unique key entries; retain original records for review). Report other entry differences in `expected` order, followed by extra target entries in target order.
 - Return vs. error reports `error-kind` at `<point>:$.result` with `expected`/`actual` sides `"ok"` and `"error"` (as JSON text). Different error kinds and native error names report `error-kind` at `<point>:$.result.error.kind` and `<point>:$.result.error.native`, and different messages report `message` at `<point>:$.result.error.message` (in that order).
+- The gate report summarizes error mismatches by tier (`error-kind`, `native`, `message`) and notes message-only failures.
 
 ---
 
@@ -139,7 +140,7 @@ Only the kernel can establish that a migration unit is `verified`.
 
 - The kernel resolves the enrolled unit, the active user-approved migration contract (if any), and any baseline publications trusted under [State and Trust](state-and-trust.md).
 - Running a gate never recovers history or adopts a baseline. Apply baseline-free eligibility rules strictly (including after recovery); no missing baseline may be silently reclassified as absent.
-- Baseline set identity is original-only; contract `unit` must equal the gated unit. Without an active approved contract, compare under the strict default (Section 3.2), state that no contract is active, and mark any contract approved only in unauthenticated history as unauthenticated rather than absent.
+- Baseline set identity is original-only; contract `unit` must equal the gated unit. Without an active approved contract, compare under the tool's combination `compare` if declared or the all-exact default otherwise (Section 3.2), state that no contract is active, and mark any contract approved only in unauthenticated history as unauthenticated rather than absent.
 - **Gate context digest:** Compute the `sha256:` canonical digest (ADR-015 item 9 for JSON; raw bytes for files) binding:
   - Enrolled unit and pinned session (including selected `target`),
   - Original and target revisions,
@@ -168,7 +169,7 @@ External evidence items and policy checks add claims; they never replace or clea
    - Keep both baseline and reproduced records unmodified (exclusions edit no record, and values remain in canonical form).
    - Report each baseline's kind (`reproduced` vs. `observed`) separately from the reproduction check. Reproduction does not apply to passive `observed` captures, and an `observed` baseline cannot substitute after a reproduction failure.
 3. **Target completeness:** Require exactly one valid target observation for each planned `(scenario_id, point)` with its exact declared components, including excluded points. No missing, duplicate, unexpected, or unusable observation may pass. Reject a runner reply reporting both failure and observations for the same scenario, or reporting a failure for an unassigned scenario. Execution failures are not behavior mismatches; failed scenarios render their points `missing`.
-4. **Built-in comparison:** Perform authoritative comparison under the approved contract (or strict default). Comparing usable pairs may diagnose an incomplete attempt, but cannot make it pass.
+4. **Built-in comparison:** Perform authoritative comparison under the approved contract (or, when none is active, the tool's combination `compare` if declared or the all-exact default; Section 3.2). Comparing usable pairs may diagnose an incomplete attempt, but cannot make it pass.
 
 **Verdict and non-vacuity:** Only the kernel issues the gate verdict. All applicable kernel checks, required arms, and policy-required checks must succeed. Under the non-vacuity rule, a gate report that evaluates no behavioral assertion (`preserve`, `must-change`, or `new-requirement` on a selected point) cannot pass.
 
@@ -176,7 +177,7 @@ External evidence items and policy checks add claims; they never replace or clea
 
 - **Report and log publication:** The signed `gate` log event addresses the canonical report by digest. The report binds the gate inputs (`inputs_digest`), policy, and actual inputs, and addresses the frozen plan, full target observation records in receipt order, original replay records (when collected), baseline set, and approved contract (or records its absence).
 - **Whole-record preservation:** Keep both sides' observation records whole — preserving every envelope member including `schema` and `x-` metadata, serialized per ADR-015 item 9. Neither side is projected for storage. Keep diagnostic projections separate from evidence sources, and never fill a missing replay record from a baseline or expectation.
-- **Check statuses and counts:** Report each kernel check as `pass`, `fail`, `not-run`, or `not-applicable` (`not-applicable` means the check did not apply, never that it was skipped). For each arm, report point outcomes in plan order (including `missing` and `not-run`), with counts broken down by contract category and outcome status — never a single verified count. Report unexpected and duplicate observation keys in receipt order. Failed attempts provide reasons; warnings do not alter the verdict.
+- **Check statuses and counts:** Report each kernel check as `pass`, `fail`, `not-run`, or `not-applicable` (`not-applicable` means the check did not apply, never that it was skipped). For each arm, report point outcomes in plan order (including `missing` and `not-run`), with counts broken down by contract category and outcome status — never a single verified count. Name the comparison settings in force, their source, and how many errors were checked by kind only, and summarize error mismatches by tier (`error-kind`, `native`, `message`) noting message-only failures. Report unexpected and duplicate observation keys in receipt order. Failed attempts provide reasons; warnings do not alter the verdict.
 - **Admission vs. preflight failures:**
   - Requests refused before admission (invalid request, unknown unit, unauthenticated history) write no `gate` event.
   - After admitting a valid request for a known unit in trusted history, publish all failures — including preflight failures such as an unsatisfiable partition or unresolved required binding — as failed `gate` events. If the plan could not be built, omit its digest and record that it was not built; report unreached checks as `not-run`, include only resolved bindings, omit an incomplete context digest, and leave target records empty if no replay was reached. Never invent a digest for an unresolved artifact or claim an unbuilt plan ran.

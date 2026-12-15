@@ -28,7 +28,7 @@ This section is informative: it indexes, for tool authors, where a tool may use 
 | Execution, each side | `ata driver command`: one program per scenario step (data-model §2.7) | driver in any language, `batch` or `sequence` | §4 |
 | Value conversion inside a driver | the driver's default codec | `value_codec` slot | §5.1 |
 | Scenarios | `ata scenarios encode` | any producer that writes a scenario pool (ADR-026) | §2.1 |
-| Comparison | exact; per-unit differences only through a user-approved contract | driver-reported error kinds (`x-` names) | [Verification](verification.md), [Data Model](data-model.md) |
+| Comparison | exact; per-unit differences only through a user-approved contract | `targets.<R>.sources.<S>.compare` per source × target combination (`key_order`, `messages`, `error_native`) and driver-reported error kinds (`x-` names) | §2.1, [Verification](verification.md), [Data Model](data-model.md) |
 | Additional checks | — | checkers in a target section, required by the user's gate policy | §2.1, [Verification](verification.md) |
 | Agent context | ATA's envelope through `ata_context` | `context` operation that adds a contribution | §3.4, §6 |
 | Agent connection | `ata-mcp` | launcher started by the orchestrator | §6.2, §6.3 |
@@ -68,7 +68,7 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `driver` | Required driver entry, as for a source, that executes scenarios on this target. |
 | `checkers` | Optional map of named component entries for additional checks on this target. A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `files`, `lock_files` | Optional maps from binding names to paths, bound only for this target. |
-| `sources` | Optional map from a declared source name to the section of that source × target combination, listing the sources this target accepts; omitted, it accepts every declared source. A key that names no declared source is refused, and `init` refuses a target that does not accept the manifest's source. A combination section has no members in this version except `x-` extensions. |
+| `sources` | Optional map from a declared source name to the section of that source × target combination, listing the sources this target accepts; omitted, it accepts every declared source. A key that names no declared source is refused, and `init` refuses a target that does not accept the manifest's source. A combination section has an optional `compare` member (same shape as `contract:1`'s `compare`: required `key_order` and `messages`, optional `error_native` defaulting to `true`) setting the default comparison for that combination when no approved unit contract is active; omitting `sources` or `compare` keeps the all-exact default. Target evidence binds it through the session's manifest view (Section 5.3). |
 
 - **Visible bindings:** an entry of a target section may name the top-level bindings and its own section's, never another target's. Top-level entries (`discover`, `context`, the source's driver, `scenario_pools`) name top-level bindings only.
 - **No overlap:** a section's binding keys must not repeat a top-level key, and no member appears at both levels, so a section neither inherits nor overrides a top-level entry. Different targets may use the same key.

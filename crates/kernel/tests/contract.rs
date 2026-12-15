@@ -10,6 +10,8 @@ use std::rc::Rc;
 use ata_compare::BuiltinComparator;
 use ata_kernel::Kernel;
 use ata_types::api::*;
+use ata_types::compare::{ComparisonInForce, ComparisonSource};
+use ata_types::contract::CompareSettings;
 use ata_types::json::{canonical_json, digest, serde_json::json};
 use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
 use ata_types::sides::{
@@ -350,6 +352,7 @@ struct Target {
     checkers_error: Rc<RefCell<Option<String>>>,
     check_requests: Rc<RefCell<Vec<CheckerRequest>>>,
     run_check: Rc<RefCell<Option<CheckResponder>>>,
+    default_compare: Rc<Cell<Option<CompareSettings>>>,
 }
 
 impl TargetSide for Target {
@@ -477,6 +480,9 @@ impl TargetSide for Target {
         }
         Ok(self.checkers.borrow().clone())
     }
+    fn default_compare(&self) -> Option<CompareSettings> {
+        self.default_compare.get()
+    }
     fn run_check(
         &mut self,
         _unit: String,
@@ -512,6 +518,7 @@ struct Harness {
     run_check: Rc<RefCell<Option<CheckResponder>>>,
     original_received: Rc<RefCell<Option<PointObservation>>>,
     scenario_change: Rc<Cell<ScenarioChange>>,
+    default_compare: Rc<Cell<Option<CompareSettings>>>,
 }
 
 impl Harness {
@@ -533,6 +540,7 @@ impl Harness {
         let run_check = Rc::new(RefCell::new(None));
         let original_received = Rc::new(RefCell::new(None));
         let scenario_change = Rc::new(Cell::new(ScenarioChange::default()));
+        let default_compare = Rc::new(Cell::new(None));
         let kernel = Kernel::new(
             Box::new(FakeOriginal {
                 revision: original_revision.clone(),
@@ -553,6 +561,7 @@ impl Harness {
                 checkers_error: checkers_error.clone(),
                 check_requests: check_requests.clone(),
                 run_check: run_check.clone(),
+                default_compare: default_compare.clone(),
             }),
             Box::new(BuiltinComparator),
             Box::new(store.clone()),
@@ -577,6 +586,7 @@ impl Harness {
             run_check,
             original_received,
             scenario_change,
+            default_compare,
         };
         harness
             .kernel
@@ -2440,6 +2450,7 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
             checkers_error: h.checkers_error.clone(),
             check_requests: h.check_requests.clone(),
             run_check: h.run_check.clone(),
+            default_compare: h.default_compare.clone(),
         }),
         Box::new(BuiltinComparator),
         Box::new(h.store.clone()),
@@ -3857,4 +3868,115 @@ fn contract_review_notes_error_native_relaxation_and_rejects_native_selector_whe
         review.contains("relaxed: native error names are no longer compared"),
         "{review}"
     );
+}
+
+#[test]
+fn tool_compare_applies_without_contract_and_unit_contract_overrides_it() {
+    let mut h = Harness::new();
+    // Original produces an error at the "rejected" point; target produces the same kind with
+    // a different native error name and message.
+    *h.original_rejected.borrow_mut() = Some(
+        Observation::from_json(&json!({
+            "result": {"error": {"kind": "error", "native": "ValueError", "message": "bad input"}}
+        }))
+        .unwrap(),
+    );
+    *h.target_reply.borrow_mut() = TargetReply::Observation(
+        "rejected",
+        Observation::from_json(&json!({
+            "result": {"error": {"kind": "error", "native": "InvalidInput", "message": "different"}}
+        }))
+        .unwrap(),
+    );
+    h.record();
+
+    // Without tool compare, default exact settings apply and comparison fails.
+    let cmp_default = h.kernel.compare(request()).unwrap();
+    assert_eq!(
+        cmp_default.comparison_in_force,
+        ComparisonInForce {
+            settings: CompareSettings::default(),
+            source: ComparisonSource::Default,
+        }
+    );
+    assert_eq!(cmp_default.errors_checked_by_kind_only, 0);
+    assert!(!cmp_default.comparison.no_mismatch());
+
+    // With tool compare relaxing messages and error_native, compare and gate pass without a unit contract.
+    let tool_settings = CompareSettings {
+        key_order: true,
+        messages: false,
+        error_native: false,
+    };
+    h.default_compare.set(Some(tool_settings));
+
+    let cmp_tool = h.kernel.compare(request()).unwrap();
+    assert_eq!(
+        cmp_tool.comparison_in_force,
+        ComparisonInForce {
+            settings: tool_settings,
+            source: ComparisonSource::Tool,
+        }
+    );
+    assert_eq!(cmp_tool.errors_checked_by_kind_only, 1);
+    assert!(cmp_tool.comparison.no_mismatch());
+
+    let gate_tool = h.gate();
+    assert!(gate_tool.event.passed, "{:?}", gate_tool.event.reasons);
+    assert_eq!(
+        gate_tool.comparison_in_force,
+        ComparisonInForce {
+            settings: tool_settings,
+            source: ComparisonSource::Tool,
+        }
+    );
+    assert_eq!(gate_tool.errors_checked_by_kind_only, 1);
+
+    // An approved unit contract overrides the tool comparison settings, and initial contract
+    // review diffs against the tool comparison settings.
+    let strict_contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": UNIT,
+        "revision": 1,
+        "compare": {"key_order": true, "messages": false, "error_native": true},
+        "rules": {}
+    });
+    let id = h.propose_contract(&strict_contract.to_string()).unwrap();
+    let review = h
+        .kernel
+        .proposal(ProposalRequest {
+            proposal: id.clone(),
+        })
+        .unwrap()
+        .review
+        .join("\n");
+    assert!(
+        review.contains("messages false -> false, error_native false -> true"),
+        "{review}"
+    );
+    assert!(!review.contains("relaxed:"), "{review}");
+    h.approve(&id);
+
+    let cmp_contract = h.kernel.compare(request()).unwrap();
+    assert_eq!(
+        cmp_contract.comparison_in_force,
+        ComparisonInForce {
+            settings: CompareSettings {
+                key_order: true,
+                messages: false,
+                error_native: true,
+            },
+            source: ComparisonSource::Contract,
+        }
+    );
+    assert_eq!(cmp_contract.errors_checked_by_kind_only, 0);
+    assert!(!cmp_contract.comparison.no_mismatch());
+
+    let gate_contract = h.gate();
+    assert!(!gate_contract.event.passed);
+    assert_eq!(
+        gate_contract.comparison_in_force.source,
+        ComparisonSource::Contract
+    );
+    assert_eq!(gate_contract.errors_checked_by_kind_only, 0);
 }
