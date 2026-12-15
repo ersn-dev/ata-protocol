@@ -5,7 +5,7 @@ name: radar
 on:
   issues:
     types: [opened, closed, reopened, labeled]
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
   schedule:
     - cron: "41 4 * * 1"
@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   radar:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
