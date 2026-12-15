@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{ApiError, ErrorCode};
-use ata_types::compare::{CompareReport, CompareRequest, PlannedPoint};
+use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, PlannedPoint};
 use ata_types::contract::{Contract, Rule};
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
@@ -20,12 +20,16 @@ use crate::{EVIDENCE_SCHEMA, Kernel, error, side_failure};
 
 impl Kernel {
     pub(super) fn gate_checks(&mut self, unit: &str, ctx: &mut Context, attempt: &mut Attempt) {
-        let contract = match ctx.active_contract(unit) {
-            Ok(contract) => contract,
+        let (contract, source) = match ctx.active_contract(unit, self.target.default_compare()) {
+            Ok(active) => active,
             Err(err) => {
                 attempt.checks.bindings = "fail";
                 return attempt.reason(err.to_string());
             }
+        };
+        attempt.comparison_in_force = ComparisonInForce {
+            settings: contract.compare,
+            source,
         };
         attempt.event.contract_digest = contract.digest();
         let policy = match ctx.active_policy(unit) {
@@ -244,6 +248,13 @@ impl Kernel {
                 attempt.reason_split("target.run failed", err);
             }
         }
+        attempt.errors_checked_by_kind_only = crate::count_errors_checked_by_kind_only(
+            &visible_report,
+            baseline.as_ref(),
+            contract.compare,
+        ) + hidden_report.as_ref().map_or(0, |hidden| {
+            crate::count_errors_checked_by_kind_only(hidden, baseline.as_ref(), contract.compare)
+        });
 
         if let Some(hidden_report) = hidden_report {
             attempt.hidden_status = if reached { "used" } else { "not-run" };
@@ -570,10 +581,16 @@ pub(super) struct Attempt {
     public_items: Vec<EvidenceItem>,
     full_items: Vec<EvidenceItem>,
     full_reasons: Vec<String>,
+    comparison_in_force: ComparisonInForce,
+    errors_checked_by_kind_only: u64,
 }
 
 impl Attempt {
-    pub(super) fn new(event: GateEvent, contract_state: Json) -> Self {
+    pub(super) fn new(
+        event: GateEvent,
+        contract_state: Json,
+        comparison_in_force: ComparisonInForce,
+    ) -> Self {
         Self {
             event,
             checks: Checks {
@@ -599,6 +616,8 @@ impl Attempt {
             public_items: Vec::new(),
             full_items: Vec::new(),
             full_reasons: Vec::new(),
+            comparison_in_force,
+            errors_checked_by_kind_only: 0,
         }
     }
 
@@ -626,6 +645,8 @@ impl Attempt {
         Vec<StagedObject>,
         Option<CompareReport>,
         Option<String>,
+        ComparisonInForce,
+        u64,
     ) {
         let event = &mut self.event;
         event.passed = event.reasons.is_empty();
@@ -780,7 +801,14 @@ impl Attempt {
         .flatten()
         .map(|(digest, text)| StagedObject { digest, text })
         .collect();
-        (self.event, objects, self.report, private_bundle)
+        (
+            self.event,
+            objects,
+            self.report,
+            private_bundle,
+            self.comparison_in_force,
+            self.errors_checked_by_kind_only,
+        )
     }
 }
 

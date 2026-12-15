@@ -59,15 +59,49 @@ pub struct CompareSettings {
 }
 
 impl Default for CompareSettings {
-    /// The settings used when a unit has no approved contract: the strictest ones (entry
-    /// order, error native names, and error messages compared). Only an approved contract can
-    /// relax them.
+    /// The settings used when a unit has no approved contract and the tool declares no
+    /// combination comparison settings: the strictest ones (entry order, error native names,
+    /// and error messages compared).
     fn default() -> Self {
         Self {
             key_order: true,
             messages: true,
             error_native: true,
         }
+    }
+}
+
+impl CompareSettings {
+    /// Parse comparison settings from a JSON object (`key_order`, `messages`, optional
+    /// `error_native` defaulting to `true`, plus `x-` extensions).
+    pub fn from_json(value: &Json) -> Result<Self, String> {
+        let compare = value
+            .as_object()
+            .ok_or_else(|| "compare must be an object".to_owned())?;
+        fields(compare, &["key_order", "messages", "error_native"], true)
+            .map_err(|err| err.reason)?;
+        let flag = |name: &str| {
+            compare
+                .get(name)
+                .and_then(Json::as_bool)
+                .ok_or_else(|| format!("{name} must be a boolean"))
+        };
+        let error_native = match compare.get("error_native") {
+            None => true,
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| "error_native must be a boolean".to_owned())?,
+        };
+        Ok(Self {
+            key_order: flag("key_order")?,
+            messages: flag("messages")?,
+            error_native,
+        })
+    }
+
+    /// Whether these settings equal the strictest built-in default.
+    pub const fn is_exact(self) -> bool {
+        self.key_order && self.messages && self.error_native
     }
 }
 
@@ -430,10 +464,15 @@ pub struct Contract {
 impl Contract {
     /// The implicit all-preserve contract used when a unit has no approved contract.
     pub fn implicit(unit: &str) -> Self {
+        Self::implicit_with(unit, CompareSettings::default())
+    }
+
+    /// The implicit all-preserve contract with explicit comparison settings.
+    pub fn implicit_with(unit: impl Into<String>, compare: CompareSettings) -> Self {
         Self {
-            unit: unit.to_owned(),
+            unit: unit.into(),
             revision: 0,
-            compare: CompareSettings::default(),
+            compare,
             rules: Vec::new(),
             scenarios: Vec::new(),
             canonical: String::new(),
@@ -488,29 +527,12 @@ impl Contract {
             .and_then(safe_uint)
             .filter(|&n| n > 0)
             .ok_or_else(|| error("$.revision", "revision must be a positive safe integer"))?;
-        let compare = object(
+        let compare = CompareSettings::from_json(
             members
                 .get("compare")
                 .ok_or_else(|| error("$", "missing compare"))?,
-        )?;
-        fields(compare, &["key_order", "messages", "error_native"], true)?;
-        let flag = |name: &str| {
-            compare
-                .get(name)
-                .and_then(Json::as_bool)
-                .ok_or_else(|| error("$.compare", format!("{name} must be a boolean")))
-        };
-        let error_native = match compare.get("error_native") {
-            None => true,
-            Some(value) => value
-                .as_bool()
-                .ok_or_else(|| error("$.compare", "error_native must be a boolean"))?,
-        };
-        let compare = CompareSettings {
-            key_order: flag("key_order")?,
-            messages: flag("messages")?,
-            error_native,
-        };
+        )
+        .map_err(|reason| error("$.compare", reason))?;
         let mut rules = Vec::new();
         for (id, rule) in object(
             members

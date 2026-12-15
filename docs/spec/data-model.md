@@ -210,7 +210,7 @@ A **migration contract** is one user-approved, signed, immutable, versioned docu
 | `new_requirement_scenarios` | Optional array of baseline-free scenarios (`scenario:0` records) that `new-requirement` rules may select. |
 | `x-<name>` | Optional opaque metadata on the contract root, `compare`, `rule`, or `selector`. Included in the canonical contract digest, but carries no policy meaning. |
 
-When no approved contract is active in trusted history for a unit, comparison defaults to an empty rule set with `key_order: true`, `messages: true`, and `error_native: true` (every observation point is `preserve`, nothing is permitted to differ or excluded). This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
+When no approved contract is active in trusted history for a unit, comparison uses an empty rule set (every observation point is `preserve`, nothing is permitted to differ or excluded) with the tool's `targets.<R>.sources.<S>.compare` if declared for the session's source × target combination ([tool-protocol.md](tool-protocol.md) §2.1), or the all-exact default (`key_order: true`, `messages: true`, `error_native: true`) otherwise. An approved unit contract replaces the tool's combination `compare`. This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
 
 ### 4.2 Contract Categories
 

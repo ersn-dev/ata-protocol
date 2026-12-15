@@ -14,10 +14,12 @@ use std::{
 use ata_runtime::response;
 use ata_types::{
     api::{
-        ApiError, DecideRequest, ErrorCode, ProposalRequest, ProposeContractRequest,
-        ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest, UserDecisionApi,
+        ApiError, CompareResponse, DecideRequest, ErrorCode, ProposalRequest,
+        ProposeContractRequest, ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest,
+        UserDecisionApi,
     },
-    compare::CompareReport,
+    compare::{CompareReport, ComparisonInForce, ComparisonSource},
+    contract::CompareSettings,
     json::{canonical_json, serde_json::Value},
     state::{Action, GateEvent, Proposal},
 };
@@ -58,10 +60,14 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             output.emit(
                 || response::init(runtime.session()),
                 || {
-                    println!(
-                        "Initialized migration into {:?}",
-                        runtime.session().workspace
-                    )
+                    let mut out = io::stdout().lock();
+                    let _ = write_init(
+                        &mut out,
+                        &runtime.session().workspace,
+                        runtime.source_name(),
+                        &runtime.session().target,
+                        runtime.tool_compare(),
+                    );
                 },
             );
         }
@@ -134,15 +140,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             output.emit(
                 || response::compare(&response),
                 || {
-                    println!("Target revision {:?}", response.target_revision);
-                    match &response.baseline_digest {
-                        Some(baseline) => println!("Baseline {baseline}"),
-                        None => println!("No baseline: evaluating contract requirements only"),
-                    }
-                    match &response.contract_digest {
-                        Some(contract) => println!("Contract {contract}"),
-                        None => println!("No approved contract: every point is preserved"),
-                    }
+                    let mut out = io::stdout().lock();
+                    let _ = write_compare_header(&mut out, &response);
                     show_comparison(&response.comparison);
                 },
             );
@@ -247,7 +246,12 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             output.emit(
                 || response::gate(&response),
                 || {
-                    show_gate(&response.event);
+                    show_gate(
+                        &response.event,
+                        response.comparison.as_ref(),
+                        Some(response.comparison_in_force),
+                        response.errors_checked_by_kind_only,
+                    );
                     if let Some(report) = &response.comparison {
                         show_comparison(report);
                     }
@@ -298,20 +302,184 @@ fn execute(args: Args) -> Result<bool, ApiError> {
     Ok(true)
 }
 
-fn show_gate(gate: &GateEvent) {
+fn describe_settings(settings: CompareSettings) -> String {
+    if settings.is_exact() {
+        "exact (key_order=true, messages=true, error_native=true)".into()
+    } else {
+        format!(
+            "key_order={}, messages={}, error_native={}",
+            settings.key_order, settings.messages, settings.error_native
+        )
+    }
+}
+
+fn format_comparison_in_force(
+    comparison_in_force: Option<ComparisonInForce>,
+    contract_digest: Option<&str>,
+    errors_checked_by_kind_only: u64,
+) -> String {
+    let base = match comparison_in_force {
+        Some(ComparisonInForce {
+            settings,
+            source: ComparisonSource::Default,
+        }) => format!("default {}", describe_settings(settings)),
+        Some(ComparisonInForce {
+            settings,
+            source: ComparisonSource::Tool,
+        }) => format!("tool combination: {}", describe_settings(settings)),
+        Some(ComparisonInForce {
+            settings,
+            source: ComparisonSource::Contract,
+        }) => match contract_digest {
+            Some(digest) => format!("unit contract {digest}: {}", describe_settings(settings)),
+            None => format!("unit contract: {}", describe_settings(settings)),
+        },
+        None => match contract_digest {
+            Some(digest) => format!("unit contract {digest}"),
+            None => format!("default {}", describe_settings(CompareSettings::default())),
+        },
+    };
+    let kind_only =
+        comparison_in_force.is_some_and(|c| !c.settings.messages && !c.settings.error_native);
+    if errors_checked_by_kind_only > 0 || kind_only {
+        let noun = if errors_checked_by_kind_only == 1 {
+            "error"
+        } else {
+            "errors"
+        };
+        format!("{base}, {errors_checked_by_kind_only} {noun} checked by kind only")
+    } else {
+        base
+    }
+}
+
+fn write_init(
+    out: &mut impl Write,
+    workspace: &str,
+    source: &str,
+    target: &str,
+    tool_compare: Option<CompareSettings>,
+) -> io::Result<()> {
+    writeln!(out, "Initialized migration into {workspace:?}")?;
+    match tool_compare {
+        Some(settings) => writeln!(
+            out,
+            "Comparison ({source} -> {target}, tool combination): {}",
+            describe_settings(settings)
+        )?,
+        None => writeln!(
+            out,
+            "Comparison ({source} -> {target}, default): {}",
+            describe_settings(CompareSettings::default())
+        )?,
+    }
+    writeln!(
+        out,
+        "To change comparison settings for a unit, submit a contract with `ata propose` and approve it with `ata decide`."
+    )
+}
+
+fn write_error_tiers(out: &mut impl Write, report: &CompareReport) -> io::Result<()> {
+    let summary = report.error_tier_summary();
+    if !summary.has_error_tiers() {
+        return Ok(());
+    }
+    let mut parts = Vec::new();
+    if summary.error_kind > 0 {
+        parts.push(format!("{} error-kind", summary.error_kind));
+    }
+    if summary.native > 0 {
+        parts.push(format!("{} native", summary.native));
+    }
+    if summary.message > 0 {
+        parts.push(format!("{} message", summary.message));
+    }
+    if summary.other > 0 {
+        parts.push(format!("{} other", summary.other));
+    }
+    writeln!(out, "  failing points: {}", parts.join(", "))?;
+    if summary.only_messages() {
+        writeln!(out, "  failed only on error messages")?;
+    }
+    Ok(())
+}
+
+fn write_compare_header(out: &mut impl Write, response: &CompareResponse) -> io::Result<()> {
+    writeln!(out, "Target revision {:?}", response.target_revision)?;
+    match &response.baseline_digest {
+        Some(baseline) => writeln!(out, "Baseline {baseline}")?,
+        None => writeln!(out, "No baseline: evaluating contract requirements only")?,
+    }
+    match &response.contract_digest {
+        Some(contract) => writeln!(out, "Contract {contract}")?,
+        None => writeln!(out, "No approved contract: every point is preserved")?,
+    }
+    writeln!(
+        out,
+        "Comparison: {}",
+        format_comparison_in_force(
+            Some(response.comparison_in_force),
+            response.contract_digest.as_deref(),
+            response.errors_checked_by_kind_only,
+        )
+    )?;
+    write_error_tiers(out, &response.comparison)
+}
+
+fn show_gate(
+    gate: &GateEvent,
+    comparison: Option<&CompareReport>,
+    comparison_in_force: Option<ComparisonInForce>,
+    errors_checked_by_kind_only: u64,
+) {
+    let mut out = io::stdout().lock();
+    let _ = write_gate(
+        &mut out,
+        gate,
+        comparison,
+        comparison_in_force,
+        errors_checked_by_kind_only,
+    );
+}
+
+fn write_gate(
+    out: &mut impl Write,
+    gate: &GateEvent,
+    comparison: Option<&CompareReport>,
+    comparison_in_force: Option<ComparisonInForce>,
+    errors_checked_by_kind_only: u64,
+) -> io::Result<()> {
     let result = if gate.passed { "passed" } else { "failed" };
     let counts: Vec<_> = gate
         .counts
         .iter()
         .map(|(k, v)| format!("{v} {k}"))
         .collect();
-    println!("Gate {result} for {:?}: {}", gate.unit, counts.join(", "));
+    writeln!(
+        out,
+        "Gate {result} for {:?}: {}",
+        gate.unit,
+        counts.join(", ")
+    )?;
+    writeln!(
+        out,
+        "  comparison: {}",
+        format_comparison_in_force(
+            comparison_in_force,
+            gate.contract_digest.as_deref(),
+            errors_checked_by_kind_only,
+        )
+    )?;
+    if let Some(report) = comparison {
+        write_error_tiers(out, report)?;
+    }
     for reason in &gate.reasons {
-        println!("  {}", reason.escape_debug());
+        writeln!(out, "  {}", reason.escape_debug())?;
     }
     if let Some(report) = &gate.report_digest {
-        println!("  report {report}");
+        writeln!(out, "  report {report}")?;
     }
+    Ok(())
 }
 
 struct Output {
@@ -458,5 +626,225 @@ fn io_failure(error: io::Error) -> ApiError {
     ApiError {
         code: ErrorCode::StorageFailure,
         message: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use ata_types::{
+        api::CompareResponse,
+        compare::{
+            CompareReport, ComparisonInForce, ComparisonSource, Diff, DiffKind, Outcome,
+            PointReport, Status,
+        },
+        contract::{Category, CompareSettings},
+        state::GateEvent,
+    };
+
+    use super::*;
+
+    fn sample_gate(passed: bool, contract_digest: Option<&str>) -> GateEvent {
+        GateEvent {
+            unit: "calc".into(),
+            at: "2026-12-15T00:00:00Z".into(),
+            passed,
+            inputs_digest:
+                "sha256:0000000000000000000000000000000000000000000000000000000000000001".into(),
+            baseline_digest: Some(
+                "sha256:0000000000000000000000000000000000000000000000000000000000000002".into(),
+            ),
+            contract_digest: contract_digest.map(str::to_owned),
+            policy_digest: None,
+            original_revision: Some("r1".into()),
+            target_revision: Some("t1".into()),
+            plan_digest: None,
+            observations_digest: None,
+            report_digest: None,
+            counts: BTreeMap::from([("mismatch".into(), 1)]),
+            reasons: Vec::new(),
+        }
+    }
+
+    fn report_with_diffs(diffs: Vec<Vec<Diff>>) -> CompareReport {
+        CompareReport {
+            arm_kind: "visible".into(),
+            points: diffs
+                .into_iter()
+                .enumerate()
+                .map(|(i, differences)| PointReport {
+                    scenario_id: format!("sha256:{i:064x}"),
+                    point: "after-call".into(),
+                    outcomes: vec![Outcome {
+                        category: Category::Preserve,
+                        rule_id: None,
+                        path: None,
+                        status: if differences.is_empty() {
+                            Status::Match
+                        } else {
+                            Status::Mismatch
+                        },
+                        expectation: None,
+                        differences,
+                    }],
+                    baseline_kind: None,
+                    baseline: None,
+                    target: None,
+                })
+                .collect(),
+            unexpected: Vec::new(),
+            failures: Vec::new(),
+            unapplied: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn init_output_describes_default_and_tool_comparison() {
+        let mut buf = Vec::new();
+        write_init(&mut buf, "migrated", "python", "rust", None).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(
+            text.contains("Initialized migration into \"migrated\""),
+            "{text}"
+        );
+        assert!(text.contains("python -> rust, default"), "{text}");
+        assert!(text.contains("exact"), "{text}");
+        assert!(text.contains("ata propose"), "{text}");
+        assert!(text.contains("ata decide"), "{text}");
+
+        let mut buf = Vec::new();
+        write_init(
+            &mut buf,
+            "migrated",
+            "python",
+            "rust",
+            Some(CompareSettings {
+                key_order: true,
+                messages: false,
+                error_native: false,
+            }),
+        )
+        .unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(text.contains("python -> rust, tool combination"), "{text}");
+        assert!(
+            text.contains("key_order=true, messages=false, error_native=false"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn gate_output_reports_comparison_source_kind_only_and_error_tiers() {
+        let only_msg_report = report_with_diffs(vec![vec![Diff {
+            path: "after-call:$.result.error.message".into(),
+            kind: DiffKind::Message,
+            expected: Some("\"old\"".into()),
+            actual: Some("\"new\"".into()),
+        }]]);
+        let mut buf = Vec::new();
+        write_gate(
+            &mut buf,
+            &sample_gate(false, None),
+            Some(&only_msg_report),
+            Some(ComparisonInForce::default()),
+            0,
+        )
+        .unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(text.contains("comparison: default exact"), "{text}");
+        assert!(text.contains("failing points: 1 message"), "{text}");
+        assert!(text.contains("failed only on error messages"), "{text}");
+
+        let mixed_report = report_with_diffs(vec![
+            vec![
+                Diff {
+                    path: "after-call:$.result.error.kind".into(),
+                    kind: DiffKind::ErrorKind,
+                    expected: Some("\"value\"".into()),
+                    actual: Some("\"type\"".into()),
+                },
+                Diff {
+                    path: "after-call:$.result.error.native".into(),
+                    kind: DiffKind::ErrorKind,
+                    expected: Some("\"ValueError\"".into()),
+                    actual: Some("\"TypeError\"".into()),
+                },
+            ],
+            vec![Diff {
+                path: "after-call:$.result.error.message".into(),
+                kind: DiffKind::Message,
+                expected: Some("\"a\"".into()),
+                actual: Some("\"b\"".into()),
+            }],
+        ]);
+        let digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let mut buf = Vec::new();
+        write_gate(
+            &mut buf,
+            &sample_gate(false, Some(digest)),
+            Some(&mixed_report),
+            Some(ComparisonInForce {
+                settings: CompareSettings {
+                    key_order: true,
+                    messages: false,
+                    error_native: false,
+                },
+                source: ComparisonSource::Contract,
+            }),
+            2,
+        )
+        .unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(
+            text.contains(&format!(
+                "comparison: unit contract {digest}: key_order=true, messages=false, error_native=false, 2 errors checked by kind only"
+            )),
+            "{text}"
+        );
+        assert!(
+            text.contains("failing points: 1 error-kind, 1 native, 1 message"),
+            "{text}"
+        );
+        assert!(!text.contains("failed only on error messages"), "{text}");
+    }
+
+    #[test]
+    fn compare_output_reports_tool_source_kind_only_and_error_tiers() {
+        let report = report_with_diffs(vec![vec![Diff {
+            path: "after-call:$.result.error.message".into(),
+            kind: DiffKind::Message,
+            expected: Some("\"old\"".into()),
+            actual: Some("\"new\"".into()),
+        }]]);
+        let response = CompareResponse {
+            target_revision: "t1".into(),
+            baseline_digest: Some(
+                "sha256:0000000000000000000000000000000000000000000000000000000000000002".into(),
+            ),
+            contract_digest: None,
+            comparison: report,
+            comparison_in_force: ComparisonInForce {
+                settings: CompareSettings {
+                    key_order: true,
+                    messages: false,
+                    error_native: false,
+                },
+                source: ComparisonSource::Tool,
+            },
+            errors_checked_by_kind_only: 1,
+        };
+        let mut buf = Vec::new();
+        write_compare_header(&mut buf, &response).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(
+            text.contains(
+                "Comparison: tool combination: key_order=true, messages=false, error_native=false, 1 error checked by kind only"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("failing points: 1 message"), "{text}");
+        assert!(text.contains("failed only on error messages"), "{text}");
     }
 }

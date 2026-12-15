@@ -1,4 +1,4 @@
-//go:build !mutant_m12
+//go:build !mutant_m12 && !mutant_wrong_err_kind
 
 package textkit
 

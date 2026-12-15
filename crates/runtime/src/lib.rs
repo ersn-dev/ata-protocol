@@ -17,6 +17,7 @@ use ata_types::{
         UserDecisionApi,
     },
     compare::CompareReport,
+    contract::CompareSettings,
     json::{parse_strict, serde_json::Value as Json},
     scenario::is_name,
     sides::{ComponentIdentity, SideError},
@@ -101,6 +102,16 @@ impl Runtime {
     /// The resolved workspace used by the target side.
     pub fn workspace(&self) -> &Path {
         &self.workspace
+    }
+
+    /// Optional comparison settings declared for the resolved source × target combination.
+    pub fn tool_compare(&self) -> Option<CompareSettings> {
+        self.tool.compare()
+    }
+
+    /// The tool manifest's source name.
+    pub fn source_name(&self) -> &str {
+        self.tool.source_name()
     }
 }
 

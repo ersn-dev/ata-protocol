@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
+use crate::contract::CompareSettings;
 use crate::scenario::{ExecutionReply, Scenario};
 
 /// A side failed (build error, crash, malformed reply, timeout), as opposed to the program
@@ -164,6 +165,10 @@ pub trait TargetSide {
     /// Declared checker component identities available on this target.
     fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
         Ok(Vec::new())
+    }
+    /// Optional tool-level comparison settings for the selected source × target combination.
+    fn default_compare(&self) -> Option<CompareSettings> {
+        None
     }
     /// Run a policy-configured checker check at `revision`. Fails when the target revision is
     /// not `revision` before or after the check.

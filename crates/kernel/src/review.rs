@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use ata_types::api::ApiError;
 use ata_types::baseline::BaselineSet;
-use ata_types::contract::{Category, CompareSettings, Rule, Segment};
+use ata_types::contract::{Category, Rule, Segment};
 use ata_types::json::canonical_json;
 use ata_types::policy::{CheckPolicy, CheckScenarios};
 use ata_types::state::Proposal;
@@ -35,9 +35,10 @@ impl Kernel {
             format!("proposal: {}", proposal.digest()),
         ];
         let settings = candidate.compare;
-        let old = prior
-            .as_ref()
-            .map_or(CompareSettings::default(), |p| p.compare);
+        let old = prior.as_ref().map_or_else(
+            || self.target.default_compare().unwrap_or_default(),
+            |p| p.compare,
+        );
         review.push(format!(
             "compare settings: key_order {} -> {}, messages {} -> {}, error_native {} -> {}",
             old.key_order,

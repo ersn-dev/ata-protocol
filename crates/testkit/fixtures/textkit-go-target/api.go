@@ -81,11 +81,32 @@ func eval(line []byte) (string, *pyErr) {
 	}
 	var reply *jsonObj
 	if perr != nil {
-		reply = obj("error", obj("native", "*textkit.pyErr", "message", perr.message))
+		reply = obj("error", obj("kind", errorKind(perr.label), "native", "*textkit.pyErr", "message", perr.message))
 	} else {
 		reply = obj("ok", toJSON(encode(result)))
 	}
 	reply.keys = append(reply.keys, "args_after", "kwargs_after", "stdout")
 	reply.vals = append(reply.vals, after, toJSON(encode(kwargs)), "")
 	return jsonText(reply), perr
+}
+
+func errorKind(label string) string {
+	switch label {
+	case "ValueError":
+		return "x-value-error"
+	case "TypeError":
+		return "x-type-error"
+	case "AttributeError":
+		return "x-attribute-error"
+	case "KeyError":
+		return "x-key-error"
+	case "ZeroDivisionError":
+		return "x-zero-division"
+	case "OverflowError":
+		return "x-overflow"
+	case "IndexError":
+		return "x-index-error"
+	default:
+		return "error"
+	}
 }

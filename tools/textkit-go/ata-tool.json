@@ -24,12 +24,13 @@
         "files": [
           "python-function",
           "default-codec",
-          "rust-anything-codec"
+          "rust-anything-codec",
+          "textkit-go-codec"
         ],
         "slots": {
           "module": "textkit.words",
           "import_root": "src",
-          "value_codec": "rust-anything-codec",
+          "value_codec": "textkit-go-codec",
           "observations": [
             "result",
             "args_after",
@@ -94,6 +95,15 @@
         "go-driver-jsonx": "driver/jsonx.go",
         "go-driver-plan": "driver/plan.go",
         "go-driver-target": "driver/target.go"
+      },
+      "sources": {
+        "python": {
+          "compare": {
+            "key_order": true,
+            "messages": false,
+            "error_native": false
+          }
+        }
       }
     }
   },
@@ -102,6 +112,7 @@
     "python-function": "../../drivers/python-function/driver.py",
     "default-codec": "../../drivers/python-function/codecs/default.py",
     "rust-anything-codec": "../../drivers/python-function/codecs/rust_anything.py",
+    "textkit-go-codec": "codec.py",
     "textkit-pool": "../textkit-pyo3/pools/textkit.jsonl",
     "textkit-hidden-pool": "../textkit-pyo3/pools/textkit-hidden.jsonl"
   },

@@ -3,10 +3,10 @@
 use std::{collections::BTreeMap, process::Command};
 
 use ata_types::{
-    api::{DecideRequest, ProposalRequest, ProposeContractRequest, RecordRequest, UnitRequest},
-    compare::Status,
+    api::{RecordRequest, UnitRequest},
+    compare::{ComparisonSource, Status},
     json::{canonical_json, parse_strict, serde_json::json},
-    sides::OriginalSide as _,
+    sides::{OriginalSide as _, TargetSide as _},
 };
 
 use super::*;
@@ -16,6 +16,8 @@ const PYO3_TOOL: &str = "textkit-pyo3";
 const ORIGINAL_FILES: [&str; 3] = ["__init__.py", "stack.py", "words.py"];
 /// A planted slugify migration mistake (see the target fixture's package doc comment).
 const SLUGIFY_MUTANT: &str = "mutant_m01";
+/// A planted wrong-error-kind mutant (raises TypeError instead of ValueError).
+const WRONG_ERROR_KIND_MUTANT: &str = "mutant_wrong_err_kind";
 /// Pool rows kept per function, in pool order.
 const ROWS_PER_FUNCTION: usize = 12;
 
@@ -60,23 +62,58 @@ fn canonical_manifest(tool: &str) -> String {
 }
 
 #[test]
-fn textkit_go_original_revision_equals_textkit_pyo3() {
+fn textkit_go_original_revision_is_invariant_to_target_combination_compare() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");
     original_project(&root);
-    let revision = |tool: &str, target: &str, id: &str| {
-        let manifest = checkout().join("tools").join(tool).join(MANIFEST_FILE);
-        Tool::load(manifest, tool.into(), Some(target))
+    copy_tree(
+        &checkout().join("crates/testkit/fixtures/textkit-go-target"),
+        &root.join("migrated/go"),
+    );
+    let manifest_path = checkout().join("tools").join(GO_TOOL).join(MANIFEST_FILE);
+    let session = tool_session(&root, &root.join("migrated"), "go");
+
+    let original_rev = |path: &Path, id: &str| {
+        Tool::load(path.to_path_buf(), GO_TOOL.into(), Some("go"))
             .unwrap()
-            .original(tool_session(&root, &root.join("migrated"), target))
+            .original(session.clone())
             .revision(id.into())
             .unwrap()
     };
+    let target_rev = |path: &Path, id: &str| {
+        Tool::load(path.to_path_buf(), GO_TOOL.into(), Some("go"))
+            .unwrap()
+            .target(session.clone())
+            .revision(id.into())
+            .unwrap()
+    };
+
+    // Clone the tool directory and flip targets.go.sources.python.compare.
+    let copy_dir = temp.path().join("tools").join(GO_TOOL);
+    copy_tree(&checkout().join("tools").join(GO_TOOL), &copy_dir);
+    copy_tree(
+        &checkout().join("drivers/python-function"),
+        &temp.path().join("drivers/python-function"),
+    );
+    copy_tree(
+        &checkout().join("tools/textkit-pyo3/pools"),
+        &temp.path().join("tools/textkit-pyo3/pools"),
+    );
+    let copied_manifest = copy_dir.join(MANIFEST_FILE);
+    let mut parsed = parse_strict(&fs::read_to_string(&copied_manifest).unwrap()).unwrap();
+    parsed["targets"]["go"]["sources"]["python"]["compare"]["messages"] = json!(true);
+    fs::write(&copied_manifest, canonical_json(&parsed).unwrap()).unwrap();
+
     for id in ["textkit", "textkit-hidden"] {
         assert_eq!(
-            revision(GO_TOOL, "go", id),
-            revision(PYO3_TOOL, "rust-pyo3", id),
-            "{id}"
+            original_rev(&manifest_path, id),
+            original_rev(&copied_manifest, id),
+            "{id}: original revision must not depend on target combination compare"
+        );
+        assert_ne!(
+            target_rev(&manifest_path, id),
+            target_rev(&copied_manifest, id),
+            "{id}: target revision must bind target combination compare"
         );
     }
     assert_ne!(canonical_manifest(GO_TOOL), canonical_manifest(PYO3_TOOL));
@@ -135,6 +172,7 @@ impl Install {
                 &["discover.py", "prepare.py"],
             );
             if tool == GO_TOOL {
+                copy_files(&source_tools.join(tool), &installed, &["codec.py"]);
                 for module in ["build", "driver"] {
                     copy_tree(
                         &source_tools.join(tool).join(module),
@@ -195,41 +233,8 @@ impl Install {
     }
 }
 
-/// Approve a rule-free contract for `unit` that compares error kinds, not native names or
-/// CPython message text.
-fn approve_kind_only_contract(kernel: &mut Kernel, unit: &str) {
-    let api: &mut dyn UserDecisionApi = kernel;
-    // CPython's exception message text and Go's native error names are not the Go target's contract.
-    let contract = json!({
-        "schema": "urn:ata-protocol:schema:contract:1",
-        "unit": unit,
-        "revision": 1,
-        "compare": {"key_order": true, "messages": false, "error_native": false},
-        "rules": {}
-    });
-    let proposal = api
-        .propose_contract(ProposeContractRequest {
-            unit: unit.into(),
-            contract: contract.to_string(),
-            reason: "compare Python exception kinds, not CPython message text".into(),
-        })
-        .unwrap()
-        .proposal;
-    let reviewed = api
-        .proposal(ProposalRequest {
-            proposal: proposal.id.clone(),
-        })
-        .unwrap();
-    api.decide(DecideRequest {
-        proposal: proposal.id,
-        proposal_digest: reviewed.proposal_digest,
-        approve: true,
-    })
-    .unwrap();
-}
-
 #[test]
-fn textkit_go_target_gates_and_mutant_is_caught() {
+fn textkit_go_target_gates_without_approvals_and_catches_wrong_error_kind() {
     if !Command::new("go")
         .arg("version")
         .output()
@@ -250,25 +255,18 @@ fn textkit_go_target_gates_and_mutant_is_caught() {
     let baseline = go.baseline(unit("textkit")).unwrap();
     assert_eq!(baseline.observations.len(), rows);
 
-    // Without relaxing error_native, the Go target's "*textkit.pyErr" fails on Python's "ValueError".
-    let strict = go.compare(unit("textkit")).unwrap();
-    assert!(
-        strict.comparison.points.iter().any(|point| {
-            point.outcomes.iter().any(|outcome| {
-                outcome
-                    .differences
-                    .iter()
-                    .any(|diff| diff.path == "after-call:$.result.error.native")
-            })
-        }),
-        "expected default error_native: true to catch ValueError vs *textkit.pyErr"
-    );
-
-    for id in ["textkit", "textkit-hidden"] {
-        approve_kind_only_contract(&mut go, id);
-    }
-
+    // With targets.go.sources.python.compare in the manifest, both units pass compare and gate
+    // with no per-unit contract approvals, checking errors by shared x- kinds.
     let compare = go.compare(unit("textkit")).unwrap();
+    assert_eq!(compare.contract_digest, None);
+    assert_eq!(compare.comparison_in_force.source, ComparisonSource::Tool);
+    assert!(compare.comparison_in_force.settings.key_order);
+    assert!(!compare.comparison_in_force.settings.messages);
+    assert!(!compare.comparison_in_force.settings.error_native);
+    assert!(
+        compare.errors_checked_by_kind_only > 0,
+        "expected error scenarios to be checked by kind only"
+    );
     let mismatched = compare
         .comparison
         .points
@@ -278,26 +276,42 @@ fn textkit_go_target_gates_and_mutant_is_caught() {
         .collect::<Vec<_>>();
     assert!(mismatched.is_empty(), "{mismatched:?}");
     assert_eq!(compare.comparison.points.len(), rows);
+
     for id in ["textkit", "textkit-hidden"] {
-        let event = go.gate(unit(id)).unwrap().event;
-        assert!(event.passed, "{id}: {:?}", event.reasons);
-        assert_eq!(event.counts["match"], rows as u64, "{id}");
+        let gated = go.gate(unit(id)).unwrap();
+        assert!(gated.event.passed, "{id}: {:?}", gated.event.reasons);
+        assert_eq!(gated.event.contract_digest, None);
+        assert_eq!(gated.comparison_in_force.source, ComparisonSource::Tool);
+        assert!(gated.errors_checked_by_kind_only > 0, "{id}");
+        assert_eq!(gated.event.counts["match"], rows as u64, "{id}");
         assert_eq!(
-            event.target_revision.as_deref(),
+            gated.event.target_revision.as_deref(),
             Some(compare.target_revision.as_str())
         );
     }
 
-    // The same original and pool recorded through textkit-pyo3 is the same baseline.
-    let (mut pyo3, _) = install.session("pyo3-project", PYO3_TOOL, "rust-pyo3");
-    for id in ["textkit", "textkit-hidden"] {
-        assert_eq!(
-            pyo3.baseline(unit(id)).unwrap().digest(),
-            go.baseline(unit(id)).unwrap().digest(),
-            "{id}"
-        );
-    }
+    // A port that raises the wrong error kind still fails under kind-only comparison.
+    fs::write(
+        target.join("build-tags"),
+        format!("{WRONG_ERROR_KIND_MUTANT}\n"),
+    )
+    .unwrap();
+    let wrong_kind = go.gate(unit("textkit")).unwrap();
+    assert!(!wrong_kind.event.passed);
+    let wrong_report = wrong_kind
+        .comparison
+        .as_ref()
+        .expect("wrong error kind reaches comparison");
+    let tiers = wrong_report.error_tier_summary();
+    assert!(
+        tiers.error_kind > 0,
+        "expected error-kind tier mismatch, got {tiers:?}"
+    );
+    assert_eq!(tiers.native, 0);
+    assert_eq!(tiers.message, 0);
+    assert!(!tiers.only_messages());
 
+    // Value mutant M01 is still caught as well.
     fs::write(target.join("build-tags"), format!("{SLUGIFY_MUTANT}\n")).unwrap();
     let mutant = go.compare(unit("textkit")).unwrap();
     assert_ne!(mutant.target_revision, compare.target_revision);

@@ -86,3 +86,35 @@ fn manifest_schema_admits_file_references_everywhere_and_artifacts_in_drivers_on
         assert!(!with(pointer, command.clone()), "{pointer}: {command}");
     }
 }
+
+#[test]
+fn manifest_schema_validates_target_source_combination_compare() {
+    let validator = validator();
+    let calc = parse_strict(
+        &fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let with_combination = |combination| {
+        let mut manifest = calc.clone();
+        manifest["targets"]["python"]["sources"] = json!({"python": combination});
+        validator.is_valid(&manifest)
+    };
+    assert!(with_combination(json!({})));
+    assert!(with_combination(json!({
+        "compare": {"key_order": true, "messages": false}
+    })));
+    assert!(with_combination(json!({
+        "compare": {"key_order": true, "messages": false, "error_native": false, "x-note": "ok"}
+    })));
+    for invalid in [
+        json!({"compare": {"key_order": true}}),
+        json!({"compare": {"key_order": true, "messages": "no"}}),
+        json!({"compare": {"key_order": true, "messages": false, "unknown": true}}),
+        json!({"unknown": {}}),
+    ] {
+        assert!(!with_combination(invalid.clone()), "{invalid}");
+    }
+}

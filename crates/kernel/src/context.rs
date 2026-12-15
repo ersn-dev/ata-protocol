@@ -1,6 +1,7 @@
 use ata_types::api::{ApiError, ErrorCode, StatusRequest};
 use ata_types::baseline::BaselineSet;
-use ata_types::contract::Contract;
+use ata_types::compare::ComparisonSource;
+use ata_types::contract::{CompareSettings, Contract};
 use ata_types::json::{canonical_json, parse_strict, validate_plain};
 use ata_types::policy::GatePolicy;
 use ata_types::state::{Event, GateEvent, History, Session, StoreTransaction};
@@ -151,8 +152,8 @@ impl Context {
             && self.ledger.record(unit).is_none()
             && !self.ledger.untrusted_record(unit)
             && self
-                .active_contract(unit)
-                .is_ok_and(|c| c.digest().is_some() && !c.scenarios.is_empty())
+                .active_contract(unit, None)
+                .is_ok_and(|(c, _)| c.digest().is_some() && !c.scenarios.is_empty())
     }
 
     pub(super) fn trusted_baseline(&self, unit: &str) -> Result<BaselineSet, ApiError> {
@@ -172,9 +173,19 @@ impl Context {
         }
     }
 
-    pub(super) fn active_contract(&self, unit: &str) -> Result<Contract, ApiError> {
+    pub(super) fn active_contract(
+        &self,
+        unit: &str,
+        tool_compare: Option<CompareSettings>,
+    ) -> Result<(Contract, ComparisonSource), ApiError> {
         match self.ledger.contract(unit) {
-            None => Ok(Contract::implicit(unit)),
+            None => match tool_compare {
+                Some(settings) => Ok((
+                    Contract::implicit_with(unit, settings),
+                    ComparisonSource::Tool,
+                )),
+                None => Ok((Contract::implicit(unit), ComparisonSource::Default)),
+            },
             Some((address, _)) => {
                 let contract = self.contract_object(address)?;
                 if contract.unit != unit {
@@ -182,7 +193,7 @@ impl Context {
                         "approved contract unit disagrees with its proposal",
                     ));
                 }
-                Ok(contract)
+                Ok((contract, ComparisonSource::Contract))
             }
         }
     }
