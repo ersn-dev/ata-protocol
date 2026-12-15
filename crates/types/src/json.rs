@@ -174,15 +174,9 @@ impl Parser<'_> {
                     "true" => Ok(Json::Bool(true)),
                     "false" => Ok(Json::Bool(false)),
                     _ => {
-                        let number = token
-                            .parse::<Number>()
+                        let number: Number = serde_json::from_str(token)
                             .map_err(|e| error("$", format!("not JSON: {e}")))?;
-                        // Validation above can normalize integers and exponent markers.
-                        Ok(Json::Number(if number.as_str() == token {
-                            number
-                        } else {
-                            Number::from_string_unchecked(token.to_owned())
-                        }))
+                        Ok(Json::Number(number))
                     }
                 };
             }

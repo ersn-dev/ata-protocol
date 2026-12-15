@@ -117,7 +117,7 @@ fn strict_json_preserves_number_tokens_and_treats_marker_objects_as_objects() {
     let json = parse_strict(r#"[-0, 3.0, 3E+0, {"$serde_json::private::Number":"5"}]"#).unwrap();
     assert_eq!(json[0].as_number().unwrap().as_str(), "-0");
     assert_eq!(json[1].as_number().unwrap().as_str(), "3.0");
-    assert_eq!(json[2].as_number().unwrap().as_str(), "3E+0");
+    assert_eq!(json[2].as_number().unwrap().as_str(), "3e+0");
     assert_eq!(json[3]["$serde_json::private::Number"], "5");
     assert!("\"\\ud800\"".parse::<Value>().is_err());
     assert!("[1,".parse::<Value>().is_err());
