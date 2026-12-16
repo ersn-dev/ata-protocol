@@ -9,11 +9,12 @@ use ata_types::json::{
 /// source for the `ata migrate` launch instruction and the `ata-mcp` `instructions` field;
 /// `docs/agents.md` repeats it verbatim.
 pub const AGENT_RULES: &str = "\
-- Call `ata_context` for the unit before anything else, and do the work it describes.
+- Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
 - Write only in the target workspace. Never edit `.ata/` or the tool's files.
-- Loop: change the target, then call `ata_compare` until it reports no differences. A unit is done only when `ata_gate` passes.
-- A difference you cannot remove is a contract proposal (`ata_propose_contract`); only the user approves it.
-- Some scenarios and results are hidden from you on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
+- Loop: edit the target, call `ata_compare` until no differences remain, then call `ata_gate`. A unit is done only when `ata_gate` passes.
+- If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`); only the user approves it.
+- If any tool reports `requires_human: true` (for example a pending proposal, exhausted sealed pool, `copy_scan` match, stale original revision, or recovery), stop and ask the user to run the suggested `next_command`.
+- Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
 ";
 
 /// The identifiers for one migration attempt. Context itself is delivered through MCP.

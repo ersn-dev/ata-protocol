@@ -20,11 +20,12 @@ the context the writing agent reads through `ata_context`
 You reach ATA through `ata-mcp`, either started for you by `ata migrate` or configured in your
 client. The rules:
 
-- Call `ata_context` for the unit before anything else, and do the work it describes.
+- Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
 - Write only in the target workspace. Never edit `.ata/` or the tool's files.
-- Loop: change the target, then call `ata_compare` until it reports no differences. A unit is done only when `ata_gate` passes.
-- A difference you cannot remove is a contract proposal (`ata_propose_contract`); only the user approves it.
-- Some scenarios and results are hidden from you on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
+- Loop: edit the target, call `ata_compare` until no differences remain, then call `ata_gate`. A unit is done only when `ata_gate` passes.
+- If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`); only the user approves it.
+- If any tool reports `requires_human: true` (for example a pending proposal, exhausted sealed pool, `copy_scan` match, stale original revision, or recovery), stop and ask the user to run the suggested `next_command`.
+- Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
 
 `ata-mcp` sends exactly this list as its MCP `instructions`, and `ata migrate` sends it in every
 launch request's `instruction`, after the unit and the workspace
@@ -35,7 +36,10 @@ with the harness.
 `ata_context` returns the agent context envelope: findings with their scenario, observation point
 and path, the migration contract, and the tool's hints
 ([tool-protocol §6.1](spec/tool-protocol.md#6-agent-context-envelope-ata_context-and-launcher-invocation-adr-002-adr-028)).
-`ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. Read-only
+`ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. Both `ata-mcp`
+(`AgentRuntime`) and `ata migrate` (`Orchestrator`) run `--env local` temp-dir staging, copy scan,
+and auto-sealing (matching CLI `ata gate` / `ata record`), and `ata-mcp` surfaces safe non-hidden
+failure reasons and structured `requires_human` / `next_command` handoffs. Read-only
 `ata_confidence` reports the deterministic `v1` confidence summary for the unit or session, and
 `ata_propose_contract` submits a contract proposal; approving contracts, policies and history
 recovery is not available through MCP.
@@ -178,13 +182,18 @@ them into visible and hidden: the kernel does that, under the user's gate policy
 - Tool snapshot updates: if the tool changes after `init`, replacing the snapshot (`ata snapshot`)
   is a local user-channel command only (never exposed by `ata-mcp`).
 - Recording and sealing: the first baseline of a unit is published without an approval step, so the
-  user records the original with `ata record [--seal-count N | --no-seal]` before the writing agent
-  starts ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)), and
-  refills sealed fuzzed scenarios with `ata seal <unit>`.
-- Reproduction, gating, and confidence: `ata reproduce <unit>` precomputes original chunk
-  fingerprints for copy scanning (reused by `--env local` and required for `--env separate`),
-  `ata gate <unit> [--env local|separate]` runs the authoritative gate, and `ata confidence` reports
-  the deterministic `v1` confidence summary.
+  user records the original with `ata record [--seal-count N | --no-seal] [units...]` (which
+  auto-discovers units when none are discovered yet and defaults to all supported discovered units)
+  before the writing agent starts
+  ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)), and refills sealed
+  fuzzed scenarios with `ata seal [units...]`.
+- Reproduction, comparison, gating, inspection, and confidence: `ata reproduce [units...]`
+  precomputes original chunk fingerprints for copy scanning (reused by `--env local` and required
+  for `--env separate`), `ata compare [units...]` compares the target, and
+  `ata gate [units...] [--env local|separate]` runs the authoritative gate (each defaulting to all
+  supported discovered units). Read-only inspection commands live under `ata show <...>`
+  (`ata show checkers`, `ata show baseline`, `ata show files`, `ata show context`,
+  `ata show proposal`), and `ata confidence` reports the deterministic `v1` confidence summary.
 - Approvals: migration contracts and gate policies (`ata propose`, then `ata decide`), and
   `ata recover`. `ata decide` and `ata recover` require an interactive terminal; you can only
   propose.
@@ -206,9 +215,10 @@ them into visible and hidden: the kernel does that, under the user's gate policy
 Before handing over, confirm the harness works: once the session exists, `ata discover` must
 list every unit with its source (units outside `--source` or not accepted by the target appear as
 `"not-supported"`), and `ata record` must record every supported unit's scenarios without a
-failure. Run `ata record` only when the user asked you to record; otherwise hand the command to
-the user. Then `ata migrate -- <launcher>` or an `ata-mcp` client (which resolves the tool from
-the session) takes over.
+failure (`ata record` also auto-discovers units when none are discovered yet). Run `ata record`
+only when the user asked you to record; otherwise hand the command to the user. Then
+`ata migrate -- <launcher>` or an `ata-mcp` client (which resolves the tool from the session) takes
+over.
 
 ## Building an *X Anything* tool
 
@@ -233,7 +243,9 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
   ([tool-protocol §4](spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018)).
   A driver for a new runtime serves every tool for that runtime.
 - **Checkers**: extra gate checks that a user-approved gate policy pins by `{name, digest}`;
-  `ata checkers` lists them ([verification §6](spec/verification.md#6-gate-policy-evidence-items-independence-and-confidence-adr-029-adr-030-adr-031)).
+  `ata show checkers` lists them ([verification §6](spec/verification.md#6-gate-policy-evidence-items-independence-and-confidence-adr-029-adr-030-adr-031)).
+- **Internal host commands**: `operation`, `driver`, and `fuzzer` are internal host commands hidden
+  from top-level `ata --help` (still invoked by tool manifests).
 - **Launcher**: `ata migrate` starts an agent launcher once per attempt
   ([tool-protocol §6.3](spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)).
 
