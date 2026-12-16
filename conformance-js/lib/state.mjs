@@ -142,6 +142,15 @@ function log(record) {
       requireThat(isDigest(record.snapshot_digest)
         && (record.replaces === null || isDigest(record.replaces)), 'invalid snapshot event');
       break;
+    case 'reproduce':
+      members(['unit', 'baseline_digest', 'original_revision', 'original_observations_digest'], ['fingerprints_digest']);
+      requireThat(isString(record.unit)
+        && isDigest(record.baseline_digest)
+        && isString(record.original_revision) && record.original_revision.length >= 1
+        && isDigest(record.original_observations_digest)
+        && (!own(record, 'fingerprints_digest') || isDigest(record.fingerprints_digest)),
+        'invalid reproduce event');
+      break;
     default: throw new TypeError('unknown log event');
   }
 }

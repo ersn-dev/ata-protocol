@@ -8,7 +8,7 @@
     "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "prev_digest": { "type": ["string", "null"] },
     "event": {
-      "enum": ["discover", "record", "propose", "approve", "reject", "gate", "recover", "snapshot"]
+      "enum": ["discover", "record", "propose", "approve", "reject", "gate", "recover", "snapshot", "reproduce"]
     },
     "sig": { "type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}(?![\\s\\S])" }
   },
@@ -22,7 +22,8 @@
     { "$ref": "#/$defs/decision" },
     { "$ref": "#/$defs/gate" },
     { "$ref": "#/$defs/recover" },
-    { "$ref": "#/$defs/snapshot" }
+    { "$ref": "#/$defs/snapshot" },
+    { "$ref": "#/$defs/reproduce" }
   ],
   "unevaluatedProperties": false,
   "$defs": {
@@ -222,6 +223,18 @@
         "replaces": {
           "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }]
         }
+      }
+    },
+    "reproduce": {
+      "required": ["at", "unit", "baseline_digest", "original_revision", "original_observations_digest"],
+      "properties": {
+        "event": { "const": "reproduce" },
+        "at": { "$ref": "#/$defs/time" },
+        "unit": { "type": "string" },
+        "baseline_digest": { "$ref": "#/$defs/digest" },
+        "original_revision": { "type": "string", "minLength": 1 },
+        "fingerprints_digest": { "$ref": "#/$defs/digest" },
+        "original_observations_digest": { "$ref": "#/$defs/digest" }
       }
     }
   }

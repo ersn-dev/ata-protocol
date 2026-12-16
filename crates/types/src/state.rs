@@ -367,6 +367,29 @@ pub struct RecordEvent {
     pub baselines: Vec<RecordEntry>,
 }
 
+/// A signed baseline reproduction record for a unit, optionally capturing original fingerprints.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReproduceEvent {
+    /// RFC 3339 UTC time.
+    pub at: String,
+    /// Unit id.
+    pub unit: String,
+    /// Digest of the reproduced canonical baseline set.
+    pub baseline_digest: String,
+    /// Original revision verified during reproduction.
+    pub original_revision: String,
+    /// Digest of the staged original fingerprint set, if captured.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub fingerprints_digest: Option<String>,
+    /// Digest of the staged original replay observation records.
+    pub original_observations_digest: String,
+}
+
 /// A discovery commit: the complete set of distinct opaque unit ids and their sources.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

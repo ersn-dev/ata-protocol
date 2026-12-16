@@ -89,7 +89,45 @@
           "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
           "additionalProperties": false
         },
-        "execution_isolation": { "type": "boolean" }
+        "execution_isolation": {
+          "type": "object",
+          "required": ["method", "original_absent_checked"],
+          "properties": {
+            "method": { "enum": ["temp-dir", "separate", "none"] },
+            "original_absent_checked": { "type": "boolean" }
+          },
+          "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+          "additionalProperties": false
+        },
+        "copy_scan": {
+          "type": "object",
+          "required": ["status"],
+          "properties": {
+            "status": { "enum": ["pass", "fail", "not-run", "not-applicable"] },
+            "fingerprints_digest": { "$ref": "#/$defs/digest" },
+            "reason": { "$ref": "#/$defs/note" },
+            "matches": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["target_path", "original_path", "snippet", "kind"],
+                "properties": {
+                  "target_path": { "$ref": "#/$defs/note" },
+                  "original_path": { "$ref": "#/$defs/note" },
+                  "snippet": { "$ref": "#/$defs/note" },
+                  "kind": { "enum": ["contiguous", "windows"] }
+                },
+                "additionalProperties": false
+              }
+            },
+            "too_small_files": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/note" }
+            }
+          },
+          "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+          "additionalProperties": false
+        }
       },
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
       "additionalProperties": false

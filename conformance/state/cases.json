@@ -323,6 +323,41 @@
       "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev_digest\":null,\"seq\":1,\"sig\":\"hmac-sha256:f9c9e5d5b74a5e2e5077183a15d755aedbb0cd41536d327d04a874df1dc0ea53\",\"units\":[{\"id\":\"a\",\"source\":\"python\"},{\"id\":\"a\",\"source\":\"node\"}]}",
       "valid": false,
       "rejected_by": "reader"
+    },
+    {
+      "name": "reproduce without fingerprints_digest",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"reproduce\",\"original_observations_digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"original_revision\":\"r1\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:97a0a0d38ddbbe4c7e7b695c6dd1fe3917751eb27cda5b0901bf917edd714f5c\",\"unit\":\"a/λ\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"reproduce\",\"original_observations_digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"original_revision\":\"r1\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:97a0a0d38ddbbe4c7e7b695c6dd1fe3917751eb27cda5b0901bf917edd714f5c\",\"unit\":\"a/λ\"}"
+    },
+    {
+      "name": "reproduce with fingerprints_digest",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"reproduce\",\"fingerprints_digest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"original_observations_digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"original_revision\":\"r1\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:c5ff9273fff727d2ab75d1e8ef3cd625c4c50e96b787f47596b41fc41a6372f8\",\"unit\":\"a/λ\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"reproduce\",\"fingerprints_digest\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\",\"original_observations_digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"original_revision\":\"r1\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:c5ff9273fff727d2ab75d1e8ef3cd625c4c50e96b787f47596b41fc41a6372f8\",\"unit\":\"a/λ\"}"
+    },
+    {
+      "name": "reproduce missing original_observations_digest",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"reproduce\",\"original_revision\":\"r1\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:97a0a0d38ddbbe4c7e7b695c6dd1fe3917751eb27cda5b0901bf917edd714f5c\",\"unit\":\"a/λ\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "reproduce with empty original_revision",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"reproduce\",\"original_observations_digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"original_revision\":\"\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:97a0a0d38ddbbe4c7e7b695c6dd1fe3917751eb27cda5b0901bf917edd714f5c\",\"unit\":\"a/λ\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "reproduce with invalid fingerprints_digest",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"reproduce\",\"fingerprints_digest\":\"not-a-digest\",\"original_observations_digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"original_revision\":\"r1\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:97a0a0d38ddbbe4c7e7b695c6dd1fe3917751eb27cda5b0901bf917edd714f5c\",\"unit\":\"a/λ\"}",
+      "valid": false,
+      "rejected_by": "schema"
     }
   ],
   "hmac": [

@@ -51,6 +51,27 @@
       "digest": "sha256:35ef30a8671753ea20b36f577e48d6242b1fb21d6d7defa52920244298b1b287"
     },
     {
+      "name": "policy with environment local",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1,\"environment\":\"local\"}",
+      "valid": true,
+      "canonical": "{\"environment\":\"local\",\"revision\":1,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\"}",
+      "digest": "sha256:f97dc9497f4c3be152659af7e2798f640c4f5b1de8ddc1d35248b8d0ef061dd9"
+    },
+    {
+      "name": "policy with environment separate and copy_scan ignore",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1,\"environment\":\"separate\",\"copy_scan\":{\"ignore\":[\"src/generated.rs\",\"fixtures/**\"],\"x-note\":\"allow-fixtures\"}}",
+      "valid": true,
+      "canonical": "{\"copy_scan\":{\"ignore\":[\"src/generated.rs\",\"fixtures/**\"],\"x-note\":\"allow-fixtures\"},\"environment\":\"separate\",\"revision\":1,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\"}",
+      "digest": "sha256:03c2c5892dbfe18f16b3355a8177786e6fb265a47cef8f6532733fcc30a00a97"
+    },
+    {
+      "name": "policy with empty copy_scan object",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1,\"copy_scan\":{}}",
+      "valid": true,
+      "canonical": "{\"copy_scan\":{},\"revision\":1,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\"}",
+      "digest": "sha256:7dba5256f8e040035874b9adf5a8edddf357b3aab03c5c314c5b16622a1193d3"
+    },
+    {
       "name": "wrong schema URI",
       "input": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"unit\":\"u\",\"revision\":1}",
       "valid": false,
@@ -295,6 +316,36 @@
       "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"x-num\":9007199254740991.5}",
       "valid": false,
       "rejected_by": "reader"
+    },
+    {
+      "name": "invalid environment value",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"environment\":\"remote\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "copy_scan as non-object",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"copy_scan\":true}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "copy_scan unknown member",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"copy_scan\":{\"ignore\":[\"a.rs\"],\"extra\":1}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "copy_scan ignore with empty string",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"copy_scan\":{\"ignore\":[\"\"]}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "copy_scan ignore with duplicate entries",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"copy_scan\":{\"ignore\":[\"a.rs\",\"a.rs\"]}}",
+      "valid": false,
+      "rejected_by": "schema"
     }
   ],
   "checker_identities": [

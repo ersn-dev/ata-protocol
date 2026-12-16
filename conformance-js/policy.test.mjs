@@ -49,7 +49,9 @@ function validateCheck(check) {
 
 function readPolicy(text) {
   const doc = plain(parse(text));
-  fields(doc, ['schema', 'unit', 'revision'], ['schema', 'unit', 'revision', 'hidden_count', 'sealed', 'checks'], extensionName);
+  fields(doc, ['schema', 'unit', 'revision'],
+    ['schema', 'unit', 'revision', 'hidden_count', 'sealed', 'environment', 'copy_scan', 'checks'],
+    extensionName);
   requireThat(doc.schema === POLICY_SCHEMA, 'invalid policy schema');
   requireThat(isString(doc.unit) && doc.unit.length >= 1, 'invalid unit');
   requireThat(Number.isSafeInteger(doc.revision) && doc.revision >= 1, 'invalid revision');
@@ -59,6 +61,20 @@ function readPolicy(text) {
   if (own(doc, 'sealed')) {
     fields(doc.sealed, ['batch_size'], ['batch_size'], extensionName);
     requireThat(Number.isSafeInteger(doc.sealed.batch_size) && doc.sealed.batch_size >= 0, 'invalid sealed.batch_size');
+  }
+  if (own(doc, 'environment')) {
+    requireThat(['local', 'separate'].includes(doc.environment), 'invalid environment');
+  }
+  if (own(doc, 'copy_scan')) {
+    fields(doc.copy_scan, [], ['ignore'], extensionName);
+    if (own(doc.copy_scan, 'ignore')) {
+      requireThat(
+        Array.isArray(doc.copy_scan.ignore)
+          && doc.copy_scan.ignore.every((entry) => isString(entry) && entry.length >= 1),
+        'invalid copy_scan.ignore',
+      );
+      unique(doc.copy_scan.ignore, 'duplicate copy_scan.ignore entry');
+    }
   }
   if (own(doc, 'checks')) {
     requireThat(isObject(doc.checks), 'checks must be an object');
