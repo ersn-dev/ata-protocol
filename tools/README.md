@@ -18,7 +18,7 @@ scenario pool and a value codec, with no operation scripts. The
 | `discover` | `ata operation discover`: the units of `scenario_pools` | — | An `own` or `refine` command, e.g. to refuse a target the manifest cannot filter | Bypass the kernel's unit record |
 | `prepare` | `ata operation prepare`: an optional build step, then binds the declared artifacts | — | An `own` or `refine` command: per-unit outputs, code or bridge generation | Execute an unbound file |
 | Scenario pool | `ata scenarios encode`: canonical encoding and `scenario_id`s | The scenario bodies: steps and observation points | Produce scenarios from fuzzers, existing tests or captures | Partition into visible and hidden |
-| Driver | `python-function` (batch) and `http-sequence` (sequence) in [`drivers/`](../drivers/), referenced by path | One, if neither fits (e.g. another language) | Reuse a driver or write one | Use a non-protocol execution shape |
+| Driver | `ata driver command` (`batch` or `sequence`) and `ata driver http-sequence` (`sequence`) shipped in `ata`, plus the example/test-fixture [`python-function`](../examples/python-function/) (`batch`) to vendor | One, if none fits (e.g. another language) | Reuse a shipped driver, vendor an example, or write one | Use a non-protocol execution shape |
 | Codec | The `python-function` default codec | — | Own codec via the `value_codec` slot | Change canonical encoding |
 | Runner | Built-in | — | — | Replace it |
 | Agent context | ATA envelope | — | `context` contribution | Alter ATA fields |
@@ -102,7 +102,7 @@ approved migration contract overrides it per unit:
 When a cross-language tool turns off `messages` and `error_native` because native error names
 and runtime message strings differ across languages, map runtime errors to shared `x-` error
 kinds on both sides: implement `error_kind(exc)` in Python's `value_codec`
-([`python-function` Codec ABI](../drivers/python-function/README.md#codec-abi)) and emit the same
+([`python-function` Codec ABI](../examples/python-function/README.md#codec-abi)) and emit the same
 `x-` `kind` in the target driver's `result.error`. ATA still compares `result.error.kind`, so
 wrong error categories fail the gate without per-unit contract approvals.
 
@@ -134,7 +134,7 @@ declared target name chosen at `ata init`, plus the entry's `slots`; `prepare` a
 
 ```python
 # discover.py: reply with units ({"id", "source"}, or bare IDs when one source is declared), or refuse explicitly
-print(json.dumps({"ok": {"units": [{"id": "calc", "source": "python"}, {"id": "calc-hidden", "source": "python"}]}}))
+print(json.dumps({"ok": {"units": [{"id": "calc", "source": "python"}, {"id": "calc-extra", "source": "python"}]}}))
 
 # prepare.py: build or locate the target under session.workspace and name its files
 print(json.dumps({"ok": {"artifacts": {"target": "calc/calc.py"}}}))
@@ -146,13 +146,13 @@ An unsupported situation is an explicit error, never a silent fallback:
 ### 4. Drivers
 
 A driver executes scenarios on one side and reports observations, over JSON-RPC 2.0 on
-stdin/stdout. Reuse the driver built into `ata` or one of the drivers in [`drivers/`](../drivers/):
+stdin/stdout. Use a driver built into `ata` or vendor the example/test-fixture driver in [`examples/python-function`](../examples/python-function/):
 
 | Driver | Executes | Execution |
 | --- | --- | --- |
 | `command` (`["ata", "driver", "command"]`) | Programs in any language, run once per step: stdout, stderr, exit code, declared output files | `batch` or `sequence` |
-| [`python-function`](../drivers/python-function/) | Python callables: results, errors, mutated arguments, stdout | `batch` |
-| [`http-sequence`](../drivers/http-sequence/) | Stateful HTTP services in any language: status, headers, body | `sequence` |
+| `http-sequence` (`["ata", "driver", "http-sequence"]`) | Stateful HTTP services in any language: status, headers, body | `sequence` |
+| [`python-function`](../examples/python-function/) *(example / test fixture)* | Python callables: results, errors, mutated arguments, stdout | `batch` |
 
 **The `command` driver.** `ata driver command` ships inside `ata`, so a manifest names it as a host command and copies
 or binds no driver file; evidence binds the `ata` executable instead. It runs the program
@@ -160,12 +160,16 @@ directly, without a shell, once per scenario step, and implements the
 [command observation profile](../docs/spec/data-model.md#27-command-observation-profile):
 
 ```json
+"files": {
+  "greet-src": "src/greet.py"
+},
 "sources": {
   "python": {"driver": {
     "name": "command", "version": "0.1.0", "execution": "batch",
     "command": ["ata", "driver", "command"], "files": [],
+    "inputs": {"files": ["greet-src"]},
     "slots": {
-      "program": ["python3", {"path": "src/greet.py"}],
+      "program": ["python3", {"file": "greet-src"}],
       "output_files": ["greeting.txt"],
       "observations": ["stdout", "stderr", "exit_code", "files"]
     }
@@ -173,11 +177,15 @@ directly, without a shell, once per scenario step, and implements the
 },
 "targets": {
   "go": {
-    "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"]},
+    "prepare": {
+      "mode": "default", "command": ["ata", "operation", "prepare"],
+      "slots": {"build": ["go", "build", "-o", "bin/greet", "."], "artifacts": {"greet": "bin/greet"}, "target_artifact": "greet"}
+    },
     "driver": {
       "name": "command", "version": "0.1.0", "execution": "sequence",
       "command": ["ata", "driver", "command"], "files": [],
-      "slots": {"program": [{"path": "bin/greet"}], "output_files": ["greeting.txt"], "observations": ["stdout", "stderr", "exit_code", "files"]}
+      "inputs": {"artifacts": ["greet"]},
+      "slots": {"program": [{"artifact": "greet"}], "output_files": ["greeting.txt"], "observations": ["stdout", "stderr", "exit_code", "files"]}
     }
   }
 }
@@ -185,7 +193,7 @@ directly, without a shell, once per scenario step, and implements the
 
 | Slot | Meaning |
 | --- | --- |
-| `program` | Required argument vector prefix. A string passes verbatim, and a first string is an executable name looked up on `PATH`. `{"path": "…"}` names a file relative to the side's root, the project on the original side and the target workspace on the target side. |
+| `program` | Required argument vector prefix. A string passes verbatim, and a first string is an executable name looked up on `PATH`. `{"file": "<key>"}` resolves a bound file from the driver's `files` or `inputs.files`, and `{"artifact": "<key>"}` (target driver only) resolves a prepared artifact from `inputs.artifacts`. |
 | `env` | Variables set for every step. The program sees only these and the step's `env`; nothing is inherited, so `PATH` or `HOME` are unset unless declared. |
 | `output_files` | Paths relative to the run directory whose contents `files` reports after each step. A path that does not exist is left out. |
 | `timeout_seconds` | Per-step limit, 10 by default. A step that exceeds it fails its scenario. |
@@ -193,9 +201,8 @@ directly, without a shell, once per scenario step, and implements the
 Each step is `{"action": "run", "input": {"$map": [["args", […]], ["stdin", {"$bytes": "…"}], ["env", {"$map": [["NAME", "value"]]}]]}}`;
 `stdin` and `env` are optional. A scenario's steps share a fresh, empty working directory, so
 one step can read what an earlier step wrote; the next scenario starts empty. The target's
-program is whatever `prepare` builds or names in the workspace. A whole `batch` must finish
-within the host's 30-second driver call limit, so use `sequence` for long pools or slow
-programs.
+program is whatever `prepare` builds or names in the workspace. Each driver call (`execute`,
+`begin`, `step`) is bounded by the host's 30-second call limit.
 
 Vendor the driver inside your tool directory, bind each of its files, and name the driver
 file in `command` by its binding key; `slots` configure it:
@@ -240,7 +247,7 @@ relying on where it was developed; a `..` path works only where the files it rea
   symbolic links (Developer Mode and `git config core.symlinks true`) or vendor a copy.
 
 This repository's [`calc`](calc/) links `vendor/python-function` to
-[`drivers/python-function`](../drivers/python-function/); install it with `cp -RL` to copy the
+[`examples/python-function`](../examples/python-function/); install it with `cp -RL` to copy the
 linked files.
 
 A compiled driver can be built by `prepare` and launched directly: list its key in the target
@@ -321,11 +328,11 @@ the history column maps them to the directories.
 
 | Directory | Kind | Purpose | History |
 | --- | --- | --- | --- |
-| [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through `drivers/python-function`. | P1a |
+| [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through the example/test-fixture `examples/python-function`. | P1a |
 | [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that `prepare` links with the target into one executable. | P3 |
 | [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `excluded` migration contracts and frozen targets `k`, `p1`–`p6`. | P4 |
 | [`calc`](calc/) | Prototype fixture | The smallest complete tool, with dishonest target driver controls (`drivers/dishonest.py`). | P2a/H11 |
 | [`behaviors`](behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement`. | P1b |
-| [`calendar`](calendar/) | Prototype fixture | Two tools sharing `drivers/python-function` with a calendar codec, both on the default `discover` and `prepare`. | P2a/H12 |
+| [`calendar`](calendar/) | Prototype fixture | Two tools sharing the example/test-fixture `examples/python-function` with a calendar codec, both on the default `discover` and `prepare`. | P2a/H12 |
 | [`ledger`](ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding-boundary scope. | P2a/H12 |
 | [`codec-isolation-tests`](codec-isolation-tests/) | Test harness | Runs `calendar` and `ledger` sequentially and concurrently through `ata`; not a tool. | H12 |
