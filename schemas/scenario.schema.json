@@ -99,12 +99,17 @@
       "unevaluatedProperties": false
     },
     "embeddedScenario": {
-      "$comment": "A scenario inside another document (baseline set): no schema or provenance.",
+      "$comment": "A scenario inside another document (baseline set or revealed batch): no schema; provenance is optional.",
       "type": "object",
       "required": ["scenario_id", "body"],
       "properties": {
         "scenario_id": {"$ref": "#/$defs/digest"},
-        "body": {"$ref": "#/$defs/body"}
+        "body": {"$ref": "#/$defs/body"},
+        "provenance": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/provenance"}
+        }
       },
       "additionalProperties": false
     },

@@ -184,6 +184,17 @@ pub trait OriginalSide {
     fn revision(&mut self, unit: String, source: String) -> Result<String, SideError>;
     /// Execute each unit's scenario pool on its source's original driver, in request order.
     fn record(&mut self, units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError>;
+    /// Execute explicit scenarios on the original side for `source`, returning `(revision, reply)`.
+    fn run_scenarios(
+        &mut self,
+        _unit: String,
+        _source: String,
+        _scenarios: Vec<Scenario>,
+    ) -> Result<(String, ExecutionReply), SideError> {
+        Err(SideError {
+            message: "original side does not support executing explicit scenarios".into(),
+        })
+    }
 }
 
 /// The target side bound to a project and a target workspace.

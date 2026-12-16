@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { isDigest } from './lib/digest.mjs';
-import { extensionName, fields, isObject, isString, own, parse, plain, requireThat, unique } from './lib/json.mjs';
+import { extensionName, fields, isBoolean, isObject, isString, own, parse, plain, requireThat, unique } from './lib/json.mjs';
 
 const namePattern = /^[a-z0-9][a-z0-9._-]*(?![\s\S])/u;
 const pathPattern = /^[a-z0-9][a-z0-9._-]*:\$/u;
@@ -29,7 +29,7 @@ function validateArm(arm) {
   fields(arm, ['kind', 'counts', 'points', 'unapplied'],
     ['kind', 'reason', 'counts', 'points', 'unexpected', 'unapplied', 'warnings'],
     extensionName);
-  requireThat(['visible', 'hidden'].includes(arm.kind), 'invalid arm kind');
+  requireThat(['visible', 'hidden', 'sealed'].includes(arm.kind), 'invalid arm kind');
   if (own(arm, 'reason')) requireThat(isString(arm.reason) && arm.reason.length > 0, 'invalid reason');
   requireThat(isObject(arm.counts), 'counts must be an object');
   for (const [key, value] of Object.entries(arm.counts)) {
@@ -106,4 +106,95 @@ for (const entry of api.exchanges) {
 
 test('api exchanges carry comparisons to validate', () => {
   assert.ok(validated > 0, 'no exchange with a comparison found');
+});
+
+const sealedStatuses = ['pass', 'fail', 'not-run', 'unavailable'];
+
+function validateIndependence(ind) {
+  fields(ind, ['sealed', 'execution_isolation'], ['hidden', 'sealed', 'execution_isolation'], extensionName);
+  requireThat(isBoolean(ind.execution_isolation), 'execution_isolation must be boolean');
+  if (own(ind, 'hidden')) {
+    fields(ind.hidden, ['commitment_digest', 'status'], ['commitment_digest', 'status'], extensionName);
+    requireThat(isDigest(ind.hidden.commitment_digest), 'invalid hidden commitment_digest');
+    requireThat(['used', 'not-run'].includes(ind.hidden.status), 'invalid hidden status');
+  }
+  fields(ind.sealed, ['status', 'batch_size', 'remaining'],
+    ['status', 'reason', 'batch_size', 'remaining', 'revealed_digest'],
+    extensionName);
+  requireThat(sealedStatuses.includes(ind.sealed.status), 'invalid sealed status');
+  requireThat(Number.isSafeInteger(ind.sealed.batch_size) && ind.sealed.batch_size >= 0, 'invalid sealed batch_size');
+  requireThat(Number.isSafeInteger(ind.sealed.remaining) && ind.sealed.remaining >= 0, 'invalid sealed remaining');
+  if (own(ind.sealed, 'reason')) {
+    requireThat(isString(ind.sealed.reason) && ind.sealed.reason.length > 0, 'invalid sealed reason');
+  }
+  if (own(ind.sealed, 'revealed_digest')) {
+    requireThat(isDigest(ind.sealed.revealed_digest), 'invalid sealed revealed_digest');
+  }
+}
+
+const asPlain = (value) => plain(parse(JSON.stringify(value)));
+
+test('evidence: sealed arm kind validates and unknown arm kind fails', () => {
+  const sealedArm = {
+    kind: 'sealed',
+    counts: { match: 2 },
+    points: [
+      {
+        scenario_id: 'sha256:1111111111111111111111111111111111111111111111111111111111111111',
+        point: 'after-call',
+        baseline_kind: 'reproduced',
+        baseline: { result: { ok: 1 } },
+        target: { result: { ok: 1 } },
+        outcomes: [{ category: 'preserve', status: 'match' }],
+      },
+    ],
+    unapplied: [],
+  };
+  validateArm(asPlain(sealedArm));
+  assert.throws(() => validateArm(asPlain({ ...sealedArm, kind: 'fresh' })), TypeError);
+});
+
+test('evidence: independence.sealed valid shapes', () => {
+  const digest = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  validateIndependence(asPlain({
+    sealed: { status: 'pass', batch_size: 10, remaining: 40, revealed_digest: digest },
+    execution_isolation: false,
+  }));
+  validateIndependence(asPlain({
+    hidden: { commitment_digest: digest, status: 'used' },
+    sealed: { status: 'fail', reason: 'sealed mismatch', batch_size: 10, remaining: 30, revealed_digest: digest, 'x-tag': 1 },
+    execution_isolation: false,
+  }));
+  validateIndependence(asPlain({
+    sealed: { status: 'not-run', reason: 'phase 1 failed', batch_size: 0, remaining: 50 },
+    execution_isolation: false,
+  }));
+  validateIndependence(asPlain({
+    sealed: { status: 'unavailable', reason: 'no sealed scenarios remaining', batch_size: 0, remaining: 0 },
+    execution_isolation: false,
+  }));
+});
+
+test('evidence: independence.sealed rejects legacy and invalid shapes', () => {
+  assert.throws(() => validateIndependence(asPlain({
+    fresh: false,
+    independent_generators: [],
+    execution_isolation: false,
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed: { status: 'used', batch_size: 10, remaining: 0 },
+    execution_isolation: false,
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed: { status: 'pass', batch_size: -1, remaining: 0 },
+    execution_isolation: false,
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed: { status: 'pass', batch_size: 10, remaining: 0, revealed_digest: 'bad' },
+    execution_isolation: false,
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed: { status: 'unavailable', reason: '', batch_size: 0, remaining: 0 },
+    execution_isolation: false,
+  })), TypeError);
 });

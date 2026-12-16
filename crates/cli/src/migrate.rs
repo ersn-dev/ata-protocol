@@ -13,13 +13,14 @@ use super::{Output, canonical, show_comparison, show_gate};
 
 pub(super) fn run(
     project: PathBuf,
+    authority: Option<PathBuf>,
     unit: Option<String>,
     attempts: usize,
     deadline_seconds: NonZeroU32,
     agent: Vec<OsString>,
     output: &Output,
 ) -> Result<bool, ApiError> {
-    let runtime = ata_runtime::open(project)?;
+    let runtime = ata_runtime::open_with_authority(project, authority)?;
     let workspace = runtime.session().workspace.clone();
     let agent = CommandAgent::new(
         runtime.root().to_owned(),

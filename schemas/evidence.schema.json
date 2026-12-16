@@ -64,7 +64,7 @@
     },
     "independence": {
       "type": "object",
-      "required": ["fresh", "independent_generators", "execution_isolation"],
+      "required": ["sealed", "execution_isolation"],
       "properties": {
         "hidden": {
           "type": "object",
@@ -76,9 +76,18 @@
           "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
           "additionalProperties": false
         },
-        "fresh": { "type": "boolean" },
-        "independent_generators": {
-          "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/identity" }
+        "sealed": {
+          "type": "object",
+          "required": ["status", "batch_size", "remaining"],
+          "properties": {
+            "status": { "enum": ["pass", "fail", "not-run", "unavailable"] },
+            "reason": { "$ref": "#/$defs/note" },
+            "batch_size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "remaining": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "revealed_digest": { "$ref": "#/$defs/digest" }
+          },
+          "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+          "additionalProperties": false
         },
         "execution_isolation": { "type": "boolean" }
       },
@@ -152,7 +161,7 @@
       "type": "object",
       "required": ["kind", "counts", "points", "unapplied"],
       "properties": {
-        "kind": { "enum": ["visible", "hidden"] },
+        "kind": { "enum": ["visible", "hidden", "sealed"] },
         "reason": { "$ref": "#/$defs/note" },
         "counts": {
           "type": "object",

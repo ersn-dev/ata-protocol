@@ -27,7 +27,12 @@ where
         return Err("a selection cannot repeat a scenario".into());
     }
     let mut params = json!({});
-    params["scenarios"] = Json::Array(scenarios.iter().map(Scenario::to_json).collect());
+    params["scenarios"] = Json::Array(
+        scenarios
+            .iter()
+            .map(|s| json!({"scenario_id": s.scenario_id, "body": s.body}))
+            .collect(),
+    );
     execute(params, &mut |reply| decode(reply, &assigned))
 }
 

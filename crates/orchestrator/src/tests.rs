@@ -195,6 +195,7 @@ impl KernelApi for MemoryKernel {
                 plan_digest: Some(ata_types::json::digest("plan")),
                 observations_digest: Some(ata_types::json::digest("observations")),
                 report_digest: Some(ata_types::json::digest("report")),
+                revealed_digest: None,
                 counts: BTreeMap::new(),
                 reasons: if passed {
                     vec![]

@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{ApiError, ErrorCode};
 use ata_types::baseline::BaselineSet;
-use ata_types::compare::PlannedPoint;
+use ata_types::compare::{CompareReport, PlannedPoint};
 use ata_types::contract::{Category, Contract, Rule, Segment};
 use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
+use ata_types::sealed::SealedEntry;
 
 use crate::error;
 
@@ -128,6 +129,50 @@ pub(super) fn combined_plan(
     let mut plan = baseline.map_or_else(Vec::new, baseline_plan);
     plan.extend(contract_plan(&contract.scenarios));
     plan
+}
+
+/// Build a comparison plan from sealed entries in entry / point order.
+pub(super) fn sealed_entries_plan(entries: &[SealedEntry]) -> Vec<PlannedPoint> {
+    let mut plan = Vec::new();
+    for entry in entries {
+        let mut by_point: BTreeMap<&str, &PointObservation> = BTreeMap::new();
+        for obs in &entry.observations {
+            by_point.insert(obs.point.as_str(), obs);
+        }
+        for decl in entry.scenario.points() {
+            let baseline = by_point
+                .get(decl.name.as_str())
+                .map(|obs| obs.observation.clone());
+            plan.push(PlannedPoint {
+                scenario_id: entry.scenario.scenario_id.clone(),
+                point: decl.name,
+                components: decl.components,
+                baseline,
+            });
+        }
+    }
+    plan
+}
+
+/// Stamp `baseline_kind` on report points originating from `entries`.
+pub(super) fn stamp_baseline_kinds(report: &mut CompareReport, entries: &[SealedEntry]) {
+    if entries.is_empty() {
+        return;
+    }
+    let kinds: BTreeMap<&str, &str> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.scenario.scenario_id.as_str(),
+                entry.baseline_kind.as_str(),
+            )
+        })
+        .collect();
+    for point in &mut report.points {
+        if let Some(&kind) = kinds.get(point.scenario_id.as_str()) {
+            point.baseline_kind = Some(kind.to_owned());
+        }
+    }
 }
 
 fn validate_x_scenarios(rules: &[Rule], scenarios: &[Scenario]) -> Result<(), String> {

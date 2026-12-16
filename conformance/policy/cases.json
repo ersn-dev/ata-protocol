@@ -37,6 +37,20 @@
       "digest": "sha256:1580be678633247a51bda2a0d64075b9fccd25b89617c79bbb6eb5ba7ff6162c"
     },
     {
+      "name": "policy with sealed batch_size zero",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1,\"sealed\":{\"batch_size\":0}}",
+      "valid": true,
+      "canonical": "{\"revision\":1,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"sealed\":{\"batch_size\":0},\"unit\":\"calc\"}",
+      "digest": "sha256:877063c2925bc04413d79c0c046bb63ec371268683dc1a911bcb5b0369bbc00b"
+    },
+    {
+      "name": "policy with sealed batch_size and extension",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1,\"sealed\":{\"batch_size\":10,\"x-note\":\"phase2\"}}",
+      "valid": true,
+      "canonical": "{\"revision\":1,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"sealed\":{\"batch_size\":10,\"x-note\":\"phase2\"},\"unit\":\"calc\"}",
+      "digest": "sha256:35ef30a8671753ea20b36f577e48d6242b1fb21d6d7defa52920244298b1b287"
+    },
+    {
       "name": "wrong schema URI",
       "input": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"unit\":\"u\",\"revision\":1}",
       "valid": false,
@@ -105,6 +119,42 @@
     {
       "name": "hidden_count above safe integer range",
       "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"hidden_count\":9007199254740992}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "sealed missing batch_size",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"sealed\":{}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "sealed negative batch_size",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"sealed\":{\"batch_size\":-1}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "sealed fractional batch_size",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"sealed\":{\"batch_size\":1.5}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "sealed batch_size above safe integer range",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"sealed\":{\"batch_size\":9007199254740992}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "sealed unknown member",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"sealed\":{\"batch_size\":5,\"extra\":true}}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "sealed as non-object",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"u\",\"revision\":1,\"sealed\":10}",
       "valid": false,
       "rejected_by": "schema"
     },

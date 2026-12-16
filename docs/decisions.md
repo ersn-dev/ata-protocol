@@ -39,6 +39,7 @@ Append-only decision log for ATA.
 | [ADR-027](#adr-027) | Migration contract | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-028](#adr-028) | Agent context envelope | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-029](#adr-029) | Gate policy, evidence items and held-out partition | Accepted | [verification.md](spec/verification.md), [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-030](#adr-030) | Sealed fuzzed scenarios | Accepted | [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md), [data-model.md](spec/data-model.md) |
 
 ## Decisions
 
@@ -209,7 +210,7 @@ Revised 2026-12-13 ([#107](https://github.com/ersn-dev/ata-protocol/issues/107))
 Separates ATA into reusable, language-neutral migration infrastructure and a minimal, closed verification kernel that sees only scenario/point IDs, canonical observations, and bound evidence. Rejects putting execution shapes or domain rules into the kernel or turning it into a passive attestation hub so new domains never touch kernel trust logic.
 
 ### <a id="adr-025"></a>ADR-025: Tool protocol, configuration and session scope
-- **Status:** Accepted (revised 2026-12-06, 2026-12-11, 2026-12-12, 2026-12-13, 2026-12-14, 2026-12-15)
+- **Status:** Accepted (revised 2026-12-06, 2026-12-11, 2026-12-12, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16)
 - **Spec:** [tool-protocol.md](spec/tool-protocol.md)
 
 Makes a manifest-defined tool the logical integration unit with `default`/`refine`/`own` operation modes, per-tool session-scoped composition, and tool-managed ecosystem dependencies, superseding [ADR-003](#adr-003) and [ADR-014](#adr-014). Rejects target-blind role splits, language-specific SDKs, an ATA package manager, and a universal hook system; trade-off: session scope separates configuration, not security privileges.
@@ -242,11 +243,15 @@ Revised 2026-12-15 ([#95](https://github.com/ersn-dev/ata-protocol/issues/95)): 
 
 Revised 2026-12-15 ([#120](https://github.com/ersn-dev/ata-protocol/issues/120)): lifts the single-source limit, adds `init --manifest <path>`, and snapshots tools by default. A manifest declares one or more `sources`; `scenario_pools` entries are `{"pool", "source"}` (bare binding name only when one source is declared), `discover` replies return `{"id", "source"}` (bare string only when one source is declared), and each unit binds its own `sources.<S>.driver` for baselines and `targets.<R>.sources.<S>.compare` for combination comparison. `init` refuses a target accepting no declared source or an unaccepted `--source S` pin; units whose source is excluded by `session.target` or `session.source` show visible `not-supported` status and are refused by `record` and `gate` (`unsupported_source`). `init --manifest <path>` (mutually exclusive with `--tool`) lets a project use a local manifest without installing it globally; `ata-mcp` resolves the tool from `.ata/session.json`. By default at `init`, ATA snapshots the manifest and its referenced files into `.ata/objects/` and runs operations, drivers, and checkers from that kernel-owned snapshot so checkout or tool edits cannot silently alter execution mid-session; `--no-snapshot` opts out, local-only `ata snapshot` (never exposed over MCP) replaces the snapshot with a signed `snapshot` log event, and gate verdicts report each unit's `source`, tool origin (`installed` vs `manifest`), whether snapshotted, and any snapshot replacements since `init`. Rejects silent dropping of unsupported units (hides gaps from status), exposing `ata snapshot` over MCP (breaks local-only authority), and treating snapshotting as execution isolation (which remains open work under #80).
 
+Revised 2026-12-16 ([#74](https://github.com/ersn-dev/ata-protocol/issues/74)): adds `ata fuzzer default` as a host command implementing the built-in language-neutral ADR-015 scenario fuzzer used during `ata record` and `ata seal` ([ADR-030](#adr-030)).
+
 ### <a id="adr-026"></a>ADR-026: Cooperative scenario management
-- **Status:** Accepted
+- **Status:** Accepted (revised 2026-12-16)
 - **Spec:** [verification.md](spec/verification.md)
 
 Separates scenario production (open to tools, users, generators, and captures) from ATA pool/provenance tracking, user-pinned selection, kernel-private held-out partitioning, and reported independence layers, while distinguishing `reproduced` from `observed` baselines and supporting behavior-level translators. Rejects giving either the tool or ATA sole scenario control so domain knowledge is retained without inheriting blind spots.
+
+Revised 2026-12-16 ([#74](https://github.com/ersn-dev/ata-protocol/issues/74)): replaces gate-time fresh scenario generation with record-time sealed fuzzed scenarios drawn and revealed on use at gate time ([ADR-030](#adr-030)).
 
 ### <a id="adr-027"></a>ADR-027: Migration contract
 - **Status:** Accepted
@@ -263,7 +268,7 @@ Standardizes a read-only, harness-independent `ata.agent-context/0` envelope bui
 Revised 2026-12-15 ([#120](https://github.com/ersn-dev/ata-protocol/issues/120)): adds required `source` (the unit's declared source runtime) to `urn:ata-protocol:schema:agent-context:0` alongside `tool` and `target` ([ADR-025](#adr-025)).
 
 ### <a id="adr-029"></a>ADR-029: Gate policy, evidence items and held-out partition
-- **Status:** Accepted (revised 2026-12-11, 2026-12-13)
+- **Status:** Accepted (revised 2026-12-11, 2026-12-13, 2026-12-16)
 - **Spec:** [verification.md](spec/verification.md), [tool-protocol.md](spec/tool-protocol.md)
 
 Specifies user-approved gate policies (`urn:ata-protocol:schema:policy:0` via `set-policy`), kernel-drawn held-out partitioning with pre-replay commitment, `urn:ata-protocol:schema:evidence:0` items, pinned `verifier-request:0` external checks, and non-revealing held-out publication rules with withheld artifacts stored in kernel-private external storage outside `.ata/`. Rejects modeling held-out as a second migration unit or publishing withheld point details.
@@ -271,3 +276,17 @@ Specifies user-approved gate policies (`urn:ata-protocol:schema:policy:0` via `s
 Revised 2026-12-11 ([#53](https://github.com/ersn-dev/ata-protocol/issues/53)): each policy check pins its verifier as `{name, digest}`, and a verifier's identity digest covers its declared configuration, so editing the agent-writable manifest cannot swap the verifier a check requires; a changed verifier needs a new policy revision. Rejects requiring the `manifest` binding (blocks every port-side manifest edit) and pinning verifiers in the session at `ata init` (a second approval path next to policies).
 
 Revised 2026-12-13 ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)): a pinned checker identity covers the checker's declared entry (command, slots, declared inputs, extensions) and its implementation files, not the bytes of its declared inputs. Those inputs are what the checker examines and target evidence binds them, so an approved checker stays approved while the target it checks changes. Rejects hashing input bytes into the identity, which would invalidate the gate policy on every target build.
+
+Revised 2026-12-16 ([#74](https://github.com/ersn-dev/ata-protocol/issues/74)): adds optional `sealed: {batch_size}` to `policy:1`, replaces `independence.fresh` and `independence.independent_generators` in `evidence:1` with `independence.sealed`, adds arm kind `"sealed"`, and draws static `hidden_count` partitions strictly over the recorded baseline `B0` so revealed sealed batches never reshuffle the hidden partition ([ADR-030](#adr-030)).
+
+### <a id="adr-030"></a>ADR-030: Sealed fuzzed scenarios
+- **Status:** Accepted (2026-12-16, [#74](https://github.com/ersn-dev/ata-protocol/issues/74))
+- **Spec:** [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md), [data-model.md](spec/data-model.md), [tool-protocol.md](spec/tool-protocol.md)
+
+Introduces record-time sealed fuzzed scenarios with reveal-on-use at the verification gate to catch agent reward hacking and overfitting without requiring gate-time fresh generation:
+
+- **Record-time fuzzing & refill:** `ata fuzzer default` (a host command, [ADR-025](#adr-025)) mutates ADR-015 scenario inputs during `ata record` (auto-sealing) and `ata seal` (refilling). Candidates are filtered by batched double-run execution on the original side: only deterministic candidates are kept, while valid `result.error` kinds are preserved as legitimate behavior.
+- **Kernel-private storage:** Unspent sealed scenarios and their original observations are stored in plain kernel-private storage outside `.ata/` in the local authority directory, keyed by `(enrollment, unit, baseline_digest)` and portable via `--authority` / `ATA_AUTHORITY_DIR`.
+- **Two-phase gate & reveal-on-use:** Phase 1 evaluates the effective visible baseline (`B0 ∪ trusted revealed batches`), any static `hidden_count` partition drawn strictly over `B0`, and configured checkers. Phase 1 failure short-circuits Phase 2 (`sealed.status: "not-run"`). On Phase 1 pass, Phase 2 draws a batch of unspent sealed scenarios, evaluates them against the target (and reproduces `reproduced` baselines on the original), and publishes an immutable `urn:ata-protocol:schema:revealed-batch:0` object referenced by `revealed_digest` on the `gate` log event and `independence.sealed`. Revealed batches permanently join the effective visible baseline (`B0 ∪ trusted revealed batches`) for future gates and `ata_context`; after `recover`, only batches referenced in the trusted suffix apply.
+- **Freshness & wire contracts:** A passing gate's own `revealed_digest` does not stale that gate's `inputs_digest`. `policy:1` adds optional `sealed: {batch_size}` (`0` disables Phase 2; `>= 1` requires at least `batch_size` unspent scenarios and fails if fewer remain; omitted or no active policy draws up to 10 and reports `unavailable` without failing when empty). `evidence:1` replaces `independence.fresh` and `independence.independent_generators` with `independence.sealed` (`status`, `batch_size`, `remaining`, optional `reason` and `revealed_digest`) and adds arm kind `"sealed"`. `log:0` adds optional `revealed_digest` on `gate`, and `scenario:0` allows optional `provenance` on `embeddedScenario`.
+- **Threat-model scope:** Consistent with [ADR-019](#adr-019), sealed storage protects against agent overfitting and honest mistakes through agent-facing surfaces, not against a hostile same-user OS process; accordingly, ATA intentionally omits HKDF/AES-GCM encryption at rest, salted leaf commitments, `Event::Seal` log chains, and SIGKILL locks.

@@ -51,6 +51,7 @@
       "argv": [
         "record",
         "inc",
+        "--no-seal",
         "--json"
       ],
       "exit": 2,

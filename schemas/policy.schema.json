@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:ata-protocol:schema:policy:1",
   "title": "ATA gate policy",
-  "description": "One immutable gate policy revision per migration unit (ADR-029). Approval, hidden selection, and checker checks are enforced by the kernel.",
+  "description": "One immutable gate policy revision per migration unit (ADR-029, ADR-030). Approval, hidden selection, sealed scenario batching, and checker checks are enforced by the kernel.",
   "type": "object",
   "required": ["schema", "unit", "revision"],
   "properties": {
@@ -10,6 +10,15 @@
     "unit": { "type": "string", "minLength": 1 },
     "revision": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "hidden_count": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "sealed": {
+      "type": "object",
+      "required": ["batch_size"],
+      "properties": {
+        "batch_size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true },
+      "additionalProperties": false
+    },
     "checks": {
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/name" },

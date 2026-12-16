@@ -49,12 +49,16 @@ function validateCheck(check) {
 
 function readPolicy(text) {
   const doc = plain(parse(text));
-  fields(doc, ['schema', 'unit', 'revision'], ['schema', 'unit', 'revision', 'hidden_count', 'checks'], extensionName);
+  fields(doc, ['schema', 'unit', 'revision'], ['schema', 'unit', 'revision', 'hidden_count', 'sealed', 'checks'], extensionName);
   requireThat(doc.schema === POLICY_SCHEMA, 'invalid policy schema');
   requireThat(isString(doc.unit) && doc.unit.length >= 1, 'invalid unit');
   requireThat(Number.isSafeInteger(doc.revision) && doc.revision >= 1, 'invalid revision');
   if (own(doc, 'hidden_count')) {
     requireThat(Number.isSafeInteger(doc.hidden_count) && doc.hidden_count >= 0, 'invalid hidden_count');
+  }
+  if (own(doc, 'sealed')) {
+    fields(doc.sealed, ['batch_size'], ['batch_size'], extensionName);
+    requireThat(Number.isSafeInteger(doc.sealed.batch_size) && doc.sealed.batch_size >= 0, 'invalid sealed.batch_size');
   }
   if (own(doc, 'checks')) {
     requireThat(isObject(doc.checks), 'checks must be an object');

@@ -169,6 +169,7 @@
         "plan_digest": { "$ref": "#/$defs/digest" },
         "observations_digest": { "$ref": "#/$defs/digest" },
         "report_digest": { "$ref": "#/$defs/digest" },
+        "revealed_digest": { "$ref": "#/$defs/digest" },
         "counts": {
           "type": "object",
           "propertyNames": {

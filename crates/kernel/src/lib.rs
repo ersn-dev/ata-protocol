@@ -31,7 +31,7 @@ use ata_types::state::{
 };
 
 pub use agent::sanitize_agent_error;
-use context::Context;
+use context::{Context, sealed_pool_key};
 use gate::{Attempt, eligible_ids, persisted_partition, record_text, record_texts};
 
 enum AgentHidden {
@@ -48,7 +48,7 @@ struct ReplayOutcome {
     hidden_report: Option<CompareReport>,
 }
 use ledger::Ledger;
-use plan::{combined_plan, combined_scenarios, validate_contract_for_unit};
+use plan::{combined_plan, combined_scenarios, stamp_baseline_kinds, validate_contract_for_unit};
 
 /// Schema id of the gate report and evidence items.
 pub const EVIDENCE_SCHEMA: &str = "urn:ata-protocol:schema:evidence:1";
@@ -148,7 +148,7 @@ impl Kernel {
         ctx: &Context,
         discovered: &DiscoveredUnit,
         filter_for_agent: bool,
-        metadata: impl FnOnce(Option<&BaselineSet>, &Contract, &str) -> T,
+        metadata: impl FnOnce(Option<&str>, &Contract, &str) -> T,
     ) -> Result<(T, CompareReport, ComparisonInForce, u64), ApiError> {
         let unit = discovered.id.as_str();
         let (contract, source) =
@@ -157,8 +157,11 @@ impl Kernel {
             settings: contract.compare,
             source,
         };
-        let baseline = match ctx.ledger.record(unit) {
-            Some(_) => Some(ctx.trusted_baseline(unit)?),
+        let (b0, b0_digest, revealed, effective) = match ctx.ledger.record(unit) {
+            Some(_) => {
+                let (b0, b0_digest, revealed, effective) = ctx.effective_baseline(unit)?;
+                (Some(b0), Some(b0_digest), revealed, Some(effective))
+            }
             None if ctx.ledger.untrusted_record(unit) => return Err(unauthenticated_history()),
             None if ctx.history.recovery.is_some() => {
                 return Err(error(
@@ -168,7 +171,9 @@ impl Kernel {
                     ),
                 ));
             }
-            None if contract.digest().is_some() && !contract.scenarios.is_empty() => None,
+            None if contract.digest().is_some() && !contract.scenarios.is_empty() => {
+                (None, None, Vec::new(), None)
+            }
             None => {
                 return Err(error(
                     ErrorCode::NotRecorded,
@@ -176,15 +181,16 @@ impl Kernel {
                 ));
             }
         };
-        validate_contract_for_unit(&contract, baseline.as_ref())?;
-        let scenarios = combined_scenarios(baseline.as_ref(), &contract);
+        validate_contract_for_unit(&contract, effective.as_ref())?;
+        let scenarios = combined_scenarios(effective.as_ref(), &contract);
+        let static_scenarios = combined_scenarios(b0.as_ref(), &contract);
         let hidden = if filter_for_agent {
             Self::resolve_agent_hidden(
                 ctx,
                 unit,
-                baseline.as_ref().map(BaselineSet::digest).as_deref(),
+                b0_digest.as_deref(),
                 &contract,
-                &scenarios,
+                &static_scenarios,
             )?
         } else {
             AgentHidden::None
@@ -194,7 +200,7 @@ impl Kernel {
             .target
             .prepare(unit.to_owned())
             .map_err(|err| side_failure("target.prepare", err))?;
-        let metadata = metadata(baseline.as_ref(), &contract, &revision);
+        let metadata = metadata(b0_digest.as_deref(), &contract, &revision);
         let hidden_filter = match &hidden {
             AgentHidden::Partitioned(ids) => ids.clone(),
             _ => BTreeSet::new(),
@@ -203,7 +209,7 @@ impl Kernel {
             unit,
             revision,
             &scenarios,
-            baseline.as_ref(),
+            effective.as_ref(),
             contract,
             false,
             &hidden_filter,
@@ -211,7 +217,7 @@ impl Kernel {
         outcome
             .status
             .map_err(|err| error(ErrorCode::SideFailure, err))?;
-        let report = match hidden {
+        let mut report = match hidden {
             AgentHidden::None | AgentHidden::Partitioned(_) => outcome.visible_report,
             AgentHidden::Unpartitioned => CompareReport {
                 arm_kind: "visible".into(),
@@ -222,9 +228,10 @@ impl Kernel {
                 warnings: Vec::new(),
             },
         };
+        stamp_baseline_kinds(&mut report, &revealed);
         let errors_checked_by_kind_only = count_errors_checked_by_kind_only(
             &report,
-            baseline.as_ref(),
+            effective.as_ref(),
             comparison_in_force.settings,
         );
         Ok((
@@ -871,10 +878,10 @@ impl KernelApi for Kernel {
             &ctx,
             &discovered,
             filter_for_agent,
-            |baseline, contract, revision| {
+            |baseline_digest, contract, revision| {
                 (
                     revision.to_owned(),
-                    baseline.map(BaselineSet::digest),
+                    baseline_digest.map(str::to_owned),
                     contract.digest(),
                 )
             },
@@ -909,14 +916,11 @@ impl KernelApi for Kernel {
                 "contract unit must equal the proposal unit",
             ));
         }
-        let baseline = ctx
-            .ledger
-            .record(&request.unit)
-            .map(|(_, digest)| digest.to_owned());
-        let baseline = baseline
-            .map(|digest| ctx.baseline_set(&digest))
-            .transpose()?;
-        validate_contract_for_unit(&candidate, baseline.as_ref())?;
+        let effective = match ctx.ledger.record(&request.unit) {
+            Some(_) => Some(ctx.effective_baseline(&request.unit)?.3),
+            None => None,
+        };
+        validate_contract_for_unit(&candidate, effective.as_ref())?;
         let prior = ctx
             .ledger
             .contract(&request.unit)
@@ -1061,6 +1065,7 @@ impl KernelApi for Kernel {
                 plan_digest: None,
                 observations_digest: None,
                 report_digest: None,
+                revealed_digest: None,
                 counts: BTreeMap::new(),
                 reasons: Vec::new(),
             },
@@ -1226,6 +1231,92 @@ impl UserDecisionApi for Kernel {
             snapshot_digest: request.commit.snapshot_digest,
             replaces: prior,
             replacement_count,
+        })
+    }
+
+    fn seal(&mut self, request: SealRequest) -> Result<SealResponse, ApiError> {
+        self.require_user()?;
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        let discovered = ctx.unit(&request.unit)?;
+        let (b0, b0_digest, revealed, _) = ctx.effective_baseline(&request.unit)?;
+        let current_revision = self
+            .original
+            .revision(request.unit.clone(), discovered.source.clone())
+            .map_err(|err| side_failure("original.revision", err))?;
+        if current_revision != b0.revision {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "original revision {current_revision:?} does not match active baseline revision {:?}",
+                    b0.revision
+                ),
+            ));
+        }
+        let mut pool = ctx.sealed_pool(&request.unit, &b0_digest)?;
+        let mut known_ids: BTreeSet<String> = b0
+            .scenarios
+            .iter()
+            .map(|s| s.scenario_id.clone())
+            .chain(revealed.iter().map(|e| e.scenario.scenario_id.clone()))
+            .chain(pool.unspent.iter().map(|e| e.scenario.scenario_id.clone()))
+            .chain(pool.spent_ids.iter().cloned())
+            .collect();
+        let mut added = 0u64;
+        let mut skipped_duplicates = 0u64;
+        for entry in request.entries {
+            let entry = entry.validate_and_canonicalize().map_err(|err| {
+                error(
+                    ErrorCode::InvalidRequest,
+                    format!("invalid sealed entry: {err}"),
+                )
+            })?;
+            self.check_observations(std::slice::from_ref(&entry.scenario))?;
+            if known_ids.insert(entry.scenario.scenario_id.clone()) {
+                pool.unspent.push(entry);
+                added += 1;
+            } else {
+                skipped_duplicates += 1;
+            }
+        }
+        if added > 0 {
+            ctx.tx.put_private(
+                sealed_pool_key(&request.unit, &b0_digest),
+                pool.to_canonical(),
+            )?;
+        }
+        Ok(SealResponse {
+            unit: request.unit,
+            baseline_digest: b0_digest,
+            added,
+            skipped_duplicates,
+            remaining: pool.unspent.len() as u64,
+        })
+    }
+
+    fn seal_info(&mut self, request: UnitRequest) -> Result<SealedPoolInfo, ApiError> {
+        self.require_user()?;
+        let ctx = self.open()?;
+        ctx.require_trusted()?;
+        let discovered = ctx.unit(&request.unit)?;
+        let (b0, b0_digest, revealed, _) = ctx.effective_baseline(&request.unit)?;
+        let pool = ctx.sealed_pool(&request.unit, &b0_digest)?;
+        let known_ids: BTreeSet<String> = b0
+            .scenarios
+            .iter()
+            .map(|s| s.scenario_id.clone())
+            .chain(revealed.iter().map(|e| e.scenario.scenario_id.clone()))
+            .chain(pool.unspent.iter().map(|e| e.scenario.scenario_id.clone()))
+            .chain(pool.spent_ids.iter().cloned())
+            .collect();
+        Ok(SealedPoolInfo {
+            unit: request.unit,
+            source: discovered.source,
+            baseline_digest: b0_digest,
+            revision: b0.revision,
+            scenarios: b0.scenarios,
+            known_ids,
+            remaining: pool.unspent.len() as u64,
         })
     }
 }

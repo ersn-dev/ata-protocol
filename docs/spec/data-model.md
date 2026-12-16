@@ -83,6 +83,8 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 | **Point declaration** | `after_step` (zero-based JSON safe integer index into `steps`) and `components` (nonempty ordered array of distinct component names). Multiple points may reference the same `after_step`. Only post-step anchors are defined; there are no pre-step or zero-step anchors. |
 | **Point observation** | `schema` (stand-alone), `scenario_id`, `point` (naming one declared point in the scenario), and `observation` (map from declared component names to captured values). |
 | **Pool entry** | A scenario with a nonempty `provenance` array. Each provenance item has `producer: {name, version, digest}` and `seed` (nonnegative JSON safe integer `<= 2^53 - 1`, or `null` when unseeded or unknown). |
+| **Embedded scenario** | A scenario inside another versioned document (baseline set or revealed batch): `scenario_id`, `body`, and optional `provenance` (no `schema`). |
+| **Revealed batch** | `urn:ata-protocol:schema:revealed-batch:0` ([revealed-batch.schema.json](../../schemas/revealed-batch.schema.json)): immutable batch of sealed scenarios revealed on use at a gate (ADR-030). Holds `schema`, `unit`, `baseline_digest`, and nonempty `entries`, each with `scenario` (embedded scenario), `baseline_kind` (`"reproduced"` or `"observed"`), and nonempty `observations` (embedded point observations). |
 
 ### 2.3 Observation Components & `result`
 
@@ -104,7 +106,7 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
   - `version` is an opaque nonempty string.
   - Manifest-declared components use their component identity ([tool-protocol.md](tool-protocol.md)).
   - Other producers use the origin's name and source or submission revision, hashing the original file bytes for an archive or input file, or the canonical submitted body for inline input. No executable or manifest entry is required.
-- Provenance is neither execution proof nor a partition assignment; only the kernel partitions the scenario pool.
+- Provenance is neither execution proof nor a partition assignment; only the kernel partitions the scenario pool. Revealed sealed scenarios carry their producer provenance inside `embeddedScenario` entries of `revealed-batch:0` (ADR-030).
 
 ### 2.5 Validation, Pairing & Evidence Separation
 

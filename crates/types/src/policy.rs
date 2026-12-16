@@ -56,6 +56,13 @@ pub struct CheckPolicy {
     pub bound: Vec<String>,
 }
 
+/// Sealed scenario draw policy (ADR-030 / issue #74).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SealedPolicy {
+    /// Number of unspent sealed scenarios drawn per gate (`0` disables Phase 2).
+    pub batch_size: u64,
+}
+
 /// A validated gate policy document (ADR-029).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatePolicy {
@@ -65,6 +72,8 @@ pub struct GatePolicy {
     pub revision: u64,
     /// Number of scenarios hidden from the visible pool (`0` when omitted).
     pub hidden_count: u64,
+    /// Optional sealed scenario draw policy.
+    pub sealed: Option<SealedPolicy>,
     /// Required checker checks keyed by check name.
     pub checks: BTreeMap<String, CheckPolicy>,
     canonical: Option<String>,
@@ -77,6 +86,7 @@ impl GatePolicy {
             unit: unit.into(),
             revision: 0,
             hidden_count: 0,
+            sealed: None,
             checks: BTreeMap::new(),
             canonical: None,
         }
@@ -112,7 +122,7 @@ impl GatePolicy {
         for name in members.keys() {
             if !matches!(
                 name.as_str(),
-                "schema" | "unit" | "revision" | "hidden_count" | "checks"
+                "schema" | "unit" | "revision" | "hidden_count" | "sealed" | "checks"
             ) && !is_extension_member(name)
             {
                 return Err(format!("unexpected gate policy member {name:?}"));
@@ -136,6 +146,11 @@ impl GatePolicy {
             Some(value) => safe_uint(value)
                 .ok_or_else(|| "hidden_count must be a nonnegative safe integer".to_owned())?,
         };
+        let sealed = members
+            .get("sealed")
+            .map(parse_sealed)
+            .transpose()
+            .map_err(|reason| format!("sealed: {reason}"))?;
         let mut checks = BTreeMap::new();
         if let Some(raw_checks) = members.get("checks") {
             let map = raw_checks
@@ -155,10 +170,27 @@ impl GatePolicy {
             unit: unit.to_owned(),
             revision,
             hidden_count,
+            sealed,
             checks,
             canonical: Some(canonical),
         })
     }
+}
+
+fn parse_sealed(json: &Json) -> Result<SealedPolicy, String> {
+    let members = json
+        .as_object()
+        .ok_or_else(|| "must be an object".to_owned())?;
+    for name in members.keys() {
+        if name != "batch_size" && !is_extension_member(name) {
+            return Err(format!("unexpected member {name:?}"));
+        }
+    }
+    let batch_size = members
+        .get("batch_size")
+        .and_then(safe_uint)
+        .ok_or_else(|| "batch_size must be a nonnegative safe integer".to_owned())?;
+    Ok(SealedPolicy { batch_size })
 }
 
 fn parse_check(json: &Json) -> Result<CheckPolicy, String> {
@@ -308,6 +340,10 @@ mod tests {
             "unit": "calc",
             "revision": 2,
             "hidden_count": 3,
+            "sealed": {
+                "batch_size": 5,
+                "x-note": "custom"
+            },
             "checks": {
                 "diff": {
                     "kind": "differential",
@@ -328,6 +364,7 @@ mod tests {
         assert!(validator.is_valid(&full));
         let parsed = GatePolicy::parse(&full.to_string()).unwrap();
         assert_eq!(parsed.hidden_count, 3);
+        assert_eq!(parsed.sealed, Some(SealedPolicy { batch_size: 5 }));
         assert_eq!(parsed.checks.len(), 2);
         assert_eq!(parsed.checks["diff"].scenarios, CheckScenarios::Selection);
         assert_eq!(
@@ -394,6 +431,10 @@ mod tests {
                 "kind": "differential", "checker": {"name": "v", "digest": digest('f'), "version": "1"},
                 "scenarios": "selection", "bound": []
             }}}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "sealed": {}}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "sealed": {"batch_size": -1}}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "sealed": {"batch_size": 1, "extra": true}}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "sealed": 5}),
         ];
         for case in bad_cases {
             assert!(!validator.is_valid(&case), "schema accepted invalid {case}");

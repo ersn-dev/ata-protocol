@@ -1,7 +1,7 @@
 # ATA Project State and Decision Trust
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-011, ADR-019
+- **Source ADRs:** ADR-011, ADR-019, ADR-030
 
 This specification defines how ATA stores migration state in the migrated project, authenticates history with an external local pin, enforces decision authority, and separates evidence integrity from execution trust.
 
@@ -21,7 +21,7 @@ Only the kernel writes migration state. Every kernel write or validation-and-pub
 | `.ata/objects/<64 hex>` | Immutable canonical JSON or raw snapshot blobs | Content-addressed objects. Wire digests use `sha256:` plus 64 lowercase hex digits; the filename is the 64-digit hex part. JSON artifacts (including the `urn:ata-protocol:schema:tool-snapshot:0` descriptor) store and hash the canonical text of ADR-015 item 9; raw tool snapshot files store and hash their raw bytes. On read, a JSON object whose bytes are not its canonical text, or any object whose SHA-256 differs from its address, fails with `invalid_state_file`. |
 | `.ata/log.jsonl` | `urn:ata-protocol:schema:log:0` | Append-only LF-delimited log and the sole authoritative history. Commit `.ata/session.json`, `.ata/log.jsonl`, and public `.ata/objects/` files with the target; never commit `.ata/lock` or temporary files. |
 
-**Hidden arm confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, migration contract, proposal, or object reads. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
+**Hidden arm and sealed scenario confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, migration contract, proposal, or object reads. Unspent sealed fuzzed scenarios (ADR-030) are likewise kept in plain kernel-private storage outside `.ata/` inside the local authority directory (keyed by `(enrollment, unit, baseline_digest)` and portable via `--authority` / `ATA_AUTHORITY_DIR`), never under `.ata/objects/` until revealed on use at a gate. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
 
 This confidentiality holds for agent-facing results (MCP, agent context, `ata migrate`), not against tool processes or anything else running as the same OS user. Without execution isolation, drivers, operations and checkers run as the same OS user as the kernel and can read the hidden arm: the recorded baseline in `.ata/objects` (hidden scenarios included), the local key directory, and, for a checker that receives `scenarios: "selection"`, the selection minus the visible arm. The reference host provides no execution isolation, so gate evidence always reports `execution_isolation: false` ([Verification](verification.md)).
 
@@ -68,7 +68,7 @@ The kernel addresses scenario, baseline, migration contract, plan, target observ
 | `record` | Publishes original evidence for one unit or a batch of distinct units (`unit`, optional `source`, `baseline_digest`, and `approval` proposal ID when required). |
 | `propose` | Records a `re-record`, `set-contract`, or `set-policy` proposal. The kernel allocates unique proposal IDs (`p-<n>`) under the lock. |
 | `approve` / `reject` | Records a user decision naming the proposal ID (`p-<n>`) and the canonical proposal-body digest (excluding `seq`, `prev_digest`, and `sig`). |
-| `gate` | Records a verification gate attempt and its canonical report digest. |
+| `gate` | Records a verification gate attempt, its canonical report digest, and optional `revealed_digest` addressing a `revealed-batch:0` object when Phase 2 reveals a sealed batch (ADR-030). |
 | `recover` | Authorizes a new trusted suffix after loss of history trust, naming the recovery reason and replaced pin (or `null`). |
 | `snapshot` | Records the active tool snapshot descriptor (`snapshot_digest`, `urn:ata-protocol:schema:tool-snapshot:0`) stored in `.ata/objects/` and the prior `snapshot_digest` it `replaces` (`null` on initial `init` snapshot; prior digest on local user `ata snapshot` replacement). |
 
@@ -98,7 +98,7 @@ History trust is lost when any of the following occurs:
 - Only the user may explicitly authorize recovery through the local decision channel.
 - The kernel appends a signed `recover` event naming the reason (`unknown-key`, `rollback`, or `fork`) and the replaced pin (or `null`), starting a new trusted suffix.
 - A `recover` event can finish an interrupted pin update only if it verifies for this enrollment and names the still-held pin.
-- Recovery neither activates any migration contract nor elects any baseline.
+- Recovery neither activates any migration contract nor elects any baseline. After `recover`, only `revealed-batch:0` batches referenced by `gate` events in the new trusted suffix apply to a unit's effective visible baseline.
 
 ---
 
@@ -190,5 +190,6 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 - **Limits of digest binding:** Binding declared implementations and inputs by digest does not attest what an unconfined runner or driver actually executed, nor whether it observed completely or honestly. A report whose digest matches a locally trusted `gate` event establishes what the kernel evaluated in that attempt, not that an unconfined runner or driver ran every input without fabrication or hidden retries.
 - **Retries:** The runner is the host's built-in loop and sends each assigned scenario to the driver exactly once by construction, so no retry happens at the runner level. A retry inside a driver (running a scenario again and reporting only the attempt it prefers) is a documented gap: the kernel cannot detect it, and a record the driver writes about its own attempts is self-report.
 - **Default tool snapshot and `--no-snapshot`:** By default, `init` snapshots the tool manifest and all referenced files into `.ata/objects/` and runs operations, drivers, and checkers from that snapshot. This prevents silent edits to a checkout (`--manifest`) or installed tool (`--tool`) from changing what executes mid-session without the user noticing. Replacing the snapshot requires the local-only `ata snapshot` command (never exposed by `ata-mcp`), which appends a signed `snapshot` event so gate verdicts report any replacement since `init`. Initializing with `--no-snapshot` opts out and executes live files directly; verdicts report `snapshotted: false`. Tool snapshotting strengthens input integrity and provenance across a session, but does **not** provide OS-level execution isolation (which remains open work; `execution_isolation: false`).
-- **Local key protection and isolation:** An agent running with unrestricted access as the same OS user can read the local HMAC key, edit the external pin, or impersonate the user; keep agents away from those capabilities when the guarantee matters. Session scope ([Tool Protocol](tool-protocol.md)) separates configuration, not privilege — it is not security isolation.
+- **Threat model and scope boundary:** ATA's local confidentiality mechanisms (hidden partitions and kernel-private sealed scenario storage) are designed to catch agent reward hacking, overfitting, and honest mistakes across agent-facing surfaces — not to defend against a hostile process running as the same OS user. Consistent with this boundary, unspent sealed storage is stored plain in the local authority directory, intentionally omitting HKDF/AES-GCM encryption at rest, salted leaf commitments, `Event::Seal` log chains, and OS-level sandboxing or SIGKILL locks (ADR-030).
+- **Local key protection and isolation:** An agent running with unrestricted access as the same OS user can read the local HMAC key, read kernel-private sealed storage, edit the external pin, or impersonate the user; keep agents away from those capabilities when the guarantee matters. Session scope ([Tool Protocol](tool-protocol.md)) separates configuration, not privilege — it is not security isolation.
 - **Sensitive data:** Captured observations can contain sensitive values; review recorded objects before committing them to version control.

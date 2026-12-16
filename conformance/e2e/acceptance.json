@@ -50,6 +50,7 @@
       "argv": [
         "record",
         "inc",
+        "--no-seal",
         "--json"
       ],
       "capture": {

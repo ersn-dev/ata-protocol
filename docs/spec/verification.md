@@ -1,7 +1,7 @@
 # ATA Verification, Comparison, and Kernel API
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026, ADR-029
+- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026, ADR-029, ADR-030
 
 This specification defines cooperative scenario management, authoritative kernel comparison under a migration contract, the verification gate over bound evidence, and the core kernel API semantics.
 
@@ -35,7 +35,7 @@ This specification defines cooperative scenario management, authoritative kernel
   - `observed`: captured passively and not re-executable on the original.
   `reproduced` and `observed` baselines are distinct and must be reported as such.
 - **Target exclusion in baselines:** A baseline's identity excludes the target, whereas the gate context includes it. Reusing a baseline across targets is a capability, never a requirement; tools may record target-specific scenarios.
-- **Independence layers:** Verification independence comes in layers: a hidden subset, fresh cases generated at gate time, an independent generator, and execution isolation. Hidden partitioning is not mandatory for every migration; gate policy specifies which layers a unit requires, and the evidence report states which layers were actually used.
+- **Independence layers:** Verification independence comes in layers: a static hidden subset, record-time sealed fuzzed scenarios drawn and revealed on use at gate time (ADR-030), and execution isolation. Hidden partitioning and required sealed batches are not mandatory for every migration; gate policy specifies which layers a unit requires, and the evidence report states which layers were actually used.
 
 ---
 
@@ -138,7 +138,7 @@ Only the kernel can establish that a migration unit is `verified`.
 
 ### 4.1 Binding the Attempt
 
-- The kernel resolves the enrolled unit, its declared `source`, the active user-approved migration contract (if any), and any baseline publications trusted under [State and Trust](state-and-trust.md). If the unit's `source` is not accepted by `session.target` or does not match a pinned `session.source`, the kernel refuses the gate before admission with `unsupported_source` and writes no `gate` event.
+- The kernel resolves the enrolled unit, its declared `source`, the active user-approved migration contract (if any), and any baseline publications trusted under [State and Trust](state-and-trust.md). If the unit's `source` is not accepted by `session.target` or does not match a pinned `session.source`, the kernel refuses the gate before admission with `unsupported_source` and writes no `gate` event. For a unit with a trusted baseline `B0`, its effective visible baseline is `B0` together with any `revealed-batch:0` objects referenced by `revealed_digest` on trusted `gate` events for the same `baseline_digest` in the trusted log suffix (ADR-030).
 - Running a gate never recovers history or adopts a baseline. Apply baseline-free eligibility rules strictly (including after recovery); no missing baseline may be silently reclassified as absent.
 - Baseline set identity is original-only for the unit's `source`; contract `unit` must equal the gated unit. Without an active approved contract, compare under the tool's combination `compare` for `(unit.source, session.target)` if declared or the all-exact default otherwise (Section 3.2), state that no contract is active, and mark any contract approved only in unauthenticated history as unauthenticated rather than absent.
 - **Gate context digest:** Compute the `sha256:` canonical digest (ADR-015 item 9 for JSON; raw bytes for files) binding:
@@ -150,11 +150,17 @@ Only the kernel can establish that a migration unit is `verified`.
   - Applicable artifact digests: `manifest`, approved `contract`, `baseline-set`, `scenario-pool`, and every execution input bound under [Tool Protocol](tool-protocol.md) (`files`, `lock_files`, prepared `artifacts`, and designated `target-artifact`).
 - Bind the artifacts selected for actual execution, never candidate files or version labels. Reject unresolved inputs, unknown references, or colliding binding names. Recheck all bindings and approval state before publishing a passing gate.
 
-### 4.2 Freezing Selection
+### 4.2 Freezing Selection and Two-Phase Gate
 
-- Select from the deduplicated scenario pool under the user-pinned policy, including any fresh cases generated for this gate.
-- Hidden partitioning follows the kernel policy rules (Section 6); all observation points of a scenario belong to the same arm.
-- Freeze the point and component plan before target replay. Producer seeds are provenance only, never partition seeds.
+- **Phase 1 (effective baseline, static hidden partition, and configured checkers):**
+  - Select from the deduplicated scenario pool and effective visible baseline (`B0 ∪ trusted revealed batches`) under the user-pinned policy.
+  - Static hidden partitioning (`hidden_count`, Section 6.2) is drawn strictly over `B0`, never over revealed batches, so revealing a sealed batch never reshuffles the hidden partition. All observation points of a scenario belong to the same arm.
+  - Freeze the Phase 1 point and component plan before target replay. Producer seeds are provenance only, never partition seeds.
+  - Configured checkers (Section 6.3) receive the Phase 1 selection.
+- **Phase 2 (sealed fuzzed scenarios, ADR-030):**
+  - If Phase 1 fails, Phase 2 is short-circuited and reported as `independence.sealed.status: "not-run"`.
+  - If Phase 1 passes and Phase 2 is not disabled (`sealed.batch_size != 0`), the kernel draws a batch of unspent sealed scenarios from kernel-private storage (keyed by enrollment, unit, and `baseline_digest`), freezes their plan, executes them on the target (and reproduces `reproduced` baselines on the original), and evaluates them as a `"sealed"` arm under the active contract.
+  - Any drawn sealed batch is revealed on use: it is removed from the unspent store and published as an immutable `urn:ata-protocol:schema:revealed-batch:0` object addressed by `revealed_digest` on the `gate` log event and `independence.sealed`, permanently joining the effective visible baseline for future gates and `ata_context`.
 - The runner and drivers receive scenario inputs and capture declarations only — never arm labels, baseline observations, expectations, or pool provenance links.
 - Report the independence layers required by policy and, separately, those actually used; a gate cannot pass without every policy-required layer.
 
@@ -163,7 +169,7 @@ Only the kernel can establish that a migration unit is `verified`.
 External evidence items and policy checks add claims; they never replace or clear any kernel check. None of the following checks are optional:
 
 1. **Authority and bindings:** Verify authority and require all pinned inputs (including the active contract) to remain unchanged through completion.
-2. **Baseline reproduction on original:** Have the host re-execute selected `reproduced` baseline inputs on `original`. Canonical point-keyed observations must match the recorded baseline **exactly**, except at locations excluded by an approved `excluded` rule for that `(scenario_id, point)`:
+2. **Baseline reproduction on original:** Have the host re-execute selected `reproduced` baseline inputs on `original` — including previously revealed sealed scenarios in Phase 1 and newly drawn sealed scenarios in Phase 2. Canonical point-keyed observations must match the recorded baseline **exactly**, except at locations excluded by an approved `excluded` rule for that `(scenario_id, point)`:
    - Resolve `excluded` selectors against both the recorded baseline and the re-executed original under Section 3.5; an ambiguous match in either grants nothing. No other contract category relaxes reproduction.
    - The exclusion covers only value comparison: reproduction still requires exactly one usable record for each baseline `(scenario_id, point)` with its exact declared components.
    - Keep both baseline and reproduced records unmodified (exclusions edit no record, and values remain in canonical form).
@@ -175,14 +181,14 @@ External evidence items and policy checks add claims; they never replace or clea
 
 ### 4.4 Publishing the Attempt and Gate Freshness
 
-- **Report and log publication:** The signed `gate` log event addresses the canonical report by digest. The report binds the gate inputs (`inputs_digest`), policy, and actual inputs, and addresses the frozen plan, full target observation records in receipt order, original replay records (when collected), baseline set, and approved contract (or records its absence).
+- **Report and log publication:** The signed `gate` log event addresses the canonical report by digest, and carries `revealed_digest` whenever Phase 2 drew and revealed a sealed batch. The report binds the gate inputs (`inputs_digest`), policy, and actual inputs, and addresses the frozen plan, full target observation records in receipt order, original replay records (when collected), baseline set, and approved contract (or records its absence).
 - **Whole-record preservation:** Keep both sides' observation records whole — preserving every envelope member including `schema` and `x-` metadata, serialized per ADR-015 item 9. Neither side is projected for storage. Keep diagnostic projections separate from evidence sources, and never fill a missing replay record from a baseline or expectation.
 - **Check statuses and counts:** Report each kernel check as `pass`, `fail`, `not-run`, or `not-applicable` (`not-applicable` means the check did not apply, never that it was skipped). For each arm, report point outcomes in plan order (including `missing` and `not-run`), with counts broken down by contract category and outcome status — never a single verified count. Name the unit's `source`, the tool provenance (`origin`: `"installed"` or `"manifest"`, `reference`, `snapshotted`, optional `snapshot_digest`, `snapshot_replaced`, and `replacement_count` since `init`), the comparison settings in force, their source, and how many errors were checked by kind only, and summarize error mismatches by tier (`error-kind`, `native`, `message`) noting message-only failures. Report unexpected and duplicate observation keys in receipt order. Failed attempts provide reasons; warnings do not alter the verdict.
 - **Admission vs. preflight failures:**
   - Requests refused before admission (invalid request, unknown unit, unauthenticated history) write no `gate` event.
   - After admitting a valid request for a known unit in trusted history, publish all failures — including preflight failures such as an unsatisfiable partition or unresolved required binding — as failed `gate` events. If the plan could not be built, omit its digest and record that it was not built; report unreached checks as `not-run`, include only resolved bindings, omit an incomplete context digest, and leave target records empty if no replay was reached. Never invent a digest for an unresolved artifact or claim an unbuilt plan ran.
   - A committed failed `gate` event supersedes any earlier pass; failure to publish the event is an operation error, not a committed verdict. Publication of hidden evidence follows the hidden publication rules (Section 6.5).
-- **Gate freshness:** Derive unit status per [State and Trust](state-and-trust.md). A passing gate remains current only while its report and evidence resolve by digest, its `inputs_digest` matches current inputs, selection, and policy, and the baseline publications and contract approval it used remain current and trusted. Revalidate against the attempt's stored plan rather than resampling at status time. Any intervening baseline publication invalidates the gate, even if the bytes are identical. Diagnostic comparisons never publish a verdict.
+- **Gate freshness:** Derive unit status per [State and Trust](state-and-trust.md). A passing gate remains current only while its report and evidence resolve by digest, its `inputs_digest` matches current inputs, selection, and policy, and the baseline publications and contract approval it used remain current and trusted. Because `inputs_digest` binds the pre-Phase-2 effective baseline, a passing gate's own `revealed_digest` does not stale that gate; any subsequent baseline publication or later revealed batch invalidates it. Revalidate against the attempt's stored plan rather than resampling at status time. Any intervening baseline publication invalidates the gate, even if the bytes are identical. Diagnostic comparisons never publish a verdict.
 
 ---
 
@@ -210,7 +216,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 
 ---
 
-## 6. Gate Policy, Evidence Items, and Hidden Partition (ADR-029)
+## 6. Gate Policy, Evidence Items, Hidden Partition, and Sealed Scenarios (ADR-029, ADR-030)
 
 ### 6.1 Gate Policy Document and Approval (`set-policy`)
 
@@ -218,27 +224,30 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
   - `schema`: `"urn:ata-protocol:schema:policy:1"`
   - `unit`: opaque unit ID; must equal the proposal unit and, at gate time, the gated unit.
   - `revision`: positive integer (`>= 1`).
-  - Optional `hidden_count`: non-negative integer count of scenarios to hide (defaults to `0` when omitted or when no policy is active).
+  - Optional `hidden_count`: non-negative integer count of scenarios to hide from `B0` (defaults to `0` when omitted or when no policy is active).
+  - Optional `sealed`: object with required non-negative integer `batch_size` (and optional `x-` extensions):
+    - `batch_size: 0` explicitly disables Phase 2 for the unit.
+    - `batch_size >= 1` requires at least `batch_size` unspent sealed scenarios in Phase 2; if fewer remain, Phase 2 reports `unavailable` and the gate fails.
+    - When `sealed` is omitted (or no approved policy is active), the kernel draws up to `10` unspent sealed scenarios in Phase 2 and reports `unavailable` without failing the gate when none remain.
   - Optional `checks`: map of required external checks keyed by check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
   - Optional `x-` opaque extension metadata members.
 - Gate policy adoption (`set-policy`) follows the same local decision authority and lifecycle rules as migration contracts ([State and Trust](state-and-trust.md)):
   - Any caller may submit `propose_policy`, which validates the candidate policy, binds `prior_policy_digest` (`null` on first adoption) and `policy_digest`, and stores the proposal. Every subsequent revision must increment the active policy `revision` by `1`.
   - Only a trusted `approve` through the local user decision channel activates the candidate policy.
-  - Any change to the active policy invalidates prior gate verdicts. When no approved policy is active, the kernel evaluates with `hidden_count: 0` and no configured checks.
+  - Any change to the active policy invalidates prior gate verdicts. When no approved policy is active, the kernel evaluates with `hidden_count: 0`, default best-effort sealed batching (up to 10), and no configured checks.
 
-### 6.2 Hidden Partition
+### 6.2 Hidden Partition and Independence Reporting
 
-- If the gate policy requires a hidden subset, the kernel samples the required number uniformly from the distinct eligible `scenario_id`s without replacement, using a kernel-private random seed. The remaining selected scenarios constitute the visible arm.
-- Draw the partition once per binding of unit, active policy digest, active contract digest (or its absence), trusted baseline set digest (or its absence), and the set of eligible `scenario_id`s. Persist it in kernel-private storage (Section 6.5) and reuse it for every later gate and agent-facing view under the same binding.
-- Only a change to one of those bound inputs (a user-approved policy or contract, a different trusted baseline set, or a changed eligible set) may draw a new partition. A repeated gate, a failed or aborted attempt, or a hidden failure never does, so repeated gating cannot reveal a different visible complement each time. A persisted partition that cannot be read or validated is a state error, never a reason to draw again.
+- If the gate policy requires a hidden subset, the kernel samples `hidden_count` scenarios uniformly without replacement strictly from the distinct eligible `scenario_id`s in the recorded baseline `B0` (never from revealed sealed batches), using a kernel-private random seed. The remaining selected scenarios (plus any previously revealed sealed batches) constitute the Phase 1 visible arm.
+- Draw the partition once per binding of unit, active policy digest, active contract digest (or its absence), trusted baseline set digest `B0` (or its absence), and the set of eligible `B0` `scenario_id`s. Persist it in kernel-private storage (Section 6.5) and reuse it for every later gate and agent-facing view under the same binding.
+- Only a change to one of those bound inputs (a user-approved policy or contract, a different trusted baseline set, or a changed eligible `B0` set) may draw a new partition. A repeated gate, a failed or aborted attempt, a hidden failure, or a revealed sealed batch never does, so repeated gating cannot reveal a different visible complement each time. A persisted partition that cannot be read or validated is a state error, never a reason to draw again.
 - An unsatisfiable partition fails the gate.
 - All observation points of a scenario belong to the same arm.
 - Commit the digest of the canonical array of sorted distinct hidden `scenario_id`s before target replay begins. Producer seeds are provenance only, never partition seeds.
-- Report the independence layers actually used separately from those required by policy (Section 2.1, Section 4):
-  - Whether the committed hidden arm was used or `not-run`;
-  - Whether cases used were generated at gate time;
-  - Whether execution isolation was used.
-- An archived draw does not count as fresh. Fresh scenarios obey the exact same baseline and contract requirements as any other scenario.
+- Report the independence layers actually used in `independence` (`urn:ata-protocol:schema:evidence:1`):
+  - Optional `hidden`: `{commitment_digest, status}` (`"used"` or `"not-run"`), present when a static hidden partition applies.
+  - Required `sealed`: `{status, batch_size, remaining, reason?, revealed_digest?}`, where `status` is `"pass"`, `"fail"`, `"not-run"`, or `"unavailable"`, `batch_size` is the count of sealed scenarios evaluated in Phase 2, `remaining` is the unspent count after the draw, and `revealed_digest` addresses the published `revealed-batch:0` object when a batch was revealed.
+  - Required `execution_isolation`: boolean.
 - A gate cannot pass without all layers required by policy.
 
 ### 6.3 Evidence Items and Configured Checks
@@ -250,7 +259,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - The gate policy's `checks` map uses check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`) as keys. Each check entry specifies:
   - `kind`
   - `checker`: `{name, digest}`, the key under the session target's `checkers` and the identity digest the user approves. The identity covers the checker's declared configuration ([Tool Protocol](tool-protocol.md)), so editing its command, slots, inputs or files changes the digest. When the target declares another digest for `name`, the host does not invoke the checker and the check fails; using a changed checker requires a new policy revision. The declared `version` is part of the digested entry and is carried in the evidence item's `checker` identity, but the policy pins `{name, digest}` only: a version change is a digest change.
-  - `scenarios`: either `"selection"` (the entire frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the checker never reveal the hidden complement.
+  - `scenarios`: either `"selection"` (the entire Phase 1 frozen selection) or an explicit `scenario_id` set pinned in the policy before partitioning. It must not be derived from arm membership, so the IDs sent to the checker never reveal the hidden complement.
   - `bound`: binding names ([Tool Protocol](tool-protocol.md)).
 - The host invokes each configured check once, stamps the resulting item's `check` field with its check ID, and records the result for that invocation.
 - Only that stamped item can satisfy a required check: it must be a single valid `pass` item matching that check ID, `kind`, pinned `checker` identity, `scenarios_digest`, and `bound` inputs. A result from a different check or conflicting results cannot satisfy it; submitted items without `check` add claims only.
@@ -272,11 +281,12 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - The reply on stdout is `{"ok":{"claim":"…","status":"pass"}}` or status `"fail"`.
 - The host binds that single reply to this invocation's check ID, `kind`, `checker` identity, `scenarios_digest`, and input bindings. The invoked program cannot relabel its result; command errors fail the invocation and never satisfy the check.
 
-### 6.5 Hidden Publication
+### 6.5 Hidden Publication and Sealed Storage
 
 - Keep the full report, frozen plan, and any revealing artifacts kernel-private while hidden evidence stays unpublished by policy.
-- Persist hidden artifacts only in kernel-private external storage outside `.ata/`, never under `.ata/objects/` or addressed from `.ata/log.jsonl`.
-- The public report exposes only counts, the hidden commitment digest, and reached or `not-run` status for that arm, with non-revealing reasons if needed.
+- Persist hidden artifacts and unspent sealed scenarios only in plain kernel-private external storage outside `.ata/` (inside the local authority directory, portable via `--authority` / `ATA_AUTHORITY_DIR`), never under `.ata/objects/` or addressed from `.ata/log.jsonl`.
+- Unspent sealed scenarios are keyed by `(enrollment, unit, baseline_digest)` and never exposed to agent-facing views. When Phase 2 draws a batch, the kernel removes those entries from unspent storage and publishes them as an immutable `urn:ata-protocol:schema:revealed-batch:0` object under `.ata/objects/`, addressed by `revealed_digest` on the `gate` event.
+- The public report exposes only counts, the hidden commitment digest, and reached or `not-run` status for the hidden arm, with non-revealing reasons if needed.
 - Never expose hidden `scenario_id`s, point-level details, or object addresses that allow a caller to resolve hidden items through another view. An agent-facing view may omit even counts and show only a general hidden failure.
 - An agent-facing diagnostic view hides the partition persisted for the current binding; while no partition has been drawn for that binding, it shows no point.
 - An early abort does not release the hidden set.

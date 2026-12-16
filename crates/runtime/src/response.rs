@@ -5,7 +5,7 @@ use ata_types::{
         AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
         BaselineResponse, CompareResponse, DecideResponse, DiscoverResponse, FilesResponse,
         GateResponse, ProposalResponse, ProposeResponse, RecordResponse, RecoverResponse,
-        SnapshotResponse, StatusResponse, UnitStatus,
+        SealResponse, SnapshotResponse, StatusResponse, UnitStatus,
     },
     compare::CompareReport,
     json::serde_json,
@@ -37,6 +37,25 @@ pub fn record(response: &RecordResponse) -> Value {
         .map(|unit| json!({ "unit": unit.unit, "proposal": unit.proposal, "candidate_digest": unit.candidate_digest }))
         .collect();
     json!({ "recorded": recorded, "pending": pending })
+}
+
+/// Encode the result of sealing fuzzed scenarios for one unit.
+pub fn seal(
+    response: &SealResponse,
+    dropped_failures: u64,
+    dropped_nondeterministic: u64,
+    budget_reached: bool,
+) -> Value {
+    json!({
+        "unit": response.unit,
+        "baseline_digest": response.baseline_digest,
+        "added": response.added,
+        "skipped_duplicates": response.skipped_duplicates,
+        "remaining": response.remaining,
+        "dropped_failures": dropped_failures,
+        "dropped_nondeterministic": dropped_nondeterministic,
+        "budget_reached": budget_reached,
+    })
 }
 
 /// Encode the target workspace's files paths.
@@ -347,6 +366,7 @@ mod tests {
             plan_digest: Some(digest('4')),
             observations_digest: Some(digest('5')),
             report_digest: Some(digest('6')),
+            revealed_digest: None,
             counts: BTreeMap::from([("match".into(), 1)]),
             reasons: Vec::new(),
         };

@@ -239,6 +239,30 @@ impl Kernel {
                 old_hidden, candidate.hidden_count
             ));
         }
+        let old_sealed = prior.as_ref().and_then(|p| p.sealed);
+        if old_sealed != candidate.sealed {
+            let fmt_sealed = |s: Option<ata_types::policy::SealedPolicy>| match s {
+                None => "default (up to 10 when available)".to_owned(),
+                Some(p) => format!("batch_size {}", p.batch_size),
+            };
+            review.push(format!(
+                "sealed: {} -> {}",
+                fmt_sealed(old_sealed),
+                fmt_sealed(candidate.sealed)
+            ));
+            match (old_sealed, candidate.sealed) {
+                (Some(old), Some(new)) if new.batch_size < old.batch_size => {
+                    review.push(format!(
+                        "weakened: sealed batch_size reduced from {} to {}",
+                        old.batch_size, new.batch_size
+                    ));
+                }
+                (None, Some(new)) if new.batch_size == 0 => {
+                    review.push("weakened: sealed scenario draw disabled (batch_size 0)".into());
+                }
+                _ => {}
+            }
+        }
         let describe = |check: &CheckPolicy| {
             let scenarios = match &check.scenarios {
                 CheckScenarios::Selection => "selection".to_owned(),
