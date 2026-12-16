@@ -396,7 +396,13 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
 
     // Nothing changes while running from the snapshot.
-    let checkers_before = run_ata(project.path(), data_home.path(), None, &["checkers"], 0);
+    let checkers_before = run_ata(
+        project.path(),
+        data_home.path(),
+        None,
+        &["show", "checkers"],
+        0,
+    );
     assert_eq!(checkers_before["checkers"].as_array().unwrap().len(), 0);
     let gate_still_old = run_ata(
         project.path(),
@@ -419,7 +425,13 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     );
 
     // The edited manifest is now active and the verdict records the replacement.
-    let checkers_after = run_ata(project.path(), data_home.path(), None, &["checkers"], 0);
+    let checkers_after = run_ata(
+        project.path(),
+        data_home.path(),
+        None,
+        &["show", "checkers"],
+        0,
+    );
     assert_eq!(checkers_after["checkers"].as_array().unwrap().len(), 1);
     assert_eq!(checkers_after["checkers"][0]["name"], "smoke");
 
@@ -494,7 +506,7 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         live_project.path(),
         live_data.path(),
         None,
-        &["checkers"],
+        &["show", "checkers"],
         0,
     );
     assert_eq!(live_checkers["checkers"][0]["name"], "live-check");

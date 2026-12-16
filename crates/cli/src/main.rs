@@ -16,18 +16,21 @@ use ata_runtime::{InitOptions, SourceDefaults, ToolSource, response};
 use ata_types::{
     api::{
         ApiError, BaselineResponse, CompareResponse, DecideRequest, ErrorCode, GateEnvironment,
-        ProposalRequest, ProposeContractRequest, ProposePolicyRequest, RecordRequest,
-        StatusRequest, ToolOrigin, ToolProvenance, UnitRequest, UserDecisionApi,
+        ProposalRequest, ProposeContractRequest, ProposePolicyRequest, RecordRequest, StatusEntry,
+        StatusRequest, ToolOrigin, ToolProvenance, UnitRequest, UnitStatus, UserDecisionApi,
     },
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
     confidence::{ConfidenceRequest, ConfidenceResponse, IndependenceSummary},
     contract::CompareSettings,
-    json::{canonical_json, serde_json::Value},
+    json::{
+        canonical_json,
+        serde_json::{Value, json},
+    },
     policy::{DefaultsProvenance, ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     state::{Action, GateEvent, Proposal},
 };
 
-use args::{Args, Command, GateEnvArg};
+use args::{Args, Command, GateEnvArg, ShowCommand};
 
 fn main() -> ExitCode {
     let args = args::parse();
@@ -128,6 +131,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     for unit in &response.units {
                         println!("  {:?} ({})", unit.id, unit.source);
                     }
+                    println!("Next: ata record");
                 },
             );
         }
@@ -136,8 +140,15 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             seal_count,
             no_seal,
         } => {
-            let units = (!units.is_empty()).then_some(units);
             let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let status = runtime.api().status(StatusRequest { unit: None })?;
+            if status.units.is_empty() {
+                let discovered = runtime.api().discover()?;
+                if !json {
+                    println!("Discovered {} units", discovered.units.len());
+                }
+            }
+            let units = (!units.is_empty()).then_some(units);
             let response = runtime.api().record(RecordRequest { units })?;
             output.emit(
                 || response::record(&response),
@@ -179,86 +190,185 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     }
                 }
             }
-        }
-        Command::Seal { unit, count, seed } => {
-            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
-            let report = runtime.seal_unit(&unit, count, seed, ata_runtime::DEFAULT_SEAL_BUDGET)?;
-            output.emit(
-                || {
-                    response::seal(
-                        &report.response,
-                        report.dropped_failures,
-                        report.dropped_nondeterministic,
-                        report.budget_reached,
-                    )
-                },
-                || show_seal_summary(&report, count),
-            );
-        }
-        Command::Baseline { unit } => {
-            let set = ata_runtime::open_with_authority(project, authority)?
-                .api()
-                .baseline(UnitRequest { unit })?;
-            let baseline_response = BaselineResponse::from(&set);
-            output.emit(
-                || response::baseline(&baseline_response),
-                || {
-                    match &set.source {
-                        Some(source) => println!("Baseline for {:?} ({source})", set.unit),
-                        None => println!("Baseline for {:?}", set.unit),
-                    }
-                    println!("  digest: {}", baseline_response.baseline_digest);
-                    println!("  revision: {:?}", set.revision);
+            if !json {
+                if let Some(first) = response.pending.first() {
                     println!(
-                        "  scenarios: {} ({} observations)",
-                        set.scenarios.len(),
-                        set.observations.len()
+                        "Next: ata show proposal {} && ata decide {} --approve",
+                        first.proposal, first.proposal
                     );
-                },
-            );
+                } else {
+                    println!(
+                        "Next: connect your agent via ata-mcp (or run ata migrate -- <LAUNCHER>)"
+                    );
+                }
+            }
         }
-        Command::Files { unit } => {
-            let response = ata_runtime::open_with_authority(project, authority)?
-                .api()
-                .files(UnitRequest { unit })?;
+        Command::Seal { units, count, seed } => {
+            let explicit_single = units.len() == 1;
+            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let resolved = resolve_units(&mut runtime, units)?;
+            let mut reports = Vec::with_capacity(resolved.len());
+            for unit in resolved {
+                let report =
+                    runtime.seal_unit(&unit, count, seed, ata_runtime::DEFAULT_SEAL_BUDGET)?;
+                reports.push(report);
+            }
             output.emit(
-                || response::files(&response),
                 || {
-                    println!("Listed {} files", response.files.len());
-                    for path in &response.files {
-                        println!("  {path:?}");
-                    }
-                },
-            );
-        }
-        Command::Checkers => {
-            let checkers = ata_runtime::open_with_authority(project, authority)?.checkers()?;
-            output.emit(
-                || response::checkers(&checkers),
-                || {
-                    if checkers.is_empty() {
-                        println!("(no checkers)");
+                    if explicit_single {
+                        let report = &reports[0];
+                        response::seal(
+                            &report.response,
+                            report.dropped_failures,
+                            report.dropped_nondeterministic,
+                            report.budget_reached,
+                        )
                     } else {
-                        for checker in &checkers {
-                            println!("{}  v{}  {}", checker.name, checker.version, checker.digest);
-                        }
+                        let items: Vec<_> = reports
+                            .iter()
+                            .map(|report| {
+                                response::seal(
+                                    &report.response,
+                                    report.dropped_failures,
+                                    report.dropped_nondeterministic,
+                                    report.budget_reached,
+                                )
+                            })
+                            .collect();
+                        json!({ "units": items })
+                    }
+                },
+                || {
+                    for report in &reports {
+                        show_seal_summary(report, count);
                     }
                 },
             );
         }
-        Command::Compare { unit } => {
-            let response = ata_runtime::open_with_authority(project, authority)?
-                .api()
-                .compare(UnitRequest { unit })?;
+        Command::Show { target } => match target {
+            ShowCommand::Baseline { unit } => {
+                let set = ata_runtime::open_with_authority(project, authority)?
+                    .api()
+                    .baseline(UnitRequest { unit })?;
+                let baseline_response = BaselineResponse::from(&set);
+                output.emit(
+                    || response::baseline(&baseline_response),
+                    || {
+                        match &set.source {
+                            Some(source) => println!("Baseline for {:?} ({source})", set.unit),
+                            None => println!("Baseline for {:?}", set.unit),
+                        }
+                        println!("  digest: {}", baseline_response.baseline_digest);
+                        println!("  revision: {:?}", set.revision);
+                        println!(
+                            "  scenarios: {} ({} observations)",
+                            set.scenarios.len(),
+                            set.observations.len()
+                        );
+                    },
+                );
+            }
+            ShowCommand::Files { unit } => {
+                let response = ata_runtime::open_with_authority(project, authority)?
+                    .api()
+                    .files(UnitRequest { unit })?;
+                output.emit(
+                    || response::files(&response),
+                    || {
+                        println!("Listed {} files", response.files.len());
+                        for path in &response.files {
+                            println!("  {path:?}");
+                        }
+                    },
+                );
+            }
+            ShowCommand::Checkers => {
+                let checkers = ata_runtime::open_with_authority(project, authority)?.checkers()?;
+                output.emit(
+                    || response::checkers(&checkers),
+                    || {
+                        if checkers.is_empty() {
+                            println!("(no checkers)");
+                        } else {
+                            for checker in &checkers {
+                                println!(
+                                    "{}  v{}  {}",
+                                    checker.name, checker.version, checker.digest
+                                );
+                            }
+                        }
+                    },
+                );
+            }
+            ShowCommand::Context { unit } => {
+                let envelope = ata_runtime::open_with_authority(project, authority)?
+                    .context(UnitRequest { unit })?;
+                if json {
+                    println!("{}", canonical(envelope));
+                } else {
+                    write_context(&mut io::stdout().lock(), &envelope).map_err(io_failure)?;
+                }
+            }
+            ShowCommand::Proposal { proposal } => {
+                let response = ata_runtime::open_with_authority(project, authority)?
+                    .api()
+                    .proposal(ProposalRequest { proposal })?;
+                output.emit(
+                    || response::proposal(&response),
+                    || {
+                        let mut out = io::stdout().lock();
+                        let _ = show_proposal(&mut out, &response.proposal);
+                        let _ = writeln!(out, "  digest: {}", response.proposal_digest);
+                        for line in &response.review {
+                            let _ = writeln!(out, "  {line}");
+                        }
+                    },
+                );
+            }
+        },
+        Command::Compare { units } => {
+            let explicit_single = units.len() == 1;
+            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let resolved = resolve_units(&mut runtime, units)?;
+            let mut results = Vec::with_capacity(resolved.len());
+            for unit in resolved {
+                let response = runtime.api().compare(UnitRequest { unit: unit.clone() })?;
+                results.push((unit, response));
+            }
             output.emit(
-                || response::compare(&response),
                 || {
-                    let mut out = io::stdout().lock();
-                    let _ = write_compare_header(&mut out, &response);
-                    show_comparison(&response.comparison);
+                    if explicit_single {
+                        response::compare(&results[0].1)
+                    } else {
+                        let items: Vec<_> = results
+                            .iter()
+                            .map(|(unit, response)| {
+                                let mut value = response::compare(response);
+                                if let Some(obj) = value.as_object_mut() {
+                                    obj.insert("unit".into(), json!(unit));
+                                }
+                                value
+                            })
+                            .collect();
+                        json!({ "units": items })
+                    }
+                },
+                || {
+                    let multi = results.len() > 1;
+                    for (unit, response) in &results {
+                        if multi {
+                            println!("Unit {unit:?}");
+                        }
+                        let mut out = io::stdout().lock();
+                        let _ = write_compare_header(&mut out, response);
+                        drop(out);
+                        show_comparison(&response.comparison);
+                    }
                 },
             );
-            return Ok(response.comparison.complete() && response.comparison.no_mismatch());
+            return Ok(results.iter().all(|(_, response)| {
+                response.comparison.complete() && response.comparison.no_mismatch()
+            }));
         }
         Command::Propose {
             unit,
@@ -302,24 +412,15 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             if json {
                 println!("{}", canonical(response::propose(&response)));
             } else {
-                show_proposal(&mut io::stdout().lock(), &response.proposal).map_err(io_failure)?;
+                let mut out = io::stdout().lock();
+                show_proposal(&mut out, &response.proposal).map_err(io_failure)?;
+                writeln!(
+                    out,
+                    "Next: ata show proposal {} && ata decide {} --approve",
+                    response.proposal.id, response.proposal.id
+                )
+                .map_err(io_failure)?;
             }
-        }
-        Command::Proposal { proposal } => {
-            let response = ata_runtime::open_with_authority(project, authority)?
-                .api()
-                .proposal(ProposalRequest { proposal })?;
-            output.emit(
-                || response::proposal(&response),
-                || {
-                    let mut out = io::stdout().lock();
-                    let _ = show_proposal(&mut out, &response.proposal);
-                    let _ = writeln!(out, "  digest: {}", response.proposal_digest);
-                    for line in &response.review {
-                        let _ = writeln!(out, "  {line}");
-                    }
-                },
-            );
         }
         Command::Decide {
             proposal, approve, ..
@@ -332,12 +433,25 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 ));
             }
             let mut runtime = ata_runtime::open_with_authority(project, authority)?;
-            let response = decide(runtime.api(), proposal, approve, &input, &mut prompt.lock())?;
+            let (response, reviewed_proposal) =
+                decide(runtime.api(), proposal, approve, &input, &mut prompt.lock())?;
             output.emit(
                 || response::decide(&response),
                 || {
                     let decision = if approve { "Approved" } else { "Rejected" };
                     println!("{decision} {}", response.decision.proposal);
+                    if approve {
+                        match reviewed_proposal.action {
+                            Action::ReRecord => {
+                                println!("Next: ata record {}", reviewed_proposal.unit)
+                            }
+                            Action::SetContract | Action::SetPolicy => {
+                                println!("Next: ata gate {}", reviewed_proposal.unit)
+                            }
+                        }
+                    } else {
+                        println!("Next: ata status");
+                    }
                 },
             );
         }
@@ -367,66 +481,113 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 .recover()?;
             output.emit(
                 || response::recover(&response),
-                || println!("Recovered: {}", response.recovered.description()),
+                || {
+                    println!("Recovered: {}", response.recovered.description());
+                    println!("Next: ata record");
+                },
             );
         }
-        Command::Reproduce { unit } => {
-            let response = ata_runtime::open_with_authority(project, authority)?.reproduce(unit)?;
+        Command::Reproduce { units } => {
+            let explicit_single = units.len() == 1;
+            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let resolved = resolve_units(&mut runtime, units)?;
+            let mut responses = Vec::with_capacity(resolved.len());
+            for unit in resolved {
+                responses.push(runtime.reproduce(unit)?);
+            }
             output.emit(
-                || response::reproduce(&response),
                 || {
-                    println!(
-                        "Reproduced {:?} (baseline {}, original revision {:?})",
-                        response.unit, response.baseline_digest, response.original_revision
-                    );
+                    if explicit_single {
+                        response::reproduce(&responses[0])
+                    } else {
+                        let items: Vec<_> = responses.iter().map(response::reproduce).collect();
+                        json!({ "units": items })
+                    }
+                },
+                || {
+                    for response in &responses {
+                        println!(
+                            "Reproduced {:?} (baseline {}, original revision {:?})",
+                            response.unit, response.baseline_digest, response.original_revision
+                        );
+                    }
+                    if responses.len() == 1 {
+                        println!("Next: ata gate {} --env separate", responses[0].unit);
+                    } else {
+                        println!("Next: ata gate --env separate");
+                    }
                 },
             );
         }
         Command::Gate {
-            unit,
+            units,
             env,
             strict,
             verbose,
         } => {
+            let explicit_single = units.len() == 1;
             let mode = if strict {
                 VerificationMode::Strict
             } else {
                 VerificationMode::Default
             };
-            let response = match env {
-                GateEnvArg::Local => ata_runtime::open_with_authority(project, authority)?
-                    .gate_with_env_and_mode(unit, GateEnvironment::Local, mode)?,
-                GateEnvArg::Separate => {
-                    ata_runtime::open_separate_with_authority(project, authority)?
-                        .gate_with_env_and_mode(unit, GateEnvironment::Separate, mode)?
-                }
+            let (mut runtime, gate_env) = match env {
+                GateEnvArg::Local => (
+                    ata_runtime::open_with_authority(project, authority)?,
+                    GateEnvironment::Local,
+                ),
+                GateEnvArg::Separate => (
+                    ata_runtime::open_separate_with_authority(project, authority)?,
+                    GateEnvironment::Separate,
+                ),
             };
+            let resolved = resolve_units(&mut runtime, units)?;
+            let mut responses = Vec::with_capacity(resolved.len());
+            for unit in resolved {
+                responses.push(runtime.gate_with_env_and_mode(unit, gate_env, mode)?);
+            }
             output.emit(
-                || response::gate(&response),
                 || {
-                    show_gate(
-                        &response.event,
-                        Some(&response.source),
-                        Some(&response.tool),
-                        response.comparison.as_ref(),
-                        Some(response.comparison_in_force),
-                        response.errors_checked_by_kind_only,
-                        Some((
-                            response.outputs_matched,
-                            response.outputs_total,
-                            response.outputs_not_run,
-                        )),
-                        Some(&response.independence),
-                        Some(response.mode),
-                        Some(response.defaults),
-                        verbose || strict,
-                    );
-                    if let Some(report) = &response.comparison {
-                        show_comparison(report);
+                    if explicit_single {
+                        response::gate(&responses[0])
+                    } else {
+                        let items: Vec<_> = responses.iter().map(response::gate).collect();
+                        json!({ "units": items })
+                    }
+                },
+                || {
+                    let all_passed = responses.iter().all(|response| response.event.passed);
+                    for response in &responses {
+                        show_gate(
+                            &response.event,
+                            Some(&response.source),
+                            Some(&response.tool),
+                            response.comparison.as_ref(),
+                            Some(response.comparison_in_force),
+                            response.errors_checked_by_kind_only,
+                            Some((
+                                response.outputs_matched,
+                                response.outputs_total,
+                                response.outputs_not_run,
+                            )),
+                            Some(&response.independence),
+                            Some(response.mode),
+                            Some(response.defaults),
+                            verbose || strict,
+                        );
+                        if let Some(report) = &response.comparison {
+                            show_comparison(report);
+                        }
+                        if !response.event.passed {
+                            println!("Next: {}", gate_next_hint(&response.event));
+                        }
+                    }
+                    if all_passed {
+                        println!("Next: ata confidence");
                     }
                 },
             );
-            return Ok(response.event.passed);
+            return Ok(responses.iter().all(|response| response.event.passed));
         }
         Command::Status { unit } => {
             let response = ata_runtime::open_with_authority(project, authority)?
@@ -458,6 +619,9 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                             println!("  Unauthenticated decision for {proposal:?}");
                         }
                     }
+                    if let Some(hint) = status_next_hint(&response.units) {
+                        println!("Next: {hint}");
+                    }
                 },
             );
         }
@@ -469,15 +633,6 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || response::confidence(&response),
                 || show_confidence(&response),
             );
-        }
-        Command::Context { unit } => {
-            let envelope = ata_runtime::open_with_authority(project, authority)?
-                .context(UnitRequest { unit })?;
-            if json {
-                println!("{}", canonical(envelope));
-            } else {
-                write_context(&mut io::stdout().lock(), &envelope).map_err(io_failure)?;
-            }
         }
         Command::Migrate {
             unit,
@@ -501,6 +656,99 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         Command::Fuzzer { name } => return fuzzer::run(name),
     }
     Ok(true)
+}
+
+fn resolve_units(
+    runtime: &mut ata_runtime::Runtime,
+    units: Vec<String>,
+) -> Result<Vec<String>, ApiError> {
+    if !units.is_empty() {
+        return Ok(units);
+    }
+    let status = runtime.api().status(StatusRequest { unit: None })?;
+    let supported: Vec<String> = status
+        .units
+        .into_iter()
+        .filter(|entry| entry.status != UnitStatus::NotSupported)
+        .map(|entry| entry.unit)
+        .collect();
+    if supported.is_empty() {
+        return Err(invalid_request(
+            "no supported discovered units; run `ata discover` or `ata record` first",
+        ));
+    }
+    Ok(supported)
+}
+
+fn gate_next_hint(event: &GateEvent) -> String {
+    if event.passed {
+        return "ata confidence".into();
+    }
+    let has = |needle: &str| event.reasons.iter().any(|r| r.contains(needle));
+    if has("insufficient unspent sealed") {
+        format!("ata seal {}", event.unit)
+    } else if has("requires --env separate") {
+        format!("ata gate {} --env separate", event.unit)
+    } else if has("trusted reproduce event") || has("reproduce event") {
+        format!("ata reproduce {}", event.unit)
+    } else if has("unauthenticated") || has("authority") {
+        "ata recover".into()
+    } else if has("stale original revision")
+        || has("does not reproduce the baseline")
+        || has("no trusted baseline")
+        || has("stale baseline")
+    {
+        format!("ata record {}", event.unit)
+    } else if has("policy")
+        || has("checker")
+        || has("check \"")
+        || has("copy_scan")
+        || has("copy scan")
+    {
+        format!(
+            "ata propose {} --policy <POLICY_FILE> --reason \"...\"",
+            event.unit
+        )
+    } else {
+        format!(
+            "fix the target, check with ata compare {}, then re-run ata gate {}",
+            event.unit, event.unit
+        )
+    }
+}
+
+fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
+    if units.is_empty() {
+        return Some("ata record");
+    }
+    let mut any_supported = false;
+    let mut any_discovered = false;
+    let mut any_recorded = false;
+    for entry in units {
+        match entry.status {
+            UnitStatus::NotSupported => {}
+            UnitStatus::Discovered => {
+                any_supported = true;
+                any_discovered = true;
+            }
+            UnitStatus::Recorded => {
+                any_supported = true;
+                any_recorded = true;
+            }
+            UnitStatus::Verified => {
+                any_supported = true;
+            }
+        }
+    }
+    if !any_supported {
+        None
+    } else if any_discovered {
+        Some("ata record")
+    } else if any_recorded {
+        Some("ata gate")
+    } else {
+        Some("ata confidence")
+    }
 }
 
 fn show_seal_summary(report: &ata_runtime::SealUnitReport, target_count: usize) {
@@ -658,7 +906,8 @@ fn write_init(
     writeln!(
         out,
         "To override defaults for a unit, submit a contract or policy with `ata propose` and approve it with `ata decide`."
-    )
+    )?;
+    writeln!(out, "Next: ata record")
 }
 
 fn write_error_tiers(out: &mut impl Write, report: &CompareReport) -> io::Result<()> {
@@ -1075,7 +1324,7 @@ fn decide(
     approve: bool,
     input: &io::Stdin,
     prompt: &mut impl Write,
-) -> Result<ata_types::api::DecideResponse, ApiError> {
+) -> Result<(ata_types::api::DecideResponse, Proposal), ApiError> {
     let reviewed = api.proposal(ProposalRequest { proposal })?;
     show_proposal(prompt, &reviewed.proposal).map_err(io_failure)?;
     for line in &reviewed.review {
@@ -1091,11 +1340,12 @@ fn decide(
             "proposal id did not match; no decision recorded",
         ));
     }
-    api.decide(DecideRequest {
-        proposal: reviewed.proposal.id,
+    let response = api.decide(DecideRequest {
+        proposal: reviewed.proposal.id.clone(),
         proposal_digest: reviewed.proposal_digest,
         approve,
-    })
+    })?;
+    Ok((response, reviewed.proposal))
 }
 
 fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
@@ -1496,5 +1746,71 @@ mod tests {
         );
         assert!(text.contains("failing points: 1 message"), "{text}");
         assert!(text.contains("failed only on error messages"), "{text}");
+    }
+
+    #[test]
+    fn gate_next_hint_covers_pass_human_blocks_and_code_mismatch() {
+        assert_eq!(gate_next_hint(&sample_gate(true, None)), "ata confidence");
+
+        let with_reason = |reason: &str| {
+            let mut gate = sample_gate(false, None);
+            gate.reasons = vec![reason.into()];
+            gate_next_hint(&gate)
+        };
+        assert_eq!(
+            with_reason("insufficient unspent sealed scenarios"),
+            "ata seal calc"
+        );
+        assert_eq!(
+            with_reason("gate policy requires --env separate"),
+            "ata gate calc --env separate"
+        );
+        assert_eq!(
+            with_reason(
+                "separate gate requires a trusted reproduce event matching the current baseline and original revision"
+            ),
+            "ata reproduce calc"
+        );
+        assert_eq!(
+            with_reason("historical baseline is unauthenticated; restore or adopt it instead"),
+            "ata recover"
+        );
+        assert_eq!(with_reason("stale original revision"), "ata record calc");
+        assert_eq!(
+            with_reason("check \"lint\" failed"),
+            "ata propose calc --policy <POLICY_FILE> --reason \"...\""
+        );
+        assert_eq!(
+            with_reason("mismatches outside the approved contract"),
+            "fix the target, check with ata compare calc, then re-run ata gate calc"
+        );
+    }
+
+    #[test]
+    fn status_next_hint_follows_unit_progress() {
+        assert_eq!(status_next_hint(&[]), Some("ata record"));
+
+        let entry = |status| StatusEntry {
+            unit: "u".into(),
+            source: "original".into(),
+            status,
+            reasons: Vec::new(),
+            unauthenticated_decisions: Vec::new(),
+            contract_digest: None,
+            policy_digest: None,
+        };
+        assert_eq!(status_next_hint(&[entry(UnitStatus::NotSupported)]), None);
+        assert_eq!(
+            status_next_hint(&[entry(UnitStatus::Discovered), entry(UnitStatus::Verified)]),
+            Some("ata record")
+        );
+        assert_eq!(
+            status_next_hint(&[entry(UnitStatus::Recorded), entry(UnitStatus::Verified)]),
+            Some("ata gate")
+        );
+        assert_eq!(
+            status_next_hint(&[entry(UnitStatus::Verified), entry(UnitStatus::NotSupported)]),
+            Some("ata confidence")
+        );
     }
 }

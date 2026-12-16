@@ -7,12 +7,53 @@ const AGENTS_DOC: &str = "https://github.com/ersn-dev/ata-protocol/blob/main/doc
 const ATA_HELP: &str = "\
 Workflow:
   ata init --tool TOOL [--target TARGET] --workspace DIR
-  ata discover          commit the unit ids the tool reports
-  ata record            record the original's baseline for each unit
-  ata migrate -- CMD    run an agent launcher per unit; each attempt is gated
+  ata record            discover units (if needed) and record baselines
+  # Connect your agent via ata-mcp, or run: ata migrate -- CMD
+  ata gate              reproduce baselines and attest verification checks
+  ata confidence        inspect the deterministic confidence summary
 
 Agents using ata, and tool authors: see
   https://github.com/ersn-dev/ata-protocol/blob/main/docs/agents.md";
+
+const ATA_HELP_TEMPLATE: &str = "\
+{before-help}{about-with-newline}
+{usage-heading} {usage}
+
+Setup & Recording:
+  init        Set up a migration session
+  discover    Discover and commit the unit ids
+  record      Record baselines (auto-discovers if needed)
+  seal        Generate and seal additional fuzzed scenarios
+
+Verification:
+  migrate     Run an agent launcher per unit, gating after each attempt
+  compare     Build and compare target with baseline (diagnostic)
+  reproduce   Reproduce a baseline on the original side
+  gate        Reproduce baseline and attest verification checks
+  status      Show migration status and reasons
+  confidence  Show deterministic confidence summary
+
+Review & Trust:
+  propose     Propose a migration contract or gate policy for review
+  decide      Interactively approve or reject a proposal
+  recover     Interactively authorize a new trusted history suffix
+  snapshot    Replace the session's pinned tool snapshot
+
+Inspection & Authoring:
+  show        Inspect recorded state, files, checkers, context, or proposals
+  scenarios   Author scenario pools
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --project <PROJECT>  Project root [default: .]
+      --json               Emit the result as canonical JSON
+  -h, --help               Print help (see a summary with '-h')
+  -V, --version            Print version
+
+Advanced:
+      --authority <AUTHORITY>  Local authority directory outside `.ata/` (overrides `ATA_AUTHORITY_DIR`)
+
+{after-help}";
 
 const MIGRATE_HELP: &str = "\
 Loop, per unit (until the gate passes or --attempts is used up):
@@ -110,6 +151,7 @@ pub(crate) fn parse() -> Args {
     name = "ata",
     version,
     about = "Migrate code with verified behavior",
+    help_template = ATA_HELP_TEMPLATE,
     after_long_help = ATA_HELP
 )]
 pub(crate) struct Args {
@@ -117,7 +159,7 @@ pub(crate) struct Args {
     #[arg(long, global = true, default_value = ".")]
     pub(crate) project: PathBuf,
     /// Local authority directory outside `.ata/` (overrides `ATA_AUTHORITY_DIR`).
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help_heading = "Advanced")]
     pub(crate) authority: Option<PathBuf>,
     /// Emit the result as canonical JSON.
     #[arg(long, global = true)]
@@ -130,6 +172,20 @@ pub(crate) struct Args {
 pub(crate) enum GateEnvArg {
     Local,
     Separate,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ShowCommand {
+    /// Show the recorded baseline set for a unit.
+    Baseline { unit: String },
+    /// List the target files of a unit in the target workspace.
+    Files { unit: String },
+    /// List the target's declared checker identities.
+    Checkers,
+    /// Build and show the agent context envelope for a unit.
+    Context { unit: String },
+    /// Show a proposal and its review details.
+    Proposal { proposal: String },
 }
 
 #[derive(Subcommand)]
@@ -153,42 +209,42 @@ pub(crate) enum Command {
         #[arg(long)]
         workspace: String,
         /// Do not snapshot the tool manifest and bound files into `.ata/objects`.
-        #[arg(long)]
+        #[arg(long, help_heading = "Advanced")]
         no_snapshot: bool,
     },
     /// Replace the session's pinned tool snapshot from the current manifest and bound files.
     Snapshot,
     /// Discover and commit the unit ids.
     Discover,
-    /// Record baselines, for all discovered units if none are specified. Replacements and
-    /// first publications after recovery are staged as proposals for `decide`.
+    /// Record baselines, for all discovered units if none are specified. Auto-discovers
+    /// when no units are discovered yet. Replacements and first publications after recovery
+    /// are staged as proposals for `decide`.
     Record {
         units: Vec<String>,
         /// Target number of fuzzed scenarios to seal per recorded unit (default 80).
-        #[arg(long, default_value_t = ata_runtime::DEFAULT_SEAL_COUNT)]
+        #[arg(long, default_value_t = ata_runtime::DEFAULT_SEAL_COUNT, help_heading = "Advanced")]
         seal_count: usize,
         /// Skip record-time fuzzing and sealing.
-        #[arg(long)]
+        #[arg(long, help_heading = "Advanced")]
         no_seal: bool,
     },
-    /// Generate and seal additional fuzzed scenarios for a recorded unit without re-recording.
+    /// Generate and seal additional fuzzed scenarios for recorded units without re-recording.
     Seal {
-        unit: String,
+        units: Vec<String>,
         /// Target number of fuzzed scenarios to add to the sealed pool (default 80).
         #[arg(long, default_value_t = ata_runtime::DEFAULT_SEAL_COUNT)]
         count: usize,
         /// Optional deterministic PRNG seed.
-        #[arg(long)]
+        #[arg(long, help_heading = "Advanced")]
         seed: Option<u64>,
     },
-    /// Show the recorded baseline set for a unit.
-    Baseline { unit: String },
-    /// List the target files of a unit in the target workspace.
-    Files { unit: String },
-    /// List the target's declared checker identities.
-    Checkers,
+    /// Inspect recorded state, files, checkers, context, or proposals.
+    Show {
+        #[command(subcommand)]
+        target: ShowCommand,
+    },
     /// Build the target and compare it with the recorded baseline; the result is not authoritative.
-    Compare { unit: String },
+    Compare { units: Vec<String> },
     /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.
     #[command(group(ArgGroup::new("document").required(true).args(["contract", "policy"])))]
     Propose {
@@ -203,8 +259,6 @@ pub(crate) enum Command {
         #[arg(long)]
         reason: String,
     },
-    /// Show a proposal and its review details.
-    Proposal { proposal: String },
     /// Interactively approve or reject a proposal.
     #[command(group(ArgGroup::new("decision").required(true).args(["approve", "reject"])))]
     Decide {
@@ -216,11 +270,11 @@ pub(crate) enum Command {
     },
     /// Interactively authorize a new trusted history suffix after authority was lost.
     Recover,
-    /// Reproduce a unit's baseline on the original side and sign the reproduction event.
-    Reproduce { unit: String },
-    /// Reproduce the baseline and attest whether all verification checks pass.
+    /// Reproduce baselines on the original side and sign the reproduction events.
+    Reproduce { units: Vec<String> },
+    /// Reproduce baselines and attest whether all verification checks pass.
     Gate {
-        unit: String,
+        units: Vec<String>,
         /// Gate execution environment (`local` stages target in a temp dir; `separate` runs without original sources).
         #[arg(long, value_enum, default_value_t = GateEnvArg::Local)]
         env: GateEnvArg,
@@ -235,8 +289,6 @@ pub(crate) enum Command {
     Status { unit: Option<String> },
     /// Show the deterministic v1 confidence summary derived from the latest gate evidence.
     Confidence { unit: Option<String> },
-    /// Build and show the agent context envelope for a unit.
-    Context { unit: String },
     /// Run an agent launcher to migrate one or all discovered units, gating each after every attempt.
     Migrate {
         unit: Option<String>,
@@ -251,17 +303,19 @@ pub(crate) enum Command {
         agent: Vec<OsString>,
     },
     /// Run a default tool operation (host command; reads the request on stdin).
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Operation(crate::operation::Operation),
     /// Author scenario pools.
     #[command(subcommand)]
     Scenarios(crate::scenarios::Scenarios),
     /// Run a shipped driver for a tool manifest (`["ata", "driver", <name>]`) on stdin/stdout.
+    #[command(hide = true)]
     Driver {
         #[command(subcommand)]
         name: crate::driver::Name,
     },
     /// Run a shipped fuzzer (`["ata", "fuzzer", <name>]`) on stdin/stdout.
+    #[command(hide = true)]
     Fuzzer {
         #[command(subcommand)]
         name: crate::fuzzer::Name,
