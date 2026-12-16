@@ -6,6 +6,7 @@ use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
 };
 use ata_types::scenario::{PointObservation, Scenario};
+use ata_types::state::{SnapshotFileEntry, TOOL_SNAPSHOT_SCHEMA, ToolSnapshot};
 
 fn validator(name: &str, text: &str) -> jsonschema::Validator {
     let schema = |text: &str| parse_strict(text).unwrap();
@@ -200,5 +201,120 @@ fn an_absent_error_message_is_not_an_assertable_location() {
             json!({"result": {"error": {"kind": "error", "message": ""}}})
         ))
         .is_ok()
+    );
+}
+
+#[test]
+fn agent_context_conformance_cases_match_schema() {
+    let schema = validator(
+        "agent-context",
+        include_str!("../../../schemas/agent-context.schema.json"),
+    );
+    let fixture = parse_strict(include_str!(
+        "../../../conformance/agent-context/cases.json"
+    ))
+    .unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let envelope = &case["envelope"];
+        assert!(
+            schema.is_valid(envelope),
+            "{name}: schema rejected envelope"
+        );
+        let canonical = canonical_json(envelope).unwrap();
+        assert_eq!(canonical, case["canonical"], "{name}: canonical");
+        assert_eq!(digest(&canonical), case["digest"], "{name}: digest");
+    }
+}
+
+#[test]
+fn tool_snapshot_reader_and_schema_agree() {
+    let schema = validator(
+        "tool-snapshot",
+        include_str!("../../../schemas/tool-snapshot.schema.json"),
+    );
+    let d1 = format!("sha256:{}", "a".repeat(64));
+    let d2 = format!("sha256:{}", "b".repeat(64));
+    let d3 = format!("sha256:{}", "c".repeat(64));
+    let snapshot = ToolSnapshot {
+        schema: TOOL_SNAPSHOT_SCHEMA.into(),
+        manifest: d1.clone(),
+        files: vec![
+            SnapshotFileEntry {
+                path: "../shared/driver.py".into(),
+                digest: d2.clone(),
+                executable: true,
+            },
+            SnapshotFileEntry {
+                path: ".hidden/config.json".into(),
+                digest: d3.clone(),
+                executable: false,
+            },
+            SnapshotFileEntry {
+                path: "bin/run.sh".into(),
+                digest: d2.clone(),
+                executable: true,
+            },
+        ],
+    };
+    let canonical = snapshot.to_canonical();
+    let value = parse_strict(&canonical).unwrap();
+    assert!(schema.is_valid(&value), "schema rejected valid snapshot");
+    assert_eq!(canonical.parse::<ToolSnapshot>().unwrap(), snapshot);
+
+    let empty_files = json!({
+        "schema": TOOL_SNAPSHOT_SCHEMA,
+        "manifest": d1,
+        "files": []
+    });
+    assert!(schema.is_valid(&empty_files));
+    assert!(
+        canonical_json(&empty_files)
+            .unwrap()
+            .parse::<ToolSnapshot>()
+            .is_ok()
+    );
+
+    for bad in [
+        json!({"schema": "urn:ata-protocol:schema:tool-snapshot:1", "manifest": d1, "files": []}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": "sha256:short", "files": []}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [], "extra": true}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": ".", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "./a.py", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a/./b.py", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a/.", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "/a.py", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a/", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a//b.py", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a\\b.py", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "C:a.py", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a\0b.py", "digest": d2, "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a.py", "digest": "bad", "executable": false}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a.py", "digest": d2}]}),
+        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a.py", "digest": d2, "executable": false, "extra": 1}]}),
+    ] {
+        let text = canonical_json(&bad).unwrap();
+        assert!(
+            text.parse::<ToolSnapshot>().is_err(),
+            "reader accepted {bad}"
+        );
+        assert!(!schema.is_valid(&bad), "schema accepted {bad}");
+    }
+
+    let unsorted = json!({
+        "schema": TOOL_SNAPSHOT_SCHEMA,
+        "manifest": d1,
+        "files": [
+            {"path": "b.py", "digest": d2, "executable": false},
+            {"path": "a.py", "digest": d3, "executable": false}
+        ]
+    });
+    assert!(
+        canonical_json(&unsorted)
+            .unwrap()
+            .parse::<ToolSnapshot>()
+            .is_err()
     );
 }

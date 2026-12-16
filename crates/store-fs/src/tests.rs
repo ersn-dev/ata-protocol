@@ -32,7 +32,14 @@ impl Workspace {
         self.store()
             .lock()
             .unwrap()
-            .initialize("test".into(), "target".into(), "migrated".into())
+            .initialize(SessionConfig {
+                tool: Some("test".into()),
+                manifest: None,
+                source: None,
+                target: "target".into(),
+                workspace: "migrated".into(),
+                snapshot: true,
+            })
             .unwrap()
     }
 }
@@ -45,10 +52,7 @@ impl Drop for Workspace {
 
 /// Staged object whose digest matches `text`.
 fn staged(text: &str) -> StagedObject {
-    StagedObject {
-        digest: digest(text),
-        text: text.into(),
-    }
+    StagedObject::text(digest(text), text.into())
 }
 
 /// One baseline publication whose object is `text`.
@@ -63,6 +67,7 @@ fn record(traces: &[(&str, &str)]) -> Event {
             .iter()
             .map(|(unit, text)| RecordEntry {
                 unit: (*unit).into(),
+                source: None,
                 baseline_digest: digest(text),
                 approval: None,
             })
@@ -309,10 +314,7 @@ fn a_modified_digest_named_object_is_not_read_or_overwritten() {
     assert_eq!(fs::read_to_string(path).unwrap(), "tampered");
 
     // A staged object whose digest disagrees with its contents is rejected as an invalid request.
-    let mismatched = StagedObject {
-        digest: digest("other"),
-        text: "actual".into(),
-    };
+    let mismatched = StagedObject::text(digest("other"), "actual".into());
     assert_eq!(
         tx.commit(publish("other"), vec![mismatched])
             .unwrap_err()
@@ -381,7 +383,14 @@ fn reinitializing_after_deleting_state_requires_removing_the_enrollment() {
         .store()
         .lock()
         .unwrap()
-        .initialize("test".into(), "target".into(), "migrated".into())
+        .initialize(SessionConfig {
+            tool: Some("test".into()),
+            manifest: None,
+            source: None,
+            target: "target".into(),
+            workspace: "migrated".into(),
+            snapshot: true,
+        })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidStateFile);
     assert!(err.message.contains(&local.enrollment), "{}", err.message);
@@ -437,7 +446,14 @@ fn altered_or_removed_session_cannot_bypass_enrollment_pin() {
         ws.store()
             .lock()
             .unwrap()
-            .initialize("test".into(), "target".into(), "migrated".into())
+            .initialize(SessionConfig {
+                tool: Some("test".into()),
+                manifest: None,
+                source: None,
+                target: "target".into(),
+                workspace: "migrated".into(),
+                snapshot: true,
+            })
             .unwrap_err()
             .code,
         ErrorCode::InvalidStateFile
@@ -591,4 +607,37 @@ fn private_artifacts_persist_outside_checkout_and_reject_invalid_keys() {
             "get_private accepted {bad:?}"
         );
     }
+}
+
+#[test]
+fn binary_objects_roundtrip_and_detect_tampering() {
+    let ws = Workspace::new();
+    ws.init();
+    let mut tx = ws.store().transaction().unwrap();
+    let payload: Vec<u8> = vec![0x00, 0xff, 0xfe, 0x80, 0x7f, b'a', b't', b'a'];
+    let expected = digest(&payload);
+    let event = Event::Snapshot(ata_types::state::SnapshotEvent {
+        at: AT.into(),
+        snapshot_digest: expected.clone(),
+        replaces: None,
+    });
+    tx.commit(
+        event,
+        vec![StagedObject::bytes(expected.clone(), payload.clone())],
+    )
+    .unwrap();
+    assert_eq!(
+        tx.object_bytes(expected.clone()).unwrap().as_deref(),
+        Some(payload.as_slice())
+    );
+    assert_eq!(
+        tx.object(expected.clone()).unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
+    let path = ws.path(&format!("objects/{}", &expected[7..]));
+    fs::write(&path, [0x01, 0x02]).unwrap();
+    assert_eq!(
+        tx.object_bytes(expected).unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
 }

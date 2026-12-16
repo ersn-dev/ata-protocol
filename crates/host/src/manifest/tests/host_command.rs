@@ -3,7 +3,10 @@
 
 use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, sync::Arc};
 
-use ata_types::json::serde_json::{Value as Json, json};
+use ata_types::{
+    json::serde_json::{Value as Json, json},
+    sides::DiscoveredUnit,
+};
 
 use super::super::PreparedOutput;
 use super::inc_fixture;
@@ -45,9 +48,15 @@ fn commands_named_ata_launch_the_host_executable_not_a_path_entry() {
     use_host(&mut tool, &host);
     assert_eq!(
         tool.0.discover(&json!({})).unwrap(),
-        json!({"units": ["inc"]})
+        vec![DiscoveredUnit {
+            id: "inc".into(),
+            source: "original".into(),
+        }]
     );
-    let command = tool.0.command(&tool.0.original, &json!({})).unwrap();
+    let command = tool
+        .0
+        .command(tool.0.source_driver("original").unwrap(), &json!({}))
+        .unwrap();
     assert_eq!(command.get_program(), host.as_os_str());
     assert_eq!(
         command.get_args().collect::<Vec<_>>(),
@@ -75,7 +84,9 @@ fn evidence_binds_the_host_identity_where_the_host_runs() {
         for tag in ["v1", "v2"] {
             fake_host(&host, tag);
             seen.push((
-                tool.0.original_revision(&root, b"pool").unwrap(),
+                tool.0
+                    .original_revision(&root, "original", b"pool")
+                    .unwrap(),
                 tool.0.target_revision(&workspace, &prepared).unwrap(),
                 tool.0.checkers().unwrap(),
             ));

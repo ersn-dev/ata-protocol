@@ -126,9 +126,13 @@ impl Fixture {
         .unwrap();
         kernel
             .init(InitRequest {
-                tool: name.into(),
+                tool: Some(name.into()),
+                manifest: None,
+                source: None,
                 target: TARGET.into(),
                 workspace: "migrated".into(),
+                snapshot: false,
+                initial_snapshot: None,
             })
             .unwrap();
         kernel.discover().unwrap();

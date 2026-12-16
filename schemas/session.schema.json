@@ -3,17 +3,40 @@
   "$id": "urn:ata-protocol:schema:session:1",
   "title": "ATA migration session",
   "type": "object",
-  "required": ["schema", "project_id", "tool", "target", "workspace"],
+  "required": ["schema", "project_id", "target", "workspace"],
+  "oneOf": [
+    {
+      "required": ["tool"],
+      "not": { "required": ["manifest"] }
+    },
+    {
+      "required": ["manifest"],
+      "not": { "required": ["tool"] }
+    }
+  ],
   "properties": {
     "schema": { "const": "urn:ata-protocol:schema:session:1" },
     "project_id": { "type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])" },
     "tool": {
-      "description": "The installed tool whose manifest serves both sides.",
+      "description": "The installed tool whose manifest serves both sides. Mutually exclusive with `manifest`.",
       "$ref": "#/$defs/name"
+    },
+    "manifest": {
+      "description": "Project-relative path to a manifest file used instead of an installed tool. Mutually exclusive with `tool`.",
+      "type": "string",
+      "pattern": "^(?:(?![.][.](?:/|(?![\\s\\S])))[^/\\\\:\u0000]+/)*(?![.][.](?![\\s\\S]))[^/\\\\:\u0000]+(?![\\s\\S])"
     },
     "target": {
       "description": "One of the target names the tool's manifest declares under `targets`.",
       "$ref": "#/$defs/name"
+    },
+    "source": {
+      "description": "Optional declared source pinned at `init` via `--source`; when set, only units of that source are supported in this session.",
+      "$ref": "#/$defs/name"
+    },
+    "snapshot": {
+      "description": "Whether ATA runs the tool from a kernel-owned snapshot in `.ata/objects` (defaults to `true`; `false` when initialized with `--no-snapshot`).",
+      "type": "boolean"
     },
     "workspace": {
       "type": "string",

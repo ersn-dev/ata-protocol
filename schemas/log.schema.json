@@ -8,7 +8,7 @@
     "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "prev_digest": { "type": ["string", "null"] },
     "event": {
-      "enum": ["discover", "record", "propose", "approve", "reject", "gate", "recover"]
+      "enum": ["discover", "record", "propose", "approve", "reject", "gate", "recover", "snapshot"]
     },
     "sig": { "type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}(?![\\s\\S])" }
   },
@@ -21,10 +21,12 @@
     { "$ref": "#/$defs/propose" },
     { "$ref": "#/$defs/decision" },
     { "$ref": "#/$defs/gate" },
-    { "$ref": "#/$defs/recover" }
+    { "$ref": "#/$defs/recover" },
+    { "$ref": "#/$defs/snapshot" }
   ],
   "unevaluatedProperties": false,
   "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])" },
     "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])" },
     "proposalId": { "type": "string", "pattern": "^p-[1-9][0-9]*(?![\\s\\S])" },
     "time": { "type": "string", "format": "date-time", "pattern": "(?:[Zz]|[+]00:00)(?![\\s\\S])" },
@@ -34,7 +36,22 @@
         "event": { "const": "discover" },
         "at": { "$ref": "#/$defs/time" },
         "units": {
-          "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "oneOf": [
+              { "type": "string", "minLength": 1 },
+              {
+                "type": "object",
+                "required": ["id", "source"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "source": { "$ref": "#/$defs/name" }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
         }
       }
     },
@@ -51,6 +68,7 @@
             "required": ["unit", "baseline_digest"],
             "properties": {
               "unit": { "type": "string" },
+              "source": { "$ref": "#/$defs/name" },
               "baseline_digest": { "$ref": "#/$defs/digest" },
               "approval": { "$ref": "#/$defs/proposalId" }
             },
@@ -191,6 +209,17 @@
         "reason": { "enum": ["unknown-key", "rollback", "fork"] },
         "replaces": {
           "oneOf": [{ "type": "null" }, { "$ref": "urn:ata-protocol:schema:head:0" }]
+        }
+      }
+    },
+    "snapshot": {
+      "required": ["at", "snapshot_digest", "replaces"],
+      "properties": {
+        "event": { "const": "snapshot" },
+        "at": { "$ref": "#/$defs/time" },
+        "snapshot_digest": { "$ref": "#/$defs/digest" },
+        "replaces": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/digest" }]
         }
       }
     }

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ata-protocol:schema:tool-snapshot:0",
+  "title": "ATA tool snapshot descriptor",
+  "type": "object",
+  "required": ["schema", "manifest", "files"],
+  "properties": {
+    "schema": { "const": "urn:ata-protocol:schema:tool-snapshot:0" },
+    "manifest": {
+      "description": "Content digest of the raw manifest bytes stored in `.ata/objects`.",
+      "$ref": "#/$defs/digest"
+    },
+    "files": {
+      "description": "Every file bound by the manifest, sorted and unique by `path`.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/file" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "snapshotPath": {
+      "type": "string",
+      "pattern": "^(?:(?![.]/)[^/\\\\:\u0000]+/)*(?![.](?![\\s\\S]))[^/\\\\:\u0000]+(?![\\s\\S])"
+    },
+    "file": {
+      "type": "object",
+      "required": ["path", "digest", "executable"],
+      "properties": {
+        "path": { "$ref": "#/$defs/snapshotPath" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "executable": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

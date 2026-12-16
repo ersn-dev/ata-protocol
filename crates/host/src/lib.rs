@@ -49,9 +49,10 @@ use ata_types::{
     json::serde_json::{self, Value as Json},
     scenario::{ExecutionReply, Scenario},
     sides::{
-        CheckerRequest, ComponentIdentity, EvidenceItem, OriginalSide, Recording, SideError,
-        SideIdentity, TargetSide,
+        CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, OriginalSide, Recording,
+        SideError, SideIdentity, TargetSide,
     },
+    state::{StagedObject, ToolSnapshot},
 };
 
 use crate::{
@@ -109,18 +110,42 @@ struct Prepared {
 
 impl Tool {
     /// Read a manifest at an installed path, validate its name and resolve its target: `None`
-    /// selects the only declared target; a named target must be declared and accept the
-    /// manifest's source. ATA never interprets source or target names.
+    /// selects the only declared target; a named target must be declared and accept at least
+    /// one declared source. ATA never interprets source or target names.
     pub fn load(path: PathBuf, name: String, target: Option<&str>) -> Result<Self, SideError> {
         let path = std::path::absolute(path).map_err(|err| failure(err.to_string()))?;
-        let manifest = Manifest::read(path.clone(), &name, target)
+        let manifest = Manifest::read(path.clone(), Some(&name), target)
             .map_err(|err| failure(format!("{}: {err}", path.display())))?;
         Ok(Self(Arc::new(manifest)))
     }
 
-    /// The manifest's source name.
-    pub fn source_name(&self) -> &str {
-        &self.0.source_name
+    /// Read a manifest at an explicit path (`--manifest`), accepting its declared `name` without
+    /// matching an installed directory name.
+    pub fn load_manifest(path: PathBuf, target: Option<&str>) -> Result<Self, SideError> {
+        let path = std::path::absolute(path).map_err(|err| failure(err.to_string()))?;
+        let manifest = Manifest::read(path.clone(), None, target)
+            .map_err(|err| failure(format!("{}: {err}", path.display())))?;
+        Ok(Self(Arc::new(manifest)))
+    }
+
+    /// The manifest's declared tool name.
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    /// All source names declared in the manifest, in sorted order.
+    pub fn source_names(&self) -> Vec<String> {
+        self.0.sources.keys().cloned().collect()
+    }
+
+    /// Whether the manifest declares the given source name.
+    pub fn has_source(&self, source: &str) -> bool {
+        self.0.sources.contains_key(source)
+    }
+
+    /// Whether the resolved target accepts the given source name.
+    pub fn accepts_source(&self, source: &str) -> bool {
+        self.0.accepted_sources.contains_key(source)
     }
 
     /// The resolved target name.
@@ -128,9 +153,14 @@ impl Tool {
         &self.0.target_name
     }
 
-    /// Optional comparison settings declared for the resolved source × target combination.
-    pub fn compare(&self) -> Option<CompareSettings> {
-        self.0.compare
+    /// Optional comparison settings declared for the given source × resolved target combination.
+    pub fn compare_for(&self, source: &str) -> Option<CompareSettings> {
+        self.0.accepted_sources.get(source).copied().flatten()
+    }
+
+    /// Capture the manifest and all its bound files as a content-addressed tool snapshot.
+    pub fn capture_snapshot(&self) -> Result<(ToolSnapshot, Vec<StagedObject>), SideError> {
+        self.0.capture_snapshot().map_err(failure)
     }
 
     /// Bind the manifest's source driver to the session as the original side.
@@ -175,31 +205,25 @@ impl ToolSession {
 }
 
 impl OriginalSide for ToolOriginal {
-    fn identity(&self) -> SideIdentity {
-        identity(&self.manifest, &self.manifest.source_name, Vec::new())
+    fn identity_for(&self, source: &str) -> SideIdentity {
+        identity(&self.manifest, source, Vec::new())
     }
 
-    fn discover(&mut self) -> Result<Vec<String>, SideError> {
+    fn discover(&mut self) -> Result<Vec<DiscoveredUnit>, SideError> {
         let session = self.session.operation_input().map_err(failure)?;
-        let reply = self.manifest.discover(&session).map_err(failure)?;
-        Ok(reply["units"]
-            .as_array()
-            .expect("validated unit list")
-            .iter()
-            .map(|unit| unit.as_str().expect("validated unit id").to_owned())
-            .collect())
+        self.manifest.discover(&session).map_err(failure)
     }
 
-    fn revision(&mut self, unit: String) -> Result<String, SideError> {
+    fn revision(&mut self, unit: String, source: String) -> Result<String, SideError> {
         self.manifest.ensure_current().map_err(failure)?;
         let path = self.manifest.pool(&unit).map_err(failure)?;
         let pool = json::read(&path).map_err(failure)?;
         self.manifest
-            .original_revision(&self.session.root, &pool)
+            .original_revision(&self.session.root, &source, &pool)
             .map_err(failure)
     }
 
-    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, SideError> {
+    fn record(&mut self, units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
         self.manifest.ensure_current().map_err(failure)?;
         units
             .into_iter()
@@ -209,14 +233,14 @@ impl OriginalSide for ToolOriginal {
 }
 
 impl ToolOriginal {
-    fn record_unit(&self, unit: String) -> Result<Recording, String> {
-        let pool = self.manifest.pool(&unit)?;
+    fn record_unit(&self, unit: DiscoveredUnit) -> Result<Recording, String> {
+        let pool = self.manifest.pool(&unit.id)?;
         let bytes = json::read(&pool)?;
         let revision = self
             .manifest
-            .original_revision(&self.session.root, &bytes)?;
+            .original_revision(&self.session.root, &unit.source, &bytes)?;
         let scenarios = read_pool(&bytes).map_err(|err| format!("{}: {err}", pool.display()))?;
-        let original = &self.manifest.original;
+        let original = self.manifest.source_driver(&unit.source)?;
         let reply = execute(
             &self.manifest,
             original,
@@ -226,7 +250,8 @@ impl ToolOriginal {
             &scenarios,
         )?;
         Ok(Recording {
-            unit,
+            unit: unit.id,
+            source: unit.source,
             revision,
             scenarios,
             reply,
@@ -287,8 +312,16 @@ impl TargetSide for ToolTarget {
         self.manifest.checkers().map_err(failure)
     }
 
-    fn default_compare(&self) -> Option<CompareSettings> {
-        self.manifest.compare
+    fn accepts_source(&self, source: &str) -> bool {
+        self.manifest.accepted_sources.contains_key(source)
+    }
+
+    fn default_compare(&self, source: &str) -> Option<CompareSettings> {
+        self.manifest
+            .accepted_sources
+            .get(source)
+            .copied()
+            .flatten()
     }
 
     fn run_check(

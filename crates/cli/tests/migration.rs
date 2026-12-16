@@ -69,7 +69,8 @@ impl Fixture {
 
     fn files(&self) -> PathBuf {
         let discovered = self.json(&["discover"], 0);
-        assert_eq!(discovered["units"][0], "inc");
+        assert_eq!(discovered["units"][0]["id"], "inc");
+        assert_eq!(discovered["units"][0]["source"], "original");
         let recorded = self.json(&["record"], 0);
         assert_eq!(recorded["recorded"][0]["unit"], "inc");
         let response = self.json(&["files", "inc"], 0);
@@ -380,6 +381,25 @@ fn checkers_command_lists_empty_and_declared_checkers() {
         }
     });
     fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
+
+    // Because init snapshots the tool by default, editing the source manifest changes nothing
+    // until the user explicitly replaces the snapshot on the local channel.
+    let still_empty = fixture.json(&["checkers"], 0);
+    assert_eq!(still_empty["checkers"].as_array().unwrap().len(), 0);
+
+    let replaced = fixture.json(&["snapshot"], 0);
+    assert!(
+        replaced["replaces"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+    assert!(
+        replaced["snapshot_digest"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
 
     let json = fixture.json(&["checkers"], 0);
     let checkers = json["checkers"].as_array().unwrap();

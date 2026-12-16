@@ -51,34 +51,41 @@ own in any language; each reads one JSON request on stdin and writes one JSON re
 | `schema`, `name`, `version` | `"urn:ata-protocol:schema:manifest:0"`, a lowercase name, any version string |
 | `operations.discover` | Required: the default `{"mode": "default", "command": ["ata", "operation", "discover"]}`, or your own `{"mode": "own", "command": [...]}`; optional `slots` configure the command |
 | `operations.context` | Optional, see step 6 |
-| `sources.<S>.driver` | Required, exactly one source: the name `S` and the driver that executes the original's scenarios |
+| `sources.<S>.driver` | Required, one or more sources: the environment name `S` (runtime + driver, never interpreted by ATA) and the driver that executes that source's scenarios |
 | `targets.<R>.prepare` | Required per target: the `prepare` operation, same shape as `discover` (`"prepare"` in the default command) |
 | `targets.<R>.driver` | Required per target: the driver that executes the target's scenarios |
 | `targets.<R>.checkers` | Optional: extra checks a gate policy can require |
 | `targets.<R>.files`, `targets.<R>.lock_files` | Optional: bindings only this target uses; a key must not repeat a top-level key |
-| `targets.<R>.sources` | Optional: the sources this target accepts, each `{}` or `{"compare": …}`; omitted, every declared source |
-| `targets.<R>.sources.<S>.compare` | Optional: comparison flags (`key_order`, `messages`, `error_native`) for that source × target combination; exact (`true`) when omitted, overridden per unit by a contract |
+| `targets.<R>.sources` | Optional: accepted source names, each `{}` or `{"compare": …}`; omitted, every declared source (`ata init` refuses a target that accepts none of the declared sources) |
+| `targets.<R>.sources.<S>.compare` | Optional: comparison flags (`key_order`, `messages`, `error_native`) for that source × target combination, applied per unit through `(unit.source, session.target)`; exact (`true`) when omitted, overridden per unit by a contract |
 | `files`, `lock_files` | Every shared file that affects execution or evidence, by binding name |
-| `scenario_pools` | Unit → binding name of its scenario pool |
+| `scenario_pools` | Unit → `{"pool": "<files-key>", "source": "<source>"}` (a bare binding name stays valid only when one source is declared) |
 | `original_files` | original source files that make up the baseline revision |
 
-A tool declares one source (the original side) and one or more targets (the migration targets it
-can build). `ata init --tool T --target R` selects the target `R`; without `--target`, the only
-declared target is used, and a tool with several targets refuses and names them. ATA never
-interprets these names, it only checks them against the manifest. A target's entries may use
-top-level bindings and its own; a top-level entry, including the source's driver, uses top-level
+A tool declares one or more sources (environments on the original side, not languages) and one or
+more targets (the migration targets it can build). `ata init` accepts either `--tool T` or
+`--manifest <path>` (mutually exclusive), `--target R` (omitted when only one target is declared),
+optional `--source S` (pins the session to one source), and optional `--no-snapshot`. `ata init`
+refuses a target that accepts none of the declared sources. ATA never interprets source or target
+names; it only checks them against the manifest. Units with a source other than `--source` or a
+source not accepted by the selected target show as `"not-supported"` (`not supported in this session`
+/ `not supported by this target`) and are never recorded or gated. A target's entries may use
+top-level bindings and its own; a top-level entry, including a source's driver, uses top-level
 bindings only. The sections of targets that a session does not select take no part in it.
 
-The original driver's entry and the `files` and `lock_files` it uses, `original_files`, and
-the scenario pool are hashed into the baseline's revision. Editing one later makes the baseline
-stale and the gate fails until a new baseline is approved, which is how ATA notices that the
-measurement changed under the target. Every other `files` and `lock_files` entry, and the whole
-manifest, is hashed into the target's revision: the gate evidence records it, but a change there
-does not fail the gate unless it touches a checker that the gate policy pins.
+A unit's baseline binds its source's section (`sources.<S>` driver entry and the `files` and
+`lock_files` it uses), `original_files`, and the scenario pool; changing a unit's source or editing
+one of those inputs makes the baseline stale and fails the gate until a new baseline is approved.
+By default (unless `--no-snapshot` is passed), `ata init` snapshots the manifest and every file it
+binds into `.ata/objects` and pins its digest in the signed log; operations, drivers, and checkers
+run from the snapshot until the user replaces it with `ata snapshot`. Under `--no-snapshot`, live
+files run directly: target-side changes are recorded in the gate evidence without failing the gate
+unless they touch a checker that the gate policy pins.
 
 **Comparison per source × target combination.** By default, comparison is exact (`key_order`,
 `messages`, and `error_native` all `true`). A tool can set `targets.<R>.sources.<S>.compare`
-for a source × target combination; an approved migration contract overrides it per unit:
+for a source × target combination (applied per unit through `(unit.source, session.target)`); an
+approved migration contract overrides it per unit:
 
 ```json
 "targets": {
@@ -101,7 +108,9 @@ wrong error categories fail the gate without per-unit contract approvals.
 
 ### 3. `discover` and `prepare`
 
-The default `discover` replies with the units of `scenario_pools`. The default `prepare` binds
+The default `discover` replies with the units of `scenario_pools`, returning
+`{"id": "<unit>", "source": "<source>"}` objects (a bare unit ID stays valid only when one source
+is declared). The default `prepare` binds
 the target files you list in its `slots.artifacts`, paths relative to the target workspace; list
 the files the target driver runs, so the gate binds them. For a compiled target, add a
 `slots.build` argument vector: it runs in the workspace before the artifacts are bound, and
@@ -124,8 +133,8 @@ declared target name chosen at `ata init`, plus the entry's `slots`; `prepare` a
 `unit`.
 
 ```python
-# discover.py: reply with the units, or refuse explicitly
-print(json.dumps({"ok": {"units": ["calc", "calc-hidden"]}}))
+# discover.py: reply with units ({"id", "source"}, or bare IDs when one source is declared), or refuse explicitly
+print(json.dumps({"ok": {"units": [{"id": "calc", "source": "python"}, {"id": "calc-hidden", "source": "python"}]}}))
 
 # prepare.py: build or locate the target under session.workspace and name its files
 print(json.dumps({"ok": {"artifacts": {"target": "calc/calc.py"}}}))
@@ -279,14 +288,30 @@ None of these can approve a migration contract, mark a unit verified, or overrid
 ### 7. Install and bind
 
 ```sh
+# Option A: installed tool (or ATA_TOOL_PATH)
 export ATA_TOOL_PATH=/path/to/my-tool          # or install under ~/.config/ata/tools/my-tool/
 ata init --tool my-tool --target go --workspace migrated   # --target may be omitted for a single target
+
+# Option B: project-relative manifest directly (no ATA_TOOL_PATH, mutually exclusive with --tool)
+ata init --manifest tool/ata-tool.json --target go [--source python] [--no-snapshot] --workspace migrated
+
 ata discover && ata record
 ```
 
-`ATA_TOOL_PATH` may name a tool directory directly or a directory of tools. `--target` names a
-target declared in `targets`; your operations receive it as `session.target`, resolved even when
-you omit the flag.
+`ATA_TOOL_PATH` may name a tool directory directly or a directory of tools. `--manifest <path>`
+initializes a session from a project-relative manifest path without `ATA_TOOL_PATH`; the session
+records `tool` or `manifest`, and `ata-mcp` resolves the tool directly from the session. `--target`
+names a target declared in `targets` (your operations receive it as `session.target`, resolved even
+when omitted; `ata init` refuses a target that accepts none of the declared sources). `--source`
+pins the session to one source so units from other sources appear as `"not-supported"` and are
+never recorded or gated.
+
+By default (for both `--tool` and `--manifest`), `ata init` copies the manifest and every file it
+binds into `.ata/objects` (content-addressed) and pins that snapshot digest in the signed log;
+operations, drivers, and checkers run from the snapshot. To replace the snapshot after editing a
+tool, run `ata snapshot` locally (it is a user-channel command only and is never exposed by
+`ata-mcp`). Pass `--no-snapshot` to run the tool directly from its live files on disk
+(`"snapshot": false` in the session).
 
 ## Tools in this repository
 

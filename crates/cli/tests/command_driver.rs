@@ -163,7 +163,10 @@ fn command_driver_gates_a_program_port() {
     let fixture = Fixture::new();
     fixture.target(ORIGINAL);
     fixture.ata(&["init", "--tool", "greet", "--workspace", "migrated"], 0);
-    assert_eq!(fixture.ata(&["discover"], 0)["units"], json!(["greet"]));
+    assert_eq!(
+        fixture.ata(&["discover"], 0)["units"],
+        json!([{"id": "greet", "source": "python"}])
+    );
     assert_eq!(fixture.ata(&["record"], 0)["recorded"][0]["unit"], "greet");
 
     let gate = fixture.ata(&["gate", "greet"], 0);

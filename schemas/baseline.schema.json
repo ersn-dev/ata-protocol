@@ -8,6 +8,11 @@
   "properties": {
     "schema": { "const": "urn:ata-protocol:schema:baseline:1" },
     "unit": { "type": "string", "minLength": 1 },
+    "source": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])",
+      "$comment": "The unit's declared source runtime; a changed source makes the baseline stale."
+    },
     "revision": { "type": "string", "$comment": "The original side's opaque revision of everything the recording depends on." },
     "scenarios": {
       "type": "array",

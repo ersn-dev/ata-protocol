@@ -38,6 +38,34 @@
       "rejected_by": "schema"
     },
     {
+      "name": "manifest session with snapshot",
+      "format": "session",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"manifest\":\"tools/local/ata-tool.json\",\"target\":\"fake-dst\",\"snapshot\":true,\"workspace\":\"migrated\"}",
+      "valid": true,
+      "canonical": "{\"manifest\":\"tools/local/ata-tool.json\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"snapshot\":true,\"target\":\"fake-dst\",\"workspace\":\"migrated\"}"
+    },
+    {
+      "name": "session with source pin and no-snapshot",
+      "format": "session",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"tool\":\"fake\",\"target\":\"fake-dst\",\"source\":\"python\",\"snapshot\":false,\"workspace\":\"migrated\"}",
+      "valid": true,
+      "canonical": "{\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"snapshot\":false,\"source\":\"python\",\"target\":\"fake-dst\",\"tool\":\"fake\",\"workspace\":\"migrated\"}"
+    },
+    {
+      "name": "session with both tool and manifest",
+      "format": "session",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"tool\":\"fake\",\"manifest\":\"tools/local/ata-tool.json\",\"target\":\"fake-dst\",\"workspace\":\"migrated\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "session with neither tool nor manifest",
+      "format": "session",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"target\":\"fake-dst\",\"workspace\":\"migrated\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
       "name": "head",
       "format": "head",
       "input": "{\"digest\":\"sha256:a4f40db9b4c43aadc4e756b6ed5c02f29dd6e0406577e5dd25f09e4c29df07cd\",\"seq\":5}",
@@ -232,6 +260,48 @@
       "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"lost\",\"replaces\":null,\"seq\":2,\"sig\":\"hmac-sha256:9ffc9f55caac086080639598dcf4dcdf28e0a80632da21d8c24aab1c14341401\"}",
       "valid": false,
       "rejected_by": "schema"
+    },
+    {
+      "name": "discover with per-unit sources",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev_digest\":null,\"seq\":1,\"sig\":\"hmac-sha256:f9c9e5d5b74a5e2e5077183a15d755aedbb0cd41536d327d04a874df1dc0ea53\",\"units\":[{\"id\":\"a\",\"source\":\"python\"},{\"id\":\"b\",\"source\":\"node\"}]}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev_digest\":null,\"seq\":1,\"sig\":\"hmac-sha256:f9c9e5d5b74a5e2e5077183a15d755aedbb0cd41536d327d04a874df1dc0ea53\",\"units\":[{\"id\":\"a\",\"source\":\"python\"},{\"id\":\"b\",\"source\":\"node\"}]}"
+    },
+    {
+      "name": "record with source",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"source\":\"python\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:0e95abb9c45ba23288a8c444131b0765ffc33c20faafda5a95adeeb24314207d\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"source\":\"python\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:0e95abb9c45ba23288a8c444131b0765ffc33c20faafda5a95adeeb24314207d\"}"
+    },
+    {
+      "name": "initial snapshot",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"snapshot\",\"prev_digest\":null,\"replaces\":null,\"seq\":1,\"sig\":\"hmac-sha256:427bfe623f9c66117f60ff1032e9cda6958e698b238f8b86e59ddfee560a2b31\",\"snapshot_digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"snapshot\",\"prev_digest\":null,\"replaces\":null,\"seq\":1,\"sig\":\"hmac-sha256:427bfe623f9c66117f60ff1032e9cda6958e698b238f8b86e59ddfee560a2b31\",\"snapshot_digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+    },
+    {
+      "name": "snapshot replacement",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:13Z\",\"event\":\"snapshot\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"replaces\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"seq\":2,\"sig\":\"hmac-sha256:489ef8146626c730a10983c7f06c21c5002548d5e6c0524c46ef12f8b09c7d3c\",\"snapshot_digest\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:13Z\",\"event\":\"snapshot\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"replaces\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"seq\":2,\"sig\":\"hmac-sha256:489ef8146626c730a10983c7f06c21c5002548d5e6c0524c46ef12f8b09c7d3c\",\"snapshot_digest\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"
+    },
+    {
+      "name": "snapshot missing replaces",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"snapshot\",\"prev_digest\":null,\"seq\":1,\"sig\":\"hmac-sha256:427bfe623f9c66117f60ff1032e9cda6958e698b238f8b86e59ddfee560a2b31\",\"snapshot_digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "discover with duplicate unit id across sources",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev_digest\":null,\"seq\":1,\"sig\":\"hmac-sha256:f9c9e5d5b74a5e2e5077183a15d755aedbb0cd41536d327d04a874df1dc0ea53\",\"units\":[{\"id\":\"a\",\"source\":\"python\"},{\"id\":\"a\",\"source\":\"node\"}]}",
+      "valid": false,
+      "rejected_by": "reader"
     }
   ],
   "hmac": [

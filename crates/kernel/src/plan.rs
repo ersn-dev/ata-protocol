@@ -12,6 +12,7 @@ use crate::error;
 /// at least one scenario, no failures, and one usable observation per declared point.
 pub(super) fn build_baseline(
     unit: String,
+    source: String,
     revision: String,
     scenarios: Vec<Scenario>,
     reply: ExecutionReply,
@@ -67,6 +68,7 @@ pub(super) fn build_baseline(
     }
     Ok(BaselineSet {
         unit,
+        source: Some(source),
         revision,
         scenarios,
         observations,

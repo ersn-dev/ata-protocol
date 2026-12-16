@@ -24,6 +24,7 @@
         "session": {
           "tool": "inc-fixture",
           "target": "target",
+          "snapshot": true,
           "workspace": "migrated",
           "project_id": "$project_id",
           "schema": "urn:ata-protocol:schema:session:1"
@@ -38,7 +39,10 @@
       "exit": 0,
       "json": {
         "units": [
-          "inc"
+          {
+            "id": "inc",
+            "source": "original"
+          }
         ]
       }
     },

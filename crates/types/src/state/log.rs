@@ -17,6 +17,8 @@ pub enum Event {
     Reject(Decision),
     /// Gate result.
     Gate(GateEvent),
+    /// Tool snapshot pin or replacement.
+    Snapshot(SnapshotEvent),
     /// Start a new authenticated suffix after local authority was lost.
     Recover(RecoveryEvent),
 }
@@ -33,11 +35,12 @@ impl Event {
                 require(utc(&event.at), "invalid UTC time")?;
                 let mut units = BTreeSet::new();
                 require(
-                    event
-                        .units
-                        .iter()
-                        .all(|unit| !unit.is_empty() && units.insert(unit)),
-                    "discovered unit ids must be distinct and nonempty",
+                    event.units.iter().all(|unit| {
+                        !unit.id.is_empty()
+                            && (unit.source.is_empty() || is_name(&unit.source))
+                            && units.insert(&unit.id)
+                    }),
+                    "discovered unit ids must be distinct and nonempty with valid source names",
                 )
             }
             Self::Record(event) => {
@@ -48,6 +51,7 @@ impl Event {
                         && event.baselines.iter().all(|entry| {
                             is_digest(&entry.baseline_digest)
                                 && units.insert(&entry.unit)
+                                && entry.source.as_deref().is_none_or(is_name)
                                 && entry.approval.as_deref().is_none_or(proposal_id)
                         }),
                     "invalid or duplicate baseline publication",
@@ -60,6 +64,14 @@ impl Event {
                 require(utc(&d.at), "invalid UTC time")
             }
             Self::Gate(event) => event.validate(),
+            Self::Snapshot(event) => {
+                require(utc(&event.at), "invalid UTC time")?;
+                require(is_digest(&event.snapshot_digest), "invalid snapshot digest")?;
+                require(
+                    event.replaces.as_deref().is_none_or(is_digest),
+                    "invalid prior snapshot digest",
+                )
+            }
             Self::Recover(event) => {
                 require(utc(&event.at), "invalid UTC time")?;
                 if let Some(head) = &event.replaces {
@@ -126,6 +138,19 @@ impl RecoveryReason {
             Self::Fork => "unauthenticated history: log forked from the pinned head",
         }
     }
+}
+
+/// A tool snapshot pin or replacement recorded in the signed log.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotEvent {
+    /// RFC 3339 UTC time.
+    pub at: String,
+    /// Digest of the canonical `ToolSnapshot` descriptor in `.ata/objects`.
+    pub snapshot_digest: String,
+    /// Digest of the prior snapshot descriptor replaced, or null for the initial pin.
+    #[serde(deserialize_with = "nullable")]
+    pub replaces: Option<String>,
 }
 
 /// An authenticated boundary; earlier approvals and gates are permanently out of scope.

@@ -77,7 +77,7 @@ fn textkit_go_original_revision_is_invariant_to_target_combination_compare() {
         Tool::load(path.to_path_buf(), GO_TOOL.into(), Some("go"))
             .unwrap()
             .original(session.clone())
-            .revision(id.into())
+            .revision(id.into(), "python".into())
             .unwrap()
     };
     let target_rev = |path: &Path, id: &str| {
@@ -219,15 +219,23 @@ impl Install {
         .0;
         kernel
             .init(InitRequest {
-                tool: tool.into(),
+                tool: Some(tool.into()),
+                manifest: None,
+                source: None,
                 target: target.into(),
                 workspace: "migrated".into(),
+                snapshot: false,
+                initial_snapshot: None,
             })
             .unwrap();
-        assert_eq!(
-            kernel.discover().unwrap().units,
-            ["textkit", "textkit-hidden"]
-        );
+        let discovered: Vec<String> = kernel
+            .discover()
+            .unwrap()
+            .units
+            .into_iter()
+            .map(|u| u.id)
+            .collect();
+        assert_eq!(discovered, ["textkit", "textkit-hidden"]);
         kernel.record(RecordRequest { units: None }).unwrap();
         (kernel, workspace)
     }

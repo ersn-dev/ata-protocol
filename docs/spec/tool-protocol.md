@@ -23,7 +23,7 @@ This section is informative: it indexes, for tool authors, where a tool may use 
 
 | Point | Built in | Bring your own | Contract |
 | --- | --- | --- | --- |
-| Units | `ata operation discover`: the units of `scenario_pools` | `discover` command | §2.1, §3.3 |
+| Units | `ata operation discover`: the units of `scenario_pools` (with their sources) | `discover` command | §2.1, §3.3 |
 | Target build | `ata operation prepare`, configured by `slots.build`, `slots.artifacts` and `slots.target_artifact` | `prepare` command per target | §2.1, §3.3 |
 | Execution, each side | `ata driver command`: one program per scenario step (data-model §2.7) | driver in any language, `batch` or `sequence` | §4 |
 | Value conversion inside a driver | the driver's default codec | `value_codec` slot | §5.1 |
@@ -35,13 +35,15 @@ This section is informative: it indexes, for tool authors, where a tool may use 
 
 Fixed by ATA, never replaceable by a tool: the runner (§4.1), the hidden partition of scenarios, comparison and contract approval, the gate, and the evidence and history (state-and-trust).
 
-Reserved for a later version: several sources per manifest (§2.1). `x-` members, the driver's `x-env` and `x-` execution shapes included, are experimental (§2.3).
+`x-` members, the driver's `x-env` and `x-` execution shapes included, are experimental (§2.3).
 
 ---
 
 ## 2. Tool Manifest (ADR-018, ADR-025)
 
-The host uses a manifest selected through trusted user configuration. It must not automatically discover or execute manifests found inside a checkout and must execute only explicitly referenced commands.
+The host uses a manifest selected explicitly by the user at `init`: either an installed tool name (`--tool <name>`) or a project-relative manifest path (`--manifest <path>`), which are mutually exclusive. It must not automatically discover or execute manifests found inside a checkout and must execute only explicitly referenced commands.
+
+By default at `init`, the host snapshots the manifest and every file it references into `.ata/objects/` (storing raw file blobs and a canonical `urn:ata-protocol:schema:tool-snapshot:0` descriptor, recorded by a signed `snapshot` event in `.ata/log.jsonl`) and runs operations, drivers, and checkers from that kernel-owned snapshot. Passing `--no-snapshot` at `init` opts out and runs live files directly. Replacing the snapshot after `init` requires the local-only `ata snapshot` command (never exposed by `ata-mcp`).
 
 ### 2.1 Top-Level Members
 
@@ -51,14 +53,14 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
 | `operations` | Required `discover`; optional `context`; no other members, `x-` names included. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). `prepare` belongs to each target (below). |
-| `sources` | Required map from the source name the tool declares to that source's section (below); exactly one entry in this version. |
+| `sources` | Required map from each source name the tool declares to that source's section (below); at least one entry. |
 | `targets` | Required map from each target name the tool declares to that target's section (below); at least one entry. |
 | `original_files` | Optional map from binding names to project-relative paths of the original source files that make up the baseline revision. |
 | `files`, `lock_files` | Maps from binding names to paths, shared by every target. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
-| `scenario_pools` | Required map from unit identifiers to the `files` binding name of each unit's scenario pool. A unit that `discover` returns must have a pool here. |
+| `scenario_pools` | Required map from unit identifiers to either a bare `files` binding name (valid only when `sources` declares exactly one source) or `{"pool": "<files key>", "source": "<declared source>"}`. A unit that `discover` returns must have a pool here. |
 | `required_commands` | Named prerequisites, each with a `check` argument vector and expected `identity`. The check must exit successfully and its stdout must match `identity`, ignoring at most one final LF or CRLF. Use the exact same resolved executable for the check and subsequent calls. |
 
-**Sources:** a source section holds what one source runtime needs. Its one member is `driver`, a required driver entry with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields; it executes scenarios on the original. A source name matches the name pattern (Section 2.3) and is chosen by the tool; ATA never interprets it. A manifest declares exactly one source, whose driver records every unit; several sources, each unit's source runtime, and the sources a target accepts are reserved for a later version.
+**Sources:** a source section holds what one source runtime needs. Its one member is `driver`, a required driver entry with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) in addition to the shared component entry fields; it executes scenarios on the original. A source name matches the name pattern (Section 2.3) and is chosen by the tool; ATA never interprets it. A manifest declares one or more sources, and each unit selects one declared source whose driver records and reproduces its baseline.
 
 **Targets:** the top level holds what does not depend on the target, which is also all a baseline binds (Section 5.3); each `targets` entry holds what one target needs. A target name matches the name pattern (Section 2.3) and is chosen by the tool; ATA never interprets it. A target section has these members:
 
@@ -68,9 +70,9 @@ The host uses a manifest selected through trusted user configuration. It must no
 | `driver` | Required driver entry, as for a source, that executes scenarios on this target. |
 | `checkers` | Optional map of named component entries for additional checks on this target. A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `files`, `lock_files` | Optional maps from binding names to paths, bound only for this target. |
-| `sources` | Optional map from a declared source name to the section of that source × target combination, listing the sources this target accepts; omitted, it accepts every declared source. A key that names no declared source is refused, and `init` refuses a target that does not accept the manifest's source. A combination section has an optional `compare` member (same shape as `contract:1`'s `compare`: required `key_order` and `messages`, optional `error_native` defaulting to `true`) setting the default comparison for that combination when no approved unit contract is active; omitting `sources` or `compare` keeps the all-exact default. Target evidence binds it through the session's manifest view (Section 5.3). |
+| `sources` | Optional map from a declared source name to the section of that source × target combination, listing the sources this target accepts; omitted, it accepts every declared source. A key that names no declared source is refused, and `init` refuses a target that accepts none of the declared sources (or refuses `--source S` when the target does not accept `S`). Units whose source is not accepted by the session's target or `--source` pin remain visible with status `not-supported` and are never recorded or gated. A combination section has an optional `compare` member (same shape as `contract:1`'s `compare`: required `key_order` and `messages`, optional `error_native` defaulting to `true`) setting the default comparison for units of that `(unit.source, session.target)` combination when no approved unit contract is active; omitting `sources` or `compare` keeps the all-exact default. Target evidence binds it through the session's manifest view (Section 5.3). |
 
-- **Visible bindings:** an entry of a target section may name the top-level bindings and its own section's, never another target's. Top-level entries (`discover`, `context`, the source's driver, `scenario_pools`) name top-level bindings only.
+- **Visible bindings:** an entry of a target section may name the top-level bindings and its own section's, never another target's. Top-level entries (`discover`, `context`, every source's `driver`, `scenario_pools`) name top-level bindings only.
 - **No overlap:** a section's binding keys must not repeat a top-level key, and no member appears at both levels, so a section neither inherits nor overrides a top-level entry. Different targets may use the same key.
 - **Sharing between targets:** a file two targets use is bound at the top level. An entry two targets use (a driver, a checker, a `prepare`) is repeated in each section; over the same files it has the same component identity (Section 5.3), so a checker pinned in one target's session is the same checker in another's.
 
@@ -98,7 +100,7 @@ Component entries (a source's `driver`, and a target's `driver` and `checkers` e
 
 ### 2.4 Portable Paths, Process Launch, and Line Endings
 
-- **Direct execution:** Launch every argument vector directly without a shell or string interpolation. Run manifest commands with the manifest directory as their working directory.
+- **Direct execution:** Launch every argument vector directly without a shell or string interpolation. Run manifest commands with the manifest directory as their working directory. When tool snapshotting is active (the default), the host materializes the active snapshot from `.ata/objects/` into a kernel-owned directory and runs manifest operations, drivers, and checkers from that snapshot rather than from live checkout or installed files; `original_files` and `session.workspace` still resolve in the project checkout.
 - **Portable relative paths:** Paths in manifest `files` and `lock_files`, in command arguments that name bound files, in `prepare` artifacts (including the default `prepare`'s `slots.artifacts`), and any paths read from `slots` must be relative paths whose segments are nonempty, separated by a single `/`, and contain no `\`, `:` or NUL; no segment may be `.`.
   - `..` segments are allowed **only** in manifest paths and resolve lexically against the manifest directory.
   - Paths returned in tool replies must contain no `..` segments and must stay within their base directory.
@@ -121,7 +123,7 @@ An operation belongs to the protocol only when something outside the tool must i
 
 - **Framing:** Write one UTF-8 JSON object to stdin and close stdin; read one UTF-8 JSON object from stdout. Stderr is diagnostic only. The manifest schema version fixes the request and reply format.
 - **Request fields:** Requests carry `operation`, `session`, `slots` (the operation entry's `slots`, or `{}` if omitted, passed unchanged), and the selected `unit` when applicable (`prepare` requires `unit`).
-  - `session` contains absolute paths `root` (project root) and `workspace` (target workspace), plus `target`, the name of the session's target pinned at `init` ([State and Trust](state-and-trust.md)). The target is one the manifest declares, so every operation, `discover` included, may branch on it; target-specific analysis is legitimate.
+  - `session` contains absolute paths `root` (project root) and `workspace` (target workspace), `target` (the session's target pinned at `init`), and optional `source` when the session was pinned with `--source` ([State and Trust](state-and-trust.md)). Both `target` and any pinned `source` are declared by the manifest, so operations may branch on them; target-specific analysis is legitimate.
 - **Reply & failure rules:** Successful process exits return one validated `{"ok": ...}` or `{"error":{"code":"…","message":"…"}}` (for example, `build_failed`). Timeout, nonzero exit code, malformed JSON, or invalid reply payloads fail the operation immediately without fallback.
 
 ### 3.2 Composition Modes
@@ -139,13 +141,13 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
 
 | Operation | Requirement | Success Payload (`ok`) and Semantics |
 | --- | --- | --- |
-| `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. An IDL is a separate optional tool artifact (ADR-017). |
+| `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. Each entry is `{"id": "<unit>", "source": "<source>"}` naming a declared source in `sources`, or a bare string `<unit>` only when the manifest declares exactly one source. An IDL is a separate optional tool artifact (ADR-017). |
 | `prepare` | Required, per target | `{"artifacts":{...}}` mapping binding names to paths relative to `session.workspace`. Must name every prepared output used for execution or evidence; the map may be empty when the target runs in place and nothing is prepared, and then target evidence binds no workspace file. Optional `target_artifact` designates a key from `artifacts` for the target executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
 | `context` | Optional | A contribution to the ATA agent context envelope in the contribution shape below. |
 
 **Default operations:** the host commands that a `default` or `refine` entry names. Each replies like any operation command, refusing with an `error` reply.
 
-- **Default `discover`** (`ata operation discover`) returns the keys of the manifest's `scenario_pools`, reading the manifest from its working directory (the manifest directory). It returns the same units for every target.
+- **Default `discover`** (`ata operation discover`) returns the entries of the manifest's `scenario_pools` as `{"id", "source"}` objects (resolving a bare binding name to the manifest's sole declared source), reading the manifest from its working directory (the manifest directory). It returns the same units for every target.
 - **Default `prepare`** (`ata operation prepare`) reads its configuration from the request's `slots`, the `slots` of the session target's `prepare` entry, whose members are all optional and no others are allowed except `x-` extensions:
   - `build`: an argument vector run once per request with `session.workspace` as its working directory and no stdin. Its executable must be a bare name resolved as in Section 2.4; its arguments pass verbatim and may name workspace-relative paths. Its stdout and stderr are diagnostic. A failed start or nonzero exit refuses the operation with `build_failed`.
   - `artifacts`: the `artifacts` map to return, `{}` if omitted. An interpreted target that declares no `build` lists its source files here so that target evidence binds them.
@@ -232,7 +234,7 @@ A driver that implements a normative observation profile also reads the slots th
 
 ### 5.2 Session Scope
 
-A session binds one tool and one of its declared targets ([State and Trust](state-and-trust.md)). Composition is resolved per session from that tool's manifest: the top level plus the selected target's section; other targets' sections and bindings take no part in the session. Each instance receives only its own configuration and bindings. A driver reused across concurrent sessions must not share a process or mutable codec state between them. Session scope separates behavior, not privilege: it does not provide security isolation.
+A session binds one tool (either an installed `tool` name or a project-relative `manifest` path, mutually exclusive), one of its declared targets, an optional `source` pin (`--source`), and whether tool snapshotting is active (`snapshot`, default `true`; `false` under `--no-snapshot`) ([State and Trust](state-and-trust.md)). Composition is resolved per session from that tool's manifest (from the active kernel-owned snapshot when `snapshot` is `true`): the top level plus the selected target's section; other targets' sections and bindings take no part in the session. Each unit uses the `sources.<S>.driver` and `targets.<R>.sources.<S>.compare` of its own declared `source`. Each instance receives only its own configuration and bindings. A driver reused across concurrent sessions must not share a process or mutable codec state between them. Session scope separates behavior, not privilege: it does not provide security isolation.
 
 ### 5.3 Canonical Digests and Evidence Binding
 
@@ -248,7 +250,7 @@ A session binds one tool and one of its declared targets ([State and Trust](stat
   - A host upgrade therefore invalidates the baselines, target evidence and checker approvals that depend on the host, and leaves the others valid.
 - Bind evidence by side:
   - **Target evidence** binds the session's manifest view and **every** `files` and `lock_files` entry visible in it, not only those belonging to currently selected components, plus the prepared artifacts it used. The manifest view is the canonical manifest with `targets` reduced to the session target's entry; its digest is the `manifest` binding. The sections and bindings of other targets are not bound, so editing another target leaves this target's evidence valid.
-  - **A baseline** binds only original-side inputs: the original driver entry (the source's `driver`) as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, and the scenario pool. It never binds the manifest digest or any target section or its bindings, so editing target-side configuration or adding another target leaves a recorded baseline valid ([State and Trust](state-and-trust.md)). The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
+  - **A baseline** binds only original-side inputs for that unit's source: the unit's `source` name, that source's driver entry (`sources.<S>.driver`) as declared, its `files` and `inputs` (`files`, `lock_files`), original-side extension bindings, and the unit's scenario pool. It never binds the manifest digest, another source's section, or any target section or its bindings, so editing target-side configuration, adding another target, or editing an unrelated source leaves a recorded baseline valid ([State and Trust](state-and-trust.md)); changing a unit's `source` makes its baseline stale. The original driver's `inputs` cannot name prepared `artifacts`, which belong to the target side.
 - Binding names project as follows:
   - File bindings: `file.<key>`
   - Lock file bindings: `lock.<key>`
@@ -272,6 +274,7 @@ Workflows and MCP clients deliver migration context as an agent-client-independe
 | --- | --- |
 | `schema` | Must be `"urn:ata-protocol:schema:agent-context:0"`. |
 | `unit` | Nonempty identifier of the selected unit. |
+| `source` | Declared source runtime name of the selected unit. |
 | `tool` | Name of the session's tool. |
 | `target` | Name of the session's target. |
 | `phase` | `"work"` or `"review"`. |
@@ -287,7 +290,7 @@ Workflows and MCP clients deliver migration context as an agent-client-independe
 
 ### 6.2 `ata_context` MCP Tool
 
-Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, and history recovery exist only on the local user decision channel). The reference server (`ata-mcp`) sends the agent rules for writing the target, and only those, in the `initialize` result's `instructions`.
+Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, history recovery, and tool snapshot replacement via `ata snapshot` exist only on the local user decision channel). The reference server (`ata-mcp`) resolves the session's tool (`tool` or `manifest`, and its active snapshot when snapshotted) from `.ata/session.json` and sends the agent rules for writing the target, and only those, in the `initialize` result's `instructions`.
 
 ### 6.3 Launcher Invocation (Reference Orchestrator Interface)
 

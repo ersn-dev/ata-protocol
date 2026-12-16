@@ -6,6 +6,7 @@
       "envelope": {
         "schema": "urn:ata-protocol:schema:agent-context:0",
         "unit": "inc",
+        "source": "original",
         "tool": "inc-fixture",
         "target": "target",
         "phase": "work",
@@ -50,14 +51,15 @@
           }
         }
       },
-      "canonical": "{\"data\":{\"ata\":{\"workspace\":\"migrated\"}},\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"preserve\",\"result\":\"mismatch\"},\"evidence\":[{\"kind\":\"baseline\",\"value\":\"2\"},{\"kind\":\"target\",\"value\":\"3\"}],\"id\":\"ata:1\",\"location\":{\"path\":\"after-call:$.result.ok\",\"point\":\"after-call\",\"scenario_id\":\"example\"},\"message\":\"Result differs\",\"severity\":\"error\",\"source\":\"ata\"}],\"phase\":\"work\",\"schema\":\"urn:ata-protocol:schema:agent-context:0\",\"status\":\"recorded\",\"target\":\"target\",\"text\":[{\"body\":\"ata-context-fixture\",\"source\":\"tool:inc-fixture\"}],\"tool\":\"inc-fixture\",\"unit\":\"inc\"}",
-      "digest": "sha256:0a04eb769b258c41aa7d6fb3306d5edf4853c791313abb23323119364078b9cb"
+      "canonical": "{\"data\":{\"ata\":{\"workspace\":\"migrated\"}},\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"preserve\",\"result\":\"mismatch\"},\"evidence\":[{\"kind\":\"baseline\",\"value\":\"2\"},{\"kind\":\"target\",\"value\":\"3\"}],\"id\":\"ata:1\",\"location\":{\"path\":\"after-call:$.result.ok\",\"point\":\"after-call\",\"scenario_id\":\"example\"},\"message\":\"Result differs\",\"severity\":\"error\",\"source\":\"ata\"}],\"phase\":\"work\",\"schema\":\"urn:ata-protocol:schema:agent-context:0\",\"source\":\"original\",\"status\":\"recorded\",\"target\":\"target\",\"text\":[{\"body\":\"ata-context-fixture\",\"source\":\"tool:inc-fixture\"}],\"tool\":\"inc-fixture\",\"unit\":\"inc\"}",
+      "digest": "sha256:9be23f9007fc0c4598e788fccf1e0c732467e1fcc7023fa36abd604d906a222e"
     },
     {
       "name": "may-differ projects differs-as-allowed and match without preserve matches",
       "envelope": {
         "schema": "urn:ata-protocol:schema:agent-context:0",
         "unit": "calc",
+        "source": "original",
         "tool": "inc-fixture",
         "target": "target",
         "phase": "work",
@@ -113,14 +115,15 @@
           }
         }
       },
-      "canonical": "{\"data\":{\"ata\":{\"workspace\":\"migrated\"}},\"items\":[{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"differs-as-allowed\"},\"evidence\":[{\"kind\":\"baseline\",\"value\":\"\\\"old\\\"\"},{\"kind\":\"target\",\"value\":\"\\\"new\\\"\"}],\"id\":\"ata:1\",\"location\":{\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"point\":\"after-call\",\"scenario_id\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"},\"message\":\"Target differs as allowed: value.\",\"severity\":\"info\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"match\"},\"id\":\"ata:2\",\"location\":{\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"point\":\"after-call\",\"scenario_id\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\"},\"message\":\"Target matches the baseline under the allowed rule.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"schema\":\"urn:ata-protocol:schema:agent-context:0\",\"status\":\"recorded\",\"target\":\"target\",\"text\":[],\"tool\":\"inc-fixture\",\"unit\":\"calc\"}",
-      "digest": "sha256:eefc1466447085615f4be56a03f01ce0d0740f778ee7d178b0cf818f7c6c40a5"
+      "canonical": "{\"data\":{\"ata\":{\"workspace\":\"migrated\"}},\"items\":[{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"differs-as-allowed\"},\"evidence\":[{\"kind\":\"baseline\",\"value\":\"\\\"old\\\"\"},{\"kind\":\"target\",\"value\":\"\\\"new\\\"\"}],\"id\":\"ata:1\",\"location\":{\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"point\":\"after-call\",\"scenario_id\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"},\"message\":\"Target differs as allowed: value.\",\"severity\":\"info\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"may-differ\",\"result\":\"match\"},\"id\":\"ata:2\",\"location\":{\"path\":\"after-call:$.result.ok{\\\"note\\\"}\",\"point\":\"after-call\",\"scenario_id\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\"},\"message\":\"Target matches the baseline under the allowed rule.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"schema\":\"urn:ata-protocol:schema:agent-context:0\",\"source\":\"original\",\"status\":\"recorded\",\"target\":\"target\",\"text\":[],\"tool\":\"inc-fixture\",\"unit\":\"calc\"}",
+      "digest": "sha256:f9e89e1d470f41df0dfd0069b2b8162d6a11829a88299289936a54aee819c28b"
     },
     {
       "name": "new-requirement projects meets-requirement and baseline-free mismatch",
       "envelope": {
         "schema": "urn:ata-protocol:schema:agent-context:0",
         "unit": "calc",
+        "source": "original",
         "tool": "inc-fixture",
         "target": "target",
         "phase": "work",
@@ -177,8 +180,29 @@
           }
         }
       },
-      "canonical": "{\"data\":{\"ata\":{\"last_gate\":false,\"workspace\":\"migrated\"}},\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"mismatch\"},\"evidence\":[{\"kind\":\"expectation\",\"value\":\"42\"},{\"kind\":\"target\",\"value\":\"0\"}],\"id\":\"ata:1\",\"location\":{\"path\":\"after-call:$.result.ok\",\"point\":\"after-call\",\"scenario_id\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\"},\"message\":\"Target comparison difference: value.\",\"severity\":\"error\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"meets-requirement\"},\"id\":\"ata:2\",\"location\":{\"path\":\"after-call:$\",\"point\":\"after-call\",\"scenario_id\":\"sha256:4444444444444444444444444444444444444444444444444444444444444444\"},\"message\":\"Target meets the approved requirement.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"schema\":\"urn:ata-protocol:schema:agent-context:0\",\"status\":\"recorded\",\"target\":\"target\",\"text\":[],\"tool\":\"inc-fixture\",\"unit\":\"calc\"}",
-      "digest": "sha256:fe4a7d0f5b32d27207cfd0cf082926000b3156e3dc84412d30f5edfca090e6cc"
+      "canonical": "{\"data\":{\"ata\":{\"last_gate\":false,\"workspace\":\"migrated\"}},\"items\":[{\"category\":\"ata/mismatch\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"mismatch\"},\"evidence\":[{\"kind\":\"expectation\",\"value\":\"42\"},{\"kind\":\"target\",\"value\":\"0\"}],\"id\":\"ata:1\",\"location\":{\"path\":\"after-call:$.result.ok\",\"point\":\"after-call\",\"scenario_id\":\"sha256:3333333333333333333333333333333333333333333333333333333333333333\"},\"message\":\"Target comparison difference: value.\",\"severity\":\"error\",\"source\":\"ata\"},{\"category\":\"ata/contract\",\"contract\":{\"category\":\"new-requirement\",\"result\":\"meets-requirement\"},\"id\":\"ata:2\",\"location\":{\"path\":\"after-call:$\",\"point\":\"after-call\",\"scenario_id\":\"sha256:4444444444444444444444444444444444444444444444444444444444444444\"},\"message\":\"Target meets the approved requirement.\",\"severity\":\"info\",\"source\":\"ata\"}],\"phase\":\"work\",\"schema\":\"urn:ata-protocol:schema:agent-context:0\",\"source\":\"original\",\"status\":\"recorded\",\"target\":\"target\",\"text\":[],\"tool\":\"inc-fixture\",\"unit\":\"calc\"}",
+      "digest": "sha256:e6d19fc1e999cc6d46dd0cb98b5bbf26f326ad6f5d3d96bf2afcf6e080f7f3b0"
+    },
+    {
+      "name": "not-supported unit carries empty items and work phase",
+      "envelope": {
+        "schema": "urn:ata-protocol:schema:agent-context:0",
+        "unit": "legacy",
+        "source": "legacy-src",
+        "tool": "inc-fixture",
+        "target": "target",
+        "phase": "work",
+        "status": "not-supported",
+        "items": [],
+        "text": [],
+        "data": {
+          "ata": {
+            "workspace": "migrated"
+          }
+        }
+      },
+      "canonical": "{\"data\":{\"ata\":{\"workspace\":\"migrated\"}},\"items\":[],\"phase\":\"work\",\"schema\":\"urn:ata-protocol:schema:agent-context:0\",\"source\":\"legacy-src\",\"status\":\"not-supported\",\"target\":\"target\",\"text\":[],\"tool\":\"inc-fixture\",\"unit\":\"legacy\"}",
+      "digest": "sha256:e2c7bcef0e33f0062993f8e8434e5e210cda2f4e94a23add346533786ac6804d"
     }
   ]
 }

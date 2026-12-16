@@ -5,7 +5,7 @@ use ata_types::{
         AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
         BaselineResponse, CompareResponse, DecideResponse, DiscoverResponse, FilesResponse,
         GateResponse, ProposalResponse, ProposeResponse, RecordResponse, RecoverResponse,
-        StatusResponse, UnitStatus,
+        SnapshotResponse, StatusResponse, UnitStatus,
     },
     compare::CompareReport,
     json::serde_json,
@@ -84,9 +84,23 @@ pub fn recover(response: &RecoverResponse) -> Value {
     json!({ "recovered": response.recovered })
 }
 
+/// Encode the snapshot replacement result.
+pub fn snapshot(response: &SnapshotResponse) -> Value {
+    json!({
+        "snapshot_digest": response.snapshot_digest,
+        "replaces": response.replaces,
+        "replacement_count": response.replacement_count,
+    })
+}
+
 /// Encode the signed gate result and the comparison it reached.
 pub fn gate(response: &GateResponse) -> Value {
-    json!({ "event": response.event, "comparison": response.comparison.as_ref().map(comparison) })
+    json!({
+        "event": response.event,
+        "source": response.source,
+        "tool": response.tool,
+        "comparison": response.comparison.as_ref().map(comparison),
+    })
 }
 
 /// Encode computed progress and evidence in discovery order.
@@ -97,6 +111,7 @@ pub fn status(response: &StatusResponse) -> Value {
         .map(|entry| {
             let mut obj = json!({
                 "unit": entry.unit,
+                "source": entry.source,
                 "status": unit_status(entry.status),
                 "reasons": entry.reasons,
                 "unauthenticated_decisions": entry.unauthenticated_decisions,
@@ -146,12 +161,17 @@ pub fn agent_status(states: &[AgentUnitState]) -> Value {
     let units: Vec<_> = states
         .iter()
         .map(|state| {
-            json!({
+            let mut obj = json!({
                 "unit": state.unit,
+                "source": state.source,
                 "status": unit_status(state.status),
                 "phase": if state.review { "review" } else { "work" },
                 "last_gate": state.last_gate,
-            })
+            });
+            if !state.reasons.is_empty() {
+                obj["reasons"] = json!(state.reasons);
+            }
+            obj
         })
         .collect();
     json!({ "units": units })
@@ -168,6 +188,7 @@ pub const fn unit_status(status: UnitStatus) -> &'static str {
         UnitStatus::Discovered => "discovered",
         UnitStatus::Recorded => "recorded",
         UnitStatus::Verified => "verified",
+        UnitStatus::NotSupported => "not-supported",
     }
 }
 
@@ -275,9 +296,12 @@ mod tests {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: "0".repeat(32),
-            tool: "calc".into(),
+            tool: Some("calc".into()),
+            manifest: None,
+            source: None,
             target: "python".into(),
             workspace: "migrated".into(),
+            snapshot: Some(true),
         };
         let prop = Proposal {
             id: "p-1".into(),
@@ -341,7 +365,10 @@ mod tests {
                 "discover",
                 json!({}),
                 discover(&DiscoverResponse {
-                    units: vec!["calc".into()],
+                    units: vec![ata_types::sides::DiscoveredUnit {
+                        id: "calc".into(),
+                        source: "python".into(),
+                    }],
                 }),
             ),
             (
@@ -438,6 +465,15 @@ mod tests {
                 json!({ "unit": "calc" }),
                 gate(&GateResponse {
                     event: gate_event,
+                    source: "python".into(),
+                    tool: ata_types::api::ToolProvenance {
+                        origin: ata_types::api::ToolOrigin::Installed,
+                        reference: "calc".into(),
+                        snapshotted: true,
+                        snapshot_digest: Some(digest('9')),
+                        snapshot_replaced: false,
+                        replacement_count: 0,
+                    },
                     comparison_in_force: ata_types::compare::ComparisonInForce::default(),
                     errors_checked_by_kind_only: 0,
                     comparison: Some(sample_report()),
@@ -450,6 +486,7 @@ mod tests {
                     units: vec![
                         StatusEntry {
                             unit: "calc".into(),
+                            source: "python".into(),
                             status: UnitStatus::Verified,
                             reasons: Vec::new(),
                             unauthenticated_decisions: Vec::new(),
@@ -458,6 +495,7 @@ mod tests {
                         },
                         StatusEntry {
                             unit: "other".into(),
+                            source: "python".into(),
                             status: UnitStatus::Recorded,
                             reasons: vec!["policy changed since gate".into()],
                             unauthenticated_decisions: Vec::new(),
@@ -521,13 +559,16 @@ mod tests {
         assert_eq!(
             agent_status(&[AgentUnitState {
                 unit: "calc".into(),
+                source: "python".into(),
                 status: UnitStatus::Recorded,
+                reasons: Vec::new(),
                 review: true,
                 last_gate: Some(false),
             }]),
             json!({
                 "units": [{
                     "unit": "calc",
+                    "source": "python",
                     "status": "recorded",
                     "phase": "review",
                     "last_gate": false,

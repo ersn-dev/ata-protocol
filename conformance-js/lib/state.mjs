@@ -3,17 +3,26 @@ import { digestText, isDigest } from './digest.mjs';
 import { canonicalJSON, fields, isBoolean, isObject, isString, own, parse, plain, requireThat, unique } from './json.mjs';
 
 const sessionVersion = 'urn:ata-protocol:schema:session:1';
+const namePattern = /^[a-z0-9][a-z0-9._-]*(?![\s\S])/u;
+const isName = (value) => isString(value) && namePattern.test(value);
 const seqNumber = (value) => Number.isSafeInteger(value) && value >= 1;
 const proposal = (value) => isString(value) && /^p-[1-9][0-9]*(?![\s\S])/u.test(value);
 const signature = (value) => isString(value) && /^hmac-sha256:[0-9a-f]{64}(?![\s\S])/u.test(value);
 const isPathPart = (part) => part !== '' && part !== '..' && !/[\\:\u0000/]/u.test(part);
 
 function session(record) {
-  fields(record, ['schema', 'project_id', 'tool', 'target', 'workspace']);
+  fields(record, ['schema', 'project_id', 'target', 'workspace'],
+    ['schema', 'project_id', 'tool', 'manifest', 'target', 'source', 'snapshot', 'workspace']);
   requireThat(record.schema === sessionVersion && isString(record.project_id)
     && /^[a-f0-9]{32}(?![\s\S])/u.test(record.project_id), 'invalid session identity');
-  requireThat([record.tool, record.target].every((value) => isString(value)
-    && /^[a-z0-9][a-z0-9._-]*(?![\s\S])/u.test(value)), 'invalid tool or target name');
+  requireThat(own(record, 'tool') !== own(record, 'manifest'), 'session must specify exactly one of tool or manifest');
+  if (own(record, 'tool')) requireThat(isName(record.tool), 'invalid tool name');
+  if (own(record, 'manifest')) {
+    requireThat(isString(record.manifest) && record.manifest.split('/').every(isPathPart), 'invalid manifest path');
+  }
+  requireThat(isName(record.target), 'invalid target name');
+  if (own(record, 'source')) requireThat(isName(record.source), 'invalid source name');
+  if (own(record, 'snapshot')) requireThat(isBoolean(record.snapshot), 'invalid snapshot flag');
   requireThat(isString(record.workspace), 'invalid workspace path');
   const parts = record.workspace.split('/');
   requireThat(parts.every(isPathPart) && parts.find((part) => part !== '.') !== '.ata', 'invalid workspace path');
@@ -47,16 +56,24 @@ function log(record) {
   switch (record.event) {
     case 'discover':
       members(['units']);
-      requireThat(Array.isArray(record.units) && record.units.every((unit) => isString(unit) && unit.length > 0),
-        'invalid discovery units');
-      unique(record.units, 'duplicate discovery unit');
+      requireThat(Array.isArray(record.units), 'invalid discovery units');
+      for (const unit of record.units) {
+        if (isString(unit)) {
+          requireThat(unit.length > 0, 'invalid discovery unit');
+        } else {
+          fields(unit, ['id', 'source']);
+          requireThat(isString(unit.id) && unit.id.length > 0 && isName(unit.source), 'invalid discovery unit');
+        }
+      }
+      unique(record.units.map((unit) => (isString(unit) ? unit : unit.id)), 'duplicate discovery unit');
       break;
     case 'record':
       members(['baselines']);
       requireThat(Array.isArray(record.baselines) && record.baselines.length > 0, 'expected baseline batch');
       for (const entry of record.baselines) {
-        fields(entry, ['unit', 'baseline_digest'], ['unit', 'baseline_digest', 'approval']);
+        fields(entry, ['unit', 'baseline_digest'], ['unit', 'source', 'baseline_digest', 'approval']);
         requireThat(isString(entry.unit) && isDigest(entry.baseline_digest)
+          && (!own(entry, 'source') || isName(entry.source))
           && (!own(entry, 'approval') || proposal(entry.approval)), 'invalid baseline entry');
       }
       unique(record.baselines.map(({ unit }) => unit), 'duplicate baseline unit');
@@ -119,6 +136,11 @@ function log(record) {
       members(['reason', 'replaces']);
       requireThat(['unknown-key', 'rollback', 'fork'].includes(record.reason), 'invalid recovery reason');
       if (record.replaces !== null) head(record.replaces);
+      break;
+    case 'snapshot':
+      members(['snapshot_digest', 'replaces']);
+      requireThat(isDigest(record.snapshot_digest)
+        && (record.replaces === null || isDigest(record.replaces)), 'invalid snapshot event');
       break;
     default: throw new TypeError('unknown log event');
   }

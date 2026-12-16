@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ata_types::api::{ApiError, ErrorCode};
+use ata_types::api::{ApiError, ErrorCode, ToolProvenance};
 use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, PlannedPoint};
 use ata_types::contract::{Contract, Rule};
 use ata_types::json::{
@@ -11,7 +11,9 @@ use ata_types::policy::{CheckScenarios, GatePolicy};
 use ata_types::scenario::{
     ExecutionReply, PointObservation, Scenario, canonical_observation, is_name,
 };
-use ata_types::sides::{CheckerRequest, ComponentIdentity, EvidenceItem, EvidenceStatus};
+use ata_types::sides::{
+    CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, EvidenceStatus,
+};
 use ata_types::state::{GateEvent, StagedObject, StoreTransaction};
 
 use crate::context::Context;
@@ -19,14 +21,21 @@ use crate::plan::{combined_plan, combined_scenarios, validate_contract_for_unit}
 use crate::{EVIDENCE_SCHEMA, Kernel, error, side_failure};
 
 impl Kernel {
-    pub(super) fn gate_checks(&mut self, unit: &str, ctx: &mut Context, attempt: &mut Attempt) {
-        let (contract, source) = match ctx.active_contract(unit, self.target.default_compare()) {
-            Ok(active) => active,
-            Err(err) => {
-                attempt.checks.bindings = "fail";
-                return attempt.reason(err.to_string());
-            }
-        };
+    pub(super) fn gate_checks(
+        &mut self,
+        discovered: &DiscoveredUnit,
+        ctx: &mut Context,
+        attempt: &mut Attempt,
+    ) {
+        let unit = discovered.id.as_str();
+        let (contract, source) =
+            match ctx.active_contract(unit, self.target.default_compare(&discovered.source)) {
+                Ok(active) => active,
+                Err(err) => {
+                    attempt.checks.bindings = "fail";
+                    return attempt.reason(err.to_string());
+                }
+            };
         attempt.comparison_in_force = ComparisonInForce {
             settings: contract.compare,
             source,
@@ -73,7 +82,19 @@ impl Kernel {
             return attempt.reason(err.to_string());
         }
         let original_revision = if let Some(baseline) = &baseline {
-            let original_revision = match self.original.revision(unit.to_owned()) {
+            if let Some(baseline_source) = &baseline.source
+                && baseline_source != &discovered.source
+            {
+                attempt.checks.bindings = "fail";
+                return attempt.reason(format!(
+                    "stale baseline: unit source changed from {:?} to {:?}",
+                    baseline_source, discovered.source
+                ));
+            }
+            let original_revision = match self
+                .original
+                .revision(unit.to_owned(), discovered.source.clone())
+            {
                 Ok(revision) => revision,
                 Err(err) => {
                     return attempt.reason(side_failure("original.revision", err).to_string());
@@ -88,7 +109,7 @@ impl Kernel {
 
             // Bind the same original inputs; only approved exclusions relax observation equality.
             let mut sets = match self.record_original(
-                vec![unit.to_owned()],
+                vec![discovered.clone()],
                 Some(&mut attempt.original_observations),
             ) {
                 Ok(sets) => sets,
@@ -334,7 +355,10 @@ impl Kernel {
             return;
         }
         if let Some(original_revision) = original_revision {
-            match self.original.revision(unit.to_owned()) {
+            match self
+                .original
+                .revision(unit.to_owned(), discovered.source.clone())
+            {
                 Ok(after) if after == original_revision => {}
                 Ok(_) => attempt.reason("original revision changed during gate"),
                 Err(err) => attempt.reason(side_failure("original.revision", err).to_string()),
@@ -563,6 +587,8 @@ struct Checks {
 
 pub(super) struct Attempt {
     event: GateEvent,
+    source: String,
+    tool: ToolProvenance,
     checks: Checks,
     plan: Option<String>,
     full_plan: Option<String>,
@@ -588,11 +614,15 @@ pub(super) struct Attempt {
 impl Attempt {
     pub(super) fn new(
         event: GateEvent,
+        source: String,
+        tool: ToolProvenance,
         contract_state: Json,
         comparison_in_force: ComparisonInForce,
     ) -> Self {
         Self {
             event,
+            source,
+            tool,
             checks: Checks {
                 bindings: "not-run",
                 baseline_reproduction: "not-run",
@@ -691,6 +721,8 @@ impl Attempt {
         let mut report = json!({
             "schema": EVIDENCE_SCHEMA,
             "inputs_digest": event.inputs_digest,
+            "source": self.source,
+            "tool": self.tool,
             "passed": event.passed,
             "bound": bound,
             "contract": self.contract_state,
@@ -743,6 +775,8 @@ impl Attempt {
             let mut full_report = json!({
                 "schema": EVIDENCE_SCHEMA,
                 "inputs_digest": event.inputs_digest,
+                "source": self.source,
+                "tool": self.tool,
                 "passed": event.passed,
                 "bound": bound,
                 "contract": self.contract_state,
@@ -799,7 +833,7 @@ impl Attempt {
         ]
         .into_iter()
         .flatten()
-        .map(|(digest, text)| StagedObject { digest, text })
+        .map(|(digest, text)| StagedObject::text(digest, text))
         .collect();
         (
             self.event,

@@ -2,9 +2,12 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::baseline::BaselineSet;
 use crate::compare::{CompareReport, ComparisonInForce};
-use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, Session};
+use crate::sides::DiscoveredUnit;
+use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, Session, StagedObject};
 
 /// Stable error identifiers for all clients.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +24,8 @@ pub enum ErrorCode {
     SideFailure,
     /// The target does not support an observation component the baseline declares.
     UnsupportedObservation,
+    /// The unit's source is not supported by the session pin or target.
+    UnsupportedSource,
     /// Project state is malformed or disagrees with its commit event.
     InvalidStateFile,
     /// Local history or the requested baseline has not been authenticated.
@@ -53,6 +58,7 @@ impl ErrorCode {
             Self::NotRecorded => "not_recorded",
             Self::SideFailure => "side_failure",
             Self::UnsupportedObservation => "unsupported_observation",
+            Self::UnsupportedSource => "unsupported_source",
             Self::InvalidStateFile => "invalid_state_file",
             Self::UnauthenticatedHistory => "unauthenticated_history",
             Self::Locked => "locked",
@@ -84,15 +90,79 @@ impl fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
+/// Prepared tool snapshot descriptor and staged objects ready to commit.
+#[derive(Debug, Clone)]
+pub struct SnapshotCommit {
+    /// Digest of the canonical `ToolSnapshot` descriptor.
+    pub snapshot_digest: String,
+    /// Staged objects (descriptor, manifest bytes, and bound file bytes).
+    pub objects: Vec<StagedObject>,
+}
+
 /// Set up a migration session.
 #[derive(Debug, Clone)]
 pub struct InitRequest {
-    /// Installed tool whose manifest serves both sides.
-    pub tool: String,
+    /// Installed tool name; mutually exclusive with `manifest`.
+    pub tool: Option<String>,
+    /// Project-relative slash path to a tool manifest; mutually exclusive with `tool`.
+    pub manifest: Option<String>,
+    /// Optional source pin restricting the session to one declared source.
+    pub source: Option<String>,
     /// The declared target to migrate to, resolved against the tool's manifest by the caller.
     pub target: String,
     /// Project-relative target workspace directory.
     pub workspace: String,
+    /// Whether the tool manifest and bound files are snapshotted into `.ata/objects`.
+    pub snapshot: bool,
+    /// Initial snapshot to commit alongside initialization when `snapshot` is true.
+    pub initial_snapshot: Option<SnapshotCommit>,
+}
+
+/// Replace the session's pinned tool snapshot (local user channel only).
+#[derive(Debug, Clone)]
+pub struct SnapshotRequest {
+    /// New snapshot descriptor digest and staged objects.
+    pub commit: SnapshotCommit,
+}
+
+/// Result of replacing the session's pinned tool snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotResponse {
+    /// Digest of the newly pinned snapshot descriptor.
+    pub snapshot_digest: String,
+    /// Digest of the prior snapshot descriptor that was replaced.
+    pub replaces: String,
+    /// Total number of snapshot replacements performed in this session.
+    pub replacement_count: u64,
+}
+
+/// How the session's tool manifest was located.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToolOrigin {
+    /// Resolved by name from installed tool roots (`--tool`).
+    Installed,
+    /// Resolved by project-relative path (`--manifest`).
+    Manifest,
+}
+
+/// Provenance of the tool manifest used for a gate verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolProvenance {
+    /// Whether the tool came from an installed name or a project-relative manifest path.
+    pub origin: ToolOrigin,
+    /// The installed tool name or project-relative manifest path.
+    pub reference: String,
+    /// Whether the session uses a pinned tool snapshot.
+    pub snapshotted: bool,
+    /// Digest of the active tool snapshot descriptor, if snapshotted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_digest: Option<String>,
+    /// Whether the tool snapshot was replaced after initialization.
+    pub snapshot_replaced: bool,
+    /// Number of times the tool snapshot was replaced via `ata snapshot`.
+    pub replacement_count: u64,
 }
 
 /// The new persistent configuration.
@@ -105,8 +175,8 @@ pub struct InitResponse {
 /// The committed result of discovery.
 #[derive(Debug, Clone)]
 pub struct DiscoverResponse {
-    /// Distinct opaque unit ids, as committed.
-    pub units: Vec<String>,
+    /// Distinct discovered units with their sources, as committed.
+    pub units: Vec<DiscoveredUnit>,
 }
 
 /// Select units to record.
@@ -266,6 +336,10 @@ pub struct DecideResponse {
 pub struct GateResponse {
     /// The committed gate body, including outcome and reasons.
     pub event: GateEvent,
+    /// The unit's source name.
+    pub source: String,
+    /// Provenance of the tool manifest used for this gate.
+    pub tool: ToolProvenance,
     /// The comparison, when the gate reached it.
     pub comparison: Option<CompareReport>,
     /// Comparison settings in force and where they came from.
@@ -297,6 +371,8 @@ pub enum UnitStatus {
     Recorded,
     /// The latest authentic gate passed and is still current.
     Verified,
+    /// The unit's source is not supported by the session pin or target.
+    NotSupported,
 }
 
 /// The current status and evidence for one unit.
@@ -304,6 +380,8 @@ pub enum UnitStatus {
 pub struct StatusEntry {
     /// Unit id.
     pub unit: String,
+    /// Unit's source name.
+    pub source: String,
     /// Current progress.
     pub status: UnitStatus,
     /// Why verification does not hold.
@@ -328,8 +406,12 @@ pub struct StatusResponse {
 pub struct AgentUnitState {
     /// Discovered unit id.
     pub unit: String,
+    /// Unit's source name.
+    pub source: String,
     /// Current migration progress.
     pub status: UnitStatus,
+    /// Sanitized reasons when not supported or otherwise noteworthy.
+    pub reasons: Vec<String>,
     /// A current proposal awaits a user decision.
     pub review: bool,
     /// The latest authenticated gate outcome, if any; not a freshness claim.
@@ -413,12 +495,14 @@ pub trait KernelApi {
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError>;
 }
 
-/// Local user decision channel extending [`KernelApi`] with `decide` and `recover`.
+/// Local user decision channel extending [`KernelApi`] with `decide`, `recover`, and `replace_snapshot`.
 pub trait UserDecisionApi: KernelApi {
     /// Append a signed decision after interactive user confirmation.
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError>;
     /// Start a new trusted suffix after authority was lost.
     fn recover(&mut self) -> Result<RecoverResponse, ApiError>;
+    /// Replace the session's pinned tool snapshot (local user channel only).
+    fn replace_snapshot(&mut self, request: SnapshotRequest) -> Result<SnapshotResponse, ApiError>;
 }
 
 /// Agent-restricted kernel operations returning sanitized errors and redacted projections.

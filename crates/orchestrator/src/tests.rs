@@ -11,6 +11,7 @@ use ata_types::{
     contract::Category,
     json::serde_json::json,
     scenario::{Observation, PointObservation, Scenario},
+    sides::DiscoveredUnit,
 };
 
 use super::*;
@@ -43,6 +44,7 @@ fn baseline(unit: &str) -> BaselineSet {
     );
     BaselineSet {
         unit: unit.into(),
+        source: Some("src".into()),
         revision: "r1".into(),
         scenarios: vec![scenario],
         observations: vec![observation],
@@ -56,7 +58,14 @@ impl KernelApi for MemoryKernel {
 
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
         Ok(DiscoverResponse {
-            units: self.units.clone(),
+            units: self
+                .units
+                .iter()
+                .map(|id| DiscoveredUnit {
+                    id: id.clone(),
+                    source: "src".into(),
+                })
+                .collect(),
         })
     }
 
@@ -193,6 +202,15 @@ impl KernelApi for MemoryKernel {
                     vec!["unresolved mismatch".into()]
                 },
             },
+            source: "src".into(),
+            tool: ToolProvenance {
+                origin: ToolOrigin::Installed,
+                reference: "test".into(),
+                snapshotted: true,
+                snapshot_digest: None,
+                snapshot_replaced: false,
+                replacement_count: 0,
+            },
             comparison_in_force: ata_types::compare::ComparisonInForce::default(),
             errors_checked_by_kind_only: 0,
             comparison: None,
@@ -200,7 +218,21 @@ impl KernelApi for MemoryKernel {
     }
 
     fn status(&mut self, _: StatusRequest) -> Result<StatusResponse, ApiError> {
-        panic!("gate gives the final adjudication")
+        Ok(StatusResponse {
+            units: self
+                .units
+                .iter()
+                .map(|unit| StatusEntry {
+                    unit: unit.clone(),
+                    source: "src".into(),
+                    status: UnitStatus::Discovered,
+                    reasons: Vec::new(),
+                    unauthenticated_decisions: Vec::new(),
+                    contract_digest: None,
+                    policy_digest: None,
+                })
+                .collect(),
+        })
     }
 }
 
@@ -246,6 +278,13 @@ fn mismatch_retries_and_gate_is_authoritative_even_with_bad_result() {
     let (mut runner, project) = rig(&["inc"], &[3, 2], false);
     let report = runner.migrate_unit("inc".into(), 3).unwrap();
     assert!(report.gate.passed);
+    assert_eq!(report.source, "src");
+    assert_eq!(report.tool.reference, "test");
+    assert_eq!(
+        report.comparison_in_force,
+        ata_types::compare::ComparisonInForce::default()
+    );
+    assert_eq!(report.errors_checked_by_kind_only, 0);
     assert_eq!(report.comparison.points[0].verdict(), Status::Match);
     let project = project.borrow();
     assert_eq!(project.gates, ["inc"]);

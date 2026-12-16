@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ata_types::api::{ApiError, ErrorCode};
+use ata_types::api::{ApiError, ErrorCode, ToolOrigin, ToolProvenance};
 use ata_types::json::{serde_json::Value as Json, serde_json::json};
-use ata_types::state::{Action, Event, GateEvent, History, Proposal};
+use ata_types::state::{Action, Event, GateEvent, History, Proposal, Session};
 
 use crate::{error, invalid};
 
@@ -32,6 +32,12 @@ pub(super) struct Ledger {
     historical_policies: BTreeMap<String, String>,
     /// Latest trusted gate per unit.
     gates: BTreeMap<String, (u64, GateEvent)>,
+    /// Initial trusted tool snapshot digest, if snapshotted.
+    initial_snapshot: Option<String>,
+    /// Active trusted tool snapshot digest, if snapshotted.
+    current_snapshot: Option<String>,
+    /// Total chained snapshot replacements since `init`.
+    snapshot_replacements: u64,
 }
 
 impl Ledger {
@@ -46,6 +52,9 @@ impl Ledger {
             policies: BTreeMap::new(),
             historical_policies: BTreeMap::new(),
             gates: BTreeMap::new(),
+            initial_snapshot: None,
+            current_snapshot: None,
+            snapshot_replacements: 0,
         };
         let mut index = BTreeMap::new();
         let mut historical_active = BTreeMap::new();
@@ -185,6 +194,22 @@ impl Ledger {
                         .gates
                         .insert(gate.unit.clone(), (line.seq, gate.clone()));
                 }
+                Event::Snapshot(snapshot) => match (&ledger.current_snapshot, &snapshot.replaces) {
+                    (None, None) => {
+                        ledger.initial_snapshot = Some(snapshot.snapshot_digest.clone());
+                        ledger.current_snapshot = Some(snapshot.snapshot_digest.clone());
+                    }
+                    (Some(current), Some(replaces)) if current == replaces => {
+                        ledger.current_snapshot = Some(snapshot.snapshot_digest.clone());
+                        ledger.snapshot_replacements += 1;
+                    }
+                    _ if trusted => {
+                        return Err(invalid(
+                            "snapshot event does not chain from the current snapshot",
+                        ));
+                    }
+                    _ => {}
+                },
                 Event::Recover(_) => {
                     historical_active.clear();
                     historical_active_policy.clear();
@@ -233,6 +258,35 @@ impl Ledger {
 
     pub(super) fn gate(&self, unit: &str) -> Option<(u64, &GateEvent)> {
         self.gates.get(unit).map(|(seq, gate)| (*seq, gate))
+    }
+
+    pub(super) fn current_snapshot(&self) -> Option<&str> {
+        self.current_snapshot.as_deref()
+    }
+
+    pub(super) fn snapshot_replacements(&self) -> u64 {
+        self.snapshot_replacements
+    }
+
+    pub(super) fn tool_provenance(&self, session: &Session) -> ToolProvenance {
+        let (origin, reference) = match (&session.tool, &session.manifest) {
+            (Some(tool), None) => (ToolOrigin::Installed, tool.clone()),
+            (None, Some(manifest)) => (ToolOrigin::Manifest, manifest.clone()),
+            _ => unreachable!("validated session specifies tool or manifest"),
+        };
+        let snapshotted = session.is_snapshotted();
+        ToolProvenance {
+            origin,
+            reference,
+            snapshotted,
+            snapshot_digest: if snapshotted {
+                self.current_snapshot.clone()
+            } else {
+                None
+            },
+            snapshot_replaced: self.snapshot_replacements > 0,
+            replacement_count: self.snapshot_replacements,
+        }
     }
 
     pub(super) fn pending_units(&self) -> impl Iterator<Item = &str> {

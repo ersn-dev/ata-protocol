@@ -107,17 +107,29 @@ pub(crate) struct Args {
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Set up a migration session.
+    #[command(group(ArgGroup::new("tool_source").required(true).args(["tool", "manifest"])))]
     Init {
         /// Installed tool whose manifest serves both sides.
         #[arg(long)]
-        tool: String,
+        tool: Option<String>,
+        /// Project-relative path to a tool manifest (`ata-tool.json`).
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// Pin the session to one declared source.
+        #[arg(long)]
+        source: Option<String>,
         /// One of the targets the tool declares; required when it declares several.
         #[arg(long)]
         target: Option<String>,
         /// Project-relative target workspace.
         #[arg(long)]
         workspace: String,
+        /// Do not snapshot the tool manifest and bound files into `.ata/objects`.
+        #[arg(long)]
+        no_snapshot: bool,
     },
+    /// Replace the session's pinned tool snapshot from the current manifest and bound files.
+    Snapshot,
     /// Discover and commit the unit ids.
     Discover,
     /// Record baselines, for all discovered units if none are specified. Replacements and

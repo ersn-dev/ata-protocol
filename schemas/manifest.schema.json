@@ -41,10 +41,9 @@
       "additionalProperties": false
     },
     "sources": {
-      "description": "The source name the tool declares to that source's section. Exactly one source in this version; its driver records every unit.",
+      "description": "Each source name the tool declares to that source's section. At least one source; each unit selects one declared source whose driver records it.",
       "type": "object",
       "minProperties": 1,
-      "maxProperties": 1,
       "propertyNames": {
         "$ref": "#/$defs/name"
       },
@@ -95,13 +94,33 @@
       }
     },
     "scenario_pools": {
-      "description": "Unit id to the binding name (in files) of its scenario pool. The default discover operation returns these units.",
+      "description": "Unit id to its scenario pool entry: either a bare `files` binding name (valid only when the manifest declares exactly one source) or `{\"pool\": <files key>, \"source\": <declared source>}`. The default discover operation returns these units with their sources.",
       "type": "object",
       "propertyNames": {
         "$ref": "#/$defs/name"
       },
       "additionalProperties": {
-        "$ref": "#/$defs/name"
+        "oneOf": [
+          {
+            "$ref": "#/$defs/name"
+          },
+          {
+            "type": "object",
+            "required": [
+              "pool",
+              "source"
+            ],
+            "properties": {
+              "pool": {
+                "$ref": "#/$defs/name"
+              },
+              "source": {
+                "$ref": "#/$defs/name"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
       }
     }
   },
@@ -227,7 +246,7 @@
           "$ref": "#/$defs/bindings"
         },
         "sources": {
-          "description": "The sources this target accepts, each to its combination section; omitted, every declared source. Keys must name declared sources.",
+          "description": "The sources this target accepts, each to its combination section; omitted, every declared source. Keys must name declared sources. `init` refuses a target accepting none of the declared sources, and units whose source is not accepted show visible `not-supported` status and are never recorded or gated.",
           "type": "object",
           "propertyNames": {
             "$ref": "#/$defs/name"
