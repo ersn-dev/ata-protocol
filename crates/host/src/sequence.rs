@@ -13,12 +13,26 @@ use ata_types::{
     scenario::{ExecutionReply, Failure, Scenario},
 };
 
-use crate::{batch::point_record, driver::Client, json};
+use crate::{
+    batch::point_record,
+    driver::{CallError, Client, MAX_CONSECUTIVE_TIMEOUTS},
+    json,
+};
 
-/// Execute each scenario step by step through one driver session.
-pub(crate) fn run(client: &mut Client, scenarios: &[Scenario]) -> Result<ExecutionReply, String> {
+/// Execute each scenario step by step through one driver session, restarting the driver via
+/// `restart` after a per-scenario timeout up to [`MAX_CONSECUTIVE_TIMEOUTS`] consecutive timeouts.
+pub(crate) fn run(
+    client: &mut Option<Client>,
+    scenarios: &[Scenario],
+    mut restart: impl FnMut() -> Result<Client, String>,
+) -> Result<ExecutionReply, String> {
     let mut reply = ExecutionReply::default();
+    let mut consecutive_timeouts = 0usize;
     for scenario in scenarios {
+        if client.is_none() {
+            *client = Some(restart()?);
+        }
+        let active = client.as_mut().expect("driver client started");
         let id = &scenario.scenario_id;
         let steps = scenario.body["steps"].as_array().expect("validated steps");
         let mut anchored: BTreeMap<u64, Map<String, Json>> = BTreeMap::new();
@@ -32,7 +46,7 @@ pub(crate) fn run(client: &mut Client, scenarios: &[Scenario]) -> Result<Executi
                 .or_default()
                 .insert(name.clone(), decl["components"].clone());
         }
-        client.call(
+        match active.call_detailed(
             "begin",
             json!({"scenario_id": id, "step_count": steps.len()}),
             |result| {
@@ -42,15 +56,31 @@ pub(crate) fn run(client: &mut Client, scenarios: &[Scenario]) -> Result<Executi
                     Err("begin must return null".into())
                 }
             },
-        )?;
+        ) {
+            Ok(()) => {}
+            Err(CallError::Timeout(_)) => {
+                *client = None;
+                reply.failures.push(Failure {
+                    scenario_id: id.clone(),
+                    reason: "timeout".into(),
+                });
+                consecutive_timeouts += 1;
+                if consecutive_timeouts >= MAX_CONSECUTIVE_TIMEOUTS {
+                    break;
+                }
+                continue;
+            }
+            Err(CallError::Other(err)) => return Err(err),
+        }
         let mut buffer = Vec::new();
         let mut failure = None;
+        let mut timed_out = false;
         for (index, step) in steps.iter().enumerate() {
             let points = anchored.remove(&(index as u64)).unwrap_or_default();
             let mut params = json!({"scenario_id": id, "index": index});
             params["step"] = step.clone();
             params["points"] = Json::Object(points.clone());
-            let outcome = client.call("step", params, |mut result| {
+            let outcome = match active.call_detailed("step", params, |mut result| {
                 let members = json::fields(&result, &[], &["observations", "failure"], false)?;
                 match (members.get("observations"), members.get("failure")) {
                     (Some(_), None) => {
@@ -86,7 +116,14 @@ pub(crate) fn run(client: &mut Client, scenarios: &[Scenario]) -> Result<Executi
                         Err("step reply must contain exactly one of observations or failure".into())
                     }
                 }
-            })?;
+            }) {
+                Ok(outcome) => outcome,
+                Err(CallError::Timeout(_)) => {
+                    timed_out = true;
+                    break;
+                }
+                Err(CallError::Other(err)) => return Err(err),
+            };
             match outcome {
                 Ok(records) => buffer.extend(records),
                 Err(reason) => {
@@ -95,6 +132,19 @@ pub(crate) fn run(client: &mut Client, scenarios: &[Scenario]) -> Result<Executi
                 }
             }
         }
+        if timed_out {
+            *client = None;
+            reply.failures.push(Failure {
+                scenario_id: id.clone(),
+                reason: "timeout".into(),
+            });
+            consecutive_timeouts += 1;
+            if consecutive_timeouts >= MAX_CONSECUTIVE_TIMEOUTS {
+                break;
+            }
+            continue;
+        }
+        consecutive_timeouts = 0;
         match failure {
             None => reply.observations.extend(buffer),
             Some(reason) => reply.failures.push(Failure {

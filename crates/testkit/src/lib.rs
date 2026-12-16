@@ -28,7 +28,7 @@ pub fn fake_launcher_bin() -> PathBuf {
 /// Install the draft tool and its input-only scenario pool. Returns its manifest directory.
 /// Panics if the fixture could not be installed or a scenario is invalid.
 pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]) -> PathBuf {
-    let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
+    let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/python-function");
     let manifest = parse_strict(INC_MANIFEST_JSON).unwrap();
     fs::create_dir_all(directory.join("codecs")).unwrap();
     for file in ["driver.py", "codecs/default.py"] {

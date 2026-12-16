@@ -4162,6 +4162,130 @@
     "unapplied": [],
     "warnings": 0
    }
+  },
+  {
+   "name": "a timed-out scenario is missing while passing scenarios still match",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         2
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": 1
+      }
+     }
+    },
+    {
+     "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": 2
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
+    "revision": 1,
+    "compare": {
+     "key_order": true,
+     "messages": true
+    },
+    "rules": {}
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": 1
+       }
+      }
+     }
+    ],
+    "failures": [
+     {
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "reason": "timeout"
+     }
+    ]
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "match"
+       }
+      ]
+     },
+     {
+      "scenario_id": "sha256:8694769c562341e893783978025e936c11094cdc9a2d5eb56179d27eced24c68",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "preserve",
+        "status": "missing"
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 0
+   }
   }
  ]
 }

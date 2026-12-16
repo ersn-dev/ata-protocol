@@ -3,7 +3,7 @@
 // observation records, not the program: `prepare` links it with the target package into one
 // executable, each scenario's call goes to the target's Call function in this process, and
 // the target's Python-convention replies become `result`, `args_after`, `stdout` and
-// `x-kwargs-after` components in the shapes drivers/python-function/driver.py records.
+// `x-kwargs-after` components in the shapes examples/python-function/driver.py records.
 // Standard library only.
 package driver
 

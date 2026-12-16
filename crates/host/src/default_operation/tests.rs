@@ -87,6 +87,48 @@ fn prepare_binds_declared_artifacts_after_the_build_step() {
 }
 
 #[test]
+fn prepare_passes_slots_env_to_build_and_rejects_invalid_env() {
+    let workspace = tempfile::tempdir().unwrap();
+    let request = |slots: Json| {
+        prepare(&bytes(&json!({
+            "operation": "prepare",
+            "unit": "unit",
+            "session": {"workspace": workspace.path().to_str().unwrap()},
+            "slots": slots,
+        })))
+    };
+
+    let build = json!([
+        "python3",
+        "-c",
+        "import os; open('env.txt', 'w').write(os.environ['ATA_PREPARE_TEST'])"
+    ]);
+    assert_eq!(
+        request(json!({
+            "build": build,
+            "env": {"ATA_PREPARE_TEST": "configured-value"},
+            "artifacts": {"out": "env.txt"},
+        })),
+        json!({"ok": {"artifacts": {"out": "env.txt"}}})
+    );
+    assert_eq!(
+        fs::read_to_string(workspace.path().join("env.txt")).unwrap(),
+        "configured-value"
+    );
+
+    for slots in [
+        json!({"env": "not-an-object"}),
+        json!({"env": {"": "empty-key"}}),
+        json!({"env": {"BAD=KEY": "val"}}),
+        json!({"env": {"BAD\0KEY": "val"}}),
+        json!({"env": {"KEY": "bad\0val"}}),
+        json!({"env": {"KEY": 123}}),
+    ] {
+        assert_eq!(code(&request(slots.clone())), "invalid_slots", "{slots}");
+    }
+}
+
+#[test]
 fn prepare_refuses_a_request_without_an_absolute_workspace() {
     for request in [
         json!({"operation": "prepare", "session": {"workspace": "relative"}}),

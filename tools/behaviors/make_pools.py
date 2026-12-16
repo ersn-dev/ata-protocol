@@ -11,7 +11,7 @@ import pathlib
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-CODEC_PATH = HERE.parents[1] / "drivers" / "python-function" / "codecs" / "default.py"
+CODEC_PATH = HERE / "vendor" / "python-function" / "codecs" / "default.py"
 POINTS = {
     "after-call": {
         "after_step": 0,
@@ -160,7 +160,7 @@ def build_artifacts(codec):
     }
     return {
         HERE / "pools" / "behaviors.jsonl": "".join(visible_lines),
-        HERE / "pools" / "behaviors-hidden.jsonl": "".join(hidden_lines),
+        HERE / "pools" / "behaviors-extra.jsonl": "".join(hidden_lines),
         HERE / "contract.json": codec.canonical_text(contract) + "\n",
     }
 

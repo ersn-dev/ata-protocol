@@ -1,5 +1,5 @@
-//! The batch exchange: one `execute` request for the whole selection, and the validation
-//! of a batch driver's `{observations, failures}` reply.
+//! The batch exchange: one `execute` request per scenario over a long-lived driver session,
+//! with per-scenario timeout isolation and validation of each `{observations, failures}` reply.
 
 use std::collections::BTreeSet;
 
@@ -11,29 +11,57 @@ use ata_types::{
     scenario::{ExecutionReply, Failure, PointObservation, SCHEMA, Scenario},
 };
 
-use crate::json;
+use crate::{
+    driver::{CallError, Client, MAX_CONSECUTIVE_TIMEOUTS},
+    json,
+};
 
-/// Build the `execute` params for `scenarios` and let `execute` deliver them, decoding the
-/// reply with [`decode`]. Inputs only: scenario ids and bodies.
-pub(crate) fn run<E>(scenarios: &[Scenario], execute: E) -> Result<ExecutionReply, String>
-where
-    E: FnOnce(
-        Json,
-        &mut dyn FnMut(Json) -> Result<ExecutionReply, String>,
-    ) -> Result<ExecutionReply, String>,
-{
+/// Execute `scenarios` one per `execute` call over `client`, restarting the driver via `restart`
+/// after a per-scenario timeout up to [`MAX_CONSECUTIVE_TIMEOUTS`] consecutive timeouts.
+pub(crate) fn run(
+    client: &mut Option<Client>,
+    scenarios: &[Scenario],
+    mut restart: impl FnMut() -> Result<Client, String>,
+) -> Result<ExecutionReply, String> {
     let assigned: BTreeSet<&str> = scenarios.iter().map(|s| s.scenario_id.as_str()).collect();
     if assigned.len() != scenarios.len() {
         return Err("a selection cannot repeat a scenario".into());
     }
-    let mut params = json!({});
-    params["scenarios"] = Json::Array(
-        scenarios
-            .iter()
-            .map(|s| json!({"scenario_id": s.scenario_id, "body": s.body}))
-            .collect(),
-    );
-    execute(params, &mut |reply| decode(reply, &assigned))
+    let mut reply = ExecutionReply::default();
+    let mut consecutive_timeouts = 0usize;
+    for scenario in scenarios {
+        if client.is_none() {
+            *client = Some(restart()?);
+        }
+        let active = client.as_mut().expect("driver client started");
+        let single = BTreeSet::from([scenario.scenario_id.as_str()]);
+        let params = json!({
+            "scenarios": [{
+                "scenario_id": scenario.scenario_id,
+                "body": scenario.body,
+            }]
+        });
+        match active.call_detailed("execute", params, |part| decode(part, &single)) {
+            Ok(part) => {
+                consecutive_timeouts = 0;
+                reply.observations.extend(part.observations);
+                reply.failures.extend(part.failures);
+            }
+            Err(CallError::Timeout(_)) => {
+                *client = None;
+                reply.failures.push(Failure {
+                    scenario_id: scenario.scenario_id.clone(),
+                    reason: "timeout".into(),
+                });
+                consecutive_timeouts += 1;
+                if consecutive_timeouts >= MAX_CONSECUTIVE_TIMEOUTS {
+                    break;
+                }
+            }
+            Err(CallError::Other(err)) => return Err(err),
+        }
+    }
+    Ok(reply)
 }
 
 /// Validate an `{observations, failures}` reply against the assigned scenario ids.

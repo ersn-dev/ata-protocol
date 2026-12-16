@@ -98,10 +98,10 @@ fn encode(input: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
-/// A tool written for one migration: a manifest, an encoded pool and the shipped Python
+/// A tool written for one migration: a manifest, an encoded pool and the example Python
 /// function driver. Its build step "compiles" `draft.py` into the artifact the driver runs.
 fn ad_hoc_tool(directory: &Path) {
-    let driver = repository().join("drivers/python-function");
+    let driver = repository().join("examples/python-function");
     fs::create_dir_all(directory.join("codecs")).unwrap();
     for file in ["driver.py", "codecs/default.py"] {
         fs::copy(driver.join(file), directory.join(file)).unwrap();

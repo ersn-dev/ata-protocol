@@ -21,7 +21,7 @@ use ata_types::{
 
 const TOOL: &str = "calc";
 const TARGET: &str = "python";
-const UNITS: [&str; 2] = ["calc", "calc-hidden"];
+const UNITS: [&str; 2] = ["calc", "calc-extra"];
 const INCOMPLETE: &str =
     "target observations are incomplete: missing, unexpected or unusable records";
 const MISMATCH: &str = "mismatches outside the approved contract";
@@ -60,8 +60,20 @@ enum Vendor {
     /// A copy inside the tool directory.
     Copy,
     /// A symlink to one shared copy outside the tool root.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     Symlink,
+}
+
+#[cfg(any(unix, windows))]
+fn link_file(original: &Path, link: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(original, link)
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(original, link)
+    }
 }
 
 impl Fixture {
@@ -87,24 +99,31 @@ impl Fixture {
     /// Install the tool under `name` with a vendored copy of the driver, letting `edit` change
     /// only its manifest.
     fn install(&self, name: &str, edit: impl FnOnce(&mut Json)) {
-        self.install_vendored(name, Vendor::Copy, edit);
+        self.install_vendored(name, Vendor::Copy, edit).unwrap();
     }
 
-    fn install_vendored(&self, name: &str, vendor: Vendor, edit: impl FnOnce(&mut Json)) {
+    fn install_vendored(
+        &self,
+        name: &str,
+        vendor: Vendor,
+        edit: impl FnOnce(&mut Json),
+    ) -> std::io::Result<()> {
         let directory = self.tools.join(name);
         copy_tree(&checkout().join("tools").join(TOOL), &directory);
-        let driver = checkout().join("drivers/python-function");
+        let driver = checkout().join("examples/python-function");
         let vendored = directory.join("vendor/python-function");
         match vendor {
             Vendor::Copy => copy_tree(&driver, &vendored),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             Vendor::Symlink => {
                 let shared = self._temp.path().join("shared/python-function");
                 if !shared.exists() {
                     copy_tree(&driver, &shared);
                 }
-                fs::create_dir_all(vendored.parent().unwrap()).unwrap();
-                std::os::unix::fs::symlink(shared, vendored).unwrap();
+                fs::create_dir_all(vendored.join("codecs"))?;
+                for rel in ["driver.py", "codecs/default.py"] {
+                    link_file(&shared.join(rel), &vendored.join(rel))?;
+                }
             }
         }
         let path = directory.join(MANIFEST_FILE);
@@ -112,6 +131,7 @@ impl Fixture {
         manifest["name"] = json!(name);
         edit(&mut manifest);
         fs::write(path, manifest.to_string()).unwrap();
+        Ok(())
     }
 
     fn config(&self) -> RuntimeConfig {
@@ -186,15 +206,22 @@ fn honest_drivers_gate_a_correct_target() {
     assert_eq!(passed(&events), [true, true], "{}", reasons(&events[0]));
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn a_symlinked_driver_binds_the_same_revisions_as_a_copy() {
-    let gate = |vendor| {
-        let fixture = Fixture::new("target");
-        fixture.install_vendored(TOOL, vendor, |_| ());
-        fixture.gate(TOOL)
-    };
-    let (copied, linked) = (gate(Vendor::Copy), gate(Vendor::Symlink));
+    let copied_fixture = Fixture::new("target");
+    copied_fixture
+        .install_vendored(TOOL, Vendor::Copy, |_| ())
+        .unwrap();
+    let linked_fixture = Fixture::new("target");
+    if let Err(err) = linked_fixture.install_vendored(TOOL, Vendor::Symlink, |_| ()) {
+        if cfg!(windows) && err.raw_os_error() == Some(1314) {
+            return;
+        }
+        panic!("failed to create symlinked driver: {err}");
+    }
+    let copied = copied_fixture.gate(TOOL);
+    let linked = linked_fixture.gate(TOOL);
     assert_eq!(passed(&linked), [true, true], "{}", reasons(&linked[0]));
     // Bindings hash file bytes by key, so a symlink and a copy bind the same revisions.
     for (copied, linked) in copied.iter().zip(&linked) {

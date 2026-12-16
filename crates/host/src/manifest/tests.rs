@@ -98,7 +98,7 @@ fn environment_bindings_respect_host_key_equivalence() {
 fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
     use std::{fs, path::Path};
 
-    let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
+    let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/python-function");
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let path = root.join(MANIFEST_FILE);
@@ -336,11 +336,7 @@ fn driver_bindings_resolve_only_the_driver_files() {
         files["rust-anything-codec"],
         json!(
             temp.path()
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .join("drivers/python-function/codecs/rust_anything.py")
+                .join("vendor/python-function/codecs/rust_anything.py")
         )
     );
     assert_eq!(driver.bindings["lock_files"], json!({}));
@@ -422,17 +418,25 @@ fn manifest_and_prepare_paths_reject_nonportable_spellings() {
     assert!(bindings(&input, None, None).is_err());
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn lexical_command_file_is_the_one_bound_and_executed() {
-    use std::{fs, os::unix::fs::symlink};
+    use std::fs;
 
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
     let foreign = temp.path().join("foreign");
     let subdir = foreign.join("subdir");
     fs::create_dir_all(&subdir).unwrap();
-    symlink(subdir, temp.path().join("link")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&subdir, temp.path().join("link")).unwrap();
+    #[cfg(windows)]
+    if let Err(err) = std::os::windows::fs::symlink_dir(&subdir, temp.path().join("link")) {
+        if err.raw_os_error() == Some(1314) {
+            return;
+        }
+        panic!("creating symlink failed: {err}");
+    }
     fs::write(
         foreign.join("discover.py"),
         "raise RuntimeError('unbound script')\n",

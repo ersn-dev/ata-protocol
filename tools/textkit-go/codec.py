@@ -1,6 +1,6 @@
 """textkit-go Python value codec.
 
-Extends `drivers/python-function/codecs/rust_anything.py` by mapping Python's built-in
+Extends `vendor/python-function/codecs/rust_anything.py` by mapping Python's built-in
 exception classes used by `textkit` to shared `x-` error kinds so cross-language Go
 comparisons can check error kinds without matching Python class names or messages.
 """
@@ -9,8 +9,8 @@ import importlib.util
 import pathlib
 
 _RUST_ANYTHING_PATH = (
-    pathlib.Path(__file__).resolve().parents[2]
-    / "drivers"
+    pathlib.Path(__file__).resolve().parent
+    / "vendor"
     / "python-function"
     / "codecs"
     / "rust_anything.py"

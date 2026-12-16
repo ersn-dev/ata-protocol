@@ -19,7 +19,9 @@
         "execution": "batch",
         "command": [
           "python3",
-          "../../drivers/python-function/driver.py"
+          {
+            "file": "python-function"
+          }
         ],
         "files": [
           "python-function",
@@ -59,7 +61,9 @@
         "execution": "batch",
         "command": [
           "python3",
-          "../../drivers/python-function/driver.py"
+          {
+            "file": "python-function"
+          }
         ],
         "files": [
           "python-function",
@@ -89,11 +93,11 @@
   },
   "files": {
     "discover": "discover.py",
-    "python-function": "../../drivers/python-function/driver.py",
-    "default-codec": "../../drivers/python-function/codecs/default.py",
+    "python-function": "vendor/python-function/driver.py",
+    "default-codec": "vendor/python-function/codecs/default.py",
     "shared-dep": "deps/shared_dep.py",
     "behaviors-pool": "pools/behaviors.jsonl",
-    "behaviors-hidden-pool": "pools/behaviors-hidden.jsonl",
+    "behaviors-extra-pool": "pools/behaviors-extra.jsonl",
     "behaviors-contract": "contract.json"
   },
   "original_files": {
@@ -101,6 +105,6 @@
   },
   "scenario_pools": {
     "behaviors": "behaviors-pool",
-    "behaviors-hidden": "behaviors-hidden-pool"
+    "behaviors-extra": "behaviors-extra-pool"
   }
 }

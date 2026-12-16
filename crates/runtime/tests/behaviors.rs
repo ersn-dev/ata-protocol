@@ -25,7 +25,7 @@ use ata_types::{
 
 const TOOL: &str = "behaviors";
 const TARGET: &str = "python";
-const UNITS: [&str; 2] = ["behaviors", "behaviors-hidden"];
+const UNITS: [&str; 2] = ["behaviors", "behaviors-extra"];
 
 fn checkout() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -74,11 +74,6 @@ impl Fixture {
             )
             .unwrap();
         }
-        // Reuse drivers/python-function/ completely unchanged.
-        copy_tree(
-            &checkout().join("drivers/python-function"),
-            &temp.path().join("drivers/python-function"),
-        );
         copy_tree(&source_tool, &tool_dir);
 
         Self {
@@ -435,8 +430,8 @@ fn correct_target_gates_all_five_behavior_kinds_and_contract_categories() {
         Status::Match
     );
 
-    // Hidden unit also passes with all-preserve.
-    let hidden = kernel.gate(unit("behaviors-hidden")).unwrap();
+    // Extra unit also passes with all-preserve.
+    let hidden = kernel.gate(unit("behaviors-extra")).unwrap();
     assert!(hidden.event.passed, "{:?}", hidden.event.reasons);
     assert_eq!(hidden.event.counts, BTreeMap::from([("match".into(), 3)]));
 

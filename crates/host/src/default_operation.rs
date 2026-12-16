@@ -106,13 +106,20 @@ pub fn prepare(request: &[u8]) -> Json {
         let empty = Map::new();
         let slots = match request.get("slots") {
             None => &empty,
-            Some(slots) => {
-                json::fields(slots, &[], &["build", "artifacts", "target_artifact"], true)
-                    .map_err(|err| refuse("invalid_slots", format!("prepare slots: {err}")))?
-            }
+            Some(slots) => json::fields(
+                slots,
+                &[],
+                &["build", "artifacts", "target_artifact", "env"],
+                true,
+            )
+            .map_err(|err| refuse("invalid_slots", format!("prepare slots: {err}")))?,
+        };
+        let env = match slots.get("env") {
+            None => Vec::new(),
+            Some(env) => parse_env(env)?,
         };
         if let Some(build) = slots.get("build") {
-            run_build(build, workspace)?;
+            run_build(build, &env, workspace)?;
         }
         let mut ok =
             json!({"artifacts": slots.get("artifacts").cloned().unwrap_or_else(|| json!({}))});
@@ -134,10 +141,35 @@ fn read_request(request: &[u8], operation: &str) -> Result<Json, Refusal> {
     Ok(request)
 }
 
+fn parse_env(env: &Json) -> Result<Vec<(&str, &str)>, Refusal> {
+    let invalid = || {
+        refuse(
+            "invalid_slots",
+            "prepare slots.env must be an object of string variables",
+        )
+    };
+    let map = env.as_object().ok_or_else(invalid)?;
+    let mut pairs = Vec::with_capacity(map.len());
+    for (key, value) in map {
+        if key.is_empty() || key.contains(['=', '\0']) {
+            return Err(refuse(
+                "invalid_slots",
+                format!("prepare slots.env has invalid variable name {key:?}"),
+            ));
+        }
+        let value = value
+            .as_str()
+            .filter(|v| !v.contains('\0'))
+            .ok_or_else(invalid)?;
+        pairs.push((key.as_str(), value));
+    }
+    Ok(pairs)
+}
+
 /// Run the build step directly, without a shell: a bare executable name searched on the
 /// absolute `PATH` entries (tool protocol §2.4), arguments verbatim, the workspace as working
 /// directory. Its stdout joins stderr so the reply stays the only stdout output.
-fn run_build(build: &Json, workspace: &Path) -> Result<(), Refusal> {
+fn run_build(build: &Json, env: &[(&str, &str)], workspace: &Path) -> Result<(), Refusal> {
     let invalid = || {
         refuse(
             "invalid_slots",
@@ -168,6 +200,7 @@ fn run_build(build: &Json, workspace: &Path) -> Result<(), Refusal> {
         .current_dir(workspace)
         .env_remove("ATA_AUTHORITY_DIR")
         .env_remove("XDG_DATA_HOME")
+        .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::from(io::stderr()))
         .status()

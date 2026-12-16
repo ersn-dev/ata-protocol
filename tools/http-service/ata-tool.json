@@ -18,12 +18,11 @@
         "version": "0.1.0",
         "execution": "sequence",
         "command": [
-          "python3",
-          "../../drivers/http-sequence/driver.py"
-        ],
-        "files": [
+          "ata",
+          "driver",
           "http-sequence"
         ],
+        "files": [],
         "slots": {
           "app": "drafts/app.py",
           "launch": [
@@ -58,12 +57,11 @@
         "version": "0.1.0",
         "execution": "sequence",
         "command": [
-          "python3",
-          "../../drivers/http-sequence/driver.py"
-        ],
-        "files": [
+          "ata",
+          "driver",
           "http-sequence"
         ],
+        "files": [],
         "slots": {
           "app": "drafts-target/app.py",
           "launch": [
@@ -89,7 +87,6 @@
   },
   "files": {
     "discover": "discover.py",
-    "http-sequence": "../../drivers/http-sequence/driver.py",
     "drafts-pool": "pools/drafts.jsonl",
     "drafts-contract": "contract.json"
   },

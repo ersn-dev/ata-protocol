@@ -1,4 +1,7 @@
-# Python function driver
+# Python function driver (example / test fixture)
+
+> **Example driver:** This is an example and test-fixture driver, not a shipped ATA host driver.
+> Tools that use it vendor `driver.py` and the codecs they need into their own tool directory.
 
 Runs one Python callable per scenario for ATA's runner. Protocol `ata-driver-batch/0`
 (JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Implements the normative
@@ -12,13 +15,13 @@ minimum Python version for programs migrated with this driver.
 ## Usage
 
 ```sh
-PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 python3 drivers/python-function/driver.py
+PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 python3 examples/python-function/driver.py
 ```
 
 The launcher sets both environment variables. One process serves one side of one session:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver-batch/0"],"side":"original","root":"/abs/project","slots":{"module":"textkit.words","import_root":"src","value_codec":"rust-anything-codec"},"bindings":{"files":{"python-function":"/abs/drivers/python-function/driver.py","default-codec":"/abs/drivers/python-function/codecs/default.py","rust-anything-codec":"/abs/drivers/python-function/codecs/rust_anything.py"},"lock_files":{},"artifacts":{}}}}
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver-batch/0"],"side":"original","root":"/abs/project","slots":{"module":"textkit.words","import_root":"src","value_codec":"rust-anything-codec"},"bindings":{"files":{"python-function":"/abs/examples/python-function/driver.py","default-codec":"/abs/examples/python-function/codecs/default.py","rust-anything-codec":"/abs/examples/python-function/codecs/rust_anything.py"},"lock_files":{},"artifacts":{}}}}
 {"jsonrpc":"2.0","id":2,"method":"execute","params":{"scenarios":[{"scenario_id":"sha256:…","body":{"steps":[{"action":"call","input":{"$map":[["fn","slugify"],["args",["a b"]]]}}],"points":{"after-call":{"after_step":0,"components":["result","stdout"]}}}}]}}
 {"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}
 ```
