@@ -2,11 +2,13 @@ use std::collections::BTreeSet;
 
 use ata_types::api::{
     AgentGateResponse, AgentKernelApi, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
-    AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, FilesResponse, KernelApi,
-    ProposeContractRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
+    AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, FilesResponse,
+    GateResponse, KernelApi, ProposeContractRequest, RecordRequest, StatusRequest, UnitRequest,
+    UnitStatus,
 };
 use ata_types::compare::CompareReport;
 use ata_types::confidence::{ConfidenceRequest, ConfidenceResponse};
+use ata_types::scenario::is_name;
 use ata_types::sides::DiscoveredUnit;
 
 use crate::context::Context;
@@ -51,17 +53,24 @@ impl Kernel {
     }
 
     fn agent_state(&mut self, ctx: &Context, unit: DiscoveredUnit) -> AgentUnitState {
-        let mut unsupported_reasons = Vec::new();
+        let mut raw_reasons = Vec::new();
         let status = if let Some(reason) = self.unsupported_reason(&ctx.session, &unit) {
-            unsupported_reasons.push(reason);
+            raw_reasons.push(reason);
             UnitStatus::NotSupported
         } else {
-            self.unit_status(ctx, &unit, None)
+            self.unit_status(ctx, &unit, Some(&mut raw_reasons))
         };
+        let pending_proposal = ctx.ledger.pending_proposal_for(&unit.id).map(str::to_owned);
+        let review = pending_proposal.is_some();
+        let (reasons, requires_human, next_command) =
+            classify_agent_reasons(&unit.id, &raw_reasons, pending_proposal.as_deref());
         AgentUnitState {
             status,
-            reasons: unsupported_reasons,
-            review: ctx.ledger.pending_units().any(|pending| pending == unit.id),
+            reasons,
+            review,
+            pending_proposal,
+            requires_human,
+            next_command,
             last_gate: ctx.ledger.gate(&unit.id).map(|(_, gate)| gate.passed),
             unit: unit.id,
             source: unit.source,
@@ -165,9 +174,7 @@ impl AgentKernelApi for Kernel {
 
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
         let gate = self.as_agent(|kernel| kernel.gate(request))?;
-        Ok(AgentGateResponse {
-            passed: gate.event.passed,
-        })
+        Ok(agent_gate_response(&gate))
     }
 
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
@@ -217,4 +224,225 @@ pub fn sanitize_agent_error(err: ApiError) -> ApiError {
         ErrorCode::AgentFailure => "The launcher or agent failed.",
     };
     error(err.code, message)
+}
+
+/// Project a full gate response into an agent-facing gate verdict with safe, non-hidden reasons
+/// and human handoff guidance.
+pub fn agent_gate_response(gate: &GateResponse) -> AgentGateResponse {
+    if gate.event.passed {
+        return AgentGateResponse {
+            passed: true,
+            reasons: Vec::new(),
+            requires_human: false,
+            next_command: None,
+        };
+    }
+    let (reasons, requires_human, next_command) =
+        classify_agent_reasons(&gate.event.unit, &gate.event.reasons, None);
+    AgentGateResponse {
+        passed: false,
+        reasons,
+        requires_human,
+        next_command,
+    }
+}
+
+fn classify_agent_reasons(
+    unit: &str,
+    raw_reasons: &[String],
+    pending_proposal: Option<&str>,
+) -> (Vec<String>, bool, Option<String>) {
+    let mut reasons = Vec::new();
+    let mut requires_human = false;
+    let mut next_command: Option<String> = None;
+
+    let mut push_reason = |msg: String| {
+        if !reasons.contains(&msg) {
+            reasons.push(msg);
+        }
+    };
+
+    if let Some(prop_id) = pending_proposal {
+        push_reason(format!("pending proposal {prop_id} awaits user decision"));
+        requires_human = true;
+        next_command = Some(format!("ata decide {prop_id} --approve"));
+    }
+
+    for raw in raw_reasons {
+        let (safe, human, cmd) = classify_one_reason(unit, raw);
+        push_reason(safe);
+        if human {
+            requires_human = true;
+            if next_command.is_none() {
+                next_command = cmd;
+            }
+        }
+    }
+
+    (reasons, requires_human, next_command)
+}
+
+fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) {
+    // 1. Unauthenticated history / recovery needed.
+    if raw.starts_with("unauthenticated history:") {
+        return (raw.to_owned(), true, Some("ata recover".into()));
+    }
+    if raw.starts_with("historical baseline is unauthenticated")
+        || raw.starts_with("historical contract")
+        || raw.starts_with("historical policy")
+    {
+        return (
+            "migration history is unauthenticated; recovery is required".into(),
+            true,
+            Some("ata recover".into()),
+        );
+    }
+
+    // 2. Baseline-free confirmation after recovery.
+    if raw == "baseline-free verification requires explicit confirmation after recovery" {
+        return (raw.to_owned(), true, Some(format!("ata record {unit}")));
+    }
+
+    // 3. Stale original revision.
+    if matches!(
+        raw,
+        "stale original revision"
+            | "original revision changed during gate"
+            | "original revision changed during baseline reproduction"
+            | "original revision changed since gate"
+    ) {
+        return (raw.to_owned(), true, Some(format!("ata record {unit}")));
+    }
+
+    // 4. Exhausted sealed pool.
+    if matches!(
+        raw,
+        "insufficient unspent sealed scenarios" | "no unspent sealed scenarios"
+    ) {
+        return (raw.to_owned(), true, Some(format!("ata seal {unit}")));
+    }
+
+    // 5. Copy-scan failure (never leak raw paths or snippets).
+    if raw.starts_with("copy scan detected match") {
+        return (
+            "copy scan detected a disallowed match against original source".into(),
+            true,
+            Some(format!(
+                "ata propose {unit} --policy <POLICY_FILE> --reason \"allow justified copy_scan.ignore\""
+            )),
+        );
+    }
+    if raw.starts_with("copy scan failed") {
+        return (
+            "copy scan failed".into(),
+            true,
+            Some(format!(
+                "ata propose {unit} --policy <POLICY_FILE> --reason \"allow justified copy_scan.ignore\""
+            )),
+        );
+    }
+
+    // 6. Policy requires --env separate / original sources present in separate env.
+    if raw == "gate policy requires --env separate" {
+        return (
+            raw.to_owned(),
+            true,
+            Some(format!("ata gate {unit} --env separate")),
+        );
+    }
+    if raw.starts_with("original sources are present in separate gate environment") {
+        return (
+            "original sources are present in separate gate environment".into(),
+            true,
+            Some(format!("ata gate {unit} --env separate")),
+        );
+    }
+
+    // 7. Separate gate missing reproduce event.
+    if raw.starts_with("separate gate requires a trusted reproduce event") {
+        return (raw.to_owned(), true, Some(format!("ata reproduce {unit}")));
+    }
+
+    // 8. Visible comparison mismatch & completeness.
+    if raw == "mismatches outside the approved contract" {
+        return (
+            "visible comparison has mismatches outside the approved contract".into(),
+            false,
+            None,
+        );
+    }
+    if matches!(
+        raw,
+        "target observations are incomplete: missing, unexpected or unusable records"
+            | "the report evaluates no behavioral assertion"
+            | "original recording does not reproduce the baseline"
+            | "original recording does not reproduce revealed baseline scenarios"
+    ) {
+        return (raw.to_owned(), false, None);
+    }
+
+    // 9. Hidden arm failure (zero hidden details!).
+    if matches!(
+        raw,
+        "hidden arm failed comparison"
+            | "hidden observations are incomplete"
+            | "hidden arm was not run"
+    ) {
+        return ("hidden verification failed".into(), false, None);
+    }
+
+    // 10. Sealed arm failure (zero sealed details!).
+    if raw.starts_with("sealed arm failed") || raw == "sealed observations are incomplete" {
+        return ("sealed verification failed".into(), false, None);
+    }
+
+    // 11. Target build / run failure (zero raw stderr/stdout/paths!).
+    if raw.starts_with("target.prepare:")
+        || raw.starts_with("side_failure: target.prepare:")
+        || raw.starts_with("target.run")
+        || raw.starts_with("side_failure: target.run:")
+        || raw.starts_with("side_failure: target.revision:")
+        || raw.starts_with("invalid target replay record:")
+    {
+        return ("target build or execution failed".into(), false, None);
+    }
+
+    // 12. Configured check failure (preserve safe check id only, zero hidden/path/digest details!).
+    if let Some(rest) = raw.strip_prefix("check \"")
+        && let Some((check_id, _)) = rest.split_once('"')
+        && is_name(check_id)
+    {
+        return (format!("configured check {check_id} failed"), false, None);
+    }
+    if raw.starts_with("target declared invalid checker identity")
+        || raw == "target declared duplicate checker names"
+        || raw.starts_with("side_failure: target.checkers:")
+    {
+        return ("a configured check failed".into(), false, None);
+    }
+
+    // 13. Safe status freshness & unsupported reasons.
+    if matches!(
+        raw,
+        "baseline changed since gate"
+            | "contract changed since gate"
+            | "policy changed since gate"
+            | "target revision changed since gate"
+            | "verification context changed since gate"
+            | "no authenticated gate"
+            | "no trusted baseline"
+            | "no trusted baseline for this unit"
+    ) || raw.starts_with("stale baseline: unit source changed from ")
+        || raw.starts_with("not supported in this session: ")
+        || raw.starts_with("not supported by this target: ")
+    {
+        return (raw.to_owned(), false, None);
+    }
+
+    // 14. Unrecognized reason fallback.
+    (
+        "verification check failed; see user-facing ATA diagnostics".into(),
+        false,
+        None,
+    )
 }

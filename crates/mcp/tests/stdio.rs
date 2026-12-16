@@ -306,7 +306,13 @@ fn migrates_through_proposal_but_never_approves_it() {
         })
     );
     let gate = client.tool("ata_gate", json!({"unit":"inc"}), false);
-    assert_eq!(gate, json!({"passed":false}));
+    assert_eq!(
+        gate,
+        json!({
+            "passed": false,
+            "reasons": ["visible comparison has mismatches outside the approved contract"],
+        })
+    );
     assert_eq!(mismatch["outcomes"][0]["status"], "mismatch");
     fs::write(&target, INC_PROGRAM).unwrap();
     assert_eq!(
@@ -370,7 +376,19 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert_eq!(status["units"][0]["status"], "recorded");
     assert_eq!(status["units"][0]["phase"], "review");
     assert_eq!(status["units"][0]["last_gate"], true);
-    assert!(status["units"][0].get("reasons").is_none());
+    assert_eq!(status["units"][0]["pending_proposal"], proposal_id);
+    assert_eq!(status["units"][0]["requires_human"], true);
+    assert_eq!(
+        status["units"][0]["next_command"],
+        format!("ata decide {proposal_id} --approve")
+    );
+    assert!(
+        status["units"][0]["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r.as_str().unwrap().contains(proposal_id))
+    );
 }
 
 #[test]
@@ -754,4 +772,197 @@ def inc(n):
     let rendered = ata_types::json::canonical_json(&mcp_conf).unwrap();
     assert!(!rendered.contains("scenario_id"), "{rendered}");
     assert!(!rendered.contains("\"points\""), "{rendered}");
+}
+
+#[test]
+fn mcp_record_and_gate_achieve_independent_yes_and_surface_human_handoffs() {
+    let long_original = "\
+# Original implementation long enough to trigger copy-scan fingerprinting.
+def _validate_positive_or_zero(value):
+    if value < 0:
+        raise ValueError('negative input')
+    return value
+
+def _apply_increment_step(checked):
+    step = 1
+    result = checked + step
+    return result
+
+def inc(n):
+    checked = _validate_positive_or_zero(n)
+    return _apply_increment_step(checked)
+";
+    let clean_target = "\
+# Independent reimplementation with different structure and identifiers.
+def inc(x):
+    if x < 0:
+        raise ValueError('negative input')
+    return x + 1
+";
+    let project = fake_project(long_original);
+    let config_dir = tempfile::tempdir().unwrap();
+    let tool = install_test_tool(
+        config_dir.path().join("inc-fixture"),
+        &[1, 2, 3, -1],
+        &["result"],
+    );
+    let authority = tempfile::tempdir().unwrap();
+
+    // 1. Before init, MCP returns no_session with requires_human + ata init next_command.
+    let mut client = Client::spawn(
+        Command::new(BIN)
+            .arg("--project")
+            .arg(project.path())
+            .env("ATA_TOOL_PATH", &tool)
+            .env("XDG_DATA_HOME", config_dir.path())
+            .env("ATA_AUTHORITY_DIR", authority.path()),
+    );
+    client.initialize("2025-11-25", "2025-11-25");
+
+    let no_session = client.tool("ata_status", json!({}), true);
+    assert_eq!(no_session["code"], "no_session");
+    assert_eq!(no_session["requires_human"], true);
+    assert_eq!(
+        no_session["next_command"],
+        "ata init --tool <TOOL> --workspace <DIR>"
+    );
+
+    // 2. Initialize via user channel, then discover, record (auto-seals), and gate via MCP.
+    ata_runtime::init_with_config(
+        project.path().to_path_buf(),
+        ata_runtime::InitOptions {
+            tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
+            source: None,
+            target: None,
+            workspace: "migrated".into(),
+            snapshot: true,
+        },
+        ata_runtime::RuntimeConfig {
+            tool_roots: vec![config_dir.path().to_path_buf()],
+            allow_direct: false,
+            key_dir: None,
+            authority_dir: Some(authority.path().to_path_buf()),
+        },
+    )
+    .unwrap();
+
+    client.tool("ata_discover", json!({}), false);
+    client.tool("ata_record", json!({}), false);
+
+    fs::create_dir_all(project.path().join("migrated")).unwrap();
+    fs::write(project.path().join("migrated/subject.py"), clean_target).unwrap();
+
+    let gate = client.tool("ata_gate", json!({"unit": "inc"}), false);
+    assert_eq!(gate, json!({"passed": true}));
+
+    let conf = client.tool("ata_confidence", json!({"unit": "inc"}), false);
+    assert_eq!(conf["units"][0]["ran_independently"], "yes");
+
+    // 3. Hidden arm failure returns safe generic reason with zero hidden details.
+    let mut user_rt = ata_runtime::open_with_config(
+        project.path().to_path_buf(),
+        ata_runtime::RuntimeConfig {
+            tool_roots: vec![config_dir.path().to_path_buf()],
+            allow_direct: false,
+            key_dir: None,
+            authority_dir: Some(authority.path().to_path_buf()),
+        },
+    )
+    .unwrap();
+    let policy_text = ata_types::json::canonical_json(&json!({
+        "schema": "urn:ata-protocol:schema:policy:1",
+        "unit": "inc",
+        "revision": 1,
+        "hidden_count": 4
+    }))
+    .unwrap();
+    let prop = user_rt
+        .api()
+        .propose_policy(ata_types::api::ProposePolicyRequest {
+            unit: "inc".into(),
+            policy: policy_text,
+            reason: "hide all scenarios".into(),
+        })
+        .unwrap();
+    user_rt
+        .api()
+        .decide(ata_types::api::DecideRequest {
+            proposal: prop.proposal.id.clone(),
+            proposal_digest: prop.proposal.digest(),
+            approve: true,
+        })
+        .unwrap();
+    drop(user_rt);
+
+    fs::write(
+        project.path().join("migrated/subject.py"),
+        "def inc(x):\n    return x + 999\n",
+    )
+    .unwrap();
+    let hidden_fail = client.tool("ata_gate", json!({"unit": "inc"}), false);
+    assert_eq!(hidden_fail["passed"], false);
+    assert!(
+        hidden_fail["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "hidden verification failed"),
+        "{hidden_fail}"
+    );
+    let hidden_rendered = ata_types::json::canonical_json(&hidden_fail).unwrap();
+    assert!(!hidden_rendered.contains("999"), "{hidden_rendered}");
+    assert!(!hidden_rendered.contains("after-call"), "{hidden_rendered}");
+    assert!(
+        !hidden_rendered.contains("negative input"),
+        "{hidden_rendered}"
+    );
+
+    // 4. Proposing a contract returns requires_human + ata decide, and review_required includes handoff.
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "inc",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": false},
+        "rules": {}
+    });
+    let proposed = client.tool(
+        "ata_propose_contract",
+        json!({
+            "unit": "inc",
+            "contract": contract.to_string(),
+            "reason": "test review handoff",
+        }),
+        false,
+    );
+    let prop_id = proposed["proposal"]["id"].as_str().unwrap();
+    assert_eq!(proposed["requires_human"], true);
+    assert_eq!(
+        proposed["next_command"],
+        format!("ata decide {prop_id} --approve")
+    );
+    let blocked = client.tool("ata_gate", json!({"unit": "inc"}), true);
+    assert_eq!(blocked["code"], "review_required");
+    assert_eq!(blocked["requires_human"], true);
+    assert_eq!(blocked["next_command"], "ata decide <PROPOSAL> --approve");
+
+    // 5. Removing local authority triggers unauthenticated_history with ata recover handoff.
+    let empty_authority = tempfile::tempdir().unwrap();
+    let mut unauth_client = Client::spawn(
+        Command::new(BIN)
+            .arg("--project")
+            .arg(project.path())
+            .env("ATA_TOOL_PATH", &tool)
+            .env("XDG_DATA_HOME", config_dir.path())
+            .env("ATA_AUTHORITY_DIR", empty_authority.path()),
+    );
+    unauth_client.initialize("2025-11-25", "2025-11-25");
+
+    let unauth_err = unauth_client.tool("ata_gate", json!({"unit": "inc"}), true);
+    assert_eq!(unauth_err["code"], "unauthenticated_history");
+    assert_eq!(unauth_err["requires_human"], true);
+    assert_eq!(unauth_err["next_command"], "ata recover");
+
+    let unauth_status = unauth_client.tool("ata_status", json!({"unit": "inc"}), false);
+    assert_eq!(unauth_status["units"][0]["requires_human"], true);
+    assert_eq!(unauth_status["units"][0]["next_command"], "ata recover");
 }

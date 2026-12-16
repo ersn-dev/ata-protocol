@@ -112,7 +112,9 @@ fn exercise_runtime(agent: PathBuf) {
         panic!("expected the inc target")
     };
     assert!(passed.gate.passed, "{:?}", passed.gate.reasons);
-    assert_eq!(passed.gate.counts["match"], 2);
+    // 2 visible baseline points + 10 auto-sealed scenarios drawn during the passing gate.
+    assert_eq!(passed.gate.counts["match"], 12);
+    assert!(passed.gate.revealed_digest.is_some());
     assert_eq!(passed.gate.baseline_digest, failed.gate.baseline_digest);
     drop(correct);
 

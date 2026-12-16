@@ -787,14 +787,18 @@ fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
     let status = h.agent_status();
     assert_eq!(status.status, UnitStatus::Recorded);
     assert_eq!(status.last_gate, Some(false));
+    assert_eq!(status.reasons, ["stale original revision"]);
+    assert!(status.requires_human);
+    assert_eq!(status.next_command, Some(format!("ata record {UNIT}")));
     let payload = format!("{status:?}");
-    assert!(!payload.contains(&gate.reasons[0]));
     assert!(!payload.contains(&gate.report_digest.unwrap()));
 
     h.store.0.borrow_mut().key_unavailable = true;
     let status = h.agent_status();
     assert_eq!(status.status, UnitStatus::Discovered);
     assert_eq!(status.last_gate, None);
+    assert!(status.requires_human);
+    assert_eq!(status.next_command.as_deref(), Some("ata recover"));
 }
 
 #[test]
@@ -3209,9 +3213,13 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
         let bundle = h.private_bundle(&gate.event);
         assert!(bundle.to_string().contains(secret_val));
         assert_zero_hidden_leak(&mut h, &baseline_digest, None, &gate, &[secret_val]);
-        // agent_gate returns only { passed: false }.
+        // agent_gate returns safe generic hidden failure reason with zero hidden details.
         let agent_gate_resp = h.kernel.agent_gate(request()).unwrap();
         assert!(!agent_gate_resp.passed);
+        assert_eq!(agent_gate_resp.reasons, ["hidden verification failed"]);
+        assert!(!agent_gate_resp.requires_human);
+        assert!(agent_gate_resp.next_command.is_none());
+        assert!(!format!("{agent_gate_resp:?}").contains(secret_val));
     }
 
     // 2. Missing point in hidden arm.

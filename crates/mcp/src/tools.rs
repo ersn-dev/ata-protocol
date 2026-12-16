@@ -295,10 +295,10 @@ pub(super) fn call(
             }
             match request.run(&project) {
                 Ok(data) => (data, false),
-                Err(error) => (response::error(&error), true),
+                Err(error) => (response::agent_error(&error), true),
             }
         }
-        Err(error) => (response::error(&error), true),
+        Err(error) => (response::agent_error(&error), true),
     };
     let text = canonical_json(&data).map_err(|error| RpcError::new(-32603, error))?;
     let mut result = json!({"content":[{"type":"text", "text":text}], "isError":is_error});
@@ -374,7 +374,12 @@ mod tests {
         }
 
         fn agent_gate(&mut self, _: UnitRequest) -> Result<AgentGateResponse, ApiError> {
-            Ok(AgentGateResponse { passed: true })
+            Ok(AgentGateResponse {
+                passed: true,
+                reasons: Vec::new(),
+                requires_human: false,
+                next_command: None,
+            })
         }
 
         fn agent_status(&mut self, _: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
@@ -382,8 +387,11 @@ mod tests {
                 unit: "u".into(),
                 source: "src".into(),
                 status: UnitStatus::Recorded,
-                reasons: Vec::new(),
+                reasons: vec!["pending proposal p-1 awaits user decision".into()],
                 review: true,
+                pending_proposal: Some("p-1".into()),
+                requires_human: true,
+                next_command: Some("ata decide p-1 --approve".into()),
                 last_gate: Some(false),
             }])
         }
@@ -449,7 +457,12 @@ mod tests {
         let mut api = FakeAgentKernel;
         assert_eq!(
             execute(&mut api, Request::Record(RecordRequest { units: None })).unwrap(),
-            json!({"recorded": [{"unit": "u"}], "pending": [{"unit": "u", "proposal": "p-1"}]})
+            json!({
+                "recorded": [{"unit": "u"}],
+                "pending": [{"unit": "u", "proposal": "p-1"}],
+                "requires_human": true,
+                "next_command": "ata decide p-1 --approve",
+            })
         );
         assert_eq!(
             execute(&mut api, Request::Gate(UnitRequest { unit: "u".into() })).unwrap(),
@@ -457,7 +470,19 @@ mod tests {
         );
         assert_eq!(
             execute(&mut api, Request::Status(StatusRequest { unit: None })).unwrap(),
-            json!({"units": [{"unit": "u", "source": "src", "status": "recorded", "phase": "review", "last_gate": false}]})
+            json!({
+                "units": [{
+                    "unit": "u",
+                    "source": "src",
+                    "status": "recorded",
+                    "phase": "review",
+                    "reasons": ["pending proposal p-1 awaits user decision"],
+                    "pending_proposal": "p-1",
+                    "requires_human": true,
+                    "next_command": "ata decide p-1 --approve",
+                    "last_gate": false,
+                }]
+            })
         );
         let err =
             execute(&mut api, Request::Compare(UnitRequest { unit: "u".into() })).unwrap_err();

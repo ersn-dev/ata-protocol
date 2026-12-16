@@ -351,6 +351,16 @@ impl Ledger {
         })
     }
 
+    pub(super) fn pending_proposal_for(&self, unit: &str) -> Option<&str> {
+        self.proposals.iter().find_map(|entry| {
+            (entry.trusted
+                && entry.decided.is_none()
+                && entry.proposal.unit == unit
+                && self.proposal_is_current(&entry.proposal))
+            .then_some(entry.proposal.id.as_str())
+        })
+    }
+
     pub(super) fn proposal_is_current(&self, proposal: &Proposal) -> bool {
         match proposal.action {
             Action::SetContract => {
