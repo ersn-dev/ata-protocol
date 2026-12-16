@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::thread;
 
 use ata_types::json::parse_strict;
 use ata_types::value::{Data, Value};
@@ -40,6 +41,22 @@ fn type_name(data: &Data) -> &str {
 
 #[test]
 fn value_cases() {
+    // The "1024 levels of nesting" case exercises recursive `serde_json`
+    // deserialization and `jsonschema` validation, which exceed the default
+    // 2 MiB test-thread stack in unoptimized debug builds (especially on
+    // arm64, macOS, and Windows). `ata_types::value::Value` itself is
+    // iterative and does not need the extra stack.
+    let handle = thread::Builder::new()
+        .name("value_cases".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(run_value_cases)
+        .expect("spawn value_cases thread");
+    if let Err(payload) = handle.join() {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+fn run_value_cases() {
     let schema = json(&repo_file("schemas/value.schema.json")).expect("schema is JSON");
     let schema = jsonschema::validator_for(&schema).expect("schema compiles");
     let cases = json(&repo_file("conformance/value/cases.json")).expect("cases are JSON");
