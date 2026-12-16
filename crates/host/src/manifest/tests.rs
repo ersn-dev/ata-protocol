@@ -107,10 +107,7 @@ fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
         "def inc(n):\n    print(n)\n    return n + 1\n",
     )
     .unwrap();
-    let mut manifest = json::parse(include_bytes!(
-        "../../../testkit/fixtures/inc/ata-tool.json"
-    ))
-    .unwrap();
+    let mut manifest = json::parse(ata_testkit::INC_MANIFEST_JSON.as_bytes()).unwrap();
     fs::create_dir(root.join("codecs")).unwrap();
     for file in ["driver.py", "codecs/default.py"] {
         fs::copy(driver.join(file), root.join(file)).unwrap();
@@ -576,10 +573,7 @@ fn inc_fixture_for(
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, file).unwrap();
     }
-    let mut manifest = json::parse(include_bytes!(
-        "../../../testkit/fixtures/inc/ata-tool.json"
-    ))
-    .unwrap();
+    let mut manifest = json::parse(ata_testkit::INC_MANIFEST_JSON.as_bytes()).unwrap();
     manifest["lock_files"] = json!({"deps": "deps.lock"});
     edit(&mut manifest);
     let path = root.join(MANIFEST_FILE);

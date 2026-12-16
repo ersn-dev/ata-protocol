@@ -3,13 +3,21 @@
 //! completeness and comparison checks catch skipping and fabrication; copying the recorded
 //! baseline is a demonstrated limit.
 
-use ata_types::{
-    api::{RecordRequest, UnitRequest},
-    json::serde_json::{Value as Json, json},
-    state::GateEvent,
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
 };
 
-use super::*;
+use ata_host::MANIFEST_FILE;
+use ata_runtime::{InitOptions, RuntimeConfig, ToolSource, init_with_config};
+use ata_types::{
+    api::{RecordRequest, UnitRequest},
+    json::{
+        parse_strict,
+        serde_json::{Value as Json, json},
+    },
+    state::GateEvent,
+};
 
 const TOOL: &str = "calc";
 const TARGET: &str = "python";
@@ -106,41 +114,35 @@ impl Fixture {
         fs::write(path, manifest.to_string()).unwrap();
     }
 
-    fn store(&self) -> FsStore {
-        FsStore::with_key_dir(self.root.clone(), self.key.clone())
+    fn config(&self) -> RuntimeConfig {
+        RuntimeConfig {
+            tool_roots: vec![self.tools.clone()],
+            allow_direct: false,
+            key_dir: Some(self.key.clone()),
+        }
     }
 
     /// Initialize, discover and record both units, then gate them.
     fn gate(&self, name: &str) -> Vec<GateEvent> {
-        let workspace = self.root.join("migrated");
-        let roots = std::slice::from_ref(&self.tools);
-        let (mut kernel, _) = bind_in(
-            self.store(),
-            &self.root,
-            name,
-            None,
-            &workspace,
-            roots,
-            false,
-        )
-        .unwrap();
-        kernel
-            .init(InitRequest {
-                tool: Some(name.into()),
-                manifest: None,
+        let mut runtime = init_with_config(
+            self.root.clone(),
+            InitOptions {
+                tool: ToolSource::Installed(name.into()),
                 source: None,
-                target: TARGET.into(),
+                target: None,
                 workspace: "migrated".into(),
                 snapshot: false,
-                initial_snapshot: None,
-            })
-            .unwrap();
-        kernel.discover().unwrap();
-        kernel.record(RecordRequest { units: None }).unwrap();
+            },
+            self.config(),
+        )
+        .unwrap();
+        runtime.api().discover().unwrap();
+        runtime.api().record(RecordRequest { units: None }).unwrap();
         UNITS
             .iter()
             .map(|unit| {
-                kernel
+                runtime
+                    .api()
                     .gate(UnitRequest {
                         unit: (*unit).into(),
                     })

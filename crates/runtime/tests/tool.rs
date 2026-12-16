@@ -1,7 +1,20 @@
+//! Integration tests for `ata-runtime` with the `textkit-pyo3` tool, context projection,
+//! tool discovery, and external checkers.
+
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+use ata_host::{MANIFEST_FILE, Tool, ToolSession, ToolTarget};
+use ata_runtime::{
+    InitOptions, Runtime, RuntimeConfig, ToolSource, context, init_with_config, open_with_config,
+};
 use ata_types::{
     api::{
-        AgentUnitState, DecideRequest, ProposalRequest, ProposeContractRequest,
-        ProposePolicyRequest, RecordRequest, UnitRequest, UnitStatus,
+        AgentUnitState, ApiError, DecideRequest, ErrorCode, ProposalRequest,
+        ProposeContractRequest, ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest,
+        UnitStatus,
     },
     compare::{CompareReport, Diff, DiffKind, Outcome as CompareOutcome, PointReport, Status},
     contract::Category,
@@ -10,10 +23,6 @@ use ata_types::{
     sides::TargetSide as _,
     state::{SESSION_SCHEMA, Session},
 };
-
-use ata_host::ToolTarget;
-
-use super::*;
 
 const TOOL: &str = "textkit-pyo3";
 const SOURCE: &str = "python";
@@ -120,74 +129,36 @@ print(json.dumps({'ok': {'artifacts': {
         fs::write(tool.join(MANIFEST_FILE), canonical_json(&manifest).unwrap()).unwrap();
     }
 
-    fn bind(&self) -> Kernel {
-        let mut kernel = self.open();
-        kernel
-            .init(InitRequest {
-                tool: Some(TOOL.into()),
-                manifest: None,
-                source: None,
-                target: TARGET.into(),
-                workspace: "migrated".into(),
-                snapshot: false,
-                initial_snapshot: None,
-            })
-            .unwrap();
-        kernel
+    fn config(&self) -> RuntimeConfig {
+        RuntimeConfig {
+            tool_roots: vec![self.tools.clone()],
+            allow_direct: false,
+            key_dir: Some(self.key.clone()),
+        }
     }
 
-    fn bind_in(&self, target: Option<&str>) -> Result<(Kernel, Tool), ApiError> {
-        bind_in(
-            FsStore::with_key_dir(self.root.clone(), self.key.clone()),
-            &self.root,
-            TOOL,
-            target,
-            &self.workspace,
-            std::slice::from_ref(&self.tools),
-            false,
+    fn init(&self, target: Option<&str>) -> Result<Runtime, ApiError> {
+        init_with_config(
+            self.root.clone(),
+            InitOptions {
+                tool: ToolSource::Installed(TOOL.into()),
+                source: None,
+                target: target.map(str::to_owned),
+                workspace: "migrated".into(),
+                snapshot: false,
+            },
+            self.config(),
         )
     }
 
-    fn open(&self) -> Kernel {
-        self.bind_in(Some(TARGET)).unwrap().0
+    fn open(&self) -> Runtime {
+        open_with_config(self.root.clone(), self.config()).unwrap()
     }
 
     fn runtime(&self) -> Runtime {
-        let (mut kernel, tool) = self.bind_in(None).unwrap();
-        let session = kernel
-            .init(InitRequest {
-                tool: Some(TOOL.into()),
-                manifest: None,
-                source: None,
-                target: tool.target_name().into(),
-                workspace: "migrated".into(),
-                snapshot: false,
-                initial_snapshot: None,
-            })
-            .unwrap()
-            .session;
-        kernel.discover().unwrap();
-        Runtime {
-            kernel,
-            tool,
-            session,
-            root: self.root.clone(),
-            workspace: self.workspace.clone(),
-            _materialized: None,
-        }
-    }
-
-    /// Rebind the saved session to the installed tool, as a new `ata` process does.
-    fn reopen(&self, session: Session) -> Runtime {
-        let (kernel, tool) = self.bind_in(Some(&session.target)).unwrap();
-        Runtime {
-            kernel,
-            tool,
-            session,
-            root: self.root.clone(),
-            workspace: self.workspace.clone(),
-            _materialized: None,
-        }
+        let mut runtime = self.init(None).unwrap();
+        runtime.api().discover().unwrap();
+        runtime
     }
 
     fn target(&self) -> ToolTarget {
@@ -197,12 +168,17 @@ print(json.dumps({'ok': {'artifacts': {
             Some(TARGET),
         )
         .unwrap()
-        .target(tool_session(&self.root, &self.workspace, TARGET))
+        .target(ToolSession {
+            root: self.root.clone(),
+            workspace: self.workspace.clone(),
+            target: TARGET.into(),
+        })
     }
 
     fn run(&self) -> String {
-        let mut kernel = self.bind();
-        let units: Vec<String> = kernel
+        let mut runtime = self.init(Some(TARGET)).unwrap();
+        let units: Vec<String> = runtime
+            .api()
             .discover()
             .unwrap()
             .units
@@ -210,8 +186,8 @@ print(json.dumps({'ok': {'artifacts': {
             .map(|u| u.id)
             .collect();
         assert_eq!(units, ["textkit", "textkit-hidden"]);
-        kernel.record(RecordRequest { units: None }).unwrap();
-        let baseline = kernel.baseline(unit("textkit")).unwrap();
+        runtime.api().record(RecordRequest { units: None }).unwrap();
+        let baseline = runtime.api().baseline(unit("textkit")).unwrap();
         assert_eq!(baseline.observations.len(), 3);
         assert!(
             matches!(&baseline.observations[0].observation.result, Some(Outcome::Ok(value)) if value.to_json() == "ae\u{301}b")
@@ -219,7 +195,7 @@ print(json.dumps({'ok': {'artifacts': {
         assert!(
             matches!(&baseline.observations[1].observation.result, Some(Outcome::Error(info)) if info.kind == "error" && info.native.as_deref() == Some("ValueError"))
         );
-        let compare = kernel.compare(unit("textkit")).unwrap();
+        let compare = runtime.api().compare(unit("textkit")).unwrap();
         assert_eq!(
             compare
                 .comparison
@@ -230,7 +206,7 @@ print(json.dumps({'ok': {'artifacts': {
             [Status::Match; 3]
         );
         for id in ["textkit", "textkit-hidden"] {
-            let event = kernel.gate(unit(id)).unwrap().event;
+            let event = runtime.api().gate(unit(id)).unwrap().event;
             assert!(event.passed, "{id}: {:?}", event.reasons);
             assert_eq!(event.counts["match"], 3);
             assert_eq!(
@@ -257,7 +233,7 @@ fn copy_files(source: &Path, dest: &Path, files: &[&str]) {
 fn textkit_tool_refuses_go_and_gates_python_target() {
     let rejected = Fixture::new();
     rejected.install_tool(false);
-    let Err(err) = rejected.bind_in(Some("go")) else {
+    let Err(err) = rejected.init(Some("go")) else {
         panic!("an undeclared target bound");
     };
     assert_eq!(err.code, ErrorCode::SideFailure);
@@ -408,7 +384,7 @@ fn textkit_tool_binds_an_available_native_target() {
         .unwrap()
         .write_all(b"\n")
         .unwrap();
-    let changed = native.open().compare(unit("textkit")).unwrap();
+    let changed = native.open().api().compare(unit("textkit")).unwrap();
     assert_ne!(changed.target_revision, original_revision);
     assert!(
         changed
@@ -429,17 +405,54 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
     fs::write(named.join(MANIFEST_FILE), "{}").unwrap();
     let direct_tool = fixture.tools.join(TOOL);
     fs::copy(direct_tool.join(MANIFEST_FILE), earlier.join(MANIFEST_FILE)).unwrap();
+    let options = InitOptions {
+        tool: ToolSource::Installed(TOOL.into()),
+        source: None,
+        target: None,
+        workspace: "migrated".into(),
+        snapshot: false,
+    };
     for roots in [
         vec![earlier, direct_tool.clone()],
         vec![named, direct_tool.clone()],
     ] {
-        let Err(err) = load(TOOL, None, &roots, true) else {
+        let Err(err) = init_with_config(
+            fixture.root.clone(),
+            options.clone(),
+            RuntimeConfig {
+                tool_roots: roots,
+                allow_direct: true,
+                key_dir: Some(fixture.key.clone()),
+            },
+        ) else {
             panic!("a later tool overrode the first named manifest");
         };
         assert!(err.message.contains("missing"), "{}", err.message);
     }
-    assert!(load(TOOL, None, std::slice::from_ref(&direct_tool), true).is_ok());
-    assert!(load(TOOL, None, &[direct_tool], false).is_err());
+    assert!(
+        init_with_config(
+            fixture.root.clone(),
+            options.clone(),
+            RuntimeConfig {
+                tool_roots: vec![direct_tool.clone()],
+                allow_direct: false,
+                key_dir: Some(fixture.key.clone()),
+            },
+        )
+        .is_err()
+    );
+    assert!(
+        init_with_config(
+            fixture.root.clone(),
+            options,
+            RuntimeConfig {
+                tool_roots: vec![direct_tool],
+                allow_direct: true,
+                key_dir: Some(fixture.key.clone()),
+            },
+        )
+        .is_ok()
+    );
 }
 
 fn native_filenames() -> Vec<String> {
@@ -470,9 +483,9 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     let cache = package.join("__pycache__/value.pyc");
     fs::write(&cache, b"cache").unwrap();
 
-    let mut kernel = fixture.bind();
-    kernel.discover().unwrap();
-    let mut paths = kernel.files(unit("textkit")).unwrap().files;
+    let mut runtime = fixture.init(Some(TARGET)).unwrap();
+    runtime.api().discover().unwrap();
+    let mut paths = runtime.api().files(unit("textkit")).unwrap().files;
     paths.sort();
     assert_eq!(
         paths,
@@ -528,7 +541,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     }
 
     fs::write(package.join(&native[1]), []).unwrap();
-    let err = kernel.files(unit("textkit")).unwrap_err();
+    let err = runtime.api().files(unit("textkit")).unwrap_err();
     assert_eq!(err.code, ErrorCode::SideFailure);
     for expected in ["ambiguous_native", &native[0], &native[1]] {
         assert!(err.message.contains(expected), "{}", err.message);
@@ -644,7 +657,8 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
         unapplied: Vec::new(),
         warnings: vec!["internal warning".into()],
     };
-    let envelope = context::envelope(&session, "p", state, Some(Ok(report)), &[]).unwrap();
+    let envelope =
+        context::envelope(session, "p".into(), state, Some(Ok(report)), Vec::new()).unwrap();
     let canonical = canonical_json(&envelope).unwrap();
     assert!(!canonical.contains("hidden-id"));
     assert!(!canonical.contains("secret internal failure"));
@@ -931,24 +945,35 @@ fn failed_init_does_not_create_state_directory() {
     assert!(!fixture.root.join(".ata").exists());
 
     assert_eq!(
-        workspace::resolve(&fixture.root, ".ata/migrated", ErrorCode::InvalidRequest)
-            .unwrap_err()
-            .code,
+        init_with_config(
+            fixture.root.clone(),
+            InitOptions {
+                tool: ToolSource::Installed(TOOL.into()),
+                source: None,
+                target: None,
+                workspace: ".ata/migrated".into(),
+                snapshot: false,
+            },
+            fixture.config(),
+        )
+        .err()
+        .unwrap()
+        .code,
         ErrorCode::InvalidRequest
     );
     assert!(!fixture.root.join(".ata").exists());
 
-    let resolved =
-        workspace::resolve(&fixture.root, "migrated", ErrorCode::InvalidRequest).unwrap();
     assert_eq!(
-        bind_in(
-            FsStore::with_key_dir(fixture.root.clone(), fixture.key.clone()),
-            &fixture.root,
-            "missing-tool",
-            None,
-            &resolved,
-            std::slice::from_ref(&fixture.tools),
-            false,
+        init_with_config(
+            fixture.root.clone(),
+            InitOptions {
+                tool: ToolSource::Installed("missing-tool".into()),
+                source: None,
+                target: None,
+                workspace: "migrated".into(),
+                snapshot: false,
+            },
+            fixture.config(),
         )
         .err()
         .unwrap()
@@ -1568,7 +1593,6 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
     });
     approve_policy(&mut runtime, "textkit", &policy);
     assert!(!runtime.api().gate(unit("textkit")).unwrap().event.passed);
-    let session = runtime.session().clone();
     drop(runtime);
 
     // Swap the approved command for one that always passes; its files stay untouched.
@@ -1581,7 +1605,7 @@ print(json.dumps({"ok": {"claim": "lint check failed", "status": "fail"}}))
     ]);
     fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
 
-    let mut runtime = fixture.reopen(session);
+    let mut runtime = fixture.open();
     let gate = runtime.api().gate(unit("textkit")).unwrap();
     assert!(!gate.event.passed);
     assert!(
@@ -1667,4 +1691,46 @@ fn runtime_checkers_and_context_expose_policy_accepted_identities() {
         err.message,
         "A tool operation failed. See the user-facing ATA diagnostics."
     );
+}
+
+#[test]
+fn public_context_envelope_and_merge_combine_ata_and_tool_contributions() {
+    let session = Session {
+        schema: SESSION_SCHEMA.into(),
+        project_id: "0".repeat(32),
+        tool: Some("demo".into()),
+        manifest: None,
+        source: None,
+        target: "python".into(),
+        workspace: "migrated".into(),
+        snapshot: Some(true),
+    };
+    let state = AgentUnitState {
+        unit: "unit-a".into(),
+        source: "python".into(),
+        status: UnitStatus::Recorded,
+        reasons: Vec::new(),
+        review: false,
+        last_gate: Some(true),
+    };
+    let envelope = context::envelope(session, "demo".into(), state, None, Vec::new()).unwrap();
+    let contribution = json!({
+        "items": [{"source": "tool:demo", "severity": "info", "category": "tool:demo/hint", "message": "check edge cases"}],
+        "text": [{"source": "tool:demo", "body": "tool note"}],
+        "data": {"tool:demo": {"count": 1}},
+    });
+    let merged = context::merge(envelope, contribution);
+    assert_eq!(merged["unit"], "unit-a");
+    assert_eq!(merged["tool"], "demo");
+    assert_eq!(merged["items"].as_array().unwrap().len(), 1);
+    assert_eq!(merged["items"][0]["category"], "tool:demo/hint");
+    assert_eq!(
+        merged["text"],
+        json!([{"source": "tool:demo", "body": "tool note"}])
+    );
+    assert_eq!(
+        merged["data"]["ata"],
+        json!({"workspace": "migrated", "last_gate": true})
+    );
+    assert_eq!(merged["data"]["tool:demo"], json!({"count": 1}));
 }
