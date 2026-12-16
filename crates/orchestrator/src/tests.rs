@@ -214,6 +214,12 @@ impl KernelApi for MemoryKernel {
             },
             comparison_in_force: ata_types::compare::ComparisonInForce::default(),
             errors_checked_by_kind_only: 0,
+            outputs_matched: if passed { 1 } else { 0 },
+            outputs_total: 1,
+            independence: ata_types::confidence::IndependenceSummary {
+                verdict: ata_types::confidence::IndependenceVerdict::Unknown,
+                evidence: Vec::new(),
+            },
             comparison: None,
         })
     }
@@ -234,6 +240,13 @@ impl KernelApi for MemoryKernel {
                 })
                 .collect(),
         })
+    }
+
+    fn confidence(
+        &mut self,
+        _: ata_types::confidence::ConfidenceRequest,
+    ) -> Result<ata_types::confidence::ConfidenceResponse, ApiError> {
+        Ok(ata_types::confidence::ConfidenceResponse { units: Vec::new() })
     }
 }
 

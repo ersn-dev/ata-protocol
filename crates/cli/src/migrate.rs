@@ -190,5 +190,7 @@ fn show_port(report: &MigrationReport) {
         Some(&report.comparison),
         Some(report.comparison_in_force),
         report.errors_checked_by_kind_only,
+        None,
+        None,
     );
 }

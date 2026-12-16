@@ -7,6 +7,7 @@
 pub mod api;
 pub mod baseline;
 pub mod compare;
+pub mod confidence;
 pub mod contract;
 pub mod idl;
 pub mod json;

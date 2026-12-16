@@ -20,6 +20,7 @@ use ata_types::{
         StatusRequest, ToolOrigin, ToolProvenance, UnitRequest, UserDecisionApi,
     },
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
+    confidence::{ConfidenceRequest, ConfidenceResponse, IndependenceSummary},
     contract::CompareSettings,
     json::{canonical_json, serde_json::Value},
     state::{Action, GateEvent, Proposal},
@@ -391,6 +392,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         response.comparison.as_ref(),
                         Some(response.comparison_in_force),
                         response.errors_checked_by_kind_only,
+                        Some((response.outputs_matched, response.outputs_total)),
+                        Some(&response.independence),
                     );
                     if let Some(report) = &response.comparison {
                         show_comparison(report);
@@ -430,6 +433,15 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         }
                     }
                 },
+            );
+        }
+        Command::Confidence { unit } => {
+            let response = ata_runtime::open_with_authority(project, authority)?
+                .api()
+                .confidence(ConfidenceRequest { unit })?;
+            output.emit(
+                || response::confidence(&response),
+                || show_confidence(&response),
             );
         }
         Command::Context { unit } => {
@@ -604,6 +616,7 @@ fn write_compare_header(out: &mut impl Write, response: &CompareResponse) -> io:
     write_error_tiers(out, &response.comparison)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_gate(
     gate: &GateEvent,
     source: Option<&str>,
@@ -611,6 +624,8 @@ fn show_gate(
     comparison: Option<&CompareReport>,
     comparison_in_force: Option<ComparisonInForce>,
     errors_checked_by_kind_only: u64,
+    outputs: Option<(u64, u64)>,
+    independence: Option<&IndependenceSummary>,
 ) {
     let mut out = io::stdout().lock();
     let _ = write_gate(
@@ -621,9 +636,12 @@ fn show_gate(
         comparison,
         comparison_in_force,
         errors_checked_by_kind_only,
+        outputs,
+        independence,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_gate(
     out: &mut impl Write,
     gate: &GateEvent,
@@ -632,6 +650,8 @@ fn write_gate(
     comparison: Option<&CompareReport>,
     comparison_in_force: Option<ComparisonInForce>,
     errors_checked_by_kind_only: u64,
+    outputs: Option<(u64, u64)>,
+    independence: Option<&IndependenceSummary>,
 ) -> io::Result<()> {
     let result = if gate.passed { "passed" } else { "failed" };
     let counts: Vec<_> = gate
@@ -645,6 +665,15 @@ fn write_gate(
         gate.unit,
         counts.join(", ")
     )?;
+    if let Some((matched, total)) = outputs {
+        writeln!(out, "  outputs match: {matched}/{total}")?;
+    }
+    if let Some(ind) = independence {
+        writeln!(out, "  ran independently: {}", ind.verdict.as_str())?;
+        for item in &ind.evidence {
+            writeln!(out, "    {}", item.escape_debug())?;
+        }
+    }
     if let Some(source) = source {
         writeln!(out, "  source: {source}")?;
     }
@@ -693,6 +722,117 @@ fn write_gate(
     }
     if let Some(report) = &gate.report_digest {
         writeln!(out, "  report {report}")?;
+    }
+    Ok(())
+}
+
+fn show_confidence(response: &ConfidenceResponse) {
+    let mut out = io::stdout().lock();
+    let _ = write_confidence(&mut out, response);
+}
+
+fn write_confidence(out: &mut impl Write, response: &ConfidenceResponse) -> io::Result<()> {
+    if response.units.is_empty() {
+        writeln!(out, "No discovered units")?;
+        return Ok(());
+    }
+    for entry in &response.units {
+        writeln!(
+            out,
+            "{:?}: {} ({})",
+            entry.unit,
+            entry.level.as_str(),
+            entry.version
+        )?;
+        match entry.gate_passed {
+            None => {
+                writeln!(out, "  no trusted gate recorded")?;
+                continue;
+            }
+            Some(passed) => {
+                writeln!(out, "  gate: {}", if passed { "passed" } else { "failed" })?;
+            }
+        }
+        writeln!(
+            out,
+            "  outputs match: {}/{}",
+            entry.outputs_matched, entry.outputs_total
+        )?;
+        writeln!(
+            out,
+            "  ran independently: {}",
+            entry.ran_independently.as_str()
+        )?;
+        for item in &entry.independence_evidence {
+            writeln!(out, "    {}", item.escape_debug())?;
+        }
+        if let Some(components) = &entry.components {
+            for arm in &components.arms {
+                writeln!(
+                    out,
+                    "  arm {}: {}/{} ({})",
+                    arm.kind, arm.matched, arm.total, arm.status
+                )?;
+            }
+            writeln!(
+                out,
+                "  sealed: {} (batch {}, remaining {})",
+                components.sealed.status, components.sealed.batch_size, components.sealed.remaining
+            )?;
+            if let Some(reason) = &components.sealed.reason {
+                writeln!(out, "    {}", reason.escape_debug())?;
+            }
+            writeln!(
+                out,
+                "  environment: {} (original_absent_checked={})",
+                components.execution_isolation.method.as_str(),
+                components.execution_isolation.original_absent_checked
+            )?;
+            writeln!(
+                out,
+                "  copy_scan: {} (matches={})",
+                components.copy_scan.status, components.copy_scan.match_count
+            )?;
+            if !components.copy_scan.too_small_files.is_empty() {
+                writeln!(
+                    out,
+                    "    too_small_files: {}",
+                    components.copy_scan.too_small_files.join(", ")
+                )?;
+            }
+            if let Some(reason) = &components.copy_scan.reason {
+                writeln!(out, "    {}", reason.escape_debug())?;
+            }
+            for checker in &components.checkers {
+                writeln!(
+                    out,
+                    "  checker {}: {} pass, {} fail, {} not-run",
+                    checker.kind, checker.passed, checker.failed, checker.not_run
+                )?;
+            }
+            let source = match components.comparison.source {
+                ComparisonSource::Default => "default",
+                ComparisonSource::Tool => "tool combination",
+                ComparisonSource::Contract => "active contract",
+            };
+            writeln!(
+                out,
+                "  comparison: {source} (key_order={}, messages={}, error_native={}, relaxations={}, errors_by_kind_only={})",
+                components.comparison.key_order,
+                components.comparison.messages,
+                components.comparison.error_native,
+                components.comparison.has_contract_relaxations,
+                components.comparison.errors_checked_by_kind_only
+            )?;
+            if components.stale {
+                writeln!(out, "  staleness: stale")?;
+                for reason in &components.stale_reasons {
+                    writeln!(out, "    {}", reason.escape_debug())?;
+                }
+            } else {
+                writeln!(out, "  staleness: current")?;
+            }
+        }
     }
     Ok(())
 }
@@ -1009,6 +1149,8 @@ mod tests {
             Some(&only_msg_report),
             Some(ComparisonInForce::default()),
             0,
+            None,
+            None,
         )
         .unwrap();
         let text = String::from_utf8(buf).unwrap();
@@ -1055,6 +1197,8 @@ mod tests {
                 source: ComparisonSource::Contract,
             }),
             2,
+            None,
+            None,
         )
         .unwrap();
         let text = String::from_utf8(buf).unwrap();

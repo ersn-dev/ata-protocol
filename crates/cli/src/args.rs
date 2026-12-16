@@ -208,6 +208,8 @@ pub(crate) enum Command {
     },
     /// Show the migration status and its reasons for one or all units.
     Status { unit: Option<String> },
+    /// Show the deterministic v1 confidence summary derived from the latest gate evidence.
+    Confidence { unit: Option<String> },
     /// Build and show the agent context envelope for a unit.
     Context { unit: String },
     /// Run an agent launcher to migrate one or all discovered units, gating each after every attempt.

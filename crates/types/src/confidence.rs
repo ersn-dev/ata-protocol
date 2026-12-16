@@ -1,0 +1,212 @@
+//! Deterministic ordinal confidence summary (`v1`) and independence reporting types (ADR-031).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::api::ExecutionIsolation;
+use crate::compare::ComparisonSource;
+
+/// Version identifier of the deterministic ordinal confidence summary rules.
+pub const CONFIDENCE_VERSION: &str = "v1";
+
+/// Returns whether an evidence item `kind` denotes a no-original-invocation checker.
+pub fn is_no_original_invocation_kind(kind: &str) -> bool {
+    kind == "no-original-invocation" || kind == "x-no-original-invocation"
+}
+
+/// Honest independence verdict derived from recorded gate evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IndependenceVerdict {
+    /// All three ATA independence layers passed and no no-original-invocation checker failed.
+    Yes,
+    /// At least one independence layer or no-original-invocation checker failed.
+    No,
+    /// No independence failure was recorded, but not all three ATA layers passed.
+    Unknown,
+}
+
+impl IndependenceVerdict {
+    /// Wire string representation (`yes`, `no`, or `unknown`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::No => "no",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Independence verdict paired with concrete failing evidence when the verdict is `no`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndependenceSummary {
+    /// Honest independence verdict.
+    pub verdict: IndependenceVerdict,
+    /// Concrete failing evidence items (present when `verdict` is `no`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+}
+
+/// Deterministic ordinal confidence level (`v1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConfidenceLevel {
+    /// No trusted gate, failed gate, stale gate, `ran independently: no`, or failed checker.
+    None,
+    /// Current passing gate with `ran independently: unknown` and no failed checkers.
+    Low,
+    /// Current passing gate with `ran independently: yes` under `temp-dir` or relaxed settings.
+    Medium,
+    /// Current passing gate with `ran independently: yes`, `separate` isolation, all-exact
+    /// comparison without contract relaxations, and all configured checkers passed.
+    High,
+}
+
+impl ConfidenceLevel {
+    /// Wire string representation (`none`, `low`, `medium`, or `high`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+/// Output agreement summary for one evidence arm (`visible`, `hidden`, or `sealed`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArmAgreement {
+    /// Arm kind (`visible`, `hidden`, or `sealed`).
+    pub kind: String,
+    /// Count of matched outcomes (`match`, `differs-as-allowed`, `meets-new-expectation`,
+    /// `meets-requirement`).
+    pub matched: u64,
+    /// Total evaluated outcomes excluding `excluded`.
+    pub total: u64,
+    /// Raw outcome status counts for this arm.
+    pub counts: BTreeMap<String, u64>,
+    /// Arm status (`pass`, `fail`, `not-run`, or `unavailable`).
+    pub status: String,
+}
+
+/// Sealed scenario layer summary from the latest gate report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedSummary {
+    /// Sealed layer status (`pass`, `fail`, `not-run`, or `unavailable`).
+    pub status: String,
+    /// Number of sealed scenarios evaluated in Phase 2.
+    pub batch_size: u64,
+    /// Unspent sealed scenarios remaining after Phase 2.
+    pub remaining: u64,
+    /// Optional human-readable reason when failed, not run, or unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Copy-scan layer summary from the latest gate report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyScanSummary {
+    /// Copy-scan status (`pass`, `fail`, `not-run`, or `not-applicable`).
+    pub status: String,
+    /// Original files shorter than the scan threshold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub too_small_files: Vec<String>,
+    /// Optional human-readable reason when failed, not run, or not applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Number of copy-scan matches reported.
+    pub match_count: u64,
+}
+
+/// Configured checker counts grouped by evidence item kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckerKindSummary {
+    /// Evidence item kind.
+    pub kind: String,
+    /// Number of passing items of this kind.
+    pub passed: u64,
+    /// Number of failing items of this kind.
+    pub failed: u64,
+    /// Number of not-run items of this kind.
+    pub not_run: u64,
+}
+
+/// Comparison settings and relaxation summary for the latest gate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonSummary {
+    /// Whether map entry order was compared.
+    pub key_order: bool,
+    /// Whether error messages were compared.
+    pub messages: bool,
+    /// Whether native error names were compared.
+    pub error_native: bool,
+    /// Where the comparison settings came from (`default`, `tool`, or `contract`).
+    pub source: ComparisonSource,
+    /// Whether the active contract contains any `may-differ` or `excluded` rules.
+    pub has_contract_relaxations: bool,
+    /// Number of compared error pairs checked by error kind only.
+    pub errors_checked_by_kind_only: u64,
+}
+
+/// Underlying evidence components supporting a confidence summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfidenceComponents {
+    /// Per-arm output agreement (hidden arm exposes counts only, never points or scenario ids).
+    pub arms: Vec<ArmAgreement>,
+    /// Sealed scenario layer summary.
+    pub sealed: SealedSummary,
+    /// Execution isolation metadata.
+    pub execution_isolation: ExecutionIsolation,
+    /// Copy-scan layer summary.
+    pub copy_scan: CopyScanSummary,
+    /// Configured checker results grouped by kind.
+    pub checkers: Vec<CheckerKindSummary>,
+    /// Comparison settings in force and relaxation summary.
+    pub comparison: ComparisonSummary,
+    /// Whether the latest gate is stale relative to current inputs, baseline, contract, or policy.
+    pub stale: bool,
+    /// Explicit reasons why the latest gate is stale, when `stale` is `true`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale_reasons: Vec<String>,
+}
+
+/// Deterministic ordinal confidence summary for one unit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfidenceSummary {
+    /// Confidence rules version (`"v1"`).
+    pub version: String,
+    /// Discovered unit id.
+    pub unit: String,
+    /// Deterministic ordinal confidence level.
+    pub level: ConfidenceLevel,
+    /// Outcome of the latest trusted gate, or `None` if no trusted gate exists.
+    pub gate_passed: Option<bool>,
+    /// Exact behavioral matches across evaluated points.
+    pub outputs_matched: u64,
+    /// Total evaluated points across arms (excluding `excluded`).
+    pub outputs_total: u64,
+    /// Honest independence verdict derived from gate evidence.
+    pub ran_independently: IndependenceVerdict,
+    /// Concrete failing evidence when `ran_independently` is `no`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub independence_evidence: Vec<String>,
+    /// Underlying evidence components, present when a trusted gate exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<ConfidenceComponents>,
+}
+
+/// Select a unit or the entire session for confidence summary computation.
+#[derive(Debug, Clone, Default)]
+pub struct ConfidenceRequest {
+    /// `None` selects all discovered units.
+    pub unit: Option<String>,
+}
+
+/// Confidence summaries for one or more units in discovery order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfidenceResponse {
+    /// Per-unit confidence summaries in discovery order.
+    pub units: Vec<ConfidenceSummary>,
+}

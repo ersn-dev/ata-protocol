@@ -2,13 +2,15 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 
 use crate::contract::{Category, CompareSettings, Contract};
 use crate::scenario::{ExecutionReply, Observation, Outcome as ResultOutcome};
 
 /// Where the comparison settings in force came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ComparisonSource {
     /// ATA's strictest built-in default.
     Default,
