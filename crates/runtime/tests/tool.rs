@@ -569,6 +569,9 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
         status: UnitStatus::Recorded,
         reasons: Vec::new(),
         review: false,
+        pending_proposal: None,
+        requires_human: false,
+        next_command: None,
         last_gate: Some(false),
     };
     let report = CompareReport {
@@ -1714,6 +1717,9 @@ fn public_context_envelope_and_merge_combine_ata_and_tool_contributions() {
         status: UnitStatus::Recorded,
         reasons: Vec::new(),
         review: false,
+        pending_proposal: None,
+        requires_human: false,
+        next_command: None,
         last_gate: Some(true),
     };
     let envelope = context::envelope(session, "demo".into(), state, None, Vec::new()).unwrap();

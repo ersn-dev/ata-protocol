@@ -34,7 +34,7 @@ use ata_types::state::{
     verification_context,
 };
 
-pub use agent::sanitize_agent_error;
+pub use agent::{agent_gate_response, sanitize_agent_error};
 use context::{Context, sealed_pool_key};
 use gate::{Attempt, eligible_ids, persisted_partition, record_text, record_texts};
 
@@ -142,6 +142,24 @@ impl Kernel {
             .into_iter()
             .find(|u| u.id == unit)
             .map(|u| u.source))
+    }
+
+    /// Validate session trust, unit discovery, source support, and agent review guards before
+    /// staging a gate workspace or running copy-scan preparation.
+    pub fn preflight_gate(&mut self, unit: &str, agent_channel: bool) -> Result<(), ApiError> {
+        let ctx = self.open()?;
+        ctx.require_trusted()?;
+        let Some(discovered) = ctx.units(true).into_iter().find(|u| u.id == unit) else {
+            return Err(unknown(unit));
+        };
+        self.require_supported(&ctx.session, &discovered)?;
+        if agent_channel && ctx.ledger.pending_units().any(|pending| pending == unit) {
+            return Err(error(
+                ErrorCode::ReviewRequired,
+                "a current proposal awaits a user decision",
+            ));
+        }
+        Ok(())
     }
 
     /// Run the verification gate with explicit environment, isolation, and copy-scan options.

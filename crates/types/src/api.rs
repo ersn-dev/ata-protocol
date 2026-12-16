@@ -587,10 +587,16 @@ pub struct AgentUnitState {
     pub source: String,
     /// Current migration progress.
     pub status: UnitStatus,
-    /// Sanitized reasons when not supported or otherwise noteworthy.
+    /// Sanitized reasons when not supported, blocked, or not yet verified.
     pub reasons: Vec<String>,
     /// A current proposal awaits a user decision.
     pub review: bool,
+    /// Current pending proposal id awaiting a user decision, if any.
+    pub pending_proposal: Option<String>,
+    /// Whether forward progress requires a human/user action.
+    pub requires_human: bool,
+    /// Exact user-channel CLI command to unblock progress, if applicable.
+    pub next_command: Option<String>,
     /// The latest authenticated gate outcome, if any; not a freshness claim.
     pub last_gate: Option<bool>,
 }
@@ -632,11 +638,17 @@ pub struct AgentProposalSummary {
     pub action: Action,
 }
 
-/// Agent-facing gate outcome without report or evidence addresses.
+/// Agent-facing gate outcome with safe, non-hidden reasons and human handoff guidance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentGateResponse {
     /// Whether the gate passed.
     pub passed: bool,
+    /// Safe, non-hidden reasons explaining why the gate did not pass.
+    pub reasons: Vec<String>,
+    /// Whether resolving the gate failure requires a human/user action.
+    pub requires_human: bool,
+    /// Exact user-channel CLI command to unblock progress, if applicable.
+    pub next_command: Option<String>,
 }
 
 /// Common API shared by the orchestrator and CLI without user decision authority.

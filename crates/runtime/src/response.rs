@@ -3,9 +3,10 @@
 use ata_types::{
     api::{
         AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
-        BaselineResponse, CompareResponse, DecideResponse, DiscoverResponse, FilesResponse,
-        GateResponse, ProposalResponse, ProposeResponse, RecordResponse, RecoverResponse,
-        ReproduceResponse, SealResponse, SnapshotResponse, StatusResponse, UnitStatus,
+        BaselineResponse, CompareResponse, DecideResponse, DiscoverResponse, ErrorCode,
+        FilesResponse, GateResponse, ProposalResponse, ProposeResponse, RecordResponse,
+        RecoverResponse, ReproduceResponse, SealResponse, SnapshotResponse, StatusResponse,
+        UnitStatus,
     },
     compare::CompareReport,
     json::serde_json,
@@ -170,6 +171,22 @@ pub fn error(error: &ApiError) -> Value {
     json!({ "code": error.code.as_str(), "message": error.message })
 }
 
+/// Encode a typed API error for agent clients, adding human handoff guidance for user-only blocks.
+pub fn agent_error(err: &ApiError) -> Value {
+    let mut obj = error(err);
+    let next_command = match err.code {
+        ErrorCode::NoSession => Some("ata init --tool <TOOL> --workspace <DIR>"),
+        ErrorCode::ReviewRequired => Some("ata decide <PROPOSAL> --approve"),
+        ErrorCode::UnauthenticatedHistory => Some("ata recover"),
+        _ => None,
+    };
+    if let Some(cmd) = next_command {
+        obj["requires_human"] = json!(true);
+        obj["next_command"] = json!(cmd);
+    }
+    obj
+}
+
 /// Encode agent-redacted record summary without evidence digests.
 pub fn agent_record(response: &AgentRecordResponse) -> Value {
     let recorded: Vec<_> = response
@@ -182,17 +199,36 @@ pub fn agent_record(response: &AgentRecordResponse) -> Value {
         .iter()
         .map(|entry| json!({ "unit": entry.unit, "proposal": entry.proposal }))
         .collect();
-    json!({ "recorded": recorded, "pending": pending })
+    let mut obj = json!({ "recorded": recorded, "pending": pending });
+    if let Some(first) = response.pending.first() {
+        obj["requires_human"] = json!(true);
+        obj["next_command"] = json!(format!("ata decide {} --approve", first.proposal));
+    }
+    obj
 }
 
 /// Encode agent-redacted proposal summary.
 pub fn agent_propose_contract(response: &AgentProposalSummary) -> Value {
-    json!({ "proposal": { "id": response.id, "action": response.action } })
+    json!({
+        "proposal": { "id": response.id, "action": response.action },
+        "requires_human": true,
+        "next_command": format!("ata decide {} --approve", response.id),
+    })
 }
 
 /// Encode agent-redacted gate verdict.
 pub fn agent_gate(response: &AgentGateResponse) -> Value {
-    json!({ "passed": response.passed })
+    let mut obj = json!({ "passed": response.passed });
+    if !response.reasons.is_empty() {
+        obj["reasons"] = json!(response.reasons);
+    }
+    if response.requires_human {
+        obj["requires_human"] = json!(true);
+    }
+    if let Some(cmd) = &response.next_command {
+        obj["next_command"] = json!(cmd);
+    }
+    obj
 }
 
 /// Encode agent-facing unit status projections.
@@ -209,6 +245,15 @@ pub fn agent_status(states: &[AgentUnitState]) -> Value {
             });
             if !state.reasons.is_empty() {
                 obj["reasons"] = json!(state.reasons);
+            }
+            if let Some(proposal) = &state.pending_proposal {
+                obj["pending_proposal"] = json!(proposal);
+            }
+            if state.requires_human {
+                obj["requires_human"] = json!(true);
+            }
+            if let Some(cmd) = &state.next_command {
+                obj["next_command"] = json!(cmd);
             }
             obj
         })
@@ -592,6 +637,8 @@ mod tests {
             json!({
                 "recorded": [{"unit": "calc"}],
                 "pending": [{"unit": "other", "proposal": "p-1"}],
+                "requires_human": true,
+                "next_command": "ata decide p-1 --approve",
             })
         );
         assert_eq!(
@@ -599,19 +646,45 @@ mod tests {
                 id: "p-1".into(),
                 action: Action::SetContract,
             }),
-            json!({ "proposal": { "id": "p-1", "action": "set-contract" } })
+            json!({
+                "proposal": { "id": "p-1", "action": "set-contract" },
+                "requires_human": true,
+                "next_command": "ata decide p-1 --approve",
+            })
         );
         assert_eq!(
-            agent_gate(&AgentGateResponse { passed: true }),
+            agent_gate(&AgentGateResponse {
+                passed: true,
+                reasons: Vec::new(),
+                requires_human: false,
+                next_command: None,
+            }),
             json!({ "passed": true })
+        );
+        assert_eq!(
+            agent_gate(&AgentGateResponse {
+                passed: false,
+                reasons: vec!["insufficient unspent sealed scenarios".into()],
+                requires_human: true,
+                next_command: Some("ata seal calc".into()),
+            }),
+            json!({
+                "passed": false,
+                "reasons": ["insufficient unspent sealed scenarios"],
+                "requires_human": true,
+                "next_command": "ata seal calc",
+            })
         );
         assert_eq!(
             agent_status(&[AgentUnitState {
                 unit: "calc".into(),
                 source: "python".into(),
                 status: UnitStatus::Recorded,
-                reasons: Vec::new(),
+                reasons: vec!["pending proposal p-1 awaits user decision".into()],
                 review: true,
+                pending_proposal: Some("p-1".into()),
+                requires_human: true,
+                next_command: Some("ata decide p-1 --approve".into()),
                 last_gate: Some(false),
             }]),
             json!({
@@ -620,8 +693,58 @@ mod tests {
                     "source": "python",
                     "status": "recorded",
                     "phase": "review",
+                    "reasons": ["pending proposal p-1 awaits user decision"],
+                    "pending_proposal": "p-1",
+                    "requires_human": true,
+                    "next_command": "ata decide p-1 --approve",
                     "last_gate": false,
                 }]
+            })
+        );
+        assert_eq!(
+            agent_error(&ApiError {
+                code: ErrorCode::NoSession,
+                message: "Initialize a migration session first.".into(),
+            }),
+            json!({
+                "code": "no_session",
+                "message": "Initialize a migration session first.",
+                "requires_human": true,
+                "next_command": "ata init --tool <TOOL> --workspace <DIR>",
+            })
+        );
+        assert_eq!(
+            agent_error(&ApiError {
+                code: ErrorCode::ReviewRequired,
+                message: "A proposal awaits a user decision.".into(),
+            }),
+            json!({
+                "code": "review_required",
+                "message": "A proposal awaits a user decision.",
+                "requires_human": true,
+                "next_command": "ata decide <PROPOSAL> --approve",
+            })
+        );
+        assert_eq!(
+            agent_error(&ApiError {
+                code: ErrorCode::UnauthenticatedHistory,
+                message: "The migration history cannot be authenticated.".into(),
+            }),
+            json!({
+                "code": "unauthenticated_history",
+                "message": "The migration history cannot be authenticated.",
+                "requires_human": true,
+                "next_command": "ata recover",
+            })
+        );
+        assert_eq!(
+            agent_error(&ApiError {
+                code: ErrorCode::UnknownUnit,
+                message: "The unit has not been discovered.".into(),
+            }),
+            json!({
+                "code": "unknown_unit",
+                "message": "The unit has not been discovered.",
             })
         );
         assert_eq!(

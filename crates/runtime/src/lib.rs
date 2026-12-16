@@ -14,7 +14,7 @@ use ata_host::{
     fuzzer::{self, DEFAULT_FUZZER_NAME, DEFAULT_FUZZER_VERSION},
     host_identity_digest,
 };
-use ata_kernel::{Kernel, sanitize_agent_error};
+use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error};
 use ata_store_fs::FsStore;
 use ata_types::{
     api::{
@@ -200,6 +200,17 @@ impl Runtime {
         env: GateEnvironment,
         mode: VerificationMode,
     ) -> Result<GateResponse, ApiError> {
+        self.gate_with_env_inner(unit, env, mode, false)
+    }
+
+    fn gate_with_env_inner(
+        &mut self,
+        unit: String,
+        env: GateEnvironment,
+        mode: VerificationMode,
+        agent_channel: bool,
+    ) -> Result<GateResponse, ApiError> {
+        self.kernel.preflight_gate(&unit, agent_channel)?;
         let original_files = self.tool.original_file_paths();
         match env {
             GateEnvironment::Local => {
@@ -233,6 +244,9 @@ impl Runtime {
                     Box::new(store),
                     Box::new(|| jiff::Timestamp::now().to_string()),
                 );
+                if agent_channel {
+                    staged_kernel.restrict_to_agent();
+                }
                 staged_kernel.gate_with_options(
                     unit,
                     GateOptions {
@@ -276,6 +290,9 @@ impl Runtime {
                     Box::new(store),
                     Box::new(|| jiff::Timestamp::now().to_string()),
                 );
+                if agent_channel {
+                    separate_kernel.restrict_to_agent();
+                }
                 separate_kernel.gate_with_options(
                     unit,
                     GateOptions {
@@ -456,10 +473,7 @@ impl Runtime {
     /// Transfer ownership of the kernel as an agent-restricted non-deciding API handle.
     pub fn into_api(mut self) -> Box<dyn KernelApi> {
         self.kernel.restrict_to_agent();
-        Box::new(GuardedKernel {
-            kernel: self.kernel,
-            _materialized: self._materialized,
-        })
+        Box::new(GuardedKernel { runtime: self })
     }
 
     /// The persistent configuration used to construct this runtime.
@@ -571,17 +585,61 @@ impl Runtime {
         seed: Option<u64>,
         budget: Duration,
     ) -> Result<SealUnitReport, ApiError> {
-        let info = self.kernel.seal_info(UnitRequest {
-            unit: unit.to_owned(),
-        })?;
-        let mut original = self.tool.original(tool_session(
+        Self::seal_unit_with_kernel(
+            &mut self.kernel,
+            &self.tool,
+            &self.session,
             &self.root,
             &self.workspace,
-            &self.session.target,
-        ));
+            unit,
+            count,
+            seed,
+            budget,
+        )
+    }
+
+    /// Best-effort automatic sealing after recording baselines (matches CLI `ata record`).
+    /// Uses a local non-agent kernel so direct agent-channel `seal`/`seal_info` calls stay blocked.
+    fn auto_seal_recorded(&mut self, units: &[String]) {
+        if units.is_empty() {
+            return;
+        }
+        let store = store_for(self.root.clone(), &self.config);
+        let mut seal_kernel = kernel_for_tool(store, &self.root, &self.workspace, &self.tool);
+        for unit in units {
+            let _ = Self::seal_unit_with_kernel(
+                &mut seal_kernel,
+                &self.tool,
+                &self.session,
+                &self.root,
+                &self.workspace,
+                unit,
+                DEFAULT_SEAL_COUNT,
+                None,
+                DEFAULT_SEAL_BUDGET,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn seal_unit_with_kernel(
+        kernel: &mut Kernel,
+        tool: &Tool,
+        session: &Session,
+        root: &Path,
+        workspace: &Path,
+        unit: &str,
+        count: usize,
+        seed: Option<u64>,
+        budget: Duration,
+    ) -> Result<SealUnitReport, ApiError> {
+        let info = kernel.seal_info(UnitRequest {
+            unit: unit.to_owned(),
+        })?;
+        let mut original = tool.original(tool_session(root, workspace, &session.target));
         let current_rev = original
             .revision(unit.to_owned(), info.source.clone())
-            .map_err(|err| side_error(self.session.tool_reference(), None, err))?;
+            .map_err(|err| side_error(session.tool_reference(), None, err))?;
         if current_rev != info.revision {
             return Err(ApiError {
                 code: ErrorCode::InvalidRequest,
@@ -592,7 +650,7 @@ impl Runtime {
             });
         }
         if count == 0 || info.scenarios.is_empty() {
-            let response = self.kernel.seal(SealRequest {
+            let response = kernel.seal(SealRequest {
                 unit: unit.to_owned(),
                 entries: Vec::new(),
             })?;
@@ -603,10 +661,16 @@ impl Runtime {
                 budget_reached: false,
             });
         }
-        let host_digest = host_identity_digest().map_err(|msg| ApiError {
-            code: ErrorCode::StorageFailure,
-            message: format!("cannot compute host fuzzer identity: {msg}"),
-        })?;
+        let host_digest = host_identity_digest()
+            .or_else(|_| {
+                let current = env::current_exe().map_err(|err| err.to_string())?;
+                let file = fs::File::open(&current).map_err(|err| err.to_string())?;
+                ata_types::json::reader_digest(file).map_err(|err| err.to_string())
+            })
+            .map_err(|msg| ApiError {
+                code: ErrorCode::StorageFailure,
+                message: format!("cannot compute host fuzzer identity: {msg}"),
+            })?;
         let producer = ProducerIdentity {
             name: DEFAULT_FUZZER_NAME.to_owned(),
             version: DEFAULT_FUZZER_VERSION.to_owned(),
@@ -724,7 +788,7 @@ impl Runtime {
             }
         }
 
-        let response = self.kernel.seal(SealRequest {
+        let response = kernel.seal(SealRequest {
             unit: unit.to_owned(),
             entries: collected,
         })?;
@@ -800,63 +864,74 @@ fn observations_equal(a: &[PointObservation], b: &[PointObservation]) -> bool {
 /// non-deciding kernel operations.
 /// Keeps a materialized tool snapshot alive while callers hold the boxed [`KernelApi`].
 struct GuardedKernel {
-    kernel: Kernel,
-    _materialized: Option<MaterializedTool>,
+    runtime: Runtime,
 }
 
 impl KernelApi for GuardedKernel {
     fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError> {
-        self.kernel.init(request)
+        self.runtime.kernel.init(request)
     }
 
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
-        self.kernel.discover()
+        self.runtime.kernel.discover()
     }
 
     fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
-        self.kernel.record(request)
+        let response = self.runtime.kernel.record(request)?;
+        let units: Vec<String> = response
+            .recorded
+            .iter()
+            .map(|entry| entry.unit.clone())
+            .collect();
+        self.runtime.auto_seal_recorded(&units);
+        Ok(response)
     }
 
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError> {
-        self.kernel.baseline(request)
+        self.runtime.kernel.baseline(request)
     }
 
     fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
-        self.kernel.files(request)
+        self.runtime.kernel.files(request)
     }
 
     fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
-        self.kernel.compare(request)
+        self.runtime.kernel.compare(request)
     }
 
     fn propose_contract(
         &mut self,
         request: ProposeContractRequest,
     ) -> Result<ProposeResponse, ApiError> {
-        self.kernel.propose_contract(request)
+        self.runtime.kernel.propose_contract(request)
     }
 
     fn propose_policy(
         &mut self,
         request: ProposePolicyRequest,
     ) -> Result<ProposeResponse, ApiError> {
-        self.kernel.propose_policy(request)
+        self.runtime.kernel.propose_policy(request)
     }
 
     fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError> {
-        self.kernel.proposal(request)
+        self.runtime.kernel.proposal(request)
     }
 
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError> {
-        self.kernel.gate(request)
+        self.runtime.gate_with_env_inner(
+            request.unit,
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            true,
+        )
     }
 
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError> {
-        self.kernel.status(request)
+        self.runtime.kernel.status(request)
     }
 
     fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError> {
-        self.kernel.confidence(request)
+        self.runtime.kernel.confidence(request)
     }
 }
 
@@ -878,7 +953,9 @@ impl AgentKernelApi for AgentRuntime {
     }
 
     fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError> {
-        self.runtime.kernel.agent_record(request)
+        let response = self.runtime.kernel.agent_record(request)?;
+        self.runtime.auto_seal_recorded(&response.recorded);
+        Ok(response)
     }
 
     fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
@@ -901,7 +978,16 @@ impl AgentKernelApi for AgentRuntime {
     }
 
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
-        self.runtime.kernel.agent_gate(request)
+        let gate = self
+            .runtime
+            .gate_with_env_inner(
+                request.unit,
+                GateEnvironment::Local,
+                VerificationMode::Default,
+                true,
+            )
+            .map_err(sanitize_agent_error)?;
+        Ok(agent_gate_response(&gate))
     }
 
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
