@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{ApiError, ErrorCode, ToolOrigin, ToolProvenance};
 use ata_types::json::{serde_json::Value as Json, serde_json::json};
-use ata_types::state::{Action, Event, GateEvent, History, Proposal, Session};
+use ata_types::state::{Action, Event, GateEvent, History, Proposal, ReproduceEvent, Session};
 
 use crate::{error, invalid};
 
@@ -38,8 +38,12 @@ pub(super) struct Ledger {
     current_snapshot: Option<String>,
     /// Total chained snapshot replacements since `init`.
     snapshot_replacements: u64,
-    /// Trusted revealed batch digests per unit: `(baseline_digest, revealed_digest)` in log order.
-    revealed: BTreeMap<String, Vec<(String, String)>>,
+    /// Trusted revealed batch digests per unit: `(seq, baseline_digest, revealed_digest)` in log order.
+    revealed: BTreeMap<String, Vec<(u64, String, String)>>,
+    /// Latest trusted reproduce event per unit.
+    pub(super) reproduce: BTreeMap<String, ReproduceEvent>,
+    /// Sequence number of the latest trusted reproduce event per unit.
+    reproduce_seq: BTreeMap<String, u64>,
 }
 
 impl Ledger {
@@ -58,6 +62,8 @@ impl Ledger {
             current_snapshot: None,
             snapshot_replacements: 0,
             revealed: BTreeMap::new(),
+            reproduce: BTreeMap::new(),
+            reproduce_seq: BTreeMap::new(),
         };
         let mut index = BTreeMap::new();
         let mut historical_active = BTreeMap::new();
@@ -196,15 +202,23 @@ impl Ledger {
                     if let (Some(baseline_digest), Some(revealed_digest)) =
                         (&gate.baseline_digest, &gate.revealed_digest)
                     {
-                        ledger
-                            .revealed
-                            .entry(gate.unit.clone())
-                            .or_default()
-                            .push((baseline_digest.clone(), revealed_digest.clone()));
+                        ledger.revealed.entry(gate.unit.clone()).or_default().push((
+                            line.seq,
+                            baseline_digest.clone(),
+                            revealed_digest.clone(),
+                        ));
                     }
                     ledger
                         .gates
                         .insert(gate.unit.clone(), (line.seq, gate.clone()));
+                }
+                Event::Reproduce(reproduce) if trusted => {
+                    ledger
+                        .reproduce
+                        .insert(reproduce.unit.clone(), reproduce.clone());
+                    ledger
+                        .reproduce_seq
+                        .insert(reproduce.unit.clone(), line.seq);
                 }
                 Event::Snapshot(snapshot) => match (&ledger.current_snapshot, &snapshot.replaces) {
                     (None, None) => {
@@ -225,6 +239,8 @@ impl Ledger {
                 Event::Recover(_) => {
                     historical_active.clear();
                     historical_active_policy.clear();
+                    ledger.reproduce.clear();
+                    ledger.reproduce_seq.clear();
                 }
                 _ => {}
             }
@@ -307,9 +323,25 @@ impl Ledger {
             .get(unit)
             .into_iter()
             .flatten()
-            .filter(|(b0, _)| b0 == baseline_digest)
-            .map(|(_, batch)| batch.as_str())
+            .filter(|(_, b0, _)| b0 == baseline_digest)
+            .map(|(_, _, batch)| batch.as_str())
             .collect()
+    }
+
+    /// Latest trusted reproduce event and its log sequence for `unit`.
+    pub(super) fn reproduce_event(&self, unit: &str) -> Option<(u64, &ReproduceEvent)> {
+        self.reproduce
+            .get(unit)
+            .map(|event| (self.reproduce_seq[unit], event))
+    }
+
+    /// Whether any trusted revealed batch for `(unit, baseline_digest)` was logged after `seq`.
+    pub(super) fn has_revealed_after(&self, unit: &str, baseline_digest: &str, seq: u64) -> bool {
+        self.revealed
+            .get(unit)
+            .into_iter()
+            .flatten()
+            .any(|(rseq, b0, _)| b0 == baseline_digest && *rseq > seq)
     }
 
     pub(super) fn pending_units(&self) -> impl Iterator<Item = &str> {

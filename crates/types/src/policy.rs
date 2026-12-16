@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::json::{self, canonical_json, is_digest, validate_plain};
@@ -63,6 +64,33 @@ pub struct SealedPolicy {
     pub batch_size: u64,
 }
 
+/// Gate execution environment requirement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GateEnvironment {
+    /// Local environment where the original side is available.
+    Local,
+    /// Separate environment where the original side is absent and not invoked.
+    Separate,
+}
+
+impl GateEnvironment {
+    /// Wire string representation.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Separate => "separate",
+        }
+    }
+}
+
+/// Copy-scan policy configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CopyScanPolicy {
+    /// Unique non-empty paths or patterns to ignore during copy scanning.
+    pub ignore: Vec<String>,
+}
+
 /// A validated gate policy document (ADR-029).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GatePolicy {
@@ -76,6 +104,10 @@ pub struct GatePolicy {
     pub sealed: Option<SealedPolicy>,
     /// Required checker checks keyed by check name.
     pub checks: BTreeMap<String, CheckPolicy>,
+    /// Optional gate environment requirement (`local` or `separate`).
+    pub environment: Option<GateEnvironment>,
+    /// Optional copy-scan policy configuration.
+    pub copy_scan: Option<CopyScanPolicy>,
     canonical: Option<String>,
 }
 
@@ -88,6 +120,8 @@ impl GatePolicy {
             hidden_count: 0,
             sealed: None,
             checks: BTreeMap::new(),
+            environment: None,
+            copy_scan: None,
             canonical: None,
         }
     }
@@ -122,7 +156,14 @@ impl GatePolicy {
         for name in members.keys() {
             if !matches!(
                 name.as_str(),
-                "schema" | "unit" | "revision" | "hidden_count" | "sealed" | "checks"
+                "schema"
+                    | "unit"
+                    | "revision"
+                    | "hidden_count"
+                    | "sealed"
+                    | "checks"
+                    | "environment"
+                    | "copy_scan"
             ) && !is_extension_member(name)
             {
                 return Err(format!("unexpected gate policy member {name:?}"));
@@ -165,6 +206,19 @@ impl GatePolicy {
                 checks.insert(name.clone(), check);
             }
         }
+        let environment = match members.get("environment") {
+            None => None,
+            Some(value) => match value.as_str() {
+                Some("local") => Some(GateEnvironment::Local),
+                Some("separate") => Some(GateEnvironment::Separate),
+                _ => return Err("environment must be \"local\" or \"separate\"".into()),
+            },
+        };
+        let copy_scan = members
+            .get("copy_scan")
+            .map(parse_copy_scan)
+            .transpose()
+            .map_err(|reason| format!("copy_scan: {reason}"))?;
         let canonical = canonical_json(json)?;
         Ok(Self {
             unit: unit.to_owned(),
@@ -172,9 +226,40 @@ impl GatePolicy {
             hidden_count,
             sealed,
             checks,
+            environment,
+            copy_scan,
             canonical: Some(canonical),
         })
     }
+}
+
+fn parse_copy_scan(json: &Json) -> Result<CopyScanPolicy, String> {
+    let members = json
+        .as_object()
+        .ok_or_else(|| "must be an object".to_owned())?;
+    for name in members.keys() {
+        if name != "ignore" && !is_extension_member(name) {
+            return Err(format!("unexpected member {name:?}"));
+        }
+    }
+    let mut ignore = Vec::new();
+    if let Some(raw_ignore) = members.get("ignore") {
+        let items = raw_ignore
+            .as_array()
+            .ok_or_else(|| "ignore must be an array of strings".to_owned())?;
+        let mut seen = BTreeSet::new();
+        for item in items {
+            let entry = item
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "ignore entries must be non-empty strings".to_owned())?;
+            if !seen.insert(entry) {
+                return Err(format!("duplicate ignore entry {entry:?}"));
+            }
+            ignore.push(entry.to_owned());
+        }
+    }
+    Ok(CopyScanPolicy { ignore })
 }
 
 fn parse_sealed(json: &Json) -> Result<SealedPolicy, String> {
@@ -344,6 +429,11 @@ mod tests {
                 "batch_size": 5,
                 "x-note": "custom"
             },
+            "environment": "separate",
+            "copy_scan": {
+                "ignore": ["generated/", "vendor/helper.rs"],
+                "x-note": "allowlist"
+            },
             "checks": {
                 "diff": {
                     "kind": "differential",
@@ -365,6 +455,13 @@ mod tests {
         let parsed = GatePolicy::parse(&full.to_string()).unwrap();
         assert_eq!(parsed.hidden_count, 3);
         assert_eq!(parsed.sealed, Some(SealedPolicy { batch_size: 5 }));
+        assert_eq!(parsed.environment, Some(GateEnvironment::Separate));
+        assert_eq!(
+            parsed.copy_scan,
+            Some(CopyScanPolicy {
+                ignore: vec!["generated/".into(), "vendor/helper.rs".into()],
+            })
+        );
         assert_eq!(parsed.checks.len(), 2);
         assert_eq!(parsed.checks["diff"].scenarios, CheckScenarios::Selection);
         assert_eq!(
@@ -435,6 +532,13 @@ mod tests {
             json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "sealed": {"batch_size": -1}}),
             json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "sealed": {"batch_size": 1, "extra": true}}),
             json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "sealed": 5}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "environment": "remote"}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "environment": true}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "copy_scan": "off"}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "copy_scan": {"extra": true}}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "copy_scan": {"ignore": "a"}}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "copy_scan": {"ignore": [""]}}),
+            json!({"schema": POLICY_SCHEMA, "unit": "u", "revision": 1, "copy_scan": {"ignore": ["a", "a"]}}),
         ];
         for case in bad_cases {
             assert!(!validator.is_valid(&case), "schema accepted invalid {case}");

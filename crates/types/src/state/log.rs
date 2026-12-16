@@ -19,6 +19,8 @@ pub enum Event {
     Gate(GateEvent),
     /// Tool snapshot pin or replacement.
     Snapshot(SnapshotEvent),
+    /// Baseline reproduction on the original side.
+    Reproduce(ReproduceEvent),
     /// Start a new authenticated suffix after local authority was lost.
     Recover(RecoveryEvent),
 }
@@ -70,6 +72,22 @@ impl Event {
                 require(
                     event.replaces.as_deref().is_none_or(is_digest),
                     "invalid prior snapshot digest",
+                )
+            }
+            Self::Reproduce(event) => {
+                require(utc(&event.at), "invalid UTC time")?;
+                require(is_digest(&event.baseline_digest), "invalid baseline digest")?;
+                require(
+                    !event.original_revision.is_empty(),
+                    "original revision must be non-empty",
+                )?;
+                require(
+                    event.fingerprints_digest.as_deref().is_none_or(is_digest),
+                    "invalid fingerprints digest",
+                )?;
+                require(
+                    is_digest(&event.original_observations_digest),
+                    "invalid original observations digest",
                 )
             }
             Self::Recover(event) => {

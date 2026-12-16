@@ -42,7 +42,7 @@ pub(crate) fn prefixed_hex(prefix: &str, bytes: &[u8]) -> String {
 }
 
 /// Whether `text` is formatted as `sha256:` followed by 64 lowercase hex digits.
-pub(crate) fn is_digest(text: &str) -> bool {
+pub fn is_digest(text: &str) -> bool {
     text.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex

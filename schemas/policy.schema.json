@@ -19,6 +19,19 @@
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true },
       "additionalProperties": false
     },
+    "environment": { "enum": ["local", "separate"] },
+    "copy_scan": {
+      "type": "object",
+      "properties": {
+        "ignore": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true },
+      "additionalProperties": false
+    },
     "checks": {
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/name" },

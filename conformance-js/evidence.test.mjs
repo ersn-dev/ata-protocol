@@ -109,10 +109,20 @@ test('api exchanges carry comparisons to validate', () => {
 });
 
 const sealedStatuses = ['pass', 'fail', 'not-run', 'unavailable'];
+const isolationMethods = ['temp-dir', 'separate', 'none'];
+const copyScanStatuses = ['pass', 'fail', 'not-run', 'not-applicable'];
+const copyMatchKinds = ['contiguous', 'windows'];
 
 function validateIndependence(ind) {
-  fields(ind, ['sealed', 'execution_isolation'], ['hidden', 'sealed', 'execution_isolation'], extensionName);
-  requireThat(isBoolean(ind.execution_isolation), 'execution_isolation must be boolean');
+  fields(ind, ['sealed', 'execution_isolation'],
+    ['hidden', 'sealed', 'execution_isolation', 'copy_scan'],
+    extensionName);
+  fields(ind.execution_isolation, ['method', 'original_absent_checked'],
+    ['method', 'original_absent_checked'],
+    extensionName);
+  requireThat(isolationMethods.includes(ind.execution_isolation.method), 'invalid execution_isolation method');
+  requireThat(isBoolean(ind.execution_isolation.original_absent_checked),
+    'execution_isolation.original_absent_checked must be boolean');
   if (own(ind, 'hidden')) {
     fields(ind.hidden, ['commitment_digest', 'status'], ['commitment_digest', 'status'], extensionName);
     requireThat(isDigest(ind.hidden.commitment_digest), 'invalid hidden commitment_digest');
@@ -130,9 +140,38 @@ function validateIndependence(ind) {
   if (own(ind.sealed, 'revealed_digest')) {
     requireThat(isDigest(ind.sealed.revealed_digest), 'invalid sealed revealed_digest');
   }
+  if (own(ind, 'copy_scan')) {
+    fields(ind.copy_scan, ['status'],
+      ['status', 'fingerprints_digest', 'reason', 'matches', 'too_small_files'],
+      extensionName);
+    requireThat(copyScanStatuses.includes(ind.copy_scan.status), 'invalid copy_scan status');
+    if (own(ind.copy_scan, 'fingerprints_digest')) {
+      requireThat(isDigest(ind.copy_scan.fingerprints_digest), 'invalid copy_scan fingerprints_digest');
+    }
+    if (own(ind.copy_scan, 'reason')) {
+      requireThat(isString(ind.copy_scan.reason) && ind.copy_scan.reason.length > 0, 'invalid copy_scan reason');
+    }
+    if (own(ind.copy_scan, 'matches')) {
+      requireThat(Array.isArray(ind.copy_scan.matches), 'copy_scan.matches must be an array');
+      for (const match of ind.copy_scan.matches) {
+        fields(match, ['target_path', 'original_path', 'snippet', 'kind'],
+          ['target_path', 'original_path', 'snippet', 'kind']);
+        requireThat(isString(match.target_path) && match.target_path.length > 0, 'invalid match target_path');
+        requireThat(isString(match.original_path) && match.original_path.length > 0, 'invalid match original_path');
+        requireThat(isString(match.snippet) && match.snippet.length > 0, 'invalid match snippet');
+        requireThat(copyMatchKinds.includes(match.kind), 'invalid match kind');
+      }
+    }
+    if (own(ind.copy_scan, 'too_small_files')) {
+      requireThat(Array.isArray(ind.copy_scan.too_small_files)
+        && ind.copy_scan.too_small_files.every((entry) => isString(entry) && entry.length > 0),
+        'invalid copy_scan too_small_files');
+    }
+  }
 }
 
 const asPlain = (value) => plain(parse(JSON.stringify(value)));
+const baseIsolation = { method: 'temp-dir', original_absent_checked: false };
 
 test('evidence: sealed arm kind validates and unknown arm kind fails', () => {
   const sealedArm = {
@@ -158,20 +197,20 @@ test('evidence: independence.sealed valid shapes', () => {
   const digest = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   validateIndependence(asPlain({
     sealed: { status: 'pass', batch_size: 10, remaining: 40, revealed_digest: digest },
-    execution_isolation: false,
+    execution_isolation: baseIsolation,
   }));
   validateIndependence(asPlain({
     hidden: { commitment_digest: digest, status: 'used' },
     sealed: { status: 'fail', reason: 'sealed mismatch', batch_size: 10, remaining: 30, revealed_digest: digest, 'x-tag': 1 },
-    execution_isolation: false,
+    execution_isolation: { method: 'separate', original_absent_checked: true, 'x-env': 'ci' },
   }));
   validateIndependence(asPlain({
     sealed: { status: 'not-run', reason: 'phase 1 failed', batch_size: 0, remaining: 50 },
-    execution_isolation: false,
+    execution_isolation: { method: 'none', original_absent_checked: false },
   }));
   validateIndependence(asPlain({
     sealed: { status: 'unavailable', reason: 'no sealed scenarios remaining', batch_size: 0, remaining: 0 },
-    execution_isolation: false,
+    execution_isolation: baseIsolation,
   }));
 });
 
@@ -179,22 +218,126 @@ test('evidence: independence.sealed rejects legacy and invalid shapes', () => {
   assert.throws(() => validateIndependence(asPlain({
     fresh: false,
     independent_generators: [],
-    execution_isolation: false,
+    execution_isolation: baseIsolation,
   })), TypeError);
   assert.throws(() => validateIndependence(asPlain({
     sealed: { status: 'used', batch_size: 10, remaining: 0 },
-    execution_isolation: false,
+    execution_isolation: baseIsolation,
   })), TypeError);
   assert.throws(() => validateIndependence(asPlain({
     sealed: { status: 'pass', batch_size: -1, remaining: 0 },
-    execution_isolation: false,
+    execution_isolation: baseIsolation,
   })), TypeError);
   assert.throws(() => validateIndependence(asPlain({
     sealed: { status: 'pass', batch_size: 10, remaining: 0, revealed_digest: 'bad' },
-    execution_isolation: false,
+    execution_isolation: baseIsolation,
   })), TypeError);
   assert.throws(() => validateIndependence(asPlain({
     sealed: { status: 'unavailable', reason: '', batch_size: 0, remaining: 0 },
-    execution_isolation: false,
+    execution_isolation: baseIsolation,
+  })), TypeError);
+});
+
+test('evidence: independence.execution_isolation rejects legacy boolean and invalid shapes', () => {
+  const sealed = { status: 'pass', batch_size: 0, remaining: 0 };
+  assert.throws(() => validateIndependence(asPlain({ sealed, execution_isolation: false })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({ sealed, execution_isolation: true })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: { method: 'container', original_absent_checked: true },
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: { method: 'temp-dir' },
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: { method: 'temp-dir', original_absent_checked: 'yes' },
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: { method: 'temp-dir', original_absent_checked: false, extra: 1 },
+  })), TypeError);
+});
+
+test('evidence: independence.copy_scan valid shapes', () => {
+  const digest = 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const sealed = { status: 'pass', batch_size: 0, remaining: 0 };
+  validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: { status: 'pass', fingerprints_digest: digest, too_small_files: ['src/tiny.rs'], 'x-v': 1 },
+  }));
+  validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: {
+      status: 'fail',
+      fingerprints_digest: digest,
+      reason: 'copied source detected',
+      matches: [
+        { target_path: 'src/a.rs', original_path: 'orig/a.py', snippet: 'def foo(): ...', kind: 'contiguous' },
+        { target_path: 'src/b.rs', original_path: 'orig/b.py', snippet: 'window match', kind: 'windows' },
+      ],
+      too_small_files: [],
+    },
+  }));
+  validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: { status: 'not-run', reason: 'no fingerprints recorded' },
+  }));
+  validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: { status: 'not-applicable' },
+  }));
+});
+
+test('evidence: independence.copy_scan rejects invalid shapes', () => {
+  const sealed = { status: 'pass', batch_size: 0, remaining: 0 };
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: { status: 'unknown' },
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: { status: 'pass', fingerprints_digest: 'bad' },
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: { status: 'not-run', reason: '' },
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: {
+      status: 'fail',
+      matches: [{ target_path: 'a', original_path: 'b', snippet: 'c', kind: 'exact' }],
+    },
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: {
+      status: 'fail',
+      matches: [{ target_path: 'a', original_path: 'b', kind: 'contiguous' }],
+    },
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: {
+      status: 'fail',
+      matches: [{ target_path: 'a', original_path: 'b', snippet: 'c', kind: 'contiguous', 'x-extra': 1 }],
+    },
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed,
+    execution_isolation: baseIsolation,
+    copy_scan: { status: 'pass', too_small_files: [''] },
   })), TypeError);
 });

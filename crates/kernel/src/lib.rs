@@ -19,15 +19,17 @@ use ata_types::compare::{
     Comparator, CompareReport, CompareRequest, ComparisonInForce, ComparisonSource, Status,
 };
 use ata_types::contract::{CompareSettings, Contract};
-use ata_types::json::digest;
+use ata_types::json::{digest, is_digest};
 use ata_types::policy::GatePolicy;
-use ata_types::scenario::{Scenario, is_name};
+use ata_types::scenario::{ExecutionReply, Scenario, is_name};
+use ata_types::sealed::{BaselineKind, SealedEntry};
 use ata_types::sides::{
     ComponentIdentity, DiscoveredUnit, OriginalSide, Recording, SideError, TargetSide,
 };
 use ata_types::state::{
-    Action, Decision, DiscoverEvent, Event, GateEvent, Proposal, RecordEntry, RecordEvent, Session,
-    SessionConfig, SnapshotEvent, StagedObject, Store, verification_context,
+    Action, Decision, DiscoverEvent, Event, GateEvent, Proposal, RecordEntry, RecordEvent,
+    ReproduceEvent, Session, SessionConfig, SnapshotEvent, StagedObject, Store,
+    verification_context,
 };
 
 pub use agent::sanitize_agent_error;
@@ -116,6 +118,251 @@ impl Kernel {
         self.target
             .checkers()
             .map_err(|err| side_failure("target.checkers", err))
+    }
+
+    /// Latest trusted reproduce event for `unit`, if any.
+    pub fn latest_reproduce(&mut self, unit: &str) -> Result<Option<ReproduceEvent>, ApiError> {
+        let ctx = self.open()?;
+        Ok(ctx.ledger.reproduce.get(unit).cloned())
+    }
+
+    /// Active gate policy for `unit` (or the implicit policy when none is approved).
+    pub fn active_policy(&mut self, unit: &str) -> Result<GatePolicy, ApiError> {
+        let ctx = self.open()?;
+        ctx.active_policy(unit)
+    }
+
+    /// Run the verification gate with explicit environment, isolation, and copy-scan options.
+    pub fn gate_with_options(
+        &mut self,
+        unit: String,
+        options: GateOptions,
+    ) -> Result<GateResponse, ApiError> {
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        let Some(discovered) = ctx.units(true).into_iter().find(|u| u.id == unit) else {
+            return Err(unknown(&unit));
+        };
+        self.require_supported(&ctx.session, &discovered)?;
+        self.require_agent_work(&ctx, |pending| pending == unit)?;
+        let default_comparison = match self.target.default_compare(&discovered.source) {
+            Some(settings) => ComparisonInForce {
+                settings,
+                source: ComparisonSource::Tool,
+            },
+            None => ComparisonInForce::default(),
+        };
+        let tool_provenance = ctx.ledger.tool_provenance(&ctx.session);
+        let mut attempt = Attempt::new(
+            GateEvent {
+                unit: unit.clone(),
+                at: String::new(),
+                passed: false,
+                inputs_digest: self.context_digest(&ctx.session, &unit, &discovered.source),
+                baseline_digest: None,
+                contract_digest: None,
+                policy_digest: None,
+                original_revision: None,
+                target_revision: None,
+                plan_digest: None,
+                observations_digest: None,
+                report_digest: None,
+                revealed_digest: None,
+                counts: BTreeMap::new(),
+                reasons: Vec::new(),
+            },
+            discovered.source.clone(),
+            tool_provenance.clone(),
+            ctx.ledger.contract_state(&unit),
+            default_comparison,
+            options.isolation,
+            options.copy_scan.clone(),
+        );
+        self.gate_checks(&discovered, &mut ctx, &mut attempt, &options);
+        let (
+            event,
+            objects,
+            report,
+            private_bundle,
+            comparison_in_force,
+            errors_checked_by_kind_only,
+        ) = attempt.finish(self.clock.now());
+        if let Some(bundle) = private_bundle {
+            let report_digest = event
+                .report_digest
+                .as_deref()
+                .expect("gate report digest is always assigned");
+            let private_key = format!("gate-{}", &report_digest[7..]);
+            ctx.tx.put_private(private_key, bundle)?;
+        }
+        ctx.tx.commit(Event::Gate(event.clone()), objects)?;
+        Ok(GateResponse {
+            event,
+            source: discovered.source,
+            tool: tool_provenance,
+            comparison: report,
+            comparison_in_force,
+            errors_checked_by_kind_only,
+        })
+    }
+
+    /// Reproduce a unit's baseline on the original side and append a signed `reproduce` event.
+    pub fn reproduce(
+        &mut self,
+        unit: String,
+        fingerprints_digest: Option<String>,
+        fingerprints_object: Option<StagedObject>,
+    ) -> Result<ReproduceResponse, ApiError> {
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        let Some(discovered) = ctx.units(true).into_iter().find(|u| u.id == unit) else {
+            return Err(unknown(&unit));
+        };
+        self.require_supported(&ctx.session, &discovered)?;
+        if let Some(fp_digest) = &fingerprints_digest
+            && !is_digest(fp_digest)
+        {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "invalid fingerprints digest",
+            ));
+        }
+        if let Some(fp_obj) = &fingerprints_object
+            && fingerprints_digest.as_deref() != Some(fp_obj.digest.as_str())
+        {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "fingerprints object digest does not match fingerprints_digest",
+            ));
+        }
+        let (b0, b0_digest, revealed, _) = ctx.effective_baseline(&unit)?;
+        if let Some(baseline_source) = &b0.source
+            && baseline_source != &discovered.source
+        {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "stale baseline: unit source changed from {:?} to {:?}",
+                    baseline_source, discovered.source
+                ),
+            ));
+        }
+        let (contract, _) =
+            ctx.active_contract(&unit, self.target.default_compare(&discovered.source))?;
+        let original_revision = self
+            .original
+            .revision(unit.clone(), discovered.source.clone())
+            .map_err(|err| side_failure("original.revision", err))?;
+        if original_revision != b0.revision {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "stale original revision: current {original_revision:?} does not match active baseline {:?}",
+                    b0.revision
+                ),
+            ));
+        }
+        let mut original_observations_text: Option<String> = None;
+        let mut sets = self.record_original(
+            vec![discovered.clone()],
+            Some(&mut original_observations_text),
+        )?;
+        let original = sets.pop().expect("one recording for one unit");
+        if original.unit != b0.unit
+            || original.revision != b0.revision
+            || !original
+                .scenarios
+                .iter()
+                .map(|scenario| &scenario.scenario_id)
+                .eq(b0.scenarios.iter().map(|scenario| &scenario.scenario_id))
+        {
+            return Err(error(
+                ErrorCode::SideFailure,
+                "original recording does not reproduce the baseline",
+            ));
+        }
+        let reproduced = self.comparator.reproduce(CompareRequest {
+            plan: plan::baseline_plan(&b0),
+            contract: contract.clone(),
+            reply: Some(ExecutionReply {
+                observations: original.observations,
+                failures: Vec::new(),
+            }),
+        });
+        if !reproduced.complete() || !reproduced.no_mismatch() {
+            return Err(error(
+                ErrorCode::SideFailure,
+                "original recording does not reproduce the baseline",
+            ));
+        }
+        let revealed_reproduced: Vec<SealedEntry> = revealed
+            .iter()
+            .filter(|entry| entry.baseline_kind == BaselineKind::Reproduced)
+            .cloned()
+            .collect();
+        if !revealed_reproduced.is_empty() {
+            let rev_scenarios: Vec<Scenario> = revealed_reproduced
+                .iter()
+                .map(|entry| entry.scenario.clone())
+                .collect();
+            let (rev, mut reply) = self
+                .original
+                .run_scenarios(unit.clone(), discovered.source.clone(), rev_scenarios)
+                .map_err(|err| side_failure("original.run_scenarios", err))?;
+            if rev != b0.revision {
+                return Err(error(
+                    ErrorCode::SideFailure,
+                    "original revision changed during baseline reproduction",
+                ));
+            }
+            reply
+                .observations
+                .iter_mut()
+                .try_for_each(|record| record.take_received_canonical().map(drop))
+                .map_err(|err| {
+                    error(
+                        ErrorCode::SideFailure,
+                        format!("invalid original replay record: {err}"),
+                    )
+                })?;
+            let reproduced_rev = self.comparator.reproduce(CompareRequest {
+                plan: plan::sealed_entries_plan(&revealed_reproduced),
+                contract,
+                reply: Some(reply),
+            });
+            if !reproduced_rev.complete() || !reproduced_rev.no_mismatch() {
+                return Err(error(
+                    ErrorCode::SideFailure,
+                    "original recording does not reproduce revealed baseline scenarios",
+                ));
+            }
+        }
+        let obs_text = original_observations_text.unwrap_or_else(|| "[]".into());
+        let original_observations_digest = digest(&obs_text);
+        let mut objects = vec![StagedObject::text(
+            original_observations_digest.clone(),
+            obs_text,
+        )];
+        if let Some(fp_obj) = fingerprints_object {
+            objects.push(fp_obj);
+        }
+        let event = ReproduceEvent {
+            at: self.clock.now(),
+            unit: unit.clone(),
+            baseline_digest: b0_digest.clone(),
+            original_revision: original_revision.clone(),
+            fingerprints_digest: fingerprints_digest.clone(),
+            original_observations_digest: original_observations_digest.clone(),
+        };
+        let log_event = ctx.tx.commit(Event::Reproduce(event), objects)?;
+        Ok(ReproduceResponse {
+            event: log_event,
+            unit,
+            baseline_digest: b0_digest,
+            original_revision,
+            fingerprints_digest,
+            original_observations_digest,
+        })
     }
 
     fn unsupported_reason(&self, session: &Session, unit: &DiscoveredUnit) -> Option<String> {
@@ -1035,71 +1282,7 @@ impl KernelApi for Kernel {
     }
 
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError> {
-        let mut ctx = self.open()?;
-        ctx.require_trusted()?;
-        let unit = request.unit;
-        let Some(discovered) = ctx.units(true).into_iter().find(|u| u.id == unit) else {
-            return Err(unknown(&unit));
-        };
-        self.require_supported(&ctx.session, &discovered)?;
-        self.require_agent_work(&ctx, |pending| pending == unit)?;
-        let default_comparison = match self.target.default_compare(&discovered.source) {
-            Some(settings) => ComparisonInForce {
-                settings,
-                source: ComparisonSource::Tool,
-            },
-            None => ComparisonInForce::default(),
-        };
-        let tool_provenance = ctx.ledger.tool_provenance(&ctx.session);
-        let mut attempt = Attempt::new(
-            GateEvent {
-                unit: unit.clone(),
-                at: String::new(),
-                passed: false,
-                inputs_digest: self.context_digest(&ctx.session, &unit, &discovered.source),
-                baseline_digest: None,
-                contract_digest: None,
-                policy_digest: None,
-                original_revision: None,
-                target_revision: None,
-                plan_digest: None,
-                observations_digest: None,
-                report_digest: None,
-                revealed_digest: None,
-                counts: BTreeMap::new(),
-                reasons: Vec::new(),
-            },
-            discovered.source.clone(),
-            tool_provenance.clone(),
-            ctx.ledger.contract_state(&unit),
-            default_comparison,
-        );
-        self.gate_checks(&discovered, &mut ctx, &mut attempt);
-        let (
-            event,
-            objects,
-            report,
-            private_bundle,
-            comparison_in_force,
-            errors_checked_by_kind_only,
-        ) = attempt.finish(self.clock.now());
-        if let Some(bundle) = private_bundle {
-            let report_digest = event
-                .report_digest
-                .as_deref()
-                .expect("gate report digest is always assigned");
-            let private_key = format!("gate-{}", &report_digest[7..]);
-            ctx.tx.put_private(private_key, bundle)?;
-        }
-        ctx.tx.commit(Event::Gate(event.clone()), objects)?;
-        Ok(GateResponse {
-            event,
-            source: discovered.source,
-            tool: tool_provenance,
-            comparison: report,
-            comparison_in_force,
-            errors_checked_by_kind_only,
-        })
+        self.gate_with_options(request.unit, GateOptions::default())
     }
 
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError> {

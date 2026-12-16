@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::ApiError;
 use ata_types::baseline::BaselineSet;
 use ata_types::contract::{Category, Rule, Segment};
 use ata_types::json::canonical_json;
-use ata_types::policy::{CheckPolicy, CheckScenarios};
+use ata_types::policy::{CheckPolicy, CheckScenarios, GateEnvironment};
 use ata_types::state::Proposal;
 
 use crate::context::Context;
@@ -261,6 +261,55 @@ impl Kernel {
                     review.push("weakened: sealed scenario draw disabled (batch_size 0)".into());
                 }
                 _ => {}
+            }
+        }
+        let old_env = prior.as_ref().and_then(|p| p.environment);
+        if old_env != candidate.environment {
+            let fmt_env = |e: Option<GateEnvironment>| match e {
+                None => "default (local)".to_owned(),
+                Some(env) => env.as_str().to_owned(),
+            };
+            review.push(format!(
+                "environment: {} -> {}",
+                fmt_env(old_env),
+                fmt_env(candidate.environment)
+            ));
+            if old_env == Some(GateEnvironment::Separate)
+                && candidate.environment != Some(GateEnvironment::Separate)
+            {
+                review.push(format!(
+                    "weakened: gate environment relaxed from separate to {}",
+                    fmt_env(candidate.environment)
+                ));
+            }
+        }
+        let old_ignore: BTreeSet<&str> = prior
+            .as_ref()
+            .and_then(|p| p.copy_scan.as_ref())
+            .into_iter()
+            .flat_map(|c| c.ignore.iter().map(String::as_str))
+            .collect();
+        let new_ignore: BTreeSet<&str> = candidate
+            .copy_scan
+            .as_ref()
+            .into_iter()
+            .flat_map(|c| c.ignore.iter().map(String::as_str))
+            .collect();
+        if old_ignore != new_ignore {
+            let fmt_ignore = |set: &BTreeSet<&str>| {
+                if set.is_empty() {
+                    "none".to_owned()
+                } else {
+                    set.iter().copied().collect::<Vec<_>>().join(", ")
+                }
+            };
+            review.push(format!(
+                "copy_scan.ignore: [{}] -> [{}]",
+                fmt_ignore(&old_ignore),
+                fmt_ignore(&new_ignore)
+            ));
+            for added in new_ignore.difference(&old_ignore) {
+                review.push(format!("weakened: copy_scan.ignore added {added:?}"));
             }
         }
         let describe = |check: &CheckPolicy| {

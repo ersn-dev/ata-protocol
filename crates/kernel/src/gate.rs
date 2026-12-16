@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use ata_types::api::{ApiError, ErrorCode, ToolProvenance};
+use ata_types::api::{
+    ApiError, CopyScanReport, CopyScanStatus, ErrorCode, ExecutionIsolation, GateEnvironment,
+    GateOptions, ToolProvenance,
+};
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, PlannedPoint};
 use ata_types::contract::{Contract, Rule};
@@ -31,6 +34,7 @@ impl Kernel {
         discovered: &DiscoveredUnit,
         ctx: &mut Context,
         attempt: &mut Attempt,
+        options: &GateOptions,
     ) {
         let unit = discovered.id.as_str();
         let (contract, source) =
@@ -54,6 +58,19 @@ impl Kernel {
             }
         };
         attempt.event.policy_digest = policy.digest();
+        if policy.environment == Some(GateEnvironment::Separate)
+            && options.env != GateEnvironment::Separate
+        {
+            attempt.checks.bindings = "fail";
+            return attempt.reason("gate policy requires --env separate");
+        }
+        if options.env == GateEnvironment::Separate && !options.original_present_paths.is_empty() {
+            attempt.checks.bindings = "fail";
+            return attempt.reason(format!(
+                "original sources are present in separate gate environment: {}",
+                options.original_present_paths.join(", ")
+            ));
+        }
         let baseline = match ctx.ledger.record(unit) {
             Some((_, baseline_digest)) => match ctx.baseline_set(baseline_digest) {
                 Ok(set) => {
@@ -124,112 +141,176 @@ impl Kernel {
                     baseline_source, discovered.source
                 ));
             }
-            let original_revision = match self
-                .original
-                .revision(unit.to_owned(), discovered.source.clone())
-            {
-                Ok(revision) => revision,
-                Err(err) => {
-                    return attempt.reason(side_failure("original.revision", err).to_string());
-                }
-            };
-            attempt.event.original_revision = Some(original_revision.clone());
-            if original_revision != baseline.revision {
-                attempt.checks.bindings = "fail";
-                return attempt.reason("stale original revision");
-            }
-            attempt.checks.bindings = "pass";
-
-            // Bind the same original inputs; only approved exclusions relax observation equality.
-            let mut sets = match self.record_original(
-                vec![discovered.clone()],
-                Some(&mut attempt.original_observations),
-            ) {
-                Ok(sets) => sets,
-                Err(err) => {
-                    attempt.checks.baseline_reproduction = "fail";
-                    return attempt.reason(err.to_string());
-                }
-            };
-            let original = sets.pop().expect("one recording for one unit");
-            if original.unit != baseline.unit
-                || original.revision != baseline.revision
-                || !original
-                    .scenarios
-                    .iter()
-                    .map(|scenario| &scenario.scenario_id)
-                    .eq(baseline
-                        .scenarios
-                        .iter()
-                        .map(|scenario| &scenario.scenario_id))
-            {
-                attempt.checks.baseline_reproduction = "fail";
-                return attempt.reason("original recording does not reproduce the baseline");
-            }
-            let reproduced = self.comparator.reproduce(CompareRequest {
-                plan: crate::plan::baseline_plan(baseline),
-                contract: contract.clone(),
-                reply: Some(ExecutionReply {
-                    observations: original.observations,
-                    failures: Vec::new(),
-                }),
-            });
-            if !reproduced.complete() || !reproduced.no_mismatch() {
-                attempt.checks.baseline_reproduction = "fail";
-                attempt.warnings = reproduced.warnings;
-                return attempt.reason("original recording does not reproduce the baseline");
-            }
-            // Reproduce any previously revealed entries whose baseline_kind is Reproduced.
-            let revealed_reproduced: Vec<SealedEntry> = revealed
-                .iter()
-                .filter(|entry| entry.baseline_kind == BaselineKind::Reproduced)
-                .cloned()
-                .collect();
-            if !revealed_reproduced.is_empty() {
-                let rev_scenarios: Vec<Scenario> = revealed_reproduced
-                    .iter()
-                    .map(|entry| entry.scenario.clone())
-                    .collect();
-                let (rev, mut reply) = match self.original.run_scenarios(
-                    unit.to_owned(),
-                    discovered.source.clone(),
-                    rev_scenarios,
-                ) {
-                    Ok(res) => res,
-                    Err(err) => {
-                        attempt.checks.baseline_reproduction = "fail";
-                        return attempt
-                            .reason(side_failure("original.run_scenarios", err).to_string());
-                    }
-                };
-                if rev != baseline.revision {
-                    attempt.checks.baseline_reproduction = "fail";
-                    return attempt
-                        .reason("original revision changed during baseline reproduction");
-                }
-                if let Err(err) = reply
-                    .observations
-                    .iter_mut()
-                    .try_for_each(|record| record.take_received_canonical().map(drop))
-                {
-                    attempt.checks.baseline_reproduction = "fail";
-                    return attempt.reason(format!("invalid original replay record: {err}"));
-                }
-                let reproduced_rev = self.comparator.reproduce(CompareRequest {
-                    plan: sealed_entries_plan(&revealed_reproduced),
-                    contract: contract.clone(),
-                    reply: Some(reply),
-                });
-                if !reproduced_rev.complete() || !reproduced_rev.no_mismatch() {
-                    attempt.checks.baseline_reproduction = "fail";
-                    attempt.warnings.extend(reproduced_rev.warnings);
+            let b0_digest_str = b0_digest.as_deref().expect("b0 has digest");
+            if options.env == GateEnvironment::Separate {
+                let Some((_, reproduce)) = ctx.ledger.reproduce_event(unit) else {
+                    attempt.checks.bindings = "fail";
                     return attempt.reason(
-                        "original recording does not reproduce revealed baseline scenarios",
+                        "separate gate requires a trusted reproduce event matching the current baseline and original revision",
+                    );
+                };
+                if reproduce.baseline_digest != b0_digest_str
+                    || reproduce.original_revision != baseline.revision
+                {
+                    attempt.checks.bindings = "fail";
+                    return attempt.reason(
+                        "separate gate requires a trusted reproduce event matching the current baseline and original revision",
                     );
                 }
+                let obs_text = match ctx.object(&reproduce.original_observations_digest) {
+                    Ok(text) => text,
+                    Err(err) => {
+                        attempt.checks.bindings = "fail";
+                        return attempt.reason(err.to_string());
+                    }
+                };
+                if let Err(err) = validate_replay_records(&obs_text) {
+                    attempt.checks.bindings = "fail";
+                    return attempt
+                        .reason(format!("invalid stored original replay records: {err}"));
+                }
+                attempt.event.original_revision = Some(reproduce.original_revision.clone());
+                attempt.original_observations = Some(obs_text);
+                attempt.checks.bindings = "pass";
+                attempt.checks.baseline_reproduction = "pass";
+                Some(reproduce.original_revision.clone())
+            } else {
+                let original_revision = match self
+                    .original
+                    .revision(unit.to_owned(), discovered.source.clone())
+                {
+                    Ok(revision) => revision,
+                    Err(err) => {
+                        return attempt.reason(side_failure("original.revision", err).to_string());
+                    }
+                };
+                attempt.event.original_revision = Some(original_revision.clone());
+                if original_revision != baseline.revision {
+                    attempt.checks.bindings = "fail";
+                    return attempt.reason("stale original revision");
+                }
+                attempt.checks.bindings = "pass";
+
+                let reusable_reproduce =
+                    ctx.ledger.reproduce_event(unit).and_then(|(rep_seq, rep)| {
+                        (rep.baseline_digest == b0_digest_str
+                            && rep.original_revision == baseline.revision
+                            && (revealed.is_empty()
+                                || !ctx.ledger.has_revealed_after(unit, b0_digest_str, rep_seq)))
+                        .then_some(rep)
+                    });
+                if let Some(reproduce) = reusable_reproduce {
+                    let obs_text = match ctx.object(&reproduce.original_observations_digest) {
+                        Ok(text) => text,
+                        Err(err) => {
+                            attempt.checks.baseline_reproduction = "fail";
+                            return attempt.reason(err.to_string());
+                        }
+                    };
+                    if let Err(err) = validate_replay_records(&obs_text) {
+                        attempt.checks.baseline_reproduction = "fail";
+                        return attempt
+                            .reason(format!("invalid stored original replay records: {err}"));
+                    }
+                    attempt.original_observations = Some(obs_text);
+                    attempt.checks.baseline_reproduction = "pass";
+                } else {
+                    // Bind the same original inputs; only approved exclusions relax observation equality.
+                    let mut sets = match self.record_original(
+                        vec![discovered.clone()],
+                        Some(&mut attempt.original_observations),
+                    ) {
+                        Ok(sets) => sets,
+                        Err(err) => {
+                            attempt.checks.baseline_reproduction = "fail";
+                            return attempt.reason(err.to_string());
+                        }
+                    };
+                    let original = sets.pop().expect("one recording for one unit");
+                    if original.unit != baseline.unit
+                        || original.revision != baseline.revision
+                        || !original
+                            .scenarios
+                            .iter()
+                            .map(|scenario| &scenario.scenario_id)
+                            .eq(baseline
+                                .scenarios
+                                .iter()
+                                .map(|scenario| &scenario.scenario_id))
+                    {
+                        attempt.checks.baseline_reproduction = "fail";
+                        return attempt
+                            .reason("original recording does not reproduce the baseline");
+                    }
+                    let reproduced = self.comparator.reproduce(CompareRequest {
+                        plan: crate::plan::baseline_plan(baseline),
+                        contract: contract.clone(),
+                        reply: Some(ExecutionReply {
+                            observations: original.observations,
+                            failures: Vec::new(),
+                        }),
+                    });
+                    if !reproduced.complete() || !reproduced.no_mismatch() {
+                        attempt.checks.baseline_reproduction = "fail";
+                        attempt.warnings = reproduced.warnings;
+                        return attempt
+                            .reason("original recording does not reproduce the baseline");
+                    }
+                    // Reproduce any previously revealed entries whose baseline_kind is Reproduced.
+                    let revealed_reproduced: Vec<SealedEntry> = revealed
+                        .iter()
+                        .filter(|entry| entry.baseline_kind == BaselineKind::Reproduced)
+                        .cloned()
+                        .collect();
+                    if !revealed_reproduced.is_empty() {
+                        let rev_scenarios: Vec<Scenario> = revealed_reproduced
+                            .iter()
+                            .map(|entry| entry.scenario.clone())
+                            .collect();
+                        let (rev, mut reply) = match self.original.run_scenarios(
+                            unit.to_owned(),
+                            discovered.source.clone(),
+                            rev_scenarios,
+                        ) {
+                            Ok(res) => res,
+                            Err(err) => {
+                                attempt.checks.baseline_reproduction = "fail";
+                                return attempt.reason(
+                                    side_failure("original.run_scenarios", err).to_string(),
+                                );
+                            }
+                        };
+                        if rev != baseline.revision {
+                            attempt.checks.baseline_reproduction = "fail";
+                            return attempt
+                                .reason("original revision changed during baseline reproduction");
+                        }
+                        if let Err(err) = reply
+                            .observations
+                            .iter_mut()
+                            .try_for_each(|record| record.take_received_canonical().map(drop))
+                        {
+                            attempt.checks.baseline_reproduction = "fail";
+                            return attempt
+                                .reason(format!("invalid original replay record: {err}"));
+                        }
+                        let reproduced_rev = self.comparator.reproduce(CompareRequest {
+                            plan: sealed_entries_plan(&revealed_reproduced),
+                            contract: contract.clone(),
+                            reply: Some(reply),
+                        });
+                        if !reproduced_rev.complete() || !reproduced_rev.no_mismatch() {
+                            attempt.checks.baseline_reproduction = "fail";
+                            attempt.warnings.extend(reproduced_rev.warnings);
+                            return attempt.reason(
+                                "original recording does not reproduce revealed baseline scenarios",
+                            );
+                        }
+                    }
+                    attempt.checks.baseline_reproduction = "pass";
+                }
+                Some(original_revision)
             }
-            attempt.checks.baseline_reproduction = "pass";
-            Some(original_revision)
         } else {
             attempt.checks.bindings = "pass";
             attempt.checks.baseline_reproduction = "not-applicable";
@@ -455,6 +536,11 @@ impl Kernel {
             true,
             attempt,
         );
+        if let Some(scan) = &options.copy_scan
+            && let Some(reason) = copy_scan_failure_reason(scan)
+        {
+            attempt.reason(reason);
+        }
         if !attempt.reasons().is_empty() {
             return;
         }
@@ -591,7 +677,9 @@ impl Kernel {
         if !attempt.reasons().is_empty() {
             return;
         }
-        if let Some(original_revision) = original_revision {
+        if options.env == GateEnvironment::Local
+            && let Some(original_revision) = original_revision
+        {
             match self
                 .original
                 .revision(unit.to_owned(), discovered.source.clone())
@@ -801,6 +889,22 @@ impl Kernel {
     }
 }
 
+fn copy_scan_failure_reason(scan: &CopyScanReport) -> Option<String> {
+    if scan.status != CopyScanStatus::Fail {
+        return None;
+    }
+    if let Some(first) = scan.matches.first() {
+        Some(format!(
+            "copy scan detected match in {} (from {}): {}",
+            first.target_path, first.original_path, first.snippet
+        ))
+    } else if let Some(reason) = &scan.reason {
+        Some(format!("copy scan failed: {reason}"))
+    } else {
+        Some("copy scan failed".to_owned())
+    }
+}
+
 fn redact_evidence_item(item: &EvidenceItem, redact: bool) -> EvidenceItem {
     if !redact {
         return item.clone();
@@ -853,6 +957,8 @@ pub(super) struct Attempt {
     full_reasons: Vec<String>,
     comparison_in_force: ComparisonInForce,
     errors_checked_by_kind_only: u64,
+    isolation: ExecutionIsolation,
+    copy_scan: Option<CopyScanReport>,
 }
 
 impl Attempt {
@@ -862,6 +968,8 @@ impl Attempt {
         tool: ToolProvenance,
         contract_state: Json,
         comparison_in_force: ComparisonInForce,
+        isolation: ExecutionIsolation,
+        copy_scan: Option<CopyScanReport>,
     ) -> Self {
         Self {
             event,
@@ -899,6 +1007,8 @@ impl Attempt {
             full_reasons: Vec::new(),
             comparison_in_force,
             errors_checked_by_kind_only: 0,
+            isolation,
+            copy_scan,
         }
     }
 
@@ -957,13 +1067,46 @@ impl Attempt {
         }
         let mut independence = json!({
             "sealed": sealed_obj,
-            "execution_isolation": false,
+            "execution_isolation": {
+                "method": self.isolation.method.as_str(),
+                "original_absent_checked": self.isolation.original_absent_checked,
+            },
         });
         if let Some(commitment) = &self.hidden_commitment {
             independence["hidden"] = json!({
                 "commitment_digest": commitment,
                 "status": self.hidden_status,
             });
+        }
+        if let Some(scan) = &self.copy_scan {
+            let mut scan_obj = json!({
+                "status": scan.status.as_str(),
+            });
+            if let Some(fp_digest) = &scan.fingerprints_digest {
+                scan_obj["fingerprints_digest"] = json!(fp_digest);
+            }
+            if let Some(reason) = &scan.reason {
+                scan_obj["reason"] = json!(reason);
+            }
+            if !scan.matches.is_empty() {
+                scan_obj["matches"] = json!(
+                    scan.matches
+                        .iter()
+                        .map(|m| {
+                            json!({
+                                "target_path": m.target_path,
+                                "original_path": m.original_path,
+                                "snippet": m.snippet,
+                                "kind": m.kind.as_str(),
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                );
+            }
+            if !scan.too_small_files.is_empty() {
+                scan_obj["too_small_files"] = json!(scan.too_small_files);
+            }
+            independence["copy_scan"] = scan_obj;
         }
         let mut arms = Vec::new();
         if let Some(visible) = &self.report {
