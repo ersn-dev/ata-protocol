@@ -1,7 +1,7 @@
 # ATA Tool Protocol, Transports, and Agent Context
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-028
+- **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-028, ADR-030
 
 This specification defines how external migration tools, drivers, and agent clients integrate with ATA. The shared manifest format, wire protocols, evidence binding rules, and agent context envelope are open-standard contracts; shipped runtime defaults, shortcuts, and templates are implementation capabilities addressed by command or path, never by names built into a single runtime.
 

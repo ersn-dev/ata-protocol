@@ -138,7 +138,7 @@ History trust is lost when any of the following occurs:
 - Any user, tool, or agent may submit a candidate migration contract. The kernel validates the document, stores it immutably, and appends a `propose` event for `set-contract` containing `unit`, `reason`, `prior_contract_digest` (`null` on first adoption), and `contract_digest`.
 - The `unit` is the opaque ID of the selected unit under the pinned session; the candidate contract's `unit` must equal it.
 - An exact scenario selector (`selector.scenario`) must resolve against the scenario and observation point declarations of either the unit's trusted baseline set or a stored scenario record whose address the proposal lists in `new_requirement_scenarios`; nothing else can be selected ([Verification](verification.md)).
-- **Versioning:** First adoption in a trusted history has `prior_contract_digest: null` and may use any positive integer `revision`. Every subsequent revision must increment the active `revision` by exactly `1`. Changing comparison settings (`key_order`, `messages`) is a contract change just like changing a rule.
+- **Versioning:** First adoption in a trusted history has `prior_contract_digest: null` and may use any positive integer `revision`. Every subsequent revision must increment the active `revision` by exactly `1`. Changing comparison settings (`key_order`, `messages`, `error_native`) is a contract change just like changing a rule.
 
 ### 6.2 Local Review Requirements
 
