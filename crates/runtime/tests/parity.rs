@@ -6,8 +6,8 @@ use ata_runtime::{InitOptions, RuntimeConfig, ToolSource};
 use ata_testkit::{fake_project, install_test_tool};
 use ata_types::{
     api::{
-        AgentKernelApi, DecideRequest, ProposePolicyRequest, RecordRequest, StatusRequest,
-        UnitRequest,
+        AgentKernelApi, DecideRequest, ErrorCode, ProposePolicyRequest, RecordRequest,
+        StatusRequest, UnitRequest,
     },
     confidence::{ConfidenceRequest, IndependenceVerdict},
     json::{canonical_json, serde_json::json},
@@ -296,4 +296,81 @@ fn agent_runtime_exhausted_sealed_pool_and_stale_revision_return_human_handoffs(
             .iter()
             .any(|r| r == "stale original revision")
     );
+}
+
+#[test]
+fn agent_runtime_record_auto_discovers_and_enforces_review_required_on_staged_gate() {
+    let (project, _tools, _auth, config) = setup_project();
+    let mut agent =
+        ata_runtime::open_agent_with_config(project.path().to_path_buf(), config.clone()).unwrap();
+
+    // Auto-discover + record + auto-seal directly after init without prior agent_discover.
+    let rec = agent.agent_record(RecordRequest { units: None }).unwrap();
+    assert_eq!(rec.recorded, vec!["inc"]);
+    assert!(rec.pending.is_empty());
+
+    fs::create_dir_all(project.path().join("migrated")).unwrap();
+    fs::write(
+        project.path().join("migrated/subject.py"),
+        CLEAN_TARGET_PROGRAM,
+    )
+    .unwrap();
+
+    // Create a pending proposal so the unit enters review.
+    let mut user_rt =
+        ata_runtime::open_with_config(project.path().to_path_buf(), config.clone()).unwrap();
+    let policy_text = canonical_json(&json!({
+        "schema": "urn:ata-protocol:schema:policy:1",
+        "unit": "inc",
+        "revision": 1,
+        "sealed": { "batch_size": 10 }
+    }))
+    .unwrap();
+    user_rt
+        .api()
+        .propose_policy(ProposePolicyRequest {
+            unit: "inc".into(),
+            policy: policy_text,
+            reason: "enter review phase".into(),
+        })
+        .unwrap();
+    drop(user_rt);
+
+    // AgentRuntime::agent_gate must enforce ReviewRequired (with sanitized agent error)
+    // and must not commit a gate event.
+    let err = agent
+        .agent_gate(UnitRequest { unit: "inc".into() })
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::ReviewRequired);
+    assert!(
+        err.message.contains("user decision"),
+        "expected sanitized agent ReviewRequired message, got: {}",
+        err.message
+    );
+
+    // AgentRuntime::agent_record must also enforce ReviewRequired while review is pending.
+    let rec_err = agent
+        .agent_record(RecordRequest {
+            units: Some(vec!["inc".into()]),
+        })
+        .unwrap_err();
+    assert_eq!(rec_err.code, ErrorCode::ReviewRequired);
+
+    // GuardedKernel (Orchestrator) must equally enforce ReviewRequired on staged gate.
+    let mut guarded = ata_runtime::open_with_config(project.path().to_path_buf(), config)
+        .unwrap()
+        .into_api();
+    let guarded_err = guarded
+        .gate(UnitRequest { unit: "inc".into() })
+        .unwrap_err();
+    assert_eq!(guarded_err.code, ErrorCode::ReviewRequired);
+
+    // Confirm no gate event was committed while review was pending.
+    let statuses = agent
+        .agent_status(StatusRequest {
+            unit: Some("inc".into()),
+        })
+        .unwrap();
+    assert!(statuses[0].review);
+    assert!(statuses[0].last_gate.is_none());
 }

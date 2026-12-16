@@ -144,6 +144,12 @@ impl Kernel {
             .map(|u| u.source))
     }
 
+    /// Whether any units have been discovered in the session log (read-only, never invokes tools).
+    pub fn has_discovered_units(&mut self) -> Result<bool, ApiError> {
+        let ctx = self.open()?;
+        Ok(!ctx.units(true).is_empty())
+    }
+
     /// Validate session trust, unit discovery, source support, and agent review guards before
     /// staging a gate workspace or running copy-scan preparation.
     pub fn preflight_gate(&mut self, unit: &str, agent_channel: bool) -> Result<(), ApiError> {

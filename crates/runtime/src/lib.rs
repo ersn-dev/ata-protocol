@@ -18,14 +18,14 @@ use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error};
 use ata_store_fs::FsStore;
 use ata_types::{
     api::{
-        AgentGateResponse, AgentKernelApi, AgentProposalSummary, AgentRecordResponse,
-        AgentSnapshot, AgentUnitState, ApiError, CompareResponse, CopyScanReport, CopyScanStatus,
-        DiscoverResponse, ErrorCode, ExecutionIsolation, FilesResponse, GateEnvironment,
-        GateOptions, GateResponse, InitRequest, InitResponse, IsolationMethod, KernelApi,
-        ProposalRequest, ProposalResponse, ProposeContractRequest, ProposePolicyRequest,
-        ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse, SealRequest,
-        SealResponse, SnapshotCommit, SnapshotRequest, SnapshotResponse, StatusRequest,
-        StatusResponse, UnitRequest, UserDecisionApi,
+        AgentGateResponse, AgentKernelApi, AgentPendingUnit, AgentProposalSummary,
+        AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError, CompareResponse,
+        CopyScanReport, CopyScanStatus, DiscoverResponse, ErrorCode, ExecutionIsolation,
+        FilesResponse, GateEnvironment, GateOptions, GateResponse, InitRequest, InitResponse,
+        IsolationMethod, KernelApi, ProposalRequest, ProposalResponse, ProposeContractRequest,
+        ProposePolicyRequest, ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse,
+        SealRequest, SealResponse, SnapshotCommit, SnapshotRequest, SnapshotResponse,
+        StatusRequest, StatusResponse, UnitRequest, UserDecisionApi,
     },
     baseline::BaselineSet,
     compare::CompareReport,
@@ -57,6 +57,36 @@ pub const DEFAULT_SEAL_COUNT: usize = 80;
 
 /// Default record-time sealing budget per unit.
 pub const DEFAULT_SEAL_BUDGET: Duration = Duration::from_secs(30);
+
+/// Options controlling baseline recording and automatic sealing on [`Runtime::record_with_options`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordOptions {
+    /// Target number of fuzzed scenarios to auto-seal per newly recorded unit (`0` skips sealing).
+    pub seal_count: usize,
+    /// Per-unit time budget for automatic sealing.
+    pub seal_budget: Duration,
+}
+
+impl Default for RecordOptions {
+    fn default() -> Self {
+        Self {
+            seal_count: DEFAULT_SEAL_COUNT,
+            seal_budget: DEFAULT_SEAL_BUDGET,
+        }
+    }
+}
+
+/// Outcome of [`Runtime::record_with_options`], combining optional auto-discovery,
+/// baseline recording, and per-unit auto-sealing results.
+#[derive(Debug)]
+pub struct RecordRun {
+    /// Number of units discovered if `record` auto-ran discovery on an empty session.
+    pub auto_discovered: Option<usize>,
+    /// Kernel record response.
+    pub response: RecordResponse,
+    /// Best-effort auto-sealing outcome for each newly recorded unit, in recording order.
+    pub seals: Vec<(String, Result<SealUnitReport, ApiError>)>,
+}
 
 /// Summary of sealing fuzzed scenarios for one unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,14 +184,97 @@ pub struct Runtime {
     root: PathBuf,
     workspace: PathBuf,
     config: RuntimeConfig,
+    agent_channel: bool,
     /// Keeps a materialized tool snapshot directory alive for the lifetime of this runtime.
     _materialized: Option<MaterializedTool>,
 }
 
 impl Runtime {
+    fn restrict_to_agent(&mut self) {
+        self.agent_channel = true;
+        self.kernel.restrict_to_agent();
+    }
+
     /// Access the kernel's user-channel migration and decision operations.
     pub fn api(&mut self) -> &mut dyn UserDecisionApi {
         &mut self.kernel
+    }
+
+    /// Discover units through the bound tool and record them in the migration log.
+    pub fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
+        self.kernel.discover()
+    }
+
+    /// Record baselines for the requested (or all supported) units, auto-running `discover` once
+    /// when no units have been discovered yet, and best-effort auto-sealing newly recorded units.
+    pub fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
+        Ok(self
+            .record_with_options(request, RecordOptions::default())?
+            .response)
+    }
+
+    /// Record baselines with explicit auto-sealing options, returning discovery and sealing details.
+    pub fn record_with_options(
+        &mut self,
+        request: RecordRequest,
+        options: RecordOptions,
+    ) -> Result<RecordRun, ApiError> {
+        let auto_discovered = if !self.kernel.has_discovered_units()? {
+            Some(self.kernel.discover()?.units.len())
+        } else {
+            None
+        };
+        let response = self.kernel.record(request)?;
+        let mut seals = Vec::new();
+        if options.seal_count > 0 && !response.recorded.is_empty() {
+            // When bound to the agent channel, use a local non-agent kernel for automatic sealing
+            // so direct agent-channel `seal`/`seal_info` calls stay blocked.
+            let mut local_seal_kernel = self.agent_channel.then(|| {
+                let store = store_for(self.root.clone(), &self.config);
+                kernel_for_tool(store, &self.root, &self.workspace, &self.tool)
+            });
+            for entry in &response.recorded {
+                let seal_kernel = local_seal_kernel.as_mut().unwrap_or(&mut self.kernel);
+                let result = Self::seal_unit_with_kernel(
+                    seal_kernel,
+                    &self.tool,
+                    &self.session,
+                    &self.root,
+                    &self.workspace,
+                    &entry.unit,
+                    options.seal_count,
+                    None,
+                    options.seal_budget,
+                );
+                seals.push((entry.unit.clone(), result));
+            }
+        }
+        Ok(RecordRun {
+            auto_discovered,
+            response,
+            seals,
+        })
+    }
+
+    /// List the original files associated with a discovered unit.
+    pub fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
+        self.kernel.files(request)
+    }
+
+    /// Propose a migration contract for a unit.
+    pub fn propose_contract(
+        &mut self,
+        request: ProposeContractRequest,
+    ) -> Result<ProposeResponse, ApiError> {
+        self.kernel.propose_contract(request)
+    }
+
+    /// Compute the confidence summary for one unit or the full session.
+    pub fn confidence(
+        &mut self,
+        request: ConfidenceRequest,
+    ) -> Result<ConfidenceResponse, ApiError> {
+        self.kernel.confidence(request)
     }
 
     /// Declared checker component identities available on the bound target.
@@ -182,6 +295,11 @@ impl Runtime {
         self.kernel.reproduce(unit, digest, object)
     }
 
+    /// Run the verification gate with default local temp-dir isolation and copy scan.
+    pub fn gate(&mut self, unit: String) -> Result<GateResponse, ApiError> {
+        self.gate_with_env(unit, GateEnvironment::Local)
+    }
+
     /// Run the verification gate with explicit environment isolation (`local` temp-dir staging or
     /// `separate` without original sources) using the default verification mode.
     pub fn gate_with_env(
@@ -200,17 +318,7 @@ impl Runtime {
         env: GateEnvironment,
         mode: VerificationMode,
     ) -> Result<GateResponse, ApiError> {
-        self.gate_with_env_inner(unit, env, mode, false)
-    }
-
-    fn gate_with_env_inner(
-        &mut self,
-        unit: String,
-        env: GateEnvironment,
-        mode: VerificationMode,
-        agent_channel: bool,
-    ) -> Result<GateResponse, ApiError> {
-        self.kernel.preflight_gate(&unit, agent_channel)?;
+        self.kernel.preflight_gate(&unit, self.agent_channel)?;
         let original_files = self.tool.original_file_paths();
         match env {
             GateEnvironment::Local => {
@@ -244,7 +352,7 @@ impl Runtime {
                     Box::new(store),
                     Box::new(|| jiff::Timestamp::now().to_string()),
                 );
-                if agent_channel {
+                if self.agent_channel {
                     staged_kernel.restrict_to_agent();
                 }
                 staged_kernel.gate_with_options(
@@ -290,7 +398,7 @@ impl Runtime {
                     Box::new(store),
                     Box::new(|| jiff::Timestamp::now().to_string()),
                 );
-                if agent_channel {
+                if self.agent_channel {
                     separate_kernel.restrict_to_agent();
                 }
                 separate_kernel.gate_with_options(
@@ -472,7 +580,7 @@ impl Runtime {
 
     /// Transfer ownership of the kernel as an agent-restricted non-deciding API handle.
     pub fn into_api(mut self) -> Box<dyn KernelApi> {
-        self.kernel.restrict_to_agent();
+        self.restrict_to_agent();
         Box::new(GuardedKernel { runtime: self })
     }
 
@@ -596,29 +704,6 @@ impl Runtime {
             seed,
             budget,
         )
-    }
-
-    /// Best-effort automatic sealing after recording baselines (matches CLI `ata record`).
-    /// Uses a local non-agent kernel so direct agent-channel `seal`/`seal_info` calls stay blocked.
-    fn auto_seal_recorded(&mut self, units: &[String]) {
-        if units.is_empty() {
-            return;
-        }
-        let store = store_for(self.root.clone(), &self.config);
-        let mut seal_kernel = kernel_for_tool(store, &self.root, &self.workspace, &self.tool);
-        for unit in units {
-            let _ = Self::seal_unit_with_kernel(
-                &mut seal_kernel,
-                &self.tool,
-                &self.session,
-                &self.root,
-                &self.workspace,
-                unit,
-                DEFAULT_SEAL_COUNT,
-                None,
-                DEFAULT_SEAL_BUDGET,
-            );
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -873,18 +958,11 @@ impl KernelApi for GuardedKernel {
     }
 
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
-        self.runtime.kernel.discover()
+        self.runtime.discover()
     }
 
     fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
-        let response = self.runtime.kernel.record(request)?;
-        let units: Vec<String> = response
-            .recorded
-            .iter()
-            .map(|entry| entry.unit.clone())
-            .collect();
-        self.runtime.auto_seal_recorded(&units);
-        Ok(response)
+        self.runtime.record(request)
     }
 
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError> {
@@ -892,7 +970,7 @@ impl KernelApi for GuardedKernel {
     }
 
     fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
-        self.runtime.kernel.files(request)
+        self.runtime.files(request)
     }
 
     fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
@@ -903,7 +981,7 @@ impl KernelApi for GuardedKernel {
         &mut self,
         request: ProposeContractRequest,
     ) -> Result<ProposeResponse, ApiError> {
-        self.runtime.kernel.propose_contract(request)
+        self.runtime.propose_contract(request)
     }
 
     fn propose_policy(
@@ -918,12 +996,7 @@ impl KernelApi for GuardedKernel {
     }
 
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError> {
-        self.runtime.gate_with_env_inner(
-            request.unit,
-            GateEnvironment::Local,
-            VerificationMode::Default,
-            true,
-        )
+        self.runtime.gate(request.unit)
     }
 
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError> {
@@ -931,7 +1004,7 @@ impl KernelApi for GuardedKernel {
     }
 
     fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError> {
-        self.runtime.kernel.confidence(request)
+        self.runtime.confidence(request)
     }
 }
 
@@ -949,24 +1022,39 @@ impl AgentRuntime {
 
 impl AgentKernelApi for AgentRuntime {
     fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError> {
-        self.runtime.kernel.agent_discover()
+        self.runtime.discover().map_err(sanitize_agent_error)
     }
 
     fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError> {
-        let response = self.runtime.kernel.agent_record(request)?;
-        self.runtime.auto_seal_recorded(&response.recorded);
-        Ok(response)
+        let response = self.runtime.record(request).map_err(sanitize_agent_error)?;
+        Ok(AgentRecordResponse {
+            recorded: response
+                .recorded
+                .into_iter()
+                .map(|entry| entry.unit)
+                .collect(),
+            pending: response
+                .pending
+                .into_iter()
+                .map(|entry| AgentPendingUnit {
+                    unit: entry.unit,
+                    proposal: entry.proposal,
+                })
+                .collect(),
+        })
     }
 
     fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
-        self.runtime.kernel.agent_files(request)
+        self.runtime.files(request).map_err(sanitize_agent_error)
     }
 
     fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
+        // Kernel-side hidden-scenario redaction stays inside `Kernel::agent_compare`.
         self.runtime.kernel.agent_compare(request)
     }
 
     fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError> {
+        // Kernel-side hidden-scenario redaction stays inside `Kernel::agent_snapshot`.
         self.runtime.kernel.agent_snapshot(request)
     }
 
@@ -974,23 +1062,27 @@ impl AgentKernelApi for AgentRuntime {
         &mut self,
         request: ProposeContractRequest,
     ) -> Result<AgentProposalSummary, ApiError> {
-        self.runtime.kernel.agent_propose_contract(request)
+        let proposal = self
+            .runtime
+            .propose_contract(request)
+            .map_err(sanitize_agent_error)?
+            .proposal;
+        Ok(AgentProposalSummary {
+            id: proposal.id,
+            action: proposal.action,
+        })
     }
 
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
         let gate = self
             .runtime
-            .gate_with_env_inner(
-                request.unit,
-                GateEnvironment::Local,
-                VerificationMode::Default,
-                true,
-            )
+            .gate(request.unit)
             .map_err(sanitize_agent_error)?;
         Ok(agent_gate_response(&gate))
     }
 
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
+        // Kernel-side status redaction and handoff classification stay inside `Kernel::agent_status`.
         self.runtime.kernel.agent_status(request)
     }
 
@@ -998,7 +1090,9 @@ impl AgentKernelApi for AgentRuntime {
         &mut self,
         request: ConfidenceRequest,
     ) -> Result<ConfidenceResponse, ApiError> {
-        self.runtime.kernel.agent_confidence(request)
+        self.runtime
+            .confidence(request)
+            .map_err(sanitize_agent_error)
     }
 }
 
@@ -1026,7 +1120,7 @@ pub fn open_agent_with_config(
     config: RuntimeConfig,
 ) -> Result<AgentRuntime, ApiError> {
     let mut runtime = open_with_config(project, config).map_err(sanitize_agent_error)?;
-    runtime.kernel.restrict_to_agent();
+    runtime.restrict_to_agent();
     Ok(AgentRuntime { runtime })
 }
 
@@ -1153,6 +1247,7 @@ pub fn init_with_config(
         root,
         workspace: resolved,
         config,
+        agent_channel: false,
         _materialized: materialized,
     })
 }
@@ -1309,6 +1404,7 @@ fn open_inner(
         root,
         workspace,
         config,
+        agent_channel: false,
         _materialized: materialized,
     })
 }
