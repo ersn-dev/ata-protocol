@@ -13,6 +13,7 @@
     {"path": "function-call/cases.json", "class": "normative", "adrs": ["ADR-016", "ADR-018"]},
     {"path": "command/cases.json", "class": "normative", "adrs": ["ADR-016", "ADR-018"]},
     {"path": "policy/cases.json", "class": "normative", "adrs": ["ADR-029"], "schema": "schemas/policy.schema.json"},
+    {"path": "confidence/cases.json", "class": "normative", "adrs": ["ADR-031"]},
     {"path": "e2e/", "class": "reference-transcript", "adrs": ["ADR-019", "ADR-021", "ADR-022"]}
   ]
 }
