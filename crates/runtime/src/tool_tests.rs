@@ -124,9 +124,13 @@ print(json.dumps({'ok': {'artifacts': {
         let mut kernel = self.open();
         kernel
             .init(InitRequest {
-                tool: TOOL.into(),
+                tool: Some(TOOL.into()),
+                manifest: None,
+                source: None,
                 target: TARGET.into(),
                 workspace: "migrated".into(),
+                snapshot: false,
+                initial_snapshot: None,
             })
             .unwrap();
         kernel
@@ -152,9 +156,13 @@ print(json.dumps({'ok': {'artifacts': {
         let (mut kernel, tool) = self.bind_in(None).unwrap();
         let session = kernel
             .init(InitRequest {
-                tool: TOOL.into(),
+                tool: Some(TOOL.into()),
+                manifest: None,
+                source: None,
                 target: tool.target_name().into(),
                 workspace: "migrated".into(),
+                snapshot: false,
+                initial_snapshot: None,
             })
             .unwrap()
             .session;
@@ -165,6 +173,7 @@ print(json.dumps({'ok': {'artifacts': {
             session,
             root: self.root.clone(),
             workspace: self.workspace.clone(),
+            _materialized: None,
         }
     }
 
@@ -177,6 +186,7 @@ print(json.dumps({'ok': {'artifacts': {
             session,
             root: self.root.clone(),
             workspace: self.workspace.clone(),
+            _materialized: None,
         }
     }
 
@@ -192,7 +202,13 @@ print(json.dumps({'ok': {'artifacts': {
 
     fn run(&self) -> String {
         let mut kernel = self.bind();
-        let units = kernel.discover().unwrap().units;
+        let units: Vec<String> = kernel
+            .discover()
+            .unwrap()
+            .units
+            .into_iter()
+            .map(|u| u.id)
+            .collect();
         assert_eq!(units, ["textkit", "textkit-hidden"]);
         kernel.record(RecordRequest { units: None }).unwrap();
         let baseline = kernel.baseline(unit("textkit")).unwrap();
@@ -524,13 +540,18 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
     let session = Session {
         schema: SESSION_SCHEMA.into(),
         project_id: "0".repeat(32),
-        tool: "p".into(),
+        tool: Some("p".into()),
+        manifest: None,
+        source: None,
         target: "target".into(),
         workspace: "migrated".into(),
+        snapshot: Some(true),
     };
     let state = AgentUnitState {
         unit: "calc".into(),
+        source: "python".into(),
         status: UnitStatus::Recorded,
+        reasons: Vec::new(),
         review: false,
         last_gate: Some(false),
     };
@@ -623,7 +644,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
         unapplied: Vec::new(),
         warnings: vec!["internal warning".into()],
     };
-    let envelope = context::envelope(&session, state, Some(Ok(report)), &[]).unwrap();
+    let envelope = context::envelope(&session, "p", state, Some(Ok(report)), &[]).unwrap();
     let canonical = canonical_json(&envelope).unwrap();
     assert!(!canonical.contains("hidden-id"));
     assert!(!canonical.contains("secret internal failure"));

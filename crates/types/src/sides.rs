@@ -116,12 +116,55 @@ pub struct CheckerRequest {
     pub bound_keys: Vec<String>,
 }
 
+/// A discovered unit and the source language/runtime it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredUnit {
+    /// Opaque unit id.
+    pub id: String,
+    /// Source name declared in the tool manifest (empty only for legacy bare-string log lines).
+    pub source: String,
+}
+
+impl Serialize for DiscoveredUnit {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.source.is_empty() {
+            serializer.serialize_str(&self.id)
+        } else {
+            use serde::ser::SerializeStruct;
+            let mut state = serializer.serialize_struct("DiscoveredUnit", 2)?;
+            state.serialize_field("id", &self.id)?;
+            state.serialize_field("source", &self.source)?;
+            state.end()
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DiscoveredUnit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Bare(String),
+            Object { id: String, source: String },
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Bare(id) => Ok(Self {
+                id,
+                source: String::new(),
+            }),
+            Wire::Object { id, source } => Ok(Self { id, source }),
+        }
+    }
+}
+
 /// One original-side recording of a unit: the scenarios executed and the raw reply.
 /// The kernel, not the side, checks completeness and builds the baseline set.
 #[derive(Debug, Clone)]
 pub struct Recording {
     /// The unit recorded.
     pub unit: String,
+    /// The source name used to record the unit.
+    pub source: String,
     /// The original side's revision of everything the recording depends on.
     pub revision: String,
     /// The scenarios executed, in pool order.
@@ -132,15 +175,15 @@ pub struct Recording {
 
 /// The original side bound to a project.
 pub trait OriginalSide {
-    /// The selected original side's identity.
-    fn identity(&self) -> SideIdentity;
+    /// The original side's identity for a specific declared source.
+    fn identity_for(&self, source: &str) -> SideIdentity;
 
-    /// Distinct opaque unit ids for the pinned session; no interface description.
-    fn discover(&mut self) -> Result<Vec<String>, SideError>;
-    /// The original revision of one unit.
-    fn revision(&mut self, unit: String) -> Result<String, SideError>;
-    /// Execute each unit's scenario pool on the original, in request order.
-    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, SideError>;
+    /// Distinct opaque unit ids and their sources for the pinned session; no interface description.
+    fn discover(&mut self) -> Result<Vec<DiscoveredUnit>, SideError>;
+    /// The original revision of one unit on its source.
+    fn revision(&mut self, unit: String, source: String) -> Result<String, SideError>;
+    /// Execute each unit's scenario pool on its source's original driver, in request order.
+    fn record(&mut self, units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError>;
 }
 
 /// The target side bound to a project and a target workspace.
@@ -166,8 +209,12 @@ pub trait TargetSide {
     fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
         Ok(Vec::new())
     }
-    /// Optional tool-level comparison settings for the selected source × target combination.
-    fn default_compare(&self) -> Option<CompareSettings> {
+    /// Whether this target accepts units from the given source.
+    fn accepts_source(&self, _source: &str) -> bool {
+        true
+    }
+    /// Optional tool-level comparison settings for the given source × target combination.
+    fn default_compare(&self, _source: &str) -> Option<CompareSettings> {
         None
     }
     /// Run a policy-configured checker check at `revision`. Fails when the target revision is

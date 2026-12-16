@@ -11,12 +11,12 @@ use std::{
     process::ExitCode,
 };
 
-use ata_runtime::response;
+use ata_runtime::{InitOptions, ToolSource, response};
 use ata_types::{
     api::{
         ApiError, CompareResponse, DecideRequest, ErrorCode, ProposalRequest,
-        ProposeContractRequest, ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest,
-        UserDecisionApi,
+        ProposeContractRequest, ProposePolicyRequest, RecordRequest, StatusRequest, ToolOrigin,
+        ToolProvenance, UnitRequest, UserDecisionApi,
     },
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
     contract::CompareSettings,
@@ -53,10 +53,32 @@ fn execute(args: Args) -> Result<bool, ApiError> {
     match command {
         Command::Init {
             tool,
+            manifest,
+            source,
             target,
             workspace,
+            no_snapshot,
         } => {
-            let runtime = ata_runtime::init(project, tool, target, workspace)?;
+            let tool_source = match (tool, manifest) {
+                (Some(name), None) => ToolSource::Installed(name),
+                (None, Some(path)) => ToolSource::Manifest(path),
+                _ => {
+                    return Err(invalid_request(
+                        "init requires exactly one of --tool or --manifest",
+                    ));
+                }
+            };
+            let runtime = ata_runtime::init(
+                project,
+                InitOptions {
+                    tool: tool_source,
+                    source,
+                    target,
+                    workspace,
+                    snapshot: !no_snapshot,
+                },
+            )?;
+            let accepted = runtime.accepted_sources();
             output.emit(
                 || response::init(runtime.session()),
                 || {
@@ -64,9 +86,20 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     let _ = write_init(
                         &mut out,
                         &runtime.session().workspace,
-                        runtime.source_name(),
+                        &accepted,
                         &runtime.session().target,
-                        runtime.tool_compare(),
+                    );
+                },
+            );
+        }
+        Command::Snapshot => {
+            let response = ata_runtime::replace_snapshot(project)?;
+            output.emit(
+                || response::snapshot(&response),
+                || {
+                    println!(
+                        "Replaced tool snapshot: {} (replaces {}, replacement #{})",
+                        response.snapshot_digest, response.replaces, response.replacement_count
                     );
                 },
             );
@@ -78,7 +111,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || {
                     println!("Discovered {} units", response.units.len());
                     for unit in &response.units {
-                        println!("  {unit:?}");
+                        println!("  {:?} ({})", unit.id, unit.source);
                     }
                 },
             );
@@ -248,6 +281,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || {
                     show_gate(
                         &response.event,
+                        Some(&response.source),
+                        Some(&response.tool),
                         response.comparison.as_ref(),
                         Some(response.comparison_in_force),
                         response.errors_checked_by_kind_only,
@@ -270,7 +305,12 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         println!("No discovered units");
                     }
                     for entry in &response.units {
-                        println!("{:?}: {}", entry.unit, response::unit_status(entry.status));
+                        println!(
+                            "{:?} ({}): {}",
+                            entry.unit,
+                            entry.source,
+                            response::unit_status(entry.status)
+                        );
                         for reason in &entry.reasons {
                             println!("  {}", reason.escape_debug());
                         }
@@ -356,22 +396,23 @@ fn format_comparison_in_force(
 fn write_init(
     out: &mut impl Write,
     workspace: &str,
-    source: &str,
+    accepted_sources: &[(String, Option<CompareSettings>)],
     target: &str,
-    tool_compare: Option<CompareSettings>,
 ) -> io::Result<()> {
     writeln!(out, "Initialized migration into {workspace:?}")?;
-    match tool_compare {
-        Some(settings) => writeln!(
-            out,
-            "Comparison ({source} -> {target}, tool combination): {}",
-            describe_settings(settings)
-        )?,
-        None => writeln!(
-            out,
-            "Comparison ({source} -> {target}, default): {}",
-            describe_settings(CompareSettings::default())
-        )?,
+    for (source, tool_compare) in accepted_sources {
+        match tool_compare {
+            Some(settings) => writeln!(
+                out,
+                "Comparison ({source} -> {target}, tool combination): {}",
+                describe_settings(*settings)
+            )?,
+            None => writeln!(
+                out,
+                "Comparison ({source} -> {target}, default): {}",
+                describe_settings(CompareSettings::default())
+            )?,
+        }
     }
     writeln!(
         out,
@@ -428,6 +469,8 @@ fn write_compare_header(out: &mut impl Write, response: &CompareResponse) -> io:
 
 fn show_gate(
     gate: &GateEvent,
+    source: Option<&str>,
+    tool: Option<&ToolProvenance>,
     comparison: Option<&CompareReport>,
     comparison_in_force: Option<ComparisonInForce>,
     errors_checked_by_kind_only: u64,
@@ -436,6 +479,8 @@ fn show_gate(
     let _ = write_gate(
         &mut out,
         gate,
+        source,
+        tool,
         comparison,
         comparison_in_force,
         errors_checked_by_kind_only,
@@ -445,6 +490,8 @@ fn show_gate(
 fn write_gate(
     out: &mut impl Write,
     gate: &GateEvent,
+    source: Option<&str>,
+    tool: Option<&ToolProvenance>,
     comparison: Option<&CompareReport>,
     comparison_in_force: Option<ComparisonInForce>,
     errors_checked_by_kind_only: u64,
@@ -461,6 +508,37 @@ fn write_gate(
         gate.unit,
         counts.join(", ")
     )?;
+    if let Some(source) = source {
+        writeln!(out, "  source: {source}")?;
+    }
+    if let Some(tool) = tool {
+        let origin = match tool.origin {
+            ToolOrigin::Installed => "installed",
+            ToolOrigin::Manifest => "manifest",
+        };
+        if tool.snapshotted {
+            let digest = tool.snapshot_digest.as_deref().unwrap_or("unknown");
+            if tool.snapshot_replaced {
+                writeln!(
+                    out,
+                    "  tool: {origin} {:?} (snapshot {digest}, replaced {} time(s))",
+                    tool.reference, tool.replacement_count
+                )?;
+            } else {
+                writeln!(
+                    out,
+                    "  tool: {origin} {:?} (snapshot {digest})",
+                    tool.reference
+                )?;
+            }
+        } else {
+            writeln!(
+                out,
+                "  tool: {origin} {:?} (not snapshotted)",
+                tool.reference
+            )?;
+        }
+    }
     writeln!(
         out,
         "  comparison: {}",
@@ -703,7 +781,7 @@ mod tests {
     #[test]
     fn init_output_describes_default_and_tool_comparison() {
         let mut buf = Vec::new();
-        write_init(&mut buf, "migrated", "python", "rust", None).unwrap();
+        write_init(&mut buf, "migrated", &[("python".into(), None)], "rust").unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert!(
             text.contains("Initialized migration into \"migrated\""),
@@ -718,13 +796,15 @@ mod tests {
         write_init(
             &mut buf,
             "migrated",
-            "python",
+            &[(
+                "python".into(),
+                Some(CompareSettings {
+                    key_order: true,
+                    messages: false,
+                    error_native: false,
+                }),
+            )],
             "rust",
-            Some(CompareSettings {
-                key_order: true,
-                messages: false,
-                error_native: false,
-            }),
         )
         .unwrap();
         let text = String::from_utf8(buf).unwrap();
@@ -747,6 +827,8 @@ mod tests {
         write_gate(
             &mut buf,
             &sample_gate(false, None),
+            None,
+            None,
             Some(&only_msg_report),
             Some(ComparisonInForce::default()),
             0,
@@ -784,6 +866,8 @@ mod tests {
         write_gate(
             &mut buf,
             &sample_gate(false, Some(digest)),
+            None,
+            None,
             Some(&mixed_report),
             Some(ComparisonInForce {
                 settings: CompareSettings {

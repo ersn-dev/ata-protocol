@@ -6,8 +6,6 @@ use ata_orchestrator::{
 use ata_runtime::{CommandAgent, response};
 use ata_types::{
     api::{ApiError, ErrorCode},
-    compare::{ComparisonInForce, ComparisonSource},
-    contract::CompareSettings,
     json::serde_json::{Value, json},
 };
 
@@ -23,7 +21,6 @@ pub(super) fn run(
 ) -> Result<bool, ApiError> {
     let runtime = ata_runtime::open(project)?;
     let workspace = runtime.session().workspace.clone();
-    let tool_compare = runtime.tool_compare();
     let agent = CommandAgent::new(
         runtime.root().to_owned(),
         agent,
@@ -65,7 +62,7 @@ pub(super) fn run(
                 println!("No discovered units");
             }
             for report in &reports {
-                show_port(report, tool_compare);
+                show_port(report);
             }
         },
     );
@@ -150,7 +147,7 @@ fn port_json(report: &MigrationReport) -> Value {
     })
 }
 
-fn show_port(report: &MigrationReport, tool_compare: Option<CompareSettings>) {
+fn show_port(report: &MigrationReport) {
     println!(
         "{:?}: {} agent attempts",
         report.unit,
@@ -184,25 +181,13 @@ fn show_port(report: &MigrationReport, tool_compare: Option<CompareSettings>) {
             }
         }
     }
-    let comparison_in_force = if report.gate.contract_digest.is_some() {
-        None
-    } else {
-        Some(match tool_compare {
-            Some(settings) => ComparisonInForce {
-                settings,
-                source: ComparisonSource::Tool,
-            },
-            None => ComparisonInForce::default(),
-        })
-    };
-    let errors_checked_by_kind_only = comparison_in_force.map_or(0, |c| {
-        report.comparison.errors_checked_by_kind_only(c.settings)
-    });
     show_comparison(&report.comparison);
     show_gate(
         &report.gate,
+        Some(&report.source),
+        Some(&report.tool),
         Some(&report.comparison),
-        comparison_in_force,
-        errors_checked_by_kind_only,
+        Some(report.comparison_in_force),
+        report.errors_checked_by_kind_only,
     );
 }

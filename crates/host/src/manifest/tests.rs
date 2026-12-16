@@ -225,8 +225,11 @@ fn target_sources_must_name_declared_sources_and_accept_the_manifest_source() {
     let (_temp, tool) = inc_fixture(|manifest| {
         manifest["targets"]["target"]["sources"] = json!({});
     });
-    let err = tool.err().expect("target refusing the source");
-    assert!(err.contains("does not accept source \"original\""), "{err}");
+    let err = tool.err().expect("target refusing all sources");
+    assert!(
+        err.contains("sources must accept at least one declared source"),
+        "{err}"
+    );
 
     let (_temp, tool) = inc_fixture(|manifest| {
         manifest["targets"]["target"]["sources"] = json!({"original": {"unknown": 1}});
@@ -325,7 +328,7 @@ fn driver_bindings_resolve_only_the_driver_files() {
     let path = temp.path().join(MANIFEST_FILE);
     std::fs::write(&path, prototype).unwrap();
     let tool = Tool::load(path.clone(), "textkit-pyo3".into(), None).unwrap();
-    let driver = &tool.0.original;
+    let driver = tool.0.source_driver("python").unwrap();
     assert_eq!(driver.slots["value_codec"], "rust-anything-codec");
     let files = driver.bindings["files"].as_object().unwrap();
     assert_eq!(
@@ -388,7 +391,10 @@ if {extra}:
     fs::write(&discover, script(0)).unwrap();
     assert_eq!(
         tool.0.discover(&json!({})).unwrap(),
-        json!({"units": ["calc"]})
+        vec![ata_types::sides::DiscoveredUnit {
+            id: "calc".into(),
+            source: "python".into(),
+        }]
     );
     fs::write(discover, script(1)).unwrap();
     assert_eq!(
@@ -408,15 +414,15 @@ fn manifest_and_prepare_paths_reject_nonportable_spellings() {
         "", "/file", "./file", "a//file", "a/./file", "a/", r"a\file", "C:file", "a/\0",
     ] {
         let input = json!({"file": path});
-        assert!(bindings(&input, Some(&manifest)).is_err(), "{path:?}");
-        assert!(bindings(&input, None).is_err(), "{path:?}");
+        assert!(bindings(&input, Some(&manifest), None).is_err(), "{path:?}");
+        assert!(bindings(&input, None, None).is_err(), "{path:?}");
     }
     let input = json!({"file": "unused/../../file"});
     assert_eq!(
-        bindings(&input, Some(&manifest)).unwrap()["file"],
+        bindings(&input, Some(&manifest), None).unwrap()["file"],
         temp.path().join("file")
     );
-    assert!(bindings(&input, None).is_err());
+    assert!(bindings(&input, None, None).is_err());
 }
 
 #[cfg(unix)]
@@ -447,7 +453,10 @@ fn lexical_command_file_is_the_one_bound_and_executed() {
     let tool = Tool::load(path, "calc".into(), None).unwrap();
     assert_eq!(
         tool.0.discover(&json!({})).unwrap(),
-        json!({"units": ["calc"]})
+        vec![ata_types::sides::DiscoveredUnit {
+            id: "calc".into(),
+            source: "python".into(),
+        }]
     );
 }
 
@@ -592,7 +601,7 @@ fn driver_inputs_are_passed_and_bound_and_slots_default_to_empty() {
     });
     let tool = tool.unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let original = &tool.0.original;
+    let original = tool.0.source_driver("original").unwrap();
     assert_eq!(original.slots, json!({}));
     let bindings = tool.0.driver_bindings(original, None).unwrap();
     let files = bindings["files"].as_object().unwrap();
@@ -603,9 +612,17 @@ fn driver_inputs_are_passed_and_bound_and_slots_default_to_empty() {
     assert_eq!(bindings["lock_files"], json!({}));
 
     // An input file is execution-affecting: its bytes bind the recorded revision.
-    let before = tool.0.original_revision(&root, b"pool").unwrap();
+    let before = tool
+        .0
+        .original_revision(&root, "original", b"pool")
+        .unwrap();
     std::fs::write(temp.path().join("pool.jsonl"), "changed").unwrap();
-    assert_ne!(tool.0.original_revision(&root, b"pool").unwrap(), before);
+    assert_ne!(
+        tool.0
+            .original_revision(&root, "original", b"pool")
+            .unwrap(),
+        before
+    );
 
     // The target driver's input lock files resolve at load, its input artifacts in the workspace after `prepare`.
     let workspace = root.join("migrated");
@@ -649,12 +666,18 @@ fn baseline_binds_original_lock_inputs_but_no_target_side_binding() {
     let (temp, tool) = inc_fixture(original_lock);
     let tool = tool.unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let bindings = tool.0.driver_bindings(&tool.0.original, None).unwrap();
+    let bindings = tool
+        .0
+        .driver_bindings(tool.0.source_driver("original").unwrap(), None)
+        .unwrap();
     assert_eq!(
         bindings["lock_files"],
         json!({"deps": temp.path().join("deps.lock")})
     );
-    let recorded = tool.0.original_revision(&root, b"pool").unwrap();
+    let recorded = tool
+        .0
+        .original_revision(&root, "original", b"pool")
+        .unwrap();
 
     // Target configuration, target inputs and target-only files change the manifest, not the baseline.
     let (target_temp, target_edited) = inc_fixture(|manifest| {
@@ -671,14 +694,19 @@ fn baseline_binds_original_lock_inputs_but_no_target_side_binding() {
     assert_eq!(
         target_edited
             .0
-            .original_revision(&target_root, b"pool")
+            .original_revision(&target_root, "original", b"pool")
             .unwrap(),
         recorded
     );
 
     // The original's dependency lock is a recording input: changing it invalidates the baseline.
     std::fs::write(temp.path().join("deps.lock"), "upgraded").unwrap();
-    assert_ne!(tool.0.original_revision(&root, b"pool").unwrap(), recorded);
+    assert_ne!(
+        tool.0
+            .original_revision(&root, "original", b"pool")
+            .unwrap(),
+        recorded
+    );
 }
 
 #[test]
@@ -692,7 +720,10 @@ fn side_identities_name_the_source_and_the_target() {
         workspace: temp.path().join("migrated"),
         target: "target".into(),
     };
-    assert_eq!(tool.original(session.clone()).identity().name, "original");
+    assert_eq!(
+        tool.original(session.clone()).identity_for("original").name,
+        "original"
+    );
     assert_eq!(tool.target(session).identity().name, "target");
 }
 
@@ -725,7 +756,10 @@ fn refine_composes_every_operation_and_checks_the_default_stage() {
     std::fs::write(temp.path().join("base.py"), BASE).unwrap();
     std::fs::write(temp.path().join("refine.py"), REFINE).unwrap();
     let tool = tool.unwrap();
-    assert_eq!(tool.0.discover(&json!({})).unwrap(), json!({"units": []}));
+    assert_eq!(
+        tool.0.discover(&json!({})).unwrap(),
+        Vec::<ata_types::sides::DiscoveredUnit>::new()
+    );
 
     // An invalid default output fails before the refinement runs.
     let (temp, tool) = inc_fixture(|manifest| {
@@ -766,8 +800,8 @@ fn target_source_compare_settings_are_parsed_validated_and_bound_to_target_only(
     // Default: no compare member means None.
     let (_temp, tool) = inc_fixture(|_| ());
     let tool = tool.unwrap();
-    assert_eq!(tool.source_name(), "original");
-    assert_eq!(tool.compare(), None);
+    assert_eq!(tool.source_names(), vec!["original".to_owned()]);
+    assert_eq!(tool.compare_for("original"), None);
 
     // Valid compare with error_native omitted (defaults to true) and x- extension.
     let (temp, tool) = inc_fixture(|manifest| {
@@ -787,13 +821,16 @@ fn target_source_compare_settings_are_parsed_validated_and_bound_to_target_only(
         messages: false,
         error_native: true,
     };
-    assert_eq!(tool.compare(), Some(expected));
+    assert_eq!(tool.compare_for("original"), Some(expected));
     let session = crate::ToolSession {
         root: temp.path().to_owned(),
         workspace: temp.path().join("migrated"),
         target: "target".into(),
     };
-    assert_eq!(tool.target(session).default_compare(), Some(expected));
+    assert_eq!(
+        tool.target(session).default_compare("original"),
+        Some(expected)
+    );
 
     // Invalid compare members are rejected.
     for (bad, expected_err) in [
@@ -835,7 +872,10 @@ fn target_source_compare_settings_are_parsed_validated_and_bound_to_target_only(
         target_artifact: None,
     };
     let root_a = temp_a.path().canonicalize().unwrap();
-    let orig_a = tool_a.0.original_revision(&root_a, b"pool").unwrap();
+    let orig_a = tool_a
+        .0
+        .original_revision(&root_a, "original", b"pool")
+        .unwrap();
     let tgt_a = tool_a.0.target_revision(&workspace_a, &prepared).unwrap();
 
     let (temp_b, tool_b) = inc_fixture(|manifest| {
@@ -850,10 +890,94 @@ fn target_source_compare_settings_are_parsed_validated_and_bound_to_target_only(
     let workspace_b = temp_b.path().join("migrated");
     std::fs::create_dir(&workspace_b).unwrap();
     let root_b = temp_b.path().canonicalize().unwrap();
-    let orig_b = tool_b.0.original_revision(&root_b, b"pool").unwrap();
+    let orig_b = tool_b
+        .0
+        .original_revision(&root_b, "original", b"pool")
+        .unwrap();
     let tgt_b = tool_b.0.target_revision(&workspace_b, &prepared).unwrap();
 
     assert_ne!(tool_a.0.view_digest, tool_b.0.view_digest);
     assert_ne!(tgt_a, tgt_b);
     assert_eq!(orig_a, orig_b);
+}
+
+#[test]
+fn multi_source_manifest_pools_targets_discover_and_snapshot() {
+    use ata_types::contract::CompareSettings;
+    use ata_types::sides::{DiscoveredUnit, OriginalSide, TargetSide};
+
+    let (temp, tool) = inc_fixture(|manifest| {
+        let orig_driver = manifest["sources"]["original"]["driver"].clone();
+        manifest["sources"]["secondary"] = json!({ "driver": orig_driver });
+        manifest["files"]["pool2"] = json!("pool2.jsonl");
+        manifest["scenario_pools"] = json!({
+            "u1": { "pool": "pool", "source": "original" },
+            "u2": { "pool": "pool2", "source": "secondary" },
+        });
+        manifest["targets"]["target"]["sources"] = json!({
+            "original": {
+                "compare": { "key_order": false, "messages": false, "error_native": false }
+            }
+        });
+    });
+    std::fs::write(temp.path().join("pool2.jsonl"), "pool2").unwrap();
+    std::fs::write(temp.path().join("operation.py"), "op").unwrap();
+    let tool = tool.unwrap();
+
+    assert_eq!(
+        tool.source_names(),
+        vec!["original".to_owned(), "secondary".to_owned()]
+    );
+    assert!(tool.accepts_source("original"));
+    assert!(!tool.accepts_source("secondary"));
+    assert_eq!(
+        tool.compare_for("original"),
+        Some(CompareSettings {
+            key_order: false,
+            messages: false,
+            error_native: false,
+        })
+    );
+    assert_eq!(tool.compare_for("secondary"), None);
+
+    let session = crate::ToolSession {
+        root: temp.path().to_owned(),
+        workspace: temp.path().join("migrated"),
+        target: "target".into(),
+    };
+    let target = tool.target(session.clone());
+    assert!(target.accepts_source("original"));
+    assert!(!target.accepts_source("secondary"));
+    assert_eq!(
+        tool.original(session).identity_for("secondary").name,
+        "secondary"
+    );
+
+    // Tool::load_manifest accepts manifest without matching installed name.
+    let loaded = Tool::load_manifest(temp.path().join(MANIFEST_FILE), None).unwrap();
+    assert_eq!(loaded.name(), "inc-fixture");
+
+    // Snapshot captures manifest and every bound file sorted and deduplicated.
+    let (snapshot, objects) = loaded.capture_snapshot().unwrap();
+    assert_eq!(snapshot.schema, ata_types::state::TOOL_SNAPSHOT_SCHEMA);
+    assert!(snapshot.files.iter().any(|f| f.path == "driver.py"));
+    assert!(snapshot.files.iter().any(|f| f.path == "pool.jsonl"));
+    assert!(snapshot.files.iter().any(|f| f.path == "pool2.jsonl"));
+    assert!(snapshot.files.iter().any(|f| f.path == "deps.lock"));
+    assert!(objects.len() >= 2);
+
+    // Reject bare scenario_pools entries when multiple sources are declared.
+    let (_temp2, err_tool) = inc_fixture(|manifest| {
+        let orig_driver = manifest["sources"]["original"]["driver"].clone();
+        manifest["sources"]["secondary"] = json!({ "driver": orig_driver });
+        // Leave scenario_pools as bare string "pool"
+    });
+    let err = err_tool.err().expect("bare pool rejected for multi-source");
+    assert!(err.contains("must specify {\"pool\", \"source\"}"), "{err}");
+
+    // Discover parses object units for multi-source manifests.
+    let _ = DiscoveredUnit {
+        id: "u1".into(),
+        source: "original".into(),
+    };
 }

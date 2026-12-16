@@ -21,11 +21,13 @@ use ata_types::compare::{
 use ata_types::contract::{CompareSettings, Contract};
 use ata_types::json::digest;
 use ata_types::policy::GatePolicy;
-use ata_types::scenario::Scenario;
-use ata_types::sides::{ComponentIdentity, OriginalSide, Recording, SideError, TargetSide};
+use ata_types::scenario::{Scenario, is_name};
+use ata_types::sides::{
+    ComponentIdentity, DiscoveredUnit, OriginalSide, Recording, SideError, TargetSide,
+};
 use ata_types::state::{
     Action, Decision, DiscoverEvent, Event, GateEvent, Proposal, RecordEntry, RecordEvent, Session,
-    StagedObject, Store, verification_context,
+    SessionConfig, SnapshotEvent, StagedObject, Store, verification_context,
 };
 
 pub use agent::sanitize_agent_error;
@@ -116,14 +118,41 @@ impl Kernel {
             .map_err(|err| side_failure("target.checkers", err))
     }
 
+    fn unsupported_reason(&self, session: &Session, unit: &DiscoveredUnit) -> Option<String> {
+        if let Some(pin) = &session.source
+            && unit.source != *pin
+        {
+            return Some(format!(
+                "not supported in this session: session is pinned to source `{pin}`, unit uses `{}`",
+                unit.source
+            ));
+        }
+        if !self.target.accepts_source(&unit.source) {
+            return Some(format!(
+                "not supported by this target: target `{}` does not accept source `{}`",
+                session.target, unit.source
+            ));
+        }
+        None
+    }
+
+    fn require_supported(&self, session: &Session, unit: &DiscoveredUnit) -> Result<(), ApiError> {
+        if let Some(reason) = self.unsupported_reason(session, unit) {
+            return Err(error(ErrorCode::UnsupportedSource, reason));
+        }
+        Ok(())
+    }
+
     fn compare_in<T>(
         &mut self,
         ctx: &Context,
-        unit: &str,
+        discovered: &DiscoveredUnit,
         filter_for_agent: bool,
         metadata: impl FnOnce(Option<&BaselineSet>, &Contract, &str) -> T,
     ) -> Result<(T, CompareReport, ComparisonInForce, u64), ApiError> {
-        let (contract, source) = ctx.active_contract(unit, self.target.default_compare())?;
+        let unit = discovered.id.as_str();
+        let (contract, source) =
+            ctx.active_contract(unit, self.target.default_compare(&discovered.source))?;
         let comparison_in_force = ComparisonInForce {
             settings: contract.compare,
             source,
@@ -253,7 +282,7 @@ impl Kernel {
     /// Run the original side and build candidate baseline sets, in request order.
     fn record_original(
         &mut self,
-        units: Vec<String>,
+        units: Vec<DiscoveredUnit>,
         mut replay_records: Option<&mut Option<String>>,
     ) -> Result<Vec<BaselineSet>, ApiError> {
         let expected = units.clone();
@@ -270,17 +299,30 @@ impl Kernel {
         recordings
             .into_iter()
             .zip(expected)
-            .map(|(recording, unit)| {
+            .map(|(recording, expected_unit)| {
                 let Recording {
                     unit: recorded,
+                    source: recorded_source,
                     revision,
                     mut scenarios,
                     mut reply,
                 } = recording;
-                if recorded != unit {
+                if recorded != expected_unit.id {
                     return Err(error(
                         ErrorCode::SideFailure,
-                        format!("original.record returned {recorded:?}, expected {unit:?}"),
+                        format!(
+                            "original.record returned {recorded:?}, expected {:?}",
+                            expected_unit.id
+                        ),
+                    ));
+                }
+                if recorded_source != expected_unit.source {
+                    return Err(error(
+                        ErrorCode::SideFailure,
+                        format!(
+                            "original.record returned source {recorded_source:?} for {:?}, expected {:?}",
+                            expected_unit.id, expected_unit.source
+                        ),
                     ));
                 }
                 if let Some(records) = replay_records.as_deref_mut() {
@@ -313,8 +355,14 @@ impl Kernel {
                     *scenario = canonical;
                 }
                 self.check_observations(&scenarios)?;
-                plan::build_baseline(unit, revision, scenarios, reply)
-                    .map_err(|err| error(ErrorCode::SideFailure, err))
+                plan::build_baseline(
+                    expected_unit.id,
+                    expected_unit.source,
+                    revision,
+                    scenarios,
+                    reply,
+                )
+                .map_err(|err| error(ErrorCode::SideFailure, err))
             })
             .collect()
     }
@@ -342,11 +390,11 @@ impl Kernel {
         Ok(())
     }
 
-    fn context_digest(&self, session: &Session, unit: &str) -> String {
+    fn context_digest(&self, session: &Session, unit: &str, source: &str) -> String {
         verification_context(
             unit,
             session,
-            self.original.identity(),
+            self.original.identity_for(source),
             self.target.identity(),
         )
     }
@@ -424,9 +472,16 @@ impl Kernel {
     fn unit_status(
         &mut self,
         ctx: &Context,
-        unit: &str,
+        discovered: &DiscoveredUnit,
         mut reasons: Option<&mut Vec<String>>,
     ) -> UnitStatus {
+        let unit = discovered.id.as_str();
+        if let Some(msg) = self.unsupported_reason(&ctx.session, discovered) {
+            if let Some(reasons) = &mut reasons {
+                reasons.push(msg);
+            }
+            return UnitStatus::NotSupported;
+        }
         let agent_only = reasons.is_none();
         let mut clean = true;
         let mut reason = |message: std::fmt::Arguments<'_>| {
@@ -472,7 +527,8 @@ impl Kernel {
                 if let Err(detail) = ctx.gate_evidence(gate) {
                     reason(format_args!("{detail}"));
                 }
-                if gate.inputs_digest != self.context_digest(&ctx.session, unit) {
+                if gate.inputs_digest != self.context_digest(&ctx.session, unit, &discovered.source)
+                {
                     reason(format_args!("verification context changed since gate"));
                 }
                 match self.target.revision(unit.to_owned()) {
@@ -499,11 +555,23 @@ impl Kernel {
                 return UnitStatus::Discovered;
             }
         };
+        if let Some(baseline_source) = &baseline.source
+            && baseline_source != &discovered.source
+        {
+            reason(format_args!(
+                "stale baseline: unit source changed from {:?} to {:?}",
+                baseline_source, discovered.source
+            ));
+            return UnitStatus::Discovered;
+        }
         let gate = ctx.ledger.gate(unit);
         if agent_only && !gate.is_some_and(|(_, gate)| gate.passed) {
             return UnitStatus::Recorded;
         }
-        match self.original.revision(unit.to_owned()) {
+        match self
+            .original
+            .revision(unit.to_owned(), discovered.source.clone())
+        {
             Ok(revision) if revision == baseline.revision => {}
             Ok(_) => reason(format_args!("stale original revision")),
             Err(err) => reason(format_args!(
@@ -541,7 +609,8 @@ impl Kernel {
                 if let Err(detail) = ctx.gate_evidence(gate) {
                     reason(format_args!("{detail}"));
                 }
-                if gate.inputs_digest != self.context_digest(&ctx.session, unit) {
+                if gate.inputs_digest != self.context_digest(&ctx.session, unit, &discovered.source)
+                {
                     reason(format_args!("verification context changed since gate"));
                 }
                 match self.target.revision(unit.to_owned()) {
@@ -565,7 +634,34 @@ impl Kernel {
 impl KernelApi for Kernel {
     fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError> {
         let mut tx = self.store.lock()?;
-        let session = tx.initialize(request.tool, request.target, request.workspace)?;
+        if request.snapshot && request.initial_snapshot.is_none() {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "snapshotted session initialization requires initial snapshot objects",
+            ));
+        }
+        if !request.snapshot && request.initial_snapshot.is_some() {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "non-snapshotted session initialization must not include initial snapshot objects",
+            ));
+        }
+        let session = tx.initialize(SessionConfig {
+            tool: request.tool,
+            manifest: request.manifest,
+            source: request.source,
+            target: request.target,
+            workspace: request.workspace,
+            snapshot: request.snapshot,
+        })?;
+        if let Some(commit) = request.initial_snapshot {
+            let event = SnapshotEvent {
+                at: self.clock.now(),
+                snapshot_digest: commit.snapshot_digest,
+                replaces: None,
+            };
+            tx.commit(Event::Snapshot(event), commit.objects)?;
+        }
         Ok(InitResponse { session })
     }
 
@@ -578,13 +674,16 @@ impl KernelApi for Kernel {
             .discover()
             .map_err(|err| side_failure("original.discover", err))?;
         let mut distinct = BTreeSet::new();
-        if let Some(repeated) = units
+        if let Some(invalid_unit) = units
             .iter()
-            .find(|unit| unit.is_empty() || !distinct.insert(*unit))
+            .find(|unit| unit.id.is_empty() || !is_name(&unit.source) || !distinct.insert(&unit.id))
         {
             return Err(error(
                 ErrorCode::SideFailure,
-                format!("original.discover returned an empty or repeated unit {repeated:?}"),
+                format!(
+                    "original.discover returned an invalid or repeated unit {:?}",
+                    invalid_unit.id
+                ),
             ));
         }
         let event = DiscoverEvent {
@@ -599,28 +698,41 @@ impl KernelApi for Kernel {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
         let known = ctx.units(true);
-        let units = request.units.unwrap_or_else(|| known.clone());
-        let mut distinct = BTreeSet::new();
-        if let Some(duplicate) = units.iter().find(|unit| !distinct.insert(*unit)) {
-            return Err(error(
-                ErrorCode::InvalidRequest,
-                format!("duplicate requested unit {duplicate:?}"),
-            ));
-        }
-        if let Some(unit) = units.iter().find(|unit| !known.contains(unit)) {
-            return Err(unknown(unit));
-        }
-        self.require_agent_work(&ctx, |pending| units.iter().any(|unit| unit == pending))?;
+        let units: Vec<DiscoveredUnit> = match request.units {
+            None => known
+                .into_iter()
+                .filter(|unit| self.unsupported_reason(&ctx.session, unit).is_none())
+                .collect(),
+            Some(requested) => {
+                let mut distinct = BTreeSet::new();
+                if let Some(duplicate) = requested.iter().find(|unit| !distinct.insert(*unit)) {
+                    return Err(error(
+                        ErrorCode::InvalidRequest,
+                        format!("duplicate requested unit {duplicate:?}"),
+                    ));
+                }
+                let mut selected = Vec::with_capacity(requested.len());
+                for id in requested {
+                    let Some(unit) = known.iter().find(|u| u.id == id) else {
+                        return Err(unknown(&id));
+                    };
+                    self.require_supported(&ctx.session, unit)?;
+                    selected.push(unit.clone());
+                }
+                selected
+            }
+        };
+        self.require_agent_work(&ctx, |pending| units.iter().any(|unit| unit.id == pending))?;
         let recovered = ctx.history.recovery.is_some();
         // Approved candidates are published as reviewed; others are recorded afresh.
         let mut approved = BTreeMap::new();
         let mut run = Vec::new();
         for unit in &units {
-            let current = ctx.ledger.record(unit).map(|(seq, _)| seq);
+            let current = ctx.ledger.record(&unit.id).map(|(seq, _)| seq);
             if (current.is_some() || recovered)
-                && let Some(proposal) = ctx.ledger.rerecord(unit, current)
+                && let Some(proposal) = ctx.ledger.rerecord(&unit.id, current)
             {
-                approved.insert(unit.clone(), proposal.clone());
+                approved.insert(unit.id.clone(), proposal.clone());
                 continue;
             }
             run.push(unit.clone());
@@ -630,12 +742,15 @@ impl KernelApi for Kernel {
         } else {
             self.record_original(run.clone(), None)?
         };
-        let mut fresh: BTreeMap<String, BaselineSet> = run.into_iter().zip(candidates).collect();
+        let mut fresh: BTreeMap<String, BaselineSet> =
+            run.into_iter().map(|u| u.id).zip(candidates).collect();
         let mut entries = Vec::new();
         let mut contents = Vec::new();
         let mut recorded = Vec::new();
         let mut pending = Vec::new();
-        for unit in units {
+        for discovered in units {
+            let unit = discovered.id;
+            let source = discovered.source;
             if let Some(proposal) = approved.remove(&unit) {
                 let candidate = proposal
                     .candidate_digest
@@ -644,12 +759,10 @@ impl KernelApi for Kernel {
                 let text = ctx.object(&candidate)?;
                 text.parse::<BaselineSet>()
                     .map_err(|err| invalid(format!("staged candidate: {err}")))?;
-                contents.push(StagedObject {
-                    digest: candidate.clone(),
-                    text,
-                });
+                contents.push(StagedObject::text(candidate.clone(), text));
                 entries.push(RecordEntry {
                     unit: unit.clone(),
+                    source: Some(source),
                     baseline_digest: candidate.clone(),
                     approval: Some(proposal.id.clone()),
                 });
@@ -664,12 +777,10 @@ impl KernelApi for Kernel {
             let baseline = digest(&text);
             let current = ctx.ledger.record(&unit).map(|(seq, _)| seq);
             if current.is_none() && !recovered {
-                contents.push(StagedObject {
-                    digest: baseline.clone(),
-                    text,
-                });
+                contents.push(StagedObject::text(baseline.clone(), text));
                 entries.push(RecordEntry {
                     unit: unit.clone(),
+                    source: Some(source),
                     baseline_digest: baseline.clone(),
                     approval: None,
                 });
@@ -703,10 +814,7 @@ impl KernelApi for Kernel {
                     let id = proposal.id.clone();
                     ctx.tx.commit(
                         Event::Propose(proposal),
-                        vec![StagedObject {
-                            digest: baseline.clone(),
-                            text,
-                        }],
+                        vec![StagedObject::text(baseline.clone(), text)],
                     )?;
                     ctx.history = ctx.tx.history()?;
                     ctx.ledger = Ledger::read(&ctx.history)?;
@@ -731,13 +839,15 @@ impl KernelApi for Kernel {
 
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError> {
         let ctx = self.open()?;
-        ctx.unit(&request.unit)?;
+        let discovered = ctx.unit(&request.unit)?;
+        self.require_supported(&ctx.session, &discovered)?;
         ctx.trusted_baseline(&request.unit)
     }
 
     fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
         let ctx = self.open()?;
-        ctx.unit(&request.unit)?;
+        let discovered = ctx.unit(&request.unit)?;
+        self.require_supported(&ctx.session, &discovered)?;
         self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let files = self
             .target
@@ -748,7 +858,8 @@ impl KernelApi for Kernel {
 
     fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
         let ctx = self.open()?;
-        ctx.unit(&request.unit)?;
+        let discovered = ctx.unit(&request.unit)?;
+        self.require_supported(&ctx.session, &discovered)?;
         self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let filter_for_agent = self.agent_channel;
         let (
@@ -758,7 +869,7 @@ impl KernelApi for Kernel {
             errors_checked_by_kind_only,
         ) = self.compare_in(
             &ctx,
-            &request.unit,
+            &discovered,
             filter_for_agent,
             |baseline, contract, revision| {
                 (
@@ -784,7 +895,8 @@ impl KernelApi for Kernel {
     ) -> Result<ProposeResponse, ApiError> {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
-        ctx.unit(&request.unit)?;
+        let discovered = ctx.unit(&request.unit)?;
+        self.require_supported(&ctx.session, &discovered)?;
         let candidate = Contract::parse(&request.contract).map_err(|err| {
             error(
                 ErrorCode::InvalidRequest,
@@ -836,10 +948,10 @@ impl KernelApi for Kernel {
         };
         ctx.tx.commit(
             Event::Propose(proposal.clone()),
-            vec![StagedObject {
-                digest: contract_digest,
-                text: candidate.to_canonical().to_owned(),
-            }],
+            vec![StagedObject::text(
+                contract_digest,
+                candidate.to_canonical().to_owned(),
+            )],
         )?;
         Ok(ProposeResponse { proposal })
     }
@@ -850,7 +962,8 @@ impl KernelApi for Kernel {
     ) -> Result<ProposeResponse, ApiError> {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
-        ctx.unit(&request.unit)?;
+        let discovered = ctx.unit(&request.unit)?;
+        self.require_supported(&ctx.session, &discovered)?;
         let candidate = GatePolicy::parse(&request.policy).map_err(|err| {
             error(
                 ErrorCode::InvalidRequest,
@@ -889,10 +1002,10 @@ impl KernelApi for Kernel {
         };
         ctx.tx.commit(
             Event::Propose(proposal.clone()),
-            vec![StagedObject {
-                digest: policy_digest,
-                text: candidate.to_canonical().to_owned(),
-            }],
+            vec![StagedObject::text(
+                policy_digest,
+                candidate.to_canonical().to_owned(),
+            )],
         )?;
         Ok(ProposeResponse { proposal })
     }
@@ -921,23 +1034,25 @@ impl KernelApi for Kernel {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
         let unit = request.unit;
-        if !ctx.units(true).contains(&unit) {
+        let Some(discovered) = ctx.units(true).into_iter().find(|u| u.id == unit) else {
             return Err(unknown(&unit));
-        }
+        };
+        self.require_supported(&ctx.session, &discovered)?;
         self.require_agent_work(&ctx, |pending| pending == unit)?;
-        let default_comparison = match self.target.default_compare() {
+        let default_comparison = match self.target.default_compare(&discovered.source) {
             Some(settings) => ComparisonInForce {
                 settings,
                 source: ComparisonSource::Tool,
             },
             None => ComparisonInForce::default(),
         };
+        let tool_provenance = ctx.ledger.tool_provenance(&ctx.session);
         let mut attempt = Attempt::new(
             GateEvent {
                 unit: unit.clone(),
                 at: String::new(),
                 passed: false,
-                inputs_digest: self.context_digest(&ctx.session, &unit),
+                inputs_digest: self.context_digest(&ctx.session, &unit, &discovered.source),
                 baseline_digest: None,
                 contract_digest: None,
                 policy_digest: None,
@@ -949,10 +1064,12 @@ impl KernelApi for Kernel {
                 counts: BTreeMap::new(),
                 reasons: Vec::new(),
             },
+            discovered.source.clone(),
+            tool_provenance.clone(),
             ctx.ledger.contract_state(&unit),
             default_comparison,
         );
-        self.gate_checks(&unit, &mut ctx, &mut attempt);
+        self.gate_checks(&discovered, &mut ctx, &mut attempt);
         let (
             event,
             objects,
@@ -972,6 +1089,8 @@ impl KernelApi for Kernel {
         ctx.tx.commit(Event::Gate(event.clone()), objects)?;
         Ok(GateResponse {
             event,
+            source: discovered.source,
+            tool: tool_provenance,
             comparison: report,
             comparison_in_force,
             errors_checked_by_kind_only,
@@ -983,17 +1102,21 @@ impl KernelApi for Kernel {
         let units = ctx.status_units(request)?;
         let units = units
             .into_iter()
-            .map(|unit| {
+            .map(|discovered| {
                 let mut reasons = Vec::new();
-                let status = self.unit_status(&ctx, &unit, Some(&mut reasons));
+                let status = self.unit_status(&ctx, &discovered, Some(&mut reasons));
+                let unit = discovered.id;
+                let source = discovered.source;
                 let contract = ctx.ledger.contract(&unit).map(|(digest, _)| digest.clone());
-                if contract.is_none()
+                if status != UnitStatus::NotSupported
+                    && contract.is_none()
                     && let Some(digest) = ctx.ledger.untrusted_contract(&unit)
                 {
                     reasons.push(format!("historical contract {digest} is unauthenticated"));
                 }
                 let policy = ctx.ledger.policy(&unit).map(|(digest, _)| digest.clone());
-                if policy.is_none()
+                if status != UnitStatus::NotSupported
+                    && policy.is_none()
                     && let Some(digest) = ctx.ledger.untrusted_policy(&unit)
                 {
                     reasons.push(format!("historical policy {digest} is unauthenticated"));
@@ -1005,6 +1128,7 @@ impl KernelApi for Kernel {
                     contract_digest: contract,
                     policy_digest: policy,
                     unit,
+                    source,
                 }
             })
             .collect();
@@ -1073,6 +1197,36 @@ impl UserDecisionApi for Kernel {
         };
         ctx.tx.recover(self.clock.now())?;
         Ok(RecoverResponse { recovered: reason })
+    }
+
+    fn replace_snapshot(&mut self, request: SnapshotRequest) -> Result<SnapshotResponse, ApiError> {
+        self.require_user()?;
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        if !ctx.session.is_snapshotted() {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "session was initialized with --no-snapshot; snapshot replacement is not applicable",
+            ));
+        }
+        let Some(prior) = ctx.ledger.current_snapshot().map(str::to_owned) else {
+            return Err(invalid(
+                "snapshotted session has no active snapshot in history",
+            ));
+        };
+        let replacement_count = ctx.ledger.snapshot_replacements() + 1;
+        let event = SnapshotEvent {
+            at: self.clock.now(),
+            snapshot_digest: request.commit.snapshot_digest.clone(),
+            replaces: Some(prior.clone()),
+        };
+        ctx.tx
+            .commit(Event::Snapshot(event), request.commit.objects)?;
+        Ok(SnapshotResponse {
+            snapshot_digest: request.commit.snapshot_digest,
+            replaces: prior,
+            replacement_count,
+        })
     }
 }
 

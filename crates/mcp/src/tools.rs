@@ -316,7 +316,10 @@ mod tests {
     impl AgentKernelApi for FakeAgentKernel {
         fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError> {
             Ok(DiscoverResponse {
-                units: vec!["u".into()],
+                units: vec![ata_types::sides::DiscoveredUnit {
+                    id: "u".into(),
+                    source: "src".into(),
+                }],
             })
         }
 
@@ -364,7 +367,9 @@ mod tests {
         fn agent_status(&mut self, _: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
             Ok(vec![AgentUnitState {
                 unit: "u".into(),
+                source: "src".into(),
                 status: UnitStatus::Recorded,
+                reasons: Vec::new(),
                 review: true,
                 last_gate: Some(false),
             }])
@@ -386,6 +391,7 @@ mod tests {
         assert!(!names.contains(&"ata_init"));
         assert!(!names.contains(&"ata_decide"));
         assert!(!names.contains(&"ata_recover"));
+        assert!(!names.contains(&"ata_snapshot"));
         assert_eq!(names.len(), 8);
 
         let dynamic = list(&ProjectMode::Dynamic(PathBuf::from(".")));
@@ -417,7 +423,7 @@ mod tests {
         );
         assert_eq!(
             execute(&mut api, Request::Status(StatusRequest { unit: None })).unwrap(),
-            json!({"units": [{"unit": "u", "status": "recorded", "phase": "review", "last_gate": false}]})
+            json!({"units": [{"unit": "u", "source": "src", "status": "recorded", "phase": "review", "last_gate": false}]})
         );
         let err =
             execute(&mut api, Request::Compare(UnitRequest { unit: "u".into() })).unwrap_err();

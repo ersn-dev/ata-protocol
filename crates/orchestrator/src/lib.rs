@@ -5,8 +5,11 @@ mod agent;
 use std::{error::Error, fmt};
 
 use ata_types::{
-    api::{ApiError, ErrorCode, KernelApi, RecordRequest, UnitRequest},
-    compare::CompareReport,
+    api::{
+        ApiError, ErrorCode, KernelApi, RecordRequest, StatusRequest, ToolProvenance, UnitRequest,
+        UnitStatus,
+    },
+    compare::{CompareReport, ComparisonInForce},
     state::GateEvent,
 };
 
@@ -27,10 +30,18 @@ pub struct Orchestrator {
 pub struct MigrationReport {
     /// The migrated unit id.
     pub unit: String,
+    /// The unit's source name, as attested by the gate.
+    pub source: String,
+    /// Provenance of the tool manifest used for the gate.
+    pub tool: ToolProvenance,
     /// Agent output for each attempt, in invocation order.
     pub attempts: Vec<AgentOutcome>,
     /// The final verification, including unresolved case diffs and unexpected observations.
     pub comparison: CompareReport,
+    /// Comparison settings in force for the gate and where they came from.
+    pub comparison_in_force: ComparisonInForce,
+    /// Number of compared error pairs checked by error kind only in the gate.
+    pub errors_checked_by_kind_only: u64,
     /// The result committed to the signed log. Only the gate determines whether the target passed.
     pub gate: GateEvent,
 }
@@ -95,7 +106,7 @@ impl Orchestrator {
         max_attempts: usize,
     ) -> Result<MigrationReport, MigrationError> {
         validate_attempts(max_attempts)?;
-        if !self.kernel.discover()?.units.contains(&unit) {
+        if !self.kernel.discover()?.units.iter().any(|u| u.id == unit) {
             return Err(ApiError {
                 code: ErrorCode::UnknownUnit,
                 message: format!("unknown unit {unit:?}"),
@@ -105,15 +116,22 @@ impl Orchestrator {
         self.migrate_discovered(unit, max_attempts)
     }
 
-    /// Discover and migrate every unit in discovery order. `max_attempts` applies to each unit.
+    /// Discover and migrate every supported unit in discovery order. `max_attempts` applies to each unit.
     pub fn migrate_all(
         &mut self,
         max_attempts: usize,
     ) -> Result<Vec<MigrationReport>, MigrationError> {
         validate_attempts(max_attempts)?;
-        self.kernel
-            .discover()?
+        self.kernel.discover()?;
+        let supported: Vec<String> = self
+            .kernel
+            .status(StatusRequest { unit: None })?
             .units
+            .into_iter()
+            .filter(|entry| entry.status != UnitStatus::NotSupported)
+            .map(|entry| entry.unit)
+            .collect();
+        supported
             .into_iter()
             .map(|unit| self.migrate_discovered(unit, max_attempts))
             .collect()
@@ -154,12 +172,16 @@ impl Orchestrator {
                 break;
             }
         }
-        let gate = self.kernel.gate(request())?.event;
+        let gate = self.kernel.gate(request())?;
         Ok(MigrationReport {
             unit,
+            source: gate.source,
+            tool: gate.tool,
             attempts,
             comparison: comparison.expect("positive attempt limit"),
-            gate,
+            comparison_in_force: gate.comparison_in_force,
+            errors_checked_by_kind_only: gate.errors_checked_by_kind_only,
+            gate: gate.event,
         })
     }
 }

@@ -4,6 +4,7 @@ use ata_types::compare::ComparisonSource;
 use ata_types::contract::{CompareSettings, Contract};
 use ata_types::json::{canonical_json, parse_strict, validate_plain};
 use ata_types::policy::GatePolicy;
+use ata_types::sides::DiscoveredUnit;
 use ata_types::state::{Event, GateEvent, History, Session, StoreTransaction};
 
 use crate::gate::{original_observations, validate_replay_records};
@@ -27,7 +28,7 @@ impl Context {
 
     /// Units of the latest trusted discovery. Read-only callers may fall back to the latest
     /// discovery in unauthenticated history (labelled through status reasons).
-    pub(super) fn units(&self, trusted_only: bool) -> Vec<String> {
+    pub(super) fn units(&self, trusted_only: bool) -> Vec<DiscoveredUnit> {
         self.history
             .events
             .iter()
@@ -44,20 +45,19 @@ impl Context {
             .unwrap_or_default()
     }
 
-    pub(super) fn unit(&self, id: &str) -> Result<(), ApiError> {
-        if self.units(false).iter().any(|unit| unit == id) {
-            Ok(())
-        } else {
-            Err(unknown(id))
-        }
+    pub(super) fn unit(&self, id: &str) -> Result<DiscoveredUnit, ApiError> {
+        self.units(false)
+            .into_iter()
+            .find(|unit| unit.id == id)
+            .ok_or_else(|| unknown(id))
     }
 
-    pub(super) fn status_units(&self, request: StatusRequest) -> Result<Vec<String>, ApiError> {
+    pub(super) fn status_units(
+        &self,
+        request: StatusRequest,
+    ) -> Result<Vec<DiscoveredUnit>, ApiError> {
         match request.unit {
-            Some(id) => {
-                self.unit(&id)?;
-                Ok(vec![id])
-            }
+            Some(id) => Ok(vec![self.unit(&id)?]),
             None => Ok(self.units(false)),
         }
     }

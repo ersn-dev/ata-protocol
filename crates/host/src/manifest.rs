@@ -17,7 +17,8 @@ use ata_types::{
         validate_plain,
     },
     scenario::is_name,
-    sides::{CheckerRequest, ComponentIdentity, EvidenceItem, EvidenceStatus},
+    sides::{CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, EvidenceStatus},
+    state::{SnapshotFileEntry, StagedObject, TOOL_SNAPSHOT_SCHEMA, ToolSnapshot},
 };
 
 use crate::{
@@ -30,15 +31,20 @@ const SCHEMA: &str = "urn:ata-protocol:schema:manifest:0";
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(300);
 const CONTEXT_TIMEOUT: Duration = Duration::from_secs(30);
 
+pub(crate) struct PoolEntry {
+    pub(crate) binding: String,
+    pub(crate) source: String,
+}
+
 pub(crate) struct Manifest {
     pub(crate) name: String,
     pub(crate) version: String,
-    /// The manifest's one source name.
-    pub(crate) source_name: String,
+    /// All declared sources mapped to their original-side drivers.
+    pub(crate) sources: BTreeMap<String, Driver>,
     /// The resolved session target name.
     pub(crate) target_name: String,
-    /// Optional tool-level comparison settings for `(source_name, target_name)`.
-    pub(crate) compare: Option<CompareSettings>,
+    /// Sources accepted by the resolved target, mapped to optional tool-level comparison settings.
+    pub(crate) accepted_sources: BTreeMap<String, Option<CompareSettings>>,
     path: PathBuf,
     directory: PathBuf,
     /// Digest of the manifest view: the canonical manifest with `targets` reduced to the
@@ -47,15 +53,16 @@ pub(crate) struct Manifest {
     discover: Operation,
     prepare: Operation,
     context: Option<Operation>,
-    pub(crate) original: Driver,
     pub(crate) target: Driver,
     checkers: BTreeMap<String, Checker>,
     /// The visible `files`: the top level plus the resolved target section's.
     files: Bindings,
     /// The visible `lock_files`: the top level plus the resolved target section's.
     locks: Bindings,
+    /// Manifest-relative portable paths of all files bound by this manifest view (for snapshotting).
+    bound_rel_paths: BTreeSet<String>,
     originals: Bindings,
-    pools: BTreeMap<String, String>,
+    pools: BTreeMap<String, PoolEntry>,
     /// The host executable, resolved only when some command names the host (`ata`).
     host: Option<PathBuf>,
 }
@@ -128,7 +135,7 @@ pub(crate) struct PreparedOutput {
 impl Manifest {
     pub(crate) fn read(
         path: PathBuf,
-        expected: &str,
+        expected: Option<&str>,
         target: Option<&str>,
     ) -> Result<Self, String> {
         let json = json::parse(&json::read(&path)?)?;
@@ -151,20 +158,30 @@ impl Manifest {
         if fields["schema"] != SCHEMA {
             return Err("unsupported tool manifest schema".into());
         }
-        if fields["name"] != expected || !is_name(expected) {
-            return Err(format!(
-                "manifest name must match the installed name {expected:?}"
-            ));
+        let manifest_name = json::text(&fields["name"], "manifest name")?;
+        if let Some(expected) = expected {
+            if manifest_name != expected || !is_name(expected) {
+                return Err(format!(
+                    "manifest name must match the installed name {expected:?}"
+                ));
+            }
+        } else if !is_name(manifest_name) {
+            return Err(format!("invalid manifest name {manifest_name:?}"));
         }
         require_empty(fields.get("required_commands"), "required_commands")?;
         let directory = path
             .parent()
             .ok_or("manifest needs a parent directory")?
             .to_owned();
-        let files = bindings(&fields["files"], Some(&directory))?;
+        let mut bound_rel_paths = BTreeSet::new();
+        let files = bindings(
+            &fields["files"],
+            Some(&directory),
+            Some(&mut bound_rel_paths),
+        )?;
         let locks = fields
             .get("lock_files")
-            .map(|value| bindings(value, Some(&directory)))
+            .map(|value| bindings(value, Some(&directory), Some(&mut bound_rel_paths)))
             .transpose()?
             .unwrap_or_default();
         let operations = json::fields(&fields["operations"], &["discover"], &["context"], false)?;
@@ -178,23 +195,27 @@ impl Manifest {
         let discover = operation("discover")?.expect("required operation");
         let context = operation("context")?;
 
-        let sources = fields["sources"]
+        let raw_sources = fields["sources"]
             .as_object()
             .ok_or("sources must be an object")?;
-        let [(source_name, source)] = sources.iter().collect::<Vec<_>>()[..] else {
-            return Err("sources must declare exactly one source".into());
-        };
-        if !is_name(source_name) {
-            return Err(format!("invalid source name {source_name:?}"));
+        if raw_sources.is_empty() {
+            return Err("sources must declare at least one source".into());
         }
-        let source = json::fields(source, &["driver"], &[], true)
-            .map_err(|err| format!("source {source_name:?}: {err}"))?;
-        let original = Driver::read(&source["driver"], &directory, &files, &locks)
-            .map_err(|err| format!("source {source_name:?} driver: {err}"))?;
-        if !original.artifacts.is_empty() {
-            return Err(format!(
-                "source {source_name:?} driver: inputs cannot name prepared artifacts"
-            ));
+        let mut sources = BTreeMap::new();
+        for (source_name, source_value) in raw_sources {
+            if !is_name(source_name) {
+                return Err(format!("invalid source name {source_name:?}"));
+            }
+            let source_fields = json::fields(source_value, &["driver"], &[], true)
+                .map_err(|err| format!("source {source_name:?}: {err}"))?;
+            let driver = Driver::read(&source_fields["driver"], &directory, &files, &locks)
+                .map_err(|err| format!("source {source_name:?} driver: {err}"))?;
+            if !driver.artifacts.is_empty() {
+                return Err(format!(
+                    "source {source_name:?} driver: inputs cannot name prepared artifacts"
+                ));
+            }
+            sources.insert(source_name.clone(), driver);
         }
 
         let targets = fields["targets"]
@@ -229,7 +250,7 @@ impl Manifest {
         )
         .map_err(|err| format!("target {target_name:?}: {err}"))?;
         let in_target = |err: String| format!("target {target_name:?}: {err}");
-        let mut compare = None;
+        let mut accepted_sources = BTreeMap::new();
         if let Some(accepted) = section.get("sources") {
             let accepted = accepted
                 .as_object()
@@ -247,20 +268,26 @@ impl Manifest {
                     .map(CompareSettings::from_json)
                     .transpose()
                     .map_err(|err| in_target(format!("source {name:?}: compare: {err}")))?;
-                if name == source_name {
-                    compare = parsed;
-                }
+                accepted_sources.insert(name.clone(), parsed);
             }
-            if !accepted.contains_key(source_name) {
-                return Err(in_target(format!("does not accept source {source_name:?}")));
+            if accepted_sources.is_empty() {
+                return Err(in_target(
+                    "sources must accept at least one declared source".into(),
+                ));
+            }
+        } else {
+            for name in sources.keys() {
+                accepted_sources.insert(name.clone(), None);
             }
         }
-        let visible = |member: &str, top: &Bindings| -> Result<Bindings, String> {
+        let mut visible = |member: &str, top: &Bindings| -> Result<Bindings, String> {
             let mut merged = top.clone();
             let Some(value) = section.get(member) else {
                 return Ok(merged);
             };
-            for (key, path) in bindings(value, Some(&directory)).map_err(in_target)? {
+            for (key, path) in
+                bindings(value, Some(&directory), Some(&mut bound_rel_paths)).map_err(in_target)?
+            {
                 if merged.insert(key.clone(), path).is_some() {
                     return Err(in_target(format!(
                         "{member} key {key:?} repeats a top-level key"
@@ -294,57 +321,133 @@ impl Manifest {
             .unwrap_or_default();
         let originals = fields
             .get("original_files")
-            .map(|value| bindings(value, None))
+            .map(|value| bindings(value, None, None))
             .transpose()?
             .unwrap_or_default();
+        let single_source =
+            (sources.len() == 1).then(|| sources.keys().next().expect("nonempty sources").clone());
         let mut pools = BTreeMap::new();
-        for (unit, binding) in fields["scenario_pools"]
+        for (unit, entry) in fields["scenario_pools"]
             .as_object()
             .ok_or("expected a scenario_pools map of unit ids to file bindings")?
         {
-            let binding = json::text(binding, "scenario pool file binding")?;
-            if !is_name(unit) || !files.contains_key(binding) {
+            if !is_name(unit) {
+                return Err(format!("invalid unit name in scenario_pools: {unit:?}"));
+            }
+            let (binding, source) = if let Some(binding) = entry.as_str() {
+                let Some(source) = &single_source else {
+                    return Err(format!(
+                        "scenario_pools entry for {unit:?} must specify {{\"pool\", \"source\"}} when multiple sources are declared"
+                    ));
+                };
+                if binding.is_empty() {
+                    return Err(format!(
+                        "scenario pool file binding for {unit:?} must be a nonempty string"
+                    ));
+                }
+                (binding.to_owned(), source.clone())
+            } else if entry.is_object() {
+                let obj = json::fields(entry, &["pool", "source"], &[], true)
+                    .map_err(|err| format!("scenario_pools[{unit:?}]: {err}"))?;
+                let binding = json::text(&obj["pool"], "scenario pool file binding")?.to_owned();
+                let source = json::text(&obj["source"], "scenario pool source")?.to_owned();
+                if !sources.contains_key(&source) {
+                    return Err(format!(
+                        "scenario_pools[{unit:?}] names undeclared source {source:?}"
+                    ));
+                }
+                (binding, source)
+            } else {
+                return Err(format!(
+                    "scenario_pools[{unit:?}] must be a file binding name or {{\"pool\", \"source\"}} object"
+                ));
+            };
+            if !files.contains_key(&binding) {
                 return Err(format!(
                     "invalid unit or unknown pool binding for {unit:?}: {binding:?}"
                 ));
             }
-            pools.insert(unit.clone(), binding.to_owned());
+            pools.insert(unit.clone(), PoolEntry { binding, source });
         }
         // Only the manifest view is parsed, so this covers exactly its commands.
         let names_host = [&discover, &prepare]
             .into_iter()
             .chain(&context)
             .any(Operation::names_host)
-            || [&original, &target]
-                .iter()
+            || sources
+                .values()
+                .chain(std::iter::once(&target))
                 .any(|driver| driver.command.names_host())
             || checkers
                 .values()
                 .any(|checker| checker.command.names_host());
         let host = names_host.then(host_command::executable).transpose()?;
         let version = json::text(&fields["version"], "version")?.to_owned();
-        let source_name = source_name.clone();
+        let name = manifest_name.to_owned();
         Ok(Self {
-            name: expected.to_owned(),
+            name,
             version,
-            source_name,
+            sources,
             view_digest: view_digest(json, &target_name)?,
             target_name,
-            compare,
+            accepted_sources,
             path,
             directory,
             discover,
             prepare,
             context,
-            original,
             target,
             checkers,
             files: visible_files,
             locks: visible_locks,
+            bound_rel_paths,
             originals,
             pools,
             host,
         })
+    }
+
+    /// Capture this manifest and all its bound files as a content-addressed tool snapshot.
+    pub(crate) fn capture_snapshot(&self) -> Result<(ToolSnapshot, Vec<StagedObject>), String> {
+        self.ensure_current()?;
+        let manifest_bytes = json::read(&self.path)?;
+        let manifest_digest = digest(&manifest_bytes);
+        let mut by_digest: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        by_digest.insert(manifest_digest.clone(), manifest_bytes);
+
+        let mut file_entries = Vec::with_capacity(self.bound_rel_paths.len());
+        for rel_path in &self.bound_rel_paths {
+            let abs_path = json::manifest_path(&self.directory, rel_path)?;
+            if !abs_path.is_file() {
+                return Err(format!(
+                    "bound file {} is missing or not a regular file",
+                    abs_path.display()
+                ));
+            }
+            let bytes = json::read(&abs_path)?;
+            let file_digest = digest(&bytes);
+            let executable = is_executable(&abs_path);
+            by_digest.entry(file_digest.clone()).or_insert(bytes);
+            file_entries.push(SnapshotFileEntry {
+                path: rel_path.clone(),
+                digest: file_digest,
+                executable,
+            });
+        }
+
+        let snapshot = ToolSnapshot {
+            schema: TOOL_SNAPSHOT_SCHEMA.to_owned(),
+            manifest: manifest_digest,
+            files: file_entries,
+        };
+        let descriptor_text = snapshot.to_canonical();
+        let descriptor_digest = digest(&descriptor_text);
+        let mut objects: Vec<StagedObject> = by_digest
+            .into_iter()
+            .map(|(d, b)| StagedObject::bytes(d, b))
+            .collect();
+        objects.push(StagedObject::text(descriptor_digest, descriptor_text));
+        Ok((snapshot, objects))
     }
 
     /// The host identity `{version, digest}`; only a manifest naming the host has one.
@@ -356,18 +459,62 @@ impl Manifest {
         )
     }
 
-    pub(crate) fn discover(&self, session: &Json) -> Result<Json, String> {
-        let check = |reply: &Json| {
+    pub(crate) fn discover(&self, session: &Json) -> Result<Vec<DiscoveredUnit>, String> {
+        let parse_units = |reply: &Json| -> Result<Vec<DiscoveredUnit>, String> {
             let result = json::fields(reply, &["units"], &[], true)?;
-            for unit in json::list(&result["units"], "discovered units")? {
-                self.pool(json::text(unit, "unit id")?)?;
+            let single_source = (self.sources.len() == 1).then(|| {
+                self.sources
+                    .keys()
+                    .next()
+                    .expect("nonempty sources")
+                    .as_str()
+            });
+            let mut units = Vec::new();
+            for item in json::list(&result["units"], "discovered units")? {
+                let (id, source) = if let Some(id) = item.as_str() {
+                    let Some(source) = single_source else {
+                        return Err(format!(
+                            "discover returned bare unit {id:?} but manifest declares multiple sources"
+                        ));
+                    };
+                    if id.is_empty() {
+                        return Err("unit id must be a nonempty string".into());
+                    }
+                    (id.to_owned(), source.to_owned())
+                } else if item.is_object() {
+                    let obj = json::fields(item, &["id", "source"], &[], true)?;
+                    let id = json::text(&obj["id"], "unit id")?.to_owned();
+                    let source = json::text(&obj["source"], "unit source")?.to_owned();
+                    if !self.sources.contains_key(&source) {
+                        return Err(format!(
+                            "discover returned undeclared source {source:?} for unit {id:?}"
+                        ));
+                    }
+                    (id, source)
+                } else {
+                    return Err(
+                        "discovered unit must be a string or {\"id\", \"source\"} object".into(),
+                    );
+                };
+                let entry = self
+                    .pools
+                    .get(&id)
+                    .ok_or_else(|| format!("no scenario pool for unit {id:?}"))?;
+                if entry.source != source {
+                    return Err(format!(
+                        "discover reported source {source:?} for unit {id:?}, but scenario_pools assigns {:?}",
+                        entry.source
+                    ));
+                }
+                units.push(DiscoveredUnit { id, source });
             }
-            Ok(())
+            Ok(units)
         };
         let request = operation_request("discover", session, None);
-        let reply = self.compose("discover", &self.discover, request, check)?;
-        check(&reply)?;
-        Ok(reply)
+        let reply = self.compose("discover", &self.discover, request, |r| {
+            parse_units(r).map(drop)
+        })?;
+        parse_units(&reply)
     }
 
     pub(crate) fn prepare(&self, session: &Json, unit: &str) -> Result<PreparedOutput, String> {
@@ -464,11 +611,17 @@ impl Manifest {
     }
 
     pub(crate) fn pool(&self, unit: &str) -> Result<PathBuf, String> {
-        let key = self
+        let entry = self
             .pools
             .get(unit)
             .ok_or_else(|| format!("no scenario pool for unit {unit:?}"))?;
-        Ok(self.files[key].clone())
+        Ok(self.files[&entry.binding].clone())
+    }
+
+    pub(crate) fn source_driver(&self, source: &str) -> Result<&Driver, String> {
+        self.sources
+            .get(source)
+            .ok_or_else(|| format!("unknown source {source:?}"))
     }
 
     /// The driver's process; `bindings` are its resolved `initialize` bindings, whose
@@ -523,17 +676,23 @@ impl Manifest {
 
     /// The baseline's original revision: original-side inputs only (tool protocol §5.3). No
     /// manifest digest or target-side binding enters it, so target edits leave baselines valid.
-    pub(crate) fn original_revision(&self, root: &Path, pool: &[u8]) -> Result<String, String> {
+    pub(crate) fn original_revision(
+        &self,
+        root: &Path,
+        source: &str,
+        pool: &[u8],
+    ) -> Result<String, String> {
+        let driver = self.source_driver(source)?;
         let mut original = BTreeMap::new();
         hash_bindings(&mut original, &self.originals, Some(root), "original.")?;
-        for key in &self.original.files {
+        for key in &driver.files {
             original.insert(format!("file.{key}"), byte_digest(&self.files[key])?);
         }
-        for key in &self.original.locks {
+        for key in &driver.locks {
             original.insert(format!("lock.{key}"), byte_digest(&self.locks[key])?);
         }
-        let mut revision = json!({"format":"point/0", "driver":self.original.config_digest, "files":original, "scenario-pool":digest(pool)});
-        if self.original.command.names_host() {
+        let mut revision = json!({"format":"point/0", "driver":driver.config_digest, "files":original, "scenario-pool":digest(pool)});
+        if driver.command.names_host() {
             // The host runs the original side: its identity is part of the recording.
             revision["host"] = self.host_identity()?;
         }
@@ -1112,7 +1271,12 @@ pub(crate) fn reply(operation: &str, output: &[u8]) -> Result<Json, String> {
     }
 }
 
-fn bindings(value: &Json, directory: Option<&Path>) -> Result<Bindings, String> {
+fn bindings(
+    value: &Json,
+    directory: Option<&Path>,
+    rel_paths: Option<&mut BTreeSet<String>>,
+) -> Result<Bindings, String> {
+    let mut rel_paths = rel_paths;
     value
         .as_object()
         .ok_or("file bindings must be an object")?
@@ -1126,6 +1290,9 @@ fn bindings(value: &Json, directory: Option<&Path>) -> Result<Bindings, String> 
                 Some(directory) => json::manifest_path(directory, text),
                 None => json::reply_path(text),
             }?;
+            if let Some(set) = rel_paths.as_deref_mut() {
+                set.insert(text.to_owned());
+            }
             Ok((name.clone(), path))
         })
         .collect()
@@ -1199,7 +1366,7 @@ fn operation_request(operation: &str, session: &Json, unit: Option<&str>) -> Jso
 /// target executed in place), and an optional `target_artifact`.
 fn prepared_output(reply: &Json) -> Result<PreparedOutput, String> {
     let result = json::fields(reply, &["artifacts"], &["target_artifact"], true)?;
-    let artifacts = bindings(&result["artifacts"], None)?;
+    let artifacts = bindings(&result["artifacts"], None, None)?;
     let target_artifact = match result.get("target_artifact") {
         None => None,
         Some(value) => {
@@ -1263,6 +1430,18 @@ fn byte_digest(path: &Path) -> Result<String, String> {
         ));
     }
     json::read(path).map(digest)
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_path: &Path) -> bool {
+    false
 }
 
 fn hash_bindings(

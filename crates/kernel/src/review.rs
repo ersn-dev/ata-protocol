@@ -36,7 +36,12 @@ impl Kernel {
         ];
         let settings = candidate.compare;
         let old = prior.as_ref().map_or_else(
-            || self.target.default_compare().unwrap_or_default(),
+            || {
+                ctx.unit(&proposal.unit)
+                    .ok()
+                    .and_then(|u| self.target.default_compare(&u.source))
+                    .unwrap_or_default()
+            },
             |p| p.compare,
         );
         review.push(format!(

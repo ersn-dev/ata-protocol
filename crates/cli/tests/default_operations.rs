@@ -164,7 +164,10 @@ fn ad_hoc_tool_with_default_operations_and_a_build_step_gates() {
     ad_hoc_tool(&tools.path().join("ad-hoc"));
     let session = Session::new(fake_project(INC_PROGRAM), tools.path().to_owned());
     let discovered = session.start("ad-hoc");
-    assert_eq!(discovered["units"], parse_strict(r#"["inc"]"#).unwrap());
+    assert_eq!(
+        discovered["units"],
+        parse_strict(r#"[{"id":"inc","source":"python"}]"#).unwrap()
+    );
 
     // Nothing to build from yet: the default prepare reports the failed build step.
     let refused = session.json(&["files", "inc"], 2);
@@ -210,7 +213,7 @@ fn repository_tool_without_operation_scripts_gates() {
     let discovered = session.start("calendar");
     assert_eq!(
         discovered["units"],
-        parse_strict(r#"["calendar"]"#).unwrap()
+        parse_strict(r#"[{"id":"calendar","source":"python"}]"#).unwrap()
     );
 
     // An unstaged target module cannot be bound.

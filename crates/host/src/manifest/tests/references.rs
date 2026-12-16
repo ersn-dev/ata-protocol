@@ -26,7 +26,10 @@ fn a_file_reference_keeps_the_baseline_when_the_file_moves() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "driver.py").unwrap();
         let root = temp.path().canonicalize().unwrap();
-        tool.unwrap().0.original_revision(&root, b"pool").unwrap()
+        tool.unwrap()
+            .0
+            .original_revision(&root, "original", b"pool")
+            .unwrap()
     };
     let reference = json!(["python3", {"file": "driver"}]);
     assert_eq!(

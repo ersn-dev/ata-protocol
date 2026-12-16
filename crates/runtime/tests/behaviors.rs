@@ -125,12 +125,22 @@ impl Fixture {
         let mut kernel = self.open_kernel();
         kernel
             .init(InitRequest {
-                tool: TOOL.into(),
+                tool: Some(TOOL.into()),
+                manifest: None,
+                source: None,
                 target: TARGET.into(),
                 workspace: "migrated".into(),
+                snapshot: false,
+                initial_snapshot: None,
             })
             .unwrap();
-        let units = kernel.discover().unwrap().units;
+        let units: Vec<String> = kernel
+            .discover()
+            .unwrap()
+            .units
+            .into_iter()
+            .map(|u| u.id)
+            .collect();
         assert_eq!(units, UNITS);
         kernel.record(RecordRequest { units: None }).unwrap();
         kernel

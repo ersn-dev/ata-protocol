@@ -179,12 +179,27 @@
       "then": { "not": { "required": ["digest"] } },
       "else": { "required": ["digest"] }
     },
+    "toolProvenance": {
+      "type": "object",
+      "required": ["origin", "reference", "snapshotted", "snapshot_replaced", "replacement_count"],
+      "properties": {
+        "origin": { "enum": ["installed", "manifest"] },
+        "reference": { "type": "string", "minLength": 1 },
+        "snapshotted": { "type": "boolean" },
+        "snapshot_digest": { "$ref": "#/$defs/digest" },
+        "snapshot_replaced": { "type": "boolean" },
+        "replacement_count": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
     "report": {
       "type": "object",
       "$comment": "A failed attempt binds only what it resolved: no plan digest if the plan was not built, no target records if replay was not reached, no baseline set if none was trusted.",
       "required": ["inputs_digest", "passed", "bound", "contract", "kernel_checks", "independence", "items", "arms"],
       "properties": {
         "schema": { "$ref": "#/$defs/schemaId" },
+        "source": { "$ref": "#/$defs/name" },
+        "tool": { "$ref": "#/$defs/toolProvenance" },
         "inputs_digest": { "$ref": "#/$defs/digest" },
         "passed": { "type": "boolean" },
         "bound": { "$ref": "#/$defs/bound" },

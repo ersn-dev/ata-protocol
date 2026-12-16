@@ -50,8 +50,17 @@ fn gates_failed_and_corrected_fake_targets() {
 
 fn exercise_runtime(agent: PathBuf) {
     let root = env::current_dir().unwrap();
-    let runtime =
-        ata_runtime::init(root.clone(), "inc-fixture".into(), None, "migrated".into()).unwrap();
+    let runtime = ata_runtime::init(
+        root.clone(),
+        ata_runtime::InitOptions {
+            tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
+            source: None,
+            target: None,
+            workspace: "migrated".into(),
+            snapshot: true,
+        },
+    )
+    .unwrap();
     let workspace = runtime.session().workspace.clone();
     let mcp = || McpLaunch {
         command: vec![root.join("ata-mcp").to_str().unwrap().into()],

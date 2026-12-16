@@ -182,9 +182,13 @@ fn migrates_through_proposal_but_never_approves_it() {
     if let Some(project) = env::var_os(INIT_PROJECT_ENV) {
         ata_runtime::init(
             PathBuf::from(project),
-            "inc-fixture".into(),
-            None,
-            "migrated".into(),
+            ata_runtime::InitOptions {
+                tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
+                source: None,
+                target: None,
+                workspace: "migrated".into(),
+                snapshot: true,
+            },
         )
         .unwrap();
         return;
@@ -256,7 +260,8 @@ fn migrates_through_proposal_but_never_approves_it() {
     init_via_user_channel(project.path(), &tool, &data_home);
 
     let discovery = client.tool("ata_discover", json!({}), false);
-    assert_eq!(discovery["units"][0], "inc");
+    assert_eq!(discovery["units"][0]["id"], "inc");
+    assert_eq!(discovery["units"][0]["source"], "original");
     let record = client.tool("ata_record", json!({}), false);
     assert_eq!(record["recorded"][0]["unit"], "inc");
 
@@ -515,12 +520,12 @@ fn serves_multiple_enrolled_projects_without_pinned_flag() {
 
     // Default CWD selects project_a.
     let disc_a = client.tool("ata_discover", json!({}), false);
-    assert_eq!(disc_a["units"][0], "inc");
+    assert_eq!(disc_a["units"][0]["id"], "inc");
 
     // Explicit `project` selects project_b without restarting ata-mcp.
     let project_b_str = project_b.path().to_str().unwrap();
     let disc_b = client.tool("ata_discover", json!({"project": project_b_str}), false);
-    assert_eq!(disc_b["units"][0], "inc");
+    assert_eq!(disc_b["units"][0]["id"], "inc");
     let rec_b = client.tool("ata_record", json!({"project": project_b_str}), false);
     assert_eq!(rec_b["recorded"][0]["unit"], "inc");
 

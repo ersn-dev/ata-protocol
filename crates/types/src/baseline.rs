@@ -22,6 +22,8 @@ pub const SCHEMA: &str = "urn:ata-protocol:schema:baseline:1";
 pub struct BaselineSet {
     /// The opaque unit id.
     pub unit: String,
+    /// The source name used to record the unit, if recorded with per-unit source tracking.
+    pub source: Option<String>,
     /// The original side's revision of everything the recording depends on.
     pub revision: String,
     /// Scenarios in recording order, distinct ids.
@@ -33,13 +35,16 @@ pub struct BaselineSet {
 impl BaselineSet {
     /// Canonical JSON text.
     pub fn to_canonical(&self) -> String {
-        let json = json!({
+        let mut json = json!({
             "schema": SCHEMA,
             "unit": self.unit,
             "revision": self.revision,
             "scenarios": self.scenarios.iter().map(Scenario::to_json).collect::<Vec<_>>(),
             "observations": self.observations.iter().map(PointObservation::embedded_json).collect::<Vec<_>>(),
         });
+        if let Some(source) = &self.source {
+            json["source"] = json!(source);
+        }
         json::canonical_json(&json).expect("a baseline set is canonicalizable")
     }
 
@@ -111,7 +116,14 @@ impl FromStr for BaselineSet {
         let members = object(&json)?;
         fields(
             members,
-            &["schema", "unit", "revision", "scenarios", "observations"],
+            &[
+                "schema",
+                "unit",
+                "source",
+                "revision",
+                "scenarios",
+                "observations",
+            ],
             false,
         )?;
         if members.get("schema").and_then(Json::as_str) != Some(SCHEMA) {
@@ -121,6 +133,15 @@ impl FromStr for BaselineSet {
         if unit.is_empty() {
             return Err(error("$.unit", "unit must not be empty"));
         }
+        let source = if members.contains_key("source") {
+            let source = string(members, "source")?;
+            if !crate::scenario::is_name(source) {
+                return Err(error("$.source", "invalid source name"));
+            }
+            Some(source.to_owned())
+        } else {
+            None
+        };
         let revision = string(members, "revision")?;
         let scenarios = array(&json["scenarios"])?
             .iter()
@@ -134,6 +155,7 @@ impl FromStr for BaselineSet {
             canonical_observations(&scenarios, raw).map_err(|reason| error("$", reason))?;
         let set = Self {
             unit: unit.to_owned(),
+            source,
             revision: revision.to_owned(),
             scenarios,
             observations,

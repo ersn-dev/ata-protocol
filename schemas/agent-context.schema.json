@@ -3,14 +3,15 @@
   "$id": "urn:ata-protocol:schema:agent-context:0",
   "title": "ATA agent context envelope",
   "type": "object",
-  "required": ["schema", "unit", "tool", "target", "phase", "status", "items", "text", "data"],
+  "required": ["schema", "unit", "source", "tool", "target", "phase", "status", "items", "text", "data"],
   "properties": {
     "schema": {"const": "urn:ata-protocol:schema:agent-context:0"},
     "unit": {"type": "string", "minLength": 1},
+    "source": {"type": "string", "minLength": 1},
     "tool": {"type": "string", "minLength": 1},
     "target": {"type": "string", "minLength": 1},
     "phase": {"enum": ["work", "review"]},
-    "status": {"enum": ["discovered", "recorded", "verified"]},
+    "status": {"enum": ["discovered", "recorded", "verified", "not-supported"]},
     "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
     "text": {
       "type": "array",

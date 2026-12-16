@@ -22,6 +22,7 @@
         "proposal",
         "decide",
         "recover",
+        "snapshot",
         "gate",
         "status"
       ]
@@ -76,6 +77,9 @@
     },
     {
       "$ref": "#/$defs/recoverExchange"
+    },
+    {
+      "$ref": "#/$defs/snapshotExchange"
     },
     {
       "$ref": "#/$defs/gateExchange"
@@ -348,6 +352,7 @@
             "not_recorded",
             "side_failure",
             "unsupported_observation",
+            "unsupported_source",
             "invalid_state_file",
             "unauthenticated_history",
             "locked",
@@ -369,17 +374,50 @@
     "initRequest": {
       "type": "object",
       "required": [
-        "tool",
         "target",
         "workspace"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "tool"
+          ],
+          "not": {
+            "required": [
+              "manifest"
+            ]
+          }
+        },
+        {
+          "required": [
+            "manifest"
+          ],
+          "not": {
+            "required": [
+              "tool"
+            ]
+          }
+        }
       ],
       "properties": {
         "tool": {
           "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
         },
+        "manifest": {
+          "type": "string",
+          "minLength": 1
+        },
         "target": {
           "description": "A target the tool's manifest declares; the front end resolves it before the kernel initializes the session.",
           "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
+        },
+        "source": {
+          "description": "Optional declared source pinned for this session via `--source`.",
+          "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
+        },
+        "snapshot": {
+          "description": "Whether to snapshot the tool into `.ata/objects` (default `true`; `false` for `--no-snapshot`).",
+          "type": "boolean"
         },
         "workspace": {
           "type": "string"
@@ -409,8 +447,29 @@
           "type": "array",
           "uniqueItems": true,
           "items": {
-            "type": "string",
-            "minLength": 1
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "source"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "source": {
+                    "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
           }
         }
       },
@@ -695,6 +754,12 @@
           "$ref": "urn:ata-protocol:schema:log:0#/$defs/gate",
           "unevaluatedProperties": false
         },
+        "source": {
+          "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
+        },
+        "tool": {
+          "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/toolProvenance"
+        },
         "comparison": {
           "oneOf": [
             {
@@ -738,11 +803,15 @@
               "unit": {
                 "type": "string"
               },
+              "source": {
+                "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
+              },
               "status": {
                 "enum": [
                   "discovered",
                   "recorded",
-                  "verified"
+                  "verified",
+                  "not-supported"
                 ]
               },
               "reasons": {
@@ -814,6 +883,48 @@
             "unknown-key",
             "rollback",
             "fork"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "snapshotExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "snapshot"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/empty"
+          },
+          "response": {
+            "$ref": "#/$defs/snapshotResponse"
+          }
+        }
+      }
+    },
+    "snapshotResponse": {
+      "type": "object",
+      "required": [
+        "snapshot_digest",
+        "replaces"
+      ],
+      "properties": {
+        "snapshot_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "replaces": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/digest"
+            }
           ]
         }
       },

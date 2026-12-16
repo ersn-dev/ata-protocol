@@ -26,6 +26,7 @@
         "session": {
           "tool": "inc-fixture",
           "target": "target",
+          "snapshot": true,
           "workspace": "migrated",
           "project_id": "$project_id",
           "schema": "urn:ata-protocol:schema:session:1"
@@ -40,7 +41,10 @@
       "exit": 0,
       "json": {
         "units": [
-          "inc"
+          {
+            "id": "inc",
+            "source": "original"
+          }
         ]
       }
     },
@@ -176,6 +180,15 @@
           "target_revision": "${target_revision}",
           "unit": "inc"
         },
+        "source": "original",
+        "tool": {
+          "origin": "installed",
+          "reference": "inc-fixture",
+          "snapshotted": true,
+          "snapshot_digest": "$digest",
+          "snapshot_replaced": false,
+          "replacement_count": 0
+        },
         "comparison": {
           "counts": {
             "match": 3
@@ -230,6 +243,7 @@
           {
             "contract_digest": null,
             "reasons": [],
+            "source": "original",
             "status": "verified",
             "unit": "inc",
             "unauthenticated_decisions": []
@@ -257,6 +271,7 @@
             "reasons": [
               "target revision changed since gate"
             ],
+            "source": "original",
             "status": "recorded",
             "unit": "inc",
             "unauthenticated_decisions": []
@@ -292,6 +307,15 @@
           "reasons": "$messages",
           "report_digest": "$digest",
           "unit": "inc"
+        },
+        "source": "original",
+        "tool": {
+          "origin": "installed",
+          "reference": "inc-fixture",
+          "snapshotted": true,
+          "snapshot_digest": "$digest",
+          "snapshot_replaced": false,
+          "replacement_count": 0
         },
         "comparison": null
       }

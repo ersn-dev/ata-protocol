@@ -48,7 +48,43 @@ pub fn discover(request: &[u8], directory: &Path) -> Json {
                     format!("{} has no scenario_pools map", path.display()),
                 )
             })?;
-        Ok(json!({"units": pools.keys().collect::<Vec<_>>()}))
+        let sources = manifest.get("sources").and_then(Json::as_object);
+        let single_source = sources
+            .filter(|s| s.len() == 1)
+            .and_then(|s| s.keys().next())
+            .map(String::as_str);
+        let multi_source = sources.is_some_and(|s| s.len() > 1);
+        let emit_objects = multi_source || pools.values().any(Json::is_object);
+        let units = if emit_objects {
+            let mut list = Vec::with_capacity(pools.len());
+            for (unit, entry) in pools {
+                let source = if let Some(obj) = entry.as_object() {
+                    obj.get("source")
+                        .and_then(Json::as_str)
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| {
+                            refuse(
+                                "invalid_manifest",
+                                format!("scenario_pools[{unit:?}] is missing source"),
+                            )
+                        })?
+                } else if let Some(single) = single_source {
+                    single
+                } else {
+                    return Err(refuse(
+                        "invalid_manifest",
+                        format!(
+                            "scenario_pools[{unit:?}] must specify source when multiple sources are declared"
+                        ),
+                    ));
+                };
+                list.push(json!({"id": unit, "source": source}));
+            }
+            Json::Array(list)
+        } else {
+            json!(pools.keys().collect::<Vec<_>>())
+        };
+        Ok(json!({"units": units}))
     }))
 }
 

@@ -46,43 +46,68 @@ this section is the order of work and the traps.
 
 ### Trust boundary
 
-Write the harness outside the target workspace, in a directory the agent that writes the target
-cannot write. The recorded baseline binds the original side (the original driver entry and the
-files it uses, `original_files`, the scenario pool), so later edits there make the baseline stale
-and the gate fails. The target side (a target's `prepare`, driver and its other entries, the rest of the manifest) is
-only recorded in the gate evidence: an agent that can edit it can change how its own target is
-measured, and the gate still passes
+Write the harness outside the target workspace whenever possible, and never put the same agent in
+both roles. By default (`ata init` without `--no-snapshot`), ATA snapshots the manifest and every
+file it binds into `.ata/objects` (content-addressed) and pins that digest in the signed log, so
+operations, drivers, and checkers run from the snapshot rather than live files on disk. Replacing
+the snapshot (`ata snapshot`) is a local user-channel command only and is never exposed by
+`ata-mcp`.
+
+With `--no-snapshot`, ATA runs live files on disk: each unit's recorded baseline binds its
+original side (`sources.<S>` driver entry and the files it uses, `original_files`, the scenario
+pool), so later edits there—or changing the unit's source—make the baseline stale and the gate
+fails, while the target side (`prepare`, target driver, and other target entries) is only recorded
+in the gate evidence, so editing live target-side files can change how the target is measured and
+still pass. In either mode, execution isolation against a shell-capable agent editing `.ata/` or
+running local CLI commands remains deferred ([#80](https://github.com/ersn-dev/ata-protocol/issues/80))
 ([state-and-trust §8](spec/state-and-trust.md#8-trust-boundaries-and-security-assumptions-adr-019)).
-Do not put the same agent in both roles.
 
 ### Units and the default operations
 
-`scenario_pools` maps each unit to the `files` binding of its scenario pool. The shipped default
-operations then need no script:
+`scenario_pools` maps each unit to `{"pool": "<files-key>", "source": "<source>"}` (a bare
+binding name stays valid only when one source is declared). The shipped default operations then
+need no script:
 
 ```json
 "operations": {
   "discover": {"mode": "default", "command": ["ata", "operation", "discover"]}
 },
+"sources": {
+  "python": {"driver": {"name": "command", "version": "0.1.0", "execution": "batch",
+                        "command": ["ata", "driver", "command"], "files": [],
+                        "slots": {"program": ["python3", {"path": "src/app.py"}]}}}
+},
 "targets": {
   "go": {
     "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"],
       "slots": {"build": ["go", "build", "-o", "bin/target", "."],
-                "artifacts": {"target": "bin/target"}, "target_artifact": "target"}}
-    // plus the target's "driver", and a top-level "sources" entry with the original's driver
+                "artifacts": {"target": "bin/target"}, "target_artifact": "target"}},
+    "sources": {"python": {}}
+    // plus the target's "driver"
   }
 }
 ```
 
-The manifest declares one source and at least one target; `prepare` and the target driver live in
-the target's section, and `ata init --tool T --target R` selects it (`--target` may be omitted when
-there is only one). ATA only checks that the names are declared; it never interprets them.
+A manifest declares one or more `sources` (each an environment—runtime plus driver—not a language)
+and at least one target. `targets.<R>.sources` lists the sources that target `R` accepts (and
+optional per-combination `compare` flags); `ata init` refuses a target that accepts none of the
+declared sources. ATA never interprets source or target names; it only checks them against the
+manifest.
 
-`ata operation discover` returns the units of `scenario_pools`. `ata operation prepare` runs the
-optional `slots.build` argument vector in the target workspace (its executable is a bare name on
-`PATH`), then binds the `slots.artifacts` paths, relative to the workspace; `slots.target_artifact`
-names the built executable. List every file the target driver runs, so the gate binds it. Write
-an `own` command only when the defaults do not fit
+Initialize a session with either an installed tool (`--tool T`) or a project-relative manifest path
+(`--manifest <path>`, mutually exclusive with `--tool`, no `ATA_TOOL_PATH` needed):
+`ata init (--tool T | --manifest <path>) [--target R] [--source S] [--no-snapshot] --workspace W`.
+`--target` may be omitted when only one target is declared. `--source S` pins the session to one
+source; units with another source or a source not accepted by the target appear as
+`"not-supported"` (`not supported in this session` / `not supported by this target`) and are never
+recorded or gated.
+
+`ata operation discover` returns the units of `scenario_pools` as `{"id": "<unit>", "source": "<source>"}`
+(bare IDs stay valid only when one source is declared). `ata operation prepare` runs the optional
+`slots.build` argument vector in the target workspace (its executable is a bare name on `PATH`),
+then binds the `slots.artifacts` paths, relative to the workspace; `slots.target_artifact` names
+the built executable. List every file the target driver runs, so the snapshot and gate bind it.
+Write an `own` command only when the defaults do not fit
 ([tools/README §3](../tools/README.md#3-discover-and-prepare),
 [tool-protocol §3.3](spec/tool-protocol.md#33-operation-contracts)).
 
@@ -106,12 +131,13 @@ harness work.
 ### Cross-language comparison and error kinds
 
 Comparison defaults to exact (`key_order`, `messages`, and `error_native` all `true`). When
-error messages or native exception names differ across languages, set
-`targets.<R>.sources.<S>.compare` (for example `messages: false` and `error_native: false`) and
-map runtime errors to shared `x-` error kinds on both sides—via `error_kind(exc)` in Python's
-`value_codec` and the error `kind` reported by the target driver—so wrong error categories still
-fail without per-unit contracts. `ata init` prints the comparison in force; per-unit overrides
-still go through `ata_propose_contract` (MCP) or `ata propose` + `ata decide` (CLI).
+error messages or native exception names differ across environments, set
+`targets.<R>.sources.<S>.compare` (for example `messages: false` and `error_native: false`), which
+applies per unit through `(unit.source, session.target)`, and map runtime errors to shared `x-`
+error kinds on both sides—via `error_kind(exc)` in Python's `value_codec` and the error `kind`
+reported by the target driver—so wrong error categories still fail without per-unit contracts.
+`ata init` prints the comparison in force per accepted source; per-unit overrides still go through
+`ata_propose_contract` (MCP) or `ata propose` + `ata decide` (CLI).
 
 ### Scenarios
 
@@ -131,7 +157,12 @@ them into visible and hidden: the kernel does that, under the user's gate policy
 
 ### What to leave to the user
 
-- `ata init --tool T [--target R] --workspace W`: binds the tool, the target and the target workspace for the project, and prints the comparison in force.
+- `ata init (--tool T | --manifest <path>) [--target R] [--source S] [--no-snapshot] --workspace W`:
+  binds the tool (installed name or project-relative manifest path), target, optional source pin,
+  snapshot mode (snapshotted into `.ata/objects` by default), and target workspace, and prints the
+  comparison in force.
+- Tool snapshot updates: if the tool changes after `init`, replacing the snapshot (`ata snapshot`)
+  is a local user-channel command only (never exposed by `ata-mcp`).
 - Recording: the first baseline of a unit is published without an approval step, so the user
   records the original with `ata record` before the writing agent starts
   ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)).
@@ -142,9 +173,11 @@ them into visible and hidden: the kernel does that, under the user's gate policy
 ### Self-check
 
 Before handing over, confirm the harness works: once the session exists, `ata discover` must
-list every unit, and `ata record` must record every scenario without a failure. Run `ata record`
-only when the user asked you to record; otherwise hand the command to the user. Then
-`ata migrate -- <launcher>` or an `ata-mcp` client (with the same `ATA_TOOL_PATH`) takes over.
+list every unit with its source (units outside `--source` or not accepted by the target appear as
+`"not-supported"`), and `ata record` must record every supported unit's scenarios without a
+failure. Run `ata record` only when the user asked you to record; otherwise hand the command to
+the user. Then `ata migrate -- <launcher>` or an `ata-mcp` client (which resolves the tool from
+the session) takes over.
 
 ## Building an *X Anything* tool
 
@@ -153,14 +186,16 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
 
 ### Protocol in brief
 
-- **Manifest** `ata-tool.json`: `discover` and optional `context` operations, one `sources` entry
-  (the original's driver), `targets` (each with `prepare`, a driver, optional checkers, and
-  optional `sources.<S>.compare`), `files` and `lock_files` bindings, `scenario_pools`,
-  `original_files`
+- **Manifest** `ata-tool.json`: `discover` and optional `context` operations, one or more
+  `sources` entries (each an environment with its driver), `targets` (each with `prepare`, a
+  driver, optional checkers, and optional `sources` listing accepted sources and per-combination
+  `compare`), `files` and `lock_files` bindings, `scenario_pools` (unit → `{"pool": "<files-key>", "source": "<source>"}`,
+  or a bare binding name when one source is declared), `original_files`
   ([tool-protocol §2](spec/tool-protocol.md#2-tool-manifest-adr-018-adr-025)).
 - **Operations** `discover`, `prepare` and optional `context`: one JSON request on stdin, one
-  `{"ok": …}` or `{"error": …}` reply on stdout, in `default`, `refine` or `own` mode. Refuse an
-  unsupported target explicitly; never fall back silently
+  `{"ok": …}` or `{"error": …}` reply on stdout, in `default`, `refine` or `own` mode. `discover`
+  returns `{"ok": {"units": [{"id": "…", "source": "…"}, …]}}` (bare IDs stay valid only when one
+  source is declared). Refuse an unsupported target explicitly; never fall back silently
   ([tool-protocol §3](spec/tool-protocol.md#3-tool-operations-adr-018-adr-025)).
 - **Drivers**: JSON-RPC 2.0, `initialize`, then `execute` (batch) or `begin`/`step` (sequence),
   then `shutdown`. ATA's built-in runner sends each scenario once
@@ -175,9 +210,15 @@ A tool cannot approve a contract, mark a unit verified, or override a mismatch.
 
 ### What evidence binds
 
-- A **baseline** binds the original side only: the original driver entry, its files and inputs,
-  `original_files`, the scenario pool, and the host identity when the original driver is a host
-  command. A change there makes the baseline stale.
+- A **tool snapshot** (default ON for both `--tool` and `--manifest`): `ata init` copies the
+  manifest and every bound file into `.ata/objects` and pins its digest in the signed log.
+  Operations, drivers, and checkers run from the snapshot until replaced via `ata snapshot`. The
+  gate verdict names each unit's source, the tool's origin (`installed` or `--manifest`), whether
+  it was snapshotted, and any snapshot replacement since `init`; `ata_context` also names each
+  unit's source.
+- A **baseline** binds the unit's source section (`sources.<S>`): its driver entry, its files and
+  inputs, `original_files`, the scenario pool, and the host identity when the original driver is a
+  host command. A change there—or changing the unit's source—makes the baseline stale.
 - **Target evidence** binds the canonical manifest, every `files` and `lock_files` entry, the
   prepared artifacts, `target-artifact`, and `host` when any command is an `ata` host command.
 - A **checker identity** covers its manifest entry and files, not the inputs it examines.
@@ -188,11 +229,13 @@ identical bytes keeps baselines and checker approvals valid
 
 ### What evidence does not bind
 
-- Changes to the target side are recorded in the gate evidence but do not fail the gate, except
-  for a pinned checker.
+- Under `--no-snapshot`, changes to live target-side files are recorded in the gate evidence but
+  do not fail the gate, except for a pinned checker.
 - Digests say what was declared, not what an unconfined driver actually ran. ATA is not a sandbox
-  (`execution_isolation: false`): a target driver that reads `.ata/objects` can return the
-  baseline, and a retry inside a driver goes undetected
+  (`execution_isolation: false`, [#80](https://github.com/ersn-dev/ata-protocol/issues/80)): a
+  shell-capable agent can still edit `.ata/` or run local CLI commands (`ata snapshot`), a target
+  driver that reads `.ata/objects` can return the baseline, and a retry inside a driver goes
+  undetected
   ([state-and-trust §8](spec/state-and-trust.md#8-trust-boundaries-and-security-assumptions-adr-019)).
 - A finite pool does not prove equivalence over every input.
 

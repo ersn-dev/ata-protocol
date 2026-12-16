@@ -9,6 +9,7 @@ use ata_types::{
 
 pub(crate) fn envelope(
     session: &Session,
+    tool_name: &str,
     state: AgentUnitState,
     comparison: Option<Result<CompareReport, ApiError>>,
     checkers: &[ComponentIdentity],
@@ -38,6 +39,7 @@ pub(crate) fn envelope(
         UnitStatus::Discovered => "discovered",
         UnitStatus::Recorded => "recorded",
         UnitStatus::Verified => "verified",
+        UnitStatus::NotSupported => "not-supported",
     };
     let mut ata = json!({"workspace":session.workspace});
     if let Some(last_gate) = state.last_gate {
@@ -49,7 +51,8 @@ pub(crate) fn envelope(
     let mut envelope = json!({
         "schema": "urn:ata-protocol:schema:agent-context:0",
         "unit": state.unit,
-        "tool": session.tool,
+        "source": state.source,
+        "tool": tool_name,
         "target": session.target,
         "phase": if state.review { "review" } else { "work" },
         "status": status,

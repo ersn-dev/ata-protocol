@@ -1,0 +1,144 @@
+use std::{
+    env,
+    fmt::Write as _,
+    fs,
+    path::{Component, Path, PathBuf},
+};
+
+use ata_host::MANIFEST_FILE;
+use ata_types::{
+    api::{ApiError, ErrorCode},
+    state::{StoreTransaction, ToolSnapshot},
+};
+
+/// A materialized tool snapshot on disk, removed automatically when dropped.
+pub(crate) struct MaterializedTool {
+    root: PathBuf,
+    manifest_path: PathBuf,
+}
+
+impl MaterializedTool {
+    /// Materialize a content-addressed [`ToolSnapshot`] from the store into a private temporary directory.
+    pub(crate) fn materialize(
+        tx: &dyn StoreTransaction,
+        snapshot: &ToolSnapshot,
+    ) -> Result<Self, ApiError> {
+        let mut suffix = String::with_capacity(16);
+        for byte in tx.random_bytes(8)? {
+            write!(suffix, "{byte:02x}").expect("writing to string");
+        }
+        let root = env::temp_dir().join(format!("ata-snapshot-{}-{suffix}", std::process::id()));
+        let depth = max_parent_depth(snapshot);
+        let mut manifest_dir = root.clone();
+        for i in 0..depth {
+            manifest_dir.push(format!("d{i}"));
+        }
+        fs::create_dir(&root).map_err(|err| storage_error(&root, err))?;
+        let guard = Self {
+            root: root.clone(),
+            manifest_path: manifest_dir.join(MANIFEST_FILE),
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o700))
+                .map_err(|err| storage_error(&root, err))?;
+        }
+        if depth > 0 {
+            fs::create_dir_all(&manifest_dir).map_err(|err| storage_error(&manifest_dir, err))?;
+        }
+
+        let manifest_bytes = tx.object_bytes(snapshot.manifest.clone())?.ok_or_else(|| {
+            invalid_state(format!(
+                "snapshotted manifest object {} is missing",
+                snapshot.manifest
+            ))
+        })?;
+        fs::write(&guard.manifest_path, manifest_bytes)
+            .map_err(|err| storage_error(&guard.manifest_path, err))?;
+
+        for entry in &snapshot.files {
+            let target = resolve_relative(&manifest_dir, &entry.path);
+            if !target.starts_with(&root) {
+                return Err(invalid_state(format!(
+                    "snapshot file {:?} escapes materialization directory",
+                    entry.path
+                )));
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|err| storage_error(parent, err))?;
+            }
+            let bytes = tx.object_bytes(entry.digest.clone())?.ok_or_else(|| {
+                invalid_state(format!(
+                    "snapshotted file object {} ({}) is missing",
+                    entry.digest, entry.path
+                ))
+            })?;
+            fs::write(&target, bytes).map_err(|err| storage_error(&target, err))?;
+            #[cfg(unix)]
+            if entry.executable {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&target, fs::Permissions::from_mode(0o755))
+                    .map_err(|err| storage_error(&target, err))?;
+            }
+        }
+
+        Ok(guard)
+    }
+
+    pub(crate) fn manifest_path(&self) -> PathBuf {
+        self.manifest_path.clone()
+    }
+}
+
+impl Drop for MaterializedTool {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn max_parent_depth(snapshot: &ToolSnapshot) -> usize {
+    let mut max_up = 0usize;
+    for entry in &snapshot.files {
+        let mut depth: isize = 0;
+        for segment in entry.path.split('/') {
+            if segment == ".." {
+                depth -= 1;
+                if depth < 0 {
+                    max_up = max_up.max((-depth) as usize);
+                }
+            } else {
+                depth += 1;
+            }
+        }
+    }
+    max_up
+}
+
+fn resolve_relative(base: &Path, rel: &str) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for segment in rel.split('/') {
+        if segment == ".." {
+            if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                out.pop();
+            }
+        } else {
+            out.push(segment);
+        }
+    }
+    out
+}
+
+fn storage_error(path: &Path, err: std::io::Error) -> ApiError {
+    ApiError {
+        code: ErrorCode::StorageFailure,
+        message: format!("{}: {err}", path.display()),
+    }
+}
+
+fn invalid_state(message: String) -> ApiError {
+    ApiError {
+        code: ErrorCode::InvalidStateFile,
+        message,
+    }
+}

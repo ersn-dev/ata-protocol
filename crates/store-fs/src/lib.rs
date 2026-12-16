@@ -13,7 +13,7 @@ use ata_types::api::{ApiError, ErrorCode};
 use ata_types::json::digest;
 use ata_types::state::{
     Event, Head, History, LogEvent, RecoveryEvent, RecoveryReason, SESSION_SCHEMA, Session,
-    SigningKey, StagedObject, Store, StoreTransaction,
+    SessionConfig, SigningKey, StagedObject, Store, StoreTransaction,
 };
 
 /// Canonical lock paths held by a transaction in this process.
@@ -190,12 +190,7 @@ impl StoreTransaction for Transaction {
         read_verified_session(&self.dir, &self.local_paths()?)
     }
 
-    fn initialize(
-        &mut self,
-        tool: String,
-        target: String,
-        workspace: String,
-    ) -> Result<Session, ApiError> {
+    fn initialize(&mut self, config: SessionConfig) -> Result<Session, ApiError> {
         if self.session()?.is_some() {
             return Err(error(
                 ErrorCode::AlreadyInitialized,
@@ -206,9 +201,12 @@ impl StoreTransaction for Transaction {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: random_hex::<16>()?,
-            tool,
-            target,
-            workspace,
+            tool: config.tool,
+            manifest: config.manifest,
+            source: config.source,
+            target: config.target,
+            workspace: config.workspace,
+            snapshot: Some(config.snapshot),
         };
         let text = session.to_canonical();
         text.parse::<Session>()
@@ -234,10 +232,20 @@ impl StoreTransaction for Transaction {
 
     fn object(&self, expected: String) -> Result<Option<String>, ApiError> {
         let path = self.object_path(&expected)?;
-        let contents = read_string(&path)?;
+        let Some(bytes) = self.object_bytes(expected)? else {
+            return Ok(None);
+        };
+        String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|err| invalid_at(&path, &err.to_string()))
+    }
+
+    fn object_bytes(&self, expected: String) -> Result<Option<Vec<u8>>, ApiError> {
+        let path = self.object_path(&expected)?;
+        let contents = read_bytes(&path)?;
         if contents
             .as_ref()
-            .is_some_and(|text| digest(text) != expected)
+            .is_some_and(|bytes| digest(bytes) != expected)
         {
             return Err(invalid_at(
                 &path,
@@ -323,7 +331,7 @@ impl StoreTransaction for Transaction {
                         .bytes()
                         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
             });
-            if !valid_digest || digest(&object.text) != object.digest {
+            if !valid_digest || digest(&object.bytes) != object.digest {
                 return Err(error(
                     ErrorCode::InvalidRequest,
                     "staged object digest does not match its contents",
@@ -338,7 +346,7 @@ impl StoreTransaction for Transaction {
         })?;
         let has_objects = !objects.is_empty();
         for object in objects {
-            self.publish_object(object.digest, object.text)?;
+            self.publish_object(object.digest, &object.bytes)?;
         }
         if has_objects {
             // A prior attempt may have stopped after creating the objects directory or
@@ -408,14 +416,14 @@ impl Transaction {
     }
 
     /// Write an object under its digest name unless it exists; the caller syncs the directory.
-    fn publish_object(&mut self, expected: String, text: String) -> Result<(), ApiError> {
+    fn publish_object(&mut self, expected: String, bytes: &[u8]) -> Result<(), ApiError> {
         let path = self.object_path(&expected)?;
-        if self.object(expected)?.is_some() {
+        if self.object_bytes(expected)?.is_some() {
             return Ok(());
         }
         let dir = path.parent().expect("object directory");
         ensure_directory(dir, false)?;
-        let temporary = temporary_file(dir, text.as_bytes(), false)?;
+        let temporary = temporary_file(dir, bytes, false)?;
         #[cfg(test)]
         self.checkpoint(Boundary::ObjectTempSynced)?;
         fs::rename(&temporary, &path).map_err(|err| io_error(&path, err))?;

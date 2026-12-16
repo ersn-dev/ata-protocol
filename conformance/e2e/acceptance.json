@@ -24,6 +24,7 @@
         "session": {
           "tool": "inc-fixture",
           "target": "target",
+          "snapshot": true,
           "workspace": "migrated",
           "project_id": "$project_id",
           "schema": "urn:ata-protocol:schema:session:1"
@@ -38,7 +39,10 @@
       "exit": 0,
       "json": {
         "units": [
-          "inc"
+          {
+            "id": "inc",
+            "source": "original"
+          }
         ]
       }
     },
@@ -235,6 +239,15 @@
           "target_revision": "${revision}",
           "unit": "inc"
         },
+        "source": "original",
+        "tool": {
+          "origin": "installed",
+          "reference": "inc-fixture",
+          "snapshotted": true,
+          "snapshot_digest": "$digest",
+          "snapshot_replaced": false,
+          "replacement_count": 0
+        },
         "comparison": {
           "counts": {
             "mismatch": 1
@@ -319,6 +332,15 @@
           "original_revision": "${original_revision}",
           "target_revision": "${revision}",
           "unit": "inc"
+        },
+        "source": "original",
+        "tool": {
+          "origin": "installed",
+          "reference": "inc-fixture",
+          "snapshotted": true,
+          "snapshot_digest": "$digest",
+          "snapshot_replaced": false,
+          "replacement_count": 0
         },
         "comparison": {
           "counts": {
@@ -469,6 +491,15 @@
           "target_revision": "${revision}",
           "unit": "inc"
         },
+        "source": "original",
+        "tool": {
+          "origin": "installed",
+          "reference": "inc-fixture",
+          "snapshotted": true,
+          "snapshot_digest": "$digest",
+          "snapshot_replaced": false,
+          "replacement_count": 0
+        },
         "comparison": {
           "counts": {
             "match": 1,
@@ -527,6 +558,7 @@
           {
             "contract_digest": "${contract}",
             "reasons": [],
+            "source": "original",
             "status": "verified",
             "unit": "inc",
             "unauthenticated_decisions": []

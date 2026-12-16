@@ -70,18 +70,16 @@ impl StoreTransaction for Transaction {
         Ok(self.0.0.borrow().session.clone())
     }
 
-    fn initialize(
-        &mut self,
-        tool: String,
-        target: String,
-        workspace: String,
-    ) -> Result<Session, ApiError> {
+    fn initialize(&mut self, config: SessionConfig) -> Result<Session, ApiError> {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: "1".repeat(32),
-            tool,
-            target,
-            workspace,
+            tool: config.tool,
+            manifest: config.manifest,
+            source: config.source,
+            target: config.target,
+            workspace: config.workspace,
+            snapshot: Some(config.snapshot),
         };
         self.0.0.borrow_mut().session = Some(session.clone());
         Ok(session)
@@ -103,6 +101,10 @@ impl StoreTransaction for Transaction {
             });
         }
         Ok(self.0.0.borrow().objects.get(&hash).cloned())
+    }
+
+    fn object_bytes(&self, hash: String) -> Result<Option<Vec<u8>>, ApiError> {
+        Ok(self.object(hash)?.map(String::into_bytes))
     }
 
     fn history(&mut self) -> Result<History, ApiError> {
@@ -132,8 +134,9 @@ impl StoreTransaction for Transaction {
     fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
         let mut data = self.0.0.borrow_mut();
         for object in objects {
-            assert_eq!(object.digest, digest(&object.text));
-            data.objects.entry(object.digest).or_insert(object.text);
+            assert_eq!(object.digest, digest(&object.bytes));
+            let text = String::from_utf8(object.bytes).expect("test objects are UTF-8");
+            data.objects.entry(object.digest).or_insert(text);
         }
         let log = LogEvent::new(
             event,
@@ -273,26 +276,33 @@ enum ScenarioChange {
 }
 
 impl OriginalSide for FakeOriginal {
-    fn identity(&self) -> SideIdentity {
+    fn identity_for(&self, source: &str) -> SideIdentity {
         SideIdentity {
             tool: "test".into(),
             version: "1".into(),
-            name: "original".into(),
+            name: source.to_owned(),
             observations: Vec::new(),
         }
     }
 
-    fn discover(&mut self) -> Result<Vec<String>, SideError> {
-        Ok(vec![UNIT.into()])
+    fn discover(&mut self) -> Result<Vec<ata_types::sides::DiscoveredUnit>, SideError> {
+        Ok(vec![ata_types::sides::DiscoveredUnit {
+            id: UNIT.into(),
+            source: "original".into(),
+        }])
     }
 
-    fn revision(&mut self, unit: String) -> Result<String, SideError> {
+    fn revision(&mut self, unit: String, _source: String) -> Result<String, SideError> {
         assert_eq!(unit, UNIT);
         Ok(self.revision.get().to_string())
     }
 
-    fn record(&mut self, units: Vec<String>) -> Result<Vec<Recording>, SideError> {
-        assert_eq!(units, [UNIT]);
+    fn record(
+        &mut self,
+        units: Vec<ata_types::sides::DiscoveredUnit>,
+    ) -> Result<Vec<Recording>, SideError> {
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].id, UNIT);
         let mut reply = reply(&self.values.borrow(), None);
         if let Some(observation) = self.rejected.borrow().as_ref() {
             reply
@@ -319,6 +329,7 @@ impl OriginalSide for FakeOriginal {
         }
         Ok(vec![Recording {
             unit: UNIT.into(),
+            source: units[0].source.clone(),
             revision: self.revision.get().to_string(),
             scenarios,
             reply,
@@ -480,7 +491,7 @@ impl TargetSide for Target {
         }
         Ok(self.checkers.borrow().clone())
     }
-    fn default_compare(&self) -> Option<CompareSettings> {
+    fn default_compare(&self, _source: &str) -> Option<CompareSettings> {
         self.default_compare.get()
     }
     fn run_check(
@@ -591,9 +602,13 @@ impl Harness {
         harness
             .kernel
             .init(InitRequest {
-                tool: "test".into(),
+                tool: Some("test".into()),
+                manifest: None,
+                source: None,
                 target: "target".into(),
                 workspace: "migrated".into(),
+                snapshot: false,
+                initial_snapshot: None,
             })
             .unwrap();
         harness.kernel.discover().unwrap();
@@ -1605,10 +1620,7 @@ fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
                 prior_policy_digest: None,
                 reason: "review".into(),
             }),
-            vec![StagedObject {
-                digest: address,
-                text,
-            }],
+            vec![StagedObject::text(address, text)],
         )
         .unwrap();
     let err = h
@@ -3979,4 +3991,200 @@ fn tool_compare_applies_without_contract_and_unit_contract_overrides_it() {
         ComparisonSource::Contract
     );
     assert_eq!(gate_contract.errors_checked_by_kind_only, 0);
+}
+
+#[test]
+fn snapshot_lifecycle_provenance_and_channel_enforcement() {
+    let store = MemoryStore::default();
+    let original = Rc::new(RefCell::new(original_values()));
+    let target_values = Rc::new(RefCell::new(original_values()));
+    let mut kernel = Kernel::new(
+        Box::new(FakeOriginal {
+            revision: Rc::new(Cell::new(1)),
+            values: original,
+            rejected: Rc::new(RefCell::new(None)),
+            received: Rc::new(RefCell::new(None)),
+            scenario_change: Rc::new(Cell::new(ScenarioChange::None)),
+        }),
+        Box::new(Target {
+            prepare_fails: Rc::new(Cell::new(false)),
+            prepare_calls: Rc::new(Cell::new(0)),
+            revision: Rc::new(Cell::new(1)),
+            values: target_values,
+            extra_target: Rc::new(RefCell::new(BTreeMap::new())),
+            target_reply: Rc::new(RefCell::new(TargetReply::Values)),
+            run_calls: Rc::new(RefCell::new(Vec::new())),
+            checkers: Rc::new(RefCell::new(Vec::new())),
+            checkers_error: Rc::new(RefCell::new(None)),
+            check_requests: Rc::new(RefCell::new(Vec::new())),
+            run_check: Rc::new(RefCell::new(None)),
+            default_compare: Rc::new(Cell::new(None)),
+        }),
+        Box::new(BuiltinComparator),
+        Box::new(store.clone()),
+        Box::new(|| AT.to_owned()),
+    );
+
+    let snap1_text = r#"{"files":[],"manifest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","schema":"urn:ata-protocol:schema:tool-snapshot:0"}"#;
+    let snap1_digest = digest(snap1_text);
+    kernel
+        .init(InitRequest {
+            tool: None,
+            manifest: Some("tools/local/ata-tool.json".into()),
+            source: Some("original".into()),
+            target: "target".into(),
+            workspace: "migrated".into(),
+            snapshot: true,
+            initial_snapshot: Some(SnapshotCommit {
+                snapshot_digest: snap1_digest.clone(),
+                objects: vec![StagedObject::text(snap1_digest.clone(), snap1_text.into())],
+            }),
+        })
+        .unwrap();
+    kernel.discover().unwrap();
+    kernel.record(RecordRequest { units: None }).unwrap();
+
+    let gate1 = kernel.gate(request()).unwrap();
+    assert!(gate1.event.passed);
+    assert_eq!(gate1.source, "original");
+    assert_eq!(
+        gate1.tool,
+        ToolProvenance {
+            origin: ToolOrigin::Manifest,
+            reference: "tools/local/ata-tool.json".into(),
+            snapshotted: true,
+            snapshot_digest: Some(snap1_digest.clone()),
+            snapshot_replaced: false,
+            replacement_count: 0,
+        }
+    );
+
+    // Replace snapshot via local user channel.
+    let snap2_text = r#"{"files":[],"manifest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","schema":"urn:ata-protocol:schema:tool-snapshot:0"}"#;
+    let snap2_digest = digest(snap2_text);
+    let replaced = kernel
+        .replace_snapshot(SnapshotRequest {
+            commit: SnapshotCommit {
+                snapshot_digest: snap2_digest.clone(),
+                objects: vec![StagedObject::text(snap2_digest.clone(), snap2_text.into())],
+            },
+        })
+        .unwrap();
+    assert_eq!(replaced.snapshot_digest, snap2_digest);
+    assert_eq!(replaced.replaces, snap1_digest);
+    assert_eq!(replaced.replacement_count, 1);
+
+    let gate2 = kernel.gate(request()).unwrap();
+    assert_eq!(gate2.tool.snapshot_digest, Some(snap2_digest.clone()));
+    assert!(gate2.tool.snapshot_replaced);
+    assert_eq!(gate2.tool.replacement_count, 1);
+
+    // Agent channel must NEVER be allowed to replace snapshots.
+    kernel.restrict_to_agent();
+    let err = kernel
+        .replace_snapshot(SnapshotRequest {
+            commit: SnapshotCommit {
+                snapshot_digest: snap2_digest,
+                objects: Vec::new(),
+            },
+        })
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidRequest);
+}
+
+#[test]
+fn unsupported_source_unit_is_skipped_on_bulk_record_and_refused_on_explicit_ops() {
+    let store = MemoryStore::default();
+    let original = Rc::new(RefCell::new(original_values()));
+    let target_values = Rc::new(RefCell::new(original_values()));
+    let mut kernel = Kernel::new(
+        Box::new(FakeOriginal {
+            revision: Rc::new(Cell::new(1)),
+            values: original,
+            rejected: Rc::new(RefCell::new(None)),
+            received: Rc::new(RefCell::new(None)),
+            scenario_change: Rc::new(Cell::new(ScenarioChange::None)),
+        }),
+        Box::new(Target {
+            prepare_fails: Rc::new(Cell::new(false)),
+            prepare_calls: Rc::new(Cell::new(0)),
+            revision: Rc::new(Cell::new(1)),
+            values: target_values,
+            extra_target: Rc::new(RefCell::new(BTreeMap::new())),
+            target_reply: Rc::new(RefCell::new(TargetReply::Values)),
+            run_calls: Rc::new(RefCell::new(Vec::new())),
+            checkers: Rc::new(RefCell::new(Vec::new())),
+            checkers_error: Rc::new(RefCell::new(None)),
+            check_requests: Rc::new(RefCell::new(Vec::new())),
+            run_check: Rc::new(RefCell::new(None)),
+            default_compare: Rc::new(Cell::new(None)),
+        }),
+        Box::new(BuiltinComparator),
+        Box::new(store),
+        Box::new(|| AT.to_owned()),
+    );
+
+    // Pin session to "other-src" while FakeOriginal discovers UNIT with source "original".
+    kernel
+        .init(InitRequest {
+            tool: Some("test".into()),
+            manifest: None,
+            source: Some("other-src".into()),
+            target: "target".into(),
+            workspace: "migrated".into(),
+            snapshot: false,
+            initial_snapshot: None,
+        })
+        .unwrap();
+    kernel.discover().unwrap();
+
+    let status = kernel.status(StatusRequest { unit: None }).unwrap();
+    assert_eq!(status.units.len(), 1);
+    assert_eq!(status.units[0].status, UnitStatus::NotSupported);
+    assert_eq!(status.units[0].source, "original");
+    assert!(
+        status.units[0].reasons[0].contains("session is pinned to source `other-src`"),
+        "{:?}",
+        status.units[0].reasons
+    );
+
+    // Bulk record skips unsupported units.
+    let bulk = kernel.record(RecordRequest { units: None }).unwrap();
+    assert!(bulk.recorded.is_empty());
+    assert!(bulk.pending.is_empty());
+
+    // Explicit operations return UnsupportedSource.
+    assert_eq!(
+        kernel
+            .record(RecordRequest {
+                units: Some(vec![UNIT.into()])
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::UnsupportedSource
+    );
+    assert_eq!(
+        kernel.gate(request()).unwrap_err().code,
+        ErrorCode::UnsupportedSource
+    );
+    assert_eq!(
+        kernel.compare(request()).unwrap_err().code,
+        ErrorCode::UnsupportedSource
+    );
+    assert_eq!(
+        kernel.files(request()).unwrap_err().code,
+        ErrorCode::UnsupportedSource
+    );
+    assert_eq!(
+        kernel.baseline(request()).unwrap_err().code,
+        ErrorCode::UnsupportedSource
+    );
+
+    // Agent status reports NotSupported with reason, and agent_snapshot does not run compare.
+    let agent_states = kernel.agent_status(StatusRequest { unit: None }).unwrap();
+    assert_eq!(agent_states[0].status, UnitStatus::NotSupported);
+    assert!(!agent_states[0].reasons.is_empty());
+    let snap = kernel.agent_snapshot(request()).unwrap();
+    assert_eq!(snap.state.status, UnitStatus::NotSupported);
+    assert!(snap.comparison.is_none());
 }

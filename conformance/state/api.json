@@ -15,6 +15,32 @@
           "session": {
             "tool": "fake",
             "target": "fake-dst",
+            "snapshot": true,
+            "workspace": "migrated",
+            "project_id": "0123456789abcdef0123456789abcdef",
+            "schema": "urn:ata-protocol:schema:session:1"
+          }
+        }
+      }
+    },
+    {
+      "name": "init with manifest, source pin, and no-snapshot",
+      "valid": true,
+      "exchange": {
+        "operation": "init",
+        "request": {
+          "manifest": "tools/local/ata-tool.json",
+          "target": "fake-dst",
+          "source": "python",
+          "snapshot": false,
+          "workspace": "migrated"
+        },
+        "response": {
+          "session": {
+            "manifest": "tools/local/ata-tool.json",
+            "target": "fake-dst",
+            "source": "python",
+            "snapshot": false,
             "workspace": "migrated",
             "project_id": "0123456789abcdef0123456789abcdef",
             "schema": "urn:ata-protocol:schema:session:1"
@@ -30,7 +56,10 @@
         "request": {},
         "response": {
           "units": [
-            "a/λ"
+            {
+              "id": "a/λ",
+              "source": "python"
+            }
           ]
         }
       }
@@ -272,6 +301,18 @@
       }
     },
     {
+      "name": "snapshot",
+      "valid": true,
+      "exchange": {
+        "operation": "snapshot",
+        "request": {},
+        "response": {
+          "snapshot_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "replaces": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
       "name": "passing gate",
       "valid": true,
       "exchange": {
@@ -298,6 +339,15 @@
               "excluded": 1
             },
             "reasons": []
+          },
+          "source": "python",
+          "tool": {
+            "origin": "installed",
+            "reference": "fake",
+            "snapshotted": true,
+            "snapshot_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "snapshot_replaced": false,
+            "replacement_count": 0
           },
           "comparison": {
             "kind": "visible",
@@ -449,6 +499,7 @@
           "units": [
             {
               "unit": "a/λ",
+              "source": "python",
               "status": "recorded",
               "reasons": [
                 "unauthenticated history: log rolled back before the pinned head"
@@ -456,6 +507,16 @@
               "unauthenticated_decisions": [
                 "p-1"
               ],
+              "contract_digest": null
+            },
+            {
+              "unit": "legacy",
+              "source": "node",
+              "status": "not-supported",
+              "reasons": [
+                "not supported by this target"
+              ],
+              "unauthenticated_decisions": [],
               "contract_digest": null
             }
           ]
