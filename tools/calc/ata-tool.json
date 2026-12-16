@@ -92,13 +92,13 @@
     "python-function": "vendor/python-function/driver.py",
     "default-codec": "vendor/python-function/codecs/default.py",
     "calc-pool": "pools/calc.jsonl",
-    "calc-hidden-pool": "pools/calc-hidden.jsonl"
+    "calc-extra-pool": "pools/calc-extra.jsonl"
   },
   "original_files": {
     "calc": "src/calc.py"
   },
   "scenario_pools": {
     "calc": "calc-pool",
-    "calc-hidden": "calc-hidden-pool"
+    "calc-extra": "calc-extra-pool"
   }
 }

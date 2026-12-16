@@ -19,7 +19,9 @@
         "execution": "batch",
         "command": [
           "python3",
-          "../../drivers/python-function/driver.py"
+          {
+            "file": "python-function"
+          }
         ],
         "files": [
           "python-function",
@@ -59,7 +61,9 @@
         "execution": "batch",
         "command": [
           "python3",
-          "../../drivers/python-function/driver.py"
+          {
+            "file": "python-function"
+          }
         ],
         "files": [
           "python-function",
@@ -89,11 +93,11 @@
   },
   "files": {
     "discover": "discover.py",
-    "python-function": "../../drivers/python-function/driver.py",
-    "default-codec": "../../drivers/python-function/codecs/default.py",
-    "rust-anything-codec": "../../drivers/python-function/codecs/rust_anything.py",
+    "python-function": "vendor/python-function/driver.py",
+    "default-codec": "vendor/python-function/codecs/default.py",
+    "rust-anything-codec": "vendor/python-function/codecs/rust_anything.py",
     "textkit-pool": "pools/textkit.jsonl",
-    "textkit-hidden-pool": "pools/textkit-hidden.jsonl"
+    "textkit-extra-pool": "pools/textkit-extra.jsonl"
   },
   "original_files": {
     "textkit-init": "src/textkit/__init__.py",
@@ -102,6 +106,6 @@
   },
   "scenario_pools": {
     "textkit": "textkit-pool",
-    "textkit-hidden": "textkit-hidden-pool"
+    "textkit-extra": "textkit-extra-pool"
   }
 }

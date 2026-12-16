@@ -26,10 +26,26 @@ pub(crate) fn protocol(execution: &str) -> Option<&'static str> {
     }
 }
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// Maximum consecutive scenario timeouts before the runner stops failing fast.
+pub(crate) const MAX_CONSECUTIVE_TIMEOUTS: usize = 3;
 /// Bound on one JSON-RPC line from a driver, which may carry a whole batch's observations.
 /// Non-normative.
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const POLL: Duration = Duration::from_millis(1);
+
+#[derive(Debug)]
+pub(crate) enum CallError {
+    Timeout(String),
+    Other(String),
+}
+
+impl CallError {
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Timeout(msg) | Self::Other(msg) => msg,
+        }
+    }
+}
 
 type Exchange = (Json, bool);
 
@@ -46,7 +62,10 @@ impl Client {
         Self::start_with_timeout(command, TIMEOUT)
     }
 
-    fn start_with_timeout(command: &mut Command, timeout: Duration) -> Result<Self, String> {
+    pub(crate) fn start_with_timeout(
+        command: &mut Command,
+        timeout: Duration,
+    ) -> Result<Self, String> {
         let mut tree = ProcessTree::spawn(command)
             .map_err(|err| format!("cannot start driver {:?}: {err}", command.get_program()))?;
         let mut stdin = BufWriter::new(tree.stdin.take().expect("piped stdin"));
@@ -128,11 +147,23 @@ impl Client {
         params: Json,
         decode: impl FnOnce(Json) -> Result<T, String>,
     ) -> Result<T, String> {
-        let result = self.exchange(method, params);
-        match result {
-            Ok(Reply::Error(error)) => Err(format!("driver {method}: {error}")),
-            Ok(Reply::Result(result)) => decode(result).map_err(|err| self.close(method, err)),
-            Err(err) => Err(self.close(method, err)),
+        self.call_detailed(method, params, decode)
+            .map_err(CallError::into_message)
+    }
+
+    pub(crate) fn call_detailed<T>(
+        &mut self,
+        method: &str,
+        params: Json,
+        decode: impl FnOnce(Json) -> Result<T, String>,
+    ) -> Result<T, CallError> {
+        match self.exchange_detailed(method, params) {
+            Ok(Reply::Error(error)) => Err(CallError::Other(format!("driver {method}: {error}"))),
+            Ok(Reply::Result(result)) => {
+                decode(result).map_err(|err| CallError::Other(self.close(method, err)))
+            }
+            Err(CallError::Timeout(err)) => Err(CallError::Timeout(self.close(method, err))),
+            Err(CallError::Other(err)) => Err(CallError::Other(self.close(method, err))),
         }
     }
 
@@ -141,41 +172,46 @@ impl Client {
         format!("driver {method}: {err}")
     }
 
-    fn exchange(&mut self, method: &str, params: Json) -> Result<Reply, String> {
+    fn exchange_detailed(&mut self, method: &str, params: Json) -> Result<Reply, CallError> {
         if self
             .tree
             .try_finish()
-            .map_err(|err| err.to_string())?
+            .map_err(|err| CallError::Other(err.to_string()))?
             .is_some()
             && self.id != 0
         {
-            return Err("driver session has closed".into());
+            return Err(CallError::Other("driver session has closed".into()));
         }
         self.id += 1;
         let mut request = json!({"jsonrpc":"2.0", "id":self.id, "method":method});
         request["params"] = params;
         self.requests
             .send((request, method == "shutdown"))
-            .map_err(|_| "driver I/O has closed".to_owned())?;
+            .map_err(|_| CallError::Other("driver I/O has closed".to_owned()))?;
         let start = Instant::now();
         let reply = loop {
             let left = self.timeout.saturating_sub(start.elapsed());
             match self.replies.recv_timeout(left.min(POLL)) {
-                Ok(reply) => break reply?,
+                Ok(reply) => break reply.map_err(CallError::Other)?,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err("driver I/O has closed".into());
+                    return Err(CallError::Other("driver I/O has closed".into()));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
-                    return Err(format!("driver call timed out after {:?}", self.timeout));
+                    return Err(CallError::Timeout(format!(
+                        "driver call timed out after {:?}",
+                        self.timeout
+                    )));
                 }
                 // An exited driver's tree is killed, so a descendant holding stdout cannot
                 // keep the reply open until the deadline.
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    self.tree.try_finish().map_err(|err| err.to_string())?;
+                    self.tree
+                        .try_finish()
+                        .map_err(|err| CallError::Other(err.to_string()))?;
                 }
             }
         };
-        decode_reply(reply, self.id)
+        decode_reply(reply, self.id).map_err(CallError::Other)
     }
 }
 

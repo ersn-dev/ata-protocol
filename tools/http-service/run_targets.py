@@ -12,12 +12,13 @@ comes from the real pipeline.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DRIVER = os.path.join(HERE, "..", "..", "drivers", "http-sequence", "driver.py")
+REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
 
 import make_pool  # noqa: E402
@@ -48,16 +49,30 @@ def driver_entry(side):
     return next(iter(MANIFEST["targets"].values()))["driver"]
 
 
+def resolve_ata_bin():
+    if env_bin := os.environ.get("ATA_BIN"):
+        return env_bin
+    exe = "ata.exe" if os.name == "nt" else "ata"
+    for profile in ("debug", "release"):
+        candidate = os.path.join(REPO_ROOT, "target", profile, exe)
+        if os.path.isfile(candidate):
+            return candidate
+    return shutil.which("ata") or "ata"
+
+
 class DriverClient:
     """A minimal runner side of `ata-driver-sequence/0`."""
 
     def __init__(self, side, root, slots):
         env = {**os.environ, **driver_entry(side).get("x-env", {})}
         self.process = subprocess.Popen(
-            [sys.executable, DRIVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env
+            [resolve_ata_bin(), "driver", "http-sequence"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=env,
         )
         self.next_id = 0
-        bindings = {"files": {"http-sequence": os.path.abspath(DRIVER)}, "lock_files": {}, "artifacts": {}}
+        bindings = {"files": {}, "lock_files": {}, "artifacts": {}}
         reply = self.call("initialize", {
             "protocols": ["ata-driver-sequence/0"], "side": side, "root": root, "slots": slots, "bindings": bindings,
         })

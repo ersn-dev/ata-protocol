@@ -5,7 +5,7 @@ import pathlib
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[2] / "drivers" / "python-function" / "codecs"))
+sys.path.insert(0, str(HERE.parent / "vendor" / "python-function" / "codecs"))
 from default import canonical_text  # noqa: E402
 
 COMPONENTS = ["result", "args_after", "stdout", "x-kwargs-after"]
@@ -29,5 +29,5 @@ def row(fn, args):
     return canonical_text({"scenario_id": f"sha256:{digest}", "body": body})
 
 
-for name, calls in [("calc", VISIBLE), ("calc-hidden", HIDDEN)]:
+for name, calls in [("calc", VISIBLE), ("calc-extra", HIDDEN)]:
     (HERE / f"{name}.jsonl").write_text("".join(row(fn, args) + "\n" for fn, args in calls))

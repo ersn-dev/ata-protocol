@@ -74,7 +74,7 @@ fn only_the_target_driver_references_prepared_artifacts() {
 
 #[test]
 fn an_artifact_driver_is_launched_directly_and_bound_around_the_run() {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/python-function");
     let (temp, tool) = inc_fixture(|manifest| {
         manifest["files"]["prepare"] = json!("prepare.py");
         manifest["targets"]["target"]["prepare"]["command"] =

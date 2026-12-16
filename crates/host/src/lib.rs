@@ -549,24 +549,28 @@ fn execute(
             }
         }
     }
-    let mut client = Client::start(&mut manifest.command(driver, &bindings)?)?;
-    client.initialize(
-        side,
-        root,
-        driver.slots.clone(),
-        bindings,
-        &driver.name,
-        &driver.version,
-        &driver.execution,
-        &driver.observations,
-    )?;
-    let reply = match driver.execution.as_str() {
-        "batch" => batch::run(scenarios, |params, decode| {
-            client.call("execute", params, decode)
-        })?,
-        _ => sequence::run(&mut client, scenarios)?,
+    let start_client = || -> Result<Client, String> {
+        let mut client = Client::start(&mut manifest.command(driver, &bindings)?)?;
+        client.initialize(
+            side,
+            root,
+            driver.slots.clone(),
+            bindings.clone(),
+            &driver.name,
+            &driver.version,
+            &driver.execution,
+            &driver.observations,
+        )?;
+        Ok(client)
     };
-    client.finish()?;
+    let mut client = Some(start_client()?);
+    let reply = match driver.execution.as_str() {
+        "batch" => batch::run(&mut client, scenarios, start_client)?,
+        _ => sequence::run(&mut client, scenarios, start_client)?,
+    };
+    if let Some(client) = client {
+        client.finish()?;
+    }
     Ok(reply)
 }
 

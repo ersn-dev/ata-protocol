@@ -1,6 +1,6 @@
 """Unit tests of the Python function driver, run as a subprocess over its NDJSON channel.
 
-python3 -m unittest discover -s drivers/python-function/tests -p 'test_driver.py'
+python3 -m unittest discover -s examples/python-function/tests -p 'test_driver.py'
 """
 
 from concurrent.futures import ThreadPoolExecutor

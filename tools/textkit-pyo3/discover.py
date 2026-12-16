@@ -7,7 +7,7 @@ import sys
 request = json.load(sys.stdin)
 target = request["session"]["target"]
 if target == "rust-pyo3":
-    reply = {"ok": {"units": ["textkit", "textkit-hidden"]}}
+    reply = {"ok": {"units": ["textkit", "textkit-extra"]}}
 else:
     reply = {"error": {
         "code": "unsupported_target",

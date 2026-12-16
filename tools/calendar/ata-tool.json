@@ -20,7 +20,9 @@
         "execution": "batch",
         "command": [
           "python3",
-          "../../drivers/python-function/driver.py"
+          {
+            "file": "python-function"
+          }
         ],
         "files": [
           "python-function",
@@ -67,7 +69,9 @@
         "execution": "batch",
         "command": [
           "python3",
-          "../../drivers/python-function/driver.py"
+          {
+            "file": "python-function"
+          }
         ],
         "files": [
           "python-function",
@@ -94,8 +98,8 @@
     }
   },
   "files": {
-    "python-function": "../../drivers/python-function/driver.py",
-    "default-codec": "../../drivers/python-function/codecs/default.py",
+    "python-function": "vendor/python-function/driver.py",
+    "default-codec": "vendor/python-function/codecs/default.py",
     "calendar-codec": "calendar_codec.py",
     "calendar-pool": "pools/calendar.jsonl"
   },

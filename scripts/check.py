@@ -14,6 +14,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CORE_CRATES = ["ata-types", "ata-kernel", "ata-compare", "ata-store-fs", "ata-orchestrator"]
@@ -23,7 +24,7 @@ CROSS_TARGETS = [
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
-PYTHON_SUITES = ["drivers/python-function/tests", "drivers/http-sequence/tests", "tools/codec-isolation-tests"]
+PYTHON_SUITES = ["examples/python-function/tests", "tools/codec-isolation-tests"]
 GO_MODULES = ["tools/textkit-go/driver", "crates/testkit/fixtures/textkit-go-target"]
 
 
@@ -56,6 +57,24 @@ def go_modules():
             sys.exit(f"check failed: gofmt {module}: {unformatted.split()}")
         run("go", "-C", module, "vet", "./...")
         run("go", "-C", module, "test", "./...")
+
+    build_module = "tools/textkit-go/build"
+    print(f"+ gofmt -l {build_module}", flush=True)
+    unformatted = subprocess.check_output(["gofmt", "-l", "."], cwd=ROOT / build_module, text=True)
+    if unformatted.strip():
+        sys.exit(f"check failed: gofmt {build_module}: {unformatted.split()}")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = pathlib.Path(tmp) / "go.work"
+        uses = "".join(
+            f"\t{json.dumps((ROOT / module).as_posix())}\n"
+            for module in [build_module, *GO_MODULES]
+        )
+        work.write_text(f"go 1.22\n\nuse (\n{uses})\n", encoding="utf-8")
+        argv = ("go", "-C", build_module, "vet", "./...")
+        print("+", " ".join(argv), flush=True)
+        env = {**os.environ, "GOWORK": str(work), "GOTOOLCHAIN": "local", "GOFLAGS": ""}
+        if subprocess.run(argv, cwd=ROOT, env=env).returncode != 0:
+            sys.exit(f"check failed: {' '.join(argv)}")
 
 
 def spec_index():

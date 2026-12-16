@@ -7,7 +7,7 @@ import sys
 request = json.load(sys.stdin)
 target = request["session"]["target"]
 if target == "go":
-    reply = {"ok": {"units": ["textkit", "textkit-hidden"]}}
+    reply = {"ok": {"units": ["textkit", "textkit-extra"]}}
 else:
     reply = {"error": {
         "code": "unsupported_target",

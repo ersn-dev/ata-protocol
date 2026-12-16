@@ -56,7 +56,7 @@ fn copy_tree(source: &Path, dest: &Path) {
 
 /// A project holding the frozen textkit original under `src/textkit`.
 fn original_project(root: &Path) {
-    let original = checkout().join("drivers/python-function/tests/fixtures/textkit/src/textkit");
+    let original = checkout().join("examples/python-function/tests/fixtures/textkit/src/textkit");
     copy_files(&original, &root.join("src/textkit"), &ORIGINAL_FILES);
     fs::create_dir_all(root.join("migrated")).unwrap();
 }
@@ -100,20 +100,12 @@ fn textkit_go_original_revision_is_invariant_to_target_combination_compare() {
     // Clone the tool directory and flip targets.go.sources.python.compare.
     let copy_dir = temp.path().join("tools").join(GO_TOOL);
     copy_tree(&checkout().join("tools").join(GO_TOOL), &copy_dir);
-    copy_tree(
-        &checkout().join("drivers/python-function"),
-        &temp.path().join("drivers/python-function"),
-    );
-    copy_tree(
-        &checkout().join("tools/textkit-pyo3/pools"),
-        &temp.path().join("tools/textkit-pyo3/pools"),
-    );
     let copied_manifest = copy_dir.join(MANIFEST_FILE);
     let mut parsed = parse_strict(&fs::read_to_string(&copied_manifest).unwrap()).unwrap();
     parsed["targets"]["go"]["sources"]["python"]["compare"]["messages"] = json!(true);
     fs::write(&copied_manifest, canonical_json(&parsed).unwrap()).unwrap();
 
-    for id in ["textkit", "textkit-hidden"] {
+    for id in ["textkit", "textkit-extra"] {
         assert_eq!(
             original_rev(&manifest_path, id),
             original_rev(&copied_manifest, id),
@@ -141,15 +133,6 @@ impl Install {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let source_tools = checkout().join("tools");
-        let driver = "drivers/python-function";
-        let driver_source = checkout().join(driver);
-        let driver_target = temp.path().join(driver);
-        copy_files(&driver_source, &driver_target, &["driver.py"]);
-        copy_files(
-            &driver_source.join("codecs"),
-            &driver_target.join("codecs"),
-            &["default.py", "rust_anything.py"],
-        );
 
         let pool =
             fs::read_to_string(source_tools.join("textkit-pyo3/pools/textkit.jsonl")).unwrap();
@@ -180,6 +163,10 @@ impl Install {
                 &installed,
                 &["discover.py", "prepare.py"],
             );
+            copy_tree(
+                &source_tools.join(tool).join("vendor"),
+                &installed.join("vendor"),
+            );
             if tool == GO_TOOL {
                 copy_files(&source_tools.join(tool), &installed, &["codec.py"]);
                 for module in ["build", "driver"] {
@@ -195,7 +182,7 @@ impl Install {
             )
             .unwrap();
             manifest["files"]["textkit-pool"] = json!("small.jsonl");
-            manifest["files"]["textkit-hidden-pool"] = json!("small.jsonl");
+            manifest["files"]["textkit-extra-pool"] = json!("small.jsonl");
             fs::write(
                 installed.join(MANIFEST_FILE),
                 canonical_json(&manifest).unwrap(),
@@ -241,7 +228,7 @@ impl Install {
             .into_iter()
             .map(|u| u.id)
             .collect();
-        assert_eq!(discovered, ["textkit", "textkit-hidden"]);
+        assert_eq!(discovered, ["textkit", "textkit-extra"]);
         runtime.api().record(RecordRequest { units: None }).unwrap();
         (runtime, workspace)
     }
@@ -291,7 +278,7 @@ fn textkit_go_target_gates_without_approvals_and_catches_wrong_error_kind() {
     assert!(mismatched.is_empty(), "{mismatched:?}");
     assert_eq!(compare.comparison.points.len(), rows);
 
-    for id in ["textkit", "textkit-hidden"] {
+    for id in ["textkit", "textkit-extra"] {
         let gated = go.api().gate(unit(id)).unwrap();
         assert!(gated.event.passed, "{id}: {:?}", gated.event.reasons);
         assert_eq!(gated.event.contract_digest, None);

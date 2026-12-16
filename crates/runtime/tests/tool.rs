@@ -46,7 +46,7 @@ impl Fixture {
         let tools = temp.path().join("tools");
         let workspace = root.join("migrated");
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let original = checkout.join("drivers/python-function/tests/fixtures/textkit/src/textkit");
+        let original = checkout.join("examples/python-function/tests/fixtures/textkit/src/textkit");
         let source_tool = checkout.join("tools").join(TOOL);
         copy_files(&original, &root.join("src/textkit"), &ORIGINAL_FILES);
         fs::create_dir_all(&workspace).unwrap();
@@ -64,13 +64,12 @@ impl Fixture {
     fn install_tool(&self, python_target: bool) {
         let tool = self.tools.join(TOOL);
         copy_files(&self.source_tool, &tool, &["discover.py", "prepare.py"]);
-        let driver = "drivers/python-function";
-        let driver_source = self.source_tool.join("../..").join(driver);
-        let driver_target = self._temp.path().join(driver);
-        copy_files(&driver_source, &driver_target, &["driver.py"]);
+        let vendor_source = self.source_tool.join("vendor/python-function");
+        let vendor_target = tool.join("vendor/python-function");
+        copy_files(&vendor_source, &vendor_target, &["driver.py"]);
         copy_files(
-            &driver_source.join("codecs"),
-            &driver_target.join("codecs"),
+            &vendor_source.join("codecs"),
+            &vendor_target.join("codecs"),
             &["default.py", "rust_anything.py"],
         );
         let mut manifest =
@@ -86,7 +85,7 @@ impl Fixture {
             .join("\n");
         fs::write(tool.join("small.jsonl"), small).unwrap();
         manifest["files"]["textkit-pool"] = json!("small.jsonl");
-        manifest["files"]["textkit-hidden-pool"] = json!("small.jsonl");
+        manifest["files"]["textkit-extra-pool"] = json!("small.jsonl");
         if python_target {
             // Exercise the actual tool's discovery and real driver with the standard
             // value codec, not an imitation of the native target or a runner fallback.
@@ -186,7 +185,7 @@ print(json.dumps({'ok': {'artifacts': {
             .into_iter()
             .map(|u| u.id)
             .collect();
-        assert_eq!(units, ["textkit", "textkit-hidden"]);
+        assert_eq!(units, ["textkit", "textkit-extra"]);
         runtime.api().record(RecordRequest { units: None }).unwrap();
         let baseline = runtime.api().baseline(unit("textkit")).unwrap();
         assert_eq!(baseline.observations.len(), 3);
@@ -206,7 +205,7 @@ print(json.dumps({'ok': {'artifacts': {
                 .collect::<Vec<_>>(),
             [Status::Match; 3]
         );
-        for id in ["textkit", "textkit-hidden"] {
+        for id in ["textkit", "textkit-extra"] {
             let event = runtime.api().gate(unit(id)).unwrap().event;
             assert!(event.passed, "{id}: {:?}", event.reasons);
             assert_eq!(event.counts["match"], 3);
