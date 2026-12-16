@@ -170,7 +170,7 @@ fn ad_hoc_tool_with_default_operations_and_a_build_step_gates() {
     );
 
     // Nothing to build from yet: the default prepare reports the failed build step.
-    let refused = session.json(&["files", "inc"], 2);
+    let refused = session.json(&["show", "files", "inc"], 2);
     assert!(
         refused["message"]
             .as_str()
@@ -185,7 +185,7 @@ fn ad_hoc_tool_with_default_operations_and_a_build_step_gates() {
         INC_PROGRAM.replace("n + 1", "n + 2"),
     )
     .unwrap();
-    let files = session.json(&["files", "inc"], 0);
+    let files = session.json(&["show", "files", "inc"], 0);
     assert_eq!(files["files"], parse_strict(r#"["subject.py"]"#).unwrap());
     assert_eq!(session.json(&["gate", "inc"], 1)["event"]["passed"], false);
 
@@ -217,7 +217,7 @@ fn repository_tool_without_operation_scripts_gates() {
     );
 
     // An unstaged target module cannot be bound.
-    let refused = session.json(&["files", "calendar"], 2);
+    let refused = session.json(&["show", "files", "calendar"], 2);
     assert!(
         refused["message"].as_str().unwrap().contains("workdays.py"),
         "{refused}"
@@ -230,7 +230,7 @@ fn repository_tool_without_operation_scripts_gates() {
     )
     .unwrap();
     assert_eq!(
-        session.json(&["files", "calendar"], 0)["files"],
+        session.json(&["show", "files", "calendar"], 0)["files"],
         parse_strict(r#"["python/workdays.py"]"#).unwrap()
     );
     assert_eq!(

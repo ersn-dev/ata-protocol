@@ -442,7 +442,7 @@ sys.stdout.write(json.dumps(out) + '\\n')
     harness.json(&["--authority", auth, "record", "inc"], 0);
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
-    let checkers = harness.json(&["--authority", auth, "checkers"], 0);
+    let checkers = harness.json(&["--authority", auth, "show", "checkers"], 0);
     let checker_digest = checkers["checkers"][0]["digest"]
         .as_str()
         .unwrap()

@@ -71,6 +71,7 @@
     },
     {
       "argv": [
+        "show",
         "files",
         "inc",
         "--json"

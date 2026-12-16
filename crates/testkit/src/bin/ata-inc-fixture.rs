@@ -28,7 +28,7 @@ fn checkpoint() -> Result<(), Box<dyn Error>> {
         &["init", "--tool", "inc-fixture", "--workspace", "migrated"][..],
         &["discover"],
         &["record", "inc"],
-        &["files", "inc"],
+        &["show", "files", "inc"],
     ] {
         let status = Command::new(&ata)
             .arg("--project")
