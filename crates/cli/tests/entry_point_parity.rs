@@ -272,7 +272,7 @@ fn cli_mcp_and_orchestrator_record_and_gate_parity() {
     let cli_confidence = cli_fixture.ata_json(&["confidence", "inc"], 0);
     let cli_outcome = extract_outcome(&cli_confidence, "CLI");
 
-    // 2. MCP entry point (`ata-mcp` over stdio: `ata_discover` -> `ata_record` -> `ata_gate`)
+    // 2. MCP entry point (`ata-mcp` over stdio: `ata_record` [auto-discover + auto-seal] -> `ata_gate`)
     let mcp_fixture = ParityFixture::new();
     mcp_fixture.init();
     let mut mcp = McpClient::spawn(&mcp_fixture);
@@ -285,8 +285,6 @@ fn cli_mcp_and_orchestrator_record_and_gate_parity() {
         }),
     );
     assert_eq!(init_reply["result"]["protocolVersion"], "2025-06-18");
-    let mcp_discover = mcp.call_tool("ata_discover", json!({}));
-    assert_eq!(mcp_discover["units"][0]["id"], "inc");
     let mcp_record = mcp.call_tool("ata_record", json!({}));
     assert_eq!(mcp_record["recorded"][0]["unit"], "inc");
     mcp_fixture.write_target();

@@ -141,15 +141,19 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             no_seal,
         } => {
             let mut runtime = ata_runtime::open_with_authority(project, authority)?;
-            let status = runtime.api().status(StatusRequest { unit: None })?;
-            if status.units.is_empty() {
-                let discovered = runtime.api().discover()?;
-                if !json {
-                    println!("Discovered {} units", discovered.units.len());
-                }
-            }
             let units = (!units.is_empty()).then_some(units);
-            let response = runtime.api().record(RecordRequest { units })?;
+            let effective_seal_count = if no_seal { 0 } else { seal_count };
+            let run = runtime.record_with_options(
+                RecordRequest { units },
+                ata_runtime::RecordOptions {
+                    seal_count: effective_seal_count,
+                    seal_budget: ata_runtime::DEFAULT_SEAL_BUDGET,
+                },
+            )?;
+            if !json && let Some(count) = run.auto_discovered {
+                println!("Discovered {count} units");
+            }
+            let response = run.response;
             output.emit(
                 || response::record(&response),
                 || {
@@ -165,27 +169,19 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     }
                 },
             );
-            if !no_seal && seal_count > 0 {
-                for entry in &response.recorded {
-                    match runtime.seal_unit(
-                        &entry.unit,
-                        seal_count,
-                        None,
-                        ata_runtime::DEFAULT_SEAL_BUDGET,
-                    ) {
-                        Ok(report) => {
-                            if !json {
-                                show_seal_summary(&report, seal_count);
-                            }
+            for (unit, seal_result) in &run.seals {
+                match seal_result {
+                    Ok(report) => {
+                        if !json {
+                            show_seal_summary(report, effective_seal_count);
                         }
-                        Err(err) => {
-                            if !json {
-                                eprintln!(
-                                    "  {:?}: sealing skipped ({})",
-                                    entry.unit,
-                                    err.message.escape_debug()
-                                );
-                            }
+                    }
+                    Err(err) => {
+                        if !json {
+                            eprintln!(
+                                "  {unit:?}: sealing skipped ({})",
+                                err.message.escape_debug()
+                            );
                         }
                     }
                 }
