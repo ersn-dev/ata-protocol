@@ -219,6 +219,7 @@ impl Install {
             tool_roots: vec![self.tools.clone()],
             allow_direct: false,
             key_dir: Some(self.keys.join(project)),
+            authority_dir: None,
         };
         let mut runtime = init_with_config(
             root,

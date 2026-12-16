@@ -93,10 +93,21 @@ fn locked() -> ApiError {
     error(ErrorCode::Locked, "project is locked")
 }
 
+/// How the local authority directory and enrollment scope are resolved.
+#[derive(Clone)]
+enum Authority {
+    /// `$XDG_DATA_HOME/ata` (or `~/.local/share/ata`), keyed by `digest(canonical_root)`.
+    DefaultXdg,
+    /// Custom directory, keyed by `digest(canonical_root)`.
+    KeyDir(PathBuf),
+    /// Custom directory, keyed by `session.project_id` (path-independent).
+    ByProject(PathBuf),
+}
+
 /// Filesystem implementation of the state store for one project root.
 pub struct FsStore {
     root: PathBuf,
-    key_dir: Option<PathBuf>,
+    authority: Authority,
 }
 
 impl FsStore {
@@ -108,15 +119,28 @@ impl FsStore {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
-            key_dir: None,
+            authority: Authority::DefaultXdg,
         }
     }
 
-    /// Override the private key directory. Pins live under `.heads` in that directory.
+    /// Override the private key directory. Pins live under `.heads` in that directory,
+    /// keyed by the canonical checkout path.
     pub fn with_key_dir(root: PathBuf, key_dir: PathBuf) -> Self {
         Self {
             root,
-            key_dir: Some(key_dir),
+            authority: Authority::KeyDir(key_dir),
+        }
+    }
+
+    /// Use an explicit authority directory whose entries are keyed by `session.project_id`
+    /// rather than the canonical checkout path.
+    ///
+    /// Keys live directly under `authority_dir`, with `.heads`, `.sessions`, and `.private`
+    /// subdirectories matching [`FsStore::with_key_dir`].
+    pub fn with_authority_dir(root: PathBuf, authority_dir: PathBuf) -> Self {
+        Self {
+            root,
+            authority: Authority::ByProject(authority_dir),
         }
     }
 
@@ -133,7 +157,7 @@ impl FsStore {
         Ok(Transaction {
             dir,
             canonical_root: root,
-            key_dir: self.key_dir.clone(),
+            authority: self.authority.clone(),
             snapshot: None,
             _lock: lock,
             #[cfg(test)]
@@ -148,8 +172,7 @@ impl Store for FsStore {
             .root
             .canonicalize()
             .map_err(|err| io_error(&self.root, err))?;
-        let local = local_paths_for(&root, self.key_dir.as_deref())?;
-        read_verified_session(&root.join(".ata"), &local)
+        read_verified_session_for(&root, &root.join(".ata"), &self.authority)
     }
 
     fn lock(&self) -> Result<Box<dyn StoreTransaction>, ApiError> {
@@ -160,7 +183,7 @@ impl Store for FsStore {
 struct Transaction {
     dir: PathBuf,
     canonical_root: PathBuf,
-    key_dir: Option<PathBuf>,
+    authority: Authority,
     snapshot: Option<Snapshot>,
     _lock: ProjectLock,
     #[cfg(test)]
@@ -187,7 +210,7 @@ struct LocalPaths {
 
 impl StoreTransaction for Transaction {
     fn session(&self) -> Result<Option<Session>, ApiError> {
-        read_verified_session(&self.dir, &self.local_paths()?)
+        read_verified_session_for(&self.canonical_root, &self.dir, &self.authority)
     }
 
     fn initialize(&mut self, config: SessionConfig) -> Result<Session, ApiError> {
@@ -197,7 +220,6 @@ impl StoreTransaction for Transaction {
                 "session already exists",
             ));
         }
-        let local = self.local_paths()?;
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: random_hex::<16>()?,
@@ -211,10 +233,23 @@ impl StoreTransaction for Transaction {
         let text = session.to_canonical();
         text.parse::<Session>()
             .map_err(|err| error(ErrorCode::InvalidRequest, err.message))?;
+        let local = self.local_paths_for_session(&session)?;
         if read_bytes(&self.dir.join("log.jsonl"))?.is_some_and(|bytes| !bytes.is_empty()) {
             return Err(error(
                 ErrorCode::InvalidStateFile,
                 "history exists without a session",
+            ));
+        }
+        if read_bytes(&local.key)?.is_some()
+            || read_bytes(&local.head)?.is_some()
+            || read_bytes(&local.session)?.is_some()
+        {
+            return Err(error(
+                ErrorCode::InvalidStateFile,
+                format!(
+                    "local authority enrollment {} already exists",
+                    local.enrollment
+                ),
             ));
         }
         enroll(&local.key)?;
@@ -260,7 +295,7 @@ impl StoreTransaction for Transaction {
             .session()?
             .ok_or_else(|| error(ErrorCode::NoSession, "initialize a session first"))?;
         let session_digest = digest(session.to_canonical());
-        let local = self.local_paths()?;
+        let local = self.local_paths_for_session(&session)?;
         let original_pin: Option<Head> = read_string(&local.head)?
             .map(|text| parse_at(&local.head, &text))
             .transpose()?;
@@ -366,14 +401,27 @@ impl StoreTransaction for Transaction {
     }
 
     fn put_private(&mut self, key: String, content: String) -> Result<(), ApiError> {
-        let path = self.private_path(&key)?;
+        validate_private_key(&key)?;
+        let path = self.local_paths()?.private.join(&key);
         state_path(&path, false)?;
         atomic_write(&path, content.as_bytes(), true)
     }
 
     fn get_private(&self, key: String) -> Result<Option<String>, ApiError> {
-        let path = self.private_path(&key)?;
-        read_string(&path)
+        validate_private_key(&key)?;
+        let dirs = resolve_authority_dirs(&self.canonical_root, &self.authority)?;
+        let local = match &self.authority {
+            Authority::DefaultXdg | Authority::KeyDir(_) => {
+                dirs.scoped(&root_scope(&self.canonical_root))
+            }
+            Authority::ByProject(_) => {
+                let Some(session) = self.session()? else {
+                    return Ok(None);
+                };
+                dirs.scoped(&session.project_id)
+            }
+        };
+        read_string(&local.private.join(&key))
     }
 }
 
@@ -388,18 +436,29 @@ impl Transaction {
             .expect("loaded history establishes a snapshot"))
     }
 
-    fn local_paths(&self) -> Result<LocalPaths, ApiError> {
-        local_paths_for(&self.canonical_root, self.key_dir.as_deref())
+    fn local_paths_for_session(&self, session: &Session) -> Result<LocalPaths, ApiError> {
+        let dirs = resolve_authority_dirs(&self.canonical_root, &self.authority)?;
+        Ok(match &self.authority {
+            Authority::DefaultXdg | Authority::KeyDir(_) => {
+                dirs.scoped(&root_scope(&self.canonical_root))
+            }
+            Authority::ByProject(_) => dirs.scoped(&session.project_id),
+        })
     }
 
-    fn private_path(&self, key: &str) -> Result<PathBuf, ApiError> {
-        if !ata_types::scenario::is_name(key) {
-            return Err(error(
-                ErrorCode::InvalidRequest,
-                format!("invalid private artifact key {key:?}"),
-            ));
+    fn local_paths(&self) -> Result<LocalPaths, ApiError> {
+        let dirs = resolve_authority_dirs(&self.canonical_root, &self.authority)?;
+        match &self.authority {
+            Authority::DefaultXdg | Authority::KeyDir(_) => {
+                Ok(dirs.scoped(&root_scope(&self.canonical_root)))
+            }
+            Authority::ByProject(_) => {
+                let session = self
+                    .session()?
+                    .ok_or_else(|| error(ErrorCode::NoSession, "initialize a session first"))?;
+                Ok(dirs.scoped(&session.project_id))
+            }
         }
-        Ok(self.local_paths()?.private.join(key))
     }
 
     fn object_path(&self, expected: &str) -> Result<PathBuf, ApiError> {
@@ -498,49 +557,87 @@ impl Transaction {
     }
 }
 
-fn local_paths_for(canonical_root: &Path, key_dir: Option<&Path>) -> Result<LocalPaths, ApiError> {
-    let (authority, keys, heads, sessions, private_root) = if let Some(keys) = key_dir {
-        (
-            keys.to_path_buf(),
-            keys.to_path_buf(),
-            keys.join(".heads"),
-            keys.join(".sessions"),
-            keys.join(".private"),
-        )
-    } else {
-        let data = env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| env::home_dir().map(|path| path.join(".local/share")))
-            .ok_or_else(|| {
-                error(
-                    ErrorCode::StorageFailure,
-                    "no user data directory for signing authority",
-                )
-            })?
-            .join("ata");
-        (
-            data.clone(),
-            data.join("keys"),
-            data.join("heads"),
-            data.join("sessions"),
-            data.join("private"),
-        )
-    };
-    ensure_outside_checkout(&authority, canonical_root)?;
-    let path_hash = digest(canonical_root.as_os_str().as_encoded_bytes());
-    let scope = &path_hash[7..];
-    Ok(LocalPaths {
-        key: keys.join(scope),
-        head: heads.join(scope),
-        session: sessions.join(scope),
-        private: private_root.join(scope),
-        enrollment: scope.to_owned(),
-    })
+struct ByProjects {
+    keys: PathBuf,
+    heads: PathBuf,
+    sessions: PathBuf,
+    private_root: PathBuf,
 }
 
-fn read_verified_session(dir: &Path, local: &LocalPaths) -> Result<Option<Session>, ApiError> {
-    let pinned_session = read_session_pin(&local.session)?;
+impl ByProjects {
+    fn scoped(&self, scope: &str) -> LocalPaths {
+        LocalPaths {
+            key: self.keys.join(scope),
+            head: self.heads.join(scope),
+            session: self.sessions.join(scope),
+            private: self.private_root.join(scope),
+            enrollment: scope.to_owned(),
+        }
+    }
+}
+
+fn validate_private_key(key: &str) -> Result<(), ApiError> {
+    if !ata_types::scenario::is_name(key) {
+        return Err(error(
+            ErrorCode::InvalidRequest,
+            format!("invalid private artifact key {key:?}"),
+        ));
+    }
+    Ok(())
+}
+
+fn root_scope(canonical_root: &Path) -> String {
+    let path_hash = digest(canonical_root.as_os_str().as_encoded_bytes());
+    path_hash[7..].to_owned()
+}
+
+fn resolve_authority_dirs(
+    canonical_root: &Path,
+    authority: &Authority,
+) -> Result<ByProjects, ApiError> {
+    let (base, dirs) = match authority {
+        Authority::KeyDir(dir) | Authority::ByProject(dir) => (
+            dir.clone(),
+            ByProjects {
+                keys: dir.clone(),
+                heads: dir.join(".heads"),
+                sessions: dir.join(".sessions"),
+                private_root: dir.join(".private"),
+            },
+        ),
+        Authority::DefaultXdg => {
+            let data = env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .or_else(|| env::home_dir().map(|path| path.join(".local/share")))
+                .ok_or_else(|| {
+                    error(
+                        ErrorCode::StorageFailure,
+                        "no user data directory for signing authority",
+                    )
+                })?
+                .join("ata");
+            (
+                data.clone(),
+                ByProjects {
+                    keys: data.join("keys"),
+                    heads: data.join("heads"),
+                    sessions: data.join("sessions"),
+                    private_root: data.join("private"),
+                },
+            )
+        }
+    };
+    ensure_outside_checkout(&base, canonical_root)?;
+    Ok(dirs)
+}
+
+fn read_verified_session_for(
+    canonical_root: &Path,
+    dir: &Path,
+    authority: &Authority,
+) -> Result<Option<Session>, ApiError> {
+    let dirs = resolve_authority_dirs(canonical_root, authority)?;
     let path = dir.join("session.json");
     let session: Option<Session> = if state_path(dir, true)? {
         read_string(&path)?
@@ -549,19 +646,40 @@ fn read_verified_session(dir: &Path, local: &LocalPaths) -> Result<Option<Sessio
     } else {
         None
     };
+    match authority {
+        Authority::DefaultXdg | Authority::KeyDir(_) => {
+            let local = dirs.scoped(&root_scope(canonical_root));
+            verify_session_against_local(&path, session, &local)
+        }
+        Authority::ByProject(_) => {
+            let Some(session) = session else {
+                return Ok(None);
+            };
+            let local = dirs.scoped(&session.project_id);
+            verify_session_against_local(&path, Some(session), &local)
+        }
+    }
+}
+
+fn verify_session_against_local(
+    path: &Path,
+    session: Option<Session>,
+    local: &LocalPaths,
+) -> Result<Option<Session>, ApiError> {
+    let pinned_session = read_session_pin(&local.session)?;
     match (&session, pinned_session) {
         (Some(session), Some(expected)) => {
             if digest(session.to_canonical()) != expected {
                 return Err(invalid_at(
-                    &path,
+                    path,
                     "session digest does not match local enrollment pin",
                 ));
             }
         }
-        (None, Some(_)) => return Err(missing_session(&path, local)),
+        (None, Some(_)) => return Err(missing_session(path, local)),
         (None, None) => {
             if read_bytes(&local.key)?.is_some() || read_bytes(&local.head)?.is_some() {
-                return Err(missing_session(&path, local));
+                return Err(missing_session(path, local));
             }
         }
         (Some(_), None) => {}

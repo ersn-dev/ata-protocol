@@ -74,7 +74,10 @@ pub struct RuntimeConfig {
     /// Also accept direct `<root>/ata-tool.json` entries (as `ATA_TOOL_PATH` does).
     pub allow_direct: bool,
     /// Optional local authority key directory for `FsStore` (`None` uses the default XDG/HOME lookup).
+    /// Keyed by canonical checkout path (for local tests and path-bound overrides).
     pub key_dir: Option<PathBuf>,
+    /// Optional portable authority directory (`--authority` / `ATA_AUTHORITY_DIR`), keyed by `session.project_id`.
+    pub authority_dir: Option<PathBuf>,
 }
 
 impl RuntimeConfig {
@@ -86,6 +89,7 @@ impl RuntimeConfig {
             tool_roots,
             allow_direct,
             key_dir: None,
+            authority_dir: None,
         }
     }
 }
@@ -576,7 +580,7 @@ pub fn open_agent_with_authority(
 ) -> Result<AgentRuntime, ApiError> {
     let mut config = RuntimeConfig::from_env();
     if let Some(dir) = authority {
-        config.key_dir = Some(dir);
+        config.authority_dir = Some(dir);
     }
     open_agent_with_config(project, config)
 }
@@ -794,7 +798,7 @@ pub fn init_with_authority(
 ) -> Result<Runtime, ApiError> {
     let mut config = RuntimeConfig::from_env();
     if let Some(dir) = authority {
-        config.key_dir = Some(dir);
+        config.authority_dir = Some(dir);
     }
     init_with_config(project, options, config)
 }
@@ -807,7 +811,7 @@ pub fn open_with_authority(
 ) -> Result<Runtime, ApiError> {
     let mut config = RuntimeConfig::from_env();
     if let Some(dir) = authority {
-        config.key_dir = Some(dir);
+        config.authority_dir = Some(dir);
     }
     open_with_config(project, config)
 }
@@ -839,13 +843,16 @@ pub fn open_with_config(project: PathBuf, config: RuntimeConfig) -> Result<Runti
 }
 
 fn store_for(root: PathBuf, config: &RuntimeConfig) -> FsStore {
-    let key_dir = config.key_dir.clone().or_else(|| {
+    let authority_dir = config.authority_dir.clone().or_else(|| {
         env::var_os(AUTHORITY_ENV)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     });
-    match key_dir {
-        Some(dir) => FsStore::with_key_dir(root, dir),
+    if let Some(dir) = authority_dir {
+        return FsStore::with_authority_dir(root, dir);
+    }
+    match &config.key_dir {
+        Some(dir) => FsStore::with_key_dir(root, dir.clone()),
         None => FsStore::new(root),
     }
 }

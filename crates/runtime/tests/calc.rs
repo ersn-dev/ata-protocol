@@ -119,6 +119,7 @@ impl Fixture {
             tool_roots: vec![self.tools.clone()],
             allow_direct: false,
             key_dir: Some(self.key.clone()),
+            authority_dir: None,
         }
     }
 

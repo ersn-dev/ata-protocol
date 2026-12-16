@@ -166,6 +166,8 @@ fn run_build(build: &Json, workspace: &Path) -> Result<(), Refusal> {
     let status = Command::new(program)
         .args(arguments)
         .current_dir(workspace)
+        .env_remove("ATA_AUTHORITY_DIR")
+        .env_remove("XDG_DATA_HOME")
         .stdin(Stdio::null())
         .stdout(Stdio::from(io::stderr()))
         .status()
