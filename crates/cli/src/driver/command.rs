@@ -260,14 +260,13 @@ impl Driver {
             .map(Path::new)
             .filter(|root| root.is_absolute() && root.is_dir())
             .ok_or_else(|| Rpc::params("root must be an absolute directory"))?;
+        let _ = root;
         let slots = params
             .get("slots")
             .and_then(Json::as_object)
             .ok_or_else(|| Rpc::params("slots must be an object"))?;
-        if !params.get("bindings").is_some_and(Json::is_object) {
-            return Err(Rpc::params("bindings must be an object"));
-        }
-        let config = Config::read(slots, root).map_err(Rpc::params)?;
+        let bindings = Bindings::read(params.get("bindings")).map_err(Rpc::params)?;
+        let config = Config::read(slots, &bindings).map_err(Rpc::params)?;
         let sequence = protocol == SEQUENCE;
         self.session = Some(Session {
             config,
@@ -431,6 +430,56 @@ impl Session {
     }
 }
 
+/// The validated `bindings` object passed to `initialize`.
+#[derive(Debug)]
+struct Bindings {
+    files: BTreeMap<String, PathBuf>,
+    artifacts: BTreeMap<String, PathBuf>,
+}
+
+impl Bindings {
+    fn read(bindings: Option<&Json>) -> Result<Self, String> {
+        let bindings = bindings
+            .and_then(Json::as_object)
+            .ok_or("bindings must be an object")?;
+        if bindings.len() != 3
+            || !bindings.contains_key("files")
+            || !bindings.contains_key("lock_files")
+            || !bindings.contains_key("artifacts")
+        {
+            return Err("bindings must be exactly {files, lock_files, artifacts}".into());
+        }
+        let read_map = |section: &str| -> Result<BTreeMap<String, PathBuf>, String> {
+            let entries = bindings[section]
+                .as_object()
+                .ok_or_else(|| format!("bindings.{section} must be an object"))?;
+            let mut out = BTreeMap::new();
+            for (key, value) in entries {
+                if !is_name(key) {
+                    return Err(format!(
+                        "bindings.{section} key {key:?} is not a valid binding name"
+                    ));
+                }
+                let path = value
+                    .as_str()
+                    .filter(|path| !path.is_empty() && !path.contains('\0'))
+                    .ok_or_else(|| {
+                        format!("bindings.{section}.{key} must be a nonempty UTF-8 path string")
+                    })?;
+                if !Path::new(path).is_absolute() {
+                    return Err(format!("bindings.{section}.{key} must be an absolute path"));
+                }
+                out.insert(key.clone(), PathBuf::from(path));
+            }
+            Ok(out)
+        };
+        let files = read_map("files")?;
+        let _lock_files = read_map("lock_files")?;
+        let artifacts = read_map("artifacts")?;
+        Ok(Self { files, artifacts })
+    }
+}
+
 /// The driver's slots, read once at `initialize`.
 #[derive(Debug)]
 struct Config {
@@ -442,7 +491,7 @@ struct Config {
 }
 
 impl Config {
-    fn read(slots: &Map<String, Json>, root: &Path) -> Result<Self, String> {
+    fn read(slots: &Map<String, Json>, bindings: &Bindings) -> Result<Self, String> {
         for key in slots.keys() {
             if !SLOTS.contains(&key.as_str()) && !is_extension(key) {
                 return Err(format!("unknown slot {key:?}"));
@@ -456,16 +505,25 @@ impl Config {
         let executable = match &program[0] {
             Json::String(name) if name.contains(['/', '\\']) => {
                 return Err(format!(
-                    "program executable {name:?} is a path: name it as {{\"path\": …}}"
+                    "program executable {name:?} is a path: name it as {{\"file\": …}} or {{\"artifact\": …}}"
                 ));
             }
             Json::String(name) if name.is_empty() || name.contains('\0') => {
-                return Err("program executable must be a bare name or a path".into());
+                return Err("program executable must be a bare name or a binding reference".into());
             }
             Json::String(name) => {
                 ata_host::search_path(name, &env::var_os("PATH").unwrap_or_default())?
             }
-            element => PathBuf::from(program_path(element, root)?),
+            element => {
+                let path = program_binding(element, bindings)?;
+                #[cfg(windows)]
+                if !path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("com")
+                }) {
+                    return Err("program executable on Windows must end in .exe or .com".into());
+                }
+                path
+            }
         };
         if executable
             .extension()
@@ -480,7 +538,7 @@ impl Config {
                     Err("program arguments cannot contain NUL".to_owned())
                 }
                 Json::String(text) => Ok(OsString::from(text)),
-                element => program_path(element, root),
+                element => program_binding(element, bindings).map(PathBuf::into_os_string),
             })
             .collect::<Result<_, _>>()?;
         let env = match slots.get("env") {
@@ -794,22 +852,37 @@ fn supported_points(points: &[(String, Vec<String>)]) -> Result<(), Fault> {
         .try_for_each(|(_, components)| supported(components))
 }
 
-/// A `{"path": "<portable relative path>"}` program element: an existing file under `root`.
-fn program_path(element: &Json, root: &Path) -> Result<OsString, String> {
-    let path = element
+/// A `{"file": "<key>"}` or `{"artifact": "<key>"}` program element: an existing file in
+/// `bindings.files` or `bindings.artifacts`.
+fn program_binding(element: &Json, bindings: &Bindings) -> Result<PathBuf, String> {
+    let shape = || "program elements must be strings, {\"file\": …}, or {\"artifact\": …}".into();
+    let object = element
         .as_object()
         .filter(|object| object.len() == 1)
-        .and_then(|object| object.get("path")?.as_str())
-        .ok_or("program elements must be strings or {\"path\": …}")?;
-    let relative = ata_host::portable_path(path)
-        .map_err(|_| format!("program path {path:?} is not a portable relative path"))?;
-    let resolved = root.join(relative);
+        .ok_or_else(shape)?;
+    let (kind, value) = object.iter().next().ok_or_else(shape)?;
+    let key = value
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .ok_or_else(shape)?;
+    let resolved = match kind.as_str() {
+        "file" => bindings
+            .files
+            .get(key)
+            .ok_or_else(|| format!("unknown file binding {key:?}"))?,
+        "artifact" => bindings
+            .artifacts
+            .get(key)
+            .ok_or_else(|| format!("unknown artifact binding {key:?}"))?,
+        _ => return Err(shape()),
+    };
     if !resolved.is_file() {
         return Err(format!(
-            "program path {path:?} is not a file under the driver root"
+            "program {kind} binding {key:?} is not a file: {}",
+            resolved.display()
         ));
     }
-    Ok(resolved.into_os_string())
+    Ok(resolved.clone())
 }
 
 fn variable(name: &str, value: &str) -> Result<(), String> {

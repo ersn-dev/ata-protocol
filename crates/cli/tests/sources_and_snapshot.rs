@@ -28,15 +28,31 @@ fn pool(arg: &str) -> String {
     text
 }
 
-fn driver(program: &str) -> Value {
+fn source_driver(file_key: &str) -> Value {
     json!({
         "name": "command",
         "version": "0.1.0",
         "execution": "batch",
         "command": ["ata", "driver", "command"],
         "files": [],
+        "inputs": {"files": [file_key]},
         "slots": {
-            "program": ["python3", {"path": program}],
+            "program": ["python3", {"file": file_key}],
+            "observations": ["stdout", "exit_code"],
+        },
+    })
+}
+
+fn target_driver(artifact_key: &str) -> Value {
+    json!({
+        "name": "command",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": ["ata", "driver", "command"],
+        "files": [],
+        "inputs": {"artifacts": [artifact_key]},
+        "slots": {
+            "program": ["python3", {"artifact": artifact_key}],
             "observations": ["stdout", "exit_code"],
         },
     })
@@ -95,8 +111,8 @@ fn write_multi_source_project(root: &Path) {
             "discover": {"mode": "default", "command": ["ata", "operation", "discover"]},
         },
         "sources": {
-            "py-a": {"driver": driver("src/a.py")},
-            "py-b": {"driver": driver("src/b.py")},
+            "py-a": {"driver": source_driver("prog-a")},
+            "py-b": {"driver": source_driver("prog-b")},
         },
         "targets": {
             "only-a": {
@@ -105,7 +121,7 @@ fn write_multi_source_project(root: &Path) {
                     "command": ["ata", "operation", "prepare"],
                     "slots": {"artifacts": {"target": "a.py"}, "target_artifact": "target"},
                 },
-                "driver": driver("a.py"),
+                "driver": target_driver("target"),
                 "sources": {
                     "py-a": {},
                 },
@@ -116,7 +132,7 @@ fn write_multi_source_project(root: &Path) {
                     "command": ["ata", "operation", "prepare"],
                     "slots": {"artifacts": {"target": "a.py"}, "target_artifact": "target"},
                 },
-                "driver": driver("a.py"),
+                "driver": target_driver("target"),
                 "sources": {
                     "py-a": {"compare": {"key_order": true, "messages": false}},
                     "py-b": {},
@@ -126,6 +142,8 @@ fn write_multi_source_project(root: &Path) {
         "files": {
             "pool-a": "pool-a.jsonl",
             "pool-b": "pool-b.jsonl",
+            "prog-a": "../../src/a.py",
+            "prog-b": "../../src/b.py",
         },
         "original_files": {
             "a": "src/a.py",

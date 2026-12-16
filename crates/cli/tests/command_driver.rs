@@ -79,16 +79,20 @@ fn pool() -> String {
     pool
 }
 
-fn driver(execution: &str, program: &str) -> Value {
-    json!({
+fn driver(execution: &str, files: &[&str], artifacts: Option<&[&str]>, program: Value) -> Value {
+    let mut obj = json!({
         "name": "command", "version": "0.1.0", "execution": execution,
-        "command": ["ata", "driver", "command"], "files": [],
+        "command": ["ata", "driver", "command"], "files": files,
         "slots": {
-            "program": ["python3", {"path": program}],
+            "program": ["python3", program],
             "output_files": ["greeting.txt"],
             "observations": COMPONENTS,
         },
-    })
+    });
+    if let Some(artifacts) = artifacts {
+        obj["inputs"] = json!({"artifacts": artifacts});
+    }
+    obj
 }
 
 struct Fixture {
@@ -102,10 +106,8 @@ impl Fixture {
         fs::create_dir_all(project.path().join("src")).unwrap();
         fs::write(project.path().join("src/greet.py"), ORIGINAL).unwrap();
         let config = tempfile::tempdir().unwrap();
-        let tool = config.path().join("greet");
-        fs::create_dir(&tool).unwrap();
-        // No tool code: default operations and the shipped driver. The original runs as a batch,
-        // the target step by step: both execution shapes.
+        // No tool code: default operations and the shipped driver. The original runs as a batch
+        // using a file binding, the target step by step using a prepared artifact binding.
         let manifest = json!({
             "schema": "urn:ata-protocol:schema:manifest:0",
             "name": "greet",
@@ -113,22 +115,22 @@ impl Fixture {
             "operations": {
                 "discover": {"mode": "default", "command": ["ata", "operation", "discover"]},
             },
-            "sources": {"python": {"driver": driver("batch", "src/greet.py")}},
+            "sources": {"python": {"driver": driver("batch", &["original"], None, json!({"file": "original"}))}},
             "targets": {"python": {
                 "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"],
                     "slots": {"artifacts": {"target": "greet.py"}, "target_artifact": "target"}},
-                "driver": driver("sequence", "greet.py"),
+                "driver": driver("sequence", &[], Some(&["target"]), json!({"artifact": "target"})),
             }},
-            "files": {"pool": "pool.jsonl"},
+            "files": {"pool": "pool.jsonl", "original": "src/greet.py"},
             "original_files": {"greet": "src/greet.py"},
             "scenario_pools": {"greet": "pool"},
         });
         fs::write(
-            tool.join("ata-tool.json"),
+            project.path().join("ata-tool.json"),
             canonical_json(&manifest).unwrap(),
         )
         .unwrap();
-        fs::write(tool.join("pool.jsonl"), pool()).unwrap();
+        fs::write(project.path().join("pool.jsonl"), pool()).unwrap();
         Self { project, config }
     }
 
@@ -137,7 +139,6 @@ impl Fixture {
             .arg("--json")
             .args(args)
             .current_dir(self.project.path())
-            .env("ATA_TOOL_PATH", self.config.path().join("greet"))
             .env("XDG_DATA_HOME", self.config.path())
             .output()
             .unwrap();
@@ -182,7 +183,16 @@ fn difference_paths(value: &Value, paths: &mut Vec<String>) {
 fn command_driver_gates_a_program_port() {
     let fixture = Fixture::new();
     fixture.target(PORT);
-    fixture.ata(&["init", "--tool", "greet", "--workspace", "migrated"], 0);
+    fixture.ata(
+        &[
+            "init",
+            "--manifest",
+            "ata-tool.json",
+            "--workspace",
+            "migrated",
+        ],
+        0,
+    );
     assert_eq!(
         fixture.ata(&["discover"], 0)["units"],
         json!([{"id": "greet", "source": "python"}])

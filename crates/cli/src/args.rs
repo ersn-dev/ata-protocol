@@ -44,6 +44,7 @@ Slots, all optional (others are refused except `x-` extensions):
   build            argument vector run in the target workspace before binding;
                    a bare executable name found on PATH; nonzero exit refuses
                    the operation with `build_failed`
+  env              string map of extra environment variables for `build`
   artifacts        binding name -> target-workspace-relative path; list the files
                    the target driver runs so evidence binds them
   target_artifact  the key in `artifacts` of the built executable or library
@@ -54,8 +55,9 @@ Manifest usage: \"command\": [\"ata\", \"driver\", \"command\"], \"execution\" i
 \"batch\" or \"sequence\". Slots:
   program          required; argument vector prefix. Strings pass verbatim (a
                    first string is a bare name looked up on PATH);
-                   {\"path\": \"rel/file\"} names a file under the side's root
-                   (project for the original, workspace for the target)
+                   {\"file\": \"<key>\"} or {\"artifact\": \"<key>\"} names a
+                   file in `bindings.files` or a prepared artifact in
+                   `bindings.artifacts`
   env              variables set for every step; nothing else is inherited
   output_files     paths in the run directory that `files` reports
   timeout_seconds  per-step limit, 10 by default
@@ -65,6 +67,23 @@ Step: {\"action\": \"run\", \"input\": {\"$map\": [[\"args\", [\"-v\"]],
 directory. Observations: `stdout`, `stderr` ($bytes), `exit_code` (int) and
 `files` (output path -> $bytes). A batch must finish within 30 seconds; use
 `sequence` for long pools.";
+
+pub(crate) const DRIVER_HTTP_SEQUENCE_HELP: &str = "\
+Manifest usage: \"command\": [\"ata\", \"driver\", \"http-sequence\"], \"execution\"
+is \"sequence\". Slots:
+  app              required; relative path under `root` or {\"file\": \"<key>\"}
+                   / {\"artifact\": \"<key>\"} naming the service entry file;
+                   runs with its directory as cwd and prints its loopback port
+                   as the first LF-terminated stdout line
+  launch           optional argument vector placed before `app` (or with
+                   \"{app}\" placeholder); strings or binding references
+  headers          lowercase response header names to observe (default [])
+  timeout_seconds  per-port and per-request deadline in (0, 600] (default 10)
+  observations     declared components (only \"result\" is supported)
+Step: {\"action\": \"request\", \"input\": {\"$map\": [[\"method\", \"GET\"],
+  [\"path\", \"/items/{id}\"], [\"headers\", {\"$map\": []}],
+  [\"body\", ...], [\"bind\", {\"$map\": [[\"id\", [\"id\"]]]}]]}}
+Observations: `result` ({ok: {$map: [[status, int], [headers, $map], [body, value]]}}).";
 
 pub(crate) const ENCODE_HELP: &str = "\
 Input: one JSON scenario body per line, no `scenario_id`. Output: pool lines
