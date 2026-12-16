@@ -35,8 +35,10 @@ with the harness.
 `ata_context` returns the agent context envelope: findings with their scenario, observation point
 and path, the migration contract, and the tool's hints
 ([tool-protocol §6.1](spec/tool-protocol.md#6-agent-context-envelope-ata_context-and-launcher-invocation-adr-002-adr-028)).
-`ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. Approving
-contracts, policies and history recovery is not available through MCP.
+`ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. Read-only
+`ata_confidence` reports the deterministic `v1` confidence summary for the unit or session, and
+`ata_propose_contract` submits a contract proposal; approving contracts, policies and history
+recovery is not available through MCP.
 
 ## Setting up an ad-hoc harness
 
@@ -58,8 +60,12 @@ original side (`sources.<S>` driver entry and the files it uses, `original_files
 pool), so later edits there—or changing the unit's source—make the baseline stale and the gate
 fails, while the target side (`prepare`, target driver, and other target entries) is only recorded
 in the gate evidence, so editing live target-side files can change how the target is measured and
-still pass. In either mode, execution isolation against a shell-capable agent editing `.ata/` or
-running local CLI commands remains deferred ([#80](https://github.com/ersn-dev/ata-protocol/issues/80))
+still pass. Under [ADR-031](decisions.md#adr-031), `ata gate` runs under `--env local` (default,
+temp-dir staging without `original_files`, `.git`, or `.ata`) or `--env separate --authority <dir>`
+(with `original_files` physically absent on disk, using precomputed fingerprints from
+`ata reproduce` for the copy scan and recording `execution_isolation: {method, original_absent_checked}`).
+Same-OS-user confinement against a shell-capable agent editing `.ata/` or running local CLI
+commands is explicitly out of scope
 ([state-and-trust §8](spec/state-and-trust.md#8-trust-boundaries-and-security-assumptions-adr-019)).
 
 ### Units and the default operations
@@ -161,7 +167,7 @@ It computes each `scenario_id` and refuses an invalid value or a repeated scenar
 line ([tools/README §5](../tools/README.md#5-scenarios)). Cover the behavior the target must
 keep, including errors and edge cases; verification is only as good as the scenarios. Do not split
 them into visible and hidden: the kernel does that, under the user's gate policy
-([verification §6.2](spec/verification.md#62-hidden-partition)).
+([verification §6.2](spec/verification.md#62-hidden-partition-and-independence-reporting)).
 
 ### What to leave to the user
 
@@ -171,12 +177,29 @@ them into visible and hidden: the kernel does that, under the user's gate policy
   comparison in force.
 - Tool snapshot updates: if the tool changes after `init`, replacing the snapshot (`ata snapshot`)
   is a local user-channel command only (never exposed by `ata-mcp`).
-- Recording: the first baseline of a unit is published without an approval step, so the user
-  records the original with `ata record` before the writing agent starts
-  ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)).
+- Recording and sealing: the first baseline of a unit is published without an approval step, so the
+  user records the original with `ata record [--seal-count N | --no-seal]` before the writing agent
+  starts ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)), and
+  refills sealed fuzzed scenarios with `ata seal <unit>`.
+- Reproduction, gating, and confidence: `ata reproduce <unit>` precomputes original chunk
+  fingerprints for copy scanning (reused by `--env local` and required for `--env separate`),
+  `ata gate <unit> [--env local|separate]` runs the authoritative gate, and `ata confidence` reports
+  the deterministic `v1` confidence summary.
 - Approvals: migration contracts and gate policies (`ata propose`, then `ata decide`), and
   `ata recover`. `ata decide` and `ata recover` require an interactive terminal; you can only
   propose.
+
+### Team and CI workflow (`--env local` vs. `--env separate`)
+
+- **Multi-developer local work (`--env local`)**: each developer runs `ata gate <unit>` (which
+  defaults to `--env local`) against their own default local authority directory. Never share a
+  mutable authority directory across developer machines.
+- **CI isolated verification (`--env separate --authority <dir>`)**: a trusted pre-stage with access
+  to the original sources runs `ata reproduce <unit>` (and `ata record` / `ata seal` as needed)
+  against a CI-owned authority directory; an isolated gate job with `original_files` physically
+  absent on disk then runs `ata gate <unit> --env separate --authority <dir>`. CI **must** persist
+  the updated authority directory (spent sealed-pool state and pinned head) across runs so revealed
+  sealed batches are not replayed as fresh.
 
 ### Self-check
 
@@ -210,7 +233,7 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
   ([tool-protocol §4](spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018)).
   A driver for a new runtime serves every tool for that runtime.
 - **Checkers**: extra gate checks that a user-approved gate policy pins by `{name, digest}`;
-  `ata checkers` lists them ([verification §6](spec/verification.md#6-gate-policy-evidence-items-and-hidden-partition-adr-029)).
+  `ata checkers` lists them ([verification §6](spec/verification.md#6-gate-policy-evidence-items-independence-and-confidence-adr-029-adr-030-adr-031)).
 - **Launcher**: `ata migrate` starts an agent launcher once per attempt
   ([tool-protocol §6.3](spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)).
 
@@ -239,12 +262,15 @@ identical bytes keeps baselines and checker approvals valid
 
 - Under `--no-snapshot`, changes to live target-side files are recorded in the gate evidence but
   do not fail the gate, except for a pinned checker.
-- Digests say what was declared, not what an unconfined driver actually ran. ATA is not a sandbox
-  (`execution_isolation: false`, [#80](https://github.com/ersn-dev/ata-protocol/issues/80)): a
-  shell-capable agent can still edit `.ata/` or run local CLI commands (`ata snapshot`), a target
-  driver that reads `.ata/objects` can return the baseline, and a retry inside a driver goes
-  undetected
-  ([state-and-trust §8](spec/state-and-trust.md#8-trust-boundaries-and-security-assumptions-adr-019)).
+- Digests say what was declared, not what an unconfined driver actually ran. `evidence:1` records
+  `execution_isolation: {method, original_absent_checked}` (`--env local` temp-dir staging or
+  `--env separate --authority <dir>` with `original_files` physically absent on disk) alongside the
+  precomputed fingerprint copy scan ([ADR-031](decisions.md#adr-031)). Same-OS-user confinement
+  against a shell-capable agent is explicitly out of scope
+  ([state-and-trust §8](spec/state-and-trust.md#8-trust-boundaries-and-security-assumptions-adr-019)):
+  a shell-capable agent or same-user process can still edit `.ata/` or run local CLI commands
+  (`ata snapshot`), a target driver that reads `.ata/objects` or authority files can return the
+  baseline, and a retry inside a driver goes undetected.
 - A finite pool does not prove equivalence over every input.
 
 Reference tools: [`tools/calendar`](../tools/calendar/) (default operations, no scripts) and
