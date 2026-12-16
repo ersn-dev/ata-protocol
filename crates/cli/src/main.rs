@@ -392,7 +392,11 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         response.comparison.as_ref(),
                         Some(response.comparison_in_force),
                         response.errors_checked_by_kind_only,
-                        Some((response.outputs_matched, response.outputs_total)),
+                        Some((
+                            response.outputs_matched,
+                            response.outputs_total,
+                            response.outputs_not_run,
+                        )),
                         Some(&response.independence),
                     );
                     if let Some(report) = &response.comparison {
@@ -616,6 +620,14 @@ fn write_compare_header(out: &mut impl Write, response: &CompareResponse) -> io:
     write_error_tiers(out, &response.comparison)
 }
 
+fn format_outputs_match(matched: u64, evaluated: u64, not_run: u64) -> String {
+    if not_run > 0 {
+        format!("{matched}/{evaluated} ({not_run} not-run)")
+    } else {
+        format!("{matched}/{evaluated}")
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show_gate(
     gate: &GateEvent,
@@ -624,7 +636,7 @@ fn show_gate(
     comparison: Option<&CompareReport>,
     comparison_in_force: Option<ComparisonInForce>,
     errors_checked_by_kind_only: u64,
-    outputs: Option<(u64, u64)>,
+    outputs: Option<(u64, u64, u64)>,
     independence: Option<&IndependenceSummary>,
 ) {
     let mut out = io::stdout().lock();
@@ -650,7 +662,7 @@ fn write_gate(
     comparison: Option<&CompareReport>,
     comparison_in_force: Option<ComparisonInForce>,
     errors_checked_by_kind_only: u64,
-    outputs: Option<(u64, u64)>,
+    outputs: Option<(u64, u64, u64)>,
     independence: Option<&IndependenceSummary>,
 ) -> io::Result<()> {
     let result = if gate.passed { "passed" } else { "failed" };
@@ -665,8 +677,12 @@ fn write_gate(
         gate.unit,
         counts.join(", ")
     )?;
-    if let Some((matched, total)) = outputs {
-        writeln!(out, "  outputs match: {matched}/{total}")?;
+    if let Some((matched, evaluated, not_run)) = outputs {
+        writeln!(
+            out,
+            "  outputs match: {}",
+            format_outputs_match(matched, evaluated, not_run)
+        )?;
     }
     if let Some(ind) = independence {
         writeln!(out, "  ran independently: {}", ind.verdict.as_str())?;
@@ -755,8 +771,12 @@ fn write_confidence(out: &mut impl Write, response: &ConfidenceResponse) -> io::
         }
         writeln!(
             out,
-            "  outputs match: {}/{}",
-            entry.outputs_matched, entry.outputs_total
+            "  outputs match: {}",
+            format_outputs_match(
+                entry.outputs_matched,
+                entry.outputs_total,
+                entry.outputs_not_run
+            )
         )?;
         writeln!(
             out,
@@ -1213,6 +1233,49 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("failed only on error messages"), "{text}");
+
+        // When not-run > 0 (e.g. driver timeout or early invocation failure), not-run points
+        // are separated from the denominator and labeled explicitly in both gate and confidence.
+        let mut gate_buf = Vec::new();
+        write_gate(
+            &mut gate_buf,
+            &sample_gate(false, None),
+            None,
+            None,
+            None,
+            Some(ComparisonInForce::default()),
+            0,
+            Some((0, 0, 1053)),
+            None,
+        )
+        .unwrap();
+        let gate_text = String::from_utf8(gate_buf).unwrap();
+        assert!(
+            gate_text.contains("outputs match: 0/0 (1053 not-run)"),
+            "{gate_text}"
+        );
+
+        let mut conf_buf = Vec::new();
+        let conf = ConfidenceResponse {
+            units: vec![ata_types::confidence::ConfidenceSummary {
+                version: ata_types::confidence::CONFIDENCE_VERSION.into(),
+                unit: "u".into(),
+                level: ata_types::confidence::ConfidenceLevel::None,
+                gate_passed: Some(false),
+                outputs_matched: 2,
+                outputs_total: 3,
+                outputs_not_run: 4,
+                ran_independently: ata_types::confidence::IndependenceVerdict::Unknown,
+                independence_evidence: Vec::new(),
+                components: None,
+            }],
+        };
+        write_confidence(&mut conf_buf, &conf).unwrap();
+        let conf_text = String::from_utf8(conf_buf).unwrap();
+        assert!(
+            conf_text.contains("outputs match: 2/3 (4 not-run)"),
+            "{conf_text}"
+        );
     }
 
     #[test]

@@ -364,7 +364,10 @@ fn outputs_agreement_and_kind_helper() {
     counts.insert("mismatch".into(), 1);
     counts.insert("missing".into(), 1);
     counts.insert("not-run".into(), 2);
-    assert_eq!(outputs_agreement(&counts), (7, 11));
+    assert_eq!(outputs_agreement(&counts), (7, 9, 2));
+
+    let all_not_run = BTreeMap::from([("not-run".to_owned(), 1053)]);
+    assert_eq!(outputs_agreement(&all_not_run), (0, 0, 1053));
 
     assert!(is_no_original_invocation_kind("no-original-invocation"));
     assert!(is_no_original_invocation_kind("x-no-original-invocation"));

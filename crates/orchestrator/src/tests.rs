@@ -216,6 +216,7 @@ impl KernelApi for MemoryKernel {
             errors_checked_by_kind_only: 0,
             outputs_matched: if passed { 1 } else { 0 },
             outputs_total: 1,
+            outputs_not_run: 0,
             independence: ata_types::confidence::IndependenceSummary {
                 verdict: ata_types::confidence::IndependenceVerdict::Unknown,
                 evidence: Vec::new(),

@@ -400,6 +400,7 @@ mod tests {
                     gate_passed: None,
                     outputs_matched: 0,
                     outputs_total: 0,
+                    outputs_not_run: 0,
                     ran_independently: ata_types::confidence::IndependenceVerdict::Unknown,
                     independence_evidence: Vec::new(),
                     components: None,

@@ -199,7 +199,8 @@ impl Kernel {
             ctx.tx.put_private(private_key, bundle)?;
         }
         ctx.tx.commit(Event::Gate(event.clone()), objects)?;
-        let (outputs_matched, outputs_total) = confidence::outputs_agreement(&event.counts);
+        let (outputs_matched, outputs_total, outputs_not_run) =
+            confidence::outputs_agreement(&event.counts);
         Ok(GateResponse {
             event,
             source: discovered.source,
@@ -209,6 +210,7 @@ impl Kernel {
             errors_checked_by_kind_only,
             outputs_matched,
             outputs_total,
+            outputs_not_run,
             independence,
         })
     }
