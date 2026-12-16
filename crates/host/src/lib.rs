@@ -113,6 +113,7 @@ pub struct ToolTarget {
     manifest: Arc<Manifest>,
     session: ToolSession,
     prepared: Option<Prepared>,
+    reuse_prepared: bool,
 }
 
 struct Prepared {
@@ -195,6 +196,7 @@ impl Tool {
             manifest: Arc::clone(&self.0),
             session,
             prepared: None,
+            reuse_prepared: false,
         }
     }
 
@@ -344,6 +346,14 @@ impl TargetSide for ToolTarget {
     }
 
     fn prepare(&mut self, unit: String) -> Result<String, SideError> {
+        if self.reuse_prepared
+            && let Some(prepared) = &self.prepared
+            && prepared.unit == unit
+        {
+            self.reuse_prepared = false;
+            return Ok(prepared.revision.clone());
+        }
+        self.reuse_prepared = false;
         self.prepared = None;
         let prepared = self.inspect(unit).map_err(failure)?;
         let revision = prepared.revision.clone();
@@ -388,6 +398,24 @@ impl TargetSide for ToolTarget {
 }
 
 impl ToolTarget {
+    /// Run `prepare` once before gating so callers (such as copy scan) can inspect the prepared
+    /// artifact paths while the subsequent kernel `TargetSide::prepare` call reuses the same
+    /// prepared output without re-running the build step.
+    pub fn prepare_once_for_gate(&mut self, unit: String) -> Result<Vec<PathBuf>, SideError> {
+        self.reuse_prepared = false;
+        self.prepared = None;
+        let prepared = self.inspect(unit).map_err(failure)?;
+        let artifacts = prepared
+            .output
+            .artifacts
+            .values()
+            .map(|path| self.session.workspace.join(path))
+            .collect();
+        self.prepared = Some(prepared);
+        self.reuse_prepared = true;
+        Ok(artifacts)
+    }
+
     fn inspect(&self, unit: String) -> Result<Prepared, String> {
         let output = self
             .manifest

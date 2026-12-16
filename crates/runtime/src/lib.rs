@@ -3,13 +3,14 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use ata_compare::BuiltinComparator;
 use ata_host::{
-    MANIFEST_FILE, Tool, ToolSession,
+    MANIFEST_FILE, Tool, ToolSession, copy_scan,
     fuzzer::{self, DEFAULT_FUZZER_NAME, DEFAULT_FUZZER_VERSION},
     host_identity_digest,
 };
@@ -18,24 +19,36 @@ use ata_store_fs::FsStore;
 use ata_types::{
     api::{
         AgentGateResponse, AgentKernelApi, AgentProposalSummary, AgentRecordResponse,
-        AgentSnapshot, AgentUnitState, ApiError, CompareResponse, DiscoverResponse, ErrorCode,
-        FilesResponse, GateResponse, InitRequest, InitResponse, KernelApi, ProposalRequest,
-        ProposalResponse, ProposeContractRequest, ProposePolicyRequest, ProposeResponse,
-        RecordRequest, RecordResponse, SealRequest, SealResponse, SnapshotCommit, SnapshotRequest,
-        SnapshotResponse, StatusRequest, StatusResponse, UnitRequest, UserDecisionApi,
+        AgentSnapshot, AgentUnitState, ApiError, CompareResponse, CopyScanReport, CopyScanStatus,
+        DiscoverResponse, ErrorCode, ExecutionIsolation, FilesResponse, GateEnvironment,
+        GateOptions, GateResponse, InitRequest, InitResponse, IsolationMethod, KernelApi,
+        ProposalRequest, ProposalResponse, ProposeContractRequest, ProposePolicyRequest,
+        ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse, SealRequest,
+        SealResponse, SnapshotCommit, SnapshotRequest, SnapshotResponse, StatusRequest,
+        StatusResponse, UnitRequest, UserDecisionApi,
     },
     baseline::BaselineSet,
     compare::CompareReport,
     contract::CompareSettings,
     json::{digest, parse_strict, serde_json::Value as Json},
-    scenario::{PointObservation, ProducerIdentity, Scenario, is_name},
+    scenario::{ExecutionReply, PointObservation, ProducerIdentity, Scenario, is_name},
     sealed::{BaselineKind, SealedEntry},
-    sides::{ComponentIdentity, OriginalSide, SideError},
+    sides::{
+        ComponentIdentity, DiscoveredUnit, OriginalSide, Recording, SideError, SideIdentity,
+        TargetSide,
+    },
     state::{Event, Session, Store, ToolSnapshot},
 };
 
 /// Environment variable overriding the local authority directory outside `.ata/`.
 pub const AUTHORITY_ENV: &str = "ATA_AUTHORITY_DIR";
+
+fn storage_failure(message: String) -> ApiError {
+    ApiError {
+        code: ErrorCode::StorageFailure,
+        message,
+    }
+}
 
 /// Default sealed pool target count per unit.
 pub const DEFAULT_SEAL_COUNT: usize = 80;
@@ -125,6 +138,7 @@ pub struct Runtime {
     session: Session,
     root: PathBuf,
     workspace: PathBuf,
+    config: RuntimeConfig,
     /// Keeps a materialized tool snapshot directory alive for the lifetime of this runtime.
     _materialized: Option<MaterializedTool>,
 }
@@ -138,6 +152,213 @@ impl Runtime {
     /// Declared checker component identities available on the bound target.
     pub fn checkers(&self) -> Result<Vec<ComponentIdentity>, ApiError> {
         self.kernel.checkers()
+    }
+
+    /// Reproduce a unit's baseline on the original side, precompute copy-scan fingerprints over
+    /// the manifest's `original_files`, and append a signed `reproduce` event.
+    pub fn reproduce(&mut self, unit: String) -> Result<ReproduceResponse, ApiError> {
+        let original_files = self.tool.original_file_paths();
+        let (digest, object) = match copy_scan::build_fingerprints(&self.root, &original_files)
+            .map_err(storage_failure)?
+        {
+            Some((index, object)) => (Some(index.digest().to_owned()), Some(object)),
+            None => (None, None),
+        };
+        self.kernel.reproduce(unit, digest, object)
+    }
+
+    /// Run the verification gate with explicit environment isolation (`local` temp-dir staging or
+    /// `separate` without original sources).
+    pub fn gate_with_env(
+        &mut self,
+        unit: String,
+        env: GateEnvironment,
+    ) -> Result<GateResponse, ApiError> {
+        let original_files = self.tool.original_file_paths();
+        match env {
+            GateEnvironment::Local => {
+                let staged = StagedWorkspace::create(
+                    &self.root,
+                    &self.workspace,
+                    &self.session.workspace,
+                    &original_files,
+                )?;
+                let original_absent_checked = !original_files.is_empty()
+                    && original_files
+                        .iter()
+                        .all(|(_, rel)| !path_present(&staged.root.join(rel)));
+                let store = store_for(self.root.clone(), &self.config);
+                let original_side = self.tool.original(tool_session(
+                    &self.root,
+                    &self.workspace,
+                    self.tool.target_name(),
+                ));
+                let mut target_side = self.tool.target(tool_session(
+                    &staged.root,
+                    &staged.workspace,
+                    self.tool.target_name(),
+                ));
+                let scan =
+                    self.local_copy_scan(&unit, &original_files, &staged, &mut target_side)?;
+                let mut staged_kernel = Kernel::new(
+                    Box::new(original_side),
+                    Box::new(target_side),
+                    Box::new(BuiltinComparator),
+                    Box::new(store),
+                    Box::new(|| jiff::Timestamp::now().to_string()),
+                );
+                staged_kernel.gate_with_options(
+                    unit,
+                    GateOptions {
+                        env: GateEnvironment::Local,
+                        isolation: ExecutionIsolation {
+                            method: IsolationMethod::TempDir,
+                            original_absent_checked,
+                        },
+                        original_present_paths: Vec::new(),
+                        copy_scan: Some(scan),
+                    },
+                )
+            }
+            GateEnvironment::Separate => {
+                let mut original_present_paths = Vec::new();
+                for (_, rel) in &original_files {
+                    if path_present(&self.root.join(rel)) {
+                        original_present_paths.push(portable_slash_path(rel));
+                    }
+                }
+                original_present_paths.sort();
+                original_present_paths.dedup();
+                let original_absent_checked =
+                    !original_files.is_empty() && original_present_paths.is_empty();
+                let mut target_side = self.tool.target(tool_session(
+                    &self.root,
+                    &self.workspace,
+                    self.tool.target_name(),
+                ));
+                let scan = self.separate_copy_scan(&unit, &original_files, &mut target_side)?;
+                let store = store_for(self.root.clone(), &self.config);
+                let mut separate_kernel = Kernel::new(
+                    Box::new(NoOriginalSide {
+                        tool: self.tool.name().to_owned(),
+                        version: "0".into(),
+                    }),
+                    Box::new(target_side),
+                    Box::new(BuiltinComparator),
+                    Box::new(store),
+                    Box::new(|| jiff::Timestamp::now().to_string()),
+                );
+                separate_kernel.gate_with_options(
+                    unit,
+                    GateOptions {
+                        env: GateEnvironment::Separate,
+                        isolation: ExecutionIsolation {
+                            method: IsolationMethod::Separate,
+                            original_absent_checked,
+                        },
+                        original_present_paths,
+                        copy_scan: Some(scan),
+                    },
+                )
+            }
+        }
+    }
+
+    /// Copy scan for `--env local`: fingerprints are computed from the original files on disk
+    /// and the staged target workspace (after its `prepare` step) is scanned.
+    fn local_copy_scan(
+        &mut self,
+        unit: &str,
+        original_files: &[(String, PathBuf)],
+        staged: &StagedWorkspace,
+        target: &mut ata_host::ToolTarget,
+    ) -> Result<CopyScanReport, ApiError> {
+        let Some((index, _object)) =
+            copy_scan::build_fingerprints(&self.root, original_files).map_err(storage_failure)?
+        else {
+            return Ok(copy_scan::not_applicable_no_originals());
+        };
+        // The digest is published only when a trusted `reproduce` event stored this index.
+        let stored = self
+            .kernel
+            .latest_reproduce(unit)?
+            .and_then(|event| event.fingerprints_digest)
+            .is_some_and(|digest| digest == index.digest());
+        let mut report = self.scan_with(unit, &index, &staged.workspace, target)?;
+        if !stored {
+            report.fingerprints_digest = None;
+        }
+        Ok(report)
+    }
+
+    /// Copy scan for `--env separate`: the fingerprint index comes from the trusted `reproduce`
+    /// event, so no original source file is needed on disk.
+    fn separate_copy_scan(
+        &mut self,
+        unit: &str,
+        original_files: &[(String, PathBuf)],
+        target: &mut ata_host::ToolTarget,
+    ) -> Result<CopyScanReport, ApiError> {
+        if original_files.is_empty() {
+            return Ok(copy_scan::not_applicable_no_originals());
+        }
+        let Some(digest) = self
+            .kernel
+            .latest_reproduce(unit)?
+            .and_then(|event| event.fingerprints_digest)
+        else {
+            return Ok(CopyScanReport {
+                status: CopyScanStatus::NotRun,
+                fingerprints_digest: None,
+                reason: Some("no trusted reproduce event carries copy-scan fingerprints".into()),
+                matches: Vec::new(),
+                too_small_files: Vec::new(),
+            });
+        };
+        let text = store_for(self.root.clone(), &self.config)
+            .lock()?
+            .object(digest.clone())?
+            .ok_or_else(|| ApiError {
+                code: ErrorCode::InvalidStateFile,
+                message: format!("copy-scan fingerprints {digest} are missing from .ata/objects"),
+            })?;
+        let index = copy_scan::FingerprintIndex::parse(&text).map_err(|message| ApiError {
+            code: ErrorCode::InvalidStateFile,
+            message: format!("copy-scan fingerprints {digest}: {message}"),
+        })?;
+        let workspace = self.workspace.clone();
+        self.scan_with(unit, &index, &workspace, target)
+    }
+
+    /// Run the target's `prepare` once so build outputs exist for scanning and the subsequent
+    /// kernel gate reuses that prepared result. A failing `prepare` leaves the scan `not-run`;
+    /// the gate itself reports the failure.
+    fn scan_with(
+        &mut self,
+        unit: &str,
+        index: &copy_scan::FingerprintIndex,
+        workspace: &Path,
+        target: &mut ata_host::ToolTarget,
+    ) -> Result<CopyScanReport, ApiError> {
+        let ignore = self
+            .kernel
+            .active_policy(unit)?
+            .copy_scan
+            .map(|policy| policy.ignore)
+            .unwrap_or_default();
+        let artifacts = match target.prepare_once_for_gate(unit.to_owned()) {
+            Ok(paths) => paths,
+            Err(err) => {
+                return Ok(CopyScanReport {
+                    status: CopyScanStatus::NotRun,
+                    fingerprints_digest: Some(index.digest().to_owned()),
+                    reason: Some(format!("target prepare failed: {}", err.message)),
+                    matches: Vec::new(),
+                    too_small_files: Vec::new(),
+                });
+            }
+        };
+        copy_scan::scan_target(workspace, &artifacts, index, &ignore).map_err(storage_failure)
     }
 
     /// Build the agent context for a unit and add the tool's contribution.
@@ -717,6 +938,7 @@ pub fn init_with_config(
         session,
         root,
         workspace: resolved,
+        config,
         _materialized: materialized,
     })
 }
@@ -818,6 +1040,36 @@ pub fn open_with_authority(
 
 /// Open the project's saved session and bind its tool and target using explicit configuration.
 pub fn open_with_config(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError> {
+    open_inner(project, config, false)
+}
+
+/// Open the project's saved session with the original side disabled (`--env separate`),
+/// using an optional authority directory override.
+pub fn open_separate_with_authority(
+    project: PathBuf,
+    authority: Option<PathBuf>,
+) -> Result<Runtime, ApiError> {
+    let mut config = RuntimeConfig::from_env();
+    if let Some(dir) = authority {
+        config.authority_dir = Some(dir);
+    }
+    open_separate_with_config(project, config)
+}
+
+/// Open the project's saved session with the original side disabled (`--env separate`)
+/// using explicit configuration.
+pub fn open_separate_with_config(
+    project: PathBuf,
+    config: RuntimeConfig,
+) -> Result<Runtime, ApiError> {
+    open_inner(project, config, true)
+}
+
+fn open_inner(
+    project: PathBuf,
+    config: RuntimeConfig,
+    separate: bool,
+) -> Result<Runtime, ApiError> {
     let root = project_root(project)?;
     let store = store_for(root.clone(), &config);
     let session = store.peek_session()?.ok_or_else(|| ApiError {
@@ -831,13 +1083,18 @@ pub fn open_with_config(project: PathBuf, config: RuntimeConfig) -> Result<Runti
     } else {
         (load_live_tool(&root, &session, &config)?, None)
     };
-    let kernel = kernel_for_tool(store, &root, &workspace, &tool);
+    let kernel = if separate {
+        kernel_for_separate_tool(store, &root, &workspace, &tool)
+    } else {
+        kernel_for_tool(store, &root, &workspace, &tool)
+    };
     Ok(Runtime {
         kernel,
         tool,
         session,
         root,
         workspace,
+        config,
         _materialized: materialized,
     })
 }
@@ -994,6 +1251,217 @@ fn kernel_for_tool(store: FsStore, root: &Path, workspace: &Path, tool: &Tool) -
         Box::new(store),
         Box::new(|| jiff::Timestamp::now().to_string()),
     )
+}
+
+fn kernel_for_separate_tool(store: FsStore, root: &Path, workspace: &Path, tool: &Tool) -> Kernel {
+    let target_side = tool.target(tool_session(root, workspace, tool.target_name()));
+    let target_id = target_side.identity();
+    let original_side = NoOriginalSide {
+        tool: target_id.tool,
+        version: target_id.version,
+    };
+    Kernel::new(
+        Box::new(original_side),
+        Box::new(target_side),
+        Box::new(BuiltinComparator),
+        Box::new(store),
+        Box::new(|| jiff::Timestamp::now().to_string()),
+    )
+}
+
+/// Disabled original side used in `--env separate` so original drivers are never loaded or run.
+struct NoOriginalSide {
+    tool: String,
+    version: String,
+}
+
+impl OriginalSide for NoOriginalSide {
+    fn identity_for(&self, source: &str) -> SideIdentity {
+        SideIdentity {
+            tool: self.tool.clone(),
+            version: self.version.clone(),
+            name: source.to_owned(),
+            observations: Vec::new(),
+        }
+    }
+
+    fn discover(&mut self) -> Result<Vec<DiscoveredUnit>, SideError> {
+        Err(SideError {
+            message: "original side is disabled in separate gate environment".into(),
+        })
+    }
+
+    fn revision(&mut self, _unit: String, _source: String) -> Result<String, SideError> {
+        Err(SideError {
+            message: "original side is disabled in separate gate environment".into(),
+        })
+    }
+
+    fn record(&mut self, _units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
+        Err(SideError {
+            message: "original side is disabled in separate gate environment".into(),
+        })
+    }
+
+    fn run_scenarios(
+        &mut self,
+        _unit: String,
+        _source: String,
+        _scenarios: Vec<Scenario>,
+    ) -> Result<(String, ExecutionReply), SideError> {
+        Err(SideError {
+            message: "original side is disabled in separate gate environment".into(),
+        })
+    }
+}
+
+/// A private temporary directory holding only the staged target workspace, cleaned up on drop.
+struct StagedWorkspace {
+    root: PathBuf,
+    workspace: PathBuf,
+}
+
+impl StagedWorkspace {
+    fn create(
+        project_root: &Path,
+        project_workspace: &Path,
+        workspace_rel: &str,
+        original_files: &[(String, PathBuf)],
+    ) -> Result<Self, ApiError> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let pid = std::process::id();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let raw_root = loop {
+            let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let candidate = env::temp_dir().join(format!("ata-stage-{pid}-{nanos:x}-{seq}"));
+            match fs::create_dir(&candidate) {
+                Ok(()) => break candidate,
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => {
+                    return Err(ApiError {
+                        code: ErrorCode::StorageFailure,
+                        message: format!("{}: {err}", candidate.display()),
+                    });
+                }
+            }
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Err(err) = fs::set_permissions(&raw_root, fs::Permissions::from_mode(0o700)) {
+                let _ = fs::remove_dir_all(&raw_root);
+                return Err(ApiError {
+                    code: ErrorCode::StorageFailure,
+                    message: format!("{}: {err}", raw_root.display()),
+                });
+            }
+        }
+        let root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
+        let workspace = if workspace_rel == "." {
+            root.clone()
+        } else {
+            root.join(workspace_rel)
+        };
+        let guard = Self {
+            root: root.clone(),
+            workspace: workspace.clone(),
+        };
+
+        if project_workspace.exists() {
+            copy_workspace_tree(project_root, project_workspace, &workspace, original_files)?;
+        }
+        Ok(guard)
+    }
+}
+
+impl Drop for StagedWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn copy_workspace_tree(
+    project_root: &Path,
+    src_dir: &Path,
+    dst_dir: &Path,
+    original_files: &[(String, PathBuf)],
+) -> Result<(), ApiError> {
+    fs::create_dir_all(dst_dir).map_err(|err| ApiError {
+        code: ErrorCode::StorageFailure,
+        message: format!("{}: {err}", dst_dir.display()),
+    })?;
+    let entries = fs::read_dir(src_dir).map_err(|err| ApiError {
+        code: ErrorCode::StorageFailure,
+        message: format!("{}: {err}", src_dir.display()),
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|err| ApiError {
+            code: ErrorCode::StorageFailure,
+            message: format!("{}: {err}", src_dir.display()),
+        })?;
+        let name = entry.file_name();
+        if name == ".git" || name == ".ata" {
+            continue;
+        }
+        let src_path = entry.path();
+        if let Ok(rel_from_root) = src_path.strip_prefix(project_root)
+            && original_files
+                .iter()
+                .any(|(_, orig)| rel_from_root == orig || rel_from_root.starts_with(orig))
+        {
+            continue;
+        }
+        let dst_path = dst_dir.join(&name);
+        let meta = fs::symlink_metadata(&src_path).map_err(|err| ApiError {
+            code: ErrorCode::StorageFailure,
+            message: format!("{}: {err}", src_path.display()),
+        })?;
+        let file_type = meta.file_type();
+        if file_type.is_dir() {
+            copy_workspace_tree(project_root, &src_path, &dst_path, original_files)?;
+        } else if file_type.is_file() {
+            fs::copy(&src_path, &dst_path).map_err(|err| ApiError {
+                code: ErrorCode::StorageFailure,
+                message: format!("{} -> {}: {err}", src_path.display(), dst_path.display()),
+            })?;
+        } else if file_type.is_symlink() {
+            // Only copy symlinked files if the resolved target is a regular file inside the
+            // workspace and not one of the declared original files.
+            if let Ok(resolved) = fs::canonicalize(&src_path)
+                && resolved.starts_with(src_dir)
+                && resolved.is_file()
+            {
+                let is_orig = resolved.strip_prefix(project_root).is_ok_and(|rel| {
+                    original_files
+                        .iter()
+                        .any(|(_, orig)| rel == orig || rel.starts_with(orig))
+                });
+                if !is_orig {
+                    fs::copy(&resolved, &dst_path).map_err(|err| ApiError {
+                        code: ErrorCode::StorageFailure,
+                        message: format!("{} -> {}: {err}", resolved.display(), dst_path.display()),
+                    })?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn path_present(path: &Path) -> bool {
+    path.exists() || fs::symlink_metadata(path).is_ok()
+}
+
+fn portable_slash_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|c| match c {
+            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn project_root(project: PathBuf) -> Result<PathBuf, ApiError> {
