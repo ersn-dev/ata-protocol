@@ -1,11 +1,14 @@
 //! The kernel API (ADR-022): one surface for the orchestrator, the CLI and MCP. Owned by the state slice.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::baseline::BaselineSet;
 use crate::compare::{CompareReport, ComparisonInForce};
+use crate::scenario::Scenario;
+use crate::sealed::SealedEntry;
 use crate::sides::DiscoveredUnit;
 use crate::state::{Action, Decision, GateEvent, Proposal, RecoveryReason, Session, StagedObject};
 
@@ -495,7 +498,52 @@ pub trait KernelApi {
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError>;
 }
 
-/// Local user decision channel extending [`KernelApi`] with `decide`, `recover`, and `replace_snapshot`.
+/// Add pre-recorded sealed scenarios to a unit's private pool.
+#[derive(Debug, Clone)]
+pub struct SealRequest {
+    /// Unit id.
+    pub unit: String,
+    /// Pre-recorded scenarios and their original observations.
+    pub entries: Vec<SealedEntry>,
+}
+
+/// Summary of adding entries to a unit's sealed pool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealResponse {
+    /// Unit id.
+    pub unit: String,
+    /// Active baseline set digest (`B0`) the sealed pool is bound to.
+    pub baseline_digest: String,
+    /// Number of new sealed scenarios added.
+    pub added: u64,
+    /// Number of entries skipped because their scenario id was already known.
+    pub skipped_duplicates: u64,
+    /// Total unspent sealed scenarios remaining in the pool.
+    pub remaining: u64,
+}
+
+/// Public metadata about a unit's active baseline and sealed pool for local fuzzer generation.
+/// Never exposes unspent sealed scenario bodies or observations.
+#[derive(Debug, Clone)]
+pub struct SealedPoolInfo {
+    /// Unit id.
+    pub unit: String,
+    /// Unit's declared source runtime name.
+    pub source: String,
+    /// Active baseline set digest (`B0`).
+    pub baseline_digest: String,
+    /// Original revision of `B0`.
+    pub revision: String,
+    /// Scenarios from `B0` (used as fuzzing seeds).
+    pub scenarios: Vec<Scenario>,
+    /// All known scenario ids (`B0 ∪ revealed ∪ unspent ∪ spent`) for deduplication.
+    pub known_ids: BTreeSet<String>,
+    /// Current number of unspent sealed scenarios remaining in the pool.
+    pub remaining: u64,
+}
+
+/// Local user decision channel extending [`KernelApi`] with `decide`, `recover`,
+/// `replace_snapshot`, `seal`, and `seal_info`.
 pub trait UserDecisionApi: KernelApi {
     /// Append a signed decision after interactive user confirmation.
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError>;
@@ -503,6 +551,10 @@ pub trait UserDecisionApi: KernelApi {
     fn recover(&mut self) -> Result<RecoverResponse, ApiError>;
     /// Replace the session's pinned tool snapshot (local user channel only).
     fn replace_snapshot(&mut self, request: SnapshotRequest) -> Result<SnapshotResponse, ApiError>;
+    /// Add pre-recorded sealed scenarios to a unit's private pool.
+    fn seal(&mut self, request: SealRequest) -> Result<SealResponse, ApiError>;
+    /// Inspect active baseline seeds and known scenario ids for local sealed pool generation.
+    fn seal_info(&mut self, request: UnitRequest) -> Result<SealedPoolInfo, ApiError>;
 }
 
 /// Agent-restricted kernel operations returning sanitized errors and redacted projections.

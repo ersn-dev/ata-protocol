@@ -38,6 +38,8 @@ pub(super) struct Ledger {
     current_snapshot: Option<String>,
     /// Total chained snapshot replacements since `init`.
     snapshot_replacements: u64,
+    /// Trusted revealed batch digests per unit: `(baseline_digest, revealed_digest)` in log order.
+    revealed: BTreeMap<String, Vec<(String, String)>>,
 }
 
 impl Ledger {
@@ -55,6 +57,7 @@ impl Ledger {
             initial_snapshot: None,
             current_snapshot: None,
             snapshot_replacements: 0,
+            revealed: BTreeMap::new(),
         };
         let mut index = BTreeMap::new();
         let mut historical_active = BTreeMap::new();
@@ -190,6 +193,15 @@ impl Ledger {
                     }
                 }
                 Event::Gate(gate) if trusted => {
+                    if let (Some(baseline_digest), Some(revealed_digest)) =
+                        (&gate.baseline_digest, &gate.revealed_digest)
+                    {
+                        ledger
+                            .revealed
+                            .entry(gate.unit.clone())
+                            .or_default()
+                            .push((baseline_digest.clone(), revealed_digest.clone()));
+                    }
                     ledger
                         .gates
                         .insert(gate.unit.clone(), (line.seq, gate.clone()));
@@ -287,6 +299,17 @@ impl Ledger {
             snapshot_replaced: self.snapshot_replacements > 0,
             replacement_count: self.snapshot_replacements,
         }
+    }
+
+    /// Trusted revealed batch digests for `unit` matching `baseline_digest`, in log order.
+    pub(super) fn revealed_for(&self, unit: &str, baseline_digest: &str) -> Vec<&str> {
+        self.revealed
+            .get(unit)
+            .into_iter()
+            .flatten()
+            .filter(|(b0, _)| b0 == baseline_digest)
+            .map(|(_, batch)| batch.as_str())
+            .collect()
     }
 
     pub(super) fn pending_units(&self) -> impl Iterator<Item = &str> {

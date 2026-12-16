@@ -1,12 +1,18 @@
 //! Shared construction of the embedded kernel for local front ends.
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     env, fs, io,
     path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use ata_compare::BuiltinComparator;
-use ata_host::{MANIFEST_FILE, Tool, ToolSession};
+use ata_host::{
+    MANIFEST_FILE, Tool, ToolSession,
+    fuzzer::{self, DEFAULT_FUZZER_NAME, DEFAULT_FUZZER_VERSION},
+    host_identity_digest,
+};
 use ata_kernel::{Kernel, sanitize_agent_error};
 use ata_store_fs::FsStore;
 use ata_types::{
@@ -15,17 +21,40 @@ use ata_types::{
         AgentSnapshot, AgentUnitState, ApiError, CompareResponse, DiscoverResponse, ErrorCode,
         FilesResponse, GateResponse, InitRequest, InitResponse, KernelApi, ProposalRequest,
         ProposalResponse, ProposeContractRequest, ProposePolicyRequest, ProposeResponse,
-        RecordRequest, RecordResponse, SnapshotCommit, SnapshotRequest, SnapshotResponse,
-        StatusRequest, StatusResponse, UnitRequest, UserDecisionApi,
+        RecordRequest, RecordResponse, SealRequest, SealResponse, SnapshotCommit, SnapshotRequest,
+        SnapshotResponse, StatusRequest, StatusResponse, UnitRequest, UserDecisionApi,
     },
     baseline::BaselineSet,
     compare::CompareReport,
     contract::CompareSettings,
     json::{digest, parse_strict, serde_json::Value as Json},
-    scenario::is_name,
-    sides::{ComponentIdentity, SideError},
+    scenario::{PointObservation, ProducerIdentity, Scenario, is_name},
+    sealed::{BaselineKind, SealedEntry},
+    sides::{ComponentIdentity, OriginalSide, SideError},
     state::{Event, Session, Store, ToolSnapshot},
 };
+
+/// Environment variable overriding the local authority directory outside `.ata/`.
+pub const AUTHORITY_ENV: &str = "ATA_AUTHORITY_DIR";
+
+/// Default sealed pool target count per unit.
+pub const DEFAULT_SEAL_COUNT: usize = 80;
+
+/// Default record-time sealing budget per unit.
+pub const DEFAULT_SEAL_BUDGET: Duration = Duration::from_secs(30);
+
+/// Summary of sealing fuzzed scenarios for one unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SealUnitReport {
+    /// Kernel seal response.
+    pub response: SealResponse,
+    /// Candidates dropped in run 1 due to failures, crashes, timeouts, or incomplete observations.
+    pub dropped_failures: u64,
+    /// Candidates dropped in run 2 because the two runs disagreed (nondeterminism).
+    pub dropped_nondeterministic: u64,
+    /// Whether sealing stopped because the time budget was reached.
+    pub budget_reached: bool,
+}
 
 mod agent;
 pub mod context;
@@ -191,6 +220,238 @@ impl Runtime {
             })
             .collect()
     }
+
+    /// Generate, double-run filter, and seal fuzzed scenarios for `unit` against its active `B0`.
+    pub fn seal_unit(
+        &mut self,
+        unit: &str,
+        count: usize,
+        seed: Option<u64>,
+        budget: Duration,
+    ) -> Result<SealUnitReport, ApiError> {
+        let info = self.kernel.seal_info(UnitRequest {
+            unit: unit.to_owned(),
+        })?;
+        let mut original = self.tool.original(tool_session(
+            &self.root,
+            &self.workspace,
+            &self.session.target,
+        ));
+        let current_rev = original
+            .revision(unit.to_owned(), info.source.clone())
+            .map_err(|err| side_error(self.session.tool_reference(), None, err))?;
+        if current_rev != info.revision {
+            return Err(ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: format!(
+                    "original revision {current_rev} does not match active baseline revision {}",
+                    info.revision
+                ),
+            });
+        }
+        if count == 0 || info.scenarios.is_empty() {
+            let response = self.kernel.seal(SealRequest {
+                unit: unit.to_owned(),
+                entries: Vec::new(),
+            })?;
+            return Ok(SealUnitReport {
+                response,
+                dropped_failures: 0,
+                dropped_nondeterministic: 0,
+                budget_reached: false,
+            });
+        }
+        let host_digest = host_identity_digest().map_err(|msg| ApiError {
+            code: ErrorCode::StorageFailure,
+            message: format!("cannot compute host fuzzer identity: {msg}"),
+        })?;
+        let producer = ProducerIdentity {
+            name: DEFAULT_FUZZER_NAME.to_owned(),
+            version: DEFAULT_FUZZER_VERSION.to_owned(),
+            digest: host_digest,
+        };
+        let base_seed = seed.unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64)
+        });
+        let started = Instant::now();
+        let mut exclude_ids: BTreeSet<String> = info.known_ids;
+        let mut collected: Vec<SealedEntry> = Vec::new();
+        let mut dropped_failures = 0u64;
+        let mut dropped_nondeterministic = 0u64;
+        let mut budget_reached = false;
+        let mut round = 0u64;
+        const BATCH_SIZE: usize = 20;
+        const MAX_ROUNDS: u64 = 16;
+
+        while collected.len() < count && round < MAX_ROUNDS {
+            if started.elapsed() >= budget {
+                budget_reached = true;
+                break;
+            }
+            let remaining_needed = count - collected.len();
+            let batch_target = remaining_needed.min(BATCH_SIZE);
+            let round_seed = base_seed.wrapping_add(round.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            round += 1;
+
+            let candidates = fuzzer::generate(
+                &info.scenarios,
+                batch_target,
+                round_seed,
+                producer.clone(),
+                &exclude_ids,
+            );
+            if candidates.is_empty() {
+                break;
+            }
+            for candidate in &candidates {
+                exclude_ids.insert(candidate.scenario_id.clone());
+            }
+
+            // Run 1: drop candidates that fail, crash, time out, or lack complete observations.
+            let (rev1, reply1) = match original.run_scenarios(
+                unit.to_owned(),
+                info.source.clone(),
+                candidates.clone(),
+            ) {
+                Ok(res) => res,
+                Err(_) => {
+                    dropped_failures += candidates.len() as u64;
+                    continue;
+                }
+            };
+            if rev1 != info.revision {
+                return Err(ApiError {
+                    code: ErrorCode::InvalidRequest,
+                    message: "original revision changed while sealing".into(),
+                });
+            }
+            let (survivors, run1_obs, run1_dropped) =
+                extract_complete_observations(&candidates, reply1);
+            dropped_failures += run1_dropped;
+            if survivors.is_empty() {
+                continue;
+            }
+            if started.elapsed() >= budget {
+                budget_reached = true;
+                break;
+            }
+
+            // Run 2: only run survivors; keep candidates whose two runs agree canonically.
+            let (rev2, reply2) = match original.run_scenarios(
+                unit.to_owned(),
+                info.source.clone(),
+                survivors.clone(),
+            ) {
+                Ok(res) => res,
+                Err(_) => {
+                    dropped_failures += survivors.len() as u64;
+                    continue;
+                }
+            };
+            if rev2 != info.revision {
+                return Err(ApiError {
+                    code: ErrorCode::InvalidRequest,
+                    message: "original revision changed while sealing".into(),
+                });
+            }
+            let (survivors2, run2_obs, run2_dropped) =
+                extract_complete_observations(&survivors, reply2);
+            dropped_failures += run2_dropped;
+
+            for scenario in survivors2 {
+                if collected.len() >= count {
+                    break;
+                }
+                let Some(obs1) = run1_obs.get(&scenario.scenario_id) else {
+                    continue;
+                };
+                let Some(obs2) = run2_obs.get(&scenario.scenario_id) else {
+                    continue;
+                };
+                if observations_equal(obs1, obs2) {
+                    collected.push(SealedEntry {
+                        scenario,
+                        baseline_kind: BaselineKind::Reproduced,
+                        observations: obs1.clone(),
+                    });
+                } else {
+                    dropped_nondeterministic += 1;
+                }
+            }
+        }
+
+        let response = self.kernel.seal(SealRequest {
+            unit: unit.to_owned(),
+            entries: collected,
+        })?;
+        Ok(SealUnitReport {
+            response,
+            dropped_failures,
+            dropped_nondeterministic,
+            budget_reached,
+        })
+    }
+}
+
+fn extract_complete_observations(
+    scenarios: &[Scenario],
+    reply: ata_types::scenario::ExecutionReply,
+) -> (Vec<Scenario>, BTreeMap<String, Vec<PointObservation>>, u64) {
+    let failed_ids: BTreeSet<String> = reply.failures.into_iter().map(|f| f.scenario_id).collect();
+    let mut by_key: BTreeMap<(String, String), PointObservation> = BTreeMap::new();
+    let mut duplicate_ids: BTreeSet<String> = BTreeSet::new();
+    for mut record in reply.observations {
+        if record.restore_received().is_err() {
+            duplicate_ids.insert(record.scenario_id);
+            continue;
+        }
+        let scenario_id = record.scenario_id.clone();
+        let key = (scenario_id.clone(), record.point.clone());
+        if by_key.insert(key, record).is_some() {
+            duplicate_ids.insert(scenario_id);
+        }
+    }
+    let mut survivors = Vec::new();
+    let mut grouped: BTreeMap<String, Vec<PointObservation>> = BTreeMap::new();
+    let mut dropped = 0u64;
+    for scenario in scenarios {
+        if failed_ids.contains(&scenario.scenario_id)
+            || duplicate_ids.contains(&scenario.scenario_id)
+        {
+            dropped += 1;
+            continue;
+        }
+        let mut obs = Vec::new();
+        let mut ok = true;
+        for decl in scenario.points() {
+            let Some(record) = by_key.remove(&(scenario.scenario_id.clone(), decl.name.clone()))
+            else {
+                ok = false;
+                break;
+            };
+            if !record.observation.has_exactly(&decl.components) {
+                ok = false;
+                break;
+            }
+            obs.push(record);
+        }
+        if ok {
+            grouped.insert(scenario.scenario_id.clone(), obs);
+            survivors.push(scenario.clone());
+        } else {
+            dropped += 1;
+        }
+    }
+    (survivors, grouped, dropped)
+}
+
+fn observations_equal(a: &[PointObservation], b: &[PointObservation]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.embedded_json() == y.embedded_json())
 }
 
 /// An embedded runtime bound to the agent channel, exposing only redacted views and
@@ -305,6 +566,19 @@ impl AgentKernelApi for AgentRuntime {
 /// Open the project's saved session bound strictly to the agent channel.
 pub fn open_agent(project: PathBuf) -> Result<AgentRuntime, ApiError> {
     open_agent_with_config(project, RuntimeConfig::from_env())
+}
+
+/// Open the project's saved session bound strictly to the agent channel, using an explicit
+/// local authority directory if provided (or `ATA_AUTHORITY_DIR` when set).
+pub fn open_agent_with_authority(
+    project: PathBuf,
+    authority: Option<PathBuf>,
+) -> Result<AgentRuntime, ApiError> {
+    let mut config = RuntimeConfig::from_env();
+    if let Some(dir) = authority {
+        config.key_dir = Some(dir);
+    }
+    open_agent_with_config(project, config)
 }
 
 /// Open the project's saved session bound strictly to the agent channel using explicit configuration.
@@ -511,6 +785,33 @@ pub fn open(project: PathBuf) -> Result<Runtime, ApiError> {
     open_with_config(project, RuntimeConfig::from_env())
 }
 
+/// Load the tool, resolve its target, and initialize a session through the kernel with an
+/// optional authority directory override.
+pub fn init_with_authority(
+    project: PathBuf,
+    options: InitOptions,
+    authority: Option<PathBuf>,
+) -> Result<Runtime, ApiError> {
+    let mut config = RuntimeConfig::from_env();
+    if let Some(dir) = authority {
+        config.key_dir = Some(dir);
+    }
+    init_with_config(project, options, config)
+}
+
+/// Open the project's saved session and bind its tool and target, with an optional authority
+/// directory override.
+pub fn open_with_authority(
+    project: PathBuf,
+    authority: Option<PathBuf>,
+) -> Result<Runtime, ApiError> {
+    let mut config = RuntimeConfig::from_env();
+    if let Some(dir) = authority {
+        config.key_dir = Some(dir);
+    }
+    open_with_config(project, config)
+}
+
 /// Open the project's saved session and bind its tool and target using explicit configuration.
 pub fn open_with_config(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError> {
     let root = project_root(project)?;
@@ -538,8 +839,13 @@ pub fn open_with_config(project: PathBuf, config: RuntimeConfig) -> Result<Runti
 }
 
 fn store_for(root: PathBuf, config: &RuntimeConfig) -> FsStore {
-    match &config.key_dir {
-        Some(dir) => FsStore::with_key_dir(root, dir.clone()),
+    let key_dir = config.key_dir.clone().or_else(|| {
+        env::var_os(AUTHORITY_ENV)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    });
+    match key_dir {
+        Some(dir) => FsStore::with_key_dir(root, dir),
         None => FsStore::new(root),
     }
 }

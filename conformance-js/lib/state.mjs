@@ -110,12 +110,12 @@ function log(record) {
       const base = ['unit', 'passed', 'inputs_digest', 'counts', 'reasons'];
       if (record.passed) {
         if (own(record, 'baseline_digest') || own(record, 'original_revision')) {
-          members([...base, ...baselineProof, ...commonProof], ['contract_digest', 'policy_digest']);
+          members([...base, ...baselineProof, ...commonProof], ['contract_digest', 'policy_digest', 'revealed_digest']);
         } else {
-          members([...base, ...commonProof, 'contract_digest'], ['policy_digest']);
+          members([...base, ...commonProof, 'contract_digest'], ['policy_digest', 'revealed_digest']);
         }
       } else {
-        members(base, [...baselineProof, ...commonProof, 'contract_digest', 'policy_digest']);
+        members(base, [...baselineProof, ...commonProof, 'contract_digest', 'policy_digest', 'revealed_digest']);
       }
       requireThat(isString(record.unit) && isBoolean(record.passed) && isDigest(record.inputs_digest)
         && isObject(record.counts) && Array.isArray(record.reasons) && record.reasons.every(isString)
@@ -124,7 +124,7 @@ function log(record) {
         requireThat(['match', 'differs-as-allowed', 'excluded', 'meets-new-expectation', 'meets-requirement', 'mismatch', 'missing', 'not-run'].includes(key)
           && Number.isSafeInteger(count) && count >= 0, 'invalid gate count');
       }
-      for (const key of ['baseline_digest', 'plan_digest', 'observations_digest', 'report_digest', 'contract_digest', 'policy_digest']) {
+      for (const key of ['baseline_digest', 'plan_digest', 'observations_digest', 'report_digest', 'contract_digest', 'policy_digest', 'revealed_digest']) {
         requireThat(!own(record, key) || isDigest(record[key]), `invalid ${key} digest`);
       }
       for (const key of ['original_revision', 'target_revision']) {

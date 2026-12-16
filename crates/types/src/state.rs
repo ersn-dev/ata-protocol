@@ -445,6 +445,13 @@ pub struct GateEvent {
         deserialize_with = "present"
     )]
     pub report_digest: Option<String>,
+    /// Revealed sealed scenario batch published by this gate, if any.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub revealed_digest: Option<String>,
     /// Outcome counts by status.
     pub counts: BTreeMap<String, u64>,
     /// Failures, empty on a pass.
@@ -463,6 +470,7 @@ impl GateEvent {
                     &self.plan_digest,
                     &self.observations_digest,
                     &self.report_digest,
+                    &self.revealed_digest,
                 ]
                 .into_iter()
                 .all(|d| d.as_deref().is_none_or(is_digest)),

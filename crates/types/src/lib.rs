@@ -12,6 +12,9 @@ pub mod idl;
 pub mod json;
 pub mod policy;
 pub mod scenario;
+pub mod sealed;
 pub mod sides;
 pub mod state;
 pub mod value;
+
+pub use sealed::{BaselineKind, REVEALED_BATCH_SCHEMA, RevealedBatch, SealedEntry, SealedPool};

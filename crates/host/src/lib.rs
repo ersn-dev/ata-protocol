@@ -33,6 +33,7 @@ mod batch;
 mod contribution;
 pub mod default_operation;
 mod driver;
+pub mod fuzzer;
 mod host_command;
 mod json;
 mod manifest;
@@ -73,6 +74,17 @@ pub fn search_path(name: &str, search: &std::ffi::OsStr) -> Result<PathBuf, Stri
 /// paths must be, and return it as a relative native path.
 pub fn portable_path(path: &str) -> Result<PathBuf, String> {
     json::reply_path(path)
+}
+
+/// Content digest (`sha256:`) of the running ATA host executable, used to stamp built-in
+/// fuzzer provenance.
+pub fn host_identity_digest() -> Result<String, String> {
+    let exe = host_command::executable()?;
+    let identity = host_command::identity(&exe)?;
+    identity["digest"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "host identity missing digest".to_owned())
 }
 
 /// A validated tool manifest, ready to bind to session sides.
@@ -230,9 +242,43 @@ impl OriginalSide for ToolOriginal {
             .map(|unit| self.record_unit(unit).map_err(failure))
             .collect()
     }
+
+    fn run_scenarios(
+        &mut self,
+        unit: String,
+        source: String,
+        scenarios: Vec<Scenario>,
+    ) -> Result<(String, ExecutionReply), SideError> {
+        self.manifest.ensure_current().map_err(failure)?;
+        self.run_unit_scenarios(&unit, &source, &scenarios)
+            .map_err(failure)
+    }
 }
 
 impl ToolOriginal {
+    fn run_unit_scenarios(
+        &self,
+        unit: &str,
+        source: &str,
+        scenarios: &[Scenario],
+    ) -> Result<(String, ExecutionReply), String> {
+        let pool = self.manifest.pool(unit)?;
+        let bytes = json::read(&pool)?;
+        let revision = self
+            .manifest
+            .original_revision(&self.session.root, source, &bytes)?;
+        let original = self.manifest.source_driver(source)?;
+        let reply = execute(
+            &self.manifest,
+            original,
+            self.manifest.driver_bindings(original, None)?,
+            "original",
+            &self.session.root,
+            scenarios,
+        )?;
+        Ok((revision, reply))
+    }
+
     fn record_unit(&self, unit: DiscoveredUnit) -> Result<Recording, String> {
         let pool = self.manifest.pool(&unit.id)?;
         let bytes = json::read(&pool)?;

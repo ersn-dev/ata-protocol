@@ -2,6 +2,7 @@
 
 mod args;
 mod driver;
+mod fuzzer;
 mod migrate;
 mod operation;
 mod scenarios;
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
 fn execute(args: Args) -> Result<bool, ApiError> {
     let Args {
         project,
+        authority,
         json,
         command,
     } = args;
@@ -68,7 +70,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     ));
                 }
             };
-            let runtime = ata_runtime::init(
+            let runtime = ata_runtime::init_with_authority(
                 project,
                 InitOptions {
                     tool: tool_source,
@@ -77,6 +79,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     workspace,
                     snapshot: !no_snapshot,
                 },
+                authority,
             )?;
             let accepted = runtime.accepted_sources();
             output.emit(
@@ -105,7 +108,9 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Discover => {
-            let response = ata_runtime::open(project)?.api().discover()?;
+            let response = ata_runtime::open_with_authority(project, authority)?
+                .api()
+                .discover()?;
             output.emit(
                 || response::discover(&response),
                 || {
@@ -116,11 +121,14 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
-        Command::Record { units } => {
+        Command::Record {
+            units,
+            seal_count,
+            no_seal,
+        } => {
             let units = (!units.is_empty()).then_some(units);
-            let response = ata_runtime::open(project)?
-                .api()
-                .record(RecordRequest { units })?;
+            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let response = runtime.api().record(RecordRequest { units })?;
             output.emit(
                 || response::record(&response),
                 || {
@@ -135,6 +143,46 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         );
                     }
                 },
+            );
+            if !no_seal && seal_count > 0 {
+                for entry in &response.recorded {
+                    match runtime.seal_unit(
+                        &entry.unit,
+                        seal_count,
+                        None,
+                        ata_runtime::DEFAULT_SEAL_BUDGET,
+                    ) {
+                        Ok(report) => {
+                            if !json {
+                                show_seal_summary(&report, seal_count);
+                            }
+                        }
+                        Err(err) => {
+                            if !json {
+                                eprintln!(
+                                    "  {:?}: sealing skipped ({})",
+                                    entry.unit,
+                                    err.message.escape_debug()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Command::Seal { unit, count, seed } => {
+            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let report = runtime.seal_unit(&unit, count, seed, ata_runtime::DEFAULT_SEAL_BUDGET)?;
+            output.emit(
+                || {
+                    response::seal(
+                        &report.response,
+                        report.dropped_failures,
+                        report.dropped_nondeterministic,
+                        report.budget_reached,
+                    )
+                },
+                || show_seal_summary(&report, count),
             );
         }
         Command::Baseline { unit } => {
@@ -160,7 +208,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Files { unit } => {
-            let response = ata_runtime::open(project)?
+            let response = ata_runtime::open_with_authority(project, authority)?
                 .api()
                 .files(UnitRequest { unit })?;
             output.emit(
@@ -174,7 +222,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Checkers => {
-            let checkers = ata_runtime::open(project)?.checkers()?;
+            let checkers = ata_runtime::open_with_authority(project, authority)?.checkers()?;
             output.emit(
                 || response::checkers(&checkers),
                 || {
@@ -189,7 +237,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Compare { unit } => {
-            let response = ata_runtime::open(project)?
+            let response = ata_runtime::open_with_authority(project, authority)?
                 .api()
                 .compare(UnitRequest { unit })?;
             output.emit(
@@ -214,7 +262,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
                     })?;
-                    ata_runtime::open(project)?
+                    ata_runtime::open_with_authority(project, authority)?
                         .api()
                         .propose_contract(ProposeContractRequest {
                             unit,
@@ -227,7 +275,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
                     })?;
-                    ata_runtime::open(project)?
+                    ata_runtime::open_with_authority(project, authority)?
                         .api()
                         .propose_policy(ProposePolicyRequest {
                             unit,
@@ -273,7 +321,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     "decide requires interactive stdin and stderr terminals",
                 ));
             }
-            let mut runtime = ata_runtime::open(project)?;
+            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
             let response = decide(runtime.api(), proposal, approve, &input, &mut prompt.lock())?;
             output.emit(
                 || response::decide(&response),
@@ -304,14 +352,16 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             if confirmation.trim_end_matches(['\r', '\n']) != "recover" {
                 return Err(invalid_request("not confirmed; nothing recorded"));
             }
-            let response = ata_runtime::open(project)?.api().recover()?;
+            let response = ata_runtime::open_with_authority(project, authority)?
+                .api()
+                .recover()?;
             output.emit(
                 || response::recover(&response),
                 || println!("Recovered: {}", response.recovered.description()),
             );
         }
         Command::Gate { unit } => {
-            let response = ata_runtime::open(project)?
+            let response = ata_runtime::open_with_authority(project, authority)?
                 .api()
                 .gate(UnitRequest { unit })?;
             output.emit(
@@ -333,7 +383,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             return Ok(response.event.passed);
         }
         Command::Status { unit } => {
-            let response = ata_runtime::open(project)?
+            let response = ata_runtime::open_with_authority(project, authority)?
                 .api()
                 .status(StatusRequest { unit })?;
             output.emit(
@@ -379,13 +429,36 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             deadline_seconds,
             agent,
         } => {
-            return migrate::run(project, unit, attempts, deadline_seconds, agent, &output);
+            return migrate::run(
+                project,
+                authority,
+                unit,
+                attempts,
+                deadline_seconds,
+                agent,
+                &output,
+            );
         }
         Command::Operation(operation) => return operation::run(operation),
         Command::Scenarios(command) => return scenarios::run(command),
         Command::Driver { name } => return Ok(driver::run(name)),
+        Command::Fuzzer { name } => return fuzzer::run(name),
     }
     Ok(true)
+}
+
+fn show_seal_summary(report: &ata_runtime::SealUnitReport, target_count: usize) {
+    let mut note = String::new();
+    if report.budget_reached {
+        note.push_str(&format!(
+            " (budget reached; run 'ata seal {}' to add more)",
+            report.response.unit
+        ));
+    }
+    println!(
+        "  {:?}: sealed {} fuzzed scenarios (target {}, {} unspent in pool){note}",
+        report.response.unit, report.response.added, target_count, report.response.remaining
+    );
 }
 
 fn describe_settings(settings: CompareSettings) -> String {
@@ -825,6 +898,7 @@ mod tests {
             plan_digest: None,
             observations_digest: None,
             report_digest: None,
+            revealed_digest: None,
             counts: BTreeMap::from([("mismatch".into(), 1)]),
             reasons: Vec::new(),
         }

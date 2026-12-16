@@ -64,6 +64,16 @@ pub enum Data {
 pub struct Int(String);
 
 impl Int {
+    /// Construct from a signed 64-bit integer.
+    pub fn from_i64(value: i64) -> Self {
+        Self(value.to_string())
+    }
+
+    /// Canonical decimal text of the integer.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// Whether the integer may be written as a plain JSON number.
     fn is_safe(&self) -> bool {
         let digits = self.0.trim_start_matches('-');

@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
+
 use ata_types::api::{ApiError, ErrorCode, StatusRequest};
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::ComparisonSource;
 use ata_types::contract::{CompareSettings, Contract};
-use ata_types::json::{canonical_json, parse_strict, validate_plain};
+use ata_types::json::{canonical_json, digest, parse_strict, validate_plain};
 use ata_types::policy::GatePolicy;
+use ata_types::sealed::{RevealedBatch, SealedEntry, SealedPool};
 use ata_types::sides::DiscoveredUnit;
 use ata_types::state::{Event, GateEvent, History, Session, StoreTransaction};
 
@@ -98,6 +101,85 @@ impl Context {
         Ok(policy)
     }
 
+    pub(super) fn revealed_batch(&self, address: &str) -> Result<RevealedBatch, ApiError> {
+        let batch: RevealedBatch = self
+            .object(address)?
+            .parse()
+            .map_err(|err| invalid(format!("invalid revealed batch {address}: {err}")))?;
+        Ok(batch)
+    }
+
+    /// All trusted revealed sealed entries for `unit` extending `baseline_digest`, in log order.
+    pub(super) fn revealed_entries(
+        &self,
+        unit: &str,
+        baseline_digest: &str,
+    ) -> Result<Vec<SealedEntry>, ApiError> {
+        let mut entries = Vec::new();
+        let mut seen = BTreeSet::new();
+        for address in self.ledger.revealed_for(unit, baseline_digest) {
+            let batch = self.revealed_batch(address)?;
+            if batch.unit != unit || batch.baseline_digest != baseline_digest {
+                return Err(invalid(format!(
+                    "revealed batch {address} disagrees with its gate event"
+                )));
+            }
+            for entry in batch.entries {
+                if seen.insert(entry.scenario.scenario_id.clone()) {
+                    entries.push(entry);
+                }
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Read the private sealed pool for `(unit, baseline_digest)`, or an empty pool if absent.
+    pub(super) fn sealed_pool(
+        &self,
+        unit: &str,
+        baseline_digest: &str,
+    ) -> Result<SealedPool, ApiError> {
+        let key = sealed_pool_key(unit, baseline_digest);
+        let Some(text) = self.tx.get_private(key)? else {
+            return Ok(SealedPool::empty(
+                unit.to_owned(),
+                baseline_digest.to_owned(),
+            ));
+        };
+        let pool: SealedPool = text
+            .parse()
+            .map_err(|err| invalid(format!("invalid sealed pool: {err}")))?;
+        if pool.unit != unit || pool.baseline_digest != baseline_digest {
+            return Err(invalid("sealed pool binding mismatch"));
+        }
+        Ok(pool)
+    }
+
+    /// Resolve `B0` together with any trusted revealed batches extending `B0`, returning
+    /// `(b0, b0_digest, revealed_entries, effective_baseline)`.
+    pub(super) fn effective_baseline(
+        &self,
+        unit: &str,
+    ) -> Result<(BaselineSet, String, Vec<SealedEntry>, BaselineSet), ApiError> {
+        let b0_digest = match self.ledger.record(unit) {
+            Some((_, digest)) => digest.to_owned(),
+            None if self.ledger.untrusted_record(unit) => return Err(unauthenticated_history()),
+            None => {
+                return Err(error(
+                    ErrorCode::NotRecorded,
+                    format!("no trusted baseline for {unit:?}"),
+                ));
+            }
+        };
+        let b0 = self.baseline_set(&b0_digest)?;
+        if b0.unit != unit {
+            return Err(invalid("baseline set unit disagrees with its record event"));
+        }
+        let revealed = self.revealed_entries(unit, &b0_digest)?;
+        let effective = merge_baseline(&b0, &revealed);
+        Ok((b0, b0_digest, revealed, effective))
+    }
+
     /// Resolve the remaining evidence after status has checked the baseline.
     pub(super) fn gate_evidence(&self, gate: &GateEvent) -> Result<(), String> {
         fn address(address: &Option<String>) -> Result<&str, String> {
@@ -115,6 +197,18 @@ impl Context {
         }
         if let Some(policy) = &gate.policy_digest {
             self.policy_object(policy).map_err(|err| err.to_string())?;
+        }
+        if let Some(revealed) = &gate.revealed_digest {
+            let batch = self
+                .revealed_batch(revealed)
+                .map_err(|err| err.to_string())?;
+            if batch.unit != gate.unit
+                || gate.baseline_digest.as_deref() != Some(batch.baseline_digest.as_str())
+            {
+                return Err(format!(
+                    "revealed batch {revealed} disagrees with its gate event"
+                ));
+            }
         }
         let plan = object(address(&gate.plan_digest)?)?;
         let json = parse_strict(&plan).map_err(|err| err.to_string())?;
@@ -209,5 +303,34 @@ impl Context {
                 Ok(policy)
             }
         }
+    }
+}
+
+/// Private storage key isolating a unit's sealed pool per `(enrollment, unit, baseline_digest)`.
+pub(super) fn sealed_pool_key(unit: &str, baseline_digest: &str) -> String {
+    let hash = digest(format!("{unit}\0{baseline_digest}"));
+    format!("sealed-{}", &hash[7..])
+}
+
+/// Merge `B0` with trusted revealed entries into an effective visible baseline set.
+pub(super) fn merge_baseline(b0: &BaselineSet, revealed: &[SealedEntry]) -> BaselineSet {
+    if revealed.is_empty() {
+        return b0.clone();
+    }
+    let mut scenarios = b0.scenarios.clone();
+    let mut observations = b0.observations.clone();
+    let mut ids: BTreeSet<String> = b0.scenarios.iter().map(|s| s.scenario_id.clone()).collect();
+    for entry in revealed {
+        if ids.insert(entry.scenario.scenario_id.clone()) {
+            scenarios.push(entry.scenario.clone());
+            observations.extend(entry.observations.iter().cloned());
+        }
+    }
+    BaselineSet {
+        unit: b0.unit.clone(),
+        source: b0.source.clone(),
+        revision: b0.revision.clone(),
+        scenarios,
+        observations,
     }
 }

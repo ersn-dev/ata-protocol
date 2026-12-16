@@ -97,6 +97,9 @@ pub(crate) struct Args {
     /// Project root.
     #[arg(long, global = true, default_value = ".")]
     pub(crate) project: PathBuf,
+    /// Local authority directory outside `.ata/` (overrides `ATA_AUTHORITY_DIR`).
+    #[arg(long, global = true)]
+    pub(crate) authority: Option<PathBuf>,
     /// Emit the result as canonical JSON.
     #[arg(long, global = true)]
     pub(crate) json: bool,
@@ -134,7 +137,25 @@ pub(crate) enum Command {
     Discover,
     /// Record baselines, for all discovered units if none are specified. Replacements and
     /// first publications after recovery are staged as proposals for `decide`.
-    Record { units: Vec<String> },
+    Record {
+        units: Vec<String>,
+        /// Target number of fuzzed scenarios to seal per recorded unit (default 80).
+        #[arg(long, default_value_t = ata_runtime::DEFAULT_SEAL_COUNT)]
+        seal_count: usize,
+        /// Skip record-time fuzzing and sealing.
+        #[arg(long)]
+        no_seal: bool,
+    },
+    /// Generate and seal additional fuzzed scenarios for a recorded unit without re-recording.
+    Seal {
+        unit: String,
+        /// Target number of fuzzed scenarios to add to the sealed pool (default 80).
+        #[arg(long, default_value_t = ata_runtime::DEFAULT_SEAL_COUNT)]
+        count: usize,
+        /// Optional deterministic PRNG seed.
+        #[arg(long)]
+        seed: Option<u64>,
+    },
     /// Show the recorded baseline set for a unit.
     Baseline { unit: String },
     /// List the target files of a unit in the target workspace.
@@ -199,5 +220,10 @@ pub(crate) enum Command {
     Driver {
         #[command(subcommand)]
         name: crate::driver::Name,
+    },
+    /// Run a shipped fuzzer (`["ata", "fuzzer", <name>]`) on stdin/stdout.
+    Fuzzer {
+        #[command(subcommand)]
+        name: crate::fuzzer::Name,
     },
 }

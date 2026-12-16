@@ -171,7 +171,11 @@ fn command_driver_gates_a_program_port() {
 
     let gate = fixture.ata(&["gate", "greet"], 0);
     assert_eq!(gate["event"]["passed"], true, "{gate}");
-    assert_eq!(gate["event"]["counts"], json!({"match": 5}), "{gate}");
+    assert!(
+        gate["event"]["counts"]["match"].as_u64().unwrap_or(0) >= 5
+            && gate["event"]["counts"].as_object().unwrap().len() == 1,
+        "{gate}"
+    );
 
     // A defective target: a different greeting and usage exit status.
     fixture.target(

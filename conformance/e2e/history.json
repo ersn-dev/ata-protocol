@@ -50,6 +50,7 @@
       "argv": [
         "record",
         "inc",
+        "--no-seal",
         "--json"
       ],
       "capture": {
@@ -242,6 +243,7 @@
       "argv": [
         "record",
         "inc",
+        "--no-seal",
         "--json"
       ],
       "exit": 2,
@@ -276,6 +278,7 @@
       "argv": [
         "record",
         "inc",
+        "--no-seal",
         "--json"
       ],
       "exit": 0,
@@ -308,6 +311,7 @@
       "argv": [
         "record",
         "inc",
+        "--no-seal",
         "--json"
       ],
       "exit": 0,

@@ -56,6 +56,26 @@ pub fn is_component_name(name: &str) -> bool {
     ) || is_extension_member(name)
 }
 
+/// Identity of a scenario producer (fuzzer, recorder, or tool).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProducerIdentity {
+    /// Producer name matching the shared name pattern.
+    pub name: String,
+    /// Non-empty producer version string.
+    pub version: String,
+    /// Content digest (`sha256:`) of the producer artifact.
+    pub digest: String,
+}
+
+/// One provenance entry on a scenario (ADR-016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvenanceRecord {
+    /// The producer that generated or transformed this scenario.
+    pub producer: ProducerIdentity,
+    /// Optional nonnegative safe integer seed used by the producer.
+    pub seed: Option<u64>,
+}
+
 /// One content-addressed scenario: its id and the body the id hashes.
 #[derive(Debug, Clone)]
 pub struct Scenario {
@@ -63,6 +83,8 @@ pub struct Scenario {
     pub scenario_id: String,
     /// The validated body with canonical ADR-015 values and plain numbers.
     pub body: Json,
+    /// Optional provenance records preserved from scenario records or attached by producers.
+    pub provenance: Option<Vec<ProvenanceRecord>>,
 }
 
 /// A declared observation point as the kernel sees it.
@@ -89,16 +111,21 @@ impl Scenario {
         {
             return Err(error("$.schema", "not an ADR-016 scenario record"));
         }
-        if let Some(provenance) = members.get("provenance") {
+        let provenance = if let Some(provenance) = members.get("provenance") {
             let records = array(provenance)?;
             if records.is_empty() {
                 return Err(error("$.provenance", "provenance must not be empty"));
             }
+            let mut parsed = Vec::with_capacity(records.len());
             for (index, record) in records.iter().enumerate() {
-                provenance_record(record)
+                let entry = provenance_record(record)
                     .map_err(|reason| error(&format!("$.provenance[{index}]"), reason))?;
+                parsed.push(entry);
             }
-        }
+            Some(parsed)
+        } else {
+            None
+        };
         let id = string(members, "scenario_id")?;
         for (name, value) in members {
             if name != "body" {
@@ -109,13 +136,14 @@ impl Scenario {
         let body = record
             .get("body")
             .ok_or_else(|| error("$", "missing body"))?;
-        let scenario = Self::read_body(body)?;
+        let mut scenario = Self::read_body(body)?;
         if scenario.scenario_id != id {
             return Err(error(
                 "$.scenario_id",
                 format!("{id} does not match body digest {}", scenario.scenario_id),
             ));
         }
+        scenario.provenance = provenance;
         Ok(scenario)
     }
 
@@ -146,12 +174,35 @@ impl Scenario {
         Ok(Self {
             scenario_id: json::digest(&canonical),
             body: json::parse(&canonical)?,
+            provenance: None,
         })
     }
 
-    /// The record without schema or provenance: `{scenario_id, body}`.
+    /// The record without schema: `{scenario_id, body}`, plus `provenance` when present.
     pub fn to_json(&self) -> Json {
-        json!({"scenario_id": self.scenario_id, "body": self.body})
+        match &self.provenance {
+            None => json!({"scenario_id": self.scenario_id, "body": self.body}),
+            Some(records) => {
+                let provenance: Vec<Json> = records
+                    .iter()
+                    .map(|record| {
+                        json!({
+                            "producer": {
+                                "name": record.producer.name,
+                                "version": record.producer.version,
+                                "digest": record.producer.digest,
+                            },
+                            "seed": record.seed,
+                        })
+                    })
+                    .collect();
+                json!({
+                    "scenario_id": self.scenario_id,
+                    "body": self.body,
+                    "provenance": provenance,
+                })
+            }
+        }
     }
 
     /// Declared points in name order with their components.
@@ -174,7 +225,7 @@ impl Scenario {
 }
 
 /// `{producer: {name, version, digest}, seed}` with `x-` metadata (ADR-016).
-fn provenance_record(record: &Json) -> Result<(), String> {
+fn provenance_record(record: &Json) -> Result<ProvenanceRecord, String> {
     let members = record
         .as_object()
         .ok_or("a provenance record must be an object")?;
@@ -184,26 +235,37 @@ fn provenance_record(record: &Json) -> Result<(), String> {
         .and_then(Json::as_object)
         .ok_or("producer must be an object")?;
     fields(producer, &["name", "version", "digest"], true).map_err(|err| err.reason)?;
-    if !producer
-        .get("name")
-        .and_then(Json::as_str)
-        .is_some_and(is_name)
-        || !producer
+    let (Some(name), Some(version), Some(digest)) = (
+        producer
+            .get("name")
+            .and_then(Json::as_str)
+            .filter(|v| is_name(v)),
+        producer
             .get("version")
             .and_then(Json::as_str)
-            .is_some_and(|v| !v.is_empty())
-        || !producer
+            .filter(|v| !v.is_empty()),
+        producer
             .get("digest")
             .and_then(Json::as_str)
-            .is_some_and(is_digest)
-    {
+            .filter(|d| is_digest(d)),
+    ) else {
         return Err("producer needs a name, a nonempty version and a sha256 digest".into());
-    }
-    match members.get("seed") {
-        Some(Json::Null) => Ok(()),
-        Some(seed) if safe_uint(seed).is_some() => Ok(()),
-        _ => Err("seed must be null or a nonnegative safe integer".into()),
-    }
+    };
+    let seed = match members.get("seed") {
+        Some(Json::Null) => None,
+        Some(seed) => {
+            Some(safe_uint(seed).ok_or("seed must be null or a nonnegative safe integer")?)
+        }
+        None => return Err("seed must be null or a nonnegative safe integer".into()),
+    };
+    Ok(ProvenanceRecord {
+        producer: ProducerIdentity {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            digest: digest.to_owned(),
+        },
+        seed,
+    })
 }
 
 fn validate_body(body: &Json) -> Result<(), DecodeError> {
@@ -524,7 +586,8 @@ impl PointObservation {
     }
 
     /// Baselines embed observations rather than storing the replay transport envelope.
-    pub(crate) fn embedded_json(&self) -> Json {
+    /// The observation record without `schema`: `{scenario_id, point, observation}`.
+    pub fn embedded_json(&self) -> Json {
         match &self.received {
             Some(text) => {
                 let mut json = json::parse(text).expect("validated observation record");
