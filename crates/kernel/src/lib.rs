@@ -134,6 +134,16 @@ impl Kernel {
         ctx.active_policy(unit)
     }
 
+    /// Declared source name for `unit` from the latest discovery, if known.
+    pub fn unit_source(&mut self, unit: &str) -> Result<Option<String>, ApiError> {
+        let ctx = self.open()?;
+        Ok(ctx
+            .units(false)
+            .into_iter()
+            .find(|u| u.id == unit)
+            .map(|u| u.source))
+    }
+
     /// Run the verification gate with explicit environment, isolation, and copy-scan options.
     pub fn gate_with_options(
         &mut self,
@@ -177,6 +187,7 @@ impl Kernel {
             tool_provenance.clone(),
             ctx.ledger.contract_state(&unit),
             default_comparison,
+            options.mode,
             options.isolation,
             options.copy_scan.clone(),
         );
@@ -189,6 +200,7 @@ impl Kernel {
             comparison_in_force,
             errors_checked_by_kind_only,
             independence,
+            defaults,
         } = attempt.finish(self.clock.now());
         if let Some(bundle) = private_bundle {
             let report_digest = event
@@ -212,6 +224,8 @@ impl Kernel {
             outputs_total,
             outputs_not_run,
             independence,
+            mode: options.mode,
+            defaults,
         })
     }
 
@@ -256,8 +270,11 @@ impl Kernel {
                 ),
             ));
         }
-        let (contract, _) =
-            ctx.active_contract(&unit, self.target.default_compare(&discovered.source))?;
+        let (contract, _, _) = ctx.active_contract(
+            &unit,
+            self.target.default_compare(&discovered.source),
+            self.target.default_may_differ(&discovered.source),
+        )?;
         let original_revision = self
             .original
             .revision(unit.clone(), discovered.source.clone())
@@ -407,8 +424,11 @@ impl Kernel {
         metadata: impl FnOnce(Option<&str>, &Contract, &str) -> T,
     ) -> Result<(T, CompareReport, ComparisonInForce, u64), ApiError> {
         let unit = discovered.id.as_str();
-        let (contract, source) =
-            ctx.active_contract(unit, self.target.default_compare(&discovered.source))?;
+        let (contract, source, _) = ctx.active_contract(
+            unit,
+            self.target.default_compare(&discovered.source),
+            self.target.default_may_differ(&discovered.source),
+        )?;
         let comparison_in_force = ComparisonInForce {
             settings: contract.compare,
             source,
@@ -441,12 +461,18 @@ impl Kernel {
         let scenarios = combined_scenarios(effective.as_ref(), &contract);
         let static_scenarios = combined_scenarios(b0.as_ref(), &contract);
         let hidden = if filter_for_agent {
+            let tool_hidden = self
+                .target
+                .default_policy(&discovered.source)
+                .and_then(|p| p.hidden_count)
+                .unwrap_or(0);
             Self::resolve_agent_hidden(
                 ctx,
                 unit,
                 b0_digest.as_deref(),
                 &contract,
                 &static_scenarios,
+                tool_hidden,
             )?
         } else {
             AgentHidden::None
@@ -506,9 +532,15 @@ impl Kernel {
         baseline_digest: Option<&str>,
         contract: &Contract,
         scenarios: &[Scenario],
+        tool_hidden: u64,
     ) -> Result<AgentHidden, ApiError> {
         let policy = ctx.active_policy(unit)?;
-        if policy.hidden_count == 0 {
+        let hidden_count = if !policy.is_implicit() {
+            policy.hidden_count
+        } else {
+            tool_hidden
+        };
+        if hidden_count == 0 {
             return Ok(AgentHidden::None);
         }
         Ok(
@@ -519,7 +551,7 @@ impl Kernel {
                 contract.digest().as_deref(),
                 baseline_digest,
                 &eligible_ids(scenarios),
-                policy.hidden_count,
+                hidden_count,
             )? {
                 Some(ids) => AgentHidden::Partitioned(ids),
                 None => AgentHidden::Unpartitioned,

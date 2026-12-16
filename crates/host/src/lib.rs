@@ -47,8 +47,9 @@ pub use process::ProcessTree;
 use std::{path::PathBuf, sync::Arc};
 
 use ata_types::{
-    contract::CompareSettings,
+    contract::{CompareSettings, Rule},
     json::serde_json::{self, Value as Json},
+    policy::{ToolCheckerSpec, ToolPolicyDefaults},
     scenario::{ExecutionReply, Scenario},
     sides::{
         CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, OriginalSide, Recording,
@@ -169,7 +170,39 @@ impl Tool {
 
     /// Optional comparison settings declared for the given source × resolved target combination.
     pub fn compare_for(&self, source: &str) -> Option<CompareSettings> {
-        self.0.accepted_sources.get(source).copied().flatten()
+        self.0
+            .accepted_sources
+            .get(source)
+            .and_then(|combo| combo.compare)
+    }
+
+    /// Tool-level `may-differ` rules declared for the given source × resolved target combination.
+    pub fn may_differ_for(&self, source: &str) -> Vec<Rule> {
+        self.0
+            .accepted_sources
+            .get(source)
+            .map(|combo| combo.may_differ.clone())
+            .unwrap_or_default()
+    }
+
+    /// Effective tool-level policy defaults for the given source × resolved target combination
+    /// (combination overrides target field-by-field).
+    pub fn policy_for(&self, source: &str) -> Option<ToolPolicyDefaults> {
+        self.0.policy_for(source)
+    }
+
+    /// Target-level policy defaults declared on the resolved target, if any.
+    pub fn target_policy(&self) -> Option<ToolPolicyDefaults> {
+        self.0
+            .target_policy
+            .as_ref()
+            .filter(|p| !p.is_empty())
+            .cloned()
+    }
+
+    /// Resolved checker specifications declared on the resolved target.
+    pub fn checker_specs(&self) -> Result<Vec<ToolCheckerSpec>, SideError> {
+        self.0.checker_specs().map_err(failure)
     }
 
     /// Capture the manifest and all its bound files as a content-addressed tool snapshot.
@@ -382,8 +415,29 @@ impl TargetSide for ToolTarget {
         self.manifest
             .accepted_sources
             .get(source)
-            .copied()
-            .flatten()
+            .and_then(|combo| combo.compare)
+    }
+
+    fn default_may_differ(&self, source: &str) -> Vec<Rule> {
+        self.manifest
+            .accepted_sources
+            .get(source)
+            .map(|combo| combo.may_differ.clone())
+            .unwrap_or_default()
+    }
+
+    fn default_policy(&self, source: &str) -> Option<ToolPolicyDefaults> {
+        self.manifest.policy_for(source)
+    }
+
+    fn default_checkers(&self) -> Result<Vec<ToolCheckerSpec>, SideError> {
+        let has_target_artifact = self
+            .prepared
+            .as_ref()
+            .is_none_or(|p| p.output.target_artifact.is_some());
+        self.manifest
+            .checker_specs_with_target_artifact(has_target_artifact)
+            .map_err(failure)
     }
 
     fn run_check(

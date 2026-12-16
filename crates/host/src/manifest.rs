@@ -10,15 +10,20 @@ use std::{
 };
 
 use ata_types::{
-    contract::CompareSettings,
+    contract::{CompareSettings, Path as ContractPath, Rule},
     json::{
         canonical_json, digest,
         serde_json::{Map, Value as Json, json},
         validate_plain,
     },
+    policy::{
+        CheckScenarios, ToolCheckerSpec, ToolCopyScanDefaults, ToolPolicyDefaults,
+        ToolSealedDefaults, is_binding_key,
+    },
     scenario::is_name,
     sides::{CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, EvidenceStatus},
     state::{SnapshotFileEntry, StagedObject, TOOL_SNAPSHOT_SCHEMA, ToolSnapshot},
+    value::safe_uint,
 };
 
 use crate::{
@@ -36,6 +41,13 @@ pub(crate) struct PoolEntry {
     pub(crate) source: String,
 }
 
+#[derive(Default)]
+pub(crate) struct SourceCombination {
+    pub(crate) compare: Option<CompareSettings>,
+    pub(crate) may_differ: Vec<Rule>,
+    pub(crate) policy: Option<ToolPolicyDefaults>,
+}
+
 pub(crate) struct Manifest {
     pub(crate) name: String,
     pub(crate) version: String,
@@ -43,8 +55,10 @@ pub(crate) struct Manifest {
     pub(crate) sources: BTreeMap<String, Driver>,
     /// The resolved session target name.
     pub(crate) target_name: String,
-    /// Sources accepted by the resolved target, mapped to optional tool-level comparison settings.
-    pub(crate) accepted_sources: BTreeMap<String, Option<CompareSettings>>,
+    /// Target-level policy defaults declared under `targets.<R>.policy`.
+    pub(crate) target_policy: Option<ToolPolicyDefaults>,
+    /// Sources accepted by the resolved target, mapped to optional tool-level combination defaults.
+    pub(crate) accepted_sources: BTreeMap<String, SourceCombination>,
     path: PathBuf,
     directory: PathBuf,
     /// Digest of the manifest view: the canonical manifest with `targets` reduced to the
@@ -114,6 +128,11 @@ pub(crate) struct Driver {
 pub(crate) struct Checker {
     pub(crate) name: String,
     pub(crate) version: String,
+    pub(crate) kind: String,
+    pub(crate) optional: bool,
+    pub(crate) scenarios: CheckScenarios,
+    pub(crate) bound: Vec<String>,
+    pub(crate) bound_explicit: bool,
     command: Argv,
     files: BTreeSet<String>,
     input_files: BTreeSet<String>,
@@ -245,11 +264,16 @@ impl Manifest {
         let section = json::fields(
             &targets[&target_name],
             &["prepare", "driver"],
-            &["checkers", "files", "lock_files", "sources"],
+            &["checkers", "files", "lock_files", "sources", "policy"],
             true,
         )
         .map_err(|err| format!("target {target_name:?}: {err}"))?;
         let in_target = |err: String| format!("target {target_name:?}: {err}");
+        let target_policy = section
+            .get("policy")
+            .map(read_policy_defaults)
+            .transpose()
+            .map_err(|err| in_target(format!("policy: {err}")))?;
         let mut accepted_sources = BTreeMap::new();
         if let Some(accepted) = section.get("sources") {
             let accepted = accepted
@@ -261,14 +285,33 @@ impl Manifest {
                         "sources names undeclared source {name:?}"
                     )));
                 }
-                let combo = json::fields(combination, &[], &["compare"], true)
-                    .map_err(|err| in_target(format!("source {name:?}: {err}")))?;
-                let parsed = combo
+                let combo =
+                    json::fields(combination, &[], &["compare", "may_differ", "policy"], true)
+                        .map_err(|err| in_target(format!("source {name:?}: {err}")))?;
+                let compare = combo
                     .get("compare")
                     .map(CompareSettings::from_json)
                     .transpose()
                     .map_err(|err| in_target(format!("source {name:?}: compare: {err}")))?;
-                accepted_sources.insert(name.clone(), parsed);
+                let may_differ = combo
+                    .get("may_differ")
+                    .map(read_may_differ)
+                    .transpose()
+                    .map_err(|err| in_target(format!("source {name:?}: may_differ: {err}")))?
+                    .unwrap_or_default();
+                let policy = combo
+                    .get("policy")
+                    .map(read_policy_defaults)
+                    .transpose()
+                    .map_err(|err| in_target(format!("source {name:?}: policy: {err}")))?;
+                accepted_sources.insert(
+                    name.clone(),
+                    SourceCombination {
+                        compare,
+                        may_differ,
+                        policy,
+                    },
+                );
             }
             if accepted_sources.is_empty() {
                 return Err(in_target(
@@ -277,7 +320,7 @@ impl Manifest {
             }
         } else {
             for name in sources.keys() {
-                accepted_sources.insert(name.clone(), None);
+                accepted_sources.insert(name.clone(), SourceCombination::default());
             }
         }
         let mut visible = |member: &str, top: &Bindings| -> Result<Bindings, String> {
@@ -390,6 +433,7 @@ impl Manifest {
             sources,
             view_digest: view_digest(json, &target_name)?,
             target_name,
+            target_policy,
             accepted_sources,
             path,
             directory,
@@ -746,6 +790,55 @@ impl Manifest {
             .collect()
     }
 
+    pub(crate) fn checker_specs(&self) -> Result<Vec<ToolCheckerSpec>, String> {
+        self.checker_specs_with_target_artifact(true)
+    }
+
+    pub(crate) fn checker_specs_with_target_artifact(
+        &self,
+        has_target_artifact: bool,
+    ) -> Result<Vec<ToolCheckerSpec>, String> {
+        self.ensure_current()?;
+        self.checkers
+            .values()
+            .map(|checker| {
+                let identity = checker.identity(&self.files, self.host.as_deref())?;
+                let bound = if checker.bound_explicit || has_target_artifact {
+                    checker.bound.clone()
+                } else {
+                    checker
+                        .bound
+                        .iter()
+                        .filter(|key| key.as_str() != "target-artifact")
+                        .cloned()
+                        .collect()
+                };
+                Ok(ToolCheckerSpec {
+                    name: checker.name.clone(),
+                    kind: checker.kind.clone(),
+                    optional: checker.optional,
+                    scenarios: checker.scenarios.clone(),
+                    bound,
+                    identity,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn policy_for(&self, source: &str) -> Option<ToolPolicyDefaults> {
+        let combo = self
+            .accepted_sources
+            .get(source)
+            .and_then(|c| c.policy.as_ref());
+        let merged = match (&self.target_policy, combo) {
+            (None, None) => return None,
+            (Some(t), None) => t.clone(),
+            (None, Some(c)) => c.clone(),
+            (Some(t), Some(c)) => t.merge_override(c),
+        };
+        (!merged.is_empty()).then_some(merged)
+    }
+
     pub(crate) fn run_checker(
         &self,
         unit: &str,
@@ -1058,14 +1151,90 @@ impl Checker {
         let fields = json::fields(
             json,
             &["version", "command", "files"],
-            &["slots", "inputs"],
+            &["slots", "inputs", "kind", "optional", "scenarios", "bound"],
             true,
         )?;
         let version = json::text(&fields["version"], "checker version")?.to_owned();
+        let kind = match fields.get("kind") {
+            None => format!("x-{name}"),
+            Some(value) => {
+                let kind = json::text(value, "checker kind")?;
+                if kind != "differential" && !json::is_extension_name(kind) {
+                    return Err(format!(
+                        "checker kind must be \"differential\" or an x- extension name, got {kind:?}"
+                    ));
+                }
+                kind.to_owned()
+            }
+        };
+        let optional = match fields.get("optional") {
+            None => false,
+            Some(value) => value
+                .as_bool()
+                .ok_or("checker optional must be a boolean")?,
+        };
+        let scenarios = match fields.get("scenarios") {
+            None => CheckScenarios::Selection,
+            Some(Json::String(s)) if s == "selection" => CheckScenarios::Selection,
+            Some(Json::Array(items)) if !items.is_empty() => {
+                let mut ids = Vec::with_capacity(items.len());
+                let mut seen = BTreeSet::new();
+                for item in items {
+                    let id = item
+                        .as_str()
+                        .filter(|s| json::is_digest(s))
+                        .ok_or("checker scenarios entries must be sha256 digests")?;
+                    if !seen.insert(id) {
+                        return Err(format!("duplicate checker scenario id {id:?}"));
+                    }
+                    ids.push(id.to_owned());
+                }
+                CheckScenarios::Explicit(ids)
+            }
+            Some(_) => {
+                return Err(
+                    "checker scenarios must be \"selection\" or a non-empty array of unique sha256 digests"
+                        .into(),
+                );
+            }
+        };
         let (bound, _) = component_files(&fields["files"], files, "checker", &fields["command"])?;
         let inputs = match fields.get("inputs") {
             None => Inputs::default(),
             Some(inputs) => read_inputs(inputs, files, locks, "checker")?,
+        };
+        let bound_explicit = fields.get("bound").is_some();
+        let bound_keys = match fields.get("bound") {
+            None => {
+                let mut keys = Vec::new();
+                for key in &inputs.files {
+                    keys.push(format!("file.{key}"));
+                }
+                for key in &inputs.lock_files {
+                    keys.push(format!("lock.{key}"));
+                }
+                for key in &inputs.artifacts {
+                    keys.push(format!("prepared.{key}"));
+                }
+                keys.push("target-artifact".to_owned());
+                keys
+            }
+            Some(raw_bound) => {
+                let items = json::list(raw_bound, "checker bound")?;
+                let mut keys = Vec::with_capacity(items.len());
+                let mut seen = BTreeSet::new();
+                for item in items {
+                    let key = item
+                        .as_str()
+                        .filter(|k| is_binding_key(k))
+                        .ok_or_else(|| format!("invalid checker binding key {item}"))?;
+                    if !seen.insert(key) {
+                        return Err(format!("duplicate checker binding key {key:?}"));
+                    }
+                    keys.push(key.to_owned());
+                }
+                keys
+            }
         };
         let command = Argv::read(
             &fields["command"],
@@ -1087,6 +1256,11 @@ impl Checker {
         Ok(Self {
             name: name.to_owned(),
             version,
+            kind,
+            optional,
+            scenarios,
+            bound: bound_keys,
+            bound_explicit,
             command,
             files: bound,
             input_files: inputs.files,
@@ -1129,6 +1303,104 @@ struct Inputs {
     files: BTreeSet<String>,
     lock_files: BTreeSet<String>,
     artifacts: BTreeSet<String>,
+}
+
+fn read_policy_defaults(value: &Json) -> Result<ToolPolicyDefaults, String> {
+    let fields = json::fields(value, &[], &["hidden_count", "sealed", "copy_scan"], true)?;
+    let hidden_count = match fields.get("hidden_count") {
+        None => None,
+        Some(v) => Some(
+            safe_uint(v)
+                .ok_or_else(|| "hidden_count must be a nonnegative safe integer".to_owned())?,
+        ),
+    };
+    let sealed = match fields.get("sealed") {
+        None => None,
+        Some(v) => {
+            let sfields = json::fields(v, &[], &["batch_size", "strict_batch_size"], true)
+                .map_err(|err| format!("sealed: {err}"))?;
+            let batch_size = match sfields.get("batch_size") {
+                None => None,
+                Some(n) => Some(safe_uint(n).ok_or_else(|| {
+                    "sealed: batch_size must be a nonnegative safe integer".to_owned()
+                })?),
+            };
+            let strict_batch_size = match sfields.get("strict_batch_size") {
+                None => None,
+                Some(n) => Some(safe_uint(n).ok_or_else(|| {
+                    "sealed: strict_batch_size must be a nonnegative safe integer".to_owned()
+                })?),
+            };
+            Some(ToolSealedDefaults {
+                batch_size,
+                strict_batch_size,
+            })
+        }
+    };
+    let copy_scan = match fields.get("copy_scan") {
+        None => None,
+        Some(v) => {
+            let cfields = json::fields(v, &[], &["enabled", "ignore"], true)
+                .map_err(|err| format!("copy_scan: {err}"))?;
+            let enabled = match cfields.get("enabled") {
+                None => None,
+                Some(b) => Some(
+                    b.as_bool()
+                        .ok_or_else(|| "copy_scan: enabled must be a boolean".to_owned())?,
+                ),
+            };
+            let ignore = match cfields.get("ignore") {
+                None => None,
+                Some(raw_ignore) => {
+                    let items = raw_ignore.as_array().ok_or_else(|| {
+                        "copy_scan: ignore must be an array of strings".to_owned()
+                    })?;
+                    let mut list = Vec::with_capacity(items.len());
+                    let mut seen = BTreeSet::new();
+                    for item in items {
+                        let entry = item.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+                            "copy_scan: ignore entries must be non-empty strings".to_owned()
+                        })?;
+                        if !seen.insert(entry) {
+                            return Err(format!("copy_scan: duplicate ignore entry {entry:?}"));
+                        }
+                        list.push(entry.to_owned());
+                    }
+                    Some(list)
+                }
+            };
+            Some(ToolCopyScanDefaults { enabled, ignore })
+        }
+    };
+    Ok(ToolPolicyDefaults {
+        hidden_count,
+        sealed,
+        copy_scan,
+    })
+}
+
+fn read_may_differ(value: &Json) -> Result<Vec<Rule>, String> {
+    let entries = value
+        .as_object()
+        .ok_or("may_differ must be an object mapping rule ids to paths")?;
+    let mut rules = Vec::with_capacity(entries.len());
+    for (id, raw_path) in entries {
+        if !is_name(id) {
+            return Err(format!("invalid may_differ rule id {id:?}"));
+        }
+        let path_str = raw_path
+            .as_str()
+            .ok_or_else(|| format!("may_differ.{id}: path must be a string"))?;
+        let path =
+            ContractPath::parse(path_str).map_err(|err| format!("may_differ.{id}: {err}"))?;
+        if path.segments.is_empty() {
+            return Err(format!(
+                "may_differ.{id}: may-differ cannot select a whole point root"
+            ));
+        }
+        rules.push(Rule::may_differ(id, path));
+    }
+    Ok(rules)
 }
 
 fn read_checkers(

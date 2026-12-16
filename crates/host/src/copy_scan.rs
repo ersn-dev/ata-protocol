@@ -266,7 +266,23 @@ pub fn scan_target(
         });
     }
 
+    if !index
+        .files
+        .iter()
+        .any(|file| !file.too_small && !is_ignored(&file.path, ignore_paths))
+    {
+        return Ok(CopyScanReport {
+            status: CopyScanStatus::NotApplicable,
+            fingerprints_digest: Some(index.digest().to_owned()),
+            reason: Some("all scannable original files are ignored by copy_scan.ignore".into()),
+            matches: Vec::new(),
+            too_small_files,
+        });
+    }
+
     let candidates = collect_candidates(workspace, extra_artifacts)?;
+    let total_candidates = candidates.len();
+    let mut scanned_candidates = 0usize;
     let mut matches = Vec::new();
     let mut window_buf = String::with_capacity(WINDOW_SIZE * 4);
 
@@ -274,13 +290,31 @@ pub fn scan_target(
         if is_ignored(&rel_path, ignore_paths) {
             continue;
         }
+        scanned_candidates += 1;
         let bytes =
             fs::read(&full_path).map_err(|err| format!("{}: {err}", full_path.display()))?;
         let segments = extract_segments(&bytes);
         if segments.is_empty() {
             continue;
         }
-        scan_segments(&rel_path, &segments, index, &mut window_buf, &mut matches);
+        scan_segments(
+            &rel_path,
+            &segments,
+            index,
+            ignore_paths,
+            &mut window_buf,
+            &mut matches,
+        );
+    }
+
+    if total_candidates > 0 && scanned_candidates == 0 {
+        return Ok(CopyScanReport {
+            status: CopyScanStatus::NotApplicable,
+            fingerprints_digest: Some(index.digest().to_owned()),
+            reason: Some("all target files are ignored by copy_scan.ignore".into()),
+            matches: Vec::new(),
+            too_small_files,
+        });
     }
 
     if matches.is_empty() {
@@ -522,6 +556,7 @@ fn scan_segments(
     target_path: &str,
     segments: &[Vec<char>],
     index: &FingerprintIndex,
+    ignore_paths: &[String],
     window_buf: &mut String,
     matches: &mut Vec<CopyScanMatch>,
 ) {
@@ -539,6 +574,9 @@ fn scan_segments(
             let hex = &full["sha256:".len().."sha256:".len() + WINDOW_HASH_HEX_LEN];
             if let Some(entries) = index.lookup.get(hex) {
                 for &(file_idx, orig_offset) in entries {
+                    if is_ignored(&index.files[file_idx].path, ignore_paths) {
+                        continue;
+                    }
                     hits_by_file.entry(file_idx).or_default().push(WindowHit {
                         seg_idx,
                         target_pos,
@@ -844,6 +882,23 @@ pub fn summarize(entries: &[(u64, u64)], rate: f64, rebate: u64) -> BillingSumma
         )
         .unwrap();
 
+        // When every target file is ignored, nothing was scanned -> NotApplicable (never Pass).
+        let all_ignored = scan_target(
+            workspace.path(),
+            &[],
+            &index,
+            &["shared/generated/".to_owned()],
+        )
+        .unwrap();
+        assert_eq!(all_ignored.status, CopyScanStatus::NotApplicable);
+        assert!(all_ignored.reason.is_some());
+
+        // When a non-ignored clean target file is also present, the scan passes.
+        fs::write(
+            workspace.path().join("clean.rs"),
+            "pub fn clean_impl(a: i64, b: i64) -> i64 { a.saturating_add(b) }\n",
+        )
+        .unwrap();
         let report = scan_target(
             workspace.path(),
             &[],
@@ -853,6 +908,12 @@ pub fn summarize(entries: &[(u64, u64)], rate: f64, rebate: u64) -> BillingSumma
         .unwrap();
         assert_eq!(report.status, CopyScanStatus::Pass);
         assert!(report.matches.is_empty());
+
+        // Ignoring all original files also yields NotApplicable.
+        let orig_ignored =
+            scan_target(workspace.path(), &[], &index, &["invoice.py".to_owned()]).unwrap();
+        assert_eq!(orig_ignored.status, CopyScanStatus::NotApplicable);
+        assert!(orig_ignored.reason.is_some());
     }
 
     #[test]

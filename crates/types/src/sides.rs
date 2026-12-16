@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use crate::contract::CompareSettings;
+use crate::contract::{CompareSettings, Rule};
+use crate::policy::{ToolCheckerSpec, ToolPolicyDefaults};
 use crate::scenario::{ExecutionReply, Scenario};
 
 /// A side failed (build error, crash, malformed reply, timeout), as opposed to the program
@@ -227,6 +228,18 @@ pub trait TargetSide {
     /// Optional tool-level comparison settings for the given source × target combination.
     fn default_compare(&self, _source: &str) -> Option<CompareSettings> {
         None
+    }
+    /// Optional tool-level `may-differ` rules for the given source × target combination.
+    fn default_may_differ(&self, _source: &str) -> Vec<Rule> {
+        Vec::new()
+    }
+    /// Optional tool-level policy defaults for the given source × target combination.
+    fn default_policy(&self, _source: &str) -> Option<ToolPolicyDefaults> {
+        None
+    }
+    /// Tool-declared checker specifications for default/strict gate execution.
+    fn default_checkers(&self) -> Result<Vec<ToolCheckerSpec>, SideError> {
+        Ok(Vec::new())
     }
     /// Run a policy-configured checker check at `revision`. Fails when the target revision is
     /// not `revision` before or after the check.

@@ -192,5 +192,8 @@ fn show_port(report: &MigrationReport) {
         report.errors_checked_by_kind_only,
         None,
         None,
+        None,
+        None,
+        false,
     );
 }

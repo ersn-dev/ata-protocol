@@ -439,6 +439,18 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// Construct a scenario-wide `may-differ` rule (used for tool-level `may_differ` defaults).
+    pub fn may_differ(id: impl Into<String>, path: Path) -> Self {
+        Self {
+            id: id.into(),
+            category: Category::MayDiffer,
+            scenario: None,
+            path,
+            expected: None,
+            expected_json: None,
+        }
+    }
+
     /// Whether this rule applies to the point of a selected scenario.
     pub fn applies(&self, scenario_id: &str, point: &str) -> bool {
         self.path.point == point && self.scenario.as_deref().is_none_or(|id| id == scenario_id)
@@ -469,11 +481,20 @@ impl Contract {
 
     /// The implicit all-preserve contract with explicit comparison settings.
     pub fn implicit_with(unit: impl Into<String>, compare: CompareSettings) -> Self {
+        Self::implicit_with_rules(unit, compare, Vec::new())
+    }
+
+    /// The implicit contract with explicit comparison settings and tool-default rules.
+    pub fn implicit_with_rules(
+        unit: impl Into<String>,
+        compare: CompareSettings,
+        rules: Vec<Rule>,
+    ) -> Self {
         Self {
             unit: unit.into(),
             revision: 0,
             compare,
-            rules: Vec::new(),
+            rules,
             scenarios: Vec::new(),
             canonical: String::new(),
         }

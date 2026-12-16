@@ -523,6 +523,8 @@ mod tests {
                         verdict: ata_types::confidence::IndependenceVerdict::Unknown,
                         evidence: Vec::new(),
                     },
+                    mode: ata_types::policy::VerificationMode::Default,
+                    defaults: ata_types::policy::DefaultsProvenance::default(),
                     comparison: Some(sample_report()),
                 }),
             ),

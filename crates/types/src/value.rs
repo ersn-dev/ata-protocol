@@ -635,7 +635,7 @@ fn plain_number(token: &str) -> Result<f64, String> {
 }
 
 /// A nonnegative integer member, interpreted as binary64 rather than a lexical token.
-pub(crate) fn safe_uint(json: &Json) -> Option<u64> {
+pub fn safe_uint(json: &Json) -> Option<u64> {
     let n = plain_number(json.as_number()?.as_str()).ok()?;
     (n >= 0.0 && n.fract() == 0.0).then_some(n as u64)
 }
