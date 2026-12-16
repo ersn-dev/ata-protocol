@@ -338,20 +338,51 @@ fn rejects_malformed_requests_and_configuration() {
 
     let root = session.root.path().to_owned();
     std::fs::create_dir(root.join("bin")).unwrap();
-    std::fs::write(root.join("bin/tool"), "").unwrap();
+    let tool = root.join("bin/tool");
+    let missing = root.join("bin/missing");
+    let batch_file = root.join("bin/run.bat");
+    std::fs::write(&tool, "").unwrap();
+    std::fs::write(&batch_file, "").unwrap();
+    let bindings = json!({
+        "files": {
+            "tool": tool.to_str().unwrap(),
+            "missing": missing.to_str().unwrap(),
+            "batch": batch_file.to_str().unwrap(),
+        },
+        "lock_files": {},
+        "artifacts": {
+            "built": tool.to_str().unwrap(),
+        },
+    });
     for (slots, detail) in [
         (json!({}), "slot program"),
         (json!({"program": []}), "slot program"),
         (json!({"program": ["bin/tool"]}), "is a path"),
-        (json!({"program": [{"path": "../bin/tool"}]}), "portable"),
-        (json!({"program": [{"path": "bin/missing"}]}), "not a file"),
         (
-            json!({"program": ["python3", {"file": "x"}]}),
+            json!({"program": [{"path": "bin/tool"}]}),
+            "program elements",
+        ),
+        (
+            json!({"program": ["python3", {"path": "bin/tool"}]}),
+            "program elements",
+        ),
+        (json!({"program": [{"file": "missing"}]}), "not a file"),
+        (json!({"program": [{"file": "batch"}]}), "batch files"),
+        (
+            json!({"program": ["python3", {"file": "unknown"}]}),
+            "unknown file binding",
+        ),
+        (
+            json!({"program": ["python3", {"artifact": "unknown"}]}),
+            "unknown artifact binding",
+        ),
+        (
+            json!({"program": ["python3", {"file": "tool", "artifact": "built"}]}),
             "program elements",
         ),
         (json!({"program": ["ata-no-such-program"]}), "not on PATH"),
         (
-            json!({"program": [{"path": "bin/tool"}], "cwd": "."}),
+            json!({"program": [{"file": "tool"}], "cwd": "."}),
             "unknown slot",
         ),
         (
@@ -375,16 +406,25 @@ fn rejects_malformed_requests_and_configuration() {
             "unsupported observation",
         ),
     ] {
-        let params = session.initialize_params(BATCH, slots.clone());
+        let mut params = session.initialize_params(BATCH, slots.clone());
+        params["bindings"] = bindings.clone();
         let (code, message) = session.error("initialize", params);
         assert_eq!(code, INVALID_PARAMS, "{slots}");
         assert!(message.contains(detail), "{slots}: {message}");
     }
+    let mut bad_bindings = session.initialize_params(BATCH, slots(json!({})));
+    bad_bindings["bindings"] = json!({"files": {}});
+    assert_eq!(session.error("initialize", bad_bindings).0, INVALID_PARAMS);
+
     let mut params = session.initialize_params(BATCH, slots(json!({})));
     params["protocols"] = json!(["ata-driver-stream/0"]);
     assert_eq!(session.error("initialize", params).0, INVALID_PARAMS);
 
-    let params = session.initialize_params(BATCH, json!({"program": [{"path": "bin/tool"}]}));
+    let mut params = session.initialize_params(
+        BATCH,
+        json!({"program": [{"file": "tool"}, {"artifact": "built"}]}),
+    );
+    params["bindings"] = bindings;
     session.call("initialize", params.clone());
     assert_eq!(session.error("initialize", params).0, SESSION_STATE);
     assert_eq!(
@@ -432,7 +472,7 @@ fn serve_stops_after_shutdown() {
     let root = tempfile::tempdir().unwrap();
     let initialize = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocols": [BATCH], "side": "target", "root": root.path().to_str().unwrap(),
-        "slots": slots(json!({})), "bindings": {},
+        "slots": slots(json!({})), "bindings": {"files": {}, "lock_files": {}, "artifacts": {}},
     }});
     let input = format!(
         "{initialize}\n{}\n{}\n",
