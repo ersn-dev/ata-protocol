@@ -17,12 +17,20 @@ pub const INC_PROGRAM: &str =
 /// Raw manifest JSON for the `inc` test fixture tool.
 pub const INC_MANIFEST_JSON: &str = include_str!("../fixtures/inc/ata-tool.json");
 
-static AGENT_BIN: LazyLock<PathBuf> = LazyLock::new(build_agent);
+static AGENT_BIN: LazyLock<PathBuf> =
+    LazyLock::new(|| build_workspace_bin("ata-testkit", "ata-fake-launcher"));
+static MCP_BIN: LazyLock<PathBuf> = LazyLock::new(|| build_workspace_bin("ata-mcp", "ata-mcp"));
 
 /// Locate the fake launcher executable, building it once per test process.
 /// Panics if Cargo fails to build the fixture.
 pub fn fake_launcher_bin() -> PathBuf {
     AGENT_BIN.clone()
+}
+
+/// Locate the `ata-mcp` executable, building it once per test process.
+/// Panics if Cargo fails to build the binary.
+pub fn mcp_bin() -> PathBuf {
+    MCP_BIN.clone()
 }
 
 /// Install the draft tool and its input-only scenario pool. Returns its manifest directory.
@@ -66,22 +74,22 @@ pub fn fake_project(program: &str) -> tempfile::TempDir {
     project
 }
 
-fn build_agent() -> PathBuf {
+fn build_workspace_bin(package: &str, bin: &str) -> PathBuf {
     let output = Command::new(env!("CARGO"))
         .args([
             "build",
             "-p",
-            "ata-testkit",
+            package,
             "--bin",
-            "ata-fake-launcher",
+            bin,
             "--message-format=json",
         ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
-        .expect("run Cargo to build the fake launcher");
+        .expect("run Cargo to build workspace binary");
     assert!(
         output.status.success(),
-        "failed to build fake launcher:\n{}\n{}",
+        "failed to build {package}/{bin}:\n{}\n{}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout),
     );
@@ -91,13 +99,11 @@ fn build_agent() -> PathBuf {
         .lines()
         .filter_map(|line| parse_strict(line).ok())
         .find_map(|message| {
-            if message["reason"] == "compiler-artifact"
-                && message["target"]["name"] == "ata-fake-launcher"
-            {
+            if message["reason"] == "compiler-artifact" && message["target"]["name"] == bin {
                 message["executable"].as_str().map(PathBuf::from)
             } else {
                 None
             }
         })
-        .expect("Cargo reported the fake launcher executable")
+        .expect("Cargo reported the binary executable")
 }
