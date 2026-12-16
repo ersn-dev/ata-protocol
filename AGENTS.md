@@ -104,7 +104,8 @@ independent conformance check. No Bash is required. CI also runs `python scripts
 with the targets listed in the script installed.
 
 Update `docs/STATUS.md` when what works changes, and `docs/pitfalls.md` when you fix a mistake
-worth not repeating.
+worth not repeating. Commit each self-contained logical slice as soon as it passes the checks
+instead of bundling a multi-layer feature into one commit at the end (see [`CONTRIBUTING.md`](CONTRIBUTING.md)).
 
 ## Code rules
 

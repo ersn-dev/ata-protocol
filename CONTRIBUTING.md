@@ -55,8 +55,14 @@ Each commit builds and passes the applicable local checks in [`AGENTS.md`](AGENT
 CI runs `python3 scripts/check.py` per commit on Linux for commits that have the check
 entry point. It uses the historical checks for older commits, without imposing Cargo's
 `--locked` retroactively (see [Pitfalls](docs/pitfalls.md)).
-Pull requests are merged with their commits kept, so `git bisect` works on `main`. Split
-unrelated changes; fold fix-ups into the commit they fix before review ends.
+Pull requests are merged with their commits kept, so `git bisect` works on `main`.
+Plan the commit sequence up front and commit each logical slice as soon as it is green;
+do not accumulate a multi-layer feature into a single commit at the end. Keep spec/ADR
+updates (`docs/spec/`, `docs/decisions.md`), atomic schema/type/conformance changes (with
+the callers needed to compile), independent crate or runtime layers, CLI/MCP surfaces, and
+end-to-end tests or `docs/STATUS.md` in separate commits whenever each can stand green on
+its own. Split work across multiple pull requests when it spans independent subsystems.
+Fold fix-ups into the commit they fix before review ends.
 
 ### Message
 

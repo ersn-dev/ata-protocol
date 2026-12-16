@@ -35,6 +35,12 @@ for c in $(git rev-list --reverse --no-merges "$range"); do
       fi
     done
   fi
+  if grep -qE '^(docs/spec/|docs/decisions\.md$)' <<<"$changed"; then
+    crates=$( (grep -E '^crates/[^/]+/' <<<"$changed" || true) | cut -d/ -f2 | sort -u | wc -l )
+    if (( crates >= 3 )); then
+      err "mixes spec/ADR docs with $crates crates; split spec/ADR edits into their own commit"
+    fi
+  fi
 done
 
 exit "$fail"
