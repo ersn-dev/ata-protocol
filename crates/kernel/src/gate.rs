@@ -12,7 +12,10 @@ use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
     validate_plain,
 };
-use ata_types::policy::{CheckScenarios, GatePolicy};
+use ata_types::policy::{
+    CheckPolicy, CheckScenarios, CheckersSource, DefaultsProvenance, DefaultsSource,
+    VerificationMode,
+};
 use ata_types::scenario::{
     ExecutionReply, PointObservation, Scenario, canonical_observation, is_name,
 };
@@ -38,14 +41,18 @@ impl Kernel {
         options: &GateOptions,
     ) {
         let unit = discovered.id.as_str();
-        let (contract, source) =
-            match ctx.active_contract(unit, self.target.default_compare(&discovered.source)) {
-                Ok(active) => active,
-                Err(err) => {
-                    attempt.checks.bindings = "fail";
-                    return attempt.reason(err.to_string());
-                }
-            };
+        let (contract, source, contract_defaults_source) = match ctx.active_contract(
+            unit,
+            self.target.default_compare(&discovered.source),
+            self.target.default_may_differ(&discovered.source),
+        ) {
+            Ok(active) => active,
+            Err(err) => {
+                attempt.checks.bindings = "fail";
+                return attempt.reason(err.to_string());
+            }
+        };
+        attempt.defaults.contract = contract_defaults_source;
         attempt.comparison_in_force = ComparisonInForce {
             settings: contract.compare,
             source,
@@ -58,6 +65,32 @@ impl Kernel {
                 return attempt.reason(err.to_string());
             }
         };
+        let tool_policy = self.target.default_policy(&discovered.source);
+        attempt.defaults.policy = if !policy.is_implicit() {
+            DefaultsSource::Approved
+        } else if tool_policy.as_ref().is_some_and(|p| !p.is_empty()) {
+            DefaultsSource::Tool
+        } else {
+            DefaultsSource::Default
+        };
+        let tool_checkers = match self.target.default_checkers() {
+            Ok(specs) => specs,
+            Err(err) => {
+                attempt.checks.bindings = "fail";
+                return attempt.reason(side_failure("target.default_checkers", err).to_string());
+            }
+        };
+        let effective_hidden_count = if !policy.is_implicit() {
+            policy.hidden_count
+        } else {
+            tool_policy
+                .as_ref()
+                .and_then(|p| p.hidden_count)
+                .unwrap_or(0)
+        };
+        let (mut effective_checks, checkers_source) =
+            resolve_effective_checks(&tool_checkers, &policy, options.mode);
+        attempt.defaults.checkers = checkers_source;
         attempt.event.policy_digest = policy.digest();
         if policy.environment == Some(GateEnvironment::Separate)
             && options.env != GateEnvironment::Separate
@@ -325,7 +358,7 @@ impl Kernel {
         let phase1_eligible_ids = eligible_ids(&scenarios);
         let phase1_eligible_set: BTreeSet<&str> =
             phase1_eligible_ids.iter().map(String::as_str).collect();
-        for (check_id, spec) in &policy.checks {
+        for (check_id, spec) in &effective_checks {
             if let CheckScenarios::Explicit(ids) = &spec.scenarios
                 && let Some(missing) = ids
                     .iter()
@@ -337,16 +370,16 @@ impl Kernel {
                 ));
             }
         }
-        if policy.hidden_count > static_eligible_ids.len() as u64 {
+        if effective_hidden_count > static_eligible_ids.len() as u64 {
             attempt.checks.bindings = "fail";
             return attempt.reason(format!(
                 "gate policy requires {} hidden scenarios, but only {} are eligible",
-                policy.hidden_count,
+                effective_hidden_count,
                 static_eligible_ids.len()
             ));
         }
 
-        if policy.hidden_count > 0 {
+        if effective_hidden_count > 0 {
             let hidden = match hidden_partition(
                 ctx.tx.as_mut(),
                 unit,
@@ -354,7 +387,7 @@ impl Kernel {
                 attempt.event.contract_digest.as_deref(),
                 attempt.event.baseline_digest.as_deref(),
                 &static_eligible_ids,
-                policy.hidden_count,
+                effective_hidden_count,
             ) {
                 Ok(ids) => ids,
                 Err(err) => {
@@ -409,11 +442,24 @@ impl Kernel {
                     stamp_baseline_kinds(&mut visible_report, &revealed);
                     attempt.report = Some(visible_report);
                 }
-                self.run_configured_checks(unit, "", &policy, &phase1_eligible_ids, false, attempt);
+                self.run_configured_checks(
+                    unit,
+                    "",
+                    &effective_checks,
+                    &phase1_eligible_ids,
+                    false,
+                    attempt,
+                );
                 return attempt.reason(side_failure("target.prepare", err).to_string());
             }
         };
         attempt.event.target_revision = Some(revision.clone());
+        // Refresh default checker bounds now that prepare() has resolved whether a target_artifact exists.
+        if let Ok(refreshed_checkers) = self.target.default_checkers() {
+            let (refreshed, _) =
+                resolve_effective_checks(&refreshed_checkers, &policy, options.mode);
+            effective_checks = refreshed;
+        }
         let crate::ReplayOutcome {
             status: run,
             full_records,
@@ -532,7 +578,7 @@ impl Kernel {
         self.run_configured_checks(
             unit,
             &revision,
-            &policy,
+            &effective_checks,
             &phase1_eligible_ids,
             true,
             attempt,
@@ -548,15 +594,61 @@ impl Kernel {
 
         // Phase 2: draw and execute unspent sealed scenarios (only when Phase 1 passed and B0 exists).
         if let (Some(b0_digest), Some(pool)) = (b0_digest.as_deref(), sealed_pool.as_mut()) {
-            let draw_count: usize = match policy.sealed {
-                Some(s) if s.batch_size == 0 => {
-                    attempt.sealed_status = "not-run";
-                    attempt.sealed_batch_size = 0;
-                    attempt.sealed_remaining = pool.unspent.len() as u64;
-                    0
-                }
-                Some(s) => {
-                    if (pool.unspent.len() as u64) < s.batch_size {
+            let tool_sealed = tool_policy.as_ref().and_then(|p| p.sealed);
+            let base_size = policy
+                .sealed
+                .map(|s| s.batch_size)
+                .or_else(|| tool_sealed.and_then(|s| s.batch_size))
+                .unwrap_or(10);
+            let draw_count: usize = match options.mode {
+                VerificationMode::Default => match policy.sealed {
+                    Some(s) if s.batch_size == 0 => {
+                        attempt.sealed_status = "not-run";
+                        attempt.sealed_batch_size = 0;
+                        attempt.sealed_remaining = pool.unspent.len() as u64;
+                        0
+                    }
+                    Some(s) => {
+                        if (pool.unspent.len() as u64) < s.batch_size {
+                            attempt.sealed_status = "unavailable";
+                            attempt.sealed_reason =
+                                Some("insufficient unspent sealed scenarios".into());
+                            attempt.sealed_batch_size = 0;
+                            attempt.sealed_remaining = pool.unspent.len() as u64;
+                            attempt.reason("insufficient unspent sealed scenarios");
+                            return;
+                        }
+                        s.batch_size as usize
+                    }
+                    None if tool_sealed.and_then(|s| s.batch_size) == Some(0) => {
+                        attempt.sealed_status = "not-run";
+                        attempt.sealed_batch_size = 0;
+                        attempt.sealed_remaining = pool.unspent.len() as u64;
+                        0
+                    }
+                    None => {
+                        if pool.unspent.is_empty() {
+                            attempt.sealed_status = "unavailable";
+                            attempt.sealed_reason = Some("no unspent sealed scenarios".into());
+                            attempt.sealed_batch_size = 0;
+                            attempt.sealed_remaining = 0;
+                            0
+                        } else {
+                            pool.unspent.len().min(base_size as usize)
+                        }
+                    }
+                },
+                VerificationMode::Strict => {
+                    let strict_target = tool_sealed
+                        .and_then(|s| s.strict_batch_size)
+                        .unwrap_or_else(|| base_size.saturating_mul(2).max(20));
+                    let effective_target = policy
+                        .sealed
+                        .map_or(strict_target, |s| strict_target.max(s.batch_size));
+                    if let Some(s) = policy.sealed
+                        && s.batch_size > 0
+                        && (pool.unspent.len() as u64) < s.batch_size
+                    {
                         attempt.sealed_status = "unavailable";
                         attempt.sealed_reason =
                             Some("insufficient unspent sealed scenarios".into());
@@ -565,17 +657,19 @@ impl Kernel {
                         attempt.reason("insufficient unspent sealed scenarios");
                         return;
                     }
-                    s.batch_size as usize
-                }
-                None => {
-                    if pool.unspent.is_empty() {
+                    if effective_target == 0 {
+                        attempt.sealed_status = "not-run";
+                        attempt.sealed_batch_size = 0;
+                        attempt.sealed_remaining = pool.unspent.len() as u64;
+                        0
+                    } else if pool.unspent.is_empty() {
                         attempt.sealed_status = "unavailable";
                         attempt.sealed_reason = Some("no unspent sealed scenarios".into());
                         attempt.sealed_batch_size = 0;
                         attempt.sealed_remaining = 0;
                         0
                     } else {
-                        pool.unspent.len().min(10)
+                        pool.unspent.len().min(effective_target as usize)
                     }
                 }
             };
@@ -698,12 +792,12 @@ impl Kernel {
         &mut self,
         unit: &str,
         revision: &str,
-        policy: &GatePolicy,
+        checks: &BTreeMap<String, CheckPolicy>,
         eligible_ids: &[String],
         prepared: bool,
         attempt: &mut Attempt,
     ) {
-        if policy.checks.is_empty() {
+        if checks.is_empty() {
             return;
         }
         let checkers = match self.target.checkers() {
@@ -750,7 +844,7 @@ impl Kernel {
             kernel_bound.insert("policy".to_owned(), policy_digest.clone());
         }
 
-        for (check_id, spec) in &policy.checks {
+        for (check_id, spec) in checks {
             let scenario_ids = match &spec.scenarios {
                 CheckScenarios::Selection => eligible_ids.to_vec(),
                 CheckScenarios::Explicit(ids) => {
@@ -958,6 +1052,8 @@ pub(super) struct Attempt {
     full_reasons: Vec<String>,
     comparison_in_force: ComparisonInForce,
     errors_checked_by_kind_only: u64,
+    mode: VerificationMode,
+    defaults: DefaultsProvenance,
     isolation: ExecutionIsolation,
     copy_scan: Option<CopyScanReport>,
 }
@@ -971,15 +1067,18 @@ pub(super) struct FinishedAttempt {
     pub(super) comparison_in_force: ComparisonInForce,
     pub(super) errors_checked_by_kind_only: u64,
     pub(super) independence: IndependenceSummary,
+    pub(super) defaults: DefaultsProvenance,
 }
 
 impl Attempt {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         event: GateEvent,
         source: String,
         tool: ToolProvenance,
         contract_state: Json,
         comparison_in_force: ComparisonInForce,
+        mode: VerificationMode,
         isolation: ExecutionIsolation,
         copy_scan: Option<CopyScanReport>,
     ) -> Self {
@@ -1019,6 +1118,8 @@ impl Attempt {
             full_reasons: Vec::new(),
             comparison_in_force,
             errors_checked_by_kind_only: 0,
+            mode,
+            defaults: DefaultsProvenance::default(),
             isolation,
             copy_scan,
         }
@@ -1129,12 +1230,19 @@ impl Attempt {
         if let Some(sealed) = &self.sealed_report {
             arms.push(sealed.to_json());
         }
+        let defaults_json = json!({
+            "contract": self.defaults.contract.as_str(),
+            "policy": self.defaults.policy.as_str(),
+            "checkers": self.defaults.checkers.as_str(),
+        });
         let checks = &self.checks;
         let mut report = json!({
             "schema": EVIDENCE_SCHEMA,
             "inputs_digest": event.inputs_digest,
             "source": self.source,
             "tool": self.tool,
+            "mode": self.mode.as_str(),
+            "defaults": defaults_json.clone(),
             "passed": event.passed,
             "bound": bound,
             "contract": self.contract_state,
@@ -1202,6 +1310,8 @@ impl Attempt {
                 "inputs_digest": event.inputs_digest,
                 "source": self.source,
                 "tool": self.tool,
+                "mode": self.mode.as_str(),
+                "defaults": defaults_json,
                 "passed": event.passed,
                 "bound": bound,
                 "contract": self.contract_state,
@@ -1275,6 +1385,7 @@ impl Attempt {
             comparison_in_force: self.comparison_in_force,
             errors_checked_by_kind_only: self.errors_checked_by_kind_only,
             independence: independence_summary,
+            defaults: self.defaults,
         }
     }
 }
@@ -1738,6 +1849,43 @@ fn canonicalize_replay_records(
     canonical.push(']');
     filtered.push(']');
     Ok((canonical, filtered))
+}
+
+fn resolve_effective_checks(
+    tool_checkers: &[ata_types::policy::ToolCheckerSpec],
+    policy: &ata_types::policy::GatePolicy,
+    mode: VerificationMode,
+) -> (BTreeMap<String, CheckPolicy>, CheckersSource) {
+    let approved_checker_names: BTreeSet<&str> = policy
+        .checks
+        .values()
+        .map(|check| check.checker.name.as_str())
+        .collect();
+    let mut effective: BTreeMap<String, CheckPolicy> = BTreeMap::new();
+    let mut tool_count = 0usize;
+    for spec in tool_checkers {
+        if mode != VerificationMode::Strict && spec.optional {
+            continue;
+        }
+        if policy.checks.contains_key(&spec.name)
+            || approved_checker_names.contains(spec.name.as_str())
+        {
+            continue;
+        }
+        effective.insert(spec.name.clone(), spec.to_check_policy());
+        tool_count += 1;
+    }
+    let has_approved = !policy.checks.is_empty();
+    for (name, check) in &policy.checks {
+        effective.insert(name.clone(), check.clone());
+    }
+    let source = match (tool_count > 0, has_approved) {
+        (false, false) => CheckersSource::None,
+        (true, false) => CheckersSource::Tool,
+        (false, true) => CheckersSource::Approved,
+        (true, true) => CheckersSource::Mixed,
+    };
+    (effective, source)
 }
 
 fn serde_json_map() -> ata_types::json::serde_json::Map<String, Json> {

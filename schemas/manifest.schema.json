@@ -245,6 +245,9 @@
         "lock_files": {
           "$ref": "#/$defs/bindings"
         },
+        "policy": {
+          "$ref": "#/$defs/policyDefaults"
+        },
         "sources": {
           "description": "The sources this target accepts, each to its combination section; omitted, every declared source. Keys must name declared sources. `init` refuses a target accepting none of the declared sources, and units whose source is not accepted show visible `not-supported` status and are never recorded or gated.",
           "type": "object",
@@ -284,11 +287,94 @@
       "additionalProperties": false
     },
     "combination": {
-      "description": "One source × target combination. Holds optional default comparison settings for this pair when no unit contract is active.",
+      "description": "One source × target combination. Holds optional default comparison settings, scenario-less non-root may_differ rules, and policy defaults for this pair when no unit contract or policy overrides them.",
       "type": "object",
       "properties": {
         "compare": {
           "$ref": "#/$defs/compare"
+        },
+        "may_differ": {
+          "description": "Default scenario-less non-root may-differ rules for this source × target combination when no approved unit contract is active.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/mayDifferPath"
+          }
+        },
+        "policy": {
+          "$ref": "#/$defs/policyDefaults"
+        }
+      },
+      "patternProperties": {
+        "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+      },
+      "additionalProperties": false
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+    },
+    "bindingKey": {
+      "type": "string",
+      "pattern": "^(?:(?:file|lock|prepared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool)(?![\\s\\S])"
+    },
+    "mayDifferPath": {
+      "description": "Scenario-less non-root <point>:<path> selector for combination-level default may-differ rules.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*:\\$[^\\r\\n]*(?![\\s\\S])",
+      "not": {
+        "pattern": "^[a-z0-9][a-z0-9._-]*:\\$(?![\\s\\S])"
+      }
+    },
+    "policyDefaults": {
+      "description": "Manifest-declarable gate policy defaults activated at ata init and overridden by an approved unit policy:1.",
+      "type": "object",
+      "properties": {
+        "hidden_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sealed": {
+          "type": "object",
+          "properties": {
+            "batch_size": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "strict_batch_size": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "patternProperties": {
+            "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+          },
+          "additionalProperties": false
+        },
+        "copy_scan": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "ignore": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "patternProperties": {
+            "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+          },
+          "additionalProperties": false
         }
       },
       "patternProperties": {
@@ -422,6 +508,46 @@
         },
         "slots": {
           "type": "object"
+        },
+        "kind": {
+          "description": "Check kind for this checker; defaults to x-<checker-name> when omitted.",
+          "anyOf": [
+            {
+              "const": "differential"
+            },
+            {
+              "type": "string",
+              "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])"
+            }
+          ]
+        },
+        "optional": {
+          "description": "When true, this checker runs only in --strict mode or when explicitly added via set-policy. Defaults to false.",
+          "type": "boolean"
+        },
+        "scenarios": {
+          "description": "Scenarios sent to the checker; defaults to \"selection\".",
+          "oneOf": [
+            {
+              "const": "selection"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/digest"
+              }
+            }
+          ]
+        },
+        "bound": {
+          "description": "Binding names required by this checker; defaults to the checker's declared inputs plus \"target-artifact\".",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/bindingKey"
+          }
         }
       },
       "patternProperties": {

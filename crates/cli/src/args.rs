@@ -224,6 +224,12 @@ pub(crate) enum Command {
         /// Gate execution environment (`local` stages target in a temp dir; `separate` runs without original sources).
         #[arg(long, value_enum, default_value_t = GateEnvArg::Local)]
         env: GateEnvArg,
+        /// Strict verification mode (larger sealed batch, runs optional checkers, full breakdown).
+        #[arg(long)]
+        strict: bool,
+        /// Show full evidence breakdown (display-only; does not alter verification rigor or evidence).
+        #[arg(long)]
+        verbose: bool,
     },
     /// Show the migration status and its reasons for one or all units.
     Status { unit: Option<String> },

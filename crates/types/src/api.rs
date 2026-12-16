@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::baseline::BaselineSet;
 use crate::compare::{CompareReport, ComparisonInForce};
 use crate::confidence::{ConfidenceRequest, ConfidenceResponse, IndependenceSummary};
-pub use crate::policy::GateEnvironment;
+pub use crate::policy::{DefaultsProvenance, GateEnvironment, VerificationMode};
 use crate::scenario::Scenario;
 use crate::sealed::SealedEntry;
 use crate::sides::DiscoveredUnit;
@@ -452,11 +452,13 @@ pub struct CopyScanReport {
     pub too_small_files: Vec<String>,
 }
 
-/// Runtime options controlling gate execution environment, isolation, and copy-scan reporting.
+/// Runtime options controlling gate execution environment, mode, isolation, and copy-scan reporting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GateOptions {
     /// Execution environment (`local` or `separate`).
     pub env: GateEnvironment,
+    /// Verification mode (`default` or `strict`).
+    pub mode: VerificationMode,
     /// Execution isolation metadata for the evidence report.
     pub isolation: ExecutionIsolation,
     /// Original paths unexpectedly present when running in `--env separate`.
@@ -469,6 +471,7 @@ impl Default for GateOptions {
     fn default() -> Self {
         Self {
             env: GateEnvironment::Local,
+            mode: VerificationMode::Default,
             isolation: ExecutionIsolation::default(),
             original_present_paths: Vec::new(),
             copy_scan: None,
@@ -516,6 +519,10 @@ pub struct GateResponse {
     pub outputs_not_run: u64,
     /// Honest independence verdict and concrete failing evidence, if any.
     pub independence: IndependenceSummary,
+    /// Verification mode used for this gate (`default` or `strict`).
+    pub mode: VerificationMode,
+    /// Provenance of contract, policy, and checker defaults active for this gate.
+    pub defaults: DefaultsProvenance,
 }
 
 /// Result of a user-authorized recovery.

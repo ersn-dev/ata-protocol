@@ -341,3 +341,63 @@ test('evidence: independence.copy_scan rejects invalid shapes', () => {
     copy_scan: { status: 'pass', too_small_files: [''] },
   })), TypeError);
 });
+
+const reportModes = ['default', 'strict'];
+const contractOrPolicySources = ['approved', 'tool', 'default'];
+const checkerSources = ['approved', 'tool', 'mixed', 'none'];
+
+function validateReportModeAndDefaults(report) {
+  if (own(report, 'mode')) {
+    requireThat(reportModes.includes(report.mode), 'invalid report mode');
+  }
+  if (own(report, 'defaults')) {
+    fields(report.defaults, ['contract', 'policy', 'checkers'],
+      ['contract', 'policy', 'checkers'],
+      extensionName);
+    requireThat(contractOrPolicySources.includes(report.defaults.contract),
+      'invalid defaults.contract');
+    requireThat(contractOrPolicySources.includes(report.defaults.policy),
+      'invalid defaults.policy');
+    requireThat(checkerSources.includes(report.defaults.checkers),
+      'invalid defaults.checkers');
+  }
+}
+
+test('evidence: report mode and defaults provenance valid shapes', () => {
+  validateReportModeAndDefaults(asPlain({}));
+  validateReportModeAndDefaults(asPlain({ mode: 'default' }));
+  validateReportModeAndDefaults(asPlain({
+    mode: 'strict',
+    defaults: { contract: 'approved', policy: 'tool', checkers: 'mixed', 'x-note': 'v1' },
+  }));
+  validateReportModeAndDefaults(asPlain({
+    mode: 'default',
+    defaults: { contract: 'default', policy: 'default', checkers: 'none' },
+  }));
+  validateReportModeAndDefaults(asPlain({
+    defaults: { contract: 'tool', policy: 'approved', checkers: 'approved' },
+  }));
+  validateReportModeAndDefaults(asPlain({
+    defaults: { contract: 'tool', policy: 'tool', checkers: 'tool' },
+  }));
+});
+
+test('evidence: report mode and defaults provenance reject invalid shapes', () => {
+  assert.throws(() => validateReportModeAndDefaults(asPlain({ mode: 'fast' })), TypeError);
+  assert.throws(() => validateReportModeAndDefaults(asPlain({ mode: true })), TypeError);
+  assert.throws(() => validateReportModeAndDefaults(asPlain({
+    defaults: { contract: 'tool', policy: 'tool' },
+  })), TypeError);
+  assert.throws(() => validateReportModeAndDefaults(asPlain({
+    defaults: { contract: 'mixed', policy: 'tool', checkers: 'tool' },
+  })), TypeError);
+  assert.throws(() => validateReportModeAndDefaults(asPlain({
+    defaults: { contract: 'tool', policy: 'none', checkers: 'tool' },
+  })), TypeError);
+  assert.throws(() => validateReportModeAndDefaults(asPlain({
+    defaults: { contract: 'tool', policy: 'tool', checkers: 'default' },
+  })), TypeError);
+  assert.throws(() => validateReportModeAndDefaults(asPlain({
+    defaults: { contract: 'tool', policy: 'tool', checkers: 'tool', extra: 1 },
+  })), TypeError);
+});

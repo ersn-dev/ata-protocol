@@ -30,8 +30,9 @@ use ata_types::{
     baseline::BaselineSet,
     compare::CompareReport,
     confidence::{ConfidenceRequest, ConfidenceResponse},
-    contract::CompareSettings,
+    contract::{CompareSettings, Rule},
     json::{digest, parse_strict, serde_json::Value as Json},
+    policy::{ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     scenario::{ExecutionReply, PointObservation, ProducerIdentity, Scenario, is_name},
     sealed::{BaselineKind, SealedEntry},
     sides::{
@@ -132,6 +133,19 @@ pub struct InitOptions {
     pub snapshot: bool,
 }
 
+/// Tool-declared defaults for one accepted source × resolved target combination.
+#[derive(Debug, Clone)]
+pub struct SourceDefaults {
+    /// Declared source name.
+    pub source: String,
+    /// Optional comparison settings override.
+    pub compare: Option<CompareSettings>,
+    /// Optional `may-differ` rules.
+    pub may_differ: Vec<Rule>,
+    /// Effective policy defaults (target merged with combination).
+    pub policy: Option<ToolPolicyDefaults>,
+}
+
 /// An embedded kernel bound to a project, its tool, and the session's target.
 pub struct Runtime {
     kernel: Kernel,
@@ -169,11 +183,22 @@ impl Runtime {
     }
 
     /// Run the verification gate with explicit environment isolation (`local` temp-dir staging or
-    /// `separate` without original sources).
+    /// `separate` without original sources) using the default verification mode.
     pub fn gate_with_env(
         &mut self,
         unit: String,
         env: GateEnvironment,
+    ) -> Result<GateResponse, ApiError> {
+        self.gate_with_env_and_mode(unit, env, VerificationMode::Default)
+    }
+
+    /// Run the verification gate with explicit environment isolation and verification mode
+    /// (`default` or `strict`).
+    pub fn gate_with_env_and_mode(
+        &mut self,
+        unit: String,
+        env: GateEnvironment,
+        mode: VerificationMode,
     ) -> Result<GateResponse, ApiError> {
         let original_files = self.tool.original_file_paths();
         match env {
@@ -212,6 +237,7 @@ impl Runtime {
                     unit,
                     GateOptions {
                         env: GateEnvironment::Local,
+                        mode,
                         isolation: ExecutionIsolation {
                             method: IsolationMethod::TempDir,
                             original_absent_checked,
@@ -254,6 +280,7 @@ impl Runtime {
                     unit,
                     GateOptions {
                         env: GateEnvironment::Separate,
+                        mode,
                         isolation: ExecutionIsolation {
                             method: IsolationMethod::Separate,
                             original_absent_checked,
@@ -266,6 +293,22 @@ impl Runtime {
         }
     }
 
+    /// Resolve effective copy-scan configuration: approved `policy:1` > tool defaults > built-in default.
+    fn resolve_copy_scan_config(&mut self, unit: &str) -> Result<(bool, Vec<String>), ApiError> {
+        let policy = self.kernel.active_policy(unit)?;
+        if let Some(cs) = policy.copy_scan {
+            return Ok((true, cs.ignore));
+        }
+        let tool_policy = match self.kernel.unit_source(unit)? {
+            Some(source) => self.tool.policy_for(&source),
+            None => self.tool.target_policy(),
+        };
+        if let Some(tp) = tool_policy {
+            return Ok((tp.copy_scan_enabled(), tp.copy_scan_ignore().to_vec()));
+        }
+        Ok((true, Vec::new()))
+    }
+
     /// Copy scan for `--env local`: fingerprints are computed from the original files on disk
     /// and the staged target workspace (after its `prepare` step) is scanned.
     fn local_copy_scan(
@@ -275,6 +318,16 @@ impl Runtime {
         staged: &StagedWorkspace,
         target: &mut ata_host::ToolTarget,
     ) -> Result<CopyScanReport, ApiError> {
+        let (enabled, ignore) = self.resolve_copy_scan_config(unit)?;
+        if !enabled {
+            return Ok(CopyScanReport {
+                status: CopyScanStatus::NotRun,
+                fingerprints_digest: None,
+                reason: Some("copy scan disabled by tool defaults".into()),
+                matches: Vec::new(),
+                too_small_files: Vec::new(),
+            });
+        }
         let Some((index, _object)) =
             copy_scan::build_fingerprints(&self.root, original_files).map_err(storage_failure)?
         else {
@@ -286,7 +339,7 @@ impl Runtime {
             .latest_reproduce(unit)?
             .and_then(|event| event.fingerprints_digest)
             .is_some_and(|digest| digest == index.digest());
-        let mut report = self.scan_with(unit, &index, &staged.workspace, target)?;
+        let mut report = self.scan_with(unit, &index, &staged.workspace, &ignore, target)?;
         if !stored {
             report.fingerprints_digest = None;
         }
@@ -301,6 +354,16 @@ impl Runtime {
         original_files: &[(String, PathBuf)],
         target: &mut ata_host::ToolTarget,
     ) -> Result<CopyScanReport, ApiError> {
+        let (enabled, ignore) = self.resolve_copy_scan_config(unit)?;
+        if !enabled {
+            return Ok(CopyScanReport {
+                status: CopyScanStatus::NotRun,
+                fingerprints_digest: None,
+                reason: Some("copy scan disabled by tool defaults".into()),
+                matches: Vec::new(),
+                too_small_files: Vec::new(),
+            });
+        }
         if original_files.is_empty() {
             return Ok(copy_scan::not_applicable_no_originals());
         }
@@ -329,7 +392,7 @@ impl Runtime {
             message: format!("copy-scan fingerprints {digest}: {message}"),
         })?;
         let workspace = self.workspace.clone();
-        self.scan_with(unit, &index, &workspace, target)
+        self.scan_with(unit, &index, &workspace, &ignore, target)
     }
 
     /// Run the target's `prepare` once so build outputs exist for scanning and the subsequent
@@ -340,14 +403,9 @@ impl Runtime {
         unit: &str,
         index: &copy_scan::FingerprintIndex,
         workspace: &Path,
+        ignore: &[String],
         target: &mut ata_host::ToolTarget,
     ) -> Result<CopyScanReport, ApiError> {
-        let ignore = self
-            .kernel
-            .active_policy(unit)?
-            .copy_scan
-            .map(|policy| policy.ignore)
-            .unwrap_or_default();
         let artifacts = match target.prepare_once_for_gate(unit.to_owned()) {
             Ok(paths) => paths,
             Err(err) => {
@@ -360,7 +418,7 @@ impl Runtime {
                 });
             }
         };
-        copy_scan::scan_target(workspace, &artifacts, index, &ignore).map_err(storage_failure)
+        copy_scan::scan_target(workspace, &artifacts, index, ignore).map_err(storage_failure)
     }
 
     /// Build the agent context for a unit and add the tool's contribution.
@@ -446,6 +504,63 @@ impl Runtime {
                 (source, compare)
             })
             .collect()
+    }
+
+    /// Accepted source names with their full tool-declared defaults (comparison, `may_differ`,
+    /// and merged policy defaults) for transparent `ata init` reporting.
+    pub fn accepted_source_defaults(&self) -> Vec<SourceDefaults> {
+        self.tool
+            .source_names()
+            .into_iter()
+            .filter(|source| self.tool.accepts_source(source))
+            .filter(|source| {
+                self.session
+                    .source
+                    .as_deref()
+                    .is_none_or(|pin| pin == source)
+            })
+            .map(|source| {
+                let compare = self.tool.compare_for(&source);
+                let may_differ = self.tool.may_differ_for(&source);
+                let policy = self.tool.policy_for(&source);
+                SourceDefaults {
+                    source,
+                    compare,
+                    may_differ,
+                    policy,
+                }
+            })
+            .collect()
+    }
+
+    /// Target-level policy defaults declared in the tool manifest, if any.
+    pub fn target_policy(&self) -> Option<ToolPolicyDefaults> {
+        self.tool.target_policy()
+    }
+
+    /// Resolved checker specifications declared on the resolved target.
+    pub fn default_checkers(&self) -> Result<Vec<ToolCheckerSpec>, ApiError> {
+        self.tool.checker_specs().map_err(|err| {
+            side_error(
+                self.session.tool_reference(),
+                Some(&self.session.target),
+                err,
+            )
+        })
+    }
+
+    /// Active snapshot digest if the session was initialized with a pinned tool snapshot.
+    pub fn snapshot_digest(&self) -> Result<Option<String>, ApiError> {
+        let mut tx = store_for(self.root.clone(), &self.config).lock()?;
+        let history = tx.history()?;
+        Ok(history
+            .events
+            .iter()
+            .rev()
+            .find_map(|line| match &line.event {
+                Event::Snapshot(ev) if history.trusts(line.seq) => Some(ev.snapshot_digest.clone()),
+                _ => None,
+            }))
     }
 
     /// Generate, double-run filter, and seal fuzzed scenarios for `unit` against its active `B0`.

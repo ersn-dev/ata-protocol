@@ -9,6 +9,7 @@ const NO_ORIGINAL_INVOCATION_KINDS = new Set([
 
 function evaluateIndependence(input) {
   const {
+    tool_snapshotted: toolSnapshotted = true,
     sealed_status: sealedStatus,
     execution_isolation: isolation,
     original_present_paths: originalPresentPaths,
@@ -37,6 +38,7 @@ function evaluateIndependence(input) {
     isolation.original_absent_checked === true;
 
   if (
+    toolSnapshotted === true &&
     sealedStatus === 'pass' &&
     isolationPassed &&
     copyScanStatus === 'pass'

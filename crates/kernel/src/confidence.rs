@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ata_types::api::{ApiError, ErrorCode, ExecutionIsolation, IsolationMethod};
+use ata_types::api::{ApiError, ErrorCode, ExecutionIsolation, IsolationMethod, ToolProvenance};
 use ata_types::compare::ComparisonSource;
 use ata_types::confidence::{
     ArmAgreement, CONFIDENCE_VERSION, CheckerKindSummary, ComparisonSummary, ConfidenceComponents,
@@ -10,7 +10,11 @@ use ata_types::confidence::{
     IndependenceSummary, IndependenceVerdict, SealedSummary, is_no_original_invocation_kind,
 };
 use ata_types::contract::{Category, CompareSettings};
-use ata_types::json::{parse_strict, serde_json::Value as Json};
+use ata_types::json::{
+    parse_strict,
+    serde_json::{self, Value as Json},
+};
+use ata_types::policy::{DefaultsProvenance, VerificationMode};
 use ata_types::scenario::Outcome as ResultOutcome;
 use ata_types::sides::DiscoveredUnit;
 use ata_types::state::GateEvent;
@@ -62,6 +66,8 @@ pub struct ConfidenceEvalInput {
     pub checkers: Vec<CheckerEvalInput>,
     /// Comparison settings in force and relaxation flag.
     pub comparison: ComparisonEvalInput,
+    /// Whether the tool manifest was pinned via a snapshot (`false` for `--no-snapshot`).
+    pub tool_snapshotted: bool,
 }
 
 /// Evaluate the honest independence verdict (`yes`, `no`, or `unknown`) per verification spec §6.6.
@@ -71,6 +77,7 @@ pub fn evaluate_independence_verdict(
     original_present_paths: &[String],
     copy_scan_status: &str,
     checkers: &[CheckerEvalInput],
+    tool_snapshotted: bool,
 ) -> IndependenceVerdict {
     let no_orig_checker_failed = checkers
         .iter()
@@ -82,7 +89,8 @@ pub fn evaluate_independence_verdict(
     {
         return IndependenceVerdict::No;
     }
-    if sealed_status == "pass"
+    if tool_snapshotted
+        && sealed_status == "pass"
         && matches!(
             isolation.method,
             IsolationMethod::TempDir | IsolationMethod::Separate
@@ -106,6 +114,7 @@ pub fn evaluate_confidence_v1(
         &input.original_present_paths,
         &input.copy_scan_status,
         &input.checkers,
+        input.tool_snapshotted,
     );
     let any_checker_failed = input.checkers.iter().any(|c| c.status == "fail");
     let all_checkers_passed = input.checkers.iter().all(|c| c.status == "pass");
@@ -157,6 +166,7 @@ struct ExtractedIndependence {
     original_present_paths: Vec<String>,
     copy_scan: CopyScanSummary,
     checkers: Vec<CheckerEvalInput>,
+    tool_snapshotted: bool,
     summary: IndependenceSummary,
 }
 
@@ -252,12 +262,19 @@ fn extract_independence(report: &Json) -> ExtractedIndependence {
         })
         .collect();
 
+    let tool_snapshotted = report
+        .get("tool")
+        .and_then(|t| t.get("snapshotted"))
+        .and_then(Json::as_bool)
+        .unwrap_or(true);
+
     let verdict = evaluate_independence_verdict(
         &sealed_status,
         &execution_isolation,
         &original_present_paths,
         &copy_scan_status,
         &checkers,
+        tool_snapshotted,
     );
 
     let mut evidence = Vec::new();
@@ -332,6 +349,7 @@ fn extract_independence(report: &Json) -> ExtractedIndependence {
         original_present_paths,
         copy_scan,
         checkers,
+        tool_snapshotted,
         summary: IndependenceSummary { verdict, evidence },
     }
 }
@@ -623,10 +641,20 @@ impl Kernel {
                     false,
                 ),
             },
-            None => match self.target.default_compare(&discovered.source) {
-                Some(settings) => (settings, ComparisonSource::Tool, false),
-                None => (CompareSettings::default(), ComparisonSource::Default, false),
-            },
+            None => {
+                let has_tool_relax = !self
+                    .target
+                    .default_may_differ(&discovered.source)
+                    .is_empty();
+                match self.target.default_compare(&discovered.source) {
+                    Some(settings) => (settings, ComparisonSource::Tool, has_tool_relax),
+                    None => (
+                        CompareSettings::default(),
+                        ComparisonSource::Default,
+                        has_tool_relax,
+                    ),
+                }
+            }
         };
         let errors_checked_by_kind_only =
             count_report_errors_checked_by_kind_only(&report_json, ctx, gate, settings);
@@ -648,6 +676,16 @@ impl Kernel {
         );
         let stale = !stale_reasons.is_empty();
 
+        let mode: Option<VerificationMode> = report_json
+            .get("mode")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        let defaults: Option<DefaultsProvenance> = report_json
+            .get("defaults")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+        let tool: Option<ToolProvenance> = report_json
+            .get("tool")
+            .and_then(|v| serde_json::from_value(v.clone()).ok());
+
         let eval_input = ConfidenceEvalInput {
             gate_passed: Some(gate.passed),
             stale,
@@ -662,6 +700,7 @@ impl Kernel {
                 error_native: comparison.error_native,
                 has_contract_relaxations: comparison.has_contract_relaxations,
             },
+            tool_snapshotted: extracted.tool_snapshotted,
         };
         let (verdict, level) = evaluate_confidence_v1(&eval_input);
 
@@ -684,6 +723,9 @@ impl Kernel {
                 comparison,
                 stale,
                 stale_reasons,
+                mode,
+                defaults,
+                tool,
             }),
         })
     }

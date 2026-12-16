@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::ExecutionIsolation;
+use crate::api::{ExecutionIsolation, ToolProvenance};
 use crate::compare::ComparisonSource;
+use crate::policy::{DefaultsProvenance, VerificationMode};
 
 /// Version identifier of the deterministic ordinal confidence summary rules.
 pub const CONFIDENCE_VERSION: &str = "v1";
@@ -170,6 +171,15 @@ pub struct ConfidenceComponents {
     /// Explicit reasons why the latest gate is stale, when `stale` is `true`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale_reasons: Vec<String>,
+    /// Verification mode recorded by the latest gate (`default` or `strict`), if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<VerificationMode>,
+    /// Provenance of contract, policy, and checker defaults recorded by the latest gate, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults: Option<DefaultsProvenance>,
+    /// Tool provenance recorded by the latest gate, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<ToolProvenance>,
 }
 
 fn is_zero(n: &u64) -> bool {

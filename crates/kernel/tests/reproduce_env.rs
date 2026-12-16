@@ -425,6 +425,7 @@ fn reproduce_and_separate_gate_pass_without_invoking_original_side() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Separate,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -502,6 +503,7 @@ fn separate_gate_fails_when_reproduce_missing_or_original_present_or_policy_viol
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Separate,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -530,6 +532,7 @@ fn separate_gate_fails_when_reproduce_missing_or_original_present_or_policy_viol
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Separate,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -600,6 +603,7 @@ fn copy_scan_fail_and_not_applicable_propagate_into_evidence_report() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Local,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: false,
@@ -639,6 +643,7 @@ fn copy_scan_fail_and_not_applicable_propagate_into_evidence_report() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Local,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation::default(),
                 original_present_paths: Vec::new(),
                 copy_scan: Some(CopyScanReport {

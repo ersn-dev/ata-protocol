@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use ata_types::api::{ApiError, ErrorCode, StatusRequest};
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::ComparisonSource;
-use ata_types::contract::{CompareSettings, Contract};
+use ata_types::contract::{CompareSettings, Contract, Rule};
 use ata_types::json::{canonical_json, digest, parse_strict, validate_plain};
-use ata_types::policy::GatePolicy;
+use ata_types::policy::{DefaultsSource, GatePolicy};
 use ata_types::sealed::{RevealedBatch, SealedEntry, SealedPool};
 use ata_types::sides::DiscoveredUnit;
 use ata_types::state::{Event, GateEvent, History, Session, StoreTransaction};
@@ -246,8 +246,8 @@ impl Context {
             && self.ledger.record(unit).is_none()
             && !self.ledger.untrusted_record(unit)
             && self
-                .active_contract(unit, None)
-                .is_ok_and(|(c, _)| c.digest().is_some() && !c.scenarios.is_empty())
+                .active_contract(unit, None, Vec::new())
+                .is_ok_and(|(c, _, _)| c.digest().is_some() && !c.scenarios.is_empty())
     }
 
     pub(super) fn trusted_baseline(&self, unit: &str) -> Result<BaselineSet, ApiError> {
@@ -270,16 +270,34 @@ impl Context {
     pub(super) fn active_contract(
         &self,
         unit: &str,
-        tool_compare: Option<CompareSettings>,
-    ) -> Result<(Contract, ComparisonSource), ApiError> {
+        default_compare: Option<CompareSettings>,
+        default_may_differ: Vec<Rule>,
+    ) -> Result<(Contract, ComparisonSource, DefaultsSource), ApiError> {
         match self.ledger.contract(unit) {
-            None => match tool_compare {
-                Some(settings) => Ok((
-                    Contract::implicit_with(unit, settings),
-                    ComparisonSource::Tool,
-                )),
-                None => Ok((Contract::implicit(unit), ComparisonSource::Default)),
-            },
+            None => {
+                if default_compare.is_some() || !default_may_differ.is_empty() {
+                    let comp_source = if default_compare.is_some() {
+                        ComparisonSource::Tool
+                    } else {
+                        ComparisonSource::Default
+                    };
+                    Ok((
+                        Contract::implicit_with_rules(
+                            unit,
+                            default_compare.unwrap_or_default(),
+                            default_may_differ,
+                        ),
+                        comp_source,
+                        DefaultsSource::Tool,
+                    ))
+                } else {
+                    Ok((
+                        Contract::implicit(unit),
+                        ComparisonSource::Default,
+                        DefaultsSource::Default,
+                    ))
+                }
+            }
             Some((address, _)) => {
                 let contract = self.contract_object(address)?;
                 if contract.unit != unit {
@@ -287,7 +305,11 @@ impl Context {
                         "approved contract unit disagrees with its proposal",
                     ));
                 }
-                Ok((contract, ComparisonSource::Contract))
+                Ok((
+                    contract,
+                    ComparisonSource::Contract,
+                    DefaultsSource::Approved,
+                ))
             }
         }
     }

@@ -12,7 +12,7 @@ use std::{
     process::ExitCode,
 };
 
-use ata_runtime::{InitOptions, ToolSource, response};
+use ata_runtime::{InitOptions, SourceDefaults, ToolSource, response};
 use ata_types::{
     api::{
         ApiError, BaselineResponse, CompareResponse, DecideRequest, ErrorCode, GateEnvironment,
@@ -23,6 +23,7 @@ use ata_types::{
     confidence::{ConfidenceRequest, ConfidenceResponse, IndependenceSummary},
     contract::CompareSettings,
     json::{canonical_json, serde_json::Value},
+    policy::{DefaultsProvenance, ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     state::{Action, GateEvent, Proposal},
 };
 
@@ -82,7 +83,13 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
                 authority,
             )?;
-            let accepted = runtime.accepted_sources();
+            let accepted = runtime.accepted_source_defaults();
+            let checkers = runtime.default_checkers()?;
+            let snapshot_digest = if !no_snapshot {
+                runtime.snapshot_digest()?
+            } else {
+                None
+            };
             output.emit(
                 || response::init(runtime.session()),
                 || {
@@ -91,6 +98,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         &mut out,
                         &runtime.session().workspace,
                         &accepted,
+                        &checkers,
+                        snapshot_digest.as_deref(),
                         &runtime.session().target,
                     );
                 },
@@ -373,13 +382,23 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
-        Command::Gate { unit, env } => {
+        Command::Gate {
+            unit,
+            env,
+            strict,
+            verbose,
+        } => {
+            let mode = if strict {
+                VerificationMode::Strict
+            } else {
+                VerificationMode::Default
+            };
             let response = match env {
                 GateEnvArg::Local => ata_runtime::open_with_authority(project, authority)?
-                    .gate_with_env(unit, GateEnvironment::Local)?,
+                    .gate_with_env_and_mode(unit, GateEnvironment::Local, mode)?,
                 GateEnvArg::Separate => {
                     ata_runtime::open_separate_with_authority(project, authority)?
-                        .gate_with_env(unit, GateEnvironment::Separate)?
+                        .gate_with_env_and_mode(unit, GateEnvironment::Separate, mode)?
                 }
             };
             output.emit(
@@ -398,6 +417,9 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                             response.outputs_not_run,
                         )),
                         Some(&response.independence),
+                        Some(response.mode),
+                        Some(response.defaults),
+                        verbose || strict,
                     );
                     if let Some(report) = &response.comparison {
                         show_comparison(report);
@@ -546,19 +568,62 @@ fn format_comparison_in_force(
     }
 }
 
+fn write_policy_defaults(
+    out: &mut impl Write,
+    prefix: &str,
+    policy: &ToolPolicyDefaults,
+) -> io::Result<()> {
+    if let Some(hidden) = policy.hidden_count {
+        writeln!(out, "{prefix}hidden_count: {hidden}")?;
+    }
+    if let Some(sealed) = policy.sealed {
+        let mut parts = Vec::new();
+        if let Some(batch) = sealed.batch_size {
+            parts.push(format!("batch_size={batch}"));
+        }
+        if let Some(strict_batch) = sealed.strict_batch_size {
+            parts.push(format!("strict_batch_size={strict_batch}"));
+        }
+        if !parts.is_empty() {
+            writeln!(out, "{prefix}sealed: {}", parts.join(", "))?;
+        }
+    }
+    if let Some(cs) = &policy.copy_scan {
+        if cs.enabled == Some(false) {
+            writeln!(out, "{prefix}copy_scan: disabled (tool default)")?;
+        }
+        if let Some(ignore) = &cs.ignore
+            && !ignore.is_empty()
+        {
+            writeln!(out, "{prefix}copy_scan.ignore: {}", ignore.join(", "))?;
+        }
+    }
+    Ok(())
+}
+
 fn write_init(
     out: &mut impl Write,
     workspace: &str,
-    accepted_sources: &[(String, Option<CompareSettings>)],
+    accepted_sources: &[SourceDefaults],
+    checkers: &[ToolCheckerSpec],
+    snapshot_digest: Option<&str>,
     target: &str,
 ) -> io::Result<()> {
     writeln!(out, "Initialized migration into {workspace:?}")?;
-    for (source, tool_compare) in accepted_sources {
-        match tool_compare {
+    match snapshot_digest {
+        Some(digest) => writeln!(out, "Tool snapshot: pinned ({digest})")?,
+        None => writeln!(
+            out,
+            "Tool snapshot: unpinned (--no-snapshot); ran independently will be capped at unknown"
+        )?,
+    }
+    for entry in accepted_sources {
+        let source = &entry.source;
+        match entry.compare {
             Some(settings) => writeln!(
                 out,
                 "Comparison ({source} -> {target}, tool combination): {}",
-                describe_settings(*settings)
+                describe_settings(settings)
             )?,
             None => writeln!(
                 out,
@@ -566,10 +631,33 @@ fn write_init(
                 describe_settings(CompareSettings::default())
             )?,
         }
+        for rule in &entry.may_differ {
+            writeln!(
+                out,
+                "  may-differ ({source} -> {target}): {} ({})",
+                rule.id,
+                rule.path.render()
+            )?;
+        }
+        if let Some(policy) = &entry.policy {
+            write_policy_defaults(out, &format!("  policy ({source} -> {target}): "), policy)?;
+        }
+    }
+    for checker in checkers {
+        let mode_label = if checker.optional {
+            "optional (--strict)"
+        } else {
+            "default"
+        };
+        writeln!(
+            out,
+            "Checker: {} (kind={}, {}, {mode_label})",
+            checker.name, checker.kind, checker.identity.digest
+        )?;
     }
     writeln!(
         out,
-        "To change comparison settings for a unit, submit a contract with `ata propose` and approve it with `ata decide`."
+        "To override defaults for a unit, submit a contract or policy with `ata propose` and approve it with `ata decide`."
     )
 }
 
@@ -638,6 +726,9 @@ fn show_gate(
     errors_checked_by_kind_only: u64,
     outputs: Option<(u64, u64, u64)>,
     independence: Option<&IndependenceSummary>,
+    mode: Option<VerificationMode>,
+    defaults: Option<DefaultsProvenance>,
+    show_breakdown: bool,
 ) {
     let mut out = io::stdout().lock();
     let _ = write_gate(
@@ -650,6 +741,9 @@ fn show_gate(
         errors_checked_by_kind_only,
         outputs,
         independence,
+        mode,
+        defaults,
+        show_breakdown,
     );
 }
 
@@ -664,6 +758,9 @@ fn write_gate(
     errors_checked_by_kind_only: u64,
     outputs: Option<(u64, u64, u64)>,
     independence: Option<&IndependenceSummary>,
+    mode: Option<VerificationMode>,
+    defaults: Option<DefaultsProvenance>,
+    show_breakdown: bool,
 ) -> io::Result<()> {
     let result = if gate.passed { "passed" } else { "failed" };
     let counts: Vec<_> = gate
@@ -677,6 +774,9 @@ fn write_gate(
         gate.unit,
         counts.join(", ")
     )?;
+    if let Some(mode) = mode {
+        writeln!(out, "  mode: {}", mode.as_str())?;
+    }
     if let Some((matched, evaluated, not_run)) = outputs {
         writeln!(
             out,
@@ -716,10 +816,19 @@ fn write_gate(
         } else {
             writeln!(
                 out,
-                "  tool: {origin} {:?} (not snapshotted)",
+                "  tool: unpinned ({origin} {:?}, not snapshotted)",
                 tool.reference
             )?;
         }
+    }
+    if let Some(defaults) = defaults {
+        writeln!(
+            out,
+            "  defaults: contract={}, policy={}, checkers={}",
+            defaults.contract.as_str(),
+            defaults.policy.as_str(),
+            defaults.checkers.as_str()
+        )?;
     }
     writeln!(
         out,
@@ -732,6 +841,32 @@ fn write_gate(
     )?;
     if let Some(report) = comparison {
         write_error_tiers(out, report)?;
+    }
+    if show_breakdown {
+        if let Some(baseline) = &gate.baseline_digest {
+            writeln!(out, "  baseline: {baseline}")?;
+        }
+        if let Some(contract) = &gate.contract_digest {
+            writeln!(out, "  contract: {contract}")?;
+        }
+        if let Some(policy) = &gate.policy_digest {
+            writeln!(out, "  policy: {policy}")?;
+        }
+        if let Some(orig_rev) = &gate.original_revision {
+            writeln!(out, "  original revision: {orig_rev:?}")?;
+        }
+        if let Some(target_rev) = &gate.target_revision {
+            writeln!(out, "  target revision: {target_rev:?}")?;
+        }
+        if let Some(plan) = &gate.plan_digest {
+            writeln!(out, "  plan: {plan}")?;
+        }
+        if let Some(obs) = &gate.observations_digest {
+            writeln!(out, "  observations: {obs}")?;
+        }
+        if let Some(revealed) = &gate.revealed_digest {
+            writeln!(out, "  revealed: {revealed}")?;
+        }
     }
     for reason in &gate.reasons {
         writeln!(out, "  {}", reason.escape_debug())?;
@@ -787,6 +922,23 @@ fn write_confidence(out: &mut impl Write, response: &ConfidenceResponse) -> io::
             writeln!(out, "    {}", item.escape_debug())?;
         }
         if let Some(components) = &entry.components {
+            if let Some(mode) = components.mode {
+                writeln!(out, "  mode: {}", mode.as_str())?;
+            }
+            if let Some(tool) = &components.tool
+                && !tool.snapshotted
+            {
+                writeln!(out, "  tool: unpinned")?;
+            }
+            if let Some(defaults) = components.defaults {
+                writeln!(
+                    out,
+                    "  defaults: contract={}, policy={}, checkers={}",
+                    defaults.contract.as_str(),
+                    defaults.policy.as_str(),
+                    defaults.checkers.as_str()
+                )?;
+            }
             for arm in &components.arms {
                 writeln!(
                     out,
@@ -1118,12 +1270,26 @@ mod tests {
     #[test]
     fn init_output_describes_default_and_tool_comparison() {
         let mut buf = Vec::new();
-        write_init(&mut buf, "migrated", &[("python".into(), None)], "rust").unwrap();
+        write_init(
+            &mut buf,
+            "migrated",
+            &[SourceDefaults {
+                source: "python".into(),
+                compare: None,
+                may_differ: Vec::new(),
+                policy: None,
+            }],
+            &[],
+            Some("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+            "rust",
+        )
+        .unwrap();
         let text = String::from_utf8(buf).unwrap();
         assert!(
             text.contains("Initialized migration into \"migrated\""),
             "{text}"
         );
+        assert!(text.contains("Tool snapshot: pinned"), "{text}");
         assert!(text.contains("python -> rust, default"), "{text}");
         assert!(text.contains("exact"), "{text}");
         assert!(text.contains("ata propose"), "{text}");
@@ -1133,18 +1299,23 @@ mod tests {
         write_init(
             &mut buf,
             "migrated",
-            &[(
-                "python".into(),
-                Some(CompareSettings {
+            &[SourceDefaults {
+                source: "python".into(),
+                compare: Some(CompareSettings {
                     key_order: true,
                     messages: false,
                     error_native: false,
                 }),
-            )],
+                may_differ: Vec::new(),
+                policy: None,
+            }],
+            &[],
+            None,
             "rust",
         )
         .unwrap();
         let text = String::from_utf8(buf).unwrap();
+        assert!(text.contains("Tool snapshot: unpinned"), "{text}");
         assert!(text.contains("python -> rust, tool combination"), "{text}");
         assert!(
             text.contains("key_order=true, messages=false, error_native=false"),
@@ -1171,9 +1342,13 @@ mod tests {
             0,
             None,
             None,
+            Some(VerificationMode::Default),
+            Some(DefaultsProvenance::default()),
+            false,
         )
         .unwrap();
         let text = String::from_utf8(buf).unwrap();
+        assert!(text.contains("mode: default"), "{text}");
         assert!(text.contains("comparison: default exact"), "{text}");
         assert!(text.contains("failing points: 1 message"), "{text}");
         assert!(text.contains("failed only on error messages"), "{text}");
@@ -1219,9 +1394,13 @@ mod tests {
             2,
             None,
             None,
+            Some(VerificationMode::Strict),
+            None,
+            true,
         )
         .unwrap();
         let text = String::from_utf8(buf).unwrap();
+        assert!(text.contains("mode: strict"), "{text}");
         assert!(
             text.contains(&format!(
                 "comparison: unit contract {digest}: key_order=true, messages=false, error_native=false, 2 errors checked by kind only"
@@ -1247,6 +1426,9 @@ mod tests {
             0,
             Some((0, 0, 1053)),
             None,
+            None,
+            None,
+            false,
         )
         .unwrap();
         let gate_text = String::from_utf8(gate_buf).unwrap();

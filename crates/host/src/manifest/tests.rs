@@ -979,3 +979,125 @@ fn multi_source_manifest_pools_targets_discover_and_snapshot() {
         source: "original".into(),
     };
 }
+
+#[test]
+fn tool_defaults_policy_may_differ_and_checker_specs_parse_and_validate() {
+    use ata_types::policy::{
+        CheckScenarios, ToolCopyScanDefaults, ToolPolicyDefaults, ToolSealedDefaults,
+    };
+    use ata_types::sides::TargetSide;
+
+    let (temp, tool) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["policy"] = json!({
+            "hidden_count": 2,
+            "sealed": { "batch_size": 5, "strict_batch_size": 25 },
+            "copy_scan": { "enabled": true, "ignore": ["gen/"] },
+            "x-note": "target-level"
+        });
+        manifest["targets"]["target"]["sources"] = json!({
+            "original": {
+                "may_differ": {
+                    "err-msg": "after-call:$.result.error.message"
+                },
+                "policy": {
+                    "sealed": { "batch_size": 8 },
+                    "copy_scan": { "ignore": ["vendor/"] }
+                }
+            }
+        });
+        manifest["targets"]["target"]["checkers"] = json!({
+            "lint": {
+                "version": "1.0.0",
+                "command": ["python3", {"file": "driver"}],
+                "files": ["driver"],
+                "inputs": { "files": ["pool"], "lock_files": ["deps"], "artifacts": ["bin"] }
+            },
+            "slow-check": {
+                "version": "2.0.0",
+                "kind": "x-no-original-invocation",
+                "optional": true,
+                "scenarios": "selection",
+                "bound": ["baseline-set", "target-artifact"],
+                "command": ["python3", {"file": "driver"}],
+                "files": ["driver"]
+            }
+        });
+    });
+    let tool = tool.unwrap();
+
+    // Policy merges target + combination field-by-field.
+    let merged = tool.policy_for("original").expect("merged policy");
+    assert_eq!(
+        merged,
+        ToolPolicyDefaults {
+            hidden_count: Some(2),
+            sealed: Some(ToolSealedDefaults {
+                batch_size: Some(8),
+                strict_batch_size: Some(25),
+            }),
+            copy_scan: Some(ToolCopyScanDefaults {
+                enabled: Some(true),
+                ignore: Some(vec!["vendor/".into()]),
+            }),
+        }
+    );
+
+    // may_differ rules parsed as scenario-wide MayDiffer rules.
+    let rules = tool.may_differ_for("original");
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].id, "err-msg");
+    assert_eq!(rules[0].path.render(), "after-call:$.result.error.message");
+
+    // Checker specs default kind/optional/scenarios/bound when omitted.
+    let specs = tool.checker_specs().unwrap();
+    assert_eq!(specs.len(), 2);
+    let lint = specs.iter().find(|s| s.name == "lint").unwrap();
+    assert_eq!(lint.kind, "x-lint");
+    assert!(!lint.optional);
+    assert_eq!(lint.scenarios, CheckScenarios::Selection);
+    assert_eq!(
+        lint.bound,
+        vec![
+            "file.pool".to_owned(),
+            "lock.deps".to_owned(),
+            "prepared.bin".to_owned(),
+            "target-artifact".to_owned(),
+        ]
+    );
+    let slow = specs.iter().find(|s| s.name == "slow-check").unwrap();
+    assert_eq!(slow.kind, "x-no-original-invocation");
+    assert!(slow.optional);
+    assert_eq!(slow.bound, vec!["baseline-set", "target-artifact"]);
+
+    // TargetSide default_* methods delegate cleanly.
+    let session = crate::ToolSession {
+        root: temp.path().to_owned(),
+        workspace: temp.path().join("migrated"),
+        target: "target".into(),
+    };
+    let target = tool.target(session);
+    assert_eq!(target.default_policy("original"), Some(merged));
+    assert_eq!(target.default_may_differ("original").len(), 1);
+    assert_eq!(target.default_checkers().unwrap().len(), 2);
+
+    // Reject root path in may_differ.
+    let (_t, bad_root) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["sources"] = json!({
+            "original": {
+                "may_differ": { "root": "after-call:$" }
+            }
+        });
+    });
+    assert!(
+        bad_root
+            .err()
+            .unwrap()
+            .contains("cannot select a whole point root")
+    );
+
+    // Reject unknown policy key.
+    let (_t, bad_pol) = inc_fixture(|manifest| {
+        manifest["targets"]["target"]["policy"] = json!({ "unknown_key": 1 });
+    });
+    assert!(bad_pol.err().unwrap().contains("unexpected member"));
+}

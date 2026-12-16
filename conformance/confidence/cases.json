@@ -586,6 +586,83 @@
         "ran_independently": "unknown",
         "level": "low"
       }
+    },
+    {
+      "name": "low-tool-not-snapshotted",
+      "input": {
+        "gate_passed": true,
+        "stale": false,
+        "tool_snapshotted": false,
+        "sealed_status": "pass",
+        "execution_isolation": {
+          "method": "separate",
+          "original_absent_checked": true
+        },
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers": [],
+        "comparison": {
+          "key_order": true,
+          "messages": true,
+          "error_native": true,
+          "has_contract_relaxations": false
+        }
+      },
+      "expected": {
+        "ran_independently": "unknown",
+        "level": "low"
+      }
+    },
+    {
+      "name": "tool-not-snapshotted-copy-scan-failed",
+      "input": {
+        "gate_passed": true,
+        "stale": false,
+        "tool_snapshotted": false,
+        "sealed_status": "pass",
+        "execution_isolation": {
+          "method": "separate",
+          "original_absent_checked": true
+        },
+        "original_present_paths": [],
+        "copy_scan_status": "fail",
+        "checkers": [],
+        "comparison": {
+          "key_order": true,
+          "messages": true,
+          "error_native": true,
+          "has_contract_relaxations": false
+        }
+      },
+      "expected": {
+        "ran_independently": "no",
+        "level": "none"
+      }
+    },
+    {
+      "name": "low-copy-scan-disabled-temp-dir",
+      "input": {
+        "gate_passed": true,
+        "stale": false,
+        "sealed_status": "pass",
+        "execution_isolation": {
+          "method": "temp-dir",
+          "original_absent_checked": true
+        },
+        "original_present_paths": [],
+        "copy_scan_status": "not-run",
+        "checkers": [],
+        "comparison": {
+          "key_order": true,
+          "messages": true,
+          "error_native": true,
+          "has_contract_relaxations": false
+        }
+      },
+      "expected": {
+        "ran_independently": "unknown",
+        "level": "low"
+      }
     }
   ]
 }

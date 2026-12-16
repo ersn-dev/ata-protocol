@@ -49,6 +49,7 @@ fn base_eval_input() -> ConfidenceEvalInput {
             error_native: true,
             has_contract_relaxations: false,
         },
+        tool_snapshotted: true,
     }
 }
 
@@ -117,6 +118,10 @@ fn conformance_vectors_v1() {
                     .as_bool()
                     .expect("has_contract_relaxations"),
             },
+            tool_snapshotted: input
+                .get("tool_snapshotted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
         };
         let expected_verdict = match case["expected"]["ran_independently"].as_str().unwrap() {
             "yes" => IndependenceVerdict::Yes,
@@ -160,11 +165,11 @@ fn independence_verdict_rules_v1() {
 
     // Yes: all three layers pass and no no-original-invocation checker failed.
     assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &[], "pass", &[]),
+        evaluate_independence_verdict("pass", &iso_sep, &[], "pass", &[], true),
         IndependenceVerdict::Yes
     );
     assert_eq!(
-        evaluate_independence_verdict("pass", &iso_tmp, &[], "pass", &[]),
+        evaluate_independence_verdict("pass", &iso_tmp, &[], "pass", &[], true),
         IndependenceVerdict::Yes
     );
     assert_eq!(
@@ -176,22 +181,34 @@ fn independence_verdict_rules_v1() {
             &[CheckerEvalInput {
                 kind: "x-no-original-invocation".into(),
                 status: "pass".into(),
-            }]
+            }],
+            true,
         ),
         IndependenceVerdict::Yes
     );
 
-    // No: each individual failure mode.
+    // No: each individual failure mode (even when tool is unpinned).
     assert_eq!(
-        evaluate_independence_verdict("fail", &iso_sep, &[], "pass", &[]),
+        evaluate_independence_verdict("fail", &iso_sep, &[], "pass", &[], true),
         IndependenceVerdict::No
     );
     assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &["orig/calc.py".into()], "pass", &[]),
+        evaluate_independence_verdict("fail", &iso_sep, &[], "pass", &[], false),
         IndependenceVerdict::No
     );
     assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &[], "fail", &[]),
+        evaluate_independence_verdict(
+            "pass",
+            &iso_sep,
+            &["orig/calc.py".into()],
+            "pass",
+            &[],
+            true,
+        ),
+        IndependenceVerdict::No
+    );
+    assert_eq!(
+        evaluate_independence_verdict("pass", &iso_sep, &[], "fail", &[], true),
         IndependenceVerdict::No
     );
     assert_eq!(
@@ -203,7 +220,8 @@ fn independence_verdict_rules_v1() {
             &[CheckerEvalInput {
                 kind: "no-original-invocation".into(),
                 status: "fail".into(),
-            }]
+            }],
+            true,
         ),
         IndependenceVerdict::No
     );
@@ -216,22 +234,27 @@ fn independence_verdict_rules_v1() {
             &[CheckerEvalInput {
                 kind: "x-no-original-invocation".into(),
                 status: "fail".into(),
-            }]
+            }],
+            true,
         ),
         IndependenceVerdict::No
     );
 
-    // Unknown: missing/not-applicable/unavailable/not-run layer without any failure.
+    // Unknown: missing/not-applicable/unavailable/not-run layer or unpinned tool without any failure.
     assert_eq!(
-        evaluate_independence_verdict("unavailable", &iso_sep, &[], "pass", &[]),
+        evaluate_independence_verdict("pass", &iso_sep, &[], "pass", &[], false),
         IndependenceVerdict::Unknown
     );
     assert_eq!(
-        evaluate_independence_verdict("not-run", &iso_tmp, &[], "pass", &[]),
+        evaluate_independence_verdict("unavailable", &iso_sep, &[], "pass", &[], true),
         IndependenceVerdict::Unknown
     );
     assert_eq!(
-        evaluate_independence_verdict("pass", &iso_none, &[], "pass", &[]),
+        evaluate_independence_verdict("not-run", &iso_tmp, &[], "pass", &[], true),
+        IndependenceVerdict::Unknown
+    );
+    assert_eq!(
+        evaluate_independence_verdict("pass", &iso_none, &[], "pass", &[], true),
         IndependenceVerdict::Unknown
     );
     assert_eq!(
@@ -243,16 +266,17 @@ fn independence_verdict_rules_v1() {
             },
             &[],
             "pass",
-            &[]
+            &[],
+            true,
         ),
         IndependenceVerdict::Unknown
     );
     assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &[], "not-applicable", &[]),
+        evaluate_independence_verdict("pass", &iso_sep, &[], "not-applicable", &[], true),
         IndependenceVerdict::Unknown
     );
     assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &[], "not-run", &[]),
+        evaluate_independence_verdict("pass", &iso_sep, &[], "not-run", &[], true),
         IndependenceVerdict::Unknown
     );
 }
@@ -789,6 +813,13 @@ fn setup_kernel(
         Box::new(store),
         Box::new(|| AT.to_owned()),
     );
+    let snapshot_doc = ToolSnapshot {
+        schema: TOOL_SNAPSHOT_SCHEMA.into(),
+        manifest: ata_types::json::digest("{}"),
+        files: Vec::new(),
+    };
+    let snap_text = snapshot_doc.to_canonical();
+    let snap_digest = ata_types::json::digest(&snap_text);
     kernel
         .init(InitRequest {
             tool: Some("calc-tool".into()),
@@ -796,8 +827,11 @@ fn setup_kernel(
             source: Some("python".into()),
             target: "rust".into(),
             workspace: "target".into(),
-            snapshot: false,
-            initial_snapshot: None,
+            snapshot: true,
+            initial_snapshot: Some(SnapshotCommit {
+                snapshot_digest: snap_digest.clone(),
+                objects: vec![StagedObject::text(snap_digest, snap_text)],
+            }),
         })
         .unwrap();
     kernel.discover().unwrap();
@@ -873,6 +907,7 @@ fn confidence_medium_temp_dir_and_staleness() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Local,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -961,6 +996,7 @@ fn confidence_high_in_separate_env_without_original() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Separate,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -1006,6 +1042,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Local,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -1047,6 +1084,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Local,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -1085,6 +1123,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Separate,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -1156,6 +1195,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Local,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -1222,6 +1262,7 @@ fn confidence_obeys_hidden_publication_rules() {
             UNIT.into(),
             GateOptions {
                 env: GateEnvironment::Local,
+                mode: VerificationMode::Default,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -1258,4 +1299,290 @@ fn confidence_obeys_hidden_publication_rules() {
     assert_eq!(hidden_arm.matched, 1);
     assert_eq!(hidden_arm.total, 1);
     assert_eq!(hidden_arm.status, "pass");
+}
+
+#[test]
+fn unpinned_tool_caps_independence_at_unknown_and_confidence_at_low() {
+    let store = MemoryStore::default();
+    let orig_rev = Rc::new(RefCell::new("orig-1".into()));
+    let target_rev = Rc::new(RefCell::new("tgt-1".into()));
+    let s1 = make_scenario("base-1", 1);
+    let original = FakeOriginal {
+        scenarios: vec![(s1.clone(), 2)],
+        revision: orig_rev,
+    };
+    let mut kernel = Kernel::new(
+        Box::new(original),
+        Box::new(FakeTarget::new(target_rev)),
+        Box::new(BuiltinComparator),
+        Box::new(store),
+        Box::new(|| AT.to_owned()),
+    );
+    kernel
+        .init(InitRequest {
+            tool: Some("calc-tool".into()),
+            manifest: None,
+            source: Some("python".into()),
+            target: "rust".into(),
+            workspace: "target".into(),
+            snapshot: false,
+            initial_snapshot: None,
+        })
+        .unwrap();
+    kernel.discover().unwrap();
+    kernel.record(RecordRequest { units: None }).unwrap();
+    seal_one(&mut kernel, "sealed-1", 10);
+
+    let gate = kernel
+        .gate_with_options(
+            UNIT.into(),
+            GateOptions {
+                env: GateEnvironment::Local,
+                mode: VerificationMode::Default,
+                isolation: ExecutionIsolation {
+                    method: IsolationMethod::TempDir,
+                    original_absent_checked: true,
+                },
+                original_present_paths: Vec::new(),
+                copy_scan: Some(CopyScanReport {
+                    status: CopyScanStatus::Pass,
+                    fingerprints_digest: None,
+                    reason: None,
+                    matches: Vec::new(),
+                    too_small_files: Vec::new(),
+                }),
+            },
+        )
+        .unwrap();
+    assert!(gate.event.passed);
+    assert_eq!(gate.independence.verdict, IndependenceVerdict::Unknown);
+
+    let conf = kernel
+        .confidence(ConfidenceRequest {
+            unit: Some(UNIT.into()),
+        })
+        .unwrap();
+    let s = &conf.units[0];
+    assert_eq!(s.ran_independently, IndependenceVerdict::Unknown);
+    assert_eq!(s.level, ConfidenceLevel::Low);
+    let comp = s.components.as_ref().unwrap();
+    assert_eq!(comp.mode, Some(VerificationMode::Default));
+    assert_eq!(comp.tool.as_ref().map(|t| t.snapshotted), Some(false));
+}
+
+#[test]
+fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
+    #[derive(Clone)]
+    struct ToolDefaultsTarget {
+        inner: FakeTarget,
+        tool_policy: ata_types::policy::ToolPolicyDefaults,
+        checkers: Vec<ata_types::policy::ToolCheckerSpec>,
+        ran_checks: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl TargetSide for ToolDefaultsTarget {
+        fn identity(&self) -> SideIdentity {
+            self.inner.identity()
+        }
+        fn accepts_source(&self, source: &str) -> bool {
+            self.inner.accepts_source(source)
+        }
+        fn files(&mut self, unit: String) -> Result<Vec<String>, SideError> {
+            self.inner.files(unit)
+        }
+        fn revision(&mut self, unit: String) -> Result<String, SideError> {
+            self.inner.revision(unit)
+        }
+        fn prepare(&mut self, unit: String) -> Result<String, SideError> {
+            self.inner.prepare(unit)
+        }
+        fn run(
+            &mut self,
+            unit: String,
+            revision: String,
+            scenarios: Vec<Scenario>,
+        ) -> Result<ExecutionReply, SideError> {
+            self.inner.run(unit, revision, scenarios)
+        }
+        fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
+            Ok(self.checkers.iter().map(|c| c.identity.clone()).collect())
+        }
+        fn default_policy(&self, _source: &str) -> Option<ata_types::policy::ToolPolicyDefaults> {
+            Some(self.tool_policy.clone())
+        }
+        fn default_checkers(&self) -> Result<Vec<ata_types::policy::ToolCheckerSpec>, SideError> {
+            Ok(self.checkers.clone())
+        }
+        fn run_check(
+            &mut self,
+            _unit: String,
+            _revision: String,
+            request: CheckerRequest,
+        ) -> Result<EvidenceItem, SideError> {
+            self.ran_checks.borrow_mut().push(request.check.clone());
+            let spec = self
+                .checkers
+                .iter()
+                .find(|c| c.name == request.checker)
+                .unwrap();
+            let scenarios_digest = ata_types::json::digest(
+                ata_types::json::canonical_json(&json!(request.scenario_ids)).unwrap(),
+            );
+            let mut bound = BTreeMap::new();
+            for key in &request.bound_keys {
+                if let Some(val) = request.kernel_bound.get(key) {
+                    bound.insert(key.clone(), val.clone());
+                }
+            }
+            Ok(EvidenceItem {
+                schema: ata_kernel::EVIDENCE_SCHEMA.into(),
+                check: Some(request.check),
+                kind: request.kind,
+                claim: "ok".into(),
+                scenarios_digest,
+                checker: spec.identity.clone(),
+                bound,
+                status: EvidenceStatus::Pass,
+            })
+        }
+    }
+
+    let store = MemoryStore::default();
+    let orig_rev = Rc::new(RefCell::new("orig-1".into()));
+    let target_rev = Rc::new(RefCell::new("tgt-1".into()));
+    let ran_checks = Rc::new(RefCell::new(Vec::new()));
+    let target = ToolDefaultsTarget {
+        inner: FakeTarget::new(target_rev),
+        tool_policy: ata_types::policy::ToolPolicyDefaults {
+            hidden_count: None,
+            sealed: Some(ata_types::policy::ToolSealedDefaults {
+                batch_size: Some(2),
+                strict_batch_size: Some(5),
+            }),
+            copy_scan: None,
+        },
+        checkers: vec![
+            ata_types::policy::ToolCheckerSpec {
+                name: "fast".into(),
+                kind: "x-fast".into(),
+                optional: false,
+                scenarios: ata_types::policy::CheckScenarios::Selection,
+                bound: vec!["baseline-set".into()],
+                identity: ComponentIdentity {
+                    name: "fast".into(),
+                    version: "1.0.0".into(),
+                    digest: format!("sha256:{}", "1".repeat(64)),
+                },
+            },
+            ata_types::policy::ToolCheckerSpec {
+                name: "slow".into(),
+                kind: "x-slow".into(),
+                optional: true,
+                scenarios: ata_types::policy::CheckScenarios::Selection,
+                bound: vec!["baseline-set".into()],
+                identity: ComponentIdentity {
+                    name: "slow".into(),
+                    version: "1.0.0".into(),
+                    digest: format!("sha256:{}", "2".repeat(64)),
+                },
+            },
+        ],
+        ran_checks: ran_checks.clone(),
+    };
+
+    let s1 = make_scenario("base-1", 1);
+    let original = FakeOriginal {
+        scenarios: vec![(s1.clone(), 2)],
+        revision: orig_rev,
+    };
+    let mut kernel = Kernel::new(
+        Box::new(original),
+        Box::new(target),
+        Box::new(BuiltinComparator),
+        Box::new(store),
+        Box::new(|| AT.to_owned()),
+    );
+    let snap = ToolSnapshot {
+        schema: TOOL_SNAPSHOT_SCHEMA.into(),
+        manifest: ata_types::json::digest("{}"),
+        files: Vec::new(),
+    };
+    let snap_text = snap.to_canonical();
+    let snap_digest = ata_types::json::digest(&snap_text);
+    kernel
+        .init(InitRequest {
+            tool: Some("calc-tool".into()),
+            manifest: None,
+            source: Some("python".into()),
+            target: "rust".into(),
+            workspace: "target".into(),
+            snapshot: true,
+            initial_snapshot: Some(SnapshotCommit {
+                snapshot_digest: snap_digest.clone(),
+                objects: vec![StagedObject::text(snap_digest, snap_text)],
+            }),
+        })
+        .unwrap();
+    kernel.discover().unwrap();
+    kernel.record(RecordRequest { units: None }).unwrap();
+    for i in 0..7 {
+        seal_one(&mut kernel, &format!("sealed-{i}"), 10 + i);
+    }
+
+    // Default mode: only non-optional checker runs, draws batch_size = 2.
+    let def_gate = kernel
+        .gate_with_options(UNIT.into(), GateOptions::default())
+        .unwrap();
+    assert!(def_gate.event.passed, "{:?}", def_gate.event.reasons);
+    assert_eq!(def_gate.mode, VerificationMode::Default);
+    assert_eq!(
+        def_gate.defaults.policy,
+        ata_types::policy::DefaultsSource::Tool
+    );
+    assert_eq!(
+        def_gate.defaults.checkers,
+        ata_types::policy::CheckersSource::Tool
+    );
+    assert_eq!(*ran_checks.borrow(), vec!["fast".to_owned()]);
+    let def_conf = kernel
+        .confidence(ConfidenceRequest {
+            unit: Some(UNIT.into()),
+        })
+        .unwrap();
+    assert_eq!(
+        def_conf.units[0]
+            .components
+            .as_ref()
+            .unwrap()
+            .sealed
+            .batch_size,
+        2
+    );
+
+    // Strict mode: both checkers run, draws strict_batch_size = 5.
+    ran_checks.borrow_mut().clear();
+    let strict_gate = kernel
+        .gate_with_options(
+            UNIT.into(),
+            GateOptions {
+                mode: VerificationMode::Strict,
+                ..GateOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(strict_gate.event.passed, "{:?}", strict_gate.event.reasons);
+    assert_eq!(strict_gate.mode, VerificationMode::Strict);
+    assert_eq!(
+        *ran_checks.borrow(),
+        vec!["fast".to_owned(), "slow".to_owned()]
+    );
+    let strict_conf = kernel
+        .confidence(ConfidenceRequest {
+            unit: Some(UNIT.into()),
+        })
+        .unwrap();
+    let sc = strict_conf.units[0].components.as_ref().unwrap();
+    assert_eq!(sc.mode, Some(VerificationMode::Strict));
+    assert_eq!(sc.sealed.batch_size, 5);
+    assert_eq!(sc.sealed.remaining, 0);
 }
