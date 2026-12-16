@@ -69,21 +69,28 @@ binding name stays valid only when one source is declared). The shipped default 
 need no script:
 
 ```json
+"files": {
+  "app": "src/app.py"
+},
 "operations": {
   "discover": {"mode": "default", "command": ["ata", "operation", "discover"]}
 },
 "sources": {
   "python": {"driver": {"name": "command", "version": "0.1.0", "execution": "batch",
                         "command": ["ata", "driver", "command"], "files": [],
-                        "slots": {"program": ["python3", {"path": "src/app.py"}]}}}
+                        "inputs": {"files": ["app"]},
+                        "slots": {"program": ["python3", {"file": "app"}]}}}
 },
 "targets": {
   "go": {
     "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"],
       "slots": {"build": ["go", "build", "-o", "bin/target", "."],
                 "artifacts": {"target": "bin/target"}, "target_artifact": "target"}},
+    "driver": {"name": "command", "version": "0.1.0", "execution": "batch",
+               "command": ["ata", "driver", "command"], "files": [],
+               "inputs": {"artifacts": ["target"]},
+               "slots": {"program": [{"artifact": "target"}]}},
     "sources": {"python": {}}
-    // plus the target's "driver"
   }
 }
 ```
@@ -118,14 +125,15 @@ Pick the shipped driver whose observations cover the behavior that must be prese
 | Driver | Runs | Observations | Execution |
 | --- | --- | --- | --- |
 | `["ata", "driver", "command"]` | A program per step, any language, no shell, cleared environment | `stdout`, `stderr`, `exit_code`, `files` | `batch` or `sequence` |
-| [`python-function`](../drivers/python-function/) | Python callables | `result`, `args_after`, `x-kwargs-after`, `stdout` | `batch` |
-| [`http-sequence`](../drivers/http-sequence/) | Stateful HTTP services | `result` (status, headers, body) | `sequence` |
+| `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body) | `sequence` |
+| [`python-function`](../examples/python-function/) *(example / test fixture)* | Python callables | `result`, `args_after`, `x-kwargs-after`, `stdout` | `batch` |
 
-The command driver ships inside `ata`, so the manifest binds no driver file; run `ata driver
-command --help` for its slots. The other two are vendored under the tool directory and every
-file they read is listed in `files` ([tools/README §4](../tools/README.md#4-drivers)). Prefer
-`sequence` for slow programs or long pools: the host bounds each driver call to 30 seconds. If no
-shipped driver fits, the migration needs a driver for that runtime, which is tool work, not
+The `command` and `http-sequence` drivers ship inside `ata`, so the manifest binds no driver
+file; run `ata driver command --help` for `command` slots. `examples/python-function` is an
+example/test-fixture driver; when vendored under the tool directory, every file it reads is
+listed in `files` ([tools/README §4](../tools/README.md#4-drivers)). Under `batch`, the host sends
+one scenario per `execute` call on a long-lived driver process (with a 30-second deadline per call).
+If no shipped driver fits, the migration needs a driver for that runtime, which is tool work, not
 harness work.
 
 ### Cross-language comparison and error kinds
