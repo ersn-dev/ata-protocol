@@ -1,6 +1,6 @@
 use std::{ffi::OsString, num::NonZeroU32, path::PathBuf};
 
-use clap::{ArgGroup, CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{ArgGroup, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 
 const AGENTS_DOC: &str = "https://github.com/ersn-dev/ata-protocol/blob/main/docs/agents.md";
 
@@ -107,6 +107,12 @@ pub(crate) struct Args {
     pub(crate) command: Command,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum GateEnvArg {
+    Local,
+    Separate,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Set up a migration session.
@@ -191,8 +197,15 @@ pub(crate) enum Command {
     },
     /// Interactively authorize a new trusted history suffix after authority was lost.
     Recover,
+    /// Reproduce a unit's baseline on the original side and sign the reproduction event.
+    Reproduce { unit: String },
     /// Reproduce the baseline and attest whether all verification checks pass.
-    Gate { unit: String },
+    Gate {
+        unit: String,
+        /// Gate execution environment (`local` stages target in a temp dir; `separate` runs without original sources).
+        #[arg(long, value_enum, default_value_t = GateEnvArg::Local)]
+        env: GateEnvArg,
+    },
     /// Show the migration status and its reasons for one or all units.
     Status { unit: Option<String> },
     /// Build and show the agent context envelope for a unit.

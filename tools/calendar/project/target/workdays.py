@@ -33,7 +33,6 @@ def add_business_days(day, count, holidays=()):
 
 
 def business_days_between(start, end, holidays=()):
-    """Business days in [start, end)."""
     if end < start:
         raise ValueError("end before start")
     a, b = start.toordinal(), end.toordinal()
@@ -43,6 +42,5 @@ def business_days_between(start, end, holidays=()):
 
 
 def month_end(day):
-    """Last business day of the month containing `day`."""
     last = day.replace(day=calendar.monthrange(day.year, day.month)[1])
     return last - datetime.timedelta(days=max(0, last.weekday() - 4))

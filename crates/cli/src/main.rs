@@ -15,9 +15,9 @@ use std::{
 use ata_runtime::{InitOptions, ToolSource, response};
 use ata_types::{
     api::{
-        ApiError, BaselineResponse, CompareResponse, DecideRequest, ErrorCode, ProposalRequest,
-        ProposeContractRequest, ProposePolicyRequest, RecordRequest, StatusRequest, ToolOrigin,
-        ToolProvenance, UnitRequest, UserDecisionApi,
+        ApiError, BaselineResponse, CompareResponse, DecideRequest, ErrorCode, GateEnvironment,
+        ProposalRequest, ProposeContractRequest, ProposePolicyRequest, RecordRequest,
+        StatusRequest, ToolOrigin, ToolProvenance, UnitRequest, UserDecisionApi,
     },
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
     contract::CompareSettings,
@@ -25,7 +25,7 @@ use ata_types::{
     state::{Action, GateEvent, Proposal},
 };
 
-use args::{Args, Command};
+use args::{Args, Command, GateEnvArg};
 
 fn main() -> ExitCode {
     let args = args::parse();
@@ -186,7 +186,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Baseline { unit } => {
-            let set = ata_runtime::open(project)?
+            let set = ata_runtime::open_with_authority(project, authority)?
                 .api()
                 .baseline(UnitRequest { unit })?;
             let baseline_response = BaselineResponse::from(&set);
@@ -296,7 +296,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             }
         }
         Command::Proposal { proposal } => {
-            let response = ata_runtime::open(project)?
+            let response = ata_runtime::open_with_authority(project, authority)?
                 .api()
                 .proposal(ProposalRequest { proposal })?;
             output.emit(
@@ -360,10 +360,27 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || println!("Recovered: {}", response.recovered.description()),
             );
         }
-        Command::Gate { unit } => {
-            let response = ata_runtime::open_with_authority(project, authority)?
-                .api()
-                .gate(UnitRequest { unit })?;
+        Command::Reproduce { unit } => {
+            let response = ata_runtime::open_with_authority(project, authority)?.reproduce(unit)?;
+            output.emit(
+                || response::reproduce(&response),
+                || {
+                    println!(
+                        "Reproduced {:?} (baseline {}, original revision {:?})",
+                        response.unit, response.baseline_digest, response.original_revision
+                    );
+                },
+            );
+        }
+        Command::Gate { unit, env } => {
+            let response = match env {
+                GateEnvArg::Local => ata_runtime::open_with_authority(project, authority)?
+                    .gate_with_env(unit, GateEnvironment::Local)?,
+                GateEnvArg::Separate => {
+                    ata_runtime::open_separate_with_authority(project, authority)?
+                        .gate_with_env(unit, GateEnvironment::Separate)?
+                }
+            };
             output.emit(
                 || response::gate(&response),
                 || {
@@ -416,7 +433,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Context { unit } => {
-            let envelope = ata_runtime::open(project)?.context(UnitRequest { unit })?;
+            let envelope = ata_runtime::open_with_authority(project, authority)?
+                .context(UnitRequest { unit })?;
             if json {
                 println!("{}", canonical(envelope));
             } else {

@@ -25,6 +25,26 @@ open("greeting.txt", "w").write(text)
 sys.stdout.write(text)
 "#;
 
+const PORT: &str = r#"from os import environ
+from pathlib import Path
+from sys import argv, exit, stderr, stdin, stdout
+
+def main(params):
+    store = Path("greeting.txt")
+    if len(params) == 0:
+        print("usage: greet NAME", file=stderr)
+        exit(2)
+    if len(params) == 1 and params[0] == "--show":
+        stdout.write(store.read_text())
+        return
+    prefix = environ.get("GREETING", "hello")
+    line = f"{prefix} {' '.join(params)}{stdin.read()}\n"
+    store.write_text(line)
+    stdout.write(line)
+
+main(argv[1:])
+"#;
+
 const COMPONENTS: [&str; 4] = ["stdout", "stderr", "exit_code", "files"];
 
 fn run(args: &[&str]) -> Value {
@@ -161,7 +181,7 @@ fn difference_paths(value: &Value, paths: &mut Vec<String>) {
 #[test]
 fn command_driver_gates_a_program_port() {
     let fixture = Fixture::new();
-    fixture.target(ORIGINAL);
+    fixture.target(PORT);
     fixture.ata(&["init", "--tool", "greet", "--workspace", "migrated"], 0);
     assert_eq!(
         fixture.ata(&["discover"], 0)["units"],
@@ -179,8 +199,8 @@ fn command_driver_gates_a_program_port() {
 
     // A defective target: a different greeting and usage exit status.
     fixture.target(
-        &ORIGINAL
-            .replace("sys.exit(2)", "sys.exit(1)")
+        &PORT
+            .replace("exit(2)", "exit(1)")
             .replace("\"hello\"", "\"Hello\""),
     );
     let gate = fixture.ata(&["gate", "greet"], 1);

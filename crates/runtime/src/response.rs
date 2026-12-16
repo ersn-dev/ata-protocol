@@ -5,7 +5,7 @@ use ata_types::{
         AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
         BaselineResponse, CompareResponse, DecideResponse, DiscoverResponse, FilesResponse,
         GateResponse, ProposalResponse, ProposeResponse, RecordResponse, RecoverResponse,
-        SealResponse, SnapshotResponse, StatusResponse, UnitStatus,
+        ReproduceResponse, SealResponse, SnapshotResponse, StatusResponse, UnitStatus,
     },
     compare::CompareReport,
     json::serde_json,
@@ -110,6 +110,21 @@ pub fn snapshot(response: &SnapshotResponse) -> Value {
         "replaces": response.replaces,
         "replacement_count": response.replacement_count,
     })
+}
+
+/// Encode the signed baseline reproduction result.
+pub fn reproduce(response: &ReproduceResponse) -> Value {
+    let mut obj = json!({
+        "unit": response.unit,
+        "baseline_digest": response.baseline_digest,
+        "original_revision": response.original_revision,
+        "original_observations_digest": response.original_observations_digest,
+        "event": response.event,
+    });
+    if let Some(fingerprints_digest) = &response.fingerprints_digest {
+        obj["fingerprints_digest"] = json!(fingerprints_digest);
+    }
+    obj
 }
 
 /// Encode the signed gate result and the comparison it reached.
