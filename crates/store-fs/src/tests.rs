@@ -641,3 +641,196 @@ fn binary_objects_roundtrip_and_detect_tampering() {
         ErrorCode::InvalidStateFile
     );
 }
+
+#[test]
+fn authority_dir_enrollment_is_path_independent_and_preserves_trust_and_private_data() {
+    let ws = Workspace::new();
+    let authority = ws.temp.join("authority");
+    let path_a = ws.temp.join("checkout-a");
+    let path_b = ws.temp.join("nested/elsewhere/checkout-b");
+    fs::create_dir_all(&path_a).unwrap();
+    fs::create_dir_all(&path_b).unwrap();
+
+    let store_a = FsStore::with_authority_dir(path_a.clone(), authority.clone());
+    assert!(store_a.peek_session().unwrap().is_none());
+    {
+        let mut tx = store_a.lock().unwrap();
+        assert_eq!(tx.get_private("hidden.unit1".into()).unwrap(), None);
+        assert_eq!(
+            tx.put_private("hidden.unit1".into(), "secret".into())
+                .unwrap_err()
+                .code,
+            ErrorCode::NoSession
+        );
+    }
+
+    let session = store_a
+        .lock()
+        .unwrap()
+        .initialize(SessionConfig {
+            tool: Some("test".into()),
+            manifest: None,
+            source: None,
+            target: "target".into(),
+            workspace: "migrated".into(),
+            snapshot: true,
+        })
+        .unwrap();
+    assert_eq!(store_a.peek_session().unwrap(), Some(session.clone()));
+
+    let first_line = {
+        let mut tx = store_a.transaction().unwrap();
+        let local = tx.local_paths().unwrap();
+        assert_eq!(local.enrollment, session.project_id);
+        let line = tx.commit(publish("first"), vec![staged("first")]).unwrap();
+        tx.put_private("hidden.unit1".into(), "secret-payload".into())
+            .unwrap();
+        line
+    };
+
+    // Copy .ata/ (session, log, objects) to a completely different path B.
+    let src_ata = path_a.join(".ata");
+    let dst_ata = path_b.join(".ata");
+    fs::create_dir_all(dst_ata.join("objects")).unwrap();
+    for name in ["session.json", "log.jsonl"] {
+        fs::copy(src_ata.join(name), dst_ata.join(name)).unwrap();
+    }
+    for entry in fs::read_dir(src_ata.join("objects")).unwrap() {
+        let entry = entry.unwrap();
+        fs::copy(
+            entry.path(),
+            dst_ata.join("objects").join(entry.file_name()),
+        )
+        .unwrap();
+    }
+
+    let store_b = FsStore::with_authority_dir(path_b, authority.clone());
+    assert_eq!(store_b.peek_session().unwrap(), Some(session.clone()));
+
+    let mut tx_b = store_b.transaction().unwrap();
+    let history = tx_b.history().unwrap();
+    assert_eq!(history.recovery, None);
+    assert!(history.trusts(1));
+    assert_eq!(history.events, vec![first_line]);
+    assert_eq!(
+        tx_b.object(digest("first")).unwrap().as_deref(),
+        Some("first")
+    );
+    assert_eq!(
+        tx_b.get_private("hidden.unit1".into()).unwrap().as_deref(),
+        Some("secret-payload")
+    );
+
+    let second_line = tx_b
+        .commit(publish("second"), vec![staged("second")])
+        .unwrap();
+    let local_b = tx_b.local_paths().unwrap();
+    assert_eq!(local_b.enrollment, session.project_id);
+    assert_eq!(
+        fs::read_to_string(&local_b.head).unwrap(),
+        second_line.head().to_canonical()
+    );
+    assert!(tx_b.history().unwrap().trusts(2));
+}
+
+#[test]
+fn authority_dir_rejects_tampered_session_with_same_project_id() {
+    let ws = Workspace::new();
+    let authority = ws.temp.join("authority");
+    let store = FsStore::with_authority_dir(ws.root.clone(), authority);
+
+    let mut session = store
+        .lock()
+        .unwrap()
+        .initialize(SessionConfig {
+            tool: Some("test".into()),
+            manifest: None,
+            source: None,
+            target: "target".into(),
+            workspace: "migrated".into(),
+            snapshot: true,
+        })
+        .unwrap();
+    store
+        .lock()
+        .unwrap()
+        .commit(publish("first"), vec![staged("first")])
+        .unwrap();
+
+    // Keep the same project_id but modify another field in .ata/session.json.
+    session.workspace = "tampered-workspace".into();
+    fs::write(ws.path("session.json"), session.to_canonical()).unwrap();
+
+    assert_eq!(
+        store.peek_session().unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
+    assert_eq!(
+        store.lock().unwrap().session().unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
+    assert_eq!(
+        store.lock().unwrap().history().unwrap_err().code,
+        ErrorCode::InvalidStateFile
+    );
+    assert_eq!(
+        store
+            .lock()
+            .unwrap()
+            .get_private("hidden.unit1".into())
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStateFile
+    );
+    assert_eq!(
+        store
+            .lock()
+            .unwrap()
+            .put_private("hidden.unit1".into(), "x".into())
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStateFile
+    );
+}
+
+#[test]
+fn authority_dir_must_be_outside_the_checkout() {
+    let ws = Workspace::new();
+    let cases = [
+        ws.root.clone(),
+        ws.root.join(".ata/authority"),
+        ws.root.join("nested/authority"),
+        ws.temp.join("outside/../project/authority"),
+    ];
+    for inside in cases {
+        let store = FsStore::with_authority_dir(ws.root.clone(), inside.clone());
+        assert_eq!(
+            store.peek_session().unwrap_err().code,
+            ErrorCode::InvalidRequest,
+            "peek_session allowed authority inside checkout: {}",
+            inside.display()
+        );
+        assert_eq!(
+            store.lock().unwrap().session().unwrap_err().code,
+            ErrorCode::InvalidRequest,
+            "session allowed authority inside checkout: {}",
+            inside.display()
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let link = ws.temp.join("authority-dir-link");
+        symlink(&ws.root, &link).unwrap();
+        let store = FsStore::with_authority_dir(ws.root.clone(), link.join("authority"));
+        assert_eq!(
+            store.peek_session().unwrap_err().code,
+            ErrorCode::InvalidRequest
+        );
+        assert_eq!(
+            store.lock().unwrap().session().unwrap_err().code,
+            ErrorCode::InvalidRequest
+        );
+    }
+}

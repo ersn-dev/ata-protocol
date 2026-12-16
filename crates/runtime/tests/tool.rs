@@ -134,6 +134,7 @@ print(json.dumps({'ok': {'artifacts': {
             tool_roots: vec![self.tools.clone()],
             allow_direct: false,
             key_dir: Some(self.key.clone()),
+            authority_dir: None,
         }
     }
 
@@ -423,6 +424,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
                 tool_roots: roots,
                 allow_direct: true,
                 key_dir: Some(fixture.key.clone()),
+                authority_dir: None,
             },
         ) else {
             panic!("a later tool overrode the first named manifest");
@@ -437,6 +439,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
                 tool_roots: vec![direct_tool.clone()],
                 allow_direct: false,
                 key_dir: Some(fixture.key.clone()),
+                authority_dir: None,
             },
         )
         .is_err()
@@ -449,6 +452,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
                 tool_roots: vec![direct_tool],
                 allow_direct: true,
                 key_dir: Some(fixture.key.clone()),
+                authority_dir: None,
             },
         )
         .is_ok()
