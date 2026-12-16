@@ -3,6 +3,8 @@
 import calendar
 import datetime
 
+_MAX_ORDINAL = datetime.date.max.toordinal()
+
 
 def _open(ordinal, closed):
     return (ordinal - 1) % 7 < 5 and ordinal not in closed
@@ -20,8 +22,12 @@ def add_business_days(day, count, holidays=()):
     if count < 0:
         raise ValueError("count must not be negative")
     closed, ordinal = _closed(holidays), day.toordinal()
+    if ordinal + count > _MAX_ORDINAL:
+        raise OverflowError("date value out of range")
     while count:
         ordinal += 1
+        if ordinal > _MAX_ORDINAL:
+            raise OverflowError("date value out of range")
         count -= _open(ordinal, closed)
     return datetime.date.fromordinal(ordinal)
 
