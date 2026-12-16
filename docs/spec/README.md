@@ -10,7 +10,7 @@ The ATA Open Specification defines an open, language-neutral standard for code m
 | [data-model.md](data-model.md) | Canonical value model, encoding, scenarios, observations, optional IDL, and migration contracts | Accepted |
 | [tool-protocol.md](tool-protocol.md) | Tool manifests, operations, runner–driver JSON-RPC protocol, and agent context envelope | Accepted |
 | [state-and-trust.md](state-and-trust.md) | Project state, HMAC history, and decision trust boundary | Accepted |
-| [verification.md](verification.md) | Comparison semantics, verification gate, gate policy, evidence items, hidden partition, kernel API, and cooperative scenarios | Accepted |
+| [verification.md](verification.md) | Comparison semantics, verification gate, gate policy, evidence items, hidden partition, sealed scenarios, copy scan, independence reporting, confidence, kernel API, and cooperative scenarios | Accepted |
 
 ## Glossary
 
@@ -21,7 +21,7 @@ The ATA Open Specification defines an open, language-neutral standard for code m
 - **value codec**: driver-internal value conversion, selected by a driver slot; it is not a component. See [Shared Slot Configuration](tool-protocol.md#51-shared-slot-configuration).
 - **checker**: a component under a target's `checkers` that runs one external check; its identity is `{name, version, digest}`. A **check** is the policy entry (under the gate policy's `checks`, keyed by check ID) that requires a result from a checker for given scenarios, and the check ID stamped on the resulting evidence item. See [Evidence Items and Configured Checks](verification.md#63-evidence-items-and-configured-checks).
 - **component entry (manifest)**: a driver or checker entry in a source or target section. It is unrelated to the observation components of a point (`result`, `args_after`, ...), which share the word only; see **observation** below.
-- **arm**: one of the two disjoint parts of a unit's frozen scenario selection, `visible` or `hidden`, that the gate evaluates and reports separately. See [Hidden Partition](verification.md#62-hidden-partition).
+- **arm**: one of the disjoint scenario parts (`visible`, `hidden`, or Phase 2 `sealed`, ADR-030) that the gate evaluates and reports separately. See [Hidden Partition and Independence Reporting](verification.md#62-hidden-partition-and-independence-reporting).
 - **host**: the program that reads a tool's manifest and runs its operations, runner and drivers (in this repository the `ata-host` crate, wired by `ata-runtime`).
 - **runner**: the host's built-in execution loop that launches drivers, sends each scenario once, and collects observations. It is not a tool component and cannot be replaced. See [The Runner](tool-protocol.md#41-the-runner).
 - **binding name**: the key a tool gives a file, lock file or artifact in `files`, `lock_files` or `artifacts`; policy, evidence and drivers refer to a bound path by this name.
@@ -35,7 +35,7 @@ The ATA Open Specification defines an open, language-neutral standard for code m
 - **gate**: the only path to `verified`. See [Verification Gate Over Bound Evidence](verification.md#4-verification-gate-over-bound-evidence-adr-021).
 - **migration contract**: the user-approved statement of what must stay equal and what may differ between sides. See [Migration Contracts & Path Selectors](data-model.md#4-migration-contracts--path-selectors-adr-027-adr-020).
 - **gate policy**: the approved document that sets what the gate requires. See [Gate Policy Document and Approval](verification.md#61-gate-policy-document-and-approval-set-policy).
-- **hidden scenarios**: the kernel-private partition of scenarios, hidden from the agent. See [Hidden Partition](verification.md#62-hidden-partition).
+- **hidden scenarios**: the kernel-private partition of scenarios, hidden from the agent. See [Hidden Partition and Independence Reporting](verification.md#62-hidden-partition-and-independence-reporting).
 - **evidence item**: a unit of bound evidence that the gate consumes. See [Evidence Items and Configured Checks](verification.md#63-evidence-items-and-configured-checks).
 - **kernel**: the minimal, closed verification core that alone decides `verified`. See [Minimal, Closed Verification Kernel](architecture.md#22-minimal-closed-verification-kernel).
 
