@@ -135,6 +135,8 @@ pub(crate) enum Command {
     /// Record baselines, for all discovered units if none are specified. Replacements and
     /// first publications after recovery are staged as proposals for `decide`.
     Record { units: Vec<String> },
+    /// Show the recorded baseline set for a unit.
+    Baseline { unit: String },
     /// List the target files of a unit in the target workspace.
     Files { unit: String },
     /// List the target's declared checker identities.
@@ -155,6 +157,8 @@ pub(crate) enum Command {
         #[arg(long)]
         reason: String,
     },
+    /// Show a proposal and its review details.
+    Proposal { proposal: String },
     /// Interactively approve or reject a proposal.
     #[command(group(ArgGroup::new("decision").required(true).args(["approve", "reject"])))]
     Decide {
@@ -170,6 +174,8 @@ pub(crate) enum Command {
     Gate { unit: String },
     /// Show the migration status and its reasons for one or all units.
     Status { unit: Option<String> },
+    /// Build and show the agent context envelope for a unit.
+    Context { unit: String },
     /// Run an agent launcher to migrate one or all discovered units, gating each after every attempt.
     Migrate {
         unit: Option<String>,

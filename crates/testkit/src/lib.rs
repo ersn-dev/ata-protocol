@@ -14,6 +14,9 @@ use ata_types::{
 pub const INC_PROGRAM: &str =
     "def inc(n):\n    if n < 0:\n        raise ValueError('negative input')\n    return n + 1\n";
 
+/// Raw manifest JSON for the `inc` test fixture tool.
+pub const INC_MANIFEST_JSON: &str = include_str!("../fixtures/inc/ata-tool.json");
+
 static AGENT_BIN: LazyLock<PathBuf> = LazyLock::new(build_agent);
 
 /// Locate the fake launcher executable, building it once per test process.
@@ -26,7 +29,7 @@ pub fn fake_launcher_bin() -> PathBuf {
 /// Panics if the fixture could not be installed or a scenario is invalid.
 pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]) -> PathBuf {
     let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
-    let manifest = parse_strict(include_str!("../fixtures/inc/ata-tool.json")).unwrap();
+    let manifest = parse_strict(INC_MANIFEST_JSON).unwrap();
     fs::create_dir_all(directory.join("codecs")).unwrap();
     for file in ["driver.py", "codecs/default.py"] {
         fs::copy(driver.join(file), directory.join(file)).unwrap();

@@ -28,7 +28,7 @@ use ata_types::{
 };
 
 mod agent;
-mod context;
+pub mod context;
 pub mod response;
 mod snapshot;
 mod workspace;
@@ -36,12 +36,30 @@ mod workspace;
 pub use agent::CommandAgent;
 use snapshot::MaterializedTool;
 
-#[cfg(test)]
-mod calc_tests;
-#[cfg(test)]
-mod go_tests;
-#[cfg(test)]
-mod tool_tests;
+/// Explicit tool-root and key-directory configuration for programmatic callers
+/// that do not want to rely on process-global environment variables.
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeConfig {
+    /// Directories searched for installed tool manifests (`<root>/<name>/ata-tool.json`).
+    pub tool_roots: Vec<PathBuf>,
+    /// Also accept direct `<root>/ata-tool.json` entries (as `ATA_TOOL_PATH` does).
+    pub allow_direct: bool,
+    /// Optional local authority key directory for `FsStore` (`None` uses the default XDG/HOME lookup).
+    pub key_dir: Option<PathBuf>,
+}
+
+impl RuntimeConfig {
+    /// Read tool-search configuration from `ATA_TOOL_PATH`, `XDG_CONFIG_HOME`, or `HOME`,
+    /// using the default authority key directory.
+    pub fn from_env() -> Self {
+        let (tool_roots, allow_direct) = tool_roots();
+        Self {
+            tool_roots,
+            allow_direct,
+            key_dir: None,
+        }
+    }
+}
 
 /// How `ata init` locates the tool manifest.
 #[derive(Debug, Clone)]
@@ -94,11 +112,11 @@ impl Runtime {
         let snapshot = self.kernel.agent_snapshot(request)?;
         let checkers = self.kernel.checkers().map_err(sanitize_agent_error)?;
         let mut envelope = context::envelope(
-            &self.session,
-            self.tool.name(),
+            self.session.clone(),
+            self.tool.name().to_owned(),
             snapshot.state,
             snapshot.comparison,
-            &checkers,
+            checkers,
         )?;
         let session = tool_session(&self.root, &self.workspace, &self.session.target);
         if let Some(contribution) = self
@@ -116,7 +134,7 @@ impl Runtime {
                 )
             })?
         {
-            context::merge(&mut envelope, contribution);
+            envelope = context::merge(envelope, contribution);
         }
         Ok(envelope)
     }
@@ -286,7 +304,15 @@ impl AgentKernelApi for AgentRuntime {
 
 /// Open the project's saved session bound strictly to the agent channel.
 pub fn open_agent(project: PathBuf) -> Result<AgentRuntime, ApiError> {
-    let mut runtime = open(project).map_err(sanitize_agent_error)?;
+    open_agent_with_config(project, RuntimeConfig::from_env())
+}
+
+/// Open the project's saved session bound strictly to the agent channel using explicit configuration.
+pub fn open_agent_with_config(
+    project: PathBuf,
+    config: RuntimeConfig,
+) -> Result<AgentRuntime, ApiError> {
+    let mut runtime = open_with_config(project, config).map_err(sanitize_agent_error)?;
     runtime.kernel.restrict_to_agent();
     Ok(AgentRuntime { runtime })
 }
@@ -296,6 +322,16 @@ pub fn open_agent(project: PathBuf) -> Result<AgentRuntime, ApiError> {
 /// `options.target` names one of the targets the tool's manifest declares; `None` selects the
 /// only declared target.
 pub fn init(project: PathBuf, options: InitOptions) -> Result<Runtime, ApiError> {
+    init_with_config(project, options, RuntimeConfig::from_env())
+}
+
+/// Load the tool, resolve its target, and initialize a session through the kernel using explicit
+/// configuration.
+pub fn init_with_config(
+    project: PathBuf,
+    options: InitOptions,
+    config: RuntimeConfig,
+) -> Result<Runtime, ApiError> {
     if let Some(name) = options
         .target
         .iter()
@@ -308,7 +344,7 @@ pub fn init(project: PathBuf, options: InitOptions) -> Result<Runtime, ApiError>
         });
     }
     let root = project_root(project)?;
-    let store = FsStore::new(root.clone());
+    let store = store_for(root.clone(), &config);
     if store.peek_session()?.is_some() {
         return Err(ApiError {
             code: ErrorCode::AlreadyInitialized,
@@ -324,8 +360,12 @@ pub fn init(project: PathBuf, options: InitOptions) -> Result<Runtime, ApiError>
                     message: format!("invalid tool name {name:?}"),
                 });
             }
-            let (roots, allow_direct) = tool_roots();
-            let handle = load(&name, options.target.as_deref(), &roots, allow_direct)?;
+            let handle = load(
+                &name,
+                options.target.as_deref(),
+                &config.tool_roots,
+                config.allow_direct,
+            )?;
             (Some(name), None, handle)
         }
         ToolSource::Manifest(path) => {
@@ -386,7 +426,7 @@ pub fn init(project: PathBuf, options: InitOptions) -> Result<Runtime, ApiError>
         .session;
     let (kernel, tool, materialized) = if session.is_snapshotted() {
         drop(kernel);
-        let store = FsStore::new(root.clone());
+        let store = store_for(root.clone(), &config);
         let (tool, materialized) = load_snapshotted_tool(&store, &session)?;
         let kernel = kernel_for_tool(store, &root, &resolved, &tool);
         (kernel, tool, Some(materialized))
@@ -407,8 +447,19 @@ pub fn init(project: PathBuf, options: InitOptions) -> Result<Runtime, ApiError>
 ///
 /// Local user channel only; refuses sessions initialized with `--no-snapshot`.
 pub fn replace_snapshot(project: PathBuf) -> Result<SnapshotResponse, ApiError> {
+    replace_snapshot_with_config(project, RuntimeConfig::from_env())
+}
+
+/// Replace the session's pinned tool snapshot from the current live manifest and bound files
+/// using explicit configuration.
+///
+/// Local user channel only; refuses sessions initialized with `--no-snapshot`.
+pub fn replace_snapshot_with_config(
+    project: PathBuf,
+    config: RuntimeConfig,
+) -> Result<SnapshotResponse, ApiError> {
     let root = project_root(project.clone())?;
-    let store = FsStore::new(root.clone());
+    let store = store_for(root.clone(), &config);
     let session = store.peek_session()?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
         message: "initialize a session first".into(),
@@ -421,7 +472,7 @@ pub fn replace_snapshot(project: PathBuf) -> Result<SnapshotResponse, ApiError> 
                     .into(),
         });
     }
-    let live_tool = load_live_tool(&root, &session)?;
+    let live_tool = load_live_tool(&root, &session, &config)?;
     if let Some(source) = &session.source {
         if !live_tool.has_source(source) {
             return Err(ApiError {
@@ -446,7 +497,7 @@ pub fn replace_snapshot(project: PathBuf) -> Result<SnapshotResponse, ApiError> 
         .capture_snapshot()
         .map_err(|err| side_error(session.tool_reference(), Some(&session.target), err))?;
     let snapshot_digest = digest(snap.to_canonical());
-    let mut runtime = open(project)?;
+    let mut runtime = open_with_config(project, config)?;
     runtime.api().replace_snapshot(SnapshotRequest {
         commit: SnapshotCommit {
             snapshot_digest,
@@ -457,8 +508,13 @@ pub fn replace_snapshot(project: PathBuf) -> Result<SnapshotResponse, ApiError> 
 
 /// Open the project's saved session and bind its tool and target.
 pub fn open(project: PathBuf) -> Result<Runtime, ApiError> {
+    open_with_config(project, RuntimeConfig::from_env())
+}
+
+/// Open the project's saved session and bind its tool and target using explicit configuration.
+pub fn open_with_config(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError> {
     let root = project_root(project)?;
-    let store = FsStore::new(root.clone());
+    let store = store_for(root.clone(), &config);
     let session = store.peek_session()?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
         message: "initialize a session first".into(),
@@ -468,7 +524,7 @@ pub fn open(project: PathBuf) -> Result<Runtime, ApiError> {
         let (tool, materialized) = load_snapshotted_tool(&store, &session)?;
         (tool, Some(materialized))
     } else {
-        (load_live_tool(&root, &session)?, None)
+        (load_live_tool(&root, &session, &config)?, None)
     };
     let kernel = kernel_for_tool(store, &root, &workspace, &tool);
     Ok(Runtime {
@@ -479,6 +535,13 @@ pub fn open(project: PathBuf) -> Result<Runtime, ApiError> {
         workspace,
         _materialized: materialized,
     })
+}
+
+fn store_for(root: PathBuf, config: &RuntimeConfig) -> FsStore {
+    match &config.key_dir {
+        Some(dir) => FsStore::with_key_dir(root, dir.clone()),
+        None => FsStore::new(root),
+    }
 }
 
 fn load_snapshotted_tool(
@@ -494,12 +557,18 @@ fn load_snapshotted_tool(
     Ok((tool, materialized))
 }
 
-fn load_live_tool(root: &Path, session: &Session) -> Result<Tool, ApiError> {
+fn load_live_tool(
+    root: &Path,
+    session: &Session,
+    config: &RuntimeConfig,
+) -> Result<Tool, ApiError> {
     match (&session.tool, &session.manifest) {
-        (Some(name), None) => {
-            let (roots, allow_direct) = tool_roots();
-            load(name, Some(&session.target), &roots, allow_direct)
-        }
+        (Some(name), None) => load(
+            name,
+            Some(&session.target),
+            &config.tool_roots,
+            config.allow_direct,
+        ),
         (None, Some(rel)) => {
             let path = root.join(rel);
             Tool::load_manifest(path, Some(&session.target))
@@ -619,21 +688,6 @@ fn project_root(project: PathBuf) -> Result<PathBuf, ApiError> {
         code: ErrorCode::StorageFailure,
         message: format!("{}: {err}", project.display()),
     })
-}
-
-#[cfg(test)]
-fn bind_in(
-    store: FsStore,
-    root: &Path,
-    tool: &str,
-    target: Option<&str>,
-    workspace: &Path,
-    roots: &[PathBuf],
-    allow_direct: bool,
-) -> Result<(Kernel, Tool), ApiError> {
-    let tool = load(tool, target, roots, allow_direct)?;
-    let kernel = kernel_for_tool(store, root, workspace, &tool);
-    Ok((kernel, tool))
 }
 
 fn tool_session(root: &Path, workspace: &Path, target: &str) -> ToolSession {

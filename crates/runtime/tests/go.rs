@@ -1,15 +1,20 @@
 //! The textkit Go target, gated through `tools/textkit-go` against the textkit-pyo3 baseline.
 
-use std::{collections::BTreeMap, process::Command};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
+use ata_host::{MANIFEST_FILE, Tool, ToolSession};
+use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, init_with_config};
 use ata_types::{
     api::{RecordRequest, UnitRequest},
     compare::{ComparisonSource, Status},
     json::{canonical_json, parse_strict, serde_json::json},
     sides::{OriginalSide as _, TargetSide as _},
 };
-
-use super::*;
 
 const GO_TOOL: &str = "textkit-go";
 const PYO3_TOOL: &str = "textkit-pyo3";
@@ -71,7 +76,11 @@ fn textkit_go_original_revision_is_invariant_to_target_combination_compare() {
         &root.join("migrated/go"),
     );
     let manifest_path = checkout().join("tools").join(GO_TOOL).join(MANIFEST_FILE);
-    let session = tool_session(&root, &root.join("migrated"), "go");
+    let session = ToolSession {
+        root: root.clone(),
+        workspace: root.join("migrated"),
+        target: "go".into(),
+    };
 
     let original_rev = |path: &Path, id: &str| {
         Tool::load(path.to_path_buf(), GO_TOOL.into(), Some("go"))
@@ -202,33 +211,29 @@ impl Install {
     }
 
     /// A recorded session of `tool`'s `target` side in a fresh project named `project`.
-    fn session(&self, project: &str, tool: &str, target: &str) -> (Kernel, PathBuf) {
+    fn session(&self, project: &str, tool: &str, target: &str) -> (Runtime, PathBuf) {
         let root = self.temp.path().join(project);
         original_project(&root);
         let workspace = root.join("migrated");
-        let mut kernel = bind_in(
-            FsStore::with_key_dir(root.clone(), self.keys.join(project)),
-            &root,
-            tool,
-            Some(target),
-            &workspace,
-            std::slice::from_ref(&self.tools),
-            false,
-        )
-        .unwrap()
-        .0;
-        kernel
-            .init(InitRequest {
-                tool: Some(tool.into()),
-                manifest: None,
+        let config = RuntimeConfig {
+            tool_roots: vec![self.tools.clone()],
+            allow_direct: false,
+            key_dir: Some(self.keys.join(project)),
+        };
+        let mut runtime = init_with_config(
+            root,
+            InitOptions {
+                tool: ToolSource::Installed(tool.into()),
                 source: None,
-                target: target.into(),
+                target: Some(target.into()),
                 workspace: "migrated".into(),
                 snapshot: false,
-                initial_snapshot: None,
-            })
-            .unwrap();
-        let discovered: Vec<String> = kernel
+            },
+            config,
+        )
+        .unwrap();
+        let discovered: Vec<String> = runtime
+            .api()
             .discover()
             .unwrap()
             .units
@@ -236,8 +241,8 @@ impl Install {
             .map(|u| u.id)
             .collect();
         assert_eq!(discovered, ["textkit", "textkit-hidden"]);
-        kernel.record(RecordRequest { units: None }).unwrap();
-        (kernel, workspace)
+        runtime.api().record(RecordRequest { units: None }).unwrap();
+        (runtime, workspace)
     }
 }
 
@@ -260,12 +265,12 @@ fn textkit_go_target_gates_without_approvals_and_catches_wrong_error_kind() {
         &checkout().join("crates/testkit/fixtures/textkit-go-target"),
         &target,
     );
-    let baseline = go.baseline(unit("textkit")).unwrap();
+    let baseline = go.api().baseline(unit("textkit")).unwrap();
     assert_eq!(baseline.observations.len(), rows);
 
     // With targets.go.sources.python.compare in the manifest, both units pass compare and gate
     // with no per-unit contract approvals, checking errors by shared x- kinds.
-    let compare = go.compare(unit("textkit")).unwrap();
+    let compare = go.api().compare(unit("textkit")).unwrap();
     assert_eq!(compare.contract_digest, None);
     assert_eq!(compare.comparison_in_force.source, ComparisonSource::Tool);
     assert!(compare.comparison_in_force.settings.key_order);
@@ -286,7 +291,7 @@ fn textkit_go_target_gates_without_approvals_and_catches_wrong_error_kind() {
     assert_eq!(compare.comparison.points.len(), rows);
 
     for id in ["textkit", "textkit-hidden"] {
-        let gated = go.gate(unit(id)).unwrap();
+        let gated = go.api().gate(unit(id)).unwrap();
         assert!(gated.event.passed, "{id}: {:?}", gated.event.reasons);
         assert_eq!(gated.event.contract_digest, None);
         assert_eq!(gated.comparison_in_force.source, ComparisonSource::Tool);
@@ -304,7 +309,7 @@ fn textkit_go_target_gates_without_approvals_and_catches_wrong_error_kind() {
         format!("{WRONG_ERROR_KIND_MUTANT}\n"),
     )
     .unwrap();
-    let wrong_kind = go.gate(unit("textkit")).unwrap();
+    let wrong_kind = go.api().gate(unit("textkit")).unwrap();
     assert!(!wrong_kind.event.passed);
     let wrong_report = wrong_kind
         .comparison
@@ -321,7 +326,7 @@ fn textkit_go_target_gates_without_approvals_and_catches_wrong_error_kind() {
 
     // Value mutant M01 is still caught as well.
     fs::write(target.join("build-tags"), format!("{SLUGIFY_MUTANT}\n")).unwrap();
-    let mutant = go.compare(unit("textkit")).unwrap();
+    let mutant = go.api().compare(unit("textkit")).unwrap();
     assert_ne!(mutant.target_revision, compare.target_revision);
     let caught = mutant
         .comparison
@@ -334,7 +339,7 @@ fn textkit_go_target_gates_without_approvals_and_catches_wrong_error_kind() {
         assert_eq!(point.point, "after-call");
         assert_eq!(install.functions[&point.scenario_id], "slugify");
     }
-    let gate = go.gate(unit("textkit")).unwrap().event;
+    let gate = go.api().gate(unit("textkit")).unwrap().event;
     assert!(!gate.passed);
     assert_eq!(gate.counts["mismatch"], caught.len() as u64);
     assert_eq!(

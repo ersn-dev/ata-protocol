@@ -1,3 +1,5 @@
+//! Agent context envelope construction and tool-contribution merging.
+
 use ata_types::{
     api::{AgentUnitState, ApiError, ErrorCode, UnitStatus},
     compare::{CompareReport, Status},
@@ -7,12 +9,14 @@ use ata_types::{
     state::Session,
 };
 
-pub(crate) fn envelope(
-    session: &Session,
-    tool_name: &str,
+/// Build the ATA agent context envelope for a unit from its sanitized state,
+/// optional comparison outcome, and declared target checkers.
+pub fn envelope(
+    session: Session,
+    tool_name: String,
     state: AgentUnitState,
     comparison: Option<Result<CompareReport, ApiError>>,
-    checkers: &[ComponentIdentity],
+    checkers: Vec<ComponentIdentity>,
 ) -> Result<Json, ApiError> {
     let mut items = match comparison {
         None => Vec::new(),
@@ -192,7 +196,8 @@ fn findings(mut report: CompareReport) -> Vec<Json> {
     items
 }
 
-pub(crate) fn merge(envelope: &mut Json, mut contribution: Json) {
+/// Merge a tool's stamped context contribution into the ATA envelope.
+pub fn merge(mut envelope: Json, mut contribution: Json) -> Json {
     for key in ["items", "text"] {
         envelope[key]
             .as_array_mut()
@@ -203,4 +208,5 @@ pub(crate) fn merge(envelope: &mut Json, mut contribution: Json) {
         .as_object_mut()
         .expect("envelope data")
         .append(contribution["data"].as_object_mut().expect("stamped data"));
+    envelope
 }

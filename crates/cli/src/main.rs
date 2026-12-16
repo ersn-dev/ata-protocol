@@ -14,7 +14,7 @@ use std::{
 use ata_runtime::{InitOptions, ToolSource, response};
 use ata_types::{
     api::{
-        ApiError, CompareResponse, DecideRequest, ErrorCode, ProposalRequest,
+        ApiError, BaselineResponse, CompareResponse, DecideRequest, ErrorCode, ProposalRequest,
         ProposeContractRequest, ProposePolicyRequest, RecordRequest, StatusRequest, ToolOrigin,
         ToolProvenance, UnitRequest, UserDecisionApi,
     },
@@ -137,6 +137,28 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 },
             );
         }
+        Command::Baseline { unit } => {
+            let set = ata_runtime::open(project)?
+                .api()
+                .baseline(UnitRequest { unit })?;
+            let baseline_response = BaselineResponse::from(&set);
+            output.emit(
+                || response::baseline(&baseline_response),
+                || {
+                    match &set.source {
+                        Some(source) => println!("Baseline for {:?} ({source})", set.unit),
+                        None => println!("Baseline for {:?}", set.unit),
+                    }
+                    println!("  digest: {}", baseline_response.baseline_digest);
+                    println!("  revision: {:?}", set.revision);
+                    println!(
+                        "  scenarios: {} ({} observations)",
+                        set.scenarios.len(),
+                        set.observations.len()
+                    );
+                },
+            );
+        }
         Command::Files { unit } => {
             let response = ata_runtime::open(project)?
                 .api()
@@ -224,6 +246,22 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             } else {
                 show_proposal(&mut io::stdout().lock(), &response.proposal).map_err(io_failure)?;
             }
+        }
+        Command::Proposal { proposal } => {
+            let response = ata_runtime::open(project)?
+                .api()
+                .proposal(ProposalRequest { proposal })?;
+            output.emit(
+                || response::proposal(&response),
+                || {
+                    let mut out = io::stdout().lock();
+                    let _ = show_proposal(&mut out, &response.proposal);
+                    let _ = writeln!(out, "  digest: {}", response.proposal_digest);
+                    for line in &response.review {
+                        let _ = writeln!(out, "  {line}");
+                    }
+                },
+            );
         }
         Command::Decide {
             proposal, approve, ..
@@ -326,6 +364,14 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     }
                 },
             );
+        }
+        Command::Context { unit } => {
+            let envelope = ata_runtime::open(project)?.context(UnitRequest { unit })?;
+            if json {
+                println!("{}", canonical(envelope));
+            } else {
+                write_context(&mut io::stdout().lock(), &envelope).map_err(io_failure)?;
+            }
         }
         Command::Migrate {
             unit,
@@ -691,6 +737,45 @@ fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
         )?;
     }
     writeln!(out, "  reason: {:?}", proposal.reason)
+}
+
+fn write_context(out: &mut impl Write, envelope: &Value) -> io::Result<()> {
+    let unit = envelope["unit"].as_str().unwrap_or("?");
+    let source = envelope["source"].as_str().unwrap_or("?");
+    let tool = envelope["tool"].as_str().unwrap_or("?");
+    let target = envelope["target"].as_str().unwrap_or("?");
+    let phase = envelope["phase"].as_str().unwrap_or("?");
+    let status = envelope["status"].as_str().unwrap_or("?");
+    writeln!(
+        out,
+        "Context for {unit:?} ({source} -> {target}, tool {tool:?})"
+    )?;
+    writeln!(out, "  phase: {phase}")?;
+    writeln!(out, "  status: {status}")?;
+    if let Some(items) = envelope["items"].as_array() {
+        writeln!(out, "  items: {}", items.len())?;
+        for item in items {
+            let severity = item["severity"].as_str().unwrap_or("info");
+            let category = item["category"].as_str().unwrap_or("note");
+            let message = item["message"].as_str().unwrap_or("");
+            writeln!(
+                out,
+                "    [{severity}] {category}: {}",
+                message.escape_debug()
+            )?;
+        }
+    }
+    if let Some(notes) = envelope["text"].as_array()
+        && !notes.is_empty()
+    {
+        writeln!(out, "  notes: {}", notes.len())?;
+        for note in notes {
+            if let Some(text) = note.as_str() {
+                writeln!(out, "    {}", text.escape_debug())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn invalid_request(message: &str) -> ApiError {

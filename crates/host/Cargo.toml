@@ -16,6 +16,7 @@ rustix = { version = "1", features = ["process"] }
 process-wrap = { version = "11", default-features = false, features = ["std", "job-object", "kill-on-drop"] }
 
 [dev-dependencies]
+ata-testkit = { path = "../testkit" }
 tempfile = "3"
 jsonschema = { version = "0.66", default-features = false, features = ["arbitrary-precision"] }
 

@@ -416,3 +416,110 @@ fn checkers_command_lists_empty_and_declared_checkers() {
         format!("lint  v1.2.3  {digest}\n")
     );
 }
+
+#[test]
+fn baseline_proposal_and_context_commands_emit_json_and_human_output() {
+    let fixture = Fixture::new();
+    fixture.init();
+    let _target = fixture.files();
+
+    // 1. `ata baseline <unit>` in JSON and plain-text modes.
+    let baseline_json = fixture.json(&["baseline", "inc"], 0);
+    let baseline_digest = baseline_json["baseline_digest"].as_str().unwrap();
+    assert!(baseline_digest.starts_with("sha256:"));
+    let baseline_doc = parse_strict(baseline_json["text"].as_str().unwrap()).unwrap();
+    assert_eq!(baseline_doc["schema"], "urn:ata-protocol:schema:baseline:1");
+    assert_eq!(baseline_doc["unit"], "inc");
+    assert_eq!(baseline_doc["source"], "original");
+    assert_eq!(baseline_doc["scenarios"].as_array().unwrap().len(), 3);
+    assert_eq!(baseline_doc["observations"].as_array().unwrap().len(), 3);
+
+    let baseline_human = fixture.ata().args(["baseline", "inc"]).output().unwrap();
+    check_exit(&baseline_human, 0);
+    let baseline_text = String::from_utf8_lossy(&baseline_human.stdout);
+    assert!(
+        baseline_text.contains("Baseline for \"inc\" (original)"),
+        "{baseline_text}"
+    );
+    assert!(baseline_text.contains(baseline_digest), "{baseline_text}");
+    assert!(baseline_text.contains("revision:"), "{baseline_text}");
+    assert!(
+        baseline_text.contains("scenarios: 3 (3 observations)"),
+        "{baseline_text}"
+    );
+
+    // 2. `ata proposal <id>` in JSON and plain-text modes.
+    let contract = ata_types::json::serde_json::json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "inc",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": false},
+        "rules": {}
+    });
+    let contract_file = fixture.root().join("contract.json");
+    fs::write(&contract_file, contract.to_string()).unwrap();
+    let proposed = fixture.json(
+        &[
+            "propose",
+            "inc",
+            "--contract",
+            contract_file.to_str().unwrap(),
+            "--reason",
+            "Relax error messages",
+        ],
+        0,
+    );
+    let proposal_id = proposed["proposal"]["id"].as_str().unwrap();
+
+    let proposal_json = fixture.json(&["proposal", proposal_id], 0);
+    assert_eq!(proposal_json["proposal"]["id"], proposal_id);
+    assert_eq!(proposal_json["proposal"]["unit"], "inc");
+    assert_eq!(proposal_json["proposal"]["action"], "set-contract");
+    assert_eq!(proposal_json["proposal"]["reason"], "Relax error messages");
+    let proposal_digest = proposal_json["proposal_digest"].as_str().unwrap();
+    assert!(proposal_digest.starts_with("sha256:"));
+    assert!(proposal_json["review"].is_array());
+
+    let proposal_human = fixture
+        .ata()
+        .args(["proposal", proposal_id])
+        .output()
+        .unwrap();
+    check_exit(&proposal_human, 0);
+    let proposal_text = String::from_utf8_lossy(&proposal_human.stdout);
+    assert!(
+        proposal_text.contains(&format!("Proposal {proposal_id}: set-contract for \"inc\"")),
+        "{proposal_text}"
+    );
+    assert!(proposal_text.contains(proposal_digest), "{proposal_text}");
+    assert!(
+        proposal_text.contains("reason: \"Relax error messages\""),
+        "{proposal_text}"
+    );
+
+    // 3. `ata context <unit>` in JSON and plain-text modes.
+    let context_json = fixture.json(&["context", "inc"], 0);
+    assert_eq!(
+        context_json["schema"],
+        "urn:ata-protocol:schema:agent-context:0"
+    );
+    assert_eq!(context_json["unit"], "inc");
+    assert_eq!(context_json["source"], "original");
+    assert_eq!(context_json["tool"], "inc-fixture");
+    assert_eq!(context_json["target"], "target");
+    assert_eq!(context_json["phase"], "review");
+    assert_eq!(context_json["status"], "recorded");
+    assert!(context_json["items"].is_array());
+    assert!(context_json["text"].is_array());
+
+    let context_human = fixture.ata().args(["context", "inc"]).output().unwrap();
+    check_exit(&context_human, 0);
+    let context_text = String::from_utf8_lossy(&context_human.stdout);
+    assert!(
+        context_text.contains("Context for \"inc\" (original -> target, tool \"inc-fixture\")"),
+        "{context_text}"
+    );
+    assert!(context_text.contains("phase: review"), "{context_text}");
+    assert!(context_text.contains("status: recorded"), "{context_text}");
+    assert!(context_text.contains("items:"), "{context_text}");
+}
