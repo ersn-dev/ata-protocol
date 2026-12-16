@@ -172,6 +172,10 @@ pub struct ConfidenceComponents {
     pub stale_reasons: Vec<String>,
 }
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// Deterministic ordinal confidence summary for one unit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfidenceSummary {
@@ -185,8 +189,11 @@ pub struct ConfidenceSummary {
     pub gate_passed: Option<bool>,
     /// Exact behavioral matches across evaluated points.
     pub outputs_matched: u64,
-    /// Total evaluated points across arms (excluding `excluded`).
+    /// Total evaluated points across arms (excluding `excluded` and `not-run`).
     pub outputs_total: u64,
+    /// Points not run due to driver timeout or earlier failure.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub outputs_not_run: u64,
     /// Honest independence verdict derived from gate evidence.
     pub ran_independently: IndependenceVerdict,
     /// Concrete failing evidence when `ran_independently` is `no`.

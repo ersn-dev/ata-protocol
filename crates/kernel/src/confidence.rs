@@ -138,17 +138,17 @@ pub fn evaluate_confidence_v1(
     (verdict, level)
 }
 
-/// Compute `(matched, total)` behavioral output agreement from outcome status counts,
-/// excluding `excluded` outcomes.
-pub fn outputs_agreement(counts: &BTreeMap<String, u64>) -> (u64, u64) {
+/// Compute `(matched, evaluated, not_run)` behavioral output agreement from outcome status
+/// counts, excluding `excluded` outcomes and separating `not-run` from the denominator.
+pub fn outputs_agreement(counts: &BTreeMap<String, u64>) -> (u64, u64, u64) {
     let matched = counts.get("match").copied().unwrap_or(0)
         + counts.get("differs-as-allowed").copied().unwrap_or(0)
         + counts.get("meets-new-expectation").copied().unwrap_or(0)
         + counts.get("meets-requirement").copied().unwrap_or(0);
-    let unmatched = counts.get("mismatch").copied().unwrap_or(0)
-        + counts.get("missing").copied().unwrap_or(0)
-        + counts.get("not-run").copied().unwrap_or(0);
-    (matched, matched + unmatched)
+    let evaluated_unmatched =
+        counts.get("mismatch").copied().unwrap_or(0) + counts.get("missing").copied().unwrap_or(0);
+    let not_run = counts.get("not-run").copied().unwrap_or(0);
+    (matched, matched + evaluated_unmatched, not_run)
 }
 
 struct ExtractedIndependence {
@@ -418,7 +418,7 @@ fn extract_arm_agreements(report: &Json, sealed_status: &str) -> Vec<ArmAgreemen
                     }
                 }
             }
-            let (matched, total) = outputs_agreement(&counts);
+            let (matched, total, _not_run) = outputs_agreement(&counts);
             let has_fail_count = counts.get("mismatch").copied().unwrap_or(0) > 0
                 || counts.get("missing").copied().unwrap_or(0) > 0;
             let has_not_run = counts.get("not-run").copied().unwrap_or(0) > 0;
@@ -590,6 +590,7 @@ impl Kernel {
                 gate_passed: None,
                 outputs_matched: 0,
                 outputs_total: 0,
+                outputs_not_run: 0,
                 ran_independently: IndependenceVerdict::Unknown,
                 independence_evidence: Vec::new(),
                 components: None,
@@ -605,7 +606,7 @@ impl Kernel {
         let extracted = extract_independence(&report_json);
         let arms = extract_arm_agreements(&report_json, &extracted.sealed.status);
         let checkers = summarize_checkers(&extracted.checkers);
-        let (outputs_matched, outputs_total) = outputs_agreement(&gate.counts);
+        let (outputs_matched, outputs_total, outputs_not_run) = outputs_agreement(&gate.counts);
 
         let (settings, source, has_contract_relaxations) = match gate.contract_digest.as_deref() {
             Some(digest) => match ctx.contract_object(digest) {
@@ -671,6 +672,7 @@ impl Kernel {
             gate_passed: Some(gate.passed),
             outputs_matched,
             outputs_total,
+            outputs_not_run,
             ran_independently: verdict,
             independence_evidence: extracted.summary.evidence,
             components: Some(ConfidenceComponents {

@@ -510,8 +510,10 @@ pub struct GateResponse {
     pub errors_checked_by_kind_only: u64,
     /// Exact behavioral matches across evaluated points.
     pub outputs_matched: u64,
-    /// Total evaluated points across arms (excluding `excluded`).
+    /// Total evaluated points across arms (excluding `excluded` and `not-run`).
     pub outputs_total: u64,
+    /// Points not run due to driver timeout or earlier failure.
+    pub outputs_not_run: u64,
     /// Honest independence verdict and concrete failing evidence, if any.
     pub independence: IndependenceSummary,
 }
