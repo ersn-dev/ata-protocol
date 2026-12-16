@@ -139,10 +139,10 @@ Keep the project tool out of the writing agent's reach whenever possible. By def
 2. **Bind it and record the original yourself,** before the writing agent starts (the first baseline of a unit is published without an approval step):
    ```sh
    ata init --manifest tool/ata-tool.json --workspace migrated
-   ata discover && ata record
+   ata record
    ```
-   `--manifest <path>` uses a project-relative manifest path without `ATA_TOOL_PATH` (and is mutually exclusive with `--tool <name>`). Add `--source <S>` to pin one source, or `--no-snapshot` to run live files on disk.
-3. **Hand the migration to an agent**, through `ata migrate -- <launcher>` or by giving the agent `ata-mcp`. `ata-mcp` resolves the tool directly from the session (no `ATA_TOOL_PATH` required). The agent reads findings and each unit's source with `ata_context`, writes the target, and calls `ata_compare` and `ata_gate` until the gate passes.
+   `--manifest <path>` uses a project-relative manifest path without `ATA_TOOL_PATH` (and is mutually exclusive with `--tool <name>`). Add `--source <S>` to pin one source, or `--no-snapshot` to run live files on disk. `ata record` auto-discovers units when none are discovered yet (run `ata discover` first if you only want to inspect discovered units).
+3. **Hand the migration to an agent**, through `ata migrate -- <launcher>` or by giving the agent `ata-mcp`. `ata-mcp` resolves the tool directly from the session (no `ATA_TOOL_PATH` required). The agent reads findings and each unit's source with `ata_context` (or `ata_discover` / `ata_record` if not yet recorded), writes the target, and calls `ata_compare` and `ata_gate` until the gate passes. Both `ata-mcp` (`AgentRuntime`) and `ata migrate` (`Orchestrator`) run `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and `ata-mcp` surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs.
 4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`. If you edit the tool after `init`, run `ata snapshot` yourself to update the pinned snapshot.
 
 For common cases step 1 is configuration, not code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `crates/cli/tests/command_driver.rs` gates such a manifest end to end. Still open: a runtime without a shipped driver needs one written, and each driver call is bounded to 30 seconds ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)). A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
@@ -204,9 +204,9 @@ The steps below build a tool end to end.
 
 Everything specific to your tool stays inside these commands and your own code: type mapping, bridge generation, migration strategy.
 
-**3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Use the shipped host subcommands `ata driver command` (programs run from a command line) or `ata driver http-sequence` (stateful HTTP services), vendor the example/test-fixture driver [`examples/python-function`](examples/python-function/) (Python callables), or write one for your target language; once written, it serves every tool for that language.
+**3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Use the shipped host subcommands `ata driver command` (programs run from a command line) or `ata driver http-sequence` (stateful HTTP services), vendor the example/test-fixture driver [`examples/python-function`](examples/python-function/) (Python callables), or write one for your target language; once written, it serves every tool for that language. (`operation`, `driver`, and `fuzzer` are internal host commands hidden from top-level `ata --help`, though still invoked by tool manifests.)
 
-**4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context` (which also names each unit's source). `targets.<R>.checkers` adds extra checks, such as a type checker, that run at the gate when the user's gate policy requires them. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata checkers` (or `ata checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`.
+**4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context` (which also names each unit's source). `targets.<R>.checkers` adds extra checks, such as a type checker, that run at the gate when the user's gate policy requires them. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata show checkers` (or `ata show checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`. Other read-only inspection commands likewise live under `ata show <...>` (`ata show baseline`, `ata show files`, `ata show context`, `ata show proposal`).
 
 **5. Install and run.** Put the tool directory under `~/.config/ata/tools/<name>/` (`$XDG_CONFIG_HOME/ata/tools/<name>/` when that is set), list it in `ATA_TOOL_PATH` (when set, ATA searches only those directories), or point `ata init --manifest <path>` directly at a project-relative `ata-tool.json` without `ATA_TOOL_PATH` (mutually exclusive with `--tool`). Then, in the project to migrate:
 
@@ -214,13 +214,12 @@ Everything specific to your tool stays inside these commands and your own code: 
 ata init --tool go-anything --target go --workspace migrated
 # or, for an uninstalled project tool or to pin one source / run live files:
 # ata init --manifest tool/ata-tool.json --target go --source python [--no-snapshot] --workspace migrated
-ata discover
-ata record                    # baseline from the original
+ata record                    # baseline from the original (auto-discovers units if needed)
 ata migrate -- my-agent-launcher  # the agent migrates each unit; ATA verifies and gates it
 ata status
 ```
 
-`ata init` refuses a target that accepts none of the declared sources. With `--source <S>` (or when a unit's source is not accepted by the target), units from other sources appear as `"not-supported"` (`not supported in this session` / `not supported by this target`) and are never recorded or gated. By default, `ata init` snapshots the manifest and every bound file into `.ata/objects` (replaced only by the user via `ata snapshot`); pass `--no-snapshot` to run live files on disk (`"snapshot": false`). The gate verdict names each unit's source, the tool's origin (`installed` or `--manifest`), snapshot status, and any snapshot replacement since `init`. `ata migrate` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`, which resolves the tool from the session.
+`ata init` refuses a target that accepts none of the declared sources. With `--source <S>` (or when a unit's source is not accepted by the target), units from other sources appear as `"not-supported"` (`not supported in this session` / `not supported by this target`) and are never recorded or gated. `ata record` auto-discovers units when none are discovered yet, and `ata gate`, `ata compare`, `ata reproduce`, and `ata seal` accept `[units...]` (defaulting to all supported discovered units). By default, `ata init` snapshots the manifest and every bound file into `.ata/objects` (replaced only by the user via `ata snapshot`); pass `--no-snapshot` to run live files on disk (`"snapshot": false`). The gate verdict names each unit's source, the tool's origin (`installed` or `--manifest`), snapshot status, and any snapshot replacement since `init`. `ata migrate` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`, which resolves the tool from the session.
 
 **Current limits for tool authors:** `x-` manifest keys such as the driver's `x-env` are drafts; a tool vendors any external drivers it uses and binds their files (or runs a shipped host subcommand such as `ata driver command` or `ata driver http-sequence`), with no packaging yet. A second target or source pin runs as a separate session and reuses a unit's baseline when its original side and source are identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
@@ -329,7 +328,7 @@ To let an MCP-capable agent drive a migration, register `ata-mcp` in its configu
 {"mcpServers": {"ata": {"command": "ata-mcp", "args": ["--project", "/path/to/project"]}}}
 ```
 
-The MCP server exposes discovery, recording, target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, and status. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
+The MCP server exposes discovery, recording, target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, confidence, and status. Both `ata-mcp` (`AgentRuntime`) and `ata migrate` (`Orchestrator`) run `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and `ata-mcp` surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
 
 The full development checks also need Python, Go and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 
