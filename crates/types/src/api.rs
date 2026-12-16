@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::baseline::BaselineSet;
 use crate::compare::{CompareReport, ComparisonInForce};
+use crate::confidence::{ConfidenceRequest, ConfidenceResponse, IndependenceSummary};
 pub use crate::policy::GateEnvironment;
 use crate::scenario::Scenario;
 use crate::sealed::SealedEntry;
@@ -507,6 +508,12 @@ pub struct GateResponse {
     pub comparison_in_force: ComparisonInForce,
     /// Number of compared error pairs checked by error kind only (visible + hidden arms).
     pub errors_checked_by_kind_only: u64,
+    /// Exact behavioral matches across evaluated points.
+    pub outputs_matched: u64,
+    /// Total evaluated points across arms (excluding `excluded`).
+    pub outputs_total: u64,
+    /// Honest independence verdict and concrete failing evidence, if any.
+    pub independence: IndependenceSummary,
 }
 
 /// Result of a user-authorized recovery.
@@ -654,6 +661,8 @@ pub trait KernelApi {
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError>;
     /// Compute status from committed evidence and current side revisions.
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError>;
+    /// Compute deterministic ordinal confidence summaries from committed gate evidence.
+    fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError>;
 }
 
 /// Add pre-recorded sealed scenarios to a unit's private pool.
@@ -736,4 +745,9 @@ pub trait AgentKernelApi {
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError>;
     /// Read the kernel's agent-facing unit status without private diagnostics.
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError>;
+    /// Read deterministic ordinal confidence summaries obeying hidden publication rules.
+    fn agent_confidence(
+        &mut self,
+        request: ConfidenceRequest,
+    ) -> Result<ConfidenceResponse, ApiError>;
 }

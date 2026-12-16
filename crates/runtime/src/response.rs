@@ -160,6 +160,11 @@ pub fn status(response: &StatusResponse) -> Value {
     json!({ "units": units })
 }
 
+/// Encode deterministic v1 confidence summaries.
+pub fn confidence(response: &ata_types::confidence::ConfidenceResponse) -> Value {
+    serde_json::to_value(response).expect("confidence response serializes to JSON")
+}
+
 /// Encode a typed API error.
 pub fn error(error: &ApiError) -> Value {
     json!({ "code": error.code.as_str(), "message": error.message })
@@ -511,6 +516,12 @@ mod tests {
                     },
                     comparison_in_force: ata_types::compare::ComparisonInForce::default(),
                     errors_checked_by_kind_only: 0,
+                    outputs_matched: 1,
+                    outputs_total: 1,
+                    independence: ata_types::confidence::IndependenceSummary {
+                        verdict: ata_types::confidence::IndependenceVerdict::Unknown,
+                        evidence: Vec::new(),
+                    },
                     comparison: Some(sample_report()),
                 }),
             ),

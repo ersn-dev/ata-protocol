@@ -6,6 +6,7 @@ use ata_types::api::{
 };
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, PlannedPoint};
+use ata_types::confidence::IndependenceSummary;
 use ata_types::contract::{Contract, Rule};
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
@@ -961,6 +962,17 @@ pub(super) struct Attempt {
     copy_scan: Option<CopyScanReport>,
 }
 
+/// Sealed outputs of a completed gate attempt.
+pub(super) struct FinishedAttempt {
+    pub(super) event: GateEvent,
+    pub(super) objects: Vec<StagedObject>,
+    pub(super) report: Option<CompareReport>,
+    pub(super) private_bundle: Option<String>,
+    pub(super) comparison_in_force: ComparisonInForce,
+    pub(super) errors_checked_by_kind_only: u64,
+    pub(super) independence: IndependenceSummary,
+}
+
 impl Attempt {
     pub(super) fn new(
         event: GateEvent,
@@ -1028,17 +1040,7 @@ impl Attempt {
     }
 
     /// Seal the attempt: the evidence report addresses the plan and replay records.
-    pub(super) fn finish(
-        mut self,
-        at: String,
-    ) -> (
-        GateEvent,
-        Vec<StagedObject>,
-        Option<CompareReport>,
-        Option<String>,
-        ComparisonInForce,
-        u64,
-    ) {
+    pub(super) fn finish(mut self, at: String) -> FinishedAttempt {
         let event = &mut self.event;
         event.passed = event.reasons.is_empty();
         event.at = at;
@@ -1250,6 +1252,7 @@ impl Attempt {
             canonical_json(&bundle).expect("private bundle is canonicalizable")
         });
 
+        let independence_summary = crate::confidence::independence_from_report(&report);
         let report = canonical_json(&report).expect("report is canonicalizable");
         let report_digest = digest(&report);
         event.report_digest = Some(report_digest.clone());
@@ -1264,14 +1267,15 @@ impl Attempt {
         .flatten()
         .map(|(digest, text)| StagedObject::text(digest, text))
         .collect();
-        (
-            self.event,
+        FinishedAttempt {
+            event: self.event,
             objects,
-            self.report,
+            report: self.report,
             private_bundle,
-            self.comparison_in_force,
-            self.errors_checked_by_kind_only,
-        )
+            comparison_in_force: self.comparison_in_force,
+            errors_checked_by_kind_only: self.errors_checked_by_kind_only,
+            independence: independence_summary,
+        }
     }
 }
 

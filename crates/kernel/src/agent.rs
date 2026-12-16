@@ -6,6 +6,7 @@ use ata_types::api::{
     ProposeContractRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
 };
 use ata_types::compare::CompareReport;
+use ata_types::confidence::{ConfidenceRequest, ConfidenceResponse};
 use ata_types::sides::DiscoveredUnit;
 
 use crate::context::Context;
@@ -178,6 +179,13 @@ impl AgentKernelApi for Kernel {
                 .map(|unit| kernel.agent_state(&ctx, unit))
                 .collect())
         })
+    }
+
+    fn agent_confidence(
+        &mut self,
+        request: ConfidenceRequest,
+    ) -> Result<ConfidenceResponse, ApiError> {
+        self.as_agent(|kernel| kernel.confidence(request))
     }
 }
 

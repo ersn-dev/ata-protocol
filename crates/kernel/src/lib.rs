@@ -5,6 +5,7 @@
 //! steps inside a scenario and knows no language, domain or execution shape.
 
 mod agent;
+pub mod confidence;
 mod context;
 mod gate;
 mod ledger;
@@ -18,6 +19,7 @@ use ata_types::baseline::BaselineSet;
 use ata_types::compare::{
     Comparator, CompareReport, CompareRequest, ComparisonInForce, ComparisonSource, Status,
 };
+use ata_types::confidence::{ConfidenceRequest, ConfidenceResponse};
 use ata_types::contract::{CompareSettings, Contract};
 use ata_types::json::{digest, is_digest};
 use ata_types::policy::GatePolicy;
@@ -179,14 +181,15 @@ impl Kernel {
             options.copy_scan.clone(),
         );
         self.gate_checks(&discovered, &mut ctx, &mut attempt, &options);
-        let (
+        let gate::FinishedAttempt {
             event,
             objects,
             report,
             private_bundle,
             comparison_in_force,
             errors_checked_by_kind_only,
-        ) = attempt.finish(self.clock.now());
+            independence,
+        } = attempt.finish(self.clock.now());
         if let Some(bundle) = private_bundle {
             let report_digest = event
                 .report_digest
@@ -196,6 +199,7 @@ impl Kernel {
             ctx.tx.put_private(private_key, bundle)?;
         }
         ctx.tx.commit(Event::Gate(event.clone()), objects)?;
+        let (outputs_matched, outputs_total) = confidence::outputs_agreement(&event.counts);
         Ok(GateResponse {
             event,
             source: discovered.source,
@@ -203,6 +207,9 @@ impl Kernel {
             comparison: report,
             comparison_in_force,
             errors_checked_by_kind_only,
+            outputs_matched,
+            outputs_total,
+            independence,
         })
     }
 
@@ -651,6 +658,17 @@ impl Kernel {
             self.original.identity_for(source),
             self.target.identity(),
         )
+    }
+
+    fn separate_context_digest(&self, session: &Session, unit: &str, source: &str) -> String {
+        let target_id = self.target.identity();
+        let separate_original = ata_types::sides::SideIdentity {
+            tool: target_id.tool.clone(),
+            version: target_id.version.clone(),
+            name: source.to_owned(),
+            observations: Vec::new(),
+        };
+        verification_context(unit, session, separate_original, target_id)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1321,6 +1339,10 @@ impl KernelApi for Kernel {
             })
             .collect();
         Ok(StatusResponse { units })
+    }
+
+    fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError> {
+        self.confidence_in(request)
     }
 }
 

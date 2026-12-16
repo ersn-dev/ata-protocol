@@ -29,6 +29,7 @@ use ata_types::{
     },
     baseline::BaselineSet,
     compare::CompareReport,
+    confidence::{ConfidenceRequest, ConfidenceResponse},
     contract::CompareSettings,
     json::{digest, parse_strict, serde_json::Value as Json},
     scenario::{ExecutionReply, PointObservation, ProducerIdentity, Scenario, is_name},
@@ -238,10 +239,11 @@ impl Runtime {
                 ));
                 let scan = self.separate_copy_scan(&unit, &original_files, &mut target_side)?;
                 let store = store_for(self.root.clone(), &self.config);
+                let target_id = target_side.identity();
                 let mut separate_kernel = Kernel::new(
                     Box::new(NoOriginalSide {
-                        tool: self.tool.name().to_owned(),
-                        version: "0".into(),
+                        tool: target_id.tool,
+                        version: target_id.version,
                     }),
                     Box::new(target_side),
                     Box::new(BuiltinComparator),
@@ -737,6 +739,10 @@ impl KernelApi for GuardedKernel {
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError> {
         self.kernel.status(request)
     }
+
+    fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError> {
+        self.kernel.confidence(request)
+    }
 }
 
 /// Agent-restricted runtime handle exposing sanitized kernel operations and agent context.
@@ -785,6 +791,13 @@ impl AgentKernelApi for AgentRuntime {
 
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
         self.runtime.kernel.agent_status(request)
+    }
+
+    fn agent_confidence(
+        &mut self,
+        request: ConfidenceRequest,
+    ) -> Result<ConfidenceResponse, ApiError> {
+        self.runtime.kernel.agent_confidence(request)
     }
 }
 

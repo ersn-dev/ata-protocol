@@ -222,6 +222,7 @@ fn migrates_through_proposal_but_never_approves_it() {
         names,
         [
             "ata_compare",
+            "ata_confidence",
             "ata_context",
             "ata_discover",
             "ata_files",
@@ -644,4 +645,113 @@ fn rejects_uninitialized_traversal_and_pinned_project_override() {
     // Without `project`, the pinned project continues to work normally.
     let status = pinned.tool("ata_status", json!({}), false);
     assert_eq!(status["units"], json!([]));
+}
+
+#[test]
+fn ata_confidence_matches_kernel_summary_and_hides_hidden_details() {
+    let project = fake_project(
+        "\
+# Long original source so copy scan is applicable.
+def _check_val(val):
+    if val < 0:
+        raise ValueError('negative input')
+    return val
+
+def inc(n):
+    checked = _check_val(n)
+    return checked + 1
+",
+    );
+    let config = tempfile::tempdir().unwrap();
+    let tool = install_test_tool(
+        config.path().join("inc-fixture"),
+        &[1, 2, 3, -1],
+        &["result"],
+    );
+    let authority = tempfile::tempdir().unwrap();
+
+    // Set up project via runtime (local user channel) with hidden_count: 1 and gate it.
+    let mut rt = ata_runtime::init_with_config(
+        project.path().to_path_buf(),
+        ata_runtime::InitOptions {
+            tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
+            source: None,
+            target: None,
+            workspace: "migrated".into(),
+            snapshot: true,
+        },
+        ata_runtime::RuntimeConfig {
+            tool_roots: vec![config.path().to_path_buf()],
+            allow_direct: false,
+            key_dir: None,
+            authority_dir: Some(authority.path().to_path_buf()),
+        },
+    )
+    .unwrap();
+    rt.api().discover().unwrap();
+    rt.api()
+        .record(ata_types::api::RecordRequest {
+            units: Some(vec!["inc".into()]),
+        })
+        .unwrap();
+    let policy_text = ata_types::json::canonical_json(&json!({
+        "schema": "urn:ata-protocol:schema:policy:1",
+        "unit": "inc",
+        "revision": 1,
+        "hidden_count": 1
+    }))
+    .unwrap();
+    let prop = rt
+        .api()
+        .propose_policy(ata_types::api::ProposePolicyRequest {
+            unit: "inc".into(),
+            policy: policy_text,
+            reason: "hide one scenario".into(),
+        })
+        .unwrap();
+    rt.api()
+        .decide(ata_types::api::DecideRequest {
+            proposal: prop.proposal.id.clone(),
+            proposal_digest: prop.proposal.digest(),
+            approve: true,
+        })
+        .unwrap();
+    fs::create_dir_all(project.path().join("migrated")).unwrap();
+    fs::write(
+        project.path().join("migrated/subject.py"),
+        "def inc(x):\n    if x < 0:\n        raise ValueError('negative input')\n    return x + 1\n",
+    )
+    .unwrap();
+    rt.gate_with_env("inc".into(), ata_types::api::GateEnvironment::Local)
+        .unwrap();
+
+    let kernel_conf = ata_runtime::response::confidence(
+        &rt.api()
+            .confidence(ata_types::confidence::ConfidenceRequest {
+                unit: Some("inc".into()),
+            })
+            .unwrap(),
+    );
+
+    let mut client = Client::spawn(
+        Command::new(BIN)
+            .arg("--project")
+            .arg(project.path())
+            .env("ATA_TOOL_PATH", &tool)
+            .env("XDG_DATA_HOME", config.path())
+            .env("ATA_AUTHORITY_DIR", authority.path()),
+    );
+    client.initialize("2025-06-18", "2025-06-18");
+
+    let mcp_conf = client.tool("ata_confidence", json!({"unit": "inc"}), false);
+    assert_eq!(mcp_conf, kernel_conf);
+    let arms = mcp_conf["units"][0]["components"]["arms"]
+        .as_array()
+        .unwrap();
+    let hidden = arms.iter().find(|a| a["kind"] == "hidden").unwrap();
+    assert_eq!(hidden["matched"], 1);
+    assert_eq!(hidden["total"], 1);
+    let rendered = ata_types::json::canonical_json(&mcp_conf).unwrap();
+    assert!(!rendered.contains("scenario_id"), "{rendered}");
+    assert!(!rendered.contains("\"points\""), "{rendered}");
 }
