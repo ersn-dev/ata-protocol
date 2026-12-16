@@ -31,6 +31,7 @@
 
 mod batch;
 mod contribution;
+pub mod copy_scan;
 pub mod default_operation;
 mod driver;
 pub mod fuzzer;
@@ -173,6 +174,11 @@ impl Tool {
     /// Capture the manifest and all its bound files as a content-addressed tool snapshot.
     pub fn capture_snapshot(&self) -> Result<(ToolSnapshot, Vec<StagedObject>), SideError> {
         self.0.capture_snapshot().map_err(failure)
+    }
+
+    /// Project-relative paths declared under `original_files` in the manifest.
+    pub fn original_file_paths(&self) -> Vec<(String, PathBuf)> {
+        self.0.original_file_paths()
     }
 
     /// Bind the manifest's source driver to the session as the original side.

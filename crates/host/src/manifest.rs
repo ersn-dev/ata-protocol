@@ -450,6 +450,13 @@ impl Manifest {
         Ok((snapshot, objects))
     }
 
+    pub(crate) fn original_file_paths(&self) -> Vec<(String, PathBuf)> {
+        self.originals
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
     /// The host identity `{version, digest}`; only a manifest naming the host has one.
     fn host_identity(&self) -> Result<Json, String> {
         host_command::identity(
