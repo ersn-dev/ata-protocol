@@ -44,6 +44,12 @@ def issues(state, label=None):
     }
 
 
+def open_issue_details():
+    return gh_json(
+        "issue", "list", "--state", "open", "--limit", "1000", "--json", "number,labels,body"
+    )
+
+
 def referenced_by_open_prs():
     """Issue numbers that an open (including draft) pull request closes or references."""
     refs = set()
@@ -100,7 +106,14 @@ def audit():
     errors += [f"retired label {label!r} still exists" for label in RETIRED if label in existing]
     errors += [f"label {label!r} is missing" for label in (*PRIORITIES, ACTIVE) if label not in existing]
 
-    open_issues = issues("open")
+    open_items = open_issue_details()
+    open_issues = {
+        item["number"]: {label["name"] for label in item["labels"]} for item in open_items
+    }
+    if empty_bodies := sorted(
+        item["number"] for item in open_items if not (item.get("body") or "").strip()
+    ):
+        errors.append(f"open issues with empty body: {empty_bodies}")
     for number, labels in sorted(open_issues.items()):
         priorities = sorted(labels & set(PRIORITIES))
         if len(priorities) > 1:
