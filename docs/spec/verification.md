@@ -1,7 +1,7 @@
 # ATA Verification, Comparison, and Kernel API
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026, ADR-029, ADR-030
+- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026, ADR-029, ADR-030, ADR-031
 
 This specification defines cooperative scenario management, authoritative kernel comparison under a migration contract, the verification gate over bound evidence, and the core kernel API semantics.
 
@@ -35,7 +35,7 @@ This specification defines cooperative scenario management, authoritative kernel
   - `observed`: captured passively and not re-executable on the original.
   `reproduced` and `observed` baselines are distinct and must be reported as such.
 - **Target exclusion in baselines:** A baseline's identity excludes the target, whereas the gate context includes it. Reusing a baseline across targets is a capability, never a requirement; tools may record target-specific scenarios.
-- **Independence layers:** Verification independence comes in layers: a static hidden subset, record-time sealed fuzzed scenarios drawn and revealed on use at gate time (ADR-030), and execution isolation. Hidden partitioning and required sealed batches are not mandatory for every migration; gate policy specifies which layers a unit requires, and the evidence report states which layers were actually used.
+- **Independence layers:** Verification independence comes in layers: a static hidden subset, record-time sealed fuzzed scenarios drawn and revealed on use at gate time (ADR-030), execution without the original (`--env local` temp-dir staging or `--env separate`), and precomputed fingerprint copy scan (ADR-031). Hidden partitioning and required sealed batches are not mandatory for every migration; gate policy specifies which layers a unit requires, and the evidence report states which layers were actually used.
 
 ---
 
@@ -169,11 +169,15 @@ Only the kernel can establish that a migration unit is `verified`.
 External evidence items and policy checks add claims; they never replace or clear any kernel check. None of the following checks are optional:
 
 1. **Authority and bindings:** Verify authority and require all pinned inputs (including the active contract) to remain unchanged through completion.
-2. **Baseline reproduction on original:** Have the host re-execute selected `reproduced` baseline inputs on `original` — including previously revealed sealed scenarios in Phase 1 and newly drawn sealed scenarios in Phase 2. Canonical point-keyed observations must match the recorded baseline **exactly**, except at locations excluded by an approved `excluded` rule for that `(scenario_id, point)`:
-   - Resolve `excluded` selectors against both the recorded baseline and the re-executed original under Section 3.5; an ambiguous match in either grants nothing. No other contract category relaxes reproduction.
-   - The exclusion covers only value comparison: reproduction still requires exactly one usable record for each baseline `(scenario_id, point)` with its exact declared components.
-   - Keep both baseline and reproduced records unmodified (exclusions edit no record, and values remain in canonical form).
-   - Report each baseline's kind (`reproduced` vs. `observed`) separately from the reproduction check. Reproduction does not apply to passive `observed` captures, and an `observed` baseline cannot substitute after a reproduction failure.
+2. **Baseline reproduction on original and gate environments (ADR-031):** The gate runs in one of two environments: `--env local` (default) or `--env separate --authority <dir>`.
+   - **`--env local` (default):** Re-executes selected `reproduced` baseline inputs on `original` — including previously revealed sealed scenarios in Phase 1 and newly drawn sealed scenarios in Phase 2 — or reuses a current trusted `reproduce` event at the same `(unit, baseline_digest, original_revision)`. Then stages a temporary directory holding only the target workspace and the tool's bound files (omitting `original_files`, `.git`, and `.ata`), and executes Phase 1, Phase 2 (sealed, ADR-030), and copy scan inside that staged directory (`execution_isolation: {method: "temp-dir", original_absent_checked: true}` when `original_files` is non-empty).
+   - **`--env separate --authority <dir>`:** Never loads or invokes the original side. Checks that every path declared in `original_files` is physically absent on disk (failing the gate if any exists), requires a trusted `reproduce` event matching `(unit, baseline_digest, original_revision)` in the trusted log suffix, and runs copy scan against the event's precomputed `fingerprints_digest` without original source files on disk (`execution_isolation: {method: "separate", original_absent_checked: true}` when `original_files` is non-empty). CI setups using `--env separate` **must** persist the updated authority/spent-pool state across runs so revealed sealed batches are not replayed as fresh.
+   - **Absent `original_files`:** When `original_files` is omitted or empty in the manifest, the absent-original check (`original_absent_checked: false`) and copy scan report `not-applicable` — never `pass`.
+   - **Reproduction comparison rules:** Whenever baseline reproduction runs (directly or via `reproduce`), canonical point-keyed observations must match the recorded baseline **exactly**, except at locations excluded by an approved `excluded` rule for that `(scenario_id, point)`:
+     - Resolve `excluded` selectors against both the recorded baseline and the re-executed original under Section 3.5; an ambiguous match in either grants nothing. No other contract category relaxes reproduction.
+     - The exclusion covers only value comparison: reproduction still requires exactly one usable record for each baseline `(scenario_id, point)` with its exact declared components.
+     - Keep both baseline and reproduced records unmodified (exclusions edit no record, and values remain in canonical form).
+     - Report each baseline's kind (`reproduced` vs. `observed`) separately from the reproduction check. Reproduction does not apply to passive `observed` captures, and an `observed` baseline cannot substitute after a reproduction failure.
 3. **Target completeness:** Require exactly one valid target observation for each planned `(scenario_id, point)` with its exact declared components, including excluded points. No missing, duplicate, unexpected, or unusable observation may pass. Reject a runner reply reporting both failure and observations for the same scenario, or reporting a failure for an unassigned scenario. Execution failures are not behavior mismatches; failed scenarios render their points `missing`.
 4. **Built-in comparison:** Perform authoritative comparison under the approved contract (or, when none is active, the tool's combination `compare` if declared or the all-exact default; Section 3.2). Comparing usable pairs may diagnose an incomplete attempt, but cannot make it pass.
 
@@ -199,10 +203,12 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 | Operation | Core Semantics |
 | --- | --- |
 | `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. |
+| `reproduce` | Re-execute baseline reproduction on the original side, compute precomputed whitespace-normalized copy-scan fingerprints over `original_files` (stored under `.ata/objects/<fingerprints_digest>` without raw original source text), and append a signed `reproduce` event binding `(unit, baseline_digest, original_revision, fingerprints_digest?, original_observations_digest, at)`. |
 | `propose_contract`, `propose_policy` | Submit a candidate migration contract (`set-contract`) or gate policy (`set-policy`) and review reason for a unit. The kernel validates the candidate and binds the current `prior_contract_digest` or `prior_policy_digest` and exact candidate digest to the stored proposal. |
 | `proposal`, `decide` | Retrieve a proposal and its digest for review; `approve` or `reject` that exact proposal through the local user decision channel only. Only a trusted, current approval activates the candidate. MCP and orchestrators may propose, never decide. |
 | `compare`, `gate` | Return or address a point-keyed comparison (one evidence arm) broken down by contract category (`preserve`, `may-differ`, `excluded`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any evidence items the policy requires and is the sole path that publishes a trusted verdict; `compare` is diagnostic and never a gate. |
 | `status` | Return derived unit status (`discovered`, `recorded`, `verified`, `not-supported`), unit `source`, and reasons, never an independent client verdict. |
+| `confidence` | Read-only deterministic ordinal confidence summary (`v1`) derived strictly from the unit's latest gate evidence, exposing all underlying components alongside the ordinal level and obeying hidden publication rules (Section 6.5). |
 | `recover` | Start a new trusted history suffix after lost authority, through the local user decision channel only. MCP and orchestrators cannot recover. |
 | `snapshot` | Replace the session's kernel-owned tool snapshot in `.ata/objects/` and append a signed `snapshot` event, through the local user decision channel only. MCP and orchestrators cannot replace snapshots. |
 
@@ -216,7 +222,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 
 ---
 
-## 6. Gate Policy, Evidence Items, Hidden Partition, and Sealed Scenarios (ADR-029, ADR-030)
+## 6. Gate Policy, Evidence Items, Independence, and Confidence (ADR-029, ADR-030, ADR-031)
 
 ### 6.1 Gate Policy Document and Approval (`set-policy`)
 
@@ -229,6 +235,8 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
     - `batch_size: 0` explicitly disables Phase 2 for the unit.
     - `batch_size >= 1` requires at least `batch_size` unspent sealed scenarios in Phase 2; if fewer remain, Phase 2 reports `unavailable` and the gate fails.
     - When `sealed` is omitted (or no approved policy is active), the kernel draws up to `10` unspent sealed scenarios in Phase 2 and reports `unavailable` without failing the gate when none remain.
+  - Optional `environment`: `"local"` or `"separate"`. When set to `"separate"`, the gate requires `--env separate` and fails if invoked under `--env local`.
+  - Optional `copy_scan`: object with optional `ignore` array of portable relative path strings (explicit user-approved ignore entries for shared boilerplate or verbatim constants) and optional `x-` extensions.
   - Optional `checks`: map of required external checks keyed by check IDs in shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
   - Optional `x-` opaque extension metadata members.
 - Gate policy adoption (`set-policy`) follows the same local decision authority and lifecycle rules as migration contracts ([State and Trust](state-and-trust.md)):
@@ -247,7 +255,13 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - Report the independence layers actually used in `independence` (`urn:ata-protocol:schema:evidence:1`):
   - Optional `hidden`: `{commitment_digest, status}` (`"used"` or `"not-run"`), present when a static hidden partition applies.
   - Required `sealed`: `{status, batch_size, remaining, reason?, revealed_digest?}`, where `status` is `"pass"`, `"fail"`, `"not-run"`, or `"unavailable"`, `batch_size` is the count of sealed scenarios evaluated in Phase 2, `remaining` is the unspent count after the draw, and `revealed_digest` addresses the published `revealed-batch:0` object when a batch was revealed.
-  - Required `execution_isolation`: boolean.
+  - Required `execution_isolation`: `{method: "temp-dir" | "separate" | "none", original_absent_checked: boolean}`.
+  - Required `copy_scan`: `{status: "pass" | "fail" | "not-run" | "not-applicable", fingerprints_digest?, reason?, matches?, too_small_files?}`, where each entry in `matches` is `{target_path, original_path, snippet, kind: "contiguous" | "windows"}` and `too_small_files` lists original paths shorter than the scan threshold.
+- **Copy scan rules (ADR-031):**
+  - Precomputed whitespace-normalized chunk fingerprints over `original_files` are stored in `.ata/objects/<fingerprints_digest>` (never storing raw original source text), allowing `--env separate` to scan without original source files on disk.
+  - Scans target workspace text files (skipping paths listed in user-approved `policy.copy_scan.ignore`) and UTF-8 / printable byte runs extracted from `prepared.*` and `target-artifact` binary artifacts.
+  - Flags a match when a target file or binary byte run contains either a contiguous whitespace-normalized match of at least 200 characters (`kind: "contiguous"`) or at least 3 non-overlapping 64-character whitespace-normalized windows from the same original file (`kind: "windows"`). Each match reports the matched target path, original path, match kind/location, and matched snippet.
+  - Original files shorter than the scan threshold are reported honestly in `too_small_files` (as `too-small`). When `original_files` is omitted or empty, or when every original file is `too-small` so no file is scannable, `copy_scan.status` is `"not-applicable"` — never silently `"pass"`.
 - A gate cannot pass without all layers required by policy.
 
 ### 6.3 Evidence Items and Configured Checks
@@ -291,3 +305,27 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - An agent-facing diagnostic view hides the partition persisted for the current binding; while no partition has been drawn for that binding, it shows no point.
 - An early abort does not release the hidden set.
 - A public scenario body or baseline can be used to test hidden membership, not secret inputs. If policy requires secret inputs, select only eligible inputs that have not been disclosed, and withhold revealing baseline, contract, and proposal artifacts as well as gate and status details.
+
+### 6.6 Independence Report and Confidence Summary (ADR-031)
+
+- **Two-line honest gate report:** Every gate summary prints two explicit lines:
+  1. `outputs match: N/N` — exact behavioral match count over evaluated points across arms.
+  2. `ran independently: yes | no | unknown` — an honest independence verdict derived from the gate's recorded evidence:
+     - `yes`: all three ATA layers passed — sealed scenarios passed (`independence.sealed.status == "pass"`), absent-original execution passed (`execution_isolation.method` is `"temp-dir"` or `"separate"` and `execution_isolation.original_absent_checked == true`), and copy scan passed and was applicable (`independence.copy_scan.status == "pass"`) — **and** no pinned `no-original-invocation` or `x-no-original-invocation` checker failed.
+     - `no`: any independence layer failed (sealed scenarios failed, an `original_files` path was present under `--env separate`, or copy scan found a match) or any pinned `no-original-invocation` / `x-no-original-invocation` checker failed; the report names the concrete failing evidence.
+     - `unknown`: otherwise (for example, sealed scenarios were disabled, unavailable, or `not-run`; `original_files` was empty or all `too-small` so copy scan or absent-original check was `not-applicable`; or `execution_isolation.method == "none"`). The report never claims `yes` without all three ATA layers passing.
+- **Deterministic ordinal confidence summary (`v1`):** `confidence` computes a versioned (`v1`), deterministic ordinal summary derived strictly from the unit's latest gate evidence (never from external heuristics or client-side state) and obeying hidden publication rules (Section 6.5). Every output exposes all underlying components alongside the ordinal level:
+  - Output agreement per arm (visible, hidden counts only per Section 6.5, and sealed),
+  - Sealed scenario result (`status`, `batch_size`, `remaining`),
+  - Execution environment (`execution_isolation.method`: `"separate"` vs. `"temp-dir"` vs. `"none"`, and `original_absent_checked`),
+  - Copy-scan status (`pass`, `fail`, `not-run`, `not-applicable`, and `too_small_files`),
+  - Configured checker results grouped by kind (including `no-original-invocation` / `x-no-original-invocation`),
+  - Comparison settings in force (`key_order`, `messages`, `error_native`, their source, active contract exceptions, and how many errors were checked by kind only),
+  - Staleness (whether the latest gate still binds current inputs, baseline, contract, and policy).
+
+| Level (`v1`) | Rule (evaluated top-down) |
+| --- | --- |
+| `none` | No trusted gate exists for the unit, the latest trusted gate failed, `ran independently` is `no`, or the latest passing gate is stale (staleness is always explicitly reported). |
+| `high` | Current passing gate with `ran independently: yes`, `execution_isolation.method == "separate"`, all-exact comparison settings (`key_order`, `messages`, `error_native` all `true`) with no active contract relaxations (`may-differ` / `excluded`), and all configured checkers passed. |
+| `medium` | Current passing gate with `ran independently: yes` under `execution_isolation.method == "temp-dir"` (or `"separate"` with relaxed comparison settings or active contract exceptions), and no failed checkers. |
+| `low` | Current passing gate where `ran independently` is `unknown` (one or more ATA independence layers were `not-applicable`, `unavailable`, disabled, or `none`) and no layer or checker failed. |
