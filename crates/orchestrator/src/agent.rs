@@ -199,3 +199,6 @@ pub trait AgentInvoker {
     /// Run the task and collect the launcher result.
     fn invoke(&mut self, task: AgentTask) -> Result<AgentOutcome, AgentError>;
 }
+
+#[cfg(test)]
+mod tests;
