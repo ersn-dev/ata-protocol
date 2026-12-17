@@ -31,7 +31,7 @@ fn canonical(format: &str, input: &str) -> Result<(String, String), DecodeError>
 
 #[test]
 fn digest_cases() {
-    let fixture = parse_strict(include_str!("../../../conformance/digest/cases.json")).unwrap();
+    let fixture = parse_strict(include_str!("../../../../conformance/digest/cases.json")).unwrap();
     for case in fixture["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let format = case["format"].as_str().unwrap();

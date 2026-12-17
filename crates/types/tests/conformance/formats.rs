@@ -1,24 +1,29 @@
 //! Reader and schema agreement for the scenario and contract formats, including the
 //! negative cases.
 
+use ata_types::api::ErrorCode;
 use ata_types::contract::{Contract, Path, Segment};
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
 };
 use ata_types::scenario::{PointObservation, Scenario};
-use ata_types::state::{SnapshotFileEntry, TOOL_SNAPSHOT_SCHEMA, ToolSnapshot};
+use ata_types::sides::SideIdentity;
+use ata_types::state::{
+    Head, History, LogEvent, Session, SigningKey, SnapshotFileEntry, TOOL_SNAPSHOT_SCHEMA,
+    ToolSnapshot, verification_context,
+};
 
 fn validator(name: &str, text: &str) -> jsonschema::Validator {
     let schema = |text: &str| parse_strict(text).unwrap();
     let registry = jsonschema::Registry::new()
         .add(
             "urn:ata-protocol:schema:value:0",
-            schema(include_str!("../../../schemas/value.schema.json")),
+            schema(include_str!("../../../../schemas/value.schema.json")),
         )
         .unwrap()
         .add(
             "urn:ata-protocol:schema:scenario:0",
-            schema(include_str!("../../../schemas/scenario.schema.json")),
+            schema(include_str!("../../../../schemas/scenario.schema.json")),
         )
         .unwrap()
         .prepare()
@@ -47,7 +52,7 @@ fn record(provenance: Json) -> Json {
 fn provenance_records_are_validated_by_reader_and_schema() {
     let schema = validator(
         "scenario",
-        include_str!("../../../schemas/scenario.schema.json"),
+        include_str!("../../../../schemas/scenario.schema.json"),
     );
     let digest = format!("sha256:{}", "a".repeat(64));
     let good = record(json!([
@@ -76,7 +81,7 @@ fn provenance_records_are_validated_by_reader_and_schema() {
 fn point_observation_reader_and_schema_agree_and_preserve_received_evidence() {
     let schema = validator(
         "scenario",
-        include_str!("../../../schemas/scenario.schema.json"),
+        include_str!("../../../../schemas/scenario.schema.json"),
     );
     let body = body();
     let mut row = json!({
@@ -122,7 +127,7 @@ fn contract(rule: Json) -> Json {
 fn contract_metadata_names_follow_the_shared_pattern() {
     let schema = validator(
         "contract",
-        include_str!("../../../schemas/contract.schema.json"),
+        include_str!("../../../../schemas/contract.schema.json"),
     );
     let rule = |extra: Json| {
         let mut rule = json!({"category": "excluded", "selector": {"path": "p:$.result"}});
@@ -208,10 +213,10 @@ fn an_absent_error_message_is_not_an_assertable_location() {
 fn agent_context_conformance_cases_match_schema() {
     let schema = validator(
         "agent-context",
-        include_str!("../../../schemas/agent-context.schema.json"),
+        include_str!("../../../../schemas/agent-context.schema.json"),
     );
     let fixture = parse_strict(include_str!(
-        "../../../conformance/agent-context/cases.json"
+        "../../../../conformance/agent-context/cases.json"
     ))
     .unwrap();
     for case in fixture["cases"].as_array().unwrap() {
@@ -231,7 +236,7 @@ fn agent_context_conformance_cases_match_schema() {
 fn tool_snapshot_reader_and_schema_agree() {
     let schema = validator(
         "tool-snapshot",
-        include_str!("../../../schemas/tool-snapshot.schema.json"),
+        include_str!("../../../../schemas/tool-snapshot.schema.json"),
     );
     let d1 = format!("sha256:{}", "a".repeat(64));
     let d2 = format!("sha256:{}", "b".repeat(64));
@@ -316,5 +321,232 @@ fn tool_snapshot_reader_and_schema_agree() {
             .unwrap()
             .parse::<ToolSnapshot>()
             .is_err()
+    );
+}
+
+fn state_fixture() -> Json {
+    parse_strict(include_str!("../../../../conformance/state/cases.json")).unwrap()
+}
+
+fn state_json(text: &str) -> Json {
+    parse_strict(text).unwrap()
+}
+
+fn state_key() -> SigningKey {
+    let hex = state_fixture()["key_hex"].as_str().unwrap().to_owned();
+    let mut key = [0; 32];
+    for (byte, pair) in key.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+    }
+    SigningKey::new(key)
+}
+
+#[test]
+fn state_files_conform_to_the_readers_and_schemas() {
+    let head = state_json(include_str!("../../../../schemas/head.schema.json"));
+    let registry = jsonschema::Registry::new()
+        .add("urn:ata-protocol:schema:head:0", head.clone())
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let compile = |text: &str| {
+        jsonschema::options()
+            .with_registry(&registry)
+            .build(&state_json(text))
+            .unwrap()
+    };
+    let session = compile(include_str!("../../../../schemas/session.schema.json"));
+    let log = compile(include_str!("../../../../schemas/log.schema.json"));
+    let head = compile(&head.to_string());
+
+    for case in state_fixture()["cases"].as_array().unwrap() {
+        let input = case["input"].as_str().unwrap();
+        let name = case["name"].as_str().unwrap();
+        let (schema, canonical) = match case["format"].as_str().unwrap() {
+            "session" => (&session, input.parse::<Session>().map(|v| v.to_canonical())),
+            "log" => (&log, input.parse::<LogEvent>().map(|v| v.to_canonical())),
+            "head" => (&head, input.parse::<Head>().map(|v| v.to_canonical())),
+            other => panic!("unknown state format {other}"),
+        };
+        // Unlike the reader, a schema cannot see duplicate members of its input.
+        let instance: Json = serde_json::from_str(input).unwrap();
+        match case["rejected_by"].as_str() {
+            Some(by) => {
+                assert_eq!(schema.is_valid(&instance), by == "reader", "{name}: schema");
+                assert_eq!(
+                    canonical.unwrap_err().code,
+                    ErrorCode::InvalidStateFile,
+                    "{name}"
+                );
+            }
+            None => {
+                assert_eq!(case["valid"], true, "{name}");
+                schema
+                    .validate(&instance)
+                    .unwrap_or_else(|err| panic!("{name}: {err}"));
+                assert_eq!(
+                    canonical.unwrap(),
+                    case["canonical"].as_str().unwrap(),
+                    "{name}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn chains_verify_against_the_local_pin_and_key() {
+    let key = state_key();
+    for chain in state_fixture()["chains"].as_array().unwrap() {
+        let name = chain["name"].as_str().unwrap();
+        let lines = chain["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap().parse::<LogEvent>().unwrap())
+            .collect();
+        let pin =
+            (!chain["pin"].is_null()).then(|| chain["pin"].to_string().parse::<Head>().unwrap());
+        let key = (chain["key"] == true).then_some(&key);
+        let result = History::verify(lines, key, pin);
+        let expected = &chain["expected"];
+        if let Some(code) = expected["error"].as_str() {
+            assert_eq!(result.unwrap_err().code.as_str(), code, "{name}");
+            continue;
+        }
+        let history = result.unwrap_or_else(|err| panic!("{name}: {err}"));
+        assert_eq!(
+            history.trusted_from,
+            expected["trusted_from"].as_u64(),
+            "{name}"
+        );
+        let recovery = history
+            .recovery
+            .map(|reason| serde_json::to_value(reason).unwrap());
+        assert_eq!(
+            recovery.unwrap_or(Json::Null),
+            expected["recovery"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn verification_context_digest_is_independent_of_capability_order() {
+    let session: Session = r#"{"project_id":"0123456789abcdef0123456789abcdef","schema":"urn:ata-protocol:schema:session:1","target":"fake-dst","tool":"fake","workspace":"migrated"}"#
+        .parse()
+        .unwrap();
+    let original = SideIdentity {
+        tool: "fake".into(),
+        version: "0.1.0".into(),
+        name: "fake-src".into(),
+        observations: vec![],
+    };
+    let mut target = SideIdentity {
+        name: "fake-dst".into(),
+        observations: vec!["stdout".into(), "args_after".into()],
+        ..original.clone()
+    };
+    let digest = verification_context("a/λ", &session, original.clone(), target.clone());
+    assert_eq!(
+        digest,
+        "sha256:37abab8815f9ad0d4327ab8286e1a8cdff19532cb0df183430bff2a1c9154066"
+    );
+    target.observations.reverse();
+    assert_eq!(
+        verification_context("a/λ", &session, original, target),
+        digest
+    );
+}
+
+#[test]
+fn api_exchanges_conform_to_the_api_schema() {
+    let schemas = [
+        (
+            "session",
+            include_str!("../../../../schemas/session.schema.json"),
+        ),
+        ("head", include_str!("../../../../schemas/head.schema.json")),
+        ("log", include_str!("../../../../schemas/log.schema.json")),
+        (
+            "value",
+            include_str!("../../../../schemas/value.schema.json"),
+        ),
+        (
+            "scenario",
+            include_str!("../../../../schemas/scenario.schema.json"),
+        ),
+        (
+            "evidence",
+            include_str!("../../../../schemas/evidence.schema.json"),
+        ),
+    ];
+    let mut registry = jsonschema::Registry::new();
+    for (name, text) in schemas {
+        registry = registry
+            .add(
+                format!("urn:ata-protocol:schema:{name}:0"),
+                state_json(text),
+            )
+            .unwrap();
+    }
+    let registry = registry.prepare().unwrap();
+    let api = jsonschema::options()
+        .with_registry(&registry)
+        .build(&state_json(include_str!(
+            "../../../../schemas/api.schema.json"
+        )))
+        .unwrap();
+    let fixture = state_json(include_str!("../../../../conformance/state/api.json"));
+    for case in fixture["exchanges"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let errors: Vec<_> = api
+            .iter_errors(&case["exchange"])
+            .map(|err| err.to_string())
+            .collect();
+        assert_eq!(
+            errors.is_empty(),
+            case["valid"] == true,
+            "{name}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn propose_replaces_enforces_positive_safe_integer_bounds() {
+    let candidate = format!("sha256:{}", "a".repeat(64));
+    let sig = format!("hmac-sha256:{}", "0".repeat(64));
+    let line = |replaces: serde_json::Value| {
+        canonical_json(&serde_json::json!({
+            "seq": 1,
+            "prev_digest": null,
+            "event": "propose",
+            "id": "p-1",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "re-record",
+            "candidate_digest": candidate,
+            "replaces": replaces,
+            "reason": "refresh",
+            "sig": sig,
+        }))
+        .unwrap()
+    };
+
+    assert!(line(serde_json::Value::Null).parse::<LogEvent>().is_ok());
+    assert!(line(serde_json::json!(1)).parse::<LogEvent>().is_ok());
+    assert_eq!(
+        line(serde_json::json!(0))
+            .parse::<LogEvent>()
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStateFile
+    );
+    assert_eq!(
+        line(serde_json::json!(9_007_199_254_740_992_u64))
+            .parse::<LogEvent>()
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStateFile
     );
 }

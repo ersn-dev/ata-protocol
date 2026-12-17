@@ -1,8 +1,11 @@
-//! Schema-derived types and the interfaces between blocks.
-//!
-//! Every other crate depends on this one and nothing else in the workspace
-//! (front-ends excepted). Only owned, serializable data crosses these
-//! interfaces: no references, lifetimes, closures or kernel internals.
+//! Schema-derived types and the interfaces between blocks. Every other crate depends on this one;
+//! only owned, serializable data crosses these interfaces (no references, closures or kernel
+//! internals).
+//! - `api`: kernel API requests, responses and error codes. `state`/`log`: session, events, signed log.
+//! - `scenario`, `value`, `idl`: scenarios and observations, core values, interface descriptions.
+//! - `contract`, `compare`, `policy`: migration contracts, comparison reports, gate policies.
+//! - `baseline`, `sealed`, `confidence`: baseline sets, sealed scenario pools, confidence summaries.
+//! - `sides`: the interfaces the host implements. `json`: strict JSON, canonical form, digests.
 
 pub mod api;
 pub mod baseline;
@@ -11,6 +14,7 @@ pub mod confidence;
 pub mod contract;
 pub mod idl;
 pub mod json;
+mod log;
 pub mod policy;
 pub mod scenario;
 pub mod sealed;

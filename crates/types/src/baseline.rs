@@ -9,8 +9,7 @@ use std::str::FromStr;
 
 use serde_json::{Value as Json, json};
 
-use crate::json::{self, array, object, string};
-use crate::json::{DecodeError, error};
+use crate::json::{self, DecodeError, array, error, object, string};
 use crate::scenario::fields;
 use crate::scenario::{PointObservation, Scenario};
 

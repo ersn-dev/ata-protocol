@@ -5,8 +5,8 @@ use ata_types::json::parse_strict;
 use ata_types::policy::GatePolicy;
 use serde_json::Value as Json;
 
-const CASES: &str = include_str!("../../../conformance/policy/cases.json");
-const SCHEMA: &str = include_str!("../../../schemas/policy.schema.json");
+const CASES: &str = include_str!("../../../../conformance/policy/cases.json");
+const SCHEMA: &str = include_str!("../../../../schemas/policy.schema.json");
 
 #[test]
 fn policy_conformance_cases() {

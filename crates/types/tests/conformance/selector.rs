@@ -6,7 +6,8 @@ use ata_types::scenario::Observation;
 
 #[test]
 fn selector_cases() {
-    let fixture = parse_strict(include_str!("../../../conformance/selector/cases.json")).unwrap();
+    let fixture =
+        parse_strict(include_str!("../../../../conformance/selector/cases.json")).unwrap();
     for case in fixture["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let input = case["input"].as_str().unwrap();

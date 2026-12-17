@@ -1,5 +1,16 @@
-use super::*;
+//! Signed event log: log events, the hash chain, history verification and the verification context.
+
+use std::collections::BTreeSet;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::api::ApiError;
+use crate::json::{canonical_json, digest, is_digest};
+use crate::scenario::is_name;
 use crate::sides::SideIdentity;
+use crate::state::*;
+use crate::value::MAX_SAFE_INT;
 
 /// The transition body of a signed log line.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
