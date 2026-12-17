@@ -30,6 +30,11 @@ use ata_types::{
 };
 use tempfile::TempDir;
 
+use super::rpc::{
+    INFRASTRUCTURE, INVALID_REQUEST, MAX_SAFE_INT, METHOD_NOT_FOUND, PARSE_ERROR, Rpc,
+    SESSION_STATE, echoable, is_digest, is_extension,
+};
+
 const NAME: &str = "command";
 const VERSION: &str = "0.1.0";
 const BATCH: &str = "ata-driver-batch/0";
@@ -47,14 +52,6 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Non-normative.
 const MAX_CAPTURE: usize = 4 << 20;
 const POLL: Duration = Duration::from_millis(1);
-const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
-
-const PARSE_ERROR: i64 = -32700;
-const INVALID_REQUEST: i64 = -32600;
-const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_PARAMS: i64 = -32602;
-const SESSION_STATE: i64 = -32000;
-const INFRASTRUCTURE: i64 = -32001;
 
 /// Serve one driver session: one request per line in, one reply per line out. Returns whether
 /// the session ended with `shutdown`.
@@ -75,26 +72,6 @@ pub(super) fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Resu
         if driver.finished {
             return Ok(true);
         }
-    }
-}
-
-/// A JSON-RPC error reply.
-#[derive(Debug)]
-struct Rpc {
-    code: i64,
-    message: String,
-}
-
-impl Rpc {
-    fn new(code: i64, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-
-    fn params(message: impl Into<String>) -> Self {
-        Self::new(INVALID_PARAMS, message)
     }
 }
 
@@ -960,29 +937,6 @@ fn members(params: &Map<String, Json>, allowed: &[&str], what: &str) -> Result<(
     {
         Some(key) => Err(format!("unknown {what} member {key:?}")),
         None => Ok(()),
-    }
-}
-
-fn is_extension(key: &str) -> bool {
-    key.strip_prefix("x-").is_some_and(is_name)
-}
-
-fn is_digest(text: &str) -> bool {
-    text.strip_prefix("sha256:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
-}
-
-fn echoable(id: &Json) -> bool {
-    match id {
-        Json::Null | Json::String(_) => true,
-        Json::Number(number) => number
-            .as_i64()
-            .is_some_and(|n| (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&n)),
-        _ => false,
     }
 }
 

@@ -9,7 +9,10 @@ use ata_types::{
     json::serde_json::{Value, json},
 };
 
-use super::{Output, canonical, show_comparison, show_gate};
+use crate::{
+    Output, canonical, invalid_request,
+    output::{show_comparison, show_gate},
+};
 
 pub(super) fn run(
     project: PathBuf,
@@ -102,13 +105,6 @@ fn wire_path(path: PathBuf) -> Result<String, ApiError> {
     path.into_os_string()
         .into_string()
         .map_err(|_| invalid_request("MCP paths must be valid UTF-8"))
-}
-
-fn invalid_request(message: impl Into<String>) -> ApiError {
-    ApiError {
-        code: ErrorCode::InvalidRequest,
-        message: message.into(),
-    }
 }
 
 fn port_json(report: &MigrationReport) -> Value {

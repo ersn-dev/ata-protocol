@@ -4,6 +4,7 @@
 
 mod command;
 mod http_sequence;
+mod rpc;
 
 use std::io::{self, Write};
 

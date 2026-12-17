@@ -25,7 +25,7 @@ pub(crate) fn run(operation: Operation) -> Result<bool, ApiError> {
     let reply = match operation {
         Operation::Discover => {
             let directory = std::env::current_dir()
-                .map_err(|err| invalid_request(&format!("working directory: {err}")))?;
+                .map_err(|err| invalid_request(format!("working directory: {err}")))?;
             ata_host::default_operation::discover(&request, &directory)
         }
         Operation::Prepare => ata_host::default_operation::prepare(&request),

@@ -28,7 +28,7 @@ pub(crate) fn run(command: Scenarios) -> Result<bool, ApiError> {
             let mut input = String::new();
             io::stdin()
                 .read_to_string(&mut input)
-                .map_err(|err| invalid_request(&format!("stdin: {err}")))?;
+                .map_err(|err| invalid_request(format!("stdin: {err}")))?;
             let pool = encode(&input).map_err(|err| invalid_request(&err))?;
             io::stdout()
                 .write_all(pool.as_bytes())
