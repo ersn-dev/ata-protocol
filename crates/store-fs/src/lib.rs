@@ -1,4 +1,7 @@
 //! Durable immutable objects, signed history, and local enrollment for project state.
+//!
+//! - `FsStore`: filesystem store (objects, signed log, locking, enrollment; single-module crate).
+//! - tests (private): crash-boundary, locking, and enrollment unit tests.
 
 use std::collections::BTreeSet;
 use std::env;

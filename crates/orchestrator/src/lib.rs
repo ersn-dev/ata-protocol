@@ -1,4 +1,8 @@
 //! Outer-loop driver. A client of the kernel API, never embedded in the kernel.
+//!
+//! - `agent`: agent invocation contract (tasks, outcomes, invoker trait).
+//! - `Orchestrator`: migration loop over the kernel API with bounded attempts.
+//! - tests (private): loop behavior against a scripted kernel and invoker.
 
 mod agent;
 

@@ -1,4 +1,9 @@
 //! Shared test fixtures for front ends using the real host and Python driver.
+//!
+//! - `fake_launcher_bin` / `mcp_bin`: locate the test launcher and MCP binaries.
+//! - `install_test_tool`: install a small tool into a project.
+//! - `fake_project`: build a temporary project wired to the fake launcher.
+//! - `bin/ata-fake-launcher`, `bin/ata-inc-fixture`: helper binaries for the fixtures.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

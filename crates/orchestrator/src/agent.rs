@@ -1,3 +1,5 @@
+//! Agent invocation contract: task/outcome types, invoke request encoding, and reply parsing.
+
 use std::{collections::BTreeMap, error::Error, fmt, io, num::NonZeroU32};
 
 use ata_types::json::{

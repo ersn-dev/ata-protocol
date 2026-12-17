@@ -1,3 +1,5 @@
+//! Unit tests for the orchestrator loop driven by a scripted kernel API and agent invoker.
+
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
