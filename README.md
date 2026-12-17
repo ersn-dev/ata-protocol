@@ -332,21 +332,24 @@ The MCP server exposes discovery, recording, target file listing (`ata_files`), 
 
 The full development checks also need Python, Go and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 
-## Project layout
+## Project Structure
+
+| Crate | Role |
+|---|---|
+| `types` | Shared data contract: values, IDL, scenarios, baselines, contracts, policy, state and API types. No business logic. |
+| `kernel` | Pure decision core: plan, gate, reproduce, ledger, confidence, review and the agent channel. No I/O. |
+| `compare` | Built-in point-keyed comparison under a migration contract. |
+| `store-fs` | Filesystem state store: immutable objects, signed history, locking and local enrollment. |
+| `host` | Tool composition: manifest, snapshot lock, subprocess and host commands, operations, copy scan, fuzzer and drivers. |
+| `orchestrator` | Migration loop over the kernel API and the agent invocation contract. |
+| `runtime` | Embeds the kernel for local front ends: open and init, seal, workspace isolation, context and responses. |
+| `cli` | The `ata` binary. |
+| `mcp` | The `ata-mcp` server. |
+| `testkit` | Shared test fixtures. |
+
+`cli` and `mcp` wrap `Runtime` methods and hold no business logic. Beyond the crates:
 
 ```text
-crates/
-    types/          Shared data types
-    kernel/         State and verification authority
-    compare/        Observation comparison
-    host/           Host (tool composition, runner and drivers)
-    runtime/        Runtime composition
-    store-fs/       Filesystem state store
-    orchestrator/   Migration and agent orchestration
-    cli/            Command-line interface (ata)
-    mcp/            MCP interface (ata-mcp)
-    testkit/        Shared integration test fixtures
-
 examples/           Example and test-fixture drivers (such as python-function)
 tools/              Reference tools and prototype fixtures
 schemas/            Shared data schemas
@@ -354,6 +357,8 @@ conformance/        Implementation-independent fixtures
 conformance-js/     Independent JavaScript checks
 docs/               Specification, decisions, pitfalls, and project status
 ```
+
+Module and test layout rules: [Rust module and test standard](CONTRIBUTING.md#ata-rust-module--test-standard).
 
 ## Contributing
 
