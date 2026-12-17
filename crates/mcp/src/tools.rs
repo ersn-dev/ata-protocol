@@ -178,7 +178,8 @@ enum Request {
 
 impl Request {
     fn run(self, project: &Path) -> Result<Json, ApiError> {
-        let mut agent = ata_runtime::open_agent(project.to_owned())?;
+        let mut agent =
+            ata_runtime::open_agent(project.to_owned(), ata_runtime::RuntimeConfig::from_env())?;
         if let Self::Context(request) = self {
             return agent.agent_context(request);
         }

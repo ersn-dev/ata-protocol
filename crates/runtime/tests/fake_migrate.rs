@@ -50,7 +50,7 @@ fn gates_failed_and_corrected_fake_targets() {
 
 fn exercise_runtime(agent: PathBuf) {
     let root = env::current_dir().unwrap();
-    let runtime = ata_runtime::init(
+    let runtime = ata_runtime::Runtime::init(
         root.clone(),
         ata_runtime::InitOptions {
             tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
@@ -59,6 +59,7 @@ fn exercise_runtime(agent: PathBuf) {
             workspace: "migrated".into(),
             snapshot: true,
         },
+        ata_runtime::RuntimeConfig::from_env(),
     )
     .unwrap();
     let workspace = runtime.session().workspace.clone();
@@ -89,7 +90,8 @@ fn exercise_runtime(agent: PathBuf) {
     assert_eq!(diff.actual.as_deref(), Some("null"));
     drop(wrong);
 
-    let mut runtime = ata_runtime::open(root.clone()).unwrap();
+    let mut runtime =
+        ata_runtime::open(root.clone(), ata_runtime::RuntimeConfig::from_env()).unwrap();
     let status = runtime
         .api()
         .status(StatusRequest {
@@ -129,7 +131,7 @@ fn exercise_runtime(agent: PathBuf) {
     assert_eq!(gates.next(), Some(failed.gate));
     assert_eq!(gates.next().as_ref(), Some(&passed.gate));
 
-    let status = ata_runtime::open(root)
+    let status = ata_runtime::open(root, ata_runtime::RuntimeConfig::from_env())
         .unwrap()
         .api()
         .status(StatusRequest { unit: None })
