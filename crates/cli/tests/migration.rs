@@ -3,9 +3,10 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Command,
 };
 
+use ata_testkit::cli::check_exit;
 use ata_testkit::{INC_PROGRAM, fake_launcher_bin, fake_project, install_test_tool};
 use ata_types::{
     api::{DecideRequest, ProposalRequest},
@@ -78,16 +79,6 @@ impl Fixture {
             .join("migrated")
             .join(response["files"][0].as_str().unwrap())
     }
-}
-
-fn check_exit(output: &Output, code: i32) {
-    assert_eq!(
-        output.status.code(),
-        Some(code),
-        "stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 fn read_json(output: &[u8]) -> Value {

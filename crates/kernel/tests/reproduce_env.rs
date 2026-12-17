@@ -2,11 +2,12 @@
 //! copy_scan settings, and `evidence:1` execution_isolation & copy_scan reporting (issue #80).
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use ata_compare::BuiltinComparator;
 use ata_kernel::Kernel;
+use ata_testkit::fake_sides::PanickingOriginal;
+use ata_testkit::memory_store::MemoryStore;
 use ata_types::api::*;
 use ata_types::json::{
     digest, parse_strict,
@@ -21,139 +22,6 @@ use ata_types::state::*;
 
 const UNIT: &str = "calc";
 const AT: &str = "2026-12-16T00:00:00Z";
-const KEY: [u8; 32] = [42; 32];
-
-#[derive(Default)]
-struct Data {
-    session: Option<Session>,
-    objects: BTreeMap<String, String>,
-    private: BTreeMap<String, String>,
-    rng_counter: u64,
-    log: Vec<LogEvent>,
-    pin: Option<Head>,
-    locked: bool,
-}
-
-#[derive(Clone, Default)]
-struct MemoryStore(Rc<RefCell<Data>>);
-
-struct Transaction(MemoryStore);
-
-impl Store for MemoryStore {
-    fn peek_session(&self) -> Result<Option<Session>, ApiError> {
-        Ok(self.0.borrow().session.clone())
-    }
-
-    fn lock(&self) -> Result<Box<dyn StoreTransaction>, ApiError> {
-        let mut data = self.0.borrow_mut();
-        if data.locked {
-            return Err(ApiError {
-                code: ErrorCode::Locked,
-                message: "held".into(),
-            });
-        }
-        data.locked = true;
-        Ok(Box::new(Transaction(self.clone())))
-    }
-}
-
-impl Drop for Transaction {
-    fn drop(&mut self) {
-        self.0.0.borrow_mut().locked = false;
-    }
-}
-
-impl StoreTransaction for Transaction {
-    fn session(&self) -> Result<Option<Session>, ApiError> {
-        Ok(self.0.0.borrow().session.clone())
-    }
-
-    fn initialize(&mut self, config: SessionConfig) -> Result<Session, ApiError> {
-        let session = Session {
-            schema: SESSION_SCHEMA.into(),
-            project_id: "3".repeat(32),
-            tool: config.tool,
-            manifest: config.manifest,
-            source: config.source,
-            target: config.target,
-            workspace: config.workspace,
-            snapshot: Some(config.snapshot),
-        };
-        self.0.0.borrow_mut().session = Some(session.clone());
-        Ok(session)
-    }
-
-    fn object(&self, hash: String) -> Result<Option<String>, ApiError> {
-        Ok(self.0.0.borrow().objects.get(&hash).cloned())
-    }
-
-    fn object_bytes(&self, hash: String) -> Result<Option<Vec<u8>>, ApiError> {
-        Ok(self
-            .0
-            .0
-            .borrow()
-            .objects
-            .get(&hash)
-            .map(|s| s.as_bytes().to_vec()))
-    }
-
-    fn history(&mut self) -> Result<History, ApiError> {
-        let data = self.0.0.borrow();
-        let key = SigningKey::new(KEY);
-        History::verify(data.log.clone(), Some(&key), data.pin.clone())
-    }
-
-    fn recover(&mut self, at: String) -> Result<(), ApiError> {
-        let history = self.history()?;
-        let mut data = self.0.0.borrow_mut();
-        let event = Event::Recover(RecoveryEvent {
-            at,
-            reason: history.recovery.unwrap(),
-            replaces: data.pin.clone(),
-        });
-        let line = LogEvent::new(event, history.head(), &SigningKey::new(KEY))?;
-        data.pin = Some(line.head());
-        data.log.push(line);
-        Ok(())
-    }
-
-    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
-        let mut data = self.0.0.borrow_mut();
-        for object in objects {
-            let text = String::from_utf8(object.bytes).expect("utf8 staged object");
-            assert_eq!(object.digest, digest(&text));
-            data.objects.entry(object.digest).or_insert(text);
-        }
-        let log = LogEvent::new(
-            event,
-            data.log.last().map(LogEvent::head),
-            &SigningKey::new(KEY),
-        )?;
-        data.pin = Some(log.head());
-        data.log.push(log.clone());
-        Ok(log)
-    }
-
-    fn random_bytes(&self, len: usize) -> Result<Vec<u8>, ApiError> {
-        let mut data = self.0.0.borrow_mut();
-        let mut out = Vec::with_capacity(len);
-        while out.len() < len {
-            data.rng_counter = data.rng_counter.wrapping_add(1);
-            out.extend_from_slice(&data.rng_counter.to_le_bytes());
-        }
-        out.truncate(len);
-        Ok(out)
-    }
-
-    fn put_private(&mut self, key: String, content: String) -> Result<(), ApiError> {
-        self.0.0.borrow_mut().private.insert(key, content);
-        Ok(())
-    }
-
-    fn get_private(&self, key: String) -> Result<Option<String>, ApiError> {
-        Ok(self.0.0.borrow().private.get(&key).cloned())
-    }
-}
 
 fn scenario(seed: i64) -> Scenario {
     Scenario::from_body(json!({
@@ -223,41 +91,6 @@ impl OriginalSide for FakeOriginal {
                 },
             })
             .collect())
-    }
-}
-
-/// Original side stub that panics if any execution method is ever invoked.
-struct PanickingOriginal;
-
-impl OriginalSide for PanickingOriginal {
-    fn identity_for(&self, source: &str) -> SideIdentity {
-        SideIdentity {
-            tool: "calc-tool".into(),
-            version: "1.0.0".into(),
-            name: source.to_owned(),
-            observations: Vec::new(),
-        }
-    }
-
-    fn discover(&mut self) -> Result<Vec<DiscoveredUnit>, SideError> {
-        panic!("original.discover must not be called in --env separate");
-    }
-
-    fn revision(&mut self, _unit: String, _source: String) -> Result<String, SideError> {
-        panic!("original.revision must not be called in --env separate");
-    }
-
-    fn record(&mut self, _units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
-        panic!("original.record must not be called in --env separate");
-    }
-
-    fn run_scenarios(
-        &mut self,
-        _unit: String,
-        _source: String,
-        _scenarios: Vec<Scenario>,
-    ) -> Result<(String, ExecutionReply), SideError> {
-        panic!("original.run_scenarios must not be called in --env separate");
     }
 }
 

@@ -1,5 +1,10 @@
 //! Shared test fixtures for front ends using the real host and Python driver.
 
+pub mod cli;
+pub mod fake_sides;
+pub mod files;
+pub mod memory_store;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;

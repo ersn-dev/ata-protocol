@@ -5,9 +5,11 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Command,
 };
 
+use ata_testkit::cli::{check_exit, read_json};
+use ata_testkit::files::copy_dir_skipping_lock;
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::json::{parse_strict, serde_json::Value};
 use tempfile::TempDir;
@@ -80,21 +82,6 @@ impl Harness {
     }
 }
 
-fn check_exit(output: &Output, expected: i32) {
-    assert_eq!(
-        output.status.code(),
-        Some(expected),
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn read_json(bytes: &[u8]) -> Value {
-    let text = std::str::from_utf8(bytes).unwrap();
-    parse_strict(text.trim()).unwrap_or_else(|err| panic!("invalid JSON: {err}\n{text}"))
-}
-
 fn read_report(project_root: &Path, gate_json: &Value) -> Value {
     let digest = gate_json["event"]["report_digest"]
         .as_str()
@@ -102,24 +89,6 @@ fn read_report(project_root: &Path, gate_json: &Value) -> Value {
     let hex = digest.strip_prefix("sha256:").unwrap();
     let text = fs::read_to_string(project_root.join(".ata/objects").join(hex)).unwrap();
     parse_strict(&text).unwrap()
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        if name == "lock" {
-            continue;
-        }
-        let from = entry.path();
-        let to = dst.join(&name);
-        if from.is_dir() {
-            copy_dir_recursive(&from, &to);
-        } else {
-            fs::copy(&from, &to).unwrap();
-        }
-    }
 }
 
 #[test]
@@ -179,11 +148,11 @@ fn three_stage_separate_env_gate_and_copy_scan() {
 
     // Stage 3: copy only `.ata/` and `migrated/` into a completely separate directory (no `src/`).
     let separate_dir = tempfile::tempdir().unwrap();
-    copy_dir_recursive(
+    copy_dir_skipping_lock(
         &harness.root().join(".ata"),
         &separate_dir.path().join(".ata"),
     );
-    copy_dir_recursive(
+    copy_dir_skipping_lock(
         &harness.root().join("migrated"),
         &separate_dir.path().join("migrated"),
     );

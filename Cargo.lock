@@ -119,6 +119,7 @@ name = "ata-kernel"
 version = "0.0.0"
 dependencies = [
  "ata-compare",
+ "ata-testkit",
  "ata-types",
  "jsonschema",
 ]

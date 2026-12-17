@@ -6,12 +6,13 @@ use std::{
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Output, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc::{self, Receiver},
     thread,
     time::Duration,
 };
 
+use ata_testkit::cli::check_exit;
 use ata_testkit::{fake_project, install_test_tool, mcp_bin};
 use ata_types::json::{
     parse_strict,
@@ -115,7 +116,7 @@ impl ParityFixture {
 
     fn ata_json(&self, args: &[&str], expected_exit: i32) -> Value {
         let output = self.ata().arg("--json").args(args).output().unwrap();
-        assert_exit(&output, expected_exit);
+        check_exit(&output, expected_exit);
         parse_strict(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
     }
 
@@ -196,16 +197,6 @@ impl Drop for McpClient {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-fn assert_exit(output: &Output, expected: i32) {
-    assert_eq!(
-        output.status.code(),
-        Some(expected),
-        "stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -316,7 +307,7 @@ fn cli_mcp_and_orchestrator_record_and_gate_parity() {
         .arg(&launcher)
         .output()
         .unwrap();
-    assert_exit(&migrate_output, 0);
+    check_exit(&migrate_output, 0);
     let migrate_json = parse_strict(std::str::from_utf8(&migrate_output.stdout).unwrap()).unwrap();
     assert_eq!(migrate_json["units"][0]["gate"]["passed"], true);
     let orch_confidence = orch_fixture.ata_json(&["confidence", "inc"], 0);

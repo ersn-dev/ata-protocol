@@ -6,9 +6,10 @@ use std::{
     fs,
     io::Write as _,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Command, Stdio},
 };
 
+use ata_testkit::cli::{check_exit, read_json};
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::{
     json::{parse_strict, serde_json::Value},
@@ -63,21 +64,6 @@ impl Fixture {
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         fs::write(target, source).unwrap();
     }
-}
-
-fn check_exit(output: &Output, expected: i32) {
-    assert_eq!(
-        output.status.code(),
-        Some(expected),
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn read_json(bytes: &[u8]) -> Value {
-    let text = std::str::from_utf8(bytes).unwrap();
-    parse_strict(text.trim()).unwrap_or_else(|err| panic!("invalid JSON: {err}\n{text}"))
 }
 
 #[test]
