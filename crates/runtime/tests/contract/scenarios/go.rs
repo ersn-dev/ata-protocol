@@ -10,11 +10,13 @@ use std::{
 use ata_host::{MANIFEST_FILE, Tool, ToolSession};
 use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource};
 use ata_types::{
-    api::{RecordRequest, UnitRequest},
+    api::RecordRequest,
     compare::{ComparisonSource, Status},
     json::{canonical_json, parse_strict, serde_json::json},
     sides::{OriginalSide as _, TargetSide as _},
 };
+
+use crate::{checkout, copy_files, unit};
 
 const GO_TOOL: &str = "textkit-go";
 const PYO3_TOOL: &str = "textkit-pyo3";
@@ -25,21 +27,6 @@ const SLUGIFY_MUTANT: &str = "mutant_m01";
 const WRONG_ERROR_KIND_MUTANT: &str = "mutant_wrong_err_kind";
 /// Pool rows kept per function, in pool order.
 const ROWS_PER_FUNCTION: usize = 12;
-
-fn checkout() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn unit(id: &str) -> UnitRequest {
-    UnitRequest { unit: id.into() }
-}
-
-fn copy_files(source: &Path, dest: &Path, files: &[&str]) {
-    fs::create_dir_all(dest).unwrap();
-    for file in files {
-        fs::copy(source.join(file), dest.join(file)).unwrap();
-    }
-}
 
 fn copy_tree(source: &Path, dest: &Path) {
     fs::create_dir_all(dest).unwrap();

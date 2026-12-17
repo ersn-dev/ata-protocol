@@ -19,6 +19,8 @@ use ata_types::{
     state::GateEvent,
 };
 
+use crate::checkout;
+
 const TOOL: &str = "calc";
 const TARGET: &str = "python";
 const UNITS: [&str; 2] = ["calc", "calc-extra"];
@@ -31,10 +33,6 @@ struct Fixture {
     tools: PathBuf,
     key: PathBuf,
     _temp: tempfile::TempDir,
-}
-
-fn checkout() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// Copy a directory tree without Python caches, tests, or the repository's `vendor` links.

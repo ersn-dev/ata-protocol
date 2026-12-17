@@ -1,3 +1,6 @@
+//! Pinned tool snapshots: materializing the session's active snapshot into a private
+//! temporary directory that is removed on drop.
+
 use std::{
     env,
     fmt::Write as _,
@@ -6,9 +9,10 @@ use std::{
 };
 
 use ata_host::MANIFEST_FILE;
+use ata_store_fs::FsStore;
 use ata_types::{
     api::{ApiError, ErrorCode},
-    state::{StoreTransaction, ToolSnapshot},
+    state::{Event, Store, StoreTransaction, ToolSnapshot},
 };
 
 /// A materialized tool snapshot on disk, removed automatically when dropped.
@@ -95,6 +99,45 @@ impl Drop for MaterializedTool {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+pub(crate) fn materialize_active_snapshot(
+    store: &FsStore,
+) -> Result<(MaterializedTool, PathBuf), ApiError> {
+    let mut tx = store.lock()?;
+    let history = tx.history()?;
+    let snapshot_digest = history
+        .events
+        .iter()
+        .rev()
+        .find_map(|line| match &line.event {
+            Event::Snapshot(ev) if history.trusts(line.seq) => Some(ev.snapshot_digest.clone()),
+            _ => None,
+        })
+        .or_else(|| {
+            history
+                .events
+                .iter()
+                .rev()
+                .find_map(|line| match &line.event {
+                    Event::Snapshot(ev) => Some(ev.snapshot_digest.clone()),
+                    _ => None,
+                })
+        })
+        .ok_or_else(|| ApiError {
+            code: ErrorCode::InvalidStateFile,
+            message: "snapshotted session has no snapshot event in history".into(),
+        })?;
+    let descriptor_text = tx
+        .object(snapshot_digest.clone())?
+        .ok_or_else(|| ApiError {
+            code: ErrorCode::InvalidStateFile,
+            message: format!("tool snapshot descriptor {snapshot_digest} is missing"),
+        })?;
+    let descriptor: ToolSnapshot = descriptor_text.parse()?;
+    let materialized = MaterializedTool::materialize(tx.as_ref(), &descriptor)?;
+    let manifest_path = materialized.manifest_path();
+    Ok((materialized, manifest_path))
 }
 
 fn max_parent_depth(snapshot: &ToolSnapshot) -> usize {
