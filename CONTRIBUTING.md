@@ -104,6 +104,38 @@ GitHub's e-mail settings), set with `git config user.email`. GitHub links a comm
 account has verified its e-mail, so another address can credit another account, and every
 commit, its sign-off included, publishes the address.
 
+## ATA Rust Module & Test Standard
+
+Layout rules for Rust crates under `crates/`. Sizes are soft guidance, not hard limits.
+
+### Modules
+
+- **No `mod.rs`.** A module with children is `gate.rs` plus a `gate/` folder holding `gate/part.rs`.
+- **No single-file folders under `src/`.** Open a folder only for 2–3 or more real sibling parts.
+- **Crate map.** Every `lib.rs` and `main.rs` starts with a 5–10 line `//!` crate map: what the
+  crate is, then one line per module.
+- **Module header.** Every other module starts with a one-sentence `//!` stating its single
+  responsibility (1–2 lines).
+- **Size.** One clear responsibility per file is the rule. A file beyond roughly 800–1000 lines is
+  a split candidate; a file under roughly 150 lines may be a micro file that belongs in its owner.
+  Check, do not mechanically split or merge.
+
+### Tests
+
+- **Private unit tests** (roughly under 250 lines) stay inline at the bottom of the file as
+  `#[cfg(test)] mod tests { … }`. Never a separate `src/**/tests.rs`. A larger suite that uses
+  only the public API goes to `tests/`.
+- **`tests/conformance/main.rs`** (plus sibling files declared as `mod x;`): spec, schema and
+  mathematical conformance against vectors.
+- **`tests/contract/main.rs`** (plus siblings): the crate's behavior contract, with files mapping
+  1:1 to `src/` modules. Shared helpers live in `main.rs` or a `support` sibling.
+- **`e2e`**: end-to-end flows across crates, binaries, the CLI and MCP.
+
+### Single entry
+
+`cli` and `mcp` never copy business logic; they wrap `ata_runtime::Runtime` methods, so both
+front ends behave identically.
+
 ## Pull requests
 
 Fill in the template: what was verified and what was not. A spec or architecture change needs an
