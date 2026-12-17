@@ -1,3 +1,5 @@
+//! `ata migrate`: drive an external coding agent through bounded migration attempts via the orchestrator.
+
 use std::{collections::BTreeMap, env, ffi::OsString, num::NonZeroU32, path::PathBuf};
 
 use ata_orchestrator::{
@@ -9,9 +11,9 @@ use ata_types::{
     json::serde_json::{Value, json},
 };
 
-use super::{Output, canonical, show_comparison, show_gate};
+use crate::output::{Output, canonical, show_comparison, show_gate};
 
-pub(super) fn run(
+pub(crate) fn run(
     project: PathBuf,
     authority: Option<PathBuf>,
     unit: Option<String>,

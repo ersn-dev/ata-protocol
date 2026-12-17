@@ -1,3 +1,5 @@
+//! Clap definitions of every `ata` subcommand, flag and long-help text.
+
 use std::{ffi::OsString, num::NonZeroU32, path::PathBuf};
 
 use clap::{ArgGroup, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -304,10 +306,10 @@ pub(crate) enum Command {
     },
     /// Run a default tool operation (host command; reads the request on stdin).
     #[command(subcommand, hide = true)]
-    Operation(crate::operation::Operation),
+    Operation(crate::commands::operation::Operation),
     /// Author scenario pools.
     #[command(subcommand)]
-    Scenarios(crate::scenarios::Scenarios),
+    Scenarios(crate::commands::scenarios::Scenarios),
     /// Run a shipped driver for a tool manifest (`["ata", "driver", <name>]`) on stdin/stdout.
     #[command(hide = true)]
     Driver {
@@ -318,6 +320,6 @@ pub(crate) enum Command {
     #[command(hide = true)]
     Fuzzer {
         #[command(subcommand)]
-        name: crate::fuzzer::Name,
+        name: crate::commands::fuzzer::Name,
     },
 }
