@@ -219,7 +219,8 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
     // be exercised directly without mutating the parent test process's global environment.
     const DECIDE: &str = "ATA_CLI_TEST_DECIDE_PROPOSAL";
     if let Ok(proposal) = env::var(DECIDE) {
-        let mut runtime = ata_runtime::open(PathBuf::from(".")).unwrap();
+        let mut runtime =
+            ata_runtime::open(PathBuf::from("."), ata_runtime::RuntimeConfig::from_env()).unwrap();
         let api = runtime.api();
         let reviewed = api
             .proposal(ProposalRequest {

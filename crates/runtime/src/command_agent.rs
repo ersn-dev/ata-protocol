@@ -1,3 +1,5 @@
+//! Command agent: runs an agent launcher argv from the project root under a deadline.
+
 use std::{
     ffi::OsString,
     io::{self, Read, Write},

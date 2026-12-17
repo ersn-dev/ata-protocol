@@ -57,8 +57,9 @@ fn setup_project() -> (
         allow_direct: false,
         key_dir: None,
         authority_dir: Some(authority.path().to_path_buf()),
+        separate: false,
     };
-    ata_runtime::init_with_config(
+    ata_runtime::Runtime::init(
         project.path().to_path_buf(),
         InitOptions {
             tool: ToolSource::Installed("inc-fixture".into()),
@@ -76,8 +77,7 @@ fn setup_project() -> (
 #[test]
 fn agent_runtime_record_and_gate_achieves_independent_verdict_yes() {
     let (project, _tools, _auth, config) = setup_project();
-    let mut agent =
-        ata_runtime::open_agent_with_config(project.path().to_path_buf(), config).unwrap();
+    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config).unwrap();
 
     agent.agent_discover().unwrap();
     let rec = agent.agent_record(RecordRequest { units: None }).unwrap();
@@ -116,7 +116,7 @@ fn agent_runtime_record_and_gate_achieves_independent_verdict_yes() {
 #[test]
 fn guarded_kernel_record_and_gate_achieves_independent_verdict_yes() {
     let (project, _tools, _auth, config) = setup_project();
-    let runtime = ata_runtime::open_with_config(project.path().to_path_buf(), config).unwrap();
+    let runtime = ata_runtime::open(project.path().to_path_buf(), config).unwrap();
     let mut api = runtime.into_api();
 
     api.discover().unwrap();
@@ -152,8 +152,7 @@ fn guarded_kernel_record_and_gate_achieves_independent_verdict_yes() {
 #[test]
 fn agent_runtime_copy_scan_failure_returns_safe_handoff_without_leaking_paths() {
     let (project, _tools, _auth, config) = setup_project();
-    let mut agent =
-        ata_runtime::open_agent_with_config(project.path().to_path_buf(), config).unwrap();
+    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config).unwrap();
 
     agent.agent_discover().unwrap();
     agent.agent_record(RecordRequest { units: None }).unwrap();
@@ -207,8 +206,7 @@ fn agent_runtime_copy_scan_failure_returns_safe_handoff_without_leaking_paths() 
 #[test]
 fn agent_runtime_exhausted_sealed_pool_and_stale_revision_return_human_handoffs() {
     let (project, _tools, _auth, config) = setup_project();
-    let mut agent =
-        ata_runtime::open_agent_with_config(project.path().to_path_buf(), config.clone()).unwrap();
+    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config.clone()).unwrap();
     agent.agent_discover().unwrap();
     agent.agent_record(RecordRequest { units: None }).unwrap();
 
@@ -220,8 +218,7 @@ fn agent_runtime_exhausted_sealed_pool_and_stale_revision_return_human_handoffs(
     .unwrap();
 
     // 1. Approve a policy requiring more sealed scenarios than the auto-sealed pool contains.
-    let mut user_rt =
-        ata_runtime::open_with_config(project.path().to_path_buf(), config.clone()).unwrap();
+    let mut user_rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
     let policy_text = canonical_json(&json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "inc",
@@ -301,8 +298,7 @@ fn agent_runtime_exhausted_sealed_pool_and_stale_revision_return_human_handoffs(
 #[test]
 fn agent_runtime_record_auto_discovers_and_enforces_review_required_on_staged_gate() {
     let (project, _tools, _auth, config) = setup_project();
-    let mut agent =
-        ata_runtime::open_agent_with_config(project.path().to_path_buf(), config.clone()).unwrap();
+    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config.clone()).unwrap();
 
     // Auto-discover + record + auto-seal directly after init without prior agent_discover.
     let rec = agent.agent_record(RecordRequest { units: None }).unwrap();
@@ -317,8 +313,7 @@ fn agent_runtime_record_auto_discovers_and_enforces_review_required_on_staged_ga
     .unwrap();
 
     // Create a pending proposal so the unit enters review.
-    let mut user_rt =
-        ata_runtime::open_with_config(project.path().to_path_buf(), config.clone()).unwrap();
+    let mut user_rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
     let policy_text = canonical_json(&json!({
         "schema": "urn:ata-protocol:schema:policy:1",
         "unit": "inc",
@@ -357,7 +352,7 @@ fn agent_runtime_record_auto_discovers_and_enforces_review_required_on_staged_ga
     assert_eq!(rec_err.code, ErrorCode::ReviewRequired);
 
     // GuardedKernel (Orchestrator) must equally enforce ReviewRequired on staged gate.
-    let mut guarded = ata_runtime::open_with_config(project.path().to_path_buf(), config)
+    let mut guarded = ata_runtime::open(project.path().to_path_buf(), config)
         .unwrap()
         .into_api();
     let guarded_err = guarded

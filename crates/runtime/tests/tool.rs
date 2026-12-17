@@ -7,9 +7,7 @@ use std::{
 };
 
 use ata_host::{MANIFEST_FILE, Tool, ToolSession, ToolTarget};
-use ata_runtime::{
-    InitOptions, Runtime, RuntimeConfig, ToolSource, context, init_with_config, open_with_config,
-};
+use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, context, open};
 use ata_types::{
     api::{
         AgentUnitState, ApiError, DecideRequest, ErrorCode, ProposalRequest,
@@ -134,11 +132,12 @@ print(json.dumps({'ok': {'artifacts': {
             allow_direct: false,
             key_dir: Some(self.key.clone()),
             authority_dir: None,
+            separate: false,
         }
     }
 
     fn init(&self, target: Option<&str>) -> Result<Runtime, ApiError> {
-        init_with_config(
+        Runtime::init(
             self.root.clone(),
             InitOptions {
                 tool: ToolSource::Installed(TOOL.into()),
@@ -152,7 +151,7 @@ print(json.dumps({'ok': {'artifacts': {
     }
 
     fn open(&self) -> Runtime {
-        open_with_config(self.root.clone(), self.config()).unwrap()
+        open(self.root.clone(), self.config()).unwrap()
     }
 
     fn runtime(&self) -> Runtime {
@@ -416,7 +415,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
         vec![earlier, direct_tool.clone()],
         vec![named, direct_tool.clone()],
     ] {
-        let Err(err) = init_with_config(
+        let Err(err) = Runtime::init(
             fixture.root.clone(),
             options.clone(),
             RuntimeConfig {
@@ -424,6 +423,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
                 allow_direct: true,
                 key_dir: Some(fixture.key.clone()),
                 authority_dir: None,
+                separate: false,
             },
         ) else {
             panic!("a later tool overrode the first named manifest");
@@ -431,7 +431,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
         assert!(err.message.contains("missing"), "{}", err.message);
     }
     assert!(
-        init_with_config(
+        Runtime::init(
             fixture.root.clone(),
             options.clone(),
             RuntimeConfig {
@@ -439,12 +439,13 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
                 allow_direct: false,
                 key_dir: Some(fixture.key.clone()),
                 authority_dir: None,
+                separate: false,
             },
         )
         .is_err()
     );
     assert!(
-        init_with_config(
+        Runtime::init(
             fixture.root.clone(),
             options,
             RuntimeConfig {
@@ -452,6 +453,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
                 allow_direct: true,
                 key_dir: Some(fixture.key.clone()),
                 authority_dir: None,
+                separate: false,
             },
         )
         .is_ok()
@@ -951,7 +953,7 @@ fn failed_init_does_not_create_state_directory() {
     assert!(!fixture.root.join(".ata").exists());
 
     assert_eq!(
-        init_with_config(
+        Runtime::init(
             fixture.root.clone(),
             InitOptions {
                 tool: ToolSource::Installed(TOOL.into()),
@@ -970,7 +972,7 @@ fn failed_init_does_not_create_state_directory() {
     assert!(!fixture.root.join(".ata").exists());
 
     assert_eq!(
-        init_with_config(
+        Runtime::init(
             fixture.root.clone(),
             InitOptions {
                 tool: ToolSource::Installed("missing-tool".into()),

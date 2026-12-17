@@ -12,7 +12,7 @@ use std::{
     process::ExitCode,
 };
 
-use ata_runtime::{InitOptions, SourceDefaults, ToolSource, response};
+use ata_runtime::{InitOptions, Runtime, RuntimeConfig, SourceDefaults, ToolSource, response};
 use ata_types::{
     api::{
         ApiError, BaselineResponse, CompareResponse, DecideRequest, ErrorCode, GateEnvironment,
@@ -75,7 +75,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     ));
                 }
             };
-            let runtime = ata_runtime::init_with_authority(
+            let runtime = Runtime::init(
                 project,
                 InitOptions {
                     tool: tool_source,
@@ -84,7 +84,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     workspace,
                     snapshot: !no_snapshot,
                 },
-                authority,
+                RuntimeConfig::from_env().with_authority(authority),
             )?;
             let accepted = runtime.accepted_source_defaults();
             let checkers = runtime.default_checkers()?;
@@ -109,7 +109,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Snapshot => {
-            let response = ata_runtime::replace_snapshot(project)?;
+            let response = Runtime::replace_snapshot(project, RuntimeConfig::from_env())?;
             output.emit(
                 || response::snapshot(&response),
                 || {
@@ -121,9 +121,10 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Discover => {
-            let response = ata_runtime::open_with_authority(project, authority)?
-                .api()
-                .discover()?;
+            let response =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
+                    .api()
+                    .discover()?;
             output.emit(
                 || response::discover(&response),
                 || {
@@ -140,7 +141,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             seal_count,
             no_seal,
         } => {
-            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let mut runtime =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
             let units = (!units.is_empty()).then_some(units);
             let effective_seal_count = if no_seal { 0 } else { seal_count };
             let run = runtime.record_with_options(
@@ -201,7 +203,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         }
         Command::Seal { units, count, seed } => {
             let explicit_single = units.len() == 1;
-            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let mut runtime =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
             let resolved = resolve_units(&mut runtime, units)?;
             let mut reports = Vec::with_capacity(resolved.len());
             for unit in resolved {
@@ -243,9 +246,12 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         }
         Command::Show { target } => match target {
             ShowCommand::Baseline { unit } => {
-                let set = ata_runtime::open_with_authority(project, authority)?
-                    .api()
-                    .baseline(UnitRequest { unit })?;
+                let set = ata_runtime::open(
+                    project,
+                    RuntimeConfig::from_env().with_authority(authority),
+                )?
+                .api()
+                .baseline(UnitRequest { unit })?;
                 let baseline_response = BaselineResponse::from(&set);
                 output.emit(
                     || response::baseline(&baseline_response),
@@ -265,9 +271,12 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 );
             }
             ShowCommand::Files { unit } => {
-                let response = ata_runtime::open_with_authority(project, authority)?
-                    .api()
-                    .files(UnitRequest { unit })?;
+                let response = ata_runtime::open(
+                    project,
+                    RuntimeConfig::from_env().with_authority(authority),
+                )?
+                .api()
+                .files(UnitRequest { unit })?;
                 output.emit(
                     || response::files(&response),
                     || {
@@ -279,7 +288,11 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 );
             }
             ShowCommand::Checkers => {
-                let checkers = ata_runtime::open_with_authority(project, authority)?.checkers()?;
+                let checkers = ata_runtime::open(
+                    project,
+                    RuntimeConfig::from_env().with_authority(authority),
+                )?
+                .checkers()?;
                 output.emit(
                     || response::checkers(&checkers),
                     || {
@@ -297,8 +310,11 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 );
             }
             ShowCommand::Context { unit } => {
-                let envelope = ata_runtime::open_with_authority(project, authority)?
-                    .context(UnitRequest { unit })?;
+                let envelope = ata_runtime::open(
+                    project,
+                    RuntimeConfig::from_env().with_authority(authority),
+                )?
+                .context(UnitRequest { unit })?;
                 if json {
                     println!("{}", canonical(envelope));
                 } else {
@@ -306,9 +322,12 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 }
             }
             ShowCommand::Proposal { proposal } => {
-                let response = ata_runtime::open_with_authority(project, authority)?
-                    .api()
-                    .proposal(ProposalRequest { proposal })?;
+                let response = ata_runtime::open(
+                    project,
+                    RuntimeConfig::from_env().with_authority(authority),
+                )?
+                .api()
+                .proposal(ProposalRequest { proposal })?;
                 output.emit(
                     || response::proposal(&response),
                     || {
@@ -324,7 +343,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         },
         Command::Compare { units } => {
             let explicit_single = units.len() == 1;
-            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let mut runtime =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
             let resolved = resolve_units(&mut runtime, units)?;
             let mut results = Vec::with_capacity(resolved.len());
             for unit in resolved {
@@ -378,7 +398,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
                     })?;
-                    ata_runtime::open_with_authority(project, authority)?
+                    ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
                         .api()
                         .propose_contract(ProposeContractRequest {
                             unit,
@@ -391,7 +411,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
                     })?;
-                    ata_runtime::open_with_authority(project, authority)?
+                    ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
                         .api()
                         .propose_policy(ProposePolicyRequest {
                             unit,
@@ -428,7 +448,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     "decide requires interactive stdin and stderr terminals",
                 ));
             }
-            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let mut runtime =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
             let (response, reviewed_proposal) =
                 decide(runtime.api(), proposal, approve, &input, &mut prompt.lock())?;
             output.emit(
@@ -472,9 +493,10 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             if confirmation.trim_end_matches(['\r', '\n']) != "recover" {
                 return Err(invalid_request("not confirmed; nothing recorded"));
             }
-            let response = ata_runtime::open_with_authority(project, authority)?
-                .api()
-                .recover()?;
+            let response =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
+                    .api()
+                    .recover()?;
             output.emit(
                 || response::recover(&response),
                 || {
@@ -485,7 +507,8 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         }
         Command::Reproduce { units } => {
             let explicit_single = units.len() == 1;
-            let mut runtime = ata_runtime::open_with_authority(project, authority)?;
+            let mut runtime =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
             let resolved = resolve_units(&mut runtime, units)?;
             let mut responses = Vec::with_capacity(resolved.len());
             for unit in resolved {
@@ -529,11 +552,20 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             };
             let (mut runtime, gate_env) = match env {
                 GateEnvArg::Local => (
-                    ata_runtime::open_with_authority(project, authority)?,
+                    ata_runtime::open(
+                        project,
+                        RuntimeConfig::from_env().with_authority(authority),
+                    )?,
                     GateEnvironment::Local,
                 ),
                 GateEnvArg::Separate => (
-                    ata_runtime::open_separate_with_authority(project, authority)?,
+                    ata_runtime::open(
+                        project,
+                        RuntimeConfig {
+                            separate: true,
+                            ..RuntimeConfig::from_env().with_authority(authority)
+                        },
+                    )?,
                     GateEnvironment::Separate,
                 ),
             };
@@ -586,9 +618,10 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             return Ok(responses.iter().all(|response| response.event.passed));
         }
         Command::Status { unit } => {
-            let response = ata_runtime::open_with_authority(project, authority)?
-                .api()
-                .status(StatusRequest { unit })?;
+            let response =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
+                    .api()
+                    .status(StatusRequest { unit })?;
             output.emit(
                 || response::status(&response),
                 || {
@@ -622,9 +655,10 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             );
         }
         Command::Confidence { unit } => {
-            let response = ata_runtime::open_with_authority(project, authority)?
-                .api()
-                .confidence(ConfidenceRequest { unit })?;
+            let response =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
+                    .api()
+                    .confidence(ConfidenceRequest { unit })?;
             output.emit(
                 || response::confidence(&response),
                 || show_confidence(&response),

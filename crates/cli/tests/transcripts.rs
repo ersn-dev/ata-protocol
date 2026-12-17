@@ -136,7 +136,8 @@ fn transcript_runtime_decision() {
         return;
     };
     let path = env::var_os("ATA_TRANSCRIPT_RESULT").unwrap();
-    let mut runtime = ata_runtime::open(PathBuf::from(".")).unwrap();
+    let mut runtime =
+        ata_runtime::open(PathBuf::from("."), ata_runtime::RuntimeConfig::from_env()).unwrap();
     let api = runtime.api();
     if env::var_os("ATA_TRANSCRIPT_RECOVER").is_some() {
         let recovered = api.recover().unwrap();

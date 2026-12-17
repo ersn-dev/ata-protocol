@@ -180,7 +180,7 @@ fn init_via_user_channel(project: &Path, tool: &Path, data_home: &Path) {
 fn migrates_through_proposal_but_never_approves_it() {
     // Only the isolated child re-exec reads environment overrides to initialize via the user channel.
     if let Some(project) = env::var_os(INIT_PROJECT_ENV) {
-        ata_runtime::init(
+        ata_runtime::Runtime::init(
             PathBuf::from(project),
             ata_runtime::InitOptions {
                 tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
@@ -189,6 +189,7 @@ fn migrates_through_proposal_but_never_approves_it() {
                 workspace: "migrated".into(),
                 snapshot: true,
             },
+            ata_runtime::RuntimeConfig::from_env(),
         )
         .unwrap();
         return;
@@ -689,7 +690,7 @@ def inc(n):
     let authority = tempfile::tempdir().unwrap();
 
     // Set up project via runtime (local user channel) with hidden_count: 1 and gate it.
-    let mut rt = ata_runtime::init_with_config(
+    let mut rt = ata_runtime::Runtime::init(
         project.path().to_path_buf(),
         ata_runtime::InitOptions {
             tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
@@ -703,6 +704,7 @@ def inc(n):
             allow_direct: false,
             key_dir: None,
             authority_dir: Some(authority.path().to_path_buf()),
+            separate: false,
         },
     )
     .unwrap();
@@ -828,7 +830,7 @@ def inc(x):
     );
 
     // 2. Initialize via user channel, then discover, record (auto-seals), and gate via MCP.
-    ata_runtime::init_with_config(
+    ata_runtime::Runtime::init(
         project.path().to_path_buf(),
         ata_runtime::InitOptions {
             tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
@@ -842,6 +844,7 @@ def inc(x):
             allow_direct: false,
             key_dir: None,
             authority_dir: Some(authority.path().to_path_buf()),
+            separate: false,
         },
     )
     .unwrap();
@@ -859,13 +862,14 @@ def inc(x):
     assert_eq!(conf["units"][0]["ran_independently"], "yes");
 
     // 3. Hidden arm failure returns safe generic reason with zero hidden details.
-    let mut user_rt = ata_runtime::open_with_config(
+    let mut user_rt = ata_runtime::open(
         project.path().to_path_buf(),
         ata_runtime::RuntimeConfig {
             tool_roots: vec![config_dir.path().to_path_buf()],
             allow_direct: false,
             key_dir: None,
             authority_dir: Some(authority.path().to_path_buf()),
+            separate: false,
         },
     )
     .unwrap();

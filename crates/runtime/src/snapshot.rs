@@ -1,3 +1,5 @@
+//! Tool snapshots: materialize the active snapshot, load its tool, and replace it.
+
 use std::{
     env,
     fmt::Write as _,
@@ -5,10 +7,18 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use ata_host::MANIFEST_FILE;
+use ata_host::{MANIFEST_FILE, Tool};
+use ata_store_fs::FsStore;
 use ata_types::{
-    api::{ApiError, ErrorCode},
-    state::{StoreTransaction, ToolSnapshot},
+    api::{ApiError, ErrorCode, SnapshotCommit, SnapshotRequest, SnapshotResponse},
+    json::digest,
+    state::{Event, Session, Store, StoreTransaction, ToolSnapshot},
+};
+
+use crate::{
+    RuntimeConfig,
+    open::{open, project_root, store_for},
+    tool::{load_live_tool, side_error},
 };
 
 /// A materialized tool snapshot on disk, removed automatically when dropped.
@@ -141,4 +151,110 @@ fn invalid_state(message: String) -> ApiError {
         code: ErrorCode::InvalidStateFile,
         message,
     }
+}
+
+pub(crate) fn load_snapshotted_tool(
+    store: &FsStore,
+    session: &Session,
+) -> Result<(Tool, MaterializedTool), ApiError> {
+    let (materialized, manifest_path) = materialize_active_snapshot(store)?;
+    let tool = match &session.tool {
+        Some(name) => Tool::load(manifest_path, name.clone(), Some(&session.target)),
+        None => Tool::load_manifest(manifest_path, Some(&session.target)),
+    }
+    .map_err(|err| side_error(session.tool_reference(), Some(&session.target), err))?;
+    Ok((tool, materialized))
+}
+
+fn materialize_active_snapshot(store: &FsStore) -> Result<(MaterializedTool, PathBuf), ApiError> {
+    let mut tx = store.lock()?;
+    let history = tx.history()?;
+    let snapshot_digest = history
+        .events
+        .iter()
+        .rev()
+        .find_map(|line| match &line.event {
+            Event::Snapshot(ev) if history.trusts(line.seq) => Some(ev.snapshot_digest.clone()),
+            _ => None,
+        })
+        .or_else(|| {
+            history
+                .events
+                .iter()
+                .rev()
+                .find_map(|line| match &line.event {
+                    Event::Snapshot(ev) => Some(ev.snapshot_digest.clone()),
+                    _ => None,
+                })
+        })
+        .ok_or_else(|| ApiError {
+            code: ErrorCode::InvalidStateFile,
+            message: "snapshotted session has no snapshot event in history".into(),
+        })?;
+    let descriptor_text = tx
+        .object(snapshot_digest.clone())?
+        .ok_or_else(|| ApiError {
+            code: ErrorCode::InvalidStateFile,
+            message: format!("tool snapshot descriptor {snapshot_digest} is missing"),
+        })?;
+    let descriptor: ToolSnapshot = descriptor_text.parse()?;
+    let materialized = MaterializedTool::materialize(tx.as_ref(), &descriptor)?;
+    let manifest_path = materialized.manifest_path();
+    Ok((materialized, manifest_path))
+}
+
+/// Replace the session's pinned tool snapshot from the current live manifest and bound files
+/// using explicit configuration.
+///
+/// Local user channel only; refuses sessions initialized with `--no-snapshot`.
+pub(crate) fn replace_snapshot(
+    project: PathBuf,
+    config: RuntimeConfig,
+) -> Result<SnapshotResponse, ApiError> {
+    let root = project_root(project.clone())?;
+    let store = store_for(root.clone(), &config);
+    let session = store.peek_session()?.ok_or_else(|| ApiError {
+        code: ErrorCode::NoSession,
+        message: "initialize a session first".into(),
+    })?;
+    if !session.is_snapshotted() {
+        return Err(ApiError {
+            code: ErrorCode::InvalidRequest,
+            message:
+                "session was initialized with --no-snapshot; snapshot replacement is not applicable"
+                    .into(),
+        });
+    }
+    let live_tool = load_live_tool(&root, &session, &config)?;
+    if let Some(source) = &session.source {
+        if !live_tool.has_source(source) {
+            return Err(ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: format!(
+                    "pinned source {source:?} is no longer declared by tool {:?}",
+                    live_tool.name()
+                ),
+            });
+        }
+        if !live_tool.accepts_source(source) {
+            return Err(ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: format!(
+                    "target {:?} no longer accepts pinned source {source:?}",
+                    session.target
+                ),
+            });
+        }
+    }
+    let (snap, objects) = live_tool
+        .capture_snapshot()
+        .map_err(|err| side_error(session.tool_reference(), Some(&session.target), err))?;
+    let snapshot_digest = digest(snap.to_canonical());
+    let mut runtime = open(project, config)?;
+    runtime.api().replace_snapshot(SnapshotRequest {
+        commit: SnapshotCommit {
+            snapshot_digest,
+            objects,
+        },
+    })
 }

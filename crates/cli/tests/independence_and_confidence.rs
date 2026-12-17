@@ -126,13 +126,14 @@ impl Harness {
     }
 
     fn approve_policy(&self, auth: &str, policy: &Value) {
-        let mut rt = ata_runtime::open_with_config(
+        let mut rt = ata_runtime::open(
             self.root().to_path_buf(),
             ata_runtime::RuntimeConfig {
                 tool_roots: vec![self.tool_dir.parent().unwrap().to_path_buf()],
                 allow_direct: false,
                 key_dir: None,
                 authority_dir: Some(PathBuf::from(auth)),
+                separate: false,
             },
         )
         .unwrap();
