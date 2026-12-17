@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 use ata_types::json::{parse_strict, serde_json::json};
 
 fn validator() -> jsonschema::Validator {
-    let schema = parse_strict(include_str!("../../../schemas/manifest.schema.json")).unwrap();
+    let schema = parse_strict(include_str!("../../../../schemas/manifest.schema.json")).unwrap();
     jsonschema::options().build(&schema).unwrap()
 }
 

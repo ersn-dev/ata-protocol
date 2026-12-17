@@ -1,3 +1,5 @@
+//! Stepwise exchange tests against scripted driver processes.
+
 use std::{fs, process::Stdio, time::Duration};
 
 use ata_types::json::serde_json::json;

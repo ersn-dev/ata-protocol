@@ -1,3 +1,6 @@
+//! The driver session: launches a tool driver over the line protocol, negotiates
+//! `initialize` and hands the connection to the `batch` or `sequence` exchange.
+
 use std::{
     io::{self, BufRead, BufReader, BufWriter, Write},
     path::Path,
