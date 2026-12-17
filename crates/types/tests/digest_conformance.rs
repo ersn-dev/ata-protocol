@@ -1,9 +1,9 @@
 //! Canonical digest vectors for typed boundaries (ADR-015, ADR-016, ADR-020 and ADR-021).
 
 use ata_types::contract::Contract;
+use ata_types::json::DecodeError;
 use ata_types::json::{canonical_json, digest, parse_strict};
 use ata_types::scenario::{PointObservation, Scenario};
-use ata_types::value::DecodeError;
 
 fn canonical(format: &str, input: &str) -> Result<(String, String), DecodeError> {
     let json = parse_strict(input)?;

@@ -90,7 +90,7 @@ fn idl_keeps_exact_width_and_ordered_positional_types() {
 
 #[test]
 fn idl_accepts_recursive_types_at_the_depth_floor() {
-    let depth = ata_types::value::MAX_DEPTH - 4;
+    let depth = ata_types::json::MAX_DEPTH - 4;
     let text = format!(
         r#"{{"schema":"urn:ata-protocol:schema:idl:0","units":[{{"id":"f","kind":"function","params":[],"returns":{}{{"type":"null"}}{}}}]}}"#,
         r#"{"type":"list","items":"#.repeat(depth),

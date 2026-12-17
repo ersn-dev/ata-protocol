@@ -10,9 +10,9 @@ use std::str::FromStr;
 use serde_json::{Value as Json, json};
 
 use crate::json::{self, array, object, string};
+use crate::json::{DecodeError, error};
 use crate::scenario::fields;
 use crate::scenario::{PointObservation, Scenario};
-use crate::value::{DecodeError, error};
 
 /// Schema id of a baseline set.
 pub const SCHEMA: &str = "urn:ata-protocol:schema:baseline:1";

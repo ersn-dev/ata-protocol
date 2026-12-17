@@ -1,9 +1,9 @@
 use std::{fs, path::Path, process::Stdio};
 
 use ata_types::{
+    json::MAX_DEPTH,
     json::parse_strict,
     scenario::{Outcome, Scenario},
-    value::MAX_DEPTH,
 };
 
 use super::*;

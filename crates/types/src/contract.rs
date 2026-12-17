@@ -15,9 +15,8 @@ use crate::scenario::{
 };
 use crate::sides::is_extension_member;
 
-use crate::value::{
-    Data, DecodeError, MAX_SAFE_INT, Shape, Value, canonical_document, error, safe_uint,
-};
+use crate::json::{DecodeError, error};
+use crate::value::{Data, MAX_SAFE_INT, Shape, Value, canonical_document, safe_uint};
 
 /// Schema id of a migration contract document.
 pub const SCHEMA: &str = "urn:ata-protocol:schema:contract:1";
