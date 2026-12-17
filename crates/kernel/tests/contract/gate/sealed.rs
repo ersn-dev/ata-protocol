@@ -325,13 +325,15 @@ fn obs(scenario_id: &str, value: i64) -> PointObservation {
 
 fn schema_validators() -> (jsonschema::Validator, jsonschema::Validator) {
     let value_schema: Json =
-        serde_json::from_str(include_str!("../../../schemas/value.schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../../schemas/value.schema.json")).unwrap();
     let scenario_schema: Json =
-        serde_json::from_str(include_str!("../../../schemas/scenario.schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../../schemas/scenario.schema.json")).unwrap();
     let evidence_schema: Json =
-        serde_json::from_str(include_str!("../../../schemas/evidence.schema.json")).unwrap();
-    let batch_schema: Json =
-        serde_json::from_str(include_str!("../../../schemas/revealed-batch.schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../../schemas/evidence.schema.json")).unwrap();
+    let batch_schema: Json = serde_json::from_str(include_str!(
+        "../../../../../schemas/revealed-batch.schema.json"
+    ))
+    .unwrap();
     let registry = jsonschema::Registry::new()
         .add("urn:ata-protocol:schema:value:0", value_schema)
         .unwrap()

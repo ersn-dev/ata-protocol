@@ -1,0 +1,164 @@
+//! Hidden-partition draw for sealed gating: unbiased sampling from store randomness and the
+//! per-binding persisted partition reused by every gate and agent view.
+
+use std::collections::BTreeSet;
+
+use ata_types::api::{ApiError, ErrorCode};
+use ata_types::json::{
+    canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
+};
+use ata_types::scenario::Scenario;
+use ata_types::state::StoreTransaction;
+
+use crate::error;
+
+fn sample_index(tx: &dyn StoreTransaction, bound: usize) -> Result<usize, ApiError> {
+    if bound <= 1 {
+        return Ok(0);
+    }
+    let bound = bound as u64;
+    let limit = (u64::MAX / bound) * bound;
+    loop {
+        let bytes = tx.random_bytes(8)?;
+        let arr: [u8; 8] = bytes.try_into().map_err(|_| {
+            error(
+                ErrorCode::StorageFailure,
+                "random_bytes returned wrong length",
+            )
+        })?;
+        let value = u64::from_le_bytes(arr);
+        if value < limit {
+            return Ok((value % bound) as usize);
+        }
+    }
+}
+
+fn sample_hidden(
+    tx: &dyn StoreTransaction,
+    eligible_ids: &[String],
+    k: usize,
+) -> Result<Vec<String>, ApiError> {
+    let mut pool = eligible_ids.to_vec();
+    let n = pool.len();
+    for i in 0..k {
+        let offset = sample_index(tx, n - i)?;
+        pool.swap(i, i + offset);
+    }
+    pool.truncate(k);
+    pool.sort();
+    Ok(pool)
+}
+
+/// Distinct eligible scenario ids in canonical order.
+pub(crate) fn eligible_ids(scenarios: &[Scenario]) -> Vec<String> {
+    scenarios
+        .iter()
+        .map(|scenario| scenario.scenario_id.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Kernel-private key and binding of the hidden partition for one set of bound inputs.
+///
+/// The partition is drawn once per binding and reused by every later gate and agent view,
+/// so repeated gating cannot expose a different visible complement each time.
+fn partition_binding(
+    unit: &str,
+    policy: Option<&str>,
+    contract: Option<&str>,
+    baseline: Option<&str>,
+    eligible_ids: &[String],
+) -> (String, Json) {
+    let eligible = digest(canonical_json(&json!(eligible_ids)).expect("ids are canonicalizable"));
+    let binding = json!({
+        "unit": unit,
+        "policy": policy,
+        "contract": contract,
+        "baseline": baseline,
+        "eligible": eligible,
+    });
+    let key = digest(canonical_json(&binding).expect("binding is canonicalizable"));
+    (format!("hidden-{}", &key[7..]), binding)
+}
+
+/// The persisted partition for this binding, if one was drawn; a malformed record is a state
+/// error, never a reason to draw again.
+pub(crate) fn persisted_partition(
+    tx: &dyn StoreTransaction,
+    unit: &str,
+    policy: Option<&str>,
+    contract: Option<&str>,
+    baseline: Option<&str>,
+    eligible_ids: &[String],
+    k: u64,
+) -> Result<Option<BTreeSet<String>>, ApiError> {
+    let (key, binding) = partition_binding(unit, policy, contract, baseline, eligible_ids);
+    read_partition(tx, key, &binding, eligible_ids, k)
+}
+
+fn read_partition(
+    tx: &dyn StoreTransaction,
+    key: String,
+    binding: &Json,
+    eligible_ids: &[String],
+    k: u64,
+) -> Result<Option<BTreeSet<String>>, ApiError> {
+    let Some(text) = tx.get_private(key)? else {
+        return Ok(None);
+    };
+    let malformed = || {
+        error(
+            ErrorCode::InvalidStateFile,
+            "invalid hidden partition record",
+        )
+    };
+    let record = parse_strict(&text).map_err(|_| malformed())?;
+    if record.get("binding") != Some(binding) {
+        return Err(malformed());
+    }
+    let ids = record
+        .get("hidden_ids")
+        .and_then(Json::as_array)
+        .ok_or_else(malformed)?;
+    let mut hidden = BTreeSet::new();
+    for id in ids {
+        let id = id.as_str().ok_or_else(malformed)?;
+        let canonical_next = hidden.last().is_none_or(|last: &String| last.as_str() < id);
+        if !canonical_next
+            || eligible_ids
+                .binary_search_by(|e| e.as_str().cmp(id))
+                .is_err()
+        {
+            return Err(malformed());
+        }
+        hidden.insert(id.to_owned());
+    }
+    if hidden.len() as u64 != k {
+        return Err(malformed());
+    }
+    Ok(Some(hidden))
+}
+
+/// Reuse the partition persisted for these bound inputs, or draw and persist it first.
+pub(super) fn hidden_partition(
+    tx: &mut dyn StoreTransaction,
+    unit: &str,
+    policy: Option<&str>,
+    contract: Option<&str>,
+    baseline: Option<&str>,
+    eligible_ids: &[String],
+    k: u64,
+) -> Result<BTreeSet<String>, ApiError> {
+    let (key, binding) = partition_binding(unit, policy, contract, baseline, eligible_ids);
+    if let Some(ids) = read_partition(tx, key.clone(), &binding, eligible_ids, k)? {
+        return Ok(ids);
+    }
+    let ids = sample_hidden(tx, eligible_ids, k as usize)?;
+    let record = json!({"binding": binding, "hidden_ids": ids});
+    tx.put_private(
+        key,
+        canonical_json(&record).expect("partition record is canonicalizable"),
+    )?;
+    Ok(ids.into_iter().collect())
+}

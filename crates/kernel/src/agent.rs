@@ -1,3 +1,6 @@
+//! Agent channel: review guards, the `AgentKernelApi` projection, and redaction of hidden
+//! data from agent-facing responses and errors.
+
 use std::collections::BTreeSet;
 
 use ata_types::api::{

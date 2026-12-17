@@ -1,3 +1,6 @@
+//! Per-call store view: one locked transaction with the session, history and ledger, plus
+//! typed object reads and the trusted/effective state lookups built on them.
+
 use std::collections::BTreeSet;
 
 use ata_types::api::{ApiError, ErrorCode, StatusRequest};

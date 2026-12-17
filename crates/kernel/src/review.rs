@@ -1,3 +1,5 @@
+//! Proposal review: builds the contract, policy and re-record reviews a user decides on.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::ApiError;
