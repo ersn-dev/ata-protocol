@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, env, ffi::OsString, num::NonZeroU32, path::Path
 use ata_orchestrator::{
     InvocationResult, McpLaunch, MigrationError, MigrationReport, Orchestrator,
 };
-use ata_runtime::{CommandAgent, response};
+use ata_runtime::{CommandAgent, RuntimeConfig, response};
 use ata_types::{
     api::{ApiError, ErrorCode},
     json::serde_json::{Value, json},
@@ -20,7 +20,7 @@ pub(super) fn run(
     agent: Vec<OsString>,
     output: &Output,
 ) -> Result<bool, ApiError> {
-    let runtime = ata_runtime::open_with_authority(project, authority)?;
+    let runtime = ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
     let workspace = runtime.session().workspace.clone();
     let agent = CommandAgent::new(
         runtime.root().to_owned(),

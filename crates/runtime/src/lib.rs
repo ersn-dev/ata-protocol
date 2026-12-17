@@ -123,6 +123,9 @@ pub struct RuntimeConfig {
     pub key_dir: Option<PathBuf>,
     /// Optional portable authority directory (`--authority` / `ATA_AUTHORITY_DIR`), keyed by `session.project_id`.
     pub authority_dir: Option<PathBuf>,
+    /// Open with the original side disabled (`--env separate`); ignored by [`Runtime::init`]
+    /// and [`Runtime::replace_snapshot`].
+    pub separate: bool,
 }
 
 impl RuntimeConfig {
@@ -135,7 +138,16 @@ impl RuntimeConfig {
             allow_direct,
             key_dir: None,
             authority_dir: None,
+            separate: false,
         }
+    }
+
+    /// Override the authority directory when `authority` is `Some` (`--authority`).
+    pub fn with_authority(mut self, authority: Option<PathBuf>) -> Self {
+        if let Some(dir) = authority {
+            self.authority_dir = Some(dir);
+        }
+        self
     }
 }
 
@@ -1097,288 +1109,201 @@ impl AgentKernelApi for AgentRuntime {
 }
 
 /// Open the project's saved session bound strictly to the agent channel.
-pub fn open_agent(project: PathBuf) -> Result<AgentRuntime, ApiError> {
-    open_agent_with_config(project, RuntimeConfig::from_env())
-}
-
-/// Open the project's saved session bound strictly to the agent channel, using an explicit
-/// local authority directory if provided (or `ATA_AUTHORITY_DIR` when set).
-pub fn open_agent_with_authority(
-    project: PathBuf,
-    authority: Option<PathBuf>,
-) -> Result<AgentRuntime, ApiError> {
-    let mut config = RuntimeConfig::from_env();
-    if let Some(dir) = authority {
-        config.authority_dir = Some(dir);
-    }
-    open_agent_with_config(project, config)
-}
-
-/// Open the project's saved session bound strictly to the agent channel using explicit configuration.
-pub fn open_agent_with_config(
-    project: PathBuf,
-    config: RuntimeConfig,
-) -> Result<AgentRuntime, ApiError> {
-    let mut runtime = open_with_config(project, config).map_err(sanitize_agent_error)?;
+pub fn open_agent(project: PathBuf, config: RuntimeConfig) -> Result<AgentRuntime, ApiError> {
+    let mut runtime = open(project, config).map_err(sanitize_agent_error)?;
     runtime.restrict_to_agent();
     Ok(AgentRuntime { runtime })
 }
 
-/// Load the tool, resolve its target, and initialize a session through the kernel.
-///
-/// `options.target` names one of the targets the tool's manifest declares; `None` selects the
-/// only declared target.
-pub fn init(project: PathBuf, options: InitOptions) -> Result<Runtime, ApiError> {
-    init_with_config(project, options, RuntimeConfig::from_env())
-}
-
-/// Load the tool, resolve its target, and initialize a session through the kernel using explicit
-/// configuration.
-pub fn init_with_config(
-    project: PathBuf,
-    options: InitOptions,
-    config: RuntimeConfig,
-) -> Result<Runtime, ApiError> {
-    if let Some(name) = options
-        .target
-        .iter()
-        .chain(&options.source)
-        .find(|name| !is_name(name))
-    {
-        return Err(ApiError {
-            code: ErrorCode::InvalidRequest,
-            message: format!("invalid source or target name {name:?}"),
-        });
-    }
-    let root = project_root(project)?;
-    let store = store_for(root.clone(), &config);
-    if store.peek_session()?.is_some() {
-        return Err(ApiError {
-            code: ErrorCode::AlreadyInitialized,
-            message: "session already exists".into(),
-        });
-    }
-    let resolved = workspace::resolve(&root, &options.workspace, ErrorCode::InvalidRequest)?;
-    let (tool_name, manifest_rel, tool_handle) = match options.tool {
-        ToolSource::Installed(name) => {
-            if !is_name(&name) {
+impl Runtime {
+    /// Load the tool, resolve its target, and initialize a session through the kernel.
+    ///
+    /// `options.target` names one of the targets the tool's manifest declares; `None` selects the
+    /// only declared target.
+    pub fn init(
+        project: PathBuf,
+        options: InitOptions,
+        config: RuntimeConfig,
+    ) -> Result<Runtime, ApiError> {
+        if let Some(name) = options
+            .target
+            .iter()
+            .chain(&options.source)
+            .find(|name| !is_name(name))
+        {
+            return Err(ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: format!("invalid source or target name {name:?}"),
+            });
+        }
+        let root = project_root(project)?;
+        let store = store_for(root.clone(), &config);
+        if store.peek_session()?.is_some() {
+            return Err(ApiError {
+                code: ErrorCode::AlreadyInitialized,
+                message: "session already exists".into(),
+            });
+        }
+        let resolved = workspace::resolve(&root, &options.workspace, ErrorCode::InvalidRequest)?;
+        let (tool_name, manifest_rel, tool_handle) = match options.tool {
+            ToolSource::Installed(name) => {
+                if !is_name(&name) {
+                    return Err(ApiError {
+                        code: ErrorCode::InvalidRequest,
+                        message: format!("invalid tool name {name:?}"),
+                    });
+                }
+                let handle = load(
+                    &name,
+                    options.target.as_deref(),
+                    &config.tool_roots,
+                    config.allow_direct,
+                )?;
+                (Some(name), None, handle)
+            }
+            ToolSource::Manifest(path) => {
+                let (abs, rel) = resolve_manifest_path(&root, &path)?;
+                let handle = Tool::load_manifest(abs, options.target.as_deref())
+                    .map_err(|err| side_error(&rel, options.target.as_deref(), err))?;
+                (None, Some(rel), handle)
+            }
+        };
+        let target = tool_handle.target_name().to_owned();
+        if let Some(source) = &options.source {
+            if !tool_handle.has_source(source) {
                 return Err(ApiError {
                     code: ErrorCode::InvalidRequest,
-                    message: format!("invalid tool name {name:?}"),
+                    message: format!(
+                        "source {source:?} is not declared by tool {:?}",
+                        tool_handle.name()
+                    ),
                 });
             }
-            let handle = load(
-                &name,
-                options.target.as_deref(),
-                &config.tool_roots,
-                config.allow_direct,
-            )?;
-            (Some(name), None, handle)
+            if !tool_handle.accepts_source(source) {
+                return Err(ApiError {
+                    code: ErrorCode::InvalidRequest,
+                    message: format!("target {target:?} does not accept source {source:?}"),
+                });
+            }
         }
-        ToolSource::Manifest(path) => {
-            let (abs, rel) = resolve_manifest_path(&root, &path)?;
-            let handle = Tool::load_manifest(abs, options.target.as_deref())
-                .map_err(|err| side_error(&rel, options.target.as_deref(), err))?;
-            (None, Some(rel), handle)
-        }
-    };
-    let target = tool_handle.target_name().to_owned();
-    if let Some(source) = &options.source {
-        if !tool_handle.has_source(source) {
-            return Err(ApiError {
-                code: ErrorCode::InvalidRequest,
-                message: format!(
-                    "source {source:?} is not declared by tool {:?}",
-                    tool_handle.name()
-                ),
-            });
-        }
-        if !tool_handle.accepts_source(source) {
-            return Err(ApiError {
-                code: ErrorCode::InvalidRequest,
-                message: format!("target {target:?} does not accept source {source:?}"),
-            });
-        }
-    }
-    let initial_snapshot = if options.snapshot {
-        let (snap, objects) = tool_handle.capture_snapshot().map_err(|err| {
-            side_error(
-                tool_name
-                    .as_deref()
-                    .or(manifest_rel.as_deref())
-                    .unwrap_or(""),
-                Some(&target),
-                err,
-            )
-        })?;
-        let snapshot_digest = digest(snap.to_canonical());
-        Some(SnapshotCommit {
-            snapshot_digest,
-            objects,
+        let initial_snapshot = if options.snapshot {
+            let (snap, objects) = tool_handle.capture_snapshot().map_err(|err| {
+                side_error(
+                    tool_name
+                        .as_deref()
+                        .or(manifest_rel.as_deref())
+                        .unwrap_or(""),
+                    Some(&target),
+                    err,
+                )
+            })?;
+            let snapshot_digest = digest(snap.to_canonical());
+            Some(SnapshotCommit {
+                snapshot_digest,
+                objects,
+            })
+        } else {
+            None
+        };
+        let mut kernel = kernel_for_tool(store, &root, &resolved, &tool_handle);
+        let session = kernel
+            .init(InitRequest {
+                tool: tool_name,
+                manifest: manifest_rel,
+                source: options.source,
+                target,
+                workspace: options.workspace,
+                snapshot: options.snapshot,
+                initial_snapshot,
+            })?
+            .session;
+        let (kernel, tool, materialized) = if session.is_snapshotted() {
+            drop(kernel);
+            let store = store_for(root.clone(), &config);
+            let (tool, materialized) = load_snapshotted_tool(&store, &session)?;
+            let kernel = kernel_for_tool(store, &root, &resolved, &tool);
+            (kernel, tool, Some(materialized))
+        } else {
+            (kernel, tool_handle, None)
+        };
+        Ok(Runtime {
+            kernel,
+            tool,
+            session,
+            root,
+            workspace: resolved,
+            config,
+            agent_channel: false,
+            _materialized: materialized,
         })
-    } else {
-        None
-    };
-    let mut kernel = kernel_for_tool(store, &root, &resolved, &tool_handle);
-    let session = kernel
-        .init(InitRequest {
-            tool: tool_name,
-            manifest: manifest_rel,
-            source: options.source,
-            target,
-            workspace: options.workspace,
-            snapshot: options.snapshot,
-            initial_snapshot,
-        })?
-        .session;
-    let (kernel, tool, materialized) = if session.is_snapshotted() {
-        drop(kernel);
+    }
+
+    /// Replace the session's pinned tool snapshot from the current live manifest and bound files.
+    ///
+    /// Local user channel only; refuses sessions initialized with `--no-snapshot`.
+    pub fn replace_snapshot(
+        project: PathBuf,
+        config: RuntimeConfig,
+    ) -> Result<SnapshotResponse, ApiError> {
+        let root = project_root(project.clone())?;
         let store = store_for(root.clone(), &config);
-        let (tool, materialized) = load_snapshotted_tool(&store, &session)?;
-        let kernel = kernel_for_tool(store, &root, &resolved, &tool);
-        (kernel, tool, Some(materialized))
-    } else {
-        (kernel, tool_handle, None)
-    };
-    Ok(Runtime {
-        kernel,
-        tool,
-        session,
-        root,
-        workspace: resolved,
-        config,
-        agent_channel: false,
-        _materialized: materialized,
-    })
-}
-
-/// Replace the session's pinned tool snapshot from the current live manifest and bound files.
-///
-/// Local user channel only; refuses sessions initialized with `--no-snapshot`.
-pub fn replace_snapshot(project: PathBuf) -> Result<SnapshotResponse, ApiError> {
-    replace_snapshot_with_config(project, RuntimeConfig::from_env())
-}
-
-/// Replace the session's pinned tool snapshot from the current live manifest and bound files
-/// using explicit configuration.
-///
-/// Local user channel only; refuses sessions initialized with `--no-snapshot`.
-pub fn replace_snapshot_with_config(
-    project: PathBuf,
-    config: RuntimeConfig,
-) -> Result<SnapshotResponse, ApiError> {
-    let root = project_root(project.clone())?;
-    let store = store_for(root.clone(), &config);
-    let session = store.peek_session()?.ok_or_else(|| ApiError {
-        code: ErrorCode::NoSession,
-        message: "initialize a session first".into(),
-    })?;
-    if !session.is_snapshotted() {
-        return Err(ApiError {
+        let session = store.peek_session()?.ok_or_else(|| ApiError {
+            code: ErrorCode::NoSession,
+            message: "initialize a session first".into(),
+        })?;
+        if !session.is_snapshotted() {
+            return Err(ApiError {
             code: ErrorCode::InvalidRequest,
             message:
                 "session was initialized with --no-snapshot; snapshot replacement is not applicable"
                     .into(),
         });
-    }
-    let live_tool = load_live_tool(&root, &session, &config)?;
-    if let Some(source) = &session.source {
-        if !live_tool.has_source(source) {
-            return Err(ApiError {
-                code: ErrorCode::InvalidRequest,
-                message: format!(
-                    "pinned source {source:?} is no longer declared by tool {:?}",
-                    live_tool.name()
-                ),
-            });
         }
-        if !live_tool.accepts_source(source) {
-            return Err(ApiError {
-                code: ErrorCode::InvalidRequest,
-                message: format!(
-                    "target {:?} no longer accepts pinned source {source:?}",
-                    session.target
-                ),
-            });
+        let live_tool = load_live_tool(&root, &session, &config)?;
+        if let Some(source) = &session.source {
+            if !live_tool.has_source(source) {
+                return Err(ApiError {
+                    code: ErrorCode::InvalidRequest,
+                    message: format!(
+                        "pinned source {source:?} is no longer declared by tool {:?}",
+                        live_tool.name()
+                    ),
+                });
+            }
+            if !live_tool.accepts_source(source) {
+                return Err(ApiError {
+                    code: ErrorCode::InvalidRequest,
+                    message: format!(
+                        "target {:?} no longer accepts pinned source {source:?}",
+                        session.target
+                    ),
+                });
+            }
         }
+        let (snap, objects) = live_tool
+            .capture_snapshot()
+            .map_err(|err| side_error(session.tool_reference(), Some(&session.target), err))?;
+        let snapshot_digest = digest(snap.to_canonical());
+        let mut runtime = open(
+            project,
+            RuntimeConfig {
+                separate: false,
+                ..config
+            },
+        )?;
+        runtime.api().replace_snapshot(SnapshotRequest {
+            commit: SnapshotCommit {
+                snapshot_digest,
+                objects,
+            },
+        })
     }
-    let (snap, objects) = live_tool
-        .capture_snapshot()
-        .map_err(|err| side_error(session.tool_reference(), Some(&session.target), err))?;
-    let snapshot_digest = digest(snap.to_canonical());
-    let mut runtime = open_with_config(project, config)?;
-    runtime.api().replace_snapshot(SnapshotRequest {
-        commit: SnapshotCommit {
-            snapshot_digest,
-            objects,
-        },
-    })
 }
 
-/// Open the project's saved session and bind its tool and target.
-pub fn open(project: PathBuf) -> Result<Runtime, ApiError> {
-    open_with_config(project, RuntimeConfig::from_env())
-}
-
-/// Load the tool, resolve its target, and initialize a session through the kernel with an
-/// optional authority directory override.
-pub fn init_with_authority(
-    project: PathBuf,
-    options: InitOptions,
-    authority: Option<PathBuf>,
-) -> Result<Runtime, ApiError> {
-    let mut config = RuntimeConfig::from_env();
-    if let Some(dir) = authority {
-        config.authority_dir = Some(dir);
-    }
-    init_with_config(project, options, config)
-}
-
-/// Open the project's saved session and bind its tool and target, with an optional authority
-/// directory override.
-pub fn open_with_authority(
-    project: PathBuf,
-    authority: Option<PathBuf>,
-) -> Result<Runtime, ApiError> {
-    let mut config = RuntimeConfig::from_env();
-    if let Some(dir) = authority {
-        config.authority_dir = Some(dir);
-    }
-    open_with_config(project, config)
-}
-
-/// Open the project's saved session and bind its tool and target using explicit configuration.
-pub fn open_with_config(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError> {
-    open_inner(project, config, false)
-}
-
-/// Open the project's saved session with the original side disabled (`--env separate`),
-/// using an optional authority directory override.
-pub fn open_separate_with_authority(
-    project: PathBuf,
-    authority: Option<PathBuf>,
-) -> Result<Runtime, ApiError> {
-    let mut config = RuntimeConfig::from_env();
-    if let Some(dir) = authority {
-        config.authority_dir = Some(dir);
-    }
-    open_separate_with_config(project, config)
-}
-
-/// Open the project's saved session with the original side disabled (`--env separate`)
-/// using explicit configuration.
-pub fn open_separate_with_config(
-    project: PathBuf,
-    config: RuntimeConfig,
-) -> Result<Runtime, ApiError> {
-    open_inner(project, config, true)
-}
-
-fn open_inner(
-    project: PathBuf,
-    config: RuntimeConfig,
-    separate: bool,
-) -> Result<Runtime, ApiError> {
+/// Open the project's saved session and bind its tool and target; `config.separate` disables
+/// the original side (`--env separate`).
+pub fn open(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError> {
+    let separate = config.separate;
     let root = project_root(project)?;
     let store = store_for(root.clone(), &config);
     let session = store.peek_session()?.ok_or_else(|| ApiError {

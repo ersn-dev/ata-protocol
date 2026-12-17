@@ -9,7 +9,7 @@ use std::{
 };
 
 use ata_host::MANIFEST_FILE;
-use ata_runtime::{InitOptions, RuntimeConfig, ToolSource, init_with_config};
+use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource};
 use ata_types::{
     api::{RecordRequest, UnitRequest},
     json::{
@@ -140,12 +140,13 @@ impl Fixture {
             allow_direct: false,
             key_dir: Some(self.key.clone()),
             authority_dir: None,
+            separate: false,
         }
     }
 
     /// Initialize, discover and record both units, then gate them.
     fn gate(&self, name: &str) -> Vec<GateEvent> {
-        let mut runtime = init_with_config(
+        let mut runtime = Runtime::init(
             self.root.clone(),
             InitOptions {
                 tool: ToolSource::Installed(name.into()),

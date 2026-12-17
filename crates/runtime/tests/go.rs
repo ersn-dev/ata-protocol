@@ -8,7 +8,7 @@ use std::{
 };
 
 use ata_host::{MANIFEST_FILE, Tool, ToolSession};
-use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, init_with_config};
+use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource};
 use ata_types::{
     api::{RecordRequest, UnitRequest},
     compare::{ComparisonSource, Status},
@@ -207,8 +207,9 @@ impl Install {
             allow_direct: false,
             key_dir: Some(self.keys.join(project)),
             authority_dir: None,
+            separate: false,
         };
-        let mut runtime = init_with_config(
+        let mut runtime = Runtime::init(
             root,
             InitOptions {
                 tool: ToolSource::Installed(tool.into()),
