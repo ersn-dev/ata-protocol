@@ -5,10 +5,11 @@ use std::str::FromStr;
 
 use serde_json::Value as Json;
 
+use crate::json::{DecodeError, error};
 use crate::json::{array, canonical_json, object, parse_strict, string};
 use crate::scenario::fields;
 use crate::sides::is_extension_member;
-use crate::value::{DecodeError, Shape, canonical_document, error, safe_uint};
+use crate::value::{Shape, canonical_document, safe_uint};
 
 /// Schema id of an IDL document.
 pub const SCHEMA: &str = "urn:ata-protocol:schema:idl:0";

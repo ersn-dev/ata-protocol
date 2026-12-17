@@ -1763,7 +1763,7 @@ fn is_digest(text: &str) -> bool {
 
 pub(super) fn record_text(
     reply: &mut ExecutionReply,
-) -> Result<String, ata_types::value::DecodeError> {
+) -> Result<String, ata_types::json::DecodeError> {
     let mut text = String::from("[");
     for (index, record) in reply.observations.iter_mut().enumerate() {
         if index != 0 {
@@ -1778,7 +1778,7 @@ pub(super) fn record_text(
 pub(super) fn record_texts(
     reply: &mut ExecutionReply,
     hidden_ids: &BTreeSet<String>,
-) -> Result<(String, String), ata_types::value::DecodeError> {
+) -> Result<(String, String), ata_types::json::DecodeError> {
     let mut full = String::from("[");
     let mut public = String::from("[");
     let mut first_public = true;

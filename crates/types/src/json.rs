@@ -3,10 +3,63 @@
 pub use crate::value::{canonical_json, validate_plain};
 pub use serde_json;
 
+use std::fmt;
+
 use serde_json::{Map, Number, Value as Json};
 use sha2::{Digest as _, Sha256};
 
-use crate::value::{DecodeError, MAX_DEPTH, error, nesting_depth};
+/// Standalone value nesting this reader accepts. ADR-015 requires at least 1024 levels.
+pub const MAX_DEPTH: usize = 1024;
+
+/// Why a text is not valid strict JSON or not a valid encoded value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodeError {
+    /// Where in the text, as a JSON path (`$` is the root).
+    pub path: String,
+    /// What is wrong there.
+    pub reason: String,
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.path, self.reason)
+    }
+}
+
+impl std::error::Error for DecodeError {}
+
+pub(crate) fn error(path: &str, reason: impl Into<String>) -> DecodeError {
+    DecodeError {
+        path: path.to_string(),
+        reason: reason.into(),
+    }
+}
+
+/// Deepest nesting of arrays and objects in `text`, strings skipped.
+fn nesting_depth(text: &str) -> usize {
+    let (mut depth, mut max, mut in_string, mut escaped) = (0usize, 0usize, false, false);
+    for b in text.bytes() {
+        if in_string {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
 
 /// The SHA-256 digest of `bytes`, prefixed by `sha256:`.
 pub fn digest(bytes: impl AsRef<[u8]>) -> String {

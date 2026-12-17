@@ -123,7 +123,7 @@ fn run_value_cases() {
 
 #[test]
 fn deeper_than_the_limit_is_refused_without_overflow() {
-    let depth = ata_types::value::MAX_DEPTH * 64;
+    let depth = ata_types::json::MAX_DEPTH * 64;
     let text = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
     let err = text.parse::<Value>().expect_err("too deep");
     assert!(err.reason.contains("levels deep"), "{err}");
@@ -169,7 +169,7 @@ fn canonical_value_omits_native_notes_but_preserves_opaque_payloads() {
 
 #[test]
 fn reserved_envelope_depth_does_not_change_standalone_value_limit() {
-    let depth = ata_types::value::MAX_DEPTH + ata_types::json::ENVELOPE_HEADROOM;
+    let depth = ata_types::json::MAX_DEPTH + ata_types::json::ENVELOPE_HEADROOM;
     let text = format!("{}0{}", "[".repeat(depth), "]".repeat(depth));
     let json = parse_strict(&text).unwrap();
     let mut item = &json;

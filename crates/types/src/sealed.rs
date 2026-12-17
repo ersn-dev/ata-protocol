@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
 use crate::json::{self, array, is_digest, object, string};
+use crate::json::{DecodeError, error};
 use crate::scenario::{PointObservation, Scenario, fields, is_name};
-use crate::value::{DecodeError, MAX_SAFE_INT, error};
+use crate::value::MAX_SAFE_INT;
 
 /// Schema id of a revealed sealed scenario batch.
 pub const REVEALED_BATCH_SCHEMA: &str = "urn:ata-protocol:schema:revealed-batch:0";

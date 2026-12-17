@@ -14,13 +14,10 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use serde_json::Value as Json;
 
-use crate::json::{parse, parse_at_depth};
+use crate::json::{DecodeError, MAX_DEPTH, error, parse, parse_at_depth};
 
 /// Largest magnitude every binary64 JSON reader holds exactly: 2^53 - 1.
 pub(crate) const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
-
-/// Standalone value nesting this reader accepts. ADR-015 requires at least 1024 levels.
-pub const MAX_DEPTH: usize = 1024;
 
 /// A value of the core model with its optional native note.
 #[derive(Debug, Clone)]
@@ -87,62 +84,12 @@ impl fmt::Display for Int {
     }
 }
 
-/// Why a text is not a valid encoded value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecodeError {
-    /// Where in the text, as a JSON path (`$` is the root).
-    pub path: String,
-    /// What is wrong there.
-    pub reason: String,
-}
-
-impl fmt::Display for DecodeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.path, self.reason)
-    }
-}
-
-impl std::error::Error for DecodeError {}
-
-pub(crate) fn error(path: &str, reason: impl Into<String>) -> DecodeError {
-    DecodeError {
-        path: path.to_string(),
-        reason: reason.into(),
-    }
-}
-
 impl FromStr for Value {
     type Err = DecodeError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         Self::from_json(&parse_at_depth(text, MAX_DEPTH)?)
     }
-}
-
-/// Deepest nesting of arrays and objects in `text`, strings skipped.
-pub(crate) fn nesting_depth(text: &str) -> usize {
-    let (mut depth, mut max, mut in_string, mut escaped) = (0usize, 0usize, false, false);
-    for b in text.bytes() {
-        if in_string {
-            match b {
-                _ if escaped => escaped = false,
-                b'\\' => escaped = true,
-                b'"' => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        match b {
-            b'"' => in_string = true,
-            b'[' | b'{' => {
-                depth += 1;
-                max = max.max(depth);
-            }
-            b']' | b'}' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    max
 }
 
 /// One step of [`decode`]: read a node, or assemble a container from the values its children
