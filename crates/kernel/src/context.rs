@@ -10,8 +10,8 @@ use ata_types::sealed::{RevealedBatch, SealedEntry, SealedPool};
 use ata_types::sides::DiscoveredUnit;
 use ata_types::state::{Event, GateEvent, History, Session, StoreTransaction};
 
-use crate::gate::{original_observations, validate_replay_records};
 use crate::ledger::Ledger;
+use crate::replay_records::{original_observations, validate_replay_records};
 use crate::{error, invalid, unauthenticated_history, unknown};
 
 pub(super) struct Context {

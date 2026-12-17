@@ -10,6 +10,7 @@ mod context;
 mod gate;
 mod ledger;
 mod plan;
+mod replay_records;
 mod review;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +37,7 @@ use ata_types::state::{
 
 pub use agent::{agent_gate_response, sanitize_agent_error};
 use context::{Context, sealed_pool_key};
-use gate::{Attempt, eligible_ids, persisted_partition, record_text, record_texts};
+use gate::{Attempt, eligible_ids, persisted_partition};
 
 enum AgentHidden {
     None,
@@ -53,6 +54,7 @@ struct ReplayOutcome {
 }
 use ledger::Ledger;
 use plan::{combined_plan, combined_scenarios, stamp_baseline_kinds, validate_contract_for_unit};
+use replay_records::{record_text, record_texts};
 
 /// Schema id of the gate report and evidence items.
 pub const EVIDENCE_SCHEMA: &str = "urn:ata-protocol:schema:evidence:1";
