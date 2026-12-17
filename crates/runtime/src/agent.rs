@@ -1,3 +1,6 @@
+//! [`CommandAgent`]: launches the migration agent as a subprocess with bounded output capture
+//! and a deadline.
+
 use std::{
     ffi::OsString,
     io::{self, Read, Write},

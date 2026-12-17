@@ -13,8 +13,7 @@ use ata_store_fs::FsStore;
 use ata_types::{
     api::{
         DecideRequest, ErrorCode, GateResponse, InitRequest, KernelApi, ProposalRequest,
-        ProposeContractRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
-        UserDecisionApi,
+        ProposeContractRequest, RecordRequest, StatusRequest, UnitStatus, UserDecisionApi,
     },
     compare::{DiffKind, Status},
     contract::Category,
@@ -23,13 +22,11 @@ use ata_types::{
     state::Store,
 };
 
+use crate::{checkout, unit};
+
 const TOOL: &str = "behaviors";
 const TARGET: &str = "python";
 const UNITS: [&str; 2] = ["behaviors", "behaviors-extra"];
-
-fn checkout() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
 
 fn copy_tree(source: &Path, target: &Path) {
     fs::create_dir_all(target).unwrap();
@@ -218,10 +215,6 @@ fn scenario_ids() -> BTreeMap<String, String> {
         names.into_iter().map(str::to_owned).zip(pool_ids).collect();
     map.insert("new_req".into(), new_req_id);
     map
-}
-
-fn unit(name: &str) -> UnitRequest {
-    UnitRequest { unit: name.into() }
 }
 
 fn assert_rejected_at(
