@@ -4,8 +4,8 @@ use ata_types::idl::{Idl, TypeKind, Unit};
 use ata_types::json::parse_strict;
 use serde_json::Value as Json;
 
-const CASES: &str = include_str!("../../../conformance/idl/cases.json");
-const SCHEMA: &str = include_str!("../../../schemas/idl.schema.json");
+const CASES: &str = include_str!("../../../../conformance/idl/cases.json");
+const SCHEMA: &str = include_str!("../../../../schemas/idl.schema.json");
 
 #[test]
 fn idl_cases() {

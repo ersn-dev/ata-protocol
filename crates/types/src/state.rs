@@ -1,6 +1,6 @@
-//! Project state (ADR-019). Owned by the state slice.
+//! Project state: session, proposals, gate events, signing keys and the store interfaces (ADR-019).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use hmac::{Hmac, KeyInit as _, Mac};
@@ -13,8 +13,7 @@ use crate::scenario::is_name;
 use crate::sides::DiscoveredUnit;
 use crate::value::MAX_SAFE_INT;
 
-mod log;
-pub use log::*;
+pub use crate::log::*;
 
 /// Session document schema id.
 pub const SESSION_SCHEMA: &str = "urn:ata-protocol:schema:session:1";
@@ -269,7 +268,7 @@ impl Proposal {
         digest(Event::Propose(self.clone()).to_canonical())
     }
 
-    fn validate(&self) -> Result<(), ApiError> {
+    pub(crate) fn validate(&self) -> Result<(), ApiError> {
         require(proposal_id(&self.id), "invalid proposal id")?;
         require(utc(&self.at), "invalid UTC time")?;
         require(
@@ -482,7 +481,7 @@ pub struct GateEvent {
 }
 
 impl GateEvent {
-    fn validate(&self) -> Result<(), ApiError> {
+    pub(crate) fn validate(&self) -> Result<(), ApiError> {
         require(utc(&self.at), "invalid UTC time")?;
         require(
             is_digest(&self.inputs_digest)
@@ -543,17 +542,17 @@ impl SigningKey {
         Self(bytes)
     }
 
-    fn mac(&self, text: &str) -> Hmac<Sha256> {
+    pub(crate) fn mac(&self, text: &str) -> Hmac<Sha256> {
         let mut mac = Hmac::new_from_slice(&self.0).expect("HMAC accepts keys of any length");
         mac.update(text.as_bytes());
         mac
     }
 
-    fn sign(&self, text: &str) -> String {
+    pub(crate) fn sign(&self, text: &str) -> String {
         prefixed_hex("hmac-sha256:", &self.mac(text).finalize().into_bytes())
     }
 
-    fn verifies(&self, text: &str, signature: &str) -> bool {
+    pub(crate) fn verifies(&self, text: &str, signature: &str) -> bool {
         let Some(hex_value) = signature.strip_prefix("hmac-sha256:") else {
             return false;
         };
@@ -624,7 +623,7 @@ pub trait StoreTransaction {
     fn get_private(&self, key: String) -> Result<Option<String>, ApiError>;
 }
 
-fn read<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {
+pub(crate) fn read<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {
     let mut value = parse_strict(text).map_err(|err| invalid(err.to_string()))?;
     let mut pending = vec![&mut value];
     while let Some(value) = pending.pop() {
@@ -645,18 +644,18 @@ fn read<T: DeserializeOwned>(text: &str) -> Result<T, ApiError> {
     T::deserialize(value).map_err(|err| invalid(err.to_string()))
 }
 
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
 }
 
-fn canonical(value: &impl Serialize) -> String {
+pub(crate) fn canonical(value: &impl Serialize) -> String {
     let json = serde_json::to_value(value).expect("state events serialize");
     canonical_json(&json).expect("state events contain finite JSON numbers")
 }
 
-fn unsigned(event: &impl Serialize) -> String {
+pub(crate) fn unsigned(event: &impl Serialize) -> String {
     let mut json = serde_json::to_value(event).expect("state events serialize");
     json.as_object_mut()
         .expect("event is an object")
@@ -664,14 +663,14 @@ fn unsigned(event: &impl Serialize) -> String {
     canonical_json(&json).expect("state events contain finite JSON numbers")
 }
 
-fn invalid(message: String) -> ApiError {
+pub(crate) fn invalid(message: String) -> ApiError {
     ApiError {
         code: ErrorCode::InvalidStateFile,
         message,
     }
 }
 
-fn require(condition: bool, message: &str) -> Result<(), ApiError> {
+pub(crate) fn require(condition: bool, message: &str) -> Result<(), ApiError> {
     if condition {
         Ok(())
     } else {
@@ -679,19 +678,19 @@ fn require(condition: bool, message: &str) -> Result<(), ApiError> {
     }
 }
 
-fn hex(s: &str, len: usize) -> bool {
+pub(crate) fn hex(s: &str, len: usize) -> bool {
     s.len() == len
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn proposal_id(s: &str) -> bool {
+pub(crate) fn proposal_id(s: &str) -> bool {
     s.strip_prefix("p-").is_some_and(|n| {
         !n.starts_with('0') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
     })
 }
 
-fn utc(s: &str) -> bool {
+pub(crate) fn utc(s: &str) -> bool {
     let b = s.as_bytes();
     let numeric = |start: usize, len: usize| {
         b.get(start..start + len)?.iter().try_fold(0u32, |n, &b| {
@@ -742,4 +741,59 @@ fn utc(s: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use super::*;
+    use serde_json::Value as Json;
+
+    fn fixture() -> Json {
+        parse_strict(include_str!("../../../conformance/state/cases.json")).unwrap()
+    }
+
+    fn key() -> SigningKey {
+        let hex = fixture()["key_hex"].as_str().unwrap().to_owned();
+        let mut key = [0; 32];
+        for (byte, pair) in key.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+            *byte = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+        }
+        SigningKey::new(key)
+    }
+
+    #[test]
+    fn signatures_bind_the_whole_canonical_line() {
+        let key = key();
+        let other = SigningKey::new([255; 32]);
+        for vector in fixture()["hmac"].as_array().unwrap() {
+            let name = vector["name"].as_str().unwrap();
+            let input = vector["signing_input"].as_str().unwrap();
+            assert_eq!(
+                key.sign(input),
+                vector["signature"].as_str().unwrap(),
+                "{name}"
+            );
+            let line: LogEvent = vector["line"].as_str().unwrap().parse().unwrap();
+            assert_eq!(
+                line.to_canonical(),
+                vector["line"].as_str().unwrap(),
+                "{name}"
+            );
+            assert_eq!(
+                line.head().to_canonical(),
+                vector["head"].as_str().unwrap(),
+                "{name}"
+            );
+            assert!(line.authenticates(&key), "{name}");
+            assert!(!line.authenticates(&other), "{name}");
+            let previous = Head {
+                seq: line.seq - 1,
+                digest: line.prev_digest.clone().unwrap(),
+            };
+            assert_eq!(
+                LogEvent::new(line.event.clone(), Some(previous), &key).unwrap(),
+                line
+            );
+            let mut changed = line.clone();
+            changed.seq += 1;
+            assert!(!changed.authenticates(&key), "{name}: sequence is signed");
+        }
+    }
+}

@@ -6,8 +6,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
-use crate::json::{self, array, is_digest, object, string};
-use crate::json::{DecodeError, error};
+use crate::json::{self, DecodeError, array, error, is_digest, object, string};
 use crate::scenario::{PointObservation, Scenario, fields, is_name};
 use crate::value::MAX_SAFE_INT;
 

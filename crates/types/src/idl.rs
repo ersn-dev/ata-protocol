@@ -5,8 +5,7 @@ use std::str::FromStr;
 
 use serde_json::Value as Json;
 
-use crate::json::{DecodeError, error};
-use crate::json::{array, canonical_json, object, parse_strict, string};
+use crate::json::{DecodeError, array, canonical_json, error, object, parse_strict, string};
 use crate::scenario::fields;
 use crate::sides::is_extension_member;
 use crate::value::{Shape, canonical_document, safe_uint};
