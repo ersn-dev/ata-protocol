@@ -1,4 +1,7 @@
-//! MCP front-end: exposes the kernel API to agent harnesses.
+//! `ata-mcp`: MCP server front-end exposing the kernel API to agent harnesses.
+//!
+//! - `main`: stdio JSON-RPC loop, protocol handshake, and request routing.
+//! - `tools`: tool catalog, schemas, argument parsing, and dispatch to the kernel API.
 
 mod tools;
 

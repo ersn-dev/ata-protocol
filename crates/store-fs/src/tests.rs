@@ -1,3 +1,5 @@
+//! Unit tests for the filesystem store: locking, enrollment, crash-safe appends, and state layout.
+
 use super::*;
 use ata_types::state::{RecordEntry, RecordEvent};
 

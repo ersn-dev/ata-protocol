@@ -1,3 +1,5 @@
+//! MCP tool catalog: schemas, argument parsing, project resolution, and dispatch to the kernel API.
+
 use std::path::{Path, PathBuf};
 
 use ata_runtime::response;
