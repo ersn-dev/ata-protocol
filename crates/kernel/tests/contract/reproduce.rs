@@ -306,11 +306,11 @@ impl TargetSide for FakeTarget {
 }
 
 fn evidence_validator() -> jsonschema::Validator {
-    let value_schema = parse_strict(include_str!("../../../schemas/value.schema.json")).unwrap();
+    let value_schema = parse_strict(include_str!("../../../../schemas/value.schema.json")).unwrap();
     let scenario_schema =
-        parse_strict(include_str!("../../../schemas/scenario.schema.json")).unwrap();
+        parse_strict(include_str!("../../../../schemas/scenario.schema.json")).unwrap();
     let evidence_schema =
-        parse_strict(include_str!("../../../schemas/evidence.schema.json")).unwrap();
+        parse_strict(include_str!("../../../../schemas/evidence.schema.json")).unwrap();
     let registry = jsonschema::Registry::new()
         .add("urn:ata-protocol:schema:value:0", value_schema)
         .unwrap()

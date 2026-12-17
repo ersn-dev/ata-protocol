@@ -1,3 +1,6 @@
+//! Session-log fold: replays history into the per-unit trusted state (records, contracts,
+//! policies, gates, proposals, reveals) the kernel decides from.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{ApiError, ErrorCode, ToolOrigin, ToolProvenance};

@@ -1,3 +1,6 @@
+//! Comparison plans and contract checks: baseline construction, planned points for
+//! baseline/contract/sealed scenarios, and contract validation against a unit.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{ApiError, ErrorCode};
