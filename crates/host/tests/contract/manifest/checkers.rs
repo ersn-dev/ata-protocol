@@ -1,3 +1,5 @@
+//! Checker manifests: parsing, identities, request validation and evidence stamping.
+
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use ata_types::{
@@ -5,8 +7,9 @@ use ata_types::{
     sides::{CheckerRequest, EvidenceStatus, TargetSide},
 };
 
-use super::super::byte_digest;
-use crate::{MANIFEST_FILE, Tool, ToolSession, json};
+use ata_host::{MANIFEST_FILE, Tool, ToolSession};
+
+use crate::{byte_digest, json};
 
 struct CheckerFixture {
     dir: tempfile::TempDir,

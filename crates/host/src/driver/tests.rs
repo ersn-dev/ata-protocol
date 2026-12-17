@@ -1,3 +1,5 @@
+//! Driver session tests against scripted driver processes.
+
 use std::{fs, path::Path, process::Stdio};
 
 use ata_types::{

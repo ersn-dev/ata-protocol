@@ -1,9 +1,12 @@
+//! Context operation: contribution composition, limits and authority checks.
+
 use std::fs;
 
 use ata_types::json::serde_json::Value as Json;
 
 use super::*;
-use crate::{ToolSession, contribution::MAX_CONTEXT_BYTES};
+use crate::MAX_CONTEXT_BYTES;
+use ata_host::ToolSession;
 
 struct Fixture(tempfile::TempDir);
 

@@ -26,9 +26,9 @@ pub(crate) fn run(operation: Operation) -> Result<bool, ApiError> {
         Operation::Discover => {
             let directory = std::env::current_dir()
                 .map_err(|err| invalid_request(&format!("working directory: {err}")))?;
-            ata_host::default_operation::discover(&request, &directory)
+            ata_host::operation::discover(&request, &directory)
         }
-        Operation::Prepare => ata_host::default_operation::prepare(&request),
+        Operation::Prepare => ata_host::operation::prepare(&request),
     };
     writeln!(io::stdout(), "{}", canonical(reply)).map_err(io_failure)?;
     Ok(true)

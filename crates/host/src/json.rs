@@ -1,3 +1,5 @@
+//! Strict manifest JSON: parsing, field validation and command argument resolution.
+
 use std::{
     collections::BTreeSet,
     env::split_paths,
@@ -240,7 +242,7 @@ impl Argv {
             {
                 return Err(format!("invalid command executable {executable:?}"));
             }
-            if executable == crate::host_command::NAME {
+            if executable == crate::process::NAME {
                 Executable::Host
             } else if has_slash {
                 Executable::File(file_argument(

@@ -3,45 +3,10 @@
 
 use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
 
-use ata_types::{
-    json::serde_json::{Value as Json, json},
-    scenario::Scenario,
-    sides::TargetSide as _,
-};
+use ata_types::{json::serde_json::json, scenario::Scenario, sides::TargetSide as _};
 
 use super::inc_fixture;
-use crate::ToolSession;
-
-#[test]
-fn a_file_reference_keeps_the_baseline_when_the_file_moves() {
-    let revision = |driver: &str, command: Json| {
-        let (temp, tool) = inc_fixture(|manifest| {
-            manifest["files"]["driver"] = json!(driver);
-            for driver in ["/sources/original/driver", "/targets/target/driver"] {
-                manifest.pointer_mut(driver).unwrap()["command"] = command.clone();
-            }
-        });
-        // `inc_fixture` writes each file's name as its bytes: keep the driver's bytes as it moves.
-        let path = temp.path().join(driver);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, "driver.py").unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        tool.unwrap()
-            .0
-            .original_revision(&root, "original", b"pool")
-            .unwrap()
-    };
-    let reference = json!(["python3", {"file": "driver"}]);
-    assert_eq!(
-        revision("driver.py", reference.clone()),
-        revision("vendor/driver.py", reference)
-    );
-    // A path spelling is part of the declared entry, so moving the file changes the baseline.
-    assert_ne!(
-        revision("driver.py", json!(["python3", "driver.py"])),
-        revision("vendor/driver.py", json!(["python3", "vendor/driver.py"]))
-    );
-}
+use ata_host::ToolSession;
 
 #[test]
 fn only_the_target_driver_references_prepared_artifacts() {

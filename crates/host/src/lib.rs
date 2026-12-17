@@ -1,46 +1,25 @@
-//! Tool composition: the runner part of the original and target sides.
+//! The tool host: loads a tool manifest and runs the tool as the original and target sides.
 //!
-//! The runner reads a unit's scenario pool (ADR-016 records, `scenario_id` checked against
-//! the body), launches the manifest's driver for the side and executes the selection with the
-//! driver's declared shape: `batch` (one `execute`) or `sequence` (`begin` and one `step` per
-//! step, ADR-018). Either way the host receives point-keyed observations and scenario
-//! failures; the kernel never sees steps or the execution shape. No IDL is synthesized:
-//! discovery returns the tool's opaque unit ids.
-//!
-//! A manifest declares one source and named targets; a tool binds to one target at load,
-//! whose section (`prepare`, `driver`, `checkers`, own `files` and `lock_files`) joins the
-//! top level. ATA only checks that the names are declared, never interprets them. Target
-//! evidence binds the manifest view (the manifest with `targets` reduced to the session
-//! target) and its visible files, so editing another target leaves it valid.
-//!
-//! Tool manifests use `scenario_pools` (unit to input JSONL file binding),
-//! `original_files` (file bindings relative to the session root) and `x-env`
-//! (driver environment additions). The host checks the common `observations`
-//! slot and that `value_codec` names one of the driver's file bindings, then
-//! passes the slots unchanged. Driver `initialize` carries `bindings`: the
-//! driver's `files` and declared `inputs` resolved to absolute paths; input `artifacts`
-//! (target driver only) are resolved in the workspace after `prepare`. Before launch the runner refuses a
-//! scenario that declares a component the driver does not declare.
-//! The original driver resolves its paths against the project root; the
-//! target driver resolves them against the workspace. `prepare` builds or locates the
-//! target; the host binds the bytes of the artefacts it names in the target revision. A
-//! prepared path may refer to a symlink in the workspace; these processes are not a sandbox.
-//!
-//! The runner is this built-in loop; a tool cannot replace it. Operations run in `default`,
-//! `own` or `refine` mode; [`default_operation`] implements the shipped defaults.
+//! - `manifest`, `snapshot`: manifest validation and bindings; content-addressed snapshots.
+//! - `driver`, `batch`, `sequence`: the driver session and its `batch` / `sequence` exchanges.
+//! - `process`: subprocess lifecycle and host commands.
+//! - `operation`: manifest `discover`/`prepare`/`context` composition, the command runner, the
+//!   shipped `default` operations and context contributions.
+//! - `checker`: manifest checkers and their one-shot `run_check`.
+//! - `json`: strict manifest JSON and command argument resolution.
+//! - `copy_scan`, `fuzzer`: the shipped language-neutral components.
 
 mod batch;
-mod contribution;
+mod checker;
 pub mod copy_scan;
-pub mod default_operation;
 mod driver;
 pub mod fuzzer;
-mod host_command;
 mod json;
 mod manifest;
-mod operation;
+pub mod operation;
 mod process;
 mod sequence;
+mod snapshot;
 
 pub use process::ProcessTree;
 
@@ -81,8 +60,8 @@ pub fn portable_path(path: &str) -> Result<PathBuf, String> {
 /// Content digest (`sha256:`) of the running ATA host executable, used to stamp built-in
 /// fuzzer provenance.
 pub fn host_identity_digest() -> Result<String, String> {
-    let exe = host_command::executable()?;
-    let identity = host_command::identity(&exe)?;
+    let exe = process::executable()?;
+    let identity = process::identity(&exe)?;
     identity["digest"]
         .as_str()
         .map(str::to_owned)
@@ -90,6 +69,35 @@ pub fn host_identity_digest() -> Result<String, String> {
 }
 
 /// A validated tool manifest, ready to bind to session sides.
+///
+/// The runner reads a unit's scenario pool (ADR-016 records, `scenario_id` checked against
+/// the body), launches the manifest's driver for the side and executes the selection with the
+/// driver's declared shape: `batch` (one `execute`) or `sequence` (`begin` and one `step` per
+/// step, ADR-018). Either way the host receives point-keyed observations and scenario
+/// failures; the kernel never sees steps or the execution shape. No IDL is synthesized:
+/// discovery returns the tool's opaque unit ids.
+///
+/// A manifest declares one source and named targets; a tool binds to one target at load,
+/// whose section (`prepare`, `driver`, `checkers`, own `files` and `lock_files`) joins the
+/// top level. ATA only checks that the names are declared, never interprets them. Target
+/// evidence binds the manifest view (the manifest with `targets` reduced to the session
+/// target) and its visible files, so editing another target leaves it valid.
+///
+/// Tool manifests use `scenario_pools` (unit to input JSONL file binding),
+/// `original_files` (file bindings relative to the session root) and `x-env`
+/// (driver environment additions). The host checks the common `observations`
+/// slot and that `value_codec` names one of the driver's file bindings, then
+/// passes the slots unchanged. Driver `initialize` carries `bindings`: the
+/// driver's `files` and declared `inputs` resolved to absolute paths; input `artifacts`
+/// (target driver only) are resolved in the workspace after `prepare`. Before launch the runner refuses a
+/// scenario that declares a component the driver does not declare.
+/// The original driver resolves its paths against the project root; the
+/// target driver resolves them against the workspace. `prepare` builds or locates the
+/// target; the host binds the bytes of the artefacts it names in the target revision. A
+/// prepared path may refer to a symlink in the workspace; these processes are not a sandbox.
+///
+/// The runner is this built-in loop; a tool cannot replace it. Operations run in `default`,
+/// `own` or `refine` mode; [`operation`] implements the shipped defaults.
 pub struct Tool(Arc<Manifest>);
 
 /// Session information provided to tool operations.

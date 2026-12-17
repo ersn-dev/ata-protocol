@@ -11,7 +11,7 @@ use ata_types::{
     sides::TargetSide,
 };
 
-const CASES: &str = include_str!("../../../conformance/policy/cases.json");
+const CASES: &str = include_str!("../../../../conformance/policy/cases.json");
 
 fn write_relative(root: &Path, rel: &str, content: &str) {
     let path = root.join(rel);
