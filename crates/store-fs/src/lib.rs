@@ -1,13 +1,9 @@
 //! Durable immutable objects, signed history, and local enrollment for project state.
 
-use std::collections::BTreeSet;
-use std::env;
-use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Seek as _, SeekFrom, Write as _};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::{Mutex, PoisonError};
 
 use ata_types::api::{ApiError, ErrorCode};
 use ata_types::json::digest;
@@ -16,78 +12,21 @@ use ata_types::state::{
     SessionConfig, SigningKey, StagedObject, Store, StoreTransaction,
 };
 
-/// Canonical lock paths held by a transaction in this process.
-static HELD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+mod authority;
+mod files;
+mod lock;
 
-/// Exclusive hold on a project's `.ata/lock`.
-///
-/// On Unix this is a POSIX record lock (`fcntl` `F_SETLK`), not `flock`: a child forked by
-/// another thread duplicates every descriptor until it execs, and an `flock` lock follows those
-/// duplicates, so it would stay taken for a moment after its owner released it. Record locks
-/// belong to the process and are never inherited. Because they belong to the process, `HELD`
-/// keeps two transactions of one process apart, and the lock file is opened only while its path
-/// is held there: closing any descriptor of the file drops the process's record lock.
-struct ProjectLock {
-    /// Closed before `path` leaves `HELD`.
-    file: Option<File>,
-    path: PathBuf,
-}
-
-impl ProjectLock {
-    fn acquire(path: &Path) -> Result<Self, ApiError> {
-        if !HELD
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(path.to_path_buf())
-        {
-            return Err(locked());
-        }
-        let mut lock = Self {
-            file: None,
-            path: path.to_path_buf(),
-        };
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .map_err(|err| io_error(path, err))?;
-        lock_exclusive(&file, path)?;
-        lock.file = Some(file);
-        Ok(lock)
-    }
-}
-
-impl Drop for ProjectLock {
-    fn drop(&mut self) {
-        drop(self.file.take());
-        HELD.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.path);
-    }
-}
-
-#[cfg(unix)]
-fn lock_exclusive(file: &File, path: &Path) -> Result<(), ApiError> {
-    use rustix::fs::{FlockOperation, fcntl_lock};
-    use rustix::io::Errno;
-    match fcntl_lock(file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(()),
-        Err(Errno::AGAIN | Errno::ACCESS) => Err(locked()),
-        Err(err) => Err(io_error(path, err.into())),
-    }
-}
-
-/// Windows handles are not inherited by child processes, so the file lock cannot outlive its
-/// owner there.
-#[cfg(windows)]
-fn lock_exclusive(file: &File, path: &Path) -> Result<(), ApiError> {
-    file.try_lock().map_err(|err| match err {
-        fs::TryLockError::WouldBlock => locked(),
-        fs::TryLockError::Error(err) => io_error(path, err),
-    })
-}
+use authority::{
+    enroll, pin_head, pin_session, read_key, read_session_pin, read_verified_session_for,
+    resolve_authority_dirs,
+};
+use files::{
+    atomic_write, ensure_directory, random_hex, read_bytes, read_log, read_string, state_path,
+    sync_dir, temporary_file,
+};
+#[cfg(test)]
+use lock::Boundary;
+use lock::ProjectLock;
 
 fn locked() -> ApiError {
     error(ErrorCode::Locked, "project is locked")
@@ -591,76 +530,6 @@ fn root_scope(canonical_root: &Path) -> String {
     path_hash[7..].to_owned()
 }
 
-fn resolve_authority_dirs(
-    canonical_root: &Path,
-    authority: &Authority,
-) -> Result<ByProjects, ApiError> {
-    let (base, dirs) = match authority {
-        Authority::KeyDir(dir) | Authority::ByProject(dir) => (
-            dir.clone(),
-            ByProjects {
-                keys: dir.clone(),
-                heads: dir.join(".heads"),
-                sessions: dir.join(".sessions"),
-                private_root: dir.join(".private"),
-            },
-        ),
-        Authority::DefaultXdg => {
-            let data = env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .or_else(|| env::home_dir().map(|path| path.join(".local/share")))
-                .ok_or_else(|| {
-                    error(
-                        ErrorCode::StorageFailure,
-                        "no user data directory for signing authority",
-                    )
-                })?
-                .join("ata");
-            (
-                data.clone(),
-                ByProjects {
-                    keys: data.join("keys"),
-                    heads: data.join("heads"),
-                    sessions: data.join("sessions"),
-                    private_root: data.join("private"),
-                },
-            )
-        }
-    };
-    ensure_outside_checkout(&base, canonical_root)?;
-    Ok(dirs)
-}
-
-fn read_verified_session_for(
-    canonical_root: &Path,
-    dir: &Path,
-    authority: &Authority,
-) -> Result<Option<Session>, ApiError> {
-    let dirs = resolve_authority_dirs(canonical_root, authority)?;
-    let path = dir.join("session.json");
-    let session: Option<Session> = if state_path(dir, true)? {
-        read_string(&path)?
-            .map(|text| parse_at(&path, &text))
-            .transpose()?
-    } else {
-        None
-    };
-    match authority {
-        Authority::DefaultXdg | Authority::KeyDir(_) => {
-            let local = dirs.scoped(&root_scope(canonical_root));
-            verify_session_against_local(&path, session, &local)
-        }
-        Authority::ByProject(_) => {
-            let Some(session) = session else {
-                return Ok(None);
-            };
-            let local = dirs.scoped(&session.project_id);
-            verify_session_against_local(&path, Some(session), &local)
-        }
-    }
-}
-
 fn verify_session_against_local(
     path: &Path,
     session: Option<Session>,
@@ -723,269 +592,9 @@ fn parse_at<T: FromStr<Err = ApiError>>(path: &Path, text: &str) -> Result<T, Ap
     text.parse()
         .map_err(|err: ApiError| invalid_at(path, &err.message))
 }
-
-fn read_log(path: &Path) -> Result<(Vec<LogEvent>, u64), ApiError> {
-    let Some(bytes) = read_bytes(path)? else {
-        return Ok((Vec::new(), 0));
-    };
-    let end = bytes
-        .iter()
-        .rposition(|&byte| byte == b'\n')
-        .map_or(0, |pos| pos + 1);
-    let text =
-        std::str::from_utf8(&bytes[..end]).map_err(|err| invalid_at(path, &err.to_string()))?;
-    let events = text
-        .split_terminator('\n')
-        .enumerate()
-        .map(|(index, line)| {
-            line.parse().map_err(|err: ApiError| {
-                invalid_at(path, &format!("line {}: {}", index + 1, err.message))
-            })
-        })
-        .collect::<Result<_, _>>()?;
-    Ok((events, end as u64))
-}
-
-fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, ApiError> {
-    state_path(path.parent().expect("state file directory"), true)?;
-    state_path(path, false)?;
-    match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(io_error(path, err)),
-    }
-}
-
-fn read_string(path: &Path) -> Result<Option<String>, ApiError> {
-    read_bytes(path)?
-        .map(|bytes| String::from_utf8(bytes).map_err(|err| invalid_at(path, &err.to_string())))
-        .transpose()
-}
-
-fn read_key(path: &Path) -> Result<Option<SigningKey>, ApiError> {
-    read_bytes(path)?
-        .map(|bytes| {
-            bytes
-                .try_into()
-                .map(SigningKey::new)
-                .map_err(|_| invalid_at(path, "expected a 32-octet local key"))
-        })
-        .transpose()
-}
-
-fn enroll(path: &Path) -> Result<SigningKey, ApiError> {
-    if let Some(key) = read_key(path)? {
-        return Ok(key);
-    }
-    let mut bytes = [0; 32];
-    entropy(&mut bytes)?;
-    atomic_write(path, &bytes, true)?;
-    Ok(SigningKey::new(bytes))
-}
-
-fn pin_head(path: &Path, head: &Head) -> Result<(), ApiError> {
-    atomic_write(path, head.to_canonical().as_bytes(), true)
-}
-
-fn read_session_pin(path: &Path) -> Result<Option<String>, ApiError> {
-    read_string(path)?
-        .map(|text| {
-            let valid = text.strip_prefix("sha256:").is_some_and(|hex| {
-                hex.len() == 64
-                    && hex
-                        .bytes()
-                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            });
-            if valid {
-                Ok(text)
-            } else {
-                Err(invalid_at(path, "expected a canonical sha256 session pin"))
-            }
-        })
-        .transpose()
-}
-
-fn pin_session(path: &Path, session_digest: &str) -> Result<(), ApiError> {
-    atomic_write(path, session_digest.as_bytes(), true)
-}
-
-fn ensure_outside_checkout(authority: &Path, canonical_root: &Path) -> Result<(), ApiError> {
-    let absolute = if authority.is_absolute() {
-        authority.to_path_buf()
-    } else {
-        env::current_dir()
-            .map_err(|err| io_error(authority, err))?
-            .join(authority)
-    };
-    let resolved = resolve_as_created(&absolute)?;
-    if resolved.starts_with(canonical_root) {
-        return Err(error(
-            ErrorCode::InvalidRequest,
-            format!(
-                "local authority directory {} must be outside the project checkout {}",
-                authority.display(),
-                canonical_root.display()
-            ),
-        ));
-    }
-    Ok(())
-}
-
-/// Resolve an absolute path to where creating it would land, one component at a time:
-/// existing components resolve their symbolic links, and `..` then leaves the resolved
-/// directory, so `<link>/..` is the link target's parent rather than the link's.
-fn resolve_as_created(path: &Path) -> Result<PathBuf, ApiError> {
-    let mut resolved = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => resolved.push(component.as_os_str()),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                resolved.pop();
-            }
-            Component::Normal(part) => {
-                let next = resolved.join(part);
-                resolved = match fs::canonicalize(&next) {
-                    Ok(real) => real,
-                    // A dangling symbolic link would redirect creation to an unchecked place.
-                    Err(err)
-                        if err.kind() == io::ErrorKind::NotFound
-                            && fs::symlink_metadata(&next).is_err_and(|missing| {
-                                missing.kind() == io::ErrorKind::NotFound
-                            }) =>
-                    {
-                        next
-                    }
-                    Err(err) => return Err(io_error(&next, err)),
-                };
-            }
-        }
-    }
-    Ok(resolved)
-}
-
 fn entropy(bytes: &mut [u8]) -> Result<(), ApiError> {
     getrandom::fill(bytes)
         .map_err(|err| error(ErrorCode::StorageFailure, format!("OS randomness: {err}")))
-}
-
-fn random_hex<const N: usize>() -> Result<String, ApiError> {
-    let mut bytes = [0; N];
-    entropy(&mut bytes)?;
-    let mut text = String::with_capacity(N * 2);
-    for byte in bytes {
-        write!(text, "{byte:02x}").expect("writing to a string");
-    }
-    Ok(text)
-}
-
-fn state_path(path: &Path, directory: bool) -> Result<bool, ApiError> {
-    match fs::symlink_metadata(path) {
-        Ok(meta)
-            if if directory {
-                meta.is_dir()
-            } else {
-                meta.is_file()
-            } =>
-        {
-            Ok(true)
-        }
-        Ok(_) => Err(invalid_at(
-            path,
-            "expected an ordinary state file or directory",
-        )),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(io_error(path, err)),
-    }
-}
-
-fn ensure_directory(path: &Path, private: bool) -> Result<(), ApiError> {
-    if path.as_os_str().is_empty() || state_path(path, true)? {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        ensure_directory(parent, private)?;
-    }
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut builder = fs::DirBuilder::new();
-        if private {
-            builder.mode(0o700);
-        }
-        builder
-    };
-    #[cfg(not(unix))]
-    let builder = {
-        let _ = private;
-        fs::DirBuilder::new()
-    };
-    match builder.create(path) {
-        Ok(()) => {
-            if let Some(parent) = path.parent() {
-                sync_dir(parent)?;
-            }
-            Ok(())
-        }
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists && state_path(path, true)? => Ok(()),
-        Err(err) => Err(io_error(path, err)),
-    }
-}
-
-fn temporary_file(dir: &Path, contents: &[u8], private: bool) -> Result<PathBuf, ApiError> {
-    let path = dir.join(format!(".write-{}", random_hex::<16>()?));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if private {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = private;
-    let mut file = options.open(&path).map_err(|err| io_error(&path, err))?;
-    file.write_all(contents)
-        .and_then(|()| file.sync_all())
-        .map_err(|err| io_error(&path, err))?;
-    Ok(path)
-}
-
-fn atomic_write(path: &Path, contents: &[u8], private: bool) -> Result<(), ApiError> {
-    let parent = path.parent().expect("state file directory");
-    ensure_directory(parent, private)?;
-    let temporary = temporary_file(parent, contents, private)?;
-    fs::rename(&temporary, path).map_err(|err| io_error(path, err))?;
-    sync_dir(parent)
-}
-
-fn sync_dir(path: &Path) -> Result<(), ApiError> {
-    #[cfg(unix)]
-    {
-        let path = if path.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            path
-        };
-        File::open(path)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|err| io_error(path, err))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Boundary {
-    ObjectTempSynced,
-    ObjectRenamed,
-    ObjectDirectorySynced,
-    LogTorn,
-    LogSynced,
-    HeadPinned,
 }
 
 #[cfg(test)]
