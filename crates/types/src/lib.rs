@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod baseline;
+mod canonical;
 pub mod compare;
 pub mod confidence;
 pub mod contract;

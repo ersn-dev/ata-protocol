@@ -8,9 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value as Json, json};
 
+use crate::canonical::{Shape, canonical_document};
 use crate::json::{self, array, is_digest, object, string, string_value};
 use crate::sides::is_extension_member;
-use crate::value::{DecodeError, Shape, Value, canonical_document, error, safe_uint};
+use crate::value::{DecodeError, Value, error, safe_uint};
 
 /// Schema id of scenario, pool entry and point observation records.
 pub const SCHEMA: &str = "urn:ata-protocol:schema:scenario:0";

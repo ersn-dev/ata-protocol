@@ -1,0 +1,314 @@
+//! The validated gate policy document and its required checks.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::Value as Json;
+
+use super::{
+    CheckScenarios, CopyScanPolicy, GateEnvironment, POLICY_SCHEMA, PinnedChecker, is_binding_key,
+};
+use crate::json::{self, canonical_json, is_digest, validate_plain};
+use crate::scenario::is_name;
+use crate::sides::is_extension_member;
+use crate::value::safe_uint;
+
+/// One required checker check in a [`GatePolicy`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckPolicy {
+    /// Evidence kind (`"differential"` or an `x-` extension kind).
+    pub kind: String,
+    /// Required checker, pinned by name and identity digest.
+    pub checker: PinnedChecker,
+    /// Required scenario coverage for the check.
+    pub scenarios: CheckScenarios,
+    /// Required binding keys the evidence item must carry.
+    pub bound: Vec<String>,
+}
+
+/// Sealed scenario draw policy (ADR-030 / issue #74).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SealedPolicy {
+    /// Number of unspent sealed scenarios drawn per gate (`0` disables Phase 2).
+    pub batch_size: u64,
+}
+
+/// A validated gate policy document (ADR-029).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatePolicy {
+    /// The opaque unit id.
+    pub unit: String,
+    /// Revision number (`0` for the implicit policy; positive for approved documents).
+    pub revision: u64,
+    /// Number of scenarios hidden from the visible pool (`0` when omitted).
+    pub hidden_count: u64,
+    /// Optional sealed scenario draw policy.
+    pub sealed: Option<SealedPolicy>,
+    /// Required checker checks keyed by check name.
+    pub checks: BTreeMap<String, CheckPolicy>,
+    /// Optional gate environment requirement (`local` or `separate`).
+    pub environment: Option<GateEnvironment>,
+    /// Optional copy-scan policy configuration.
+    pub copy_scan: Option<CopyScanPolicy>,
+    canonical: Option<String>,
+}
+
+impl GatePolicy {
+    /// The implicit gate policy used when a unit has no approved policy (`hidden_count = 0`, no checks).
+    pub fn implicit(unit: impl Into<String>) -> Self {
+        Self {
+            unit: unit.into(),
+            revision: 0,
+            hidden_count: 0,
+            sealed: None,
+            checks: BTreeMap::new(),
+            environment: None,
+            copy_scan: None,
+            canonical: None,
+        }
+    }
+
+    /// Whether this is the implicit policy rather than an approved document.
+    pub fn is_implicit(&self) -> bool {
+        self.canonical.is_none()
+    }
+
+    /// Canonical document text (empty for the implicit policy).
+    pub fn to_canonical(&self) -> &str {
+        self.canonical.as_deref().unwrap_or("")
+    }
+
+    /// Digest of the canonical document, metadata included; absent for the implicit policy.
+    pub fn digest(&self) -> Option<String> {
+        self.canonical.as_deref().map(json::digest)
+    }
+
+    /// Parse and strictly validate a gate policy JSON document against `schemas/policy.schema.json`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let json = json::parse_strict(text).map_err(|err| err.to_string())?;
+        Self::from_json(&json)
+    }
+
+    /// Validate a parsed JSON value as a gate policy document.
+    pub fn from_json(json: &Json) -> Result<Self, String> {
+        validate_plain(json)?;
+        let members = json
+            .as_object()
+            .ok_or_else(|| "gate policy must be a JSON object".to_owned())?;
+        for name in members.keys() {
+            if !matches!(
+                name.as_str(),
+                "schema"
+                    | "unit"
+                    | "revision"
+                    | "hidden_count"
+                    | "sealed"
+                    | "checks"
+                    | "environment"
+                    | "copy_scan"
+            ) && !is_extension_member(name)
+            {
+                return Err(format!("unexpected gate policy member {name:?}"));
+            }
+        }
+        if members.get("schema").and_then(Json::as_str) != Some(POLICY_SCHEMA) {
+            return Err("schema must be urn:ata-protocol:schema:policy:1".into());
+        }
+        let unit = members
+            .get("unit")
+            .and_then(Json::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "unit must be a non-empty string".to_owned())?;
+        let revision = members
+            .get("revision")
+            .and_then(safe_uint)
+            .filter(|&n| n >= 1)
+            .ok_or_else(|| "revision must be a positive safe integer".to_owned())?;
+        let hidden_count = match members.get("hidden_count") {
+            None => 0,
+            Some(value) => safe_uint(value)
+                .ok_or_else(|| "hidden_count must be a nonnegative safe integer".to_owned())?,
+        };
+        let sealed = members
+            .get("sealed")
+            .map(parse_sealed)
+            .transpose()
+            .map_err(|reason| format!("sealed: {reason}"))?;
+        let mut checks = BTreeMap::new();
+        if let Some(raw_checks) = members.get("checks") {
+            let map = raw_checks
+                .as_object()
+                .ok_or_else(|| "checks must be an object".to_owned())?;
+            for (name, value) in map {
+                if !is_name(name) {
+                    return Err(format!("invalid check name {name:?}"));
+                }
+                let check =
+                    parse_check(value).map_err(|reason| format!("checks.{name}: {reason}"))?;
+                checks.insert(name.clone(), check);
+            }
+        }
+        let environment = match members.get("environment") {
+            None => None,
+            Some(value) => match value.as_str() {
+                Some("local") => Some(GateEnvironment::Local),
+                Some("separate") => Some(GateEnvironment::Separate),
+                _ => return Err("environment must be \"local\" or \"separate\"".into()),
+            },
+        };
+        let copy_scan = members
+            .get("copy_scan")
+            .map(parse_copy_scan)
+            .transpose()
+            .map_err(|reason| format!("copy_scan: {reason}"))?;
+        let canonical = canonical_json(json)?;
+        Ok(Self {
+            unit: unit.to_owned(),
+            revision,
+            hidden_count,
+            sealed,
+            checks,
+            environment,
+            copy_scan,
+            canonical: Some(canonical),
+        })
+    }
+}
+
+fn parse_copy_scan(json: &Json) -> Result<CopyScanPolicy, String> {
+    let members = json
+        .as_object()
+        .ok_or_else(|| "must be an object".to_owned())?;
+    for name in members.keys() {
+        if name != "ignore" && !is_extension_member(name) {
+            return Err(format!("unexpected member {name:?}"));
+        }
+    }
+    let mut ignore = Vec::new();
+    if let Some(raw_ignore) = members.get("ignore") {
+        let items = raw_ignore
+            .as_array()
+            .ok_or_else(|| "ignore must be an array of strings".to_owned())?;
+        let mut seen = BTreeSet::new();
+        for item in items {
+            let entry = item
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "ignore entries must be non-empty strings".to_owned())?;
+            if !seen.insert(entry) {
+                return Err(format!("duplicate ignore entry {entry:?}"));
+            }
+            ignore.push(entry.to_owned());
+        }
+    }
+    Ok(CopyScanPolicy { ignore })
+}
+
+fn parse_sealed(json: &Json) -> Result<SealedPolicy, String> {
+    let members = json
+        .as_object()
+        .ok_or_else(|| "must be an object".to_owned())?;
+    for name in members.keys() {
+        if name != "batch_size" && !is_extension_member(name) {
+            return Err(format!("unexpected member {name:?}"));
+        }
+    }
+    let batch_size = members
+        .get("batch_size")
+        .and_then(safe_uint)
+        .ok_or_else(|| "batch_size must be a nonnegative safe integer".to_owned())?;
+    Ok(SealedPolicy { batch_size })
+}
+
+fn parse_check(json: &Json) -> Result<CheckPolicy, String> {
+    let members = json
+        .as_object()
+        .ok_or_else(|| "check policy must be an object".to_owned())?;
+    for name in members.keys() {
+        if !matches!(name.as_str(), "kind" | "checker" | "scenarios" | "bound")
+            && !is_extension_member(name)
+        {
+            return Err(format!("unexpected check member {name:?}"));
+        }
+    }
+    let kind = members
+        .get("kind")
+        .and_then(Json::as_str)
+        .filter(|k| *k == "differential" || is_extension_member(k))
+        .ok_or_else(|| "kind must be \"differential\" or an x- extension name".to_owned())?;
+    let checker = members
+        .get("checker")
+        .ok_or_else(|| "missing checker".to_owned())
+        .and_then(parse_checker)
+        .map_err(|reason| format!("checker: {reason}"))?;
+    let scenarios = match members.get("scenarios") {
+        Some(Json::String(s)) if s == "selection" => CheckScenarios::Selection,
+        Some(Json::Array(items)) if !items.is_empty() => {
+            let mut ids = Vec::with_capacity(items.len());
+            let mut seen = BTreeSet::new();
+            for item in items {
+                let id = item
+                    .as_str()
+                    .filter(|s| is_digest(s))
+                    .ok_or_else(|| "scenarios entries must be sha256 digests".to_owned())?;
+                if !seen.insert(id) {
+                    return Err(format!("duplicate scenario id {id:?}"));
+                }
+                ids.push(id.to_owned());
+            }
+            CheckScenarios::Explicit(ids)
+        }
+        _ => {
+            return Err(
+                "scenarios must be \"selection\" or a non-empty array of unique sha256 digests"
+                    .into(),
+            );
+        }
+    };
+    let raw_bound = members
+        .get("bound")
+        .and_then(Json::as_array)
+        .ok_or_else(|| "bound must be an array of binding keys".to_owned())?;
+    let mut bound = Vec::with_capacity(raw_bound.len());
+    let mut seen_bound = BTreeSet::new();
+    for item in raw_bound {
+        let key = item
+            .as_str()
+            .filter(|k| is_binding_key(k))
+            .ok_or_else(|| format!("invalid binding key {item}"))?;
+        if !seen_bound.insert(key) {
+            return Err(format!("duplicate binding key {key:?}"));
+        }
+        bound.push(key.to_owned());
+    }
+    Ok(CheckPolicy {
+        kind: kind.to_owned(),
+        checker,
+        scenarios,
+        bound,
+    })
+}
+
+fn parse_checker(json: &Json) -> Result<PinnedChecker, String> {
+    let members = json
+        .as_object()
+        .ok_or_else(|| "must be an object with name and digest".to_owned())?;
+    for name in members.keys() {
+        if !matches!(name.as_str(), "name" | "digest") && !is_extension_member(name) {
+            return Err(format!("unexpected member {name:?}"));
+        }
+    }
+    let name = members
+        .get("name")
+        .and_then(Json::as_str)
+        .filter(|v| is_name(v))
+        .ok_or_else(|| "name must be a valid component name".to_owned())?;
+    let digest = members
+        .get("digest")
+        .and_then(Json::as_str)
+        .filter(|d| is_digest(d))
+        .ok_or_else(|| "digest must be a sha256 digest".to_owned())?;
+    Ok(PinnedChecker {
+        name: name.to_owned(),
+        digest: digest.to_owned(),
+    })
+}
