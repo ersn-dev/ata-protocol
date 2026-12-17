@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use ata_types::api::ApiError;
 use clap::Subcommand;
 
-use crate::{canonical, invalid_request, io_failure};
+use crate::{invalid_request, io_failure, output::canonical};
 
 #[derive(Subcommand)]
 pub(crate) enum Operation {
