@@ -14,8 +14,7 @@ use ata_types::{
 };
 
 use crate::{
-    batch::point_record,
-    driver::{CallError, Client, MAX_CONSECUTIVE_TIMEOUTS},
+    driver::{CallError, Client, MAX_CONSECUTIVE_TIMEOUTS, batch::point_record},
     json,
 };
 

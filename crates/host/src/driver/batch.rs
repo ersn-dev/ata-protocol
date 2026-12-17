@@ -112,18 +112,4 @@ pub(crate) fn point_record(record: Json) -> Result<PointObservation, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn point_record_rejects_foreign_schema() {
-        let wire = json!({
-            "schema": "urn:ata-protocol:schema:scenario:foreign-0",
-            "scenario_id": format!("sha256:{}", "0".repeat(64)),
-            "point": "seen",
-            "observation": {"result": {"ok": 1}}
-        });
-        let err = point_record(wire).unwrap_err();
-        assert!(err.contains("schema"), "{err}");
-    }
-}
+mod tests;

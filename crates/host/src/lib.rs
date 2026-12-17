@@ -29,7 +29,7 @@
 //! The runner is this built-in loop; a tool cannot replace it. Operations run in `default`,
 //! `own` or `refine` mode; [`default_operation`] implements the shipped defaults.
 
-mod batch;
+mod command;
 mod contribution;
 pub mod copy_scan;
 pub mod default_operation;
@@ -39,23 +39,22 @@ mod host_command;
 mod json;
 mod manifest;
 mod operation;
+mod original;
 mod process;
-mod sequence;
+mod target;
+mod tool;
 
+pub use original::ToolOriginal;
 pub use process::ProcessTree;
+pub use target::ToolTarget;
+pub use tool::{Tool, ToolSession};
 
-use std::{path::PathBuf, sync::Arc};
+use std::path::{Path, PathBuf};
 
 use ata_types::{
-    contract::{CompareSettings, Rule},
-    json::serde_json::{self, Value as Json},
-    policy::{ToolCheckerSpec, ToolPolicyDefaults},
+    json::serde_json::Value as Json,
     scenario::{ExecutionReply, Scenario},
-    sides::{
-        CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, OriginalSide, Recording,
-        SideError, SideIdentity, TargetSide,
-    },
-    state::{StagedObject, ToolSnapshot},
+    sides::{SideError, SideIdentity},
 };
 
 use crate::{
@@ -69,7 +68,7 @@ pub const MANIFEST_FILE: &str = "ata-tool.json";
 /// Resolve a bare executable name on `search` the way the host resolves a command's executable
 /// (tool protocol §2.4): only absolute entries, only directly executable files.
 pub fn search_path(name: &str, search: &std::ffi::OsStr) -> Result<PathBuf, String> {
-    json::search_path(name, search)
+    command::search_path(name, search)
 }
 
 /// Check a portable relative path without `..` segments (tool protocol §2.4), as slot and reply
@@ -89,504 +88,14 @@ pub fn host_identity_digest() -> Result<String, String> {
         .ok_or_else(|| "host identity missing digest".to_owned())
 }
 
-/// A validated tool manifest, ready to bind to session sides.
-pub struct Tool(Arc<Manifest>);
-
-/// Session information provided to tool operations.
-#[derive(Clone)]
-pub struct ToolSession {
-    /// Absolute project path.
-    pub root: PathBuf,
-    /// Absolute target workspace path.
-    pub workspace: PathBuf,
-    /// The session's target name, pinned at `init`; one the manifest declares.
-    pub target: String,
-}
-
-/// The tool's discover, revision and record implementation.
-pub struct ToolOriginal {
-    manifest: Arc<Manifest>,
-    session: ToolSession,
-}
-
-/// The tool's prebuilt prepare and replay implementation.
-pub struct ToolTarget {
-    manifest: Arc<Manifest>,
-    session: ToolSession,
-    prepared: Option<Prepared>,
-    reuse_prepared: bool,
-}
-
-struct Prepared {
-    unit: String,
-    revision: String,
-    output: manifest::PreparedOutput,
-}
-
-impl Tool {
-    /// Read a manifest at an installed path, validate its name and resolve its target: `None`
-    /// selects the only declared target; a named target must be declared and accept at least
-    /// one declared source. ATA never interprets source or target names.
-    pub fn load(path: PathBuf, name: String, target: Option<&str>) -> Result<Self, SideError> {
-        let path = std::path::absolute(path).map_err(|err| failure(err.to_string()))?;
-        let manifest = Manifest::read(path.clone(), Some(&name), target)
-            .map_err(|err| failure(format!("{}: {err}", path.display())))?;
-        Ok(Self(Arc::new(manifest)))
-    }
-
-    /// Read a manifest at an explicit path (`--manifest`), accepting its declared `name` without
-    /// matching an installed directory name.
-    pub fn load_manifest(path: PathBuf, target: Option<&str>) -> Result<Self, SideError> {
-        let path = std::path::absolute(path).map_err(|err| failure(err.to_string()))?;
-        let manifest = Manifest::read(path.clone(), None, target)
-            .map_err(|err| failure(format!("{}: {err}", path.display())))?;
-        Ok(Self(Arc::new(manifest)))
-    }
-
-    /// The manifest's declared tool name.
-    pub fn name(&self) -> &str {
-        &self.0.name
-    }
-
-    /// All source names declared in the manifest, in sorted order.
-    pub fn source_names(&self) -> Vec<String> {
-        self.0.sources.keys().cloned().collect()
-    }
-
-    /// Whether the manifest declares the given source name.
-    pub fn has_source(&self, source: &str) -> bool {
-        self.0.sources.contains_key(source)
-    }
-
-    /// Whether the resolved target accepts the given source name.
-    pub fn accepts_source(&self, source: &str) -> bool {
-        self.0.accepted_sources.contains_key(source)
-    }
-
-    /// The resolved target name.
-    pub fn target_name(&self) -> &str {
-        &self.0.target_name
-    }
-
-    /// Optional comparison settings declared for the given source × resolved target combination.
-    pub fn compare_for(&self, source: &str) -> Option<CompareSettings> {
-        self.0
-            .accepted_sources
-            .get(source)
-            .and_then(|combo| combo.compare)
-    }
-
-    /// Tool-level `may-differ` rules declared for the given source × resolved target combination.
-    pub fn may_differ_for(&self, source: &str) -> Vec<Rule> {
-        self.0
-            .accepted_sources
-            .get(source)
-            .map(|combo| combo.may_differ.clone())
-            .unwrap_or_default()
-    }
-
-    /// Effective tool-level policy defaults for the given source × resolved target combination
-    /// (combination overrides target field-by-field).
-    pub fn policy_for(&self, source: &str) -> Option<ToolPolicyDefaults> {
-        self.0.policy_for(source)
-    }
-
-    /// Target-level policy defaults declared on the resolved target, if any.
-    pub fn target_policy(&self) -> Option<ToolPolicyDefaults> {
-        self.0
-            .target_policy
-            .as_ref()
-            .filter(|p| !p.is_empty())
-            .cloned()
-    }
-
-    /// Resolved checker specifications declared on the resolved target.
-    pub fn checker_specs(&self) -> Result<Vec<ToolCheckerSpec>, SideError> {
-        self.0.checker_specs().map_err(failure)
-    }
-
-    /// Capture the manifest and all its bound files as a content-addressed tool snapshot.
-    pub fn capture_snapshot(&self) -> Result<(ToolSnapshot, Vec<StagedObject>), SideError> {
-        self.0.capture_snapshot().map_err(failure)
-    }
-
-    /// Project-relative paths declared under `original_files` in the manifest.
-    pub fn original_file_paths(&self) -> Vec<(String, PathBuf)> {
-        self.0.original_file_paths()
-    }
-
-    /// Bind the manifest's source driver to the session as the original side.
-    pub fn original(&self, session: ToolSession) -> ToolOriginal {
-        ToolOriginal {
-            manifest: Arc::clone(&self.0),
-            session,
-        }
-    }
-
-    /// Bind the resolved target section's driver, `prepare` and checkers to the session.
-    pub fn target(&self, session: ToolSession) -> ToolTarget {
-        ToolTarget {
-            manifest: Arc::clone(&self.0),
-            session,
-            prepared: None,
-            reuse_prepared: false,
-        }
-    }
-
-    /// Run the optional `context` operation against the ATA envelope and return only
-    /// the tool's stamped contribution. A configured operation failure is not optional.
-    pub fn context(
-        &self,
-        session: ToolSession,
-        unit: String,
-        envelope: Json,
-    ) -> Result<Option<Json>, SideError> {
-        self.0
-            .context(&session, unit, envelope)
-            .map_err(|err| failure(format!("tool context: {err}")))
-    }
-}
-
-impl ToolSession {
-    fn operation_input(&self) -> Result<Json, String> {
-        Ok(
-            serde_json::json!({"root":self.root.to_str().ok_or("session root must be UTF-8")?,
-            "workspace":self.workspace.to_str().ok_or("session workspace must be UTF-8")?,
-            "target":self.target}),
-        )
-    }
-}
-
-impl OriginalSide for ToolOriginal {
-    fn identity_for(&self, source: &str) -> SideIdentity {
-        identity(&self.manifest, source, Vec::new())
-    }
-
-    fn discover(&mut self) -> Result<Vec<DiscoveredUnit>, SideError> {
-        let session = self.session.operation_input().map_err(failure)?;
-        self.manifest.discover(&session).map_err(failure)
-    }
-
-    fn revision(&mut self, unit: String, source: String) -> Result<String, SideError> {
-        self.manifest.ensure_current().map_err(failure)?;
-        let path = self.manifest.pool(&unit).map_err(failure)?;
-        let pool = json::read(&path).map_err(failure)?;
-        self.manifest
-            .original_revision(&self.session.root, &source, &pool)
-            .map_err(failure)
-    }
-
-    fn record(&mut self, units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
-        self.manifest.ensure_current().map_err(failure)?;
-        units
-            .into_iter()
-            .map(|unit| self.record_unit(unit).map_err(failure))
-            .collect()
-    }
-
-    fn run_scenarios(
-        &mut self,
-        unit: String,
-        source: String,
-        scenarios: Vec<Scenario>,
-    ) -> Result<(String, ExecutionReply), SideError> {
-        self.manifest.ensure_current().map_err(failure)?;
-        self.run_unit_scenarios(&unit, &source, &scenarios)
-            .map_err(failure)
-    }
-}
-
-impl ToolOriginal {
-    fn run_unit_scenarios(
-        &self,
-        unit: &str,
-        source: &str,
-        scenarios: &[Scenario],
-    ) -> Result<(String, ExecutionReply), String> {
-        let pool = self.manifest.pool(unit)?;
-        let bytes = json::read(&pool)?;
-        let revision = self
-            .manifest
-            .original_revision(&self.session.root, source, &bytes)?;
-        let original = self.manifest.source_driver(source)?;
-        let reply = execute(
-            &self.manifest,
-            original,
-            self.manifest.driver_bindings(original, None)?,
-            "original",
-            &self.session.root,
-            scenarios,
-        )?;
-        Ok((revision, reply))
-    }
-
-    fn record_unit(&self, unit: DiscoveredUnit) -> Result<Recording, String> {
-        let pool = self.manifest.pool(&unit.id)?;
-        let bytes = json::read(&pool)?;
-        let revision = self
-            .manifest
-            .original_revision(&self.session.root, &unit.source, &bytes)?;
-        let scenarios = read_pool(&bytes).map_err(|err| format!("{}: {err}", pool.display()))?;
-        let original = self.manifest.source_driver(&unit.source)?;
-        let reply = execute(
-            &self.manifest,
-            original,
-            self.manifest.driver_bindings(original, None)?,
-            "original",
-            &self.session.root,
-            &scenarios,
-        )?;
-        Ok(Recording {
-            unit: unit.id,
-            source: unit.source,
-            revision,
-            scenarios,
-            reply,
-        })
-    }
-}
-
-impl TargetSide for ToolTarget {
-    fn identity(&self) -> SideIdentity {
-        identity(
-            &self.manifest,
-            &self.manifest.target_name,
-            self.manifest.target.observations.clone(),
-        )
-    }
-
-    fn files(&mut self, unit: String) -> Result<Vec<String>, SideError> {
-        self.inspect(unit)
-            .map(|prepared| {
-                prepared
-                    .output
-                    .artifacts
-                    .into_values()
-                    .map(|path| {
-                        path.into_os_string()
-                            .into_string()
-                            .expect("JSON artifact path is UTF-8")
-                    })
-                    .collect()
-            })
-            .map_err(failure)
-    }
-
-    fn revision(&mut self, unit: String) -> Result<String, SideError> {
-        self.inspect(unit)
-            .map(|prepared| prepared.revision)
-            .map_err(failure)
-    }
-
-    fn prepare(&mut self, unit: String) -> Result<String, SideError> {
-        if self.reuse_prepared
-            && let Some(prepared) = &self.prepared
-            && prepared.unit == unit
-        {
-            self.reuse_prepared = false;
-            return Ok(prepared.revision.clone());
-        }
-        self.reuse_prepared = false;
-        self.prepared = None;
-        let prepared = self.inspect(unit).map_err(failure)?;
-        let revision = prepared.revision.clone();
-        self.prepared = Some(prepared);
-        Ok(revision)
-    }
-
-    fn run(
-        &mut self,
-        unit: String,
-        revision: String,
-        scenarios: Vec<Scenario>,
-    ) -> Result<ExecutionReply, SideError> {
-        self.replay(unit, revision, &scenarios).map_err(failure)
-    }
-
-    fn checkers(&self) -> Result<Vec<ComponentIdentity>, SideError> {
-        self.manifest.checkers().map_err(failure)
-    }
-
-    fn accepts_source(&self, source: &str) -> bool {
-        self.manifest.accepted_sources.contains_key(source)
-    }
-
-    fn default_compare(&self, source: &str) -> Option<CompareSettings> {
-        self.manifest
-            .accepted_sources
-            .get(source)
-            .and_then(|combo| combo.compare)
-    }
-
-    fn default_may_differ(&self, source: &str) -> Vec<Rule> {
-        self.manifest
-            .accepted_sources
-            .get(source)
-            .map(|combo| combo.may_differ.clone())
-            .unwrap_or_default()
-    }
-
-    fn default_policy(&self, source: &str) -> Option<ToolPolicyDefaults> {
-        self.manifest.policy_for(source)
-    }
-
-    fn default_checkers(&self) -> Result<Vec<ToolCheckerSpec>, SideError> {
-        let has_target_artifact = self
-            .prepared
-            .as_ref()
-            .is_none_or(|p| p.output.target_artifact.is_some());
-        self.manifest
-            .checker_specs_with_target_artifact(has_target_artifact)
-            .map_err(failure)
-    }
-
-    fn run_check(
-        &mut self,
-        unit: String,
-        revision: String,
-        request: CheckerRequest,
-    ) -> Result<EvidenceItem, SideError> {
-        self.execute_check(unit, revision, &request)
-            .map_err(failure)
-    }
-}
-
-impl ToolTarget {
-    /// Run `prepare` once before gating so callers (such as copy scan) can inspect the prepared
-    /// artifact paths while the subsequent kernel `TargetSide::prepare` call reuses the same
-    /// prepared output without re-running the build step.
-    pub fn prepare_once_for_gate(&mut self, unit: String) -> Result<Vec<PathBuf>, SideError> {
-        self.reuse_prepared = false;
-        self.prepared = None;
-        let prepared = self.inspect(unit).map_err(failure)?;
-        let artifacts = prepared
-            .output
-            .artifacts
-            .values()
-            .map(|path| self.session.workspace.join(path))
-            .collect();
-        self.prepared = Some(prepared);
-        self.reuse_prepared = true;
-        Ok(artifacts)
-    }
-
-    fn inspect(&self, unit: String) -> Result<Prepared, String> {
-        let output = self
-            .manifest
-            .prepare(&self.session.operation_input()?, &unit)?;
-        let revision = self
-            .manifest
-            .target_revision(&self.session.workspace, &output)?;
-        Ok(Prepared {
-            unit,
-            revision,
-            output,
-        })
-    }
-
-    fn replay(
-        &self,
-        unit: String,
-        revision: String,
-        scenarios: &[Scenario],
-    ) -> Result<ExecutionReply, String> {
-        let prepared = self
-            .prepared
-            .as_ref()
-            .filter(|p| p.unit == unit && p.revision == revision)
-            .ok_or("target revision was not prepared for this unit")?;
-        self.ensure_revision(prepared)?;
-        let driver = &self.manifest.target;
-        let bindings = self
-            .manifest
-            .driver_bindings(driver, Some((&self.session.workspace, &prepared.output)))?;
-        let reply = execute(
-            &self.manifest,
-            driver,
-            bindings,
-            "target",
-            &self.session.workspace,
-            scenarios,
-        )?;
-        // Reinspect the prebuilt workspace: a file added during execution can
-        // affect resolution even when all previous artefacts are intact.
-        if self.inspect(unit)?.revision != prepared.revision {
-            return Err("target revision changed after prepare".into());
-        }
-        Ok(reply)
-    }
-
-    fn ensure_revision(&self, prepared: &Prepared) -> Result<(), String> {
-        self.manifest.ensure_current()?;
-        let actual = self
-            .manifest
-            .target_revision(&self.session.workspace, &prepared.output)?;
-        if actual != prepared.revision {
-            return Err("target revision changed after prepare".into());
-        }
-        Ok(())
-    }
-
-    fn execute_check(
-        &self,
-        unit: String,
-        revision: String,
-        request: &CheckerRequest,
-    ) -> Result<EvidenceItem, String> {
-        let prepared = self
-            .prepared
-            .as_ref()
-            .filter(|p| p.unit == unit && p.revision == revision)
-            .ok_or("target revision was not prepared for this unit")?;
-        self.ensure_revision(prepared)?;
-        let item =
-            self.manifest
-                .run_checker(&unit, &self.session.workspace, &prepared.output, request)?;
-        // Reinspect the prebuilt workspace: a file added or changed during checker
-        // execution invalidates the run, just as during replay.
-        if self.inspect(unit)?.revision != prepared.revision {
-            return Err("target revision changed after prepare".into());
-        }
-        Ok(item)
-    }
-}
-
-/// Read an input-only scenario pool: one ADR-016 record per line.
-fn read_pool(bytes: &[u8]) -> Result<Vec<Scenario>, String> {
-    let mut lines = bytes.split(|&byte| byte == b'\n').peekable();
-    let mut scenarios = Vec::new();
-    let mut ids = std::collections::BTreeSet::new();
-    let mut number = 0;
-    while let Some(line) = lines.next() {
-        number += 1;
-        if line.is_empty() && lines.peek().is_none() {
-            break;
-        }
-        let record = json::parse(line).map_err(|err| format!("line {number}: {err}"))?;
-        let scenario =
-            Scenario::from_json(&record).map_err(|err| format!("line {number}: {err}"))?;
-        if !ids.insert(scenario.scenario_id.clone()) {
-            return Err(format!(
-                "line {number}: repeated scenario {}",
-                scenario.scenario_id
-            ));
-        }
-        scenarios.push(scenario);
-    }
-    if scenarios.is_empty() {
-        return Err("scenario pool must contain at least one scenario".into());
-    }
-    Ok(scenarios)
-}
-
 /// Launch the side's driver with its resolved `bindings` and execute the selection with its
 /// declared shape.
-fn execute(
+pub(crate) fn execute(
     manifest: &Manifest,
     driver: &Driver,
     bindings: Json,
     side: &str,
-    root: &std::path::Path,
+    root: &Path,
     scenarios: &[Scenario],
 ) -> Result<ExecutionReply, String> {
     for scenario in scenarios {
@@ -619,8 +128,8 @@ fn execute(
     };
     let mut client = Some(start_client()?);
     let reply = match driver.execution.as_str() {
-        "batch" => batch::run(&mut client, scenarios, start_client)?,
-        _ => sequence::run(&mut client, scenarios, start_client)?,
+        "batch" => driver::batch::run(&mut client, scenarios, start_client)?,
+        _ => driver::sequence::run(&mut client, scenarios, start_client)?,
     };
     if let Some(client) = client {
         client.finish()?;
@@ -628,13 +137,13 @@ fn execute(
     Ok(reply)
 }
 
-fn failure(message: impl Into<String>) -> SideError {
+pub(crate) fn failure(message: impl Into<String>) -> SideError {
     SideError {
         message: message.into(),
     }
 }
 
-fn identity(manifest: &Manifest, name: &str, observations: Vec<String>) -> SideIdentity {
+pub(crate) fn identity(manifest: &Manifest, name: &str, observations: Vec<String>) -> SideIdentity {
     SideIdentity {
         tool: manifest.name.clone(),
         version: manifest.version.clone(),

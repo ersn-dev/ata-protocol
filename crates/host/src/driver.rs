@@ -1,3 +1,6 @@
+//! The driver-process client: launches a driver, speaks its JSON-RPC protocol and enforces
+//! its timeouts. Not `manifest::Driver`, the declared driver configuration.
+
 use std::{
     io::{self, BufRead, BufReader, BufWriter, Write},
     path::Path,
@@ -16,6 +19,9 @@ use ata_types::{
 };
 
 use crate::{ProcessTree, json};
+
+pub(crate) mod batch;
+pub(crate) mod sequence;
 
 /// The driver protocol negotiated for a declared execution shape.
 pub(crate) fn protocol(execution: &str) -> Option<&'static str> {

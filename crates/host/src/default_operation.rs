@@ -10,7 +10,7 @@ use std::{
 
 use ata_types::json::serde_json::{Map, Value as Json, json};
 
-use crate::{MANIFEST_FILE, json};
+use crate::{MANIFEST_FILE, command, json};
 
 struct Refusal {
     code: &'static str,
@@ -193,7 +193,7 @@ fn run_build(build: &Json, env: &[(&str, &str)], workspace: &Path) -> Result<(),
             format!("build executable {name:?} must be a bare command name"),
         ));
     }
-    let program = json::search_path(name, &env::var_os("PATH").unwrap_or_default())
+    let program = command::search_path(name, &env::var_os("PATH").unwrap_or_default())
         .map_err(|err| refuse("build_failed", err))?;
     let status = Command::new(program)
         .args(arguments)
