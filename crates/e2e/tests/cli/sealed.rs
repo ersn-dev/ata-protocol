@@ -228,7 +228,7 @@ fn ata_seal_refuses_when_a_source_prerequisite_drifts_from_the_baseline() {
     let authority = tempfile::tempdir().unwrap();
     let auth = authority.path().to_str().unwrap();
 
-    // The source declares `tool` (no identity); the script lives on the driver's `x-env` PATH,
+    // The source declares `tool` (no identity); the script lives on the driver's `env` PATH,
     // which is not a bound file, so changing it never changes the original revision.
     let bin = fixture.config.path().join("bin");
     fs::create_dir(&bin).unwrap();
@@ -240,7 +240,7 @@ fn ata_seal_refuses_when_a_source_prerequisite_drifts_from_the_baseline() {
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    manifest["sources"]["original"]["driver"]["x-env"]["PATH"] =
+    manifest["sources"]["original"]["driver"]["env"]["PATH"] =
         ata_types::json::serde_json::json!(path.to_str().unwrap());
     manifest["sources"]["original"]["required_commands"] =
         ata_types::json::serde_json::json!({"tool": {"check": ["tool"]}});

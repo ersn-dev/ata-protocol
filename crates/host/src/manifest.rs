@@ -569,7 +569,7 @@ impl Driver {
         let fields = json::fields(
             json,
             &["name", "version", "execution", "command", "files"],
-            &["slots", "inputs"],
+            &["slots", "inputs", "env"],
             true,
         )?;
         let name = json::text(&fields["name"], "driver name")?.to_owned();
@@ -624,25 +624,40 @@ impl Driver {
             }
         }
         let mut env = BTreeMap::new();
-        if let Some(vars) = fields.get("x-env") {
-            for (key, value) in vars.as_object().ok_or("driver x-env must be an object")? {
-                let value = value.as_str().ok_or("environment values must be strings")?;
+        if let Some(vars) = fields.get("env") {
+            // Names that differ only in ASCII case are one variable on Windows; refusing them
+            // everywhere keeps one manifest valid on every platform.
+            let mut folded = BTreeSet::new();
+            for (key, value) in vars.as_object().ok_or("driver env must be an object")? {
+                let value = value.as_str().ok_or("driver env values must be strings")?;
                 if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
-                    return Err(format!("invalid environment variable {key:?}"));
+                    return Err(format!("invalid driver env variable {key:?}"));
+                }
+                if process::STRIPPED_ENV
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+                {
+                    return Err(format!(
+                        "driver env cannot set {key:?}, which the host removes from every child"
+                    ));
+                }
+                if !folded.insert(key.to_ascii_uppercase()) {
+                    return Err(format!(
+                        "driver env has duplicate case-insensitive name {key:?}"
+                    ));
                 }
                 let key = if cfg!(windows) && key.eq_ignore_ascii_case("PATH") {
                     "PATH"
                 } else {
                     key
                 };
-                if env.insert(key.to_owned(), value.into()).is_some() {
-                    return Err(format!("duplicate environment variable {key:?}"));
-                }
+                env.insert(key.to_owned(), value.to_owned());
             }
         }
-        // Use the process builder's Windows key equivalence, not a second case-folding rule.
+        // Beyond ASCII, use the process builder's Windows key equivalence, not a second
+        // case-folding rule.
         if cfg!(windows) && Command::new("").envs(&env).get_envs().count() != env.len() {
-            return Err("driver x-env has duplicate case-insensitive names on Windows".into());
+            return Err("driver env has duplicate case-insensitive names on Windows".into());
         }
         Ok(Self {
             name,

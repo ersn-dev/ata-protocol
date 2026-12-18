@@ -106,24 +106,42 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
 }
 
 #[test]
-fn environment_bindings_respect_host_key_equivalence() {
+fn driver_env_refuses_invalid_reserved_and_case_duplicate_names_on_every_platform() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
-    let mut manifest = json::parse(include_bytes!(
+    let prototype = json::parse(include_bytes!(
         "../../../../tools/textkit-pyo3/ata-tool.json"
     ))
     .unwrap();
-    manifest["targets"]["rust-pyo3"]["driver"]["x-env"] =
-        json!({"PythonPath": "first", "PYTHONPATH": "second"});
-    std::fs::write(&path, manifest.to_string()).unwrap();
-    let result = Tool::load(path, "textkit-pyo3".into(), None);
-    if cfg!(windows) {
-        let Err(err) = result else {
-            panic!("accepted two bindings for one Windows environment variable");
-        };
-        assert!(err.message.contains("duplicate"), "{}", err.message);
-    } else {
-        assert!(result.is_ok());
+    let load = |pointer: &str, env: Value| {
+        let mut manifest = prototype.clone();
+        manifest.pointer_mut(pointer).unwrap()["env"] = env;
+        std::fs::write(&path, manifest.to_string()).unwrap();
+        Tool::load(path.clone(), "textkit-pyo3".into(), None)
+    };
+    for pointer in ["/sources/python/driver", "/targets/rust-pyo3/driver"] {
+        assert!(
+            load(pointer, json!({"PYTHONPATH": "deps", "EMPTY": ""})).is_ok(),
+            "{pointer}"
+        );
+        for (env, expected) in [
+            (json!(["PATH"]), "must be an object"),
+            (json!({"A": 1}), "must be strings"),
+            (json!({"": "1"}), "invalid driver env variable"),
+            (json!({"A=B": "1"}), "invalid driver env variable"),
+            (json!({"A": "nul\u{0}"}), "invalid driver env variable"),
+            (json!({"ATA_AUTHORITY_DIR": "/a"}), "cannot set"),
+            (json!({"xdg_data_home": "/d"}), "cannot set"),
+            (
+                json!({"PythonPath": "first", "PYTHONPATH": "second"}),
+                "duplicate case-insensitive",
+            ),
+        ] {
+            let Err(err) = load(pointer, env.clone()) else {
+                panic!("{pointer}: accepted driver env {env}");
+            };
+            assert!(err.message.contains(expected), "{pointer}: {}", err.message);
+        }
     }
 }
 

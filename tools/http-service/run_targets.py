@@ -64,7 +64,7 @@ class DriverClient:
     """A minimal runner side of `ata-driver-sequence/0`."""
 
     def __init__(self, side, root, slots):
-        env = {**os.environ, **driver_entry(side).get("x-env", {})}
+        env = {**os.environ, **driver_entry(side).get("env", {})}
         self.process = subprocess.Popen(
             [resolve_ata_bin(), "driver", "http-sequence"],
             stdin=subprocess.PIPE,

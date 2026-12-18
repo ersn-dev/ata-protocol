@@ -29,6 +29,7 @@ use crate::{
     json::{self, Argv, Scope},
     manifest::{Bindings, Manifest, PreparedOutput, bindings},
     prerequisite::Pins,
+    process::STRIPPED_ENV,
 };
 
 /// Raw stdout bound for one tool operation reply, including the wire envelope and any JSON
@@ -304,11 +305,13 @@ fn run_build(build: &Json, env: &[(&str, &str)], workspace: &Path) -> Result<(),
     }
     let program = json::search_path(name, &env::var_os("PATH").unwrap_or_default())
         .map_err(|err| refuse("build_failed", err))?;
-    let status = Command::new(program)
+    let mut command = Command::new(program);
+    for name in STRIPPED_ENV {
+        command.env_remove(name);
+    }
+    let status = command
         .args(arguments)
         .current_dir(workspace)
-        .env_remove("ATA_AUTHORITY_DIR")
-        .env_remove("XDG_DATA_HOME")
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(Stdio::from(io::stderr()))

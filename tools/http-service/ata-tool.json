@@ -37,7 +37,7 @@
             "result"
           ]
         },
-        "x-env": {
+        "env": {
           "PYTHONDONTWRITEBYTECODE": "1"
         }
       }
@@ -76,7 +76,7 @@
             "result"
           ]
         },
-        "x-env": {
+        "env": {
           "PYTHONDONTWRITEBYTECODE": "1"
         }
       },

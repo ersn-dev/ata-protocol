@@ -343,7 +343,7 @@ fn drivers_resolve_commands_on_the_effective_path() {
         for (section, name) in [("sources", SOURCE), ("targets", TARGET)] {
             let driver = &mut manifest[section][name]["driver"];
             driver["command"][0] = json!("tool-python");
-            driver["x-env"]["PATH"] = json!(path.to_str().unwrap());
+            driver["env"]["PATH"] = json!(path.to_str().unwrap());
         }
     });
     for (dir, mode, script) in [
