@@ -340,7 +340,7 @@ The full development checks also need Python, Go and Node.js: `python3 scripts/c
 | `kernel` | Pure decision core: plan, gate, reproduce, ledger, confidence, review and the agent channel. No I/O. |
 | `compare` | Built-in point-keyed comparison under a migration contract. |
 | `store-fs` | Filesystem state store: immutable objects, signed history, locking and local enrollment. |
-| `host` | Tool composition: manifest, snapshot lock, subprocess and host commands, operations, copy scan, fuzzer and drivers. |
+| `host` | Tool composition: manifest, snapshot lock, checkers, subprocess and host commands, operations, copy scan, fuzzer and drivers. |
 | `orchestrator` | Migration loop over the kernel API and the agent invocation contract. |
 | `runtime` | Embeds the kernel for local front ends: open and init, seal, workspace isolation, context and responses. |
 | `cli` | The `ata` binary. |
