@@ -169,7 +169,7 @@
       "additionalProperties": false
     },
     "requiredCommands": {
-      "description": "One side's runtime prerequisites. Each check runs before the side's first launch, must exit successfully, and must print `identity` when given (ignoring one final LF or CRLF). Its executable is a bare name resolved on the side's driver search path and reused by that side's commands; its stdout is recorded as that side's evidence.",
+      "description": "One side's runtime prerequisites. Each check runs before the side's first launch, must exit successfully, and its stdout (one final LF or CRLF removed) must satisfy the entry's rule: exactly `identity`, or the `version` range and/or the `pattern` (Rust `regex` syntax, unanchored, CRLF read as LF). Its executable is a bare name resolved on the side's driver search path and reused by that side's commands; its stdout is recorded as that side's evidence.",
       "type": "object",
       "propertyNames": {
         "$ref": "#/$defs/name"
@@ -198,7 +198,34 @@
           },
           "identity": {
             "type": "string"
+          },
+          "version": {
+            "description": "Space-separated comparators that must all hold, such as \">=3.11\" or \">=20 <23\". The version is the `pattern`'s named group `version` when present, else the first `N.N[.N…]` run in stdout.",
+            "type": "string",
+            "pattern": "^(?:>=|<=|>|<|=)[0-9]+(?:\\.[0-9]+)*(?: (?:>=|<=|>|<|=)[0-9]+(?:\\.[0-9]+)*)*(?![\\s\\S])"
+          },
+          "pattern": {
+            "description": "A regular expression (Rust `regex` crate 1.x syntax) searched unanchored in stdout, CRLF read as LF; a named group `version` supplies the version for `version`.",
+            "type": "string",
+            "minLength": 1
           }
+        },
+        "not": {
+          "required": [
+            "identity"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "version"
+              ]
+            },
+            {
+              "required": [
+                "pattern"
+              ]
+            }
+          ]
         },
         "additionalProperties": false
       }
