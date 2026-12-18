@@ -75,6 +75,13 @@ impl Manifest {
             original.insert(format!("lock.{key}"), byte_digest(&self.locks[key])?);
         }
         let mut revision = json!({"format":"point/0", "driver":driver.config_digest, "files":original, "scenario-pool":digest(pool)});
+        let prerequisites = &self.source_prerequisites[source];
+        if let Some(declared) = &prerequisites.declared
+            && !prerequisites.is_empty()
+        {
+            // Declared prerequisites bind the baseline; their resolved paths never do.
+            revision["required_commands"] = declared.clone();
+        }
         if driver.command.names_host() {
             // The host runs the original side: its identity is part of the recording.
             revision["host"] = self.host_identity()?;
@@ -306,10 +313,12 @@ mod tests {
             )
             .unwrap();
             let tool = Tool::load(path.clone(), "calc".into(), None).unwrap();
-            tool.0.prepare(&json!({}), "calc").map(|prepared| {
-                let rev = tool.0.target_revision(&workspace, &prepared).unwrap();
-                (prepared.target_artifact, rev)
-            })
+            tool.0
+                .prepare(&json!({}), "calc", &Default::default())
+                .map(|prepared| {
+                    let rev = tool.0.target_revision(&workspace, &prepared).unwrap();
+                    (prepared.target_artifact, rev)
+                })
         };
 
         let (none_artifact, rev_none) =

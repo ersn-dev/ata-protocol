@@ -364,7 +364,11 @@ mod host_command {
         );
         let command = tool
             .0
-            .command(tool.0.source_driver("original").unwrap(), &json!({}))
+            .command(
+                tool.0.source_driver("original").unwrap(),
+                &json!({}),
+                &Default::default(),
+            )
             .unwrap();
         assert_eq!(command.get_program(), host.as_os_str());
         assert_eq!(
