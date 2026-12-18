@@ -70,7 +70,7 @@ impl Fixture {
         let tools = temp.path().join("tools");
         let workspace = root.join("migrated");
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let original = checkout.join("examples/python-function/tests/fixtures/textkit/src/textkit");
+        let original = checkout.join("drivers/python-function/tests/fixtures/textkit/src/textkit");
         let source_tool = checkout.join("tools").join(TOOL);
         copy_files(&original, &root.join("src/textkit"), &ORIGINAL_FILES);
         fs::create_dir_all(&workspace).unwrap();

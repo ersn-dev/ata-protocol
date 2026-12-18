@@ -619,7 +619,7 @@ mod tests {
 
     #[test]
     fn real_driver_executes_a_batch_after_an_rpc_error() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/python-function");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
         let mut client = Client::start(&mut python(&root.join("driver.py"))).unwrap();
         client
             .initialize(
@@ -779,7 +779,7 @@ if mode not in ('eof', 'partial-eof'):
         )
         .unwrap();
         let driver =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/python-function/driver.py");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function/driver.py");
         let mut client = Client::start(&mut python(&driver)).unwrap();
         client
             .initialize(

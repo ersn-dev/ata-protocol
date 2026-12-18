@@ -924,7 +924,7 @@ pub(crate) mod tests {
     fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
         use std::{fs, path::Path};
 
-        let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/python-function");
+        let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let path = root.join(MANIFEST_FILE);

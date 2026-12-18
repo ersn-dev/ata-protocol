@@ -83,7 +83,7 @@ Refer to code by symbol (`Tool::original`, `wire::terminate`), not by line numbe
 `.reference/rust-anything`.
 
 Shipped language-neutral drivers run as host subcommands (`ata driver command`, `ata driver http-sequence`).
-`examples/` holds example/test-fixture drivers such as the Python function driver and its reference codecs.
+`drivers/` holds example/test-fixture drivers such as the Python function driver and its reference codecs.
 `tools/` holds tool manifests (`ata-tool.json`) and operation commands. The runtime accesses them through
 configuration and protocols, not as Cargo crates. These directories are not architectural layers;
 language-specific implementations can be developed, shared and reused independently.

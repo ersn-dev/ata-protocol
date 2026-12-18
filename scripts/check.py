@@ -29,7 +29,7 @@ CROSS_TARGETS = [
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
-PYTHON_SUITES = ["examples/python-function/tests", "tools/codec-isolation-tests"]
+PYTHON_SUITES = ["drivers/python-function/tests", "tools/codec-isolation-tests"]
 GO_MODULES = ["tools/textkit-go/driver", "crates/testkit/fixtures/textkit-go-target"]
 
 

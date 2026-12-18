@@ -13,7 +13,7 @@ counts as much as work inside it.
 | --- | --- | --- |
 | Migrate a project and report what was missing | Your project, with your agent client | [Migrating one project today](README.md#migrating-one-project-today); open an issue for each friction point |
 | Build an *X Anything* tool | Your own repository | [Writing a tool](tools/README.md#writing-a-tool) |
-| Support a language or runtime | A driver in your repository or tool (`examples/` holds reference examples) | The [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) and [`examples/python-function/`](examples/python-function/) |
+| Support a language or runtime | A driver in your repository or tool (`drivers/` holds reference examples) | The [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) and [`drivers/python-function/`](drivers/python-function/) |
 | Add a check such as a type checker or linter | A checker in your tool | `targets.<R>.checkers` in [Writing a tool](tools/README.md#6-optional-guide-the-agent-and-add-checks) |
 | Improve the runtime, kernel, or standard | This repository | Issues labeled `priority:current` or `priority:planned`, then the workflow below |
 
