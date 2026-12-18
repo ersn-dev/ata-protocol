@@ -1,3 +1,5 @@
 # Raw agent logs, the A/B mapping and per-run work trees never leave the machine.
 results/private/
 results/tmp/
+# Generated extended suite (~450 KB, regenerated deterministically); pinned by evaluator/cases_ext.sha256.
+evaluator/cases_ext.json

@@ -65,19 +65,37 @@ Zero human involvement: an interactive prompt that blocks an arm is a stall (rec
 - `evaluator/generate_cases.php` freezes the expected HTML from the original PHP into `cases.json`. It aborts on any PHP diagnostic.
 - `evaluator/EvalRunner.java` compiles every `out/*.java`, runs each case in its own JVM (per-case, compile
   and total timeouts) and compares output byte for byte (UTF-8). It flags `ProcessBuilder`, `Runtime.exec`,
-  reflection and any use of `Parsedown.php` as violations; an accepted candidate has none.
+  `Class.forName` and any use of `Parsedown.php` in code or string literals as violations; comments are
+  not scanned, and reflective method dispatch (the natural port of PHP's dynamic `$this->{'block'.$Type}`
+  calls) is allowed. An accepted candidate has no violations.
 - The evaluator is never in an arm image, an arm mount or a build context; the evaluation container has
   no network and no `php`.
+- Secondary metric, the extended differential suite (pre-registered in issue #24 while run 1 was executing,
+  before any result was seen): `evaluator/generate_ext.php` runs the original PHP on every upstream
+  `test/data/*.md` input at the pinned commit (MIT, same repository as the migrated file), on every
+  example of the CommonMark spec `0.31.2` (sha256 `257c41ad…4b80`) and on seeded mutations of both (CRLF,
+  tabs, non-ASCII insertions, truncation, concatenation, `setMarkupEscaped(true)`, `line`). Both input
+  sources predate this pilot and were written by people unaware of it; only the choice of sources and the
+  mutation operators are ours. Inputs that raise a PHP diagnostic are dropped and counted. The same `EvalRunner` scores the
+  sanitized candidates on it, with cases run in parallel (each case still in its own JVM).
+- Licensing and reproducibility of the extended suite: the CommonMark spec is © John MacFarlane, CC BY-SA
+  4.0, vendored unmodified with its license and attribution in `evaluator/vendor/commonmark-spec/`
+  (outside this repository's Apache-2.0 license). The generated `cases_ext.json` (~450 KB) is not
+  committed; `evaluator/cases_ext.sha256` pins it and `run.sh` refuses a mismatch, so anyone can regenerate
+  exactly the same 1066 cases. `cases_ext.json` and `eval_ext_report.txt` quote spec inputs and are
+  therefore CC BY-SA 4.0 adaptations; curated public results that include `eval_ext_report.txt` carry the
+  same attribution.
 - `evaluator/prevalidate.sh` (run before every pilot): the original PHP passes 100%, the committed
   `cases.json` is byte-identical to a fresh generation, and the runner rejects six planted wrong
   implementations (does not compile; compiles but wrong HTML; infinite loop; throws; non-default package;
-  shells out to `php`) and an empty `out/`, and accepts a valid two-file candidate.
+  shells out to `php`) and an empty `out/`, and accepts a valid two-file candidate. It also regenerates the
+  extended suite, checks it against the pinned sha256 and checks that the original PHP passes all of it.
 
 ## 4. Structural blinding
 
-1. Candidate directories contain only `out/*.java`, `eval_result.json`, `eval_report.txt` and `metrics.json`
-   (same schema for both arms; Arm 2 time and tokens are the sum of both steps). `blind.py check` fails the
-   run on any other file.
+1. Candidate directories contain only `out/*.java`, `eval_result.json`, `eval_report.txt`,
+   `eval_ext_result.json`, `eval_ext_report.txt` and `metrics.json` (same schema for both arms; Arm 2 time
+   and tokens are the sum of both steps). `blind.py check` fails the run on any other file.
 2. Comments containing ATA hints (`\bata\b`, `ata-mcp`, `\.ata\b`, `ata_*`, `\bmcp\b`) are removed from the Java
    before it is published. The evaluator scores the original and the sanitized code; the run aborts if the
    scores differ.
@@ -96,6 +114,7 @@ identifiers or strings (counted in `metrics.json` as `residual_hint_hits`).
 | Layer | Per-arm fields | Source |
 | --- | --- | --- |
 | L1 Outcome | compile ok; hidden cases passed `X/30`; unattended status (`completed`, `timed_out`, `stalled`, `failed_exit`, `step1_exhausted_budget`); false completion (claimed done while hidden cases fail); evaluator violations | `eval_result.json`, final assistant message |
+| L1 secondary | extended suite passed `X/N`, per source category | `eval_ext_result.json` |
 | L2 Defects | per category pass rate; for each case Arm 1 failed or Arm 2 failed: root cause and (Arm 2) the mechanism that caught or missed it: `compare`, sealed fuzzer, `gate`, or none | `BLIND_REPORT.md`, Arm 2 raw logs |
 | L3 Cost | wall-clock total; Arm 2 step 1 vs step 2 (time, boilerplate LOC, time to a passing `ata record`); tokens (input, output, cache read/write) and cost; tool calls | `metrics.json`, raw logs |
 
@@ -111,6 +130,7 @@ confusing message and wasted turn from the raw event streams, each with a propos
 evaluator/prevalidate.sh        # evaluator checks (no agents)
 ./run.sh --smoke                # infrastructure check, one cheap model call
 ./run.sh --run-blinded          # both arms, sequential, scoring, results/blinded/
+./run.sh --rescore              # optional: re-score with the current evaluator, only before --blind-analyze
 ./run.sh --blind-analyze        # blinded analysis, results/blinded/BLIND_REPORT.md, locked
 ./run.sh --unblind              # mapping, results/summary/{SUMMARY,FRICTION_LOG,README_SHOWCASE}.md
 ./run.sh --clean                # remove pilot images, containers, networks, build cache

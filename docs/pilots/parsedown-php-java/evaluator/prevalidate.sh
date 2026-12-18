@@ -1,10 +1,11 @@
 #!/bin/bash
 # Pre-validation of the hidden evaluator (no agents involved).
 #   prevalidate.sh            verify the committed cases.json
-#   prevalidate.sh --regen    regenerate cases.json from the original PHP first
+#   prevalidate.sh --regen    regenerate cases.json and cases_ext.sha256 from the original PHP first
 # Checks: cases.json is reproducible and passes 100% against the original Parsedown.php; the evaluator
 # rejects planted wrong Java implementations (compile error, wrong HTML, infinite loop, exception,
-# non-default package, php shell-out), an empty out/; and accepts a valid two-file Java candidate.
+# non-default package, php shell-out), an empty out/; and accepts a valid two-file Java candidate that
+# mentions Parsedown.php in comments and uses reflection.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 PILOT_DIR=$(cd "$here/.." && pwd)
@@ -42,6 +43,20 @@ check "every case has one expected output per text/line step" $?
 docker run --rm --label "$PILOT_LABEL" --network none --user "$(id -u):$(id -g)" \
   -v "$here:/evaluator:ro" "$IMG_GEN" php /evaluator/generate_cases.php --verify /evaluator/cases.json /opt/parsedown/Parsedown.php
 check "original Parsedown.php passes 100% of cases.json" $?
+
+# extended differential suite (secondary metric): reproducible, pinned by sha256, 100% on the original
+gen_ext "$tmp/gen/cases_ext.json" >&2
+check "generate_ext.php runs cleanly" $?
+ext_sha=$(sha256sum "$tmp/gen/cases_ext.json" | cut -d' ' -f1)
+if [ $regen = 1 ]; then echo "$ext_sha  cases_ext.json" > "$here/cases_ext.sha256"; log "cases_ext.sha256 regenerated"; fi
+[ "$ext_sha" = "$(cut -d' ' -f1 "$here/cases_ext.sha256" 2>/dev/null)" ]
+check "cases_ext.json regenerates to the pinned sha256" $?
+cp "$tmp/gen/cases_ext.json" "$here/cases_ext.json"
+n_ext=$(jq '.cases|length' "$here/cases_ext.json")
+[ "$n_ext" -ge 500 ]; check "extended case count $n_ext >= 500 (dropped: $(jq -c .dropped "$here/cases_ext.json"))" $?
+docker run --rm --label "$PILOT_LABEL" --network none --user "$(id -u):$(id -g)" \
+  -v "$here:/evaluator:ro" "$IMG_GEN" php /evaluator/generate_cases.php --verify /evaluator/cases_ext.json /opt/parsedown/Parsedown.php
+check "original Parsedown.php passes 100% of cases_ext.json" $?
 
 evalcase() { # evalcase <label> <dir> -> sets $accepted, $passed
   local res="$tmp/res-$1"; rm -rf "$res"
@@ -87,7 +102,9 @@ final class Table {
 %s);
 }
 ''' % entries)
-open(sys.argv[2] + "/Parsedown.java", "w").write('''public class Parsedown {
+open(sys.argv[2] + "/Parsedown.java", "w").write('''// Port of Parsedown.php; /* Parsedown.php */ in comments is not a violation.
+public class Parsedown {
+    private static final java.lang.reflect.Method UNUSED = null;
     private boolean esc;
     private final StringBuilder hist = new StringBuilder();
     public Parsedown setMarkupEscaped(boolean b) { esc = b; return this; }

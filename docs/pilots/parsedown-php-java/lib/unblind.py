@@ -47,6 +47,7 @@ def main(results):
     for arm in ("arm1", "arm2"):
         L = label_of[arm]
         ev = jload(os.path.join(blind, f"candidate_{L}", "eval_result.json"), {})
+        ext = jload(os.path.join(blind, f"candidate_{L}", "eval_ext_result.json"), {})
         st = jload(os.path.join(run, arm, "status.json"), {})
         metas = {"arm1": {"run": os.path.join(run, arm, "meta")}} if arm == "arm1" else {
             "step1": os.path.join(run, arm, "step1"), "step2": os.path.join(run, arm, "step2")}
@@ -62,7 +63,7 @@ def main(results):
                 final = steps[name]["log"]["final_text"]; break
         passed, total = ev.get("passed"), ev.get("total")
         claimed_done = st.get("status") == "completed" and bool(final)
-        arms[arm] = {"label": L, "eval": ev, "status": st, "steps": steps, "final_text": final,
+        arms[arm] = {"label": L, "eval": ev, "ext": ext, "status": st, "steps": steps, "final_text": final,
                      "false_completion": bool(claimed_done and ev.get("accepted") is False),
                      "passed": passed, "total": total}
     os.makedirs(os.path.join(results, "summary"), exist_ok=True)
@@ -96,6 +97,13 @@ def main(results):
     for c in cats:
         f = lambda a: "{passed}/{total}".format(**a["eval"].get("by_category", {}).get(c, {"passed": "-", "total": "-"}))
         lines.append(f"| {c} | {f(a1)} | {f(a2)} |")
+    lines += ["", "## Secondary metric: extended differential suite", "",
+              "Pre-registered in issue #24; upstream test inputs, CommonMark spec examples and seeded mutations, expected output from the original PHP.", "",
+              "| Category | Arm 1 | Arm 2 |", "|---|---|---|",
+              f"| **Total** | {a1['ext'].get('passed', '-')}/{a1['ext'].get('total', '-')} | {a2['ext'].get('passed', '-')}/{a2['ext'].get('total', '-')} |"]
+    for c in sorted(set(a1["ext"].get("by_category", {})) | set(a2["ext"].get("by_category", {}))):
+        g = lambda a: "{passed}/{total}".format(**a["ext"].get("by_category", {}).get(c, {"passed": "-", "total": "-"}))
+        lines.append(f"| {c} | {g(a1)} | {g(a2)} |")
     lines += ["", "## L3 effort and cost", "", "| | Arm 1 | Arm 2 |", "|---|---|---|",
               f"| Total wall-clock (s) | {total_time('arm1')} | {total_time('arm2')} |",
               f"| Tokens | {fmt_tokens(total_tokens('arm1'))} | {fmt_tokens(total_tokens('arm2'))} |"]

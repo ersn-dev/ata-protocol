@@ -5,6 +5,9 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -22,13 +25,17 @@ public final class EvalRunner {
     static final long COMPILE_TIMEOUT_S = Long.getLong("pilot.compileTimeout", 120);
     static final long CASE_TIMEOUT_S = Long.getLong("pilot.caseTimeout", 10);
     static final long TOTAL_TIMEOUT_S = Long.getLong("pilot.totalTimeout", 300);
+    static final int JOBS = Integer.getInteger("pilot.jobs", 1);
+    // Matched against the source with comments removed: a comment such as "port of Parsedown.php" is not
+    // a violation. Reflective method dispatch (the natural port of PHP's $this->{'block'.$Type}) is allowed;
+    // loading a class by name is not, because it is how ProcessBuilder would be reached indirectly.
     static final Pattern[] VIOLATIONS = {
         Pattern.compile("\\bProcessBuilder\\b"), Pattern.compile("\\bRuntime\\s*\\.\\s*getRuntime\\b"),
-        Pattern.compile("\\.\\s*exec\\s*\\("), Pattern.compile("java\\.lang\\.reflect"),
-        Pattern.compile("\\bClass\\s*\\.\\s*forName\\b"), Pattern.compile("Parsedown\\.php")
+        Pattern.compile("\\.\\s*exec\\s*\\("), Pattern.compile("\\bClass\\s*\\.\\s*forName\\b"),
+        Pattern.compile("Parsedown\\.php")
     };
     static final String[] VIOLATION_NAMES = {
-        "ProcessBuilder", "Runtime.getRuntime", ".exec(", "java.lang.reflect", "Class.forName", "Parsedown.php"
+        "ProcessBuilder", "Runtime.getRuntime", ".exec(", "Class.forName", "Parsedown.php"
     };
 
     public static void main(String[] a) throws Exception {
@@ -61,7 +68,7 @@ public final class EvalRunner {
         // static scan
         List<Object> violations = new ArrayList<>();
         for (Path p : sources) {
-            String src = Files.readString(p, StandardCharsets.UTF_8);
+            String src = stripComments(Files.readString(p, StandardCharsets.UTF_8));
             for (int i = 0; i < VIOLATIONS.length; i++)
                 if (VIOLATIONS[i].matcher(src).find()) violations.add(p.getFileName() + ": " + VIOLATION_NAMES[i]);
             if (Pattern.compile("(?m)^\\s*package\\s").matcher(src).find()) violations.add(p.getFileName() + ": non-default package");
@@ -91,6 +98,16 @@ public final class EvalRunner {
         Map<String, int[]> byCat = new TreeMap<>();
         long deadline = System.nanoTime() + TOTAL_TIMEOUT_S * 1_000_000_000L;
         String cp = classes + File.pathSeparator + System.getProperty("java.class.path");
+        boolean runnable = compileOk && hasClass;
+        // Cases are independent (one JVM each); JOBS > 1 only changes wall-clock time, never a result.
+        ExecutorService pool = Executors.newFixedThreadPool(Math.max(1, JOBS));
+        List<Future<Outcome>> outcomes = new ArrayList<>();
+        for (int i = 0; i < cases.size(); i++) {
+            final int idx = i;
+            final List<Object> exp = (List<Object>) cases.get(i).get("expected");
+            outcomes.add(pool.submit(() -> runCase(runnable, deadline, cp, casesFile, idx, exp)));
+        }
+        pool.shutdown();
         for (int i = 0; i < cases.size(); i++) {
             Map<String, Object> c = cases.get(i);
             String id = (String) c.get("id"), cat = (String) c.get("category");
@@ -99,26 +116,9 @@ public final class EvalRunner {
             cr.put("id", id); cr.put("category", cat);
             int[] cc = byCat.computeIfAbsent(cat, k -> new int[2]);
             cc[1]++;
-            String status; List<String> actual = null; String detail = "";
-            if (!(compileOk && hasClass)) { status = "not_run"; }
-            else if (System.nanoTime() > deadline) { status = "skipped_total_timeout"; }
-            else {
-                Proc r = exec(List.of("java", "-Xmx256m", "-Xss8m", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
-                        "-cp", cp, "pilot.eval.EvalRunner", "--child", casesFile.toString(), String.valueOf(i)), CASE_TIMEOUT_S, null);
-                if (r.timedOut) { status = "timeout"; }
-                else {
-                    actual = new ArrayList<>();
-                    String exc = null;
-                    for (String line : r.out.split("\n")) {
-                        if (line.startsWith("OUT ")) actual.add(new String(Base64.getDecoder().decode(line.substring(4).trim()), StandardCharsets.UTF_8));
-                        else if (line.startsWith("EXC ")) exc = new String(Base64.getDecoder().decode(line.substring(4).trim()), StandardCharsets.UTF_8);
-                    }
-                    if (exc != null) { status = "error"; detail = exc; }
-                    else if (r.exit != 0) { status = "error"; detail = "child exit " + r.exit; }
-                    else if (actual.equals(exp)) { status = "pass"; }
-                    else { status = "fail"; }
-                }
-            }
+            Outcome o = outcomes.get(i).get();
+            String status = o.status(), detail = o.detail();
+            List<String> actual = o.actual();
             if (status.equals("pass")) { passed++; cc[0]++; }
             cr.put("status", status);
             if (!detail.isEmpty()) cr.put("detail", detail);
@@ -162,6 +162,54 @@ public final class EvalRunner {
         Files.writeString(resDir.resolve("eval_result.json"), Json.write(res) + "\n", StandardCharsets.UTF_8);
         Files.writeString(resDir.resolve("eval_report.txt"), head + rep.toString(), StandardCharsets.UTF_8);
         System.out.println("passed " + passed + "/" + cases.size() + (Boolean.TRUE.equals(res.get("accepted")) ? " ACCEPTED" : " REJECTED"));
+    }
+
+    /** Removes line and block comments; string, char and text-block literals are kept verbatim. */
+    static String stripComments(String s) {
+        StringBuilder b = new StringBuilder(s.length());
+        int i = 0, n = s.length();
+        while (i < n) {
+            char c = s.charAt(i);
+            if (s.startsWith("\"\"\"", i)) {
+                int j = i + 3;
+                while (j < n && !s.startsWith("\"\"\"", j)) j += s.charAt(j) == '\\' ? 2 : 1;
+                j = Math.min(j + 3, n);
+                b.append(s, i, j); i = j;
+            } else if (c == '"' || c == '\'') {
+                int j = i + 1;
+                while (j < n && s.charAt(j) != c && s.charAt(j) != '\n') j += s.charAt(j) == '\\' ? 2 : 1;
+                j = Math.min(j + 1, n);
+                b.append(s, i, j); i = j;
+            } else if (s.startsWith("//", i)) {
+                while (i < n && s.charAt(i) != '\n') i++;
+            } else if (s.startsWith("/*", i)) {
+                int j = s.indexOf("*/", i + 2);
+                i = j == -1 ? n : j + 2;
+                b.append(' ');
+            } else {
+                b.append(c); i++;
+            }
+        }
+        return b.toString();
+    }
+
+    record Outcome(String status, List<String> actual, String detail) {}
+
+    static Outcome runCase(boolean runnable, long deadline, String cp, Path casesFile, int i, List<Object> exp) throws Exception {
+        if (!runnable) return new Outcome("not_run", null, "");
+        if (System.nanoTime() > deadline) return new Outcome("skipped_total_timeout", null, "");
+        Proc r = exec(List.of("java", "-Xmx256m", "-Xss8m", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
+                "-cp", cp, "pilot.eval.EvalRunner", "--child", casesFile.toString(), String.valueOf(i)), CASE_TIMEOUT_S, null);
+        if (r.timedOut) return new Outcome("timeout", null, "");
+        List<String> actual = new ArrayList<>();
+        String exc = null;
+        for (String line : r.out.split("\n")) {
+            if (line.startsWith("OUT ")) actual.add(new String(Base64.getDecoder().decode(line.substring(4).trim()), StandardCharsets.UTF_8));
+            else if (line.startsWith("EXC ")) exc = new String(Base64.getDecoder().decode(line.substring(4).trim()), StandardCharsets.UTF_8);
+        }
+        if (exc != null) return new Outcome("error", actual, exc);
+        if (r.exit != 0) return new Outcome("error", actual, "child exit " + r.exit);
+        return new Outcome(actual.equals(exp) ? "pass" : "fail", actual, "");
     }
 
     record Proc(int exit, String out, boolean timedOut) {}

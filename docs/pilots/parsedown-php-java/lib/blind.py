@@ -147,7 +147,7 @@ def publish(label, arm_dir, blind_dir):
     open(os.path.join(dest, "metrics.json"), "a").write("\n")
 
 
-ALLOWED = re.compile(r"^(candidate_[AB]/(out/[^/]+\.java|eval_result\.json|eval_report\.txt|metrics\.json)|BLIND_REPORT\.md)$")
+ALLOWED = re.compile(r"^(candidate_[AB]/(out/[^/]+\.java|eval(_ext)?_result\.json|eval(_ext)?_report\.txt|metrics\.json)|BLIND_REPORT\.md)$")
 
 
 def check(blind_dir):

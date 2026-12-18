@@ -7,5 +7,6 @@ work=$(mktemp -d /tmp/pilot-eval.XXXXXX)
 mkdir -p "$work/runner"
 javac -encoding UTF-8 -d "$work/runner" "$here/EvalRunner.java"
 export JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8
-java -Dfile.encoding=UTF-8 -Dpilot.caseTimeout="${PILOT_CASE_TIMEOUT:-5}" -cp "$work/runner" pilot.eval.EvalRunner "$cand" "$cases" "$res" "$work/cand" 2>&1 | grep -v '^Picked up JAVA_TOOL_OPTIONS'
+java -Dfile.encoding=UTF-8 -Dpilot.caseTimeout="${PILOT_CASE_TIMEOUT:-5}" \
+  -Dpilot.totalTimeout="${PILOT_EVAL_TOTAL_TIMEOUT:-300}" -Dpilot.jobs="${PILOT_EVAL_JOBS:-1}" -cp "$work/runner" pilot.eval.EvalRunner "$cand" "$cases" "$res" "$work/cand" 2>&1 | grep -v '^Picked up JAVA_TOOL_OPTIONS'
 rm -rf "$work"

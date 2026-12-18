@@ -4,6 +4,7 @@
 #   ./run.sh build [gen eval proxy arm1 analyst arm2 ...]   build the pilot images
 #   ./run.sh --smoke            2-3 minute infrastructure check (no migration)
 #   ./run.sh --run-blinded      run both arms sequentially, score, write results/blinded/
+#   ./run.sh --rescore          re-score the existing run with the current evaluator (before --blind-analyze)
 #   ./run.sh --blind-analyze    blind analysis agent -> results/blinded/BLIND_REPORT.md (locked)
 #   ./run.sh --unblind          verify the lock, reveal the mapping, write results/summary/
 #   ./run.sh --clean            remove pilot containers, networks, images and build cache
@@ -239,13 +240,30 @@ score_and_blind() { # score_and_blind <label A|B> <arm dir> <arm name>
   [ "$pr" = "$pc" ] || die "sanitizing changed the score for $arm ($pr -> $pc); aborting before unblinding is possible"
   log "$arm scored: $pr"
   python3 "$PILOT_DIR/lib/blind.py" publish "$label" "$d" "$BLIND" || die "publishing blinded results failed for $arm"
+  # Secondary metric: the extended differential suite on the sanitized candidate.
+  PILOT_EVAL_JOBS=${PILOT_EVAL_JOBS:-$PILOT_EVAL_CPUS} PILOT_EVAL_TOTAL_TIMEOUT=${PILOT_EVAL_TOTAL_TIMEOUT:-3600} \
+    eval_candidate "$clean" "$d/eval_ext" "$EXT_CASES" > "$d/eval_ext.log" 2>&1 || log "extended evaluator error for $arm (see $d/eval_ext.log)"
+  [ -f "$d/eval_ext/eval_result.json" ] || die "extended evaluation produced no result for $arm"
+  cp "$d/eval_ext/eval_result.json" "$BLIND/candidate_$label/eval_ext_result.json"
+  cp "$d/eval_ext/eval_report.txt" "$BLIND/candidate_$label/eval_ext_report.txt"
+  log "$arm extended suite: $(jq -r '"\(.passed)/\(.total)"' "$d/eval_ext/eval_result.json")"
+}
+
+score_all() { # score both arms of run1 into results/blinded/ and check the blinded tree
+  local run="$PRIV/runs/run1" label arm
+  for label in A B; do
+    arm=$(jq -r ".$label" "$PRIV/unblind_map.json")
+    score_and_blind "$label" "$run/$arm" "$arm"
+  done
+  python3 "$PILOT_DIR/lib/blind.py" check "$BLIND" || die "blinded tree failed the allowlist/hint check"
 }
 
 # ----------------------------------------------------------------------------- modes
 cmd_run_blinded() {
   [ -e "$BLIND/candidate_A" ] && [ "${PILOT_FORCE:-0}" != 1 ] && die "results/blinded already populated (PILOT_FORCE=1 to overwrite)"
-  ensure_images arm1 arm2 eval proxy
+  ensure_images arm1 arm2 eval gen proxy
   [ -f "$PILOT_DIR/evaluator/cases.json" ] || die "evaluator/cases.json missing; run evaluator/prevalidate.sh --regen"
+  ensure_ext_cases
   prepare_auth
   local run="$PRIV/runs/run1"; rm -rf "$run" "$BLIND"; mkdir -p "$run" "$BLIND"
   python3 "$PILOT_DIR/lib/blind.py" assign "${PILOT_SEED:-}" > "$PRIV/unblind_map.json" || die "assignment failed"
@@ -264,13 +282,17 @@ cmd_run_blinded() {
     esac
   done
   net_down
-  local label
-  for label in A B; do
-    arm=$(jq -r ".$label" "$PRIV/unblind_map.json")
-    score_and_blind "$label" "$run/$arm" "$arm"
-  done
-  python3 "$PILOT_DIR/lib/blind.py" check "$BLIND" || die "blinded tree failed the allowlist/hint check"
+  score_all
   log "run-blinded done. Next: ./run.sh --blind-analyze"
+}
+
+cmd_rescore() {
+  [ -f "$PRIV/unblind_map.json" ] && [ -d "$PRIV/runs/run1" ] || die "no run to re-score; run --run-blinded first"
+  [ -e "$BLIND/BLIND_REPORT.md" ] && die "BLIND_REPORT.md exists; re-scoring after the blind analysis is not allowed"
+  ensure_images eval gen
+  ensure_ext_cases
+  score_all
+  log "rescore done. Next: ./run.sh --blind-analyze"
 }
 
 cmd_blind_analyze() {
@@ -326,10 +348,11 @@ main() {
     build) shift; cmd_build "$@" ;;
     --smoke) cmd_smoke ;;
     --run-blinded) cmd_run_blinded ;;
+    --rescore) cmd_rescore ;;
     --blind-analyze) cmd_blind_analyze ;;
     --unblind) cmd_unblind ;;
     --clean) cmd_clean ;;
-    *) sed -n 2,13p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n 2,14p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
   esac
 }
 [ "${PILOT_SOURCE_ONLY:-0}" = 1 ] || main "$@"
