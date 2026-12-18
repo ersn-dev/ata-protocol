@@ -1,7 +1,7 @@
 //! Reproduce and replay flow: re-run the original side against recorded baselines, replay
 //! the target, compare visible/hidden arms, and bind the verification context digest.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
@@ -116,6 +116,10 @@ impl Kernel {
                 ErrorCode::SideFailure,
                 "original recording does not reproduce the baseline",
             ));
+        }
+        if let Some(reason) = prerequisite_drift(&b0.required_commands, &original.required_commands)
+        {
+            return Err(error(ErrorCode::SideFailure, reason));
         }
         let reproduced = self.comparator.reproduce(CompareRequest {
             plan: plan::baseline_plan(&b0),
@@ -361,6 +365,16 @@ impl Kernel {
                 "original.record did not return one recording per unit",
             ));
         }
+        let mut prerequisites: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        for recording in &recordings {
+            if !prerequisites.contains_key(&recording.source) {
+                let results = self
+                    .original
+                    .required_commands(&recording.source)
+                    .map_err(|err| side_failure("original.required_commands", err))?;
+                prerequisites.insert(recording.source.clone(), results);
+            }
+        }
         recordings
             .into_iter()
             .zip(expected)
@@ -420,10 +434,12 @@ impl Kernel {
                     *scenario = canonical;
                 }
                 self.check_observations(&scenarios)?;
+                let required_commands = prerequisites[&expected_unit.source].clone();
                 plan::build_baseline(
                     expected_unit.id,
                     expected_unit.source,
                     revision,
+                    required_commands,
                     scenarios,
                     reply,
                 )
@@ -549,4 +565,30 @@ impl Kernel {
             }
         }
     }
+}
+
+/// Why a reproduction's source prerequisite results differ from the ones the baseline set
+/// records, naming each differing prerequisite; `None` when they agree.
+pub(crate) fn prerequisite_drift(
+    recorded: &BTreeMap<String, String>,
+    current: &BTreeMap<String, String>,
+) -> Option<String> {
+    let mut reasons = Vec::new();
+    for (name, stdout) in recorded {
+        match current.get(name) {
+            Some(now) if now == stdout => {}
+            Some(_) => reasons.push(format!(
+                "source prerequisite {name:?} printed other stdout than the baseline records"
+            )),
+            None => reasons.push(format!(
+                "source prerequisite {name:?} recorded in the baseline was not checked"
+            )),
+        }
+    }
+    for name in current.keys().filter(|name| !recorded.contains_key(*name)) {
+        reasons.push(format!(
+            "source prerequisite {name:?} is not recorded in the baseline"
+        ));
+    }
+    (!reasons.is_empty()).then(|| reasons.join("; "))
 }

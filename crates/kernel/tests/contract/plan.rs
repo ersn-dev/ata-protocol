@@ -933,6 +933,7 @@ fn unsupported_source_unit_is_skipped_on_bulk_record_and_refused_on_explicit_ops
             rejected: Rc::new(RefCell::new(None)),
             received: Rc::new(RefCell::new(None)),
             scenario_change: Rc::new(Cell::new(ScenarioChange::None)),
+            prerequisites: Rc::new(RefCell::new(BTreeMap::new())),
         }),
         Box::new(Target {
             prepare_fails: Rc::new(Cell::new(false)),
@@ -947,6 +948,7 @@ fn unsupported_source_unit_is_skipped_on_bulk_record_and_refused_on_explicit_ops
             check_requests: Rc::new(RefCell::new(Vec::new())),
             run_check: Rc::new(RefCell::new(None)),
             default_compare: Rc::new(Cell::new(None)),
+            prerequisites: Rc::new(RefCell::new(Ok(BTreeMap::new()))),
         }),
         Box::new(BuiltinComparator),
         Box::new(store),
@@ -1016,4 +1018,31 @@ fn unsupported_source_unit_is_skipped_on_bulk_record_and_refused_on_explicit_ops
     let snap = kernel.agent_snapshot(request()).unwrap();
     assert_eq!(snap.state.status, UnitStatus::NotSupported);
     assert!(snap.comparison.is_none());
+}
+
+#[test]
+fn record_binds_source_prerequisite_stdout_into_the_baseline_digest() {
+    let baseline = |prerequisites: &[(&str, &str)]| {
+        let mut h = Harness::new();
+        *h.original_prerequisites.borrow_mut() = prerequisites
+            .iter()
+            .map(|(name, stdout)| ((*name).to_owned(), (*stdout).to_owned()))
+            .collect();
+        let digest = h.record().recorded.remove(0).baseline_digest;
+        let text = h.store.0.borrow().objects[&digest].clone();
+        (
+            digest,
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        )
+    };
+    let (none_digest, none) = baseline(&[]);
+    assert!(none.get("required_commands").is_none());
+    let (old_digest, old) = baseline(&[("python", "Python 3.12.1")]);
+    assert_eq!(
+        old["required_commands"],
+        json!({"python": {"stdout": "Python 3.12.1"}})
+    );
+    let (new_digest, _) = baseline(&[("python", "Python 3.13.0")]);
+    assert_ne!(old_digest, none_digest);
+    assert_ne!(old_digest, new_digest);
 }

@@ -637,6 +637,7 @@ impl UserDecisionApi for Kernel {
             source: discovered.source,
             baseline_digest: b0_digest,
             revision: b0.revision,
+            required_commands: b0.required_commands,
             scenarios: b0.scenarios,
             known_ids,
             remaining: pool.unspent.len() as u64,

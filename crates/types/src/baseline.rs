@@ -25,6 +25,9 @@ pub struct BaselineSet {
     pub source: Option<String>,
     /// The original side's revision of everything the recording depends on.
     pub revision: String,
+    /// The source's `required_commands` results at recording: each prerequisite name to the
+    /// stdout its check printed (tool protocol §5.3). Empty when the source declares none.
+    pub required_commands: BTreeMap<String, String>,
     /// Scenarios in recording order, distinct ids.
     pub scenarios: Vec<Scenario>,
     /// Original observations in canonical order.
@@ -43,6 +46,13 @@ impl BaselineSet {
         });
         if let Some(source) = &self.source {
             json["source"] = json!(source);
+        }
+        if !self.required_commands.is_empty() {
+            json["required_commands"] = self
+                .required_commands
+                .iter()
+                .map(|(name, stdout)| (name.clone(), json!({ "stdout": stdout })))
+                .collect();
         }
         json::canonical_json(&json).expect("a baseline set is canonicalizable")
     }
@@ -120,6 +130,7 @@ impl FromStr for BaselineSet {
                 "unit",
                 "source",
                 "revision",
+                "required_commands",
                 "scenarios",
                 "observations",
             ],
@@ -142,6 +153,21 @@ impl FromStr for BaselineSet {
             None
         };
         let revision = string(members, "revision")?;
+        let mut required_commands = BTreeMap::new();
+        if let Some(results) = members.get("required_commands") {
+            let results = object(results)?;
+            if results.is_empty() {
+                return Err(error("$.required_commands", "must not be empty"));
+            }
+            for (name, result) in results {
+                if !crate::scenario::is_name(name) {
+                    return Err(error("$.required_commands", "invalid prerequisite name"));
+                }
+                let result = object(result)?;
+                fields(result, &["stdout"], false)?;
+                required_commands.insert(name.clone(), string(result, "stdout")?.to_owned());
+            }
+        }
         let scenarios = array(&json["scenarios"])?
             .iter()
             .map(Scenario::from_json)
@@ -156,6 +182,7 @@ impl FromStr for BaselineSet {
             unit: unit.to_owned(),
             source,
             revision: revision.to_owned(),
+            required_commands,
             scenarios,
             observations,
         };

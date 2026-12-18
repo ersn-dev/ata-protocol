@@ -51,6 +51,7 @@ fn baseline(unit: &str) -> BaselineSet {
         unit: unit.into(),
         source: Some("src".into()),
         revision: "r1".into(),
+        required_commands: Default::default(),
         scenarios: vec![scenario],
         observations: vec![observation],
     }

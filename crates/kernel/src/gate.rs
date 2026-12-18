@@ -280,6 +280,13 @@ impl Kernel {
                         return attempt
                             .reason("original recording does not reproduce the baseline");
                     }
+                    if let Some(reason) = crate::reproduce::prerequisite_drift(
+                        &baseline.required_commands,
+                        &original.required_commands,
+                    ) {
+                        attempt.checks.baseline_reproduction = "fail";
+                        return attempt.reason(reason);
+                    }
                     let reproduced = self.comparator.reproduce(CompareRequest {
                         plan: crate::plan::baseline_plan(baseline),
                         contract: contract.clone(),
@@ -426,7 +433,18 @@ impl Kernel {
         attempt.plan = Some(public_plan);
         attempt.full_plan = full_plan;
 
-        let revision = match self.target.prepare(unit.to_owned()) {
+        // Target prerequisites run before prepare; a failed check is a published preflight failure.
+        let prepared = self
+            .target
+            .required_commands()
+            .map_err(|err| side_failure("target.required_commands", err))
+            .and_then(|results| {
+                attempt.required_commands = results;
+                self.target
+                    .prepare(unit.to_owned())
+                    .map_err(|err| side_failure("target.prepare", err))
+            });
+        let revision = match prepared {
             Ok(revision) => revision,
             Err(err) => {
                 // The plan is frozen: report every planned point as not-run.
@@ -454,7 +472,7 @@ impl Kernel {
                     false,
                     attempt,
                 );
-                return attempt.reason(side_failure("target.prepare", err).to_string());
+                return attempt.reason(err.to_string());
             }
         };
         attempt.event.target_revision = Some(revision.clone());
@@ -719,6 +737,10 @@ impl Kernel {
                     unit: unit.to_owned(),
                     source: Some(discovered.source.clone()),
                     revision: original_revision.clone().unwrap_or_default(),
+                    required_commands: b0
+                        .as_ref()
+                        .map(|b| b.required_commands.clone())
+                        .unwrap_or_default(),
                     scenarios: drawn.iter().map(|e| e.scenario.clone()).collect(),
                     observations: drawn
                         .iter()

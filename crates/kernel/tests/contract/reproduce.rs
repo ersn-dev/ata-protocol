@@ -734,3 +734,34 @@ fn policy_review_flags_environment_relaxation_and_copy_scan_ignore_additions() {
         review.review
     );
 }
+
+#[test]
+fn reproduction_fails_naming_a_source_prerequisite_whose_stdout_changed() {
+    let mut h = crate::Harness::new();
+    let python = |stdout: &str| BTreeMap::from([("python".to_owned(), stdout.to_owned())]);
+    *h.original_prerequisites.borrow_mut() = python("Python 3.12.1");
+    h.record();
+    *h.original_prerequisites.borrow_mut() = python("Python 3.13.0");
+    let err = h
+        .kernel
+        .reproduce(crate::UNIT.into(), None, None)
+        .unwrap_err();
+    assert!(
+        err.message.contains("\"python\"") && err.message.contains("stdout"),
+        "{}",
+        err.message
+    );
+    // Without a trusted reproduce event, a local gate re-records the original and fails the same way.
+    let gate = h.gate().event;
+    assert!(!gate.passed);
+    assert!(
+        gate.reasons.iter().any(|r| r.contains("\"python\"")),
+        "{:?}",
+        gate.reasons
+    );
+    let report = crate::report_object(&h, &gate);
+    assert_eq!(report["kernel_checks"]["baseline_reproduction"], "fail");
+    // The recorded stdout reproduces again.
+    *h.original_prerequisites.borrow_mut() = python("Python 3.12.1");
+    h.kernel.reproduce(crate::UNIT.into(), None, None).unwrap();
+}

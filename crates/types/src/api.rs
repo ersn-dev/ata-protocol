@@ -1,6 +1,6 @@
 //! The kernel API (ADR-022): one surface for the orchestrator, the CLI and MCP. Owned by the state slice.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -722,6 +722,8 @@ pub struct SealedPoolInfo {
     pub baseline_digest: String,
     /// Original revision of `B0`.
     pub revision: String,
+    /// Source prerequisite results recorded in `B0`: each prerequisite name to its stdout.
+    pub required_commands: BTreeMap<String, String>,
     /// Scenarios from `B0` (used as fuzzing seeds).
     pub scenarios: Vec<Scenario>,
     /// All known scenario ids (`B0 ∪ revealed ∪ unspent ∪ spent`) for deduplication.

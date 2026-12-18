@@ -28,6 +28,8 @@ pub(super) struct Checks {
 pub(crate) struct Attempt {
     pub(super) event: GateEvent,
     pub(super) source: String,
+    /// The session target's prerequisite results; set only when every check passed.
+    pub(super) required_commands: BTreeMap<String, String>,
     pub(super) tool: ToolProvenance,
     pub(super) checks: Checks,
     pub(super) plan: Option<String>,
@@ -89,6 +91,7 @@ impl Attempt {
         Self {
             event,
             source,
+            required_commands: BTreeMap::new(),
             tool,
             checks: Checks {
                 bindings: "not-run",
@@ -264,6 +267,17 @@ impl Attempt {
             "items": self.public_items.iter().map(EvidenceItem::to_json).collect::<Vec<_>>(),
             "arms": arms,
         });
+        let required_commands = (!self.required_commands.is_empty()).then(|| {
+            Json::Object(
+                self.required_commands
+                    .iter()
+                    .map(|(name, stdout)| (name.clone(), json!({ "stdout": stdout })))
+                    .collect(),
+            )
+        });
+        if let Some(results) = &required_commands {
+            report["required_commands"] = results.clone();
+        }
         if let Some(plan) = &event.plan_digest {
             report["arm_plan_digest"] = json!(plan);
         }
@@ -334,6 +348,9 @@ impl Attempt {
                 "arms": full_arms,
                 "arm_plan_digest": digest(full_plan),
             });
+            if let Some(results) = required_commands {
+                full_report["required_commands"] = results;
+            }
             if let Some(full_obs) = &self.full_observations {
                 full_report["target_observations_digest"] = json!(digest(full_obs));
             }
