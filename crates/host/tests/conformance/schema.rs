@@ -118,3 +118,50 @@ fn manifest_schema_validates_target_source_combination_compare() {
         assert!(!with_combination(invalid.clone()), "{invalid}");
     }
 }
+
+#[test]
+fn manifest_schema_checks_required_commands_rules_as_the_host_does() {
+    let validator = validator();
+    let calc = parse_strict(
+        &fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let with = |entry| {
+        let mut manifest = calc.clone();
+        manifest["sources"]["python"]["required_commands"] = json!({ "python": entry });
+        validator.is_valid(&manifest)
+    };
+    let check = json!(["python3", "--version"]);
+    for range in [
+        ">=3.11",
+        ">=20 <23",
+        "<=01.099.9",
+        "=1.100.1",
+        ">3 <4 >=3.1",
+    ] {
+        assert!(with(json!({"check": check, "version": range})), "{range:?}");
+    }
+    // The strings `Range::parse` refuses.
+    for range in [
+        "", ">=", ">=3.x", "=>3", ">=3  <4", " >=3", ">=3 ", "3", "~3", ">=3.", ">=.3", ">=+3",
+        ">=-3", "==3", ">= 3", ">=3,<4", ">=٣",
+    ] {
+        assert!(
+            !with(json!({"check": check, "version": range})),
+            "{range:?}"
+        );
+    }
+    assert!(with(
+        json!({"check": check, "pattern": "^Python (?<version>\\S+)", "version": ">=3.11"})
+    ));
+    for entry in [
+        json!({"check": check, "identity": "Python 3.12.3", "version": ">=3.11"}),
+        json!({"check": check, "identity": "Python 3.12.3", "pattern": "Python"}),
+        json!({"check": check, "pattern": ""}),
+    ] {
+        assert!(!with(entry.clone()), "{entry}");
+    }
+}
