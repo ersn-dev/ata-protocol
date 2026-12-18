@@ -642,6 +642,20 @@
         "name": {
           "$ref": "#/$defs/name"
         },
+        "env": {
+          "description": "Variables overlaid on the driver's environment and its side's required_commands checks; PATH is the side's search path. Names differing only in ASCII case are also refused (tool protocol section 2.2).",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[^=\\x00]+(?![\\s\\S])",
+            "not": {
+              "pattern": "^(?:[Aa][Tt][Aa]_[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Tt][Yy]_[Dd][Ii][Rr]|[Xx][Dd][Gg]_[Dd][Aa][Tt][Aa]_[Hh][Oo][Mm][Ee])(?![\\s\\S])"
+            }
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[^\\x00]*(?![\\s\\S])"
+          }
+        },
         "execution": {
           "anyOf": [
             {
