@@ -52,6 +52,7 @@ own in any language; each reads one JSON request on stdin and writes one JSON re
 | `operations.discover` | Required: the default `{"mode": "default", "command": ["ata", "operation", "discover"]}`, or your own `{"mode": "own", "command": [...]}`; optional `slots` configure the command |
 | `operations.context` | Optional, see step 6 |
 | `sources.<S>.driver` | Required, one or more sources: the environment name `S` (runtime + driver, never interpreted by ATA) and the driver that executes that source's scenarios |
+| `sources.<S>.required_commands`, `targets.<R>.required_commands` | Optional: that side's prerequisites, each `{"check": [...], "identity": "..."}` (`identity` optional). A check runs before the side's first launch, its bare executable resolved on the side driver's `PATH` and reused by that side's commands; its stdout is recorded in the baseline (source) or the gate report (target) |
 | `targets.<R>.prepare` | Required per target: the `prepare` operation, same shape as `discover` (`"prepare"` in the default command) |
 | `targets.<R>.driver` | Required per target: the driver that executes the target's scenarios |
 | `targets.<R>.checkers` | Optional: extra checks a gate policy can require |
@@ -73,9 +74,11 @@ source not accepted by the selected target show as `"not-supported"` (`not suppo
 top-level bindings and its own; a top-level entry, including a source's driver, uses top-level
 bindings only. The sections of targets that a session does not select take no part in it.
 
-A unit's baseline binds its source's section (`sources.<S>` driver entry and the `files` and
-`lock_files` it uses), `original_files`, and the scenario pool; changing a unit's source or editing
-one of those inputs makes the baseline stale and fails the gate until a new baseline is approved.
+A unit's baseline binds its source's section (`sources.<S>` driver entry, `required_commands`, and
+the `files` and `lock_files` it uses), `original_files`, the scenario pool, and the stdout of the
+source's `required_commands` checks; changing a unit's source or editing one of those inputs makes
+the baseline stale and fails the gate until a new baseline is approved. A source check that prints
+other stdout at reproduction (say, a newer interpreter's `--version`) fails baseline reproduction.
 By default (unless `--no-snapshot` is passed), `ata init` snapshots the manifest and every file it
 binds into `.ata/objects` and pins its digest in the signed log; operations, drivers, and checkers
 run from the snapshot until the user replaces it with `ata snapshot`. Under `--no-snapshot`, live
