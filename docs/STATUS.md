@@ -39,9 +39,7 @@ tests on its own fixtures. Anything else is not claimed.
 These are gaps in the reference runtime, not changes to the accepted standard.
 
 - `required_commands` checks read stdout only; a tool reporting its version on stderr needs a
-  check argv that prints to stdout ([#72](https://github.com/ersn-dev/ata-protocol/issues/72)). The host still reads a driver's
-  environment from the former draft `x-env` key and refuses the standard `env` member, and the shipped
-  tools still declare `x-env` ([#153](https://github.com/ersn-dev/ata-protocol/issues/153)). Scenario inputs come from the
+  check argv that prints to stdout ([#72](https://github.com/ersn-dev/ata-protocol/issues/72)). Scenario inputs come from the
   `scenario_pools` member ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `components.generators` is not a manifest member, while `targets.<R>.checkers` runs policy-configured external checks under `urn:ata-protocol:schema:checker-request:0` ([#18](https://github.com/ersn-dev/ata-protocol/issues/18)).
 - Gate verification implements `preserve`, `may-differ`, `excluded`, `must-change`, and
   `new-requirement` (both alongside a recorded baseline and in purely zero-baseline units
