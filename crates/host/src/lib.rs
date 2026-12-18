@@ -8,6 +8,8 @@
 //! - `checker`: manifest checkers and their one-shot `run_check`.
 //! - `json`: strict manifest JSON and command argument resolution.
 //! - `copy_scan`, `fuzzer`: the shipped language-neutral components.
+//! - `store`: the filesystem state store (`FsStore`): objects, signed history, locking and
+//!   local enrollment.
 
 mod batch;
 mod checker;
@@ -20,6 +22,7 @@ pub mod operation;
 mod process;
 mod sequence;
 mod snapshot;
+pub mod store;
 
 pub use process::ProcessTree;
 

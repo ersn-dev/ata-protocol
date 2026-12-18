@@ -1,9 +1,13 @@
 //! Behavior contract of `ata-host`, one module per `src/` module.
 //!
+//! - `manifest`: manifest loading, references, and checkers.
+//! - `store`: `FsStore` through the `Store` traits.
+//!
 //! Shared helpers: strict JSON parsing and digests for building manifests, and the wire
 //! limits the host enforces.
 
 mod manifest;
+mod store;
 
 /// Size bound of a canonical context contribution (tool protocol).
 pub const MAX_CONTEXT_BYTES: usize = 64 * 1024;
