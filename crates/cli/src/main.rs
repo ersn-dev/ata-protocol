@@ -5,7 +5,7 @@
 //!
 //! - `args`: clap definitions of every subcommand and its help text.
 //! - `commands`: subcommands that run as host commands or standalone helpers.
-//! - `driver`: shipped language-neutral drivers (`ata driver <name>`).
+//! - `driver`: the `ata driver <name>` dispatch to the shipped drivers in `ata_drivers`.
 //! - `output`: human-readable and canonical-JSON rendering of responses.
 
 mod args;

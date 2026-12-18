@@ -1,0 +1,15 @@
+[package]
+name = "ata-drivers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ata-host = { path = "../host" }
+ata-types = { path = "../types" }
+tempfile = "3"
+
+[lints]
+workspace = true

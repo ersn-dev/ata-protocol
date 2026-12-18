@@ -85,12 +85,22 @@ dependencies = [
 name = "ata-cli"
 version = "0.0.0"
 dependencies = [
+ "ata-drivers",
  "ata-host",
  "ata-runtime",
  "ata-testkit",
  "ata-types",
  "clap",
  "jiff",
+ "tempfile",
+]
+
+[[package]]
+name = "ata-drivers"
+version = "0.0.0"
+dependencies = [
+ "ata-host",
+ "ata-types",
  "tempfile",
 ]
 

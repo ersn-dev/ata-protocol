@@ -11,6 +11,7 @@ name = "ata"
 path = "src/main.rs"
 
 [dependencies]
+ata-drivers = { path = "../drivers" }
 ata-host = { path = "../host" }
 ata-runtime = { path = "../runtime" }
 ata-types = { path = "../types" }
