@@ -18,7 +18,7 @@ scenario pool and a value codec, with no operation scripts. The
 | `discover` | `ata operation discover`: the units of `scenario_pools` | — | An `own` or `refine` command, e.g. to refuse a target the manifest cannot filter | Bypass the kernel's unit record |
 | `prepare` | `ata operation prepare`: an optional build step, then binds the declared artifacts | — | An `own` or `refine` command: per-unit outputs, code or bridge generation | Execute an unbound file |
 | Scenario pool | `ata scenarios encode`: canonical encoding and `scenario_id`s | The scenario bodies: steps and observation points | Produce scenarios from fuzzers, existing tests or captures | Partition into visible and hidden |
-| Driver | `ata driver command` (`batch` or `sequence`) and `ata driver http-sequence` (`sequence`) shipped in `ata`, plus the example/test-fixture [`python-function`](../drivers/python-function/) (`batch`) to vendor | One, if none fits (e.g. another language) | Reuse a shipped driver, vendor an example, or write one | Use a non-protocol execution shape |
+| Driver | `ata driver command` (`batch` or `sequence`) and `ata driver http-sequence` (`sequence`) built into `ata`, plus the language driver [`python-function`](../drivers/python-function/) (`batch`) to vendor | One, if none fits (e.g. another language) | Reuse a built-in driver, vendor a language driver, or write one | Use a non-protocol execution shape |
 | Codec | The `python-function` default codec | — | Own codec via the `value_codec` slot | Change canonical encoding |
 | Runner | Built-in | — | — | Replace it |
 | Agent context | ATA envelope | — | `context` contribution | Alter ATA fields |
@@ -146,13 +146,14 @@ An unsupported situation is an explicit error, never a silent fallback:
 ### 4. Drivers
 
 A driver executes scenarios on one side and reports observations, over JSON-RPC 2.0 on
-stdin/stdout. Use a driver built into `ata` or vendor the example/test-fixture driver in [`drivers/python-function`](../drivers/python-function/):
+stdin/stdout. Use a language-neutral driver built into `ata`, or vendor a bidirectional language
+driver from [`drivers/`](../drivers/), such as [`python-function`](../drivers/python-function/):
 
 | Driver | Executes | Execution |
 | --- | --- | --- |
 | `command` (`["ata", "driver", "command"]`) | Programs in any language, run once per step: stdout, stderr, exit code, declared output files | `batch` or `sequence` |
 | `http-sequence` (`["ata", "driver", "http-sequence"]`) | Stateful HTTP services in any language: status, headers, body | `sequence` |
-| [`python-function`](../drivers/python-function/) *(example / test fixture)* | Python callables: results, errors, mutated arguments, stdout | `batch` |
+| [`python-function`](../drivers/python-function/) *(language driver)* | Single-step Python function calls: results, errors, mutated arguments, stdout | `batch` |
 
 **The `command` driver.** `ata driver command` ships inside `ata`, so a manifest names it as a host command and copies
 or binds no driver file; evidence binds the `ata` executable instead. It runs the program
@@ -255,14 +256,18 @@ driver's `inputs.artifacts` and use `{"artifact": "<key>"}` as the executable. `
 the artifact path, with `.exe` on Windows, and the host binds its bytes as `prepared.<key>`.
 [`textkit-go`](textkit-go/) links its Go driver with the target this way into one process.
 
-How a driver converts native values to ATA values is a driver setting: `python-function` takes
-a *value codec* through `slots.value_codec`. A codec is part of its driver, not a separate part
-of the tool.
+How a driver converts native values to ATA values is a driver setting: a driver takes a
+*value codec* through the standard `slots.value_codec`
+([tool-protocol §5.1](../docs/spec/tool-protocol.md#51-shared-slot-configuration)). The slot is
+shared; each driver documents the codec ABI it loads (such as `python-function`'s
+[Codec ABI](../drivers/python-function/README.md#codec-abi)), and the tool picks the codec, so the
+same driver serves many tools.
 
 To support a new language or runtime, write a driver: it answers `initialize`, then `execute`
 (batch) or `begin`/`step` (sequence), then `shutdown`. See the
 [driver protocol](../docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
-A driver serves every tool for that language, so it is the most reusable thing you can write.
+A driver serves every tool for that language, on either side, so it is the most reusable thing
+you can write; keep pair-specific type and error mapping in a value codec, not in the driver.
 
 ### 5. Scenarios
 
@@ -328,11 +333,11 @@ the history column maps them to the directories.
 
 | Directory | Kind | Purpose | History |
 | --- | --- | --- | --- |
-| [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through the example/test-fixture `drivers/python-function`. | P1a |
+| [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through the language driver `drivers/python-function`. | P1a |
 | [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that `prepare` links with the target into one executable. | P3 |
 | [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `excluded` migration contracts and frozen targets `k`, `p1`–`p6`. | P4 |
 | [`calc`](calc/) | Prototype fixture | The smallest complete tool, with dishonest target driver controls (`drivers/dishonest.py`). | P2a/H11 |
 | [`behaviors`](behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement`. | P1b |
-| [`calendar`](calendar/) | Prototype fixture | Two tools sharing the example/test-fixture `drivers/python-function` with a calendar codec, both on the default `discover` and `prepare`. | P2a/H12 |
+| [`calendar`](calendar/) | Prototype fixture | Two tools sharing the language driver `drivers/python-function` with a calendar codec, both on the default `discover` and `prepare`. | P2a/H12 |
 | [`ledger`](ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding-boundary scope. | P2a/H12 |
 | [`codec-isolation-tests`](codec-isolation-tests/) | Test harness | Runs `calendar` and `ledger` sequentially and concurrently through `ata`; not a tool. | H12 |

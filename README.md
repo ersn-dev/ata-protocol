@@ -120,8 +120,8 @@ ATA serves three kinds of users. For each, the table shows the goal, what works 
 | You want to… | Goal | Today | Open work |
 |---|---|---|---|
 | **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works without code for anything run from a command line: a project tool is a manifest bound directly with `ata init --manifest`, using the default operations, the `command` driver and a pool from `ata scenarios encode`; see [Migrating one project today](#migrating-one-project-today); agents read [`docs/agents.md`](docs/agents.md). A runtime the shipped drivers do not cover still needs a driver. | [#75](https://github.com/ersn-dev/ata-protocol/issues/75) |
-| **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, shared drivers are vendored into the tool, and one manifest can declare one or more sources and targets. | [#75](https://github.com/ersn-dev/ata-protocol/issues/75) |
-| **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers and checkers work; tools vendor them and reference them by binding key. Scenario generators are not supported; static scenario pools cover the current cases. | [#75](https://github.com/ersn-dev/ata-protocol/issues/75), [#74](https://github.com/ersn-dev/ata-protocol/issues/74) (closed until a pool falls short) |
+| **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, language drivers are vendored into the tool, and one manifest can declare one or more sources and targets. | [#75](https://github.com/ersn-dev/ata-protocol/issues/75) |
+| **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers and checkers work; tools vendor them and reference them by binding key. A language driver is written once per language or runtime and serves either side of every tool. Scenario generators are not supported; static scenario pools cover the current cases. | [#75](https://github.com/ersn-dev/ata-protocol/issues/75), [#74](https://github.com/ersn-dev/ata-protocol/issues/74) (closed until a pool falls short) |
 
 Whatever you build, some things are not yours to change: comparison, migration contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
 
@@ -135,7 +135,7 @@ Why a project tool at all, if an agent does the work? Because it is the measurem
 
 Keep the project tool out of the writing agent's reach whenever possible. By default (for both `--manifest` and `--tool`), `ata init` copies the manifest and every file it binds into `.ata/objects` (content-addressed) and pins that snapshot digest in the signed log; operations, drivers, and checkers then run from the snapshot rather than live files on disk. Replacing the snapshot (`ata snapshot`) is a local user-channel command only and is never exposed by `ata-mcp`. With `--no-snapshot`, ATA runs live tool files directly (`"snapshot": false` in the session): the baseline still binds each unit's original side, while `prepare` and the target driver are only recorded in gate evidence (see [Limitations](#limitations)).
 
-1. **Write the project tool** (or ask a setup agent to) in a directory outside the target workspace: an `ata-tool.json` that uses the default `discover` and `prepare` (no script) and a driver: the shipped language-neutral host subcommands `["ata", "driver", "command"]` (for anything run from a command line) or `["ata", "driver", "http-sequence"]` (for stateful HTTP services), or a vendored driver such as the example/test-fixture [`python-function`](drivers/python-function/). Add the scenarios to record (`ata scenarios encode` turns scenario bodies into a pool).
+1. **Write the project tool** (or ask a setup agent to) in a directory outside the target workspace: an `ata-tool.json` that uses the default `discover` and `prepare` (no script) and a driver: one built into `ata`, `["ata", "driver", "command"]` (for anything run from a command line) or `["ata", "driver", "http-sequence"]` (for stateful HTTP services), or a language driver vendored from [`drivers/`](drivers/), such as [`python-function`](drivers/python-function/) for Python function calls. Add the scenarios to record (`ata scenarios encode` turns scenario bodies into a pool).
 2. **Bind it and record the original yourself,** before the writing agent starts (the first baseline of a unit is published without an approval step):
    ```sh
    ata init --manifest tool/ata-tool.json --workspace migrated
@@ -159,7 +159,7 @@ Every step of a migration has a built-in default in ATA. Your tool keeps it, con
 |---|---|---|
 | list the units to migrate | list them in `scenario_pools` | a `discover` command |
 | build the target | a build command in `slots.build` | a `prepare` command |
-| run the original or the target | `ata driver command` (a program per scenario step) and `ata driver http-sequence` (stateful HTTP services) | a driver in any language |
+| run the original or the target | `ata driver command` (a program per scenario step) and `ata driver http-sequence` (stateful HTTP services) | a language driver from [`drivers/`](drivers/) or elsewhere, or a driver you write in any language |
 | write scenarios | `ata scenarios encode` | any program that writes a scenario pool |
 | compare results | exact equality; the user approves differences per unit in a contract | drivers that report errors as shared `x-` kinds |
 | add checks to the gate | — | a checker that the user's gate policy requires |
@@ -204,7 +204,12 @@ The steps below build a tool end to end.
 
 Everything specific to your tool stays inside these commands and your own code: type mapping, bridge generation, migration strategy.
 
-**3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Use the shipped host subcommands `ata driver command` (programs run from a command line) or `ata driver http-sequence` (stateful HTTP services), vendor the example/test-fixture driver [`drivers/python-function`](drivers/python-function/) (Python callables), or write one for your target language; once written, it serves every tool for that language. (`operation`, `driver`, and `fuzzer` are internal host commands hidden from top-level `ata --help`, though still invoked by tool manifests.)
+**3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Drivers come in two layers ([Architecture](#architecture)):
+
+- **Built-in drivers** ship in the `ata` binary (`crates/drivers/`) and are language-neutral: `ata driver command` runs programs from a command line, and `ata driver http-sequence` drives stateful HTTP services. A manifest names them as host commands and binds no driver file.
+- **Language drivers** under top-level [`drivers/`](drivers/) execute libraries and modules inside one language's runtime. They are not compiled into `ata`: a tool vendors the files of the driver it uses and binds them. Today [`drivers/python-function`](drivers/python-function/) covers single-step Python function calls; multi-step stateful objects and methods, and async calls, are planned for broader language drivers.
+
+A driver is written per language or runtime, not per target language or language pair, and is bidirectional: the same driver runs the `original` or the `target` side in every tool. Pair-specific or domain type and error mapping stays out of the driver, in a value codec the tool selects through `slots.value_codec`, a slot with the same meaning in every driver. A protocol or runtime that neither layer covers plugs in a custom driver through the same JSON-RPC protocol. Once a language driver exists, every migration tool for that language can reuse it: contribute it to `drivers/` here or publish it independently. (`operation`, `driver`, and `fuzzer` are internal host commands hidden from top-level `ata --help`, though still invoked by tool manifests.)
 
 **4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context` (which also names each unit's source). `targets.<R>.checkers` adds extra checks, such as a type checker, that run at the gate when the user's gate policy requires them. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata show checkers` (or `ata show checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`. Other read-only inspection commands likewise live under `ata show <...>` (`ata show baseline`, `ata show files`, `ata show context`, `ata show proposal`).
 
@@ -221,7 +226,7 @@ ata status
 
 `ata init` refuses a target that accepts none of the declared sources. With `--source <S>` (or when a unit's source is not accepted by the target), units from other sources appear as `"not-supported"` (`not supported in this session` / `not supported by this target`) and are never recorded or gated. `ata record` auto-discovers units when none are discovered yet, and `ata gate`, `ata compare`, `ata reproduce`, and `ata seal` accept `[units...]` (defaulting to all supported discovered units). By default, `ata init` snapshots the manifest and every bound file into `.ata/objects` (replaced only by the user via `ata snapshot`); pass `--no-snapshot` to run live files on disk (`"snapshot": false`). The gate verdict names each unit's source, the tool's origin (`installed` or `--manifest`), snapshot status, and any snapshot replacement since `init`. `ata migrate` starts your agent launcher once per attempt with a JSON request on stdin ([launcher protocol](docs/spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)); an agent can also drive the same steps itself through `ata-mcp`, which resolves the tool from the session.
 
-**Current limits for tool authors:** `x-` manifest keys such as the driver's `x-env` are drafts; a tool vendors any external drivers it uses and binds their files (or runs a shipped host subcommand such as `ata driver command` or `ata driver http-sequence`), with no packaging yet. A second target or source pin runs as a separate session and reuses a unit's baseline when its original side and source are identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
+**Current limits for tool authors:** `x-` manifest keys such as the driver's `x-env` are drafts; a tool vendors any language driver it uses and binds its files (built-in drivers need no files), with no packaging yet. A second target or source pin runs as a separate session and reuses a unit's baseline when its original side and source are identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
 ## Migration contracts
 
@@ -269,7 +274,11 @@ flowchart LR
     ag([Agent]) -.->|MCP · launcher| core
 ```
 
-The ends shown are illustrations of the design; the drivers available today cover command-line programs (`ata driver command`), HTTP services (`ata driver http-sequence`), and Python functions (via the [`drivers/python-function`](drivers/python-function/) example/test-fixture driver).
+The ends shown are illustrations of the design; the drivers that exist today are `ata driver command` (command-line programs), `ata driver http-sequence` (HTTP services), and [`drivers/python-function`](drivers/python-function/) (Python function calls).
+
+Drivers come in two layers. Built-in drivers (`crates/drivers/`) are compiled into `ata` and language-neutral: they reach any program through its CLI or HTTP interface. Language drivers (top-level `drivers/`) run libraries and modules inside one runtime; they are not compiled into `ata`, and tools vendor them. Each language driver is written once per language or runtime and is bidirectional, so the driver that records a Python original also verifies a Python target, in any tool; type and error mapping specific to a language pair or domain lives in a value codec chosen through the standard `slots.value_codec`, not in the driver. Any other protocol or runtime plugs in a custom driver through the same JSON-RPC protocol.
+
+Language drivers live in `drivers/` next to the protocol for now, so one CI checks both; once several language drivers mature, they are meant to move into a dedicated drivers repository.
 
 Inside, ATA separates reusable migration infrastructure from a closed verification kernel. Supporting a new language should never change the rules by which evidence is evaluated.
 
@@ -373,8 +382,9 @@ crates/
 Beyond the crates:
 
 ```text
-drivers/            Reference drivers outside the workspace (such as python-function)
-crates/drivers/     The drivers shipped in `ata` (a workspace crate)
+crates/drivers/     Built-in, language-neutral drivers compiled into `ata` (command, http-sequence)
+drivers/            Bidirectional language drivers, not compiled into `ata`; tools vendor them
+                    (such as python-function, with its value codecs)
 tools/              Fixture and example tools (manifests, pools, operations) used by tests and docs
 schemas/            Shared data schemas
 conformance/        Implementation-independent fixtures
@@ -387,6 +397,8 @@ Module and test layout rules: [Rust module and test standard](CONTRIBUTING.md#at
 ## Contributing
 
 The most valuable contributions often live outside this repository: a driver for a language, a scenario generator, a checker, or an *X Anything* tool built on ATA. They test whether the infrastructure really is general, which the project's own examples cannot.
+
+A language driver is the most reusable of these: once written, every migration tool for that language can use it, on either side. Contribute it to [`drivers/`](drivers/) here or publish it independently; the [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) is the only contract.
 
 Inside this repository, see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [AGENTS.md](AGENTS.md) for checks and invariants.
 
