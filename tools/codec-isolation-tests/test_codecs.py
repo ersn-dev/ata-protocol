@@ -22,7 +22,7 @@ def _exec(name, path):
 
 # The codecs extend the default codec the Python function driver publishes under this name.
 sys.modules["ata_python_function_codec"] = _exec(
-    "ata_python_function_codec", ROOT / "examples/python-function/codecs/default.py"
+    "ata_python_function_codec", ROOT / "drivers/python-function/codecs/default.py"
 )
 
 

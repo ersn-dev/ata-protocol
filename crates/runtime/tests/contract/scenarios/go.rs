@@ -43,7 +43,7 @@ fn copy_tree(source: &Path, dest: &Path) {
 
 /// A project holding the frozen textkit original under `src/textkit`.
 fn original_project(root: &Path) {
-    let original = checkout().join("examples/python-function/tests/fixtures/textkit/src/textkit");
+    let original = checkout().join("drivers/python-function/tests/fixtures/textkit/src/textkit");
     copy_files(&original, &root.join("src/textkit"), &ORIGINAL_FILES);
     fs::create_dir_all(root.join("migrated")).unwrap();
 }

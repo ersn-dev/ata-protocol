@@ -108,7 +108,7 @@ impl Fixture {
     ) -> std::io::Result<()> {
         let directory = self.tools.join(name);
         copy_tree(&checkout().join("tools").join(TOOL), &directory);
-        let driver = checkout().join("examples/python-function");
+        let driver = checkout().join("drivers/python-function");
         let vendored = directory.join("vendor/python-function");
         match vendor {
             Vendor::Copy => copy_tree(&driver, &vendored),

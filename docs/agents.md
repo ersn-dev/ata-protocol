@@ -136,10 +136,10 @@ Pick the shipped driver whose observations cover the behavior that must be prese
 | --- | --- | --- | --- |
 | `["ata", "driver", "command"]` | A program per step, any language, no shell, cleared environment | `stdout`, `stderr`, `exit_code`, `files` | `batch` or `sequence` |
 | `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body) | `sequence` |
-| [`python-function`](../examples/python-function/) *(example / test fixture)* | Python callables | `result`, `args_after`, `x-kwargs-after`, `stdout` | `batch` |
+| [`python-function`](../drivers/python-function/) *(example / test fixture)* | Python callables | `result`, `args_after`, `x-kwargs-after`, `stdout` | `batch` |
 
 The `command` and `http-sequence` drivers ship inside `ata`, so the manifest binds no driver
-file; run `ata driver command --help` for `command` slots. `examples/python-function` is an
+file; run `ata driver command --help` for `command` slots. `drivers/python-function` is an
 example/test-fixture driver; when vendored under the tool directory, every file it reads is
 listed in `files` ([tools/README §4](../tools/README.md#4-drivers)). Under `batch`, the host sends
 one scenario per `execute` call on a long-lived driver process (with a 30-second deadline per call).

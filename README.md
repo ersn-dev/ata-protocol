@@ -135,7 +135,7 @@ Why a project tool at all, if an agent does the work? Because it is the measurem
 
 Keep the project tool out of the writing agent's reach whenever possible. By default (for both `--manifest` and `--tool`), `ata init` copies the manifest and every file it binds into `.ata/objects` (content-addressed) and pins that snapshot digest in the signed log; operations, drivers, and checkers then run from the snapshot rather than live files on disk. Replacing the snapshot (`ata snapshot`) is a local user-channel command only and is never exposed by `ata-mcp`. With `--no-snapshot`, ATA runs live tool files directly (`"snapshot": false` in the session): the baseline still binds each unit's original side, while `prepare` and the target driver are only recorded in gate evidence (see [Limitations](#limitations)).
 
-1. **Write the project tool** (or ask a setup agent to) in a directory outside the target workspace: an `ata-tool.json` that uses the default `discover` and `prepare` (no script) and a driver: the shipped language-neutral host subcommands `["ata", "driver", "command"]` (for anything run from a command line) or `["ata", "driver", "http-sequence"]` (for stateful HTTP services), or a vendored driver such as the example/test-fixture [`python-function`](examples/python-function/). Add the scenarios to record (`ata scenarios encode` turns scenario bodies into a pool).
+1. **Write the project tool** (or ask a setup agent to) in a directory outside the target workspace: an `ata-tool.json` that uses the default `discover` and `prepare` (no script) and a driver: the shipped language-neutral host subcommands `["ata", "driver", "command"]` (for anything run from a command line) or `["ata", "driver", "http-sequence"]` (for stateful HTTP services), or a vendored driver such as the example/test-fixture [`python-function`](drivers/python-function/). Add the scenarios to record (`ata scenarios encode` turns scenario bodies into a pool).
 2. **Bind it and record the original yourself,** before the writing agent starts (the first baseline of a unit is published without an approval step):
    ```sh
    ata init --manifest tool/ata-tool.json --workspace migrated
@@ -182,7 +182,7 @@ The steps below build a tool end to end.
   },
   "sources": {
     "python": {"driver": {"name": "python-function", "version": "0.1.0", "execution": "batch",
-                          "command": ["python3", "examples/python-function/driver.py"], "slots": {"module": "calc"}}}
+                          "command": ["python3", "drivers/python-function/driver.py"], "slots": {"module": "calc"}}}
   },
   "targets": {
     "go": {
@@ -204,7 +204,7 @@ The steps below build a tool end to end.
 
 Everything specific to your tool stays inside these commands and your own code: type mapping, bridge generation, migration strategy.
 
-**3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Use the shipped host subcommands `ata driver command` (programs run from a command line) or `ata driver http-sequence` (stateful HTTP services), vendor the example/test-fixture driver [`examples/python-function`](examples/python-function/) (Python callables), or write one for your target language; once written, it serves every tool for that language. (`operation`, `driver`, and `fuzzer` are internal host commands hidden from top-level `ata --help`, though still invoked by tool manifests.)
+**3. Execute each side with a driver.** A driver speaks a small JSON-RPC protocol and turns scenarios into observations. Use the shipped host subcommands `ata driver command` (programs run from a command line) or `ata driver http-sequence` (stateful HTTP services), vendor the example/test-fixture driver [`drivers/python-function`](drivers/python-function/) (Python callables), or write one for your target language; once written, it serves every tool for that language. (`operation`, `driver`, and `fuzzer` are internal host commands hidden from top-level `ata --help`, though still invoked by tool manifests.)
 
 **4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context` (which also names each unit's source). `targets.<R>.checkers` adds extra checks, such as a type checker, that run at the gate when the user's gate policy requires them. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata show checkers` (or `ata show checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`. Other read-only inspection commands likewise live under `ata show <...>` (`ata show baseline`, `ata show files`, `ata show context`, `ata show proposal`).
 
@@ -269,7 +269,7 @@ flowchart LR
     ag([Agent]) -.->|MCP · launcher| core
 ```
 
-The ends shown are illustrations of the design; the drivers available today cover command-line programs (`ata driver command`), HTTP services (`ata driver http-sequence`), and Python functions (via the [`examples/python-function`](examples/python-function/) example/test-fixture driver).
+The ends shown are illustrations of the design; the drivers available today cover command-line programs (`ata driver command`), HTTP services (`ata driver http-sequence`), and Python functions (via the [`drivers/python-function`](drivers/python-function/) example/test-fixture driver).
 
 Inside, ATA separates reusable migration infrastructure from a closed verification kernel. Supporting a new language should never change the rules by which evidence is evaluated.
 
@@ -350,7 +350,7 @@ The full development checks also need Python, Go and Node.js: `python3 scripts/c
 `cli` and `mcp` wrap `Runtime` methods and hold no business logic. Beyond the crates:
 
 ```text
-examples/           Example and test-fixture drivers (such as python-function)
+drivers/            Example and test-fixture drivers (such as python-function)
 tools/              Reference tools and prototype fixtures
 schemas/            Shared data schemas
 conformance/        Implementation-independent fixtures
