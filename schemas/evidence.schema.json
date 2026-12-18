@@ -21,6 +21,18 @@
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
       "additionalProperties": false
     },
+    "commandResults": {
+      "$comment": "One side's prerequisite results: each declared required_commands name to the stdout its check printed, with at most one final LF or CRLF removed.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["stdout"],
+        "properties": { "stdout": { "type": "string" } },
+        "additionalProperties": false
+      }
+    },
     "bound": {
       "type": "object",
       "propertyNames": {
@@ -257,6 +269,7 @@
       "properties": {
         "schema": { "$ref": "#/$defs/schemaId" },
         "source": { "$ref": "#/$defs/name" },
+        "required_commands": { "$ref": "#/$defs/commandResults", "$comment": "The session target's prerequisite results; omitted when it declares none." },
         "tool": { "$ref": "#/$defs/toolProvenance" },
         "mode": { "enum": ["default", "strict"] },
         "defaults": { "$ref": "#/$defs/defaultsProvenance" },
