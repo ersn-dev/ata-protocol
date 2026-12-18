@@ -94,15 +94,7 @@ impl ProcessTree {
             return Ok(self.status);
         }
         #[cfg(unix)]
-        let exited = {
-            use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-            // `NOWAIT` leaves the child unreaped, so its PID still names the group.
-            waitid(
-                WaitId::Pid(Pid::from_child(&self.child)),
-                WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-            )?
-            .is_some()
-        };
+        let exited = exited_unreaped(&self.child)?;
         #[cfg(windows)]
         let exited = self.child.inner_mut().try_wait()?.is_some();
         if exited {
@@ -122,6 +114,9 @@ impl ProcessTree {
             use rustix::process::{Pid, Signal, kill_process_group};
             let killed = match kill_process_group(Pid::from_child(&self.child), Signal::KILL) {
                 Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+                // Darwin refuses to signal a group whose only member is the exited, unreaped
+                // direct child; nothing is left to kill.
+                Err(rustix::io::Errno::PERM) if exited_unreaped(&self.child)? => Ok(()),
                 Err(error) => Err(io::Error::from(error)),
             };
             // The direct child may have left the group; it is still unreaped, so its PID is ours.
@@ -139,6 +134,18 @@ impl ProcessTree {
         self.status = Some(status);
         killed.map(|()| status)
     }
+}
+
+/// Whether the direct child has exited. `NOWAIT` leaves it unreaped, so its PID still names the
+/// group.
+#[cfg(unix)]
+fn exited_unreaped(child: &std::process::Child) -> io::Result<bool> {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    Ok(waitid(
+        WaitId::Pid(Pid::from_child(child)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+    )?
+    .is_some())
 }
 
 impl Drop for ProcessTree {
