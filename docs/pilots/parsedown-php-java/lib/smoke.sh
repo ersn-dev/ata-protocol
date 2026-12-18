@@ -87,8 +87,23 @@ cmd_smoke() {
   printf '%s\n' 'Call the ata MCP tool `ata_status` exactly once. Then reply with the single word DONE and stop. Do nothing else.' > "$PRIV/smoke/prompt.txt"
   run_agent "$IMG_ARM2" smokelive "$lm" "${PILOT_SMOKE_SECS:-170}" "$PRIV/smoke/prompt.txt" 1 /work -v "$ws:/work" -v "$ws/.xdg:/ata-state" || true
   chkx "live headless omp -p --mode json session connected to ata-mcp, called a tool, and exited on its own" "[ \"\$(classify $lm)\" = completed ] && grep -q ata_status $lm/omp.jsonl && grep -q DONE $lm/omp.jsonl"
+  chkx "raw logs of the live session hold none of the credential values" \
+    "! grep -q -F -f <(jq -r '.credentials[].credential | .. | strings | select(length >= 8)' $AUTH_DIR/credentials.json) $lm/omp.jsonl $lm/omp.stderr"
   log "live session: $(jq -c '{duration_secs,exit_code,timed_out,stalled}' "$lm/timing.json" 2>/dev/null)"
   rm -rf "$ws"
+
+  log "== log redaction"
+  local rd; rd=$(mktemp -d)
+  printf '%s\n' '{"version":1,"credentials":[{"provider":"anthropic","credential":{"type":"oauth","access":"ACCESSliteral0123456789","refresh":"REFRESHliteral0123456789","email":"someone@example.org"}}]}' > "$rd/cred.json"
+  printf '%s\n' '{"type":"x","text":"key sk-ant-oat01-AbCdEf0123456789-xyz and ACCESSliteral0123456789"}' \
+    '{"headers":{"Authorization":"Bearer abcdef0123456789abcdef","x":"ok"},"refresh":"zzzzzzzzzz"}' \
+    '{"usage":{"input":4,"totalTokens":14831},"note":"mail someone@example.org jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF123_-"}' > "$rd/log.jsonl"
+  python3 "$PILOT_DIR/lib/redact.py" "$rd/cred.json" "$rd/log.jsonl"
+  chkx "redaction removes tokens, literals, bearer headers, secret members and JWTs" \
+    "! grep -q -E 'sk-ant-|ACCESSliteral|REFRESHliteral|abcdef0123456789abcdef|zzzzzzzzzz|someone@example|eyJhbGci' $rd/log.jsonl"
+  chkx "redacted log is still valid JSON lines and token counters survive" \
+    "jq -e . $rd/log.jsonl >/dev/null && [ \"\$(jq -r '.usage.totalTokens // empty' $rd/log.jsonl)\" = 14831 ]"
+  rm -rf "$rd"
 
   log "== runner pipeline with the stand-in omp (scratch results dir)"
   local scratch; scratch=$(mktemp -d)
@@ -129,7 +144,11 @@ cmd_smoke() {
   log "== repository hygiene"
   local root; root=$(repo_root)
   chk "results/private is git-ignored" git -C "$root" check-ignore -q "$PILOT_DIR/results/private/x"
-  chkx "no credentials, local paths or private results tracked in the pilot directory" "! git -C $root grep -n -I -E '(/home/[a-z]|sk-ant-|\"refresh\"|~/ata/|credentials\\.json\")' -- ${PILOT_DIR#$root/} | grep -v -E 'host-auth|credentials.json:ro|run.sh|smoke.sh|entrypoint.sh' | grep -q ."
+  chkx "none of the real credential values appears in any tracked file" \
+    "! git -C $root grep -q -I -F -f <(jq -r '.credentials[].credential | .. | strings | select(length >= 8)' $AUTH_DIR/credentials.json) -- ${PILOT_DIR#$root/}"
+  chkx "no local paths or token-shaped strings in tracked pilot files" \
+    "! git -C $root grep -q -I -E '(/home/[a-z]+/|/Users/[A-Za-z]+/|~/ata|sk-ant-[A-Za-z0-9_-]{30,})' -- ${PILOT_DIR#$root/} ':(exclude)${PILOT_DIR#$root/}/lib/smoke.sh'"
+  chkx "nothing under results/private is tracked" "[ -z \"\$(git -C $root ls-files -- ${PILOT_DIR#$root/}/results/private)\" ]"
 
   net_down
   log "smoke finished in $((SECONDS - t0))s"

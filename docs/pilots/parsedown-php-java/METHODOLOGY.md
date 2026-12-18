@@ -51,6 +51,10 @@ fresh tmpfs `$HOME`. Host credentials (`omp auth export`, only the provider in u
 and imported into that `$HOME`; nothing is written to the host credential store and no credential is part
 of any image.
 
+Raw event streams and stderr are kept only in `results/private/` and are masked right after each
+container exits (`lib/redact.py`): the literal credential values of the exported auth, token shapes
+(`sk-ant-*`, `Bearer ...`, JWTs, GitHub tokens) and secret-named JSON members. The run aborts if redaction fails.
+
 Zero human involvement: an interactive prompt that blocks an arm is a stall (recorded), never unblocked.
 
 ## 3. The hidden evaluator

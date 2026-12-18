@@ -144,6 +144,9 @@ run_agent() {
     -w "$workdir" "${fake[@]}" "${dargs[@]}" \
     "$image" pilot-omp "$t" "$PILOT_STALL_SECS" /prompt.txt "${oargs[@]}"
   AGENT_RC=$?
+  # Raw logs hold whatever the agent printed; mask credentials before anything else touches them.
+  python3 "$PILOT_DIR/lib/redact.py" "$AUTH_DIR/credentials.json" "$meta/omp.jsonl" "$meta/omp.stderr" \
+    || die "log redaction failed for $name; refusing to keep unredacted logs"
   pkill -P "$wd" 2>/dev/null; kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
   # container removed with --rm; drop from the cleanup list
   return 0
