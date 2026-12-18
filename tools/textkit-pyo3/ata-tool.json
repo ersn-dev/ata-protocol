@@ -43,6 +43,15 @@
           "PYTHONHASHSEED": "0",
           "PYTHONDONTWRITEBYTECODE": "1"
         }
+      },
+      "required_commands": {
+        "python": {
+          "check": [
+            "python3",
+            "--version"
+          ],
+          "version": ">=3.11"
+        }
       }
     }
   },
@@ -88,6 +97,15 @@
       },
       "files": {
         "prepare": "prepare.py"
+      },
+      "required_commands": {
+        "python": {
+          "check": [
+            "python3",
+            "--version"
+          ],
+          "version": ">=3.11"
+        }
       }
     }
   },
