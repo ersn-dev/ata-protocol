@@ -82,10 +82,10 @@ Refer to code by symbol (`Tool::original`, `wire::terminate`), not by line numbe
 `scripts/fetch-reference.sh` checks out `rust-anything`, the first tool to integrate, into
 `.reference/rust-anything`.
 
-Shipped language-neutral drivers live in the `ata-drivers` crate and run as host subcommands
-(`ata driver command`, `ata driver http-sequence`). The top-level `drivers/` directory holds
-example/test-fixture drivers outside the workspace, such as the Python function driver and its
-reference codecs.
+Built-in, language-neutral drivers live in the `ata-drivers` crate (`crates/drivers/`) and run as
+host subcommands (`ata driver command`, `ata driver http-sequence`). The top-level `drivers/`
+directory holds bidirectional language drivers outside the workspace, not compiled into `ata` and
+vendored by tools, such as the Python function driver and its reference codecs.
 `tools/` holds tool manifests (`ata-tool.json`) and operation commands. The runtime accesses them through
 configuration and protocols, not as Cargo crates. These directories are not architectural layers;
 language-specific implementations can be developed, shared and reused independently.

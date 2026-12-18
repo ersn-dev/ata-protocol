@@ -1,7 +1,9 @@
-# Python function driver (example / test fixture)
+# Python function driver
 
-> **Example driver:** This is an example and test-fixture driver, not a shipped ATA host driver.
-> Tools that use it vendor `driver.py` and the codecs they need into their own tool directory.
+> **Language driver:** Not compiled into `ata`. Tools that use it vendor `driver.py` and the
+> codecs they need into their own tool directory. It is bidirectional: the same driver runs the
+> `original` or the `target` side of any tool whose side is Python. It covers single-step
+> function calls; pair-specific type and error mapping belongs in a codec (`value_codec`).
 
 Runs one Python callable per scenario for ATA's runner. Protocol `ata-driver-batch/0`
 (JSON-RPC 2.0 over UTF-8 NDJSON on stdin/stdout), execution `batch`. Implements the normative
