@@ -112,6 +112,9 @@ Layout rules for Rust crates under `crates/`. Sizes are soft guidance, not hard 
 
 - **No `mod.rs`.** A module with children is `gate.rs` plus a `gate/` folder holding `gate/part.rs`.
 - **No single-file folders under `src/`.** Open a folder only for 2–3 or more real sibling parts.
+- **Shallow trees.** At most one folder level below a crate's `src/` (`gate/attempt.rs`, or
+  `builtin/command.rs` under `src/builtin.rs`); a module that would need a deeper folder stays one
+  file.
 - **Crate map.** Every `lib.rs` and `main.rs` starts with a 5–10 line `//!` crate map: what the
   crate is, then one line per module.
 - **Module header.** Every other module starts with a one-sentence `//!` stating its single
@@ -129,7 +132,9 @@ Layout rules for Rust crates under `crates/`. Sizes are soft guidance, not hard 
   mathematical conformance against vectors.
 - **`tests/contract/main.rs`** (plus siblings): the crate's behavior contract, with files mapping
   1:1 to `src/` modules. Shared helpers live in `main.rs` or a `support` sibling.
-- **`e2e`**: end-to-end flows across crates, binaries, the CLI and MCP.
+- **`e2e`**: end-to-end flows across crates, binaries, the CLI and MCP; one file per target
+  (`tests/mcp.rs`), and a `tests/<target>/` folder only for a target with many scenario files
+  (`tests/cli/`).
 
 ### Single entry
 

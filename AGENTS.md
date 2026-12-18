@@ -117,10 +117,12 @@ instead of bundling a multi-layer feature into one commit at the end (see [`CONT
 - Test behavior through existing interfaces. Run the same implementation-independent contract
   tests against interchangeable implementations; do not add an interface for testing.
 - Module and test layout follows the [ATA Rust Module & Test Standard](CONTRIBUTING.md#ata-rust-module--test-standard):
-  no `mod.rs` (`gate.rs` + `gate/`); no single-file `src/` folders; `//!` crate map in every
-  `lib.rs`/`main.rs` and a one-sentence `//!` responsibility in every module; sizes are soft
-  guidance; small private unit tests stay inline as `#[cfg(test)] mod tests`, never
-  `src/**/tests.rs`; integration tests live in `tests/conformance/`, `tests/contract/` or `e2e`.
+  no `mod.rs` (`gate.rs` + `gate/`); no single-file `src/` folders; at most one folder level
+  below `src/`; `//!` crate map in every `lib.rs`/`main.rs` and a one-sentence `//!`
+  responsibility in every module; sizes are soft guidance; small private unit tests stay inline
+  as `#[cfg(test)] mod tests`, never `src/**/tests.rs`; integration tests live in
+  `tests/conformance/`, `tests/contract/` or `e2e` (one file per e2e target; a folder only for
+  many scenario files, as `tests/cli/`).
 - `cli` and `mcp` never copy business logic; they wrap `Runtime` methods.
 
 ## Existing workspace dependencies

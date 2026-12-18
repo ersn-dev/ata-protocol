@@ -4,13 +4,12 @@
 //! method; the CLI wraps the runtime and holds no business logic.
 //!
 //! - `args`: clap definitions of every subcommand and its help text.
-//! - `commands`: subcommands that run as host commands or standalone helpers.
-//! - `driver`: the `ata driver <name>` dispatch to the shipped drivers in `ata_drivers`.
+//! - `commands`: subcommands that run as host commands or standalone helpers, including the
+//!   `ata driver <name>` dispatch to the shipped drivers in `ata_drivers`.
 //! - `output`: human-readable and canonical-JSON rendering of responses.
 
 mod args;
 mod commands;
-mod driver;
 mod output;
 
 use std::{
@@ -690,7 +689,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
         }
         Command::Operation(operation) => return commands::operation::run(operation),
         Command::Scenarios(command) => return commands::scenarios::run(command),
-        Command::Driver { name } => return Ok(driver::run(name)),
+        Command::Driver { name } => return Ok(commands::driver::run(name)),
         Command::Fuzzer { name } => return commands::fuzzer::run(name),
     }
     Ok(true)
