@@ -44,6 +44,15 @@
           "PYTHONHASHSEED": "0",
           "PYTHONDONTWRITEBYTECODE": "1"
         }
+      },
+      "required_commands": {
+        "python": {
+          "check": [
+            "python3",
+            "--version"
+          ],
+          "version": ">=3.11"
+        }
       }
     }
   },
@@ -105,6 +114,22 @@
             "messages": false,
             "error_native": false
           }
+        }
+      },
+      "required_commands": {
+        "python": {
+          "check": [
+            "python3",
+            "--version"
+          ],
+          "version": ">=3.11"
+        },
+        "go": {
+          "check": [
+            "go",
+            "version"
+          ],
+          "version": ">=1.22"
         }
       }
     }
