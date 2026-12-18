@@ -38,8 +38,8 @@ tests on its own fixtures. Anything else is not claimed.
 
 These are gaps in the reference runtime, not changes to the accepted standard.
 
-- `required_commands` checks match `identity` exactly; flexible matching and executable digests
-  are open ([#72](https://github.com/ersn-dev/ata-protocol/issues/72) Part 2). Draft configuration keys such as `x-env`
+- `required_commands` checks read stdout only; a tool reporting its version on stderr needs a
+  check argv that prints to stdout ([#72](https://github.com/ersn-dev/ata-protocol/issues/72)). Draft configuration keys such as `x-env`
   affect execution in this implementation ([#33](https://github.com/ersn-dev/ata-protocol/issues/33), [#37](https://github.com/ersn-dev/ata-protocol/issues/37)). Scenario inputs come from the
   `scenario_pools` member ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `components.generators` is not a manifest member, while `targets.<R>.checkers` runs policy-configured external checks under `urn:ata-protocol:schema:checker-request:0` ([#18](https://github.com/ersn-dev/ata-protocol/issues/18)).
 - Gate verification implements `preserve`, `may-differ`, `excluded`, `must-change`, and
