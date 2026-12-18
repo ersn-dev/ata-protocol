@@ -1,10 +1,5 @@
-//! Outer-loop driver. A client of the kernel API, never embedded in the kernel.
-//!
-//! - `agent`: agent invocation contract (tasks, outcomes, invoker trait).
-//! - `Orchestrator`: migration loop over the kernel API with bounded attempts.
-//! - tests (private): loop behavior against a scripted kernel and invoker.
-
-mod agent;
+//! Migration loop over the kernel API: discovers, records, invokes the agent for bounded
+//! attempts, and gates each unit. A kernel API client that never proposes or decides.
 
 use std::{error::Error, fmt};
 
@@ -17,10 +12,7 @@ use ata_types::{
     state::GateEvent,
 };
 
-pub use agent::{
-    AGENT_RULES, AgentError, AgentIdentity, AgentInvoker, AgentOutcome, AgentProvenance, AgentTask,
-    InvocationResult, InvokeRequest, McpLaunch, invoke_request, parse_invoke_reply,
-};
+use crate::launcher::{AgentError, AgentInvoker, AgentOutcome, AgentTask};
 
 /// Automatic migration over the kernel API. Does not propose or decide.
 pub struct Orchestrator {
@@ -199,6 +191,3 @@ fn validate_attempts(max_attempts: usize) -> Result<(), ApiError> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

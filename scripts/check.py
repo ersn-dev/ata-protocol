@@ -17,10 +17,11 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CORE_CRATES = ["ata-types", "ata-kernel", "ata-orchestrator"]
+CORE_CRATES = ["ata-types", "ata-kernel"]
 # Platform-sensitive tests inside full-only crates, run by `core` as (package, target args, filters).
 CORE_FILTERED = [
     ("ata-host", ["--lib", "--test", "contract"], ["store::"]),
+    ("ata-runtime", ["--test", "contract"], ["launcher::", "migrate::"]),
 ]
 CROSS_TARGETS = [
     "x86_64-pc-windows-msvc",
@@ -126,16 +127,14 @@ def workspace_layering():
     allowed_normal = {
         "ata-types": set(),
         "ata-kernel": {"ata-types"},
-        "ata-orchestrator": {"ata-types"},
         "ata-host": {"ata-types"},
         "ata-runtime": {
             "ata-types",
             "ata-kernel",
-            "ata-orchestrator",
             "ata-host",
         },
-        "ata-cli": {"ata-types", "ata-host", "ata-orchestrator", "ata-runtime"},
-        "ata-mcp": {"ata-types", "ata-orchestrator", "ata-runtime"},
+        "ata-cli": {"ata-types", "ata-host", "ata-runtime"},
+        "ata-mcp": {"ata-types", "ata-runtime"},
         "ata-testkit": set(packages) - {"ata-testkit"},
     }
     unclassified = sorted(set(packages) - set(allowed_normal))

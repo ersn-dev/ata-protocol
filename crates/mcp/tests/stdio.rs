@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use ata_orchestrator::{AGENT_RULES, AgentTask, McpLaunch, invoke_request};
+use ata_runtime::launcher::{AGENT_RULES, AgentTask, McpLaunch, invoke_request};
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::json::{canonical_json, digest};
 use serde_json::{Value as Json, json};

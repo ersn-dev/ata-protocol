@@ -2,8 +2,7 @@
 
 use std::{env, fs, num::NonZeroU32, path::PathBuf, process::Command};
 
-use ata_orchestrator::{McpLaunch, Orchestrator};
-use ata_runtime::CommandAgent;
+use ata_runtime::{CommandAgent, launcher::McpLaunch, migrate::Orchestrator};
 use ata_testkit::{INC_PROGRAM, fake_launcher_bin, fake_project, install_test_tool};
 use ata_types::{
     api::{StatusRequest, UnitStatus},
