@@ -54,7 +54,7 @@ fn http_sequence_driver_runs_scenario_and_shuts_down() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.py"), APP).unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ata"))
+    let mut child = Command::new(ata_testkit::ata_bin())
         .args(["driver", "http-sequence"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -159,7 +159,7 @@ fn http_sequence_driver_runs_scenario_and_shuts_down() {
 
 #[test]
 fn http_sequence_subcommand_needs_no_session() {
-    let output = Command::new(env!("CARGO_BIN_EXE_ata"))
+    let output = Command::new(ata_testkit::ata_bin())
         .args(["--project", "/nonexistent", "driver", "http-sequence"])
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")))
         .stdin(Stdio::null())

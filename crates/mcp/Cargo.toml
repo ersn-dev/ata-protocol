@@ -17,7 +17,6 @@ serde = "1"
 serde_json = "1"
 
 [dev-dependencies]
-ata-testkit = { path = "../testkit" }
 tempfile = "3"
 
 [lints]

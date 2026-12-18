@@ -59,7 +59,7 @@ impl Harness {
     }
 
     fn run_in(&self, dir: &Path, args: &[&str], exit: i32) -> Value {
-        let output = Command::new(env!("CARGO_BIN_EXE_ata"))
+        let output = Command::new(ata_testkit::ata_bin())
             .current_dir(dir)
             .env("ATA_TOOL_PATH", &self.tool_dir)
             .env("XDG_DATA_HOME", self.config.path())

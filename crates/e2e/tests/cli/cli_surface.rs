@@ -15,7 +15,7 @@ use ata_types::json::{
 use tempfile::TempDir;
 
 fn ata_cmd(project: &Path, tool_root: &Path, auth: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ata"));
+    let mut cmd = Command::new(ata_testkit::ata_bin());
     cmd.arg("--project")
         .arg(project)
         .arg("--authority")
@@ -74,7 +74,7 @@ fn run_human(
 
 #[test]
 fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
-    let out = Command::new(env!("CARGO_BIN_EXE_ata"))
+    let out = Command::new(ata_testkit::ata_bin())
         .arg("--help")
         .output()
         .unwrap();
@@ -110,7 +110,7 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
 
     // Hidden subcommands still work directly with `--help`.
     for hidden_cmd in ["operation", "driver", "fuzzer"] {
-        let sub = Command::new(env!("CARGO_BIN_EXE_ata"))
+        let sub = Command::new(ata_testkit::ata_bin())
             .args([hidden_cmd, "--help"])
             .output()
             .unwrap();
@@ -127,7 +127,7 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
         ("record", &["--seal-count", "--no-seal", "--authority"][..]),
         ("seal", &["--seed", "--authority"][..]),
     ] {
-        let sub = Command::new(env!("CARGO_BIN_EXE_ata"))
+        let sub = Command::new(ata_testkit::ata_bin())
             .args([subcmd, "--help"])
             .output()
             .unwrap();
@@ -149,7 +149,7 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
 
     // Old top-level inspection commands are gone (moved under `ata show`).
     for removed in ["baseline", "files", "checkers", "context", "proposal"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_ata"))
+        let out = Command::new(ata_testkit::ata_bin())
             .args([removed, "--help"])
             .output()
             .unwrap();

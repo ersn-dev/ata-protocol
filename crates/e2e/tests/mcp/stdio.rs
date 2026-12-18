@@ -10,11 +10,10 @@ use std::thread;
 use std::time::Duration;
 
 use ata_runtime::launcher::{AGENT_RULES, AgentTask, McpLaunch, invoke_request};
-use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
+use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool, mcp_bin};
+use ata_types::json::serde_json::{self, Value as Json, json};
 use ata_types::json::{canonical_json, digest};
-use serde_json::{Value as Json, json};
 
-const BIN: &str = env!("CARGO_BIN_EXE_ata-mcp");
 const INIT_PROJECT_ENV: &str = "ATA_MCP_TEST_INIT_PROJECT";
 
 struct Client {
@@ -116,7 +115,7 @@ fn negotiates_supported_and_fallback_protocol_versions() {
         ("2025-11-25", "2025-11-25"),
         ("2024-11-05", "2025-11-25"),
     ] {
-        let mut client = Client::spawn(&mut Command::new(BIN));
+        let mut client = Client::spawn(&mut Command::new(mcp_bin()));
         client.initialize(requested, expected);
         // If the initialization notification elicited a response, it would arrive before the ping.
         let response = client.request("ping", json!({}));
@@ -131,14 +130,14 @@ fn negotiates_supported_and_fallback_protocol_versions() {
 #[test]
 fn launch_instruction_and_mcp_instructions_share_agent_rules() {
     // `initialize` asserts the MCP `instructions` equal AGENT_RULES.
-    Client::spawn(&mut Command::new(BIN)).initialize("2025-11-25", "2025-11-25");
+    Client::spawn(&mut Command::new(mcp_bin())).initialize("2025-11-25", "2025-11-25");
     let request = invoke_request(
         AgentTask {
             unit: "inc".into(),
             workspace: "migrated".into(),
         },
         McpLaunch {
-            command: vec![BIN.into()],
+            command: vec![mcp_bin().to_str().unwrap().into()],
             env: Default::default(),
         },
         std::num::NonZeroU32::MIN,
@@ -152,7 +151,7 @@ fn launch_instruction_and_mcp_instructions_share_agent_rules() {
 
 #[test]
 fn rejects_duplicate_json_members_without_losing_framing() {
-    let mut client = Client::spawn(&mut Command::new(BIN));
+    let mut client = Client::spawn(&mut Command::new(mcp_bin()));
     writeln!(
         client.stdin,
         r#"{{"jsonrpc":"2.0","id":1,"method":"ping","method":"initialize"}}"#
@@ -167,7 +166,10 @@ fn rejects_duplicate_json_members_without_losing_framing() {
 
 fn init_via_user_channel(project: &Path, tool: &Path, data_home: &Path) {
     let status = Command::new(env::current_exe().unwrap())
-        .args(["--exact", "migrates_through_proposal_but_never_approves_it"])
+        .args([
+            "--exact",
+            "stdio::migrates_through_proposal_but_never_approves_it",
+        ])
         .env(INIT_PROJECT_ENV, project)
         .env("ATA_TOOL_PATH", tool)
         .env("XDG_DATA_HOME", data_home)
@@ -201,7 +203,7 @@ fn migrates_through_proposal_but_never_approves_it() {
     let deliveries = environment.path().join("context.jsonl");
     let data_home = environment.path().join("data");
     let mut client = Client::spawn(
-        Command::new(BIN)
+        Command::new(mcp_bin())
             .arg("--project")
             .arg(project.path())
             .current_dir(environment.path())
@@ -400,7 +402,7 @@ fn unwritable_delivery_log_warns_without_aborting_server() {
     let data_home = environment.path().join("data");
     init_via_user_channel(project.path(), &tool, &data_home);
     let mut client = Client::spawn(
-        Command::new(BIN)
+        Command::new(mcp_bin())
             .arg("--project")
             .arg(project.path())
             .current_dir(environment.path())
@@ -422,7 +424,7 @@ fn unwritable_delivery_log_warns_without_aborting_server() {
 #[test]
 fn handles_unterminated_and_truncated_final_lines_at_eof() {
     // 1. Complete final request at EOF without a trailing newline is processed normally.
-    let mut child = Command::new(BIN)
+    let mut child = Command::new(mcp_bin())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -462,7 +464,7 @@ fn handles_unterminated_and_truncated_final_lines_at_eof() {
     assert_eq!(replies[1]["result"], json!({}));
 
     // 2. Truncated final line at EOF returns -32700 with id: null.
-    let mut child = Command::new(BIN)
+    let mut child = Command::new(mcp_bin())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -492,7 +494,7 @@ fn delivery_log_ignores_non_context_and_error_context_replies() {
     let deliveries = environment.path().join("delivery.jsonl");
     init_via_user_channel(project.path(), &tool, &data_home);
     let mut client = Client::spawn(
-        Command::new(BIN)
+        Command::new(mcp_bin())
             .arg("--project")
             .arg(project.path())
             .current_dir(environment.path())
@@ -523,7 +525,7 @@ fn serves_multiple_enrolled_projects_without_pinned_flag() {
     init_via_user_channel(project_b.path(), &tool, &data_home);
 
     let mut client = Client::spawn(
-        Command::new(BIN)
+        Command::new(mcp_bin())
             .current_dir(project_a.path())
             .env("ATA_TOOL_PATH", &tool)
             .env("XDG_DATA_HOME", &data_home),
@@ -581,7 +583,7 @@ fn rejects_uninitialized_traversal_and_pinned_project_override() {
 
     // 1. Dynamic mode negative controls.
     let mut dynamic = Client::spawn(
-        Command::new(BIN)
+        Command::new(mcp_bin())
             .current_dir(&enrolled_dir)
             .env("ATA_TOOL_PATH", &tool)
             .env("XDG_DATA_HOME", &data_home),
@@ -637,7 +639,7 @@ fn rejects_uninitialized_traversal_and_pinned_project_override() {
 
     // 2. Pinned mode (`--project`) strictly refuses `project` overrides.
     let mut pinned = Client::spawn(
-        Command::new(BIN)
+        Command::new(mcp_bin())
             .arg("--project")
             .arg(&enrolled_dir)
             .current_dir(workspace.path())
@@ -754,7 +756,7 @@ def inc(n):
     );
 
     let mut client = Client::spawn(
-        Command::new(BIN)
+        Command::new(mcp_bin())
             .arg("--project")
             .arg(project.path())
             .env("ATA_TOOL_PATH", &tool)
@@ -812,7 +814,7 @@ def inc(x):
 
     // 1. Before init, MCP returns no_session with requires_human + ata init next_command.
     let mut client = Client::spawn(
-        Command::new(BIN)
+        Command::new(mcp_bin())
             .arg("--project")
             .arg(project.path())
             .env("ATA_TOOL_PATH", &tool)
@@ -952,7 +954,7 @@ def inc(x):
     // 5. Removing local authority triggers unauthenticated_history with ata recover handoff.
     let empty_authority = tempfile::tempdir().unwrap();
     let mut unauth_client = Client::spawn(
-        Command::new(BIN)
+        Command::new(mcp_bin())
             .arg("--project")
             .arg(project.path())
             .env("ATA_TOOL_PATH", &tool)

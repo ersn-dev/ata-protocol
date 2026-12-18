@@ -1,0 +1,17 @@
+[package]
+name = "ata-e2e"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+ata-runtime = { path = "../runtime" }
+ata-testkit = { path = "../testkit" }
+ata-types = { path = "../types" }
+jiff = { version = "1", default-features = false, features = ["std"] }
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -13,7 +13,6 @@ ata-types = { path = "../types" }
 jiff = { version = "1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
-ata-testkit = { path = "../testkit" }
 jsonschema = { version = "0.66", default-features = false, features = ["arbitrary-precision"] }
 tempfile = "3"
 

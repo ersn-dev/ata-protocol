@@ -30,7 +30,7 @@ fn gates_failed_and_corrected_fake_targets() {
     let output = Command::new(env::current_exe().unwrap())
         .args([
             "--exact",
-            "gates_failed_and_corrected_fake_targets",
+            "fake_migrate::gates_failed_and_corrected_fake_targets",
             "--nocapture",
         ])
         .current_dir(project.path())

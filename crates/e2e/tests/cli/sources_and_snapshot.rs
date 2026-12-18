@@ -65,7 +65,7 @@ fn run_ata(
     args: &[&str],
     exit: i32,
 ) -> Value {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ata"));
+    let mut cmd = Command::new(ata_testkit::ata_bin());
     cmd.arg("--json")
         .args(args)
         .current_dir(project)
@@ -324,7 +324,7 @@ fn multi_source_target_filtering_and_source_pinned_session() {
     assert_eq!(gate_pinned["source"], "py-a");
 
     // Human-readable gate output also names the unit's source, tool comparison, and provenance.
-    let human = Command::new(env!("CARGO_BIN_EXE_ata"))
+    let human = Command::new(ata_testkit::ata_bin())
         .args(["gate", "unit-a"])
         .current_dir(project_b.path())
         .env("XDG_DATA_HOME", data_b.path())

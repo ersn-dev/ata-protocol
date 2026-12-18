@@ -46,7 +46,8 @@ impl Fixture {
     }
 
     fn ata(&self) -> Command {
-        self.command(env!("CARGO_BIN_EXE_ata"))
+        ata_testkit::mcp_bin(); // `ata migrate` finds `ata-mcp` beside `ata`
+        self.command(ata_testkit::ata_bin())
     }
 
     fn json(&self, args: &[&str], exit: i32) -> Value {
@@ -285,7 +286,7 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
         .command(env::current_exe().unwrap())
         .args([
             "--exact",
-            "refuse_noninteractive_decision_and_accept_through_runtime",
+            "cli::refuse_noninteractive_decision_and_accept_through_runtime",
         ])
         .env(DECIDE, id)
         .output()
