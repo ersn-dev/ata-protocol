@@ -88,11 +88,8 @@ dependencies = [
  "ata-drivers",
  "ata-host",
  "ata-runtime",
- "ata-testkit",
  "ata-types",
  "clap",
- "jiff",
- "tempfile",
 ]
 
 [[package]]
@@ -101,6 +98,17 @@ version = "0.0.0"
 dependencies = [
  "ata-host",
  "ata-types",
+ "tempfile",
+]
+
+[[package]]
+name = "ata-e2e"
+version = "0.0.0"
+dependencies = [
+ "ata-runtime",
+ "ata-testkit",
+ "ata-types",
+ "jiff",
  "tempfile",
 ]
 
@@ -130,7 +138,6 @@ name = "ata-mcp"
 version = "0.0.0"
 dependencies = [
  "ata-runtime",
- "ata-testkit",
  "ata-types",
  "serde",
  "serde_json",
@@ -143,7 +150,6 @@ version = "0.0.0"
 dependencies = [
  "ata-host",
  "ata-kernel",
- "ata-testkit",
  "ata-types",
  "jiff",
  "jsonschema",

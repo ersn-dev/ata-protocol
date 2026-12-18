@@ -35,7 +35,7 @@ impl Session {
     }
 
     fn ata(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_ata"))
+        Command::new(ata_testkit::ata_bin())
             .current_dir(self.project.path())
             .env("ATA_TOOL_PATH", &self.tools)
             .env("XDG_DATA_HOME", self.data.path())
@@ -82,7 +82,7 @@ impl Session {
 
 /// `ata scenarios encode` with `input` on stdin.
 fn encode(input: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ata"))
+    let mut child = Command::new(ata_testkit::ata_bin())
         .args(["scenarios", "encode"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

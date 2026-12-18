@@ -136,7 +136,8 @@ def workspace_layering():
         },
         "ata-cli": {"ata-types", "ata-host", "ata-drivers", "ata-runtime"},
         "ata-mcp": {"ata-types", "ata-runtime"},
-        "ata-testkit": set(packages) - {"ata-testkit"},
+        "ata-e2e": set(),
+        "ata-testkit": {"ata-types"},
     }
     unclassified = sorted(set(packages) - set(allowed_normal))
     extra = sorted(set(allowed_normal) - set(packages))

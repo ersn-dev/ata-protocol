@@ -104,7 +104,7 @@ impl ParityFixture {
     }
 
     fn ata(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ata"));
+        let mut command = Command::new(ata_testkit::ata_bin());
         command
             .current_dir(self.root())
             .env("ATA_TOOL_PATH", &self.tool_dir)

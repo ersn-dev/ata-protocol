@@ -71,7 +71,7 @@ fn replay(path: &Path) {
         let actual = if let Some(argv) = object.get("argv") {
             let argv = argv.as_array().unwrap();
             assert!(argv.iter().any(|arg| arg == "--json"), "{location}");
-            let output = command(Path::new(env!("CARGO_BIN_EXE_ata")))
+            let output = command(&ata_testkit::ata_bin())
                 .args(argv.iter().map(|arg| expand(arg.as_str().unwrap(), &vars)))
                 .output()
                 .unwrap();
@@ -87,7 +87,7 @@ fn replay(path: &Path) {
         } else if object.contains_key("recover") {
             let path = config.path().join("test-recover.json");
             let output = command(&env::current_exe().unwrap())
-                .args(["--exact", "transcript_runtime_decision"])
+                .args(["--exact", "transcripts::transcript_runtime_decision"])
                 .env(DECISION, "")
                 .env("ATA_TRANSCRIPT_RECOVER", "1")
                 .env("ATA_TRANSCRIPT_RESULT", &path)
@@ -99,7 +99,7 @@ fn replay(path: &Path) {
             let path = config.path().join("test-decision.json");
             let proposal = expand(decision["proposal"].as_str().unwrap(), &vars);
             let output = command(&env::current_exe().unwrap())
-                .args(["--exact", "transcript_runtime_decision"])
+                .args(["--exact", "transcripts::transcript_runtime_decision"])
                 .env(DECISION, proposal)
                 .env(
                     "ATA_TRANSCRIPT_APPROVE",

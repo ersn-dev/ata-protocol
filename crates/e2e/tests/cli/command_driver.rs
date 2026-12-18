@@ -135,7 +135,7 @@ impl Fixture {
     }
 
     fn ata(&self, args: &[&str], exit: i32) -> Value {
-        let output = Command::new(env!("CARGO_BIN_EXE_ata"))
+        let output = Command::new(ata_testkit::ata_bin())
             .arg("--json")
             .args(args)
             .current_dir(self.project.path())
@@ -224,7 +224,7 @@ fn command_driver_gates_a_program_port() {
 
 #[test]
 fn driver_subcommand_needs_no_session() {
-    let output = Command::new(env!("CARGO_BIN_EXE_ata"))
+    let output = Command::new(ata_testkit::ata_bin())
         .args(["--project", "/nonexistent", "driver", "command"])
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")))
         .stdin(std::process::Stdio::null())

@@ -1,6 +1,6 @@
 //! Shared test fixtures for front ends using the real host and Python driver.
 //!
-//! - `fake_launcher_bin` / `mcp_bin`: locate the test launcher and MCP binaries.
+//! - `ata_bin` / `fake_launcher_bin` / `mcp_bin`: locate the CLI, test launcher and MCP binaries.
 //! - `install_test_tool`: install a small tool into a project.
 //! - `fake_project`: build a temporary project wired to the fake launcher.
 //! - `bin/ata-fake-launcher`, `bin/ata-inc-fixture`: helper binaries for the fixtures.
@@ -22,9 +22,16 @@ pub const INC_PROGRAM: &str =
 /// Raw manifest JSON for the `inc` test fixture tool.
 pub const INC_MANIFEST_JSON: &str = include_str!("../fixtures/inc/ata-tool.json");
 
+static ATA_BIN: LazyLock<PathBuf> = LazyLock::new(|| build_workspace_bin("ata-cli", "ata"));
 static AGENT_BIN: LazyLock<PathBuf> =
     LazyLock::new(|| build_workspace_bin("ata-testkit", "ata-fake-launcher"));
 static MCP_BIN: LazyLock<PathBuf> = LazyLock::new(|| build_workspace_bin("ata-mcp", "ata-mcp"));
+
+/// Locate the `ata` executable, building it once per test process.
+/// Panics if Cargo fails to build the binary.
+pub fn ata_bin() -> PathBuf {
+    ATA_BIN.clone()
+}
 
 /// Locate the fake launcher executable, building it once per test process.
 /// Panics if Cargo fails to build the fixture.
