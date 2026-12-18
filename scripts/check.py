@@ -128,12 +128,13 @@ def workspace_layering():
         "ata-types": set(),
         "ata-kernel": {"ata-types"},
         "ata-host": {"ata-types"},
+        "ata-drivers": {"ata-types", "ata-host"},
         "ata-runtime": {
             "ata-types",
             "ata-kernel",
             "ata-host",
         },
-        "ata-cli": {"ata-types", "ata-host", "ata-runtime"},
+        "ata-cli": {"ata-types", "ata-host", "ata-drivers", "ata-runtime"},
         "ata-mcp": {"ata-types", "ata-runtime"},
         "ata-testkit": set(packages) - {"ata-testkit"},
     }

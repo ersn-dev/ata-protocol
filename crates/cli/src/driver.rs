@@ -1,12 +1,9 @@
-//! Shipped language-neutral drivers, run as host commands (tool protocol §2.4): a manifest
-//! names them as `["ata", "driver", <name>]`. They speak the runner–driver JSON-RPC protocol on
-//! stdin and stdout and need no project or session.
-
-mod command;
-mod http_sequence;
+//! The `ata driver <name>` subcommand: names the shipped drivers and runs one on stdin and
+//! stdout. The drivers themselves live in `ata_drivers::builtin`.
 
 use std::io::{self, Write};
 
+use ata_drivers::builtin::{command, http_sequence};
 use clap::Subcommand;
 
 /// A shipped driver.

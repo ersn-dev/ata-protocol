@@ -1,7 +1,7 @@
 //! The tool host: loads a tool manifest and runs the tool as the original and target sides.
 //!
 //! - `manifest`, `snapshot`: manifest validation and bindings; content-addressed snapshots.
-//! - `driver`, `batch`, `sequence`: the driver session and its `batch` / `sequence` exchanges.
+//! - `driver`: the runner-side driver session and its `batch` / `sequence` exchanges.
 //! - `process`: subprocess lifecycle and host commands.
 //! - `operation`: manifest `discover`/`prepare`/`context` composition, the command runner, the
 //!   shipped `default` operations and context contributions.
@@ -11,7 +11,6 @@
 //! - `store`: the filesystem state store (`FsStore`): objects, signed history, locking and
 //!   local enrollment.
 
-mod batch;
 mod checker;
 pub mod copy_scan;
 mod driver;
@@ -20,7 +19,6 @@ mod json;
 mod manifest;
 pub mod operation;
 mod process;
-mod sequence;
 mod snapshot;
 pub mod store;
 
@@ -630,8 +628,8 @@ fn execute(
     };
     let mut client = Some(start_client()?);
     let reply = match driver.execution.as_str() {
-        "batch" => batch::run(&mut client, scenarios, start_client)?,
-        _ => sequence::run(&mut client, scenarios, start_client)?,
+        "batch" => driver::batch(&mut client, scenarios, start_client)?,
+        _ => driver::sequence(&mut client, scenarios, start_client)?,
     };
     if let Some(client) = client {
         client.finish()?;
