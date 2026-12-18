@@ -25,6 +25,7 @@ use crate::{
     },
     operation,
     operation::{OPERATION_TIMEOUT, reply},
+    prerequisite::Pins,
     process,
     snapshot::byte_digest,
 };
@@ -273,6 +274,7 @@ impl Manifest {
         workspace: &Path,
         prepared: &PreparedOutput,
         request: &CheckerRequest,
+        pins: &Pins,
     ) -> Result<EvidenceItem, String> {
         self.ensure_current()?;
         if !is_name(&request.check) {
@@ -347,9 +349,10 @@ impl Manifest {
                 &env::var_os("PATH").unwrap_or_default(),
                 self.host.as_deref(),
                 None,
+                pins,
             )?,
             "checker",
-            req,
+            Some(req),
             OPERATION_TIMEOUT,
             operation::MAX_REPLY_BYTES,
         )?;

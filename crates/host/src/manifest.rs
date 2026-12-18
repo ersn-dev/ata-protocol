@@ -25,6 +25,7 @@ use crate::{
     checker::{Checker, read_checkers},
     json::{self, Argv, Scope},
     operation::{Operation, operation_entry},
+    prerequisite::{Checked, Pins, Prerequisites},
     process,
 };
 
@@ -47,6 +48,10 @@ pub(crate) struct Manifest {
     pub(crate) version: String,
     /// All declared sources mapped to their original-side drivers.
     pub(crate) sources: BTreeMap<String, Driver>,
+    /// Each declared source's `required_commands`.
+    pub(crate) source_prerequisites: BTreeMap<String, Prerequisites>,
+    /// The resolved target's `required_commands`.
+    pub(crate) target_prerequisites: Prerequisites,
     /// The resolved session target name.
     pub(crate) target_name: String,
     /// Target-level policy defaults declared under `targets.<R>.policy`.
@@ -124,7 +129,7 @@ impl Manifest {
                 "files",
                 "scenario_pools",
             ],
-            &["lock_files", "required_commands", "original_files"],
+            &["lock_files", "original_files"],
             true,
         )?;
         if fields["schema"] != SCHEMA {
@@ -140,7 +145,6 @@ impl Manifest {
         } else if !is_name(manifest_name) {
             return Err(format!("invalid manifest name {manifest_name:?}"));
         }
-        require_empty(fields.get("required_commands"), "required_commands")?;
         let directory = path
             .parent()
             .ok_or("manifest needs a parent directory")?
@@ -174,12 +178,17 @@ impl Manifest {
             return Err("sources must declare at least one source".into());
         }
         let mut sources = BTreeMap::new();
+        let mut source_prerequisites = BTreeMap::new();
         for (source_name, source_value) in raw_sources {
             if !is_name(source_name) {
                 return Err(format!("invalid source name {source_name:?}"));
             }
-            let source_fields = json::fields(source_value, &["driver"], &[], true)
+            let source_fields =
+                json::fields(source_value, &["driver"], &["required_commands"], true)
+                    .map_err(|err| format!("source {source_name:?}: {err}"))?;
+            let prerequisites = Prerequisites::read(source_fields.get("required_commands"))
                 .map_err(|err| format!("source {source_name:?}: {err}"))?;
+            source_prerequisites.insert(source_name.clone(), prerequisites);
             let driver = Driver::read(&source_fields["driver"], &directory, &files, &locks)
                 .map_err(|err| format!("source {source_name:?} driver: {err}"))?;
             if !driver.artifacts.is_empty() {
@@ -217,11 +226,20 @@ impl Manifest {
         let section = json::fields(
             &targets[&target_name],
             &["prepare", "driver"],
-            &["checkers", "files", "lock_files", "sources", "policy"],
+            &[
+                "checkers",
+                "files",
+                "lock_files",
+                "sources",
+                "policy",
+                "required_commands",
+            ],
             true,
         )
         .map_err(|err| format!("target {target_name:?}: {err}"))?;
         let in_target = |err: String| format!("target {target_name:?}: {err}");
+        let target_prerequisites =
+            Prerequisites::read(section.get("required_commands")).map_err(in_target)?;
         let target_policy = section
             .get("policy")
             .map(read_policy_defaults)
@@ -384,6 +402,8 @@ impl Manifest {
             name,
             version,
             sources,
+            source_prerequisites,
+            target_prerequisites,
             view_digest: view_digest(json, &target_name)?,
             target_name,
             target_policy,
@@ -434,14 +454,43 @@ impl Manifest {
             .ok_or_else(|| format!("unknown source {source:?}"))
     }
 
+    /// Run `source`'s prerequisite checks on its driver's search path and environment.
+    pub(crate) fn check_source(&self, source: &str) -> Result<Checked, String> {
+        let driver = self.source_driver(source)?;
+        self.source_prerequisites[source].check(
+            &format!("source {source:?}"),
+            &self.directory,
+            &driver.search_path(),
+            &driver.env,
+        )
+    }
+
+    /// Run the resolved target's prerequisite checks on its driver's search path and
+    /// environment.
+    pub(crate) fn check_target(&self) -> Result<Checked, String> {
+        self.target_prerequisites.check(
+            &format!("target {:?}", self.target_name),
+            &self.directory,
+            &self.target.search_path(),
+            &self.target.env,
+        )
+    }
+
     /// The driver's process; `bindings` are its resolved `initialize` bindings, whose
-    /// `artifacts` a command referencing a prepared artifact launches or passes.
-    pub(crate) fn command(&self, driver: &Driver, bindings: &Json) -> Result<Command, String> {
+    /// `artifacts` a command referencing a prepared artifact launches or passes, and `pins`
+    /// its side's checked prerequisites.
+    pub(crate) fn command(
+        &self,
+        driver: &Driver,
+        bindings: &Json,
+        pins: &Pins,
+    ) -> Result<Command, String> {
         let mut command = driver.command.command(
             &self.directory,
             &driver.search_path(),
             self.host.as_deref(),
             bindings["artifacts"].as_object(),
+            pins,
         )?;
         command.envs(&driver.env);
         Ok(command)
@@ -508,18 +557,6 @@ pub(crate) fn view_digest(mut json: Json, target: &str) -> Result<String, String
         .ok_or_else(|| format!("target {target:?} is not declared"))?;
     json["targets"] = json!({ target: section });
     json::json_digest(&json)
-}
-
-pub(crate) fn require_empty(value: Option<&Json>, field: &str) -> Result<(), String> {
-    if let Some(value) = value {
-        let entries = value
-            .as_object()
-            .ok_or_else(|| format!("{field} must be an object"))?;
-        if !entries.is_empty() {
-            return Err(format!("{field} are not supported"));
-        }
-    }
-    Ok(())
 }
 
 impl Driver {
@@ -954,6 +991,7 @@ pub(crate) mod tests {
                 "target",
                 root,
                 std::slice::from_ref(&scenario),
+                &Default::default(),
             )
         };
         fs::write(&path, manifest.to_string()).unwrap();

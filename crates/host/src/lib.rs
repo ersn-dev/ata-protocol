@@ -6,6 +6,7 @@
 //! - `operation`: manifest `discover`/`prepare`/`context` composition, the command runner, the
 //!   shipped `default` operations and context contributions.
 //! - `checker`: manifest checkers and their one-shot `run_check`.
+//! - `prerequisite`: a side's `required_commands` checks and the executables they pin.
 //! - `json`: strict manifest JSON and command argument resolution.
 //! - `copy_scan`, `fuzzer`: the shipped language-neutral components.
 //! - `store`: the filesystem state store (`FsStore`): objects, signed history, locking and
@@ -18,13 +19,18 @@ pub mod fuzzer;
 mod json;
 mod manifest;
 pub mod operation;
+mod prerequisite;
 mod process;
 mod snapshot;
 pub mod store;
 
 pub use process::ProcessTree;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use ata_types::{
     contract::{CompareSettings, Rule},
@@ -41,6 +47,7 @@ use ata_types::{
 use crate::{
     driver::Client,
     manifest::{Driver, Manifest},
+    prerequisite::{Checked, Pins},
 };
 
 /// Filename of an installed tool manifest.
@@ -116,6 +123,8 @@ pub struct ToolSession {
 pub struct ToolOriginal {
     manifest: Arc<Manifest>,
     session: ToolSession,
+    /// Each source's prerequisite checks, run once before its first launch.
+    checked: BTreeMap<String, Result<Checked, String>>,
 }
 
 /// The tool's prebuilt prepare and replay implementation.
@@ -124,6 +133,8 @@ pub struct ToolTarget {
     session: ToolSession,
     prepared: Option<Prepared>,
     reuse_prepared: bool,
+    /// The target's prerequisite checks, run once before its first launch.
+    checked: Option<Result<Checked, String>>,
 }
 
 struct Prepared {
@@ -229,6 +240,7 @@ impl Tool {
         ToolOriginal {
             manifest: Arc::clone(&self.0),
             session,
+            checked: BTreeMap::new(),
         }
     }
 
@@ -239,6 +251,7 @@ impl Tool {
             session,
             prepared: None,
             reuse_prepared: false,
+            checked: None,
         }
     }
 
@@ -293,6 +306,13 @@ impl OriginalSide for ToolOriginal {
             .collect()
     }
 
+    fn required_commands(&mut self, source: &str) -> Result<BTreeMap<String, String>, SideError> {
+        self.check(source).map_err(failure)?;
+        self.checked(source)
+            .map(|checked| checked.stdout.clone())
+            .map_err(failure)
+    }
+
     fn run_scenarios(
         &mut self,
         unit: String,
@@ -306,12 +326,31 @@ impl OriginalSide for ToolOriginal {
 }
 
 impl ToolOriginal {
+    /// Run `source`'s prerequisite checks on first use; their outcome holds for the collection.
+    fn check(&mut self, source: &str) -> Result<(), String> {
+        if !self.checked.contains_key(source) {
+            let checked = self.manifest.check_source(source);
+            self.checked.insert(source.to_owned(), checked);
+        }
+        self.checked(source).map(drop)
+    }
+
+    /// The outcome of `source`'s prerequisite checks; launching needs them checked.
+    fn checked(&self, source: &str) -> Result<&Checked, String> {
+        match self.checked.get(source) {
+            Some(Ok(checked)) => Ok(checked),
+            Some(Err(err)) => Err(err.clone()),
+            None => Err(format!("source {source:?} prerequisites were not checked")),
+        }
+    }
+
     fn run_unit_scenarios(
-        &self,
+        &mut self,
         unit: &str,
         source: &str,
         scenarios: &[Scenario],
     ) -> Result<(String, ExecutionReply), String> {
+        self.check(source)?;
         let pool = self.manifest.pool(unit)?;
         let bytes = json::read(&pool)?;
         let revision = self
@@ -325,11 +364,13 @@ impl ToolOriginal {
             "original",
             &self.session.root,
             scenarios,
+            &self.checked(source)?.pins,
         )?;
         Ok((revision, reply))
     }
 
-    fn record_unit(&self, unit: DiscoveredUnit) -> Result<Recording, String> {
+    fn record_unit(&mut self, unit: DiscoveredUnit) -> Result<Recording, String> {
+        self.check(&unit.source)?;
         let pool = self.manifest.pool(&unit.id)?;
         let bytes = json::read(&pool)?;
         let revision = self
@@ -344,6 +385,7 @@ impl ToolOriginal {
             "original",
             &self.session.root,
             &scenarios,
+            &self.checked(&unit.source)?.pins,
         )?;
         Ok(Recording {
             unit: unit.id,
@@ -365,6 +407,7 @@ impl TargetSide for ToolTarget {
     }
 
     fn files(&mut self, unit: String) -> Result<Vec<String>, SideError> {
+        self.checked().map_err(failure)?;
         self.inspect(unit)
             .map(|prepared| {
                 prepared
@@ -382,6 +425,7 @@ impl TargetSide for ToolTarget {
     }
 
     fn revision(&mut self, unit: String) -> Result<String, SideError> {
+        self.checked().map_err(failure)?;
         self.inspect(unit)
             .map(|prepared| prepared.revision)
             .map_err(failure)
@@ -397,6 +441,7 @@ impl TargetSide for ToolTarget {
         }
         self.reuse_prepared = false;
         self.prepared = None;
+        self.checked().map_err(failure)?;
         let prepared = self.inspect(unit).map_err(failure)?;
         let revision = prepared.revision.clone();
         self.prepared = Some(prepared);
@@ -458,6 +503,12 @@ impl TargetSide for ToolTarget {
         self.execute_check(unit, revision, &request)
             .map_err(failure)
     }
+
+    fn required_commands(&mut self) -> Result<BTreeMap<String, String>, SideError> {
+        self.checked()
+            .map(|checked| checked.stdout.clone())
+            .map_err(failure)
+    }
 }
 
 impl ToolTarget {
@@ -467,6 +518,7 @@ impl ToolTarget {
     pub fn prepare_once_for_gate(&mut self, unit: String) -> Result<Vec<PathBuf>, SideError> {
         self.reuse_prepared = false;
         self.prepared = None;
+        self.checked().map_err(failure)?;
         let prepared = self.inspect(unit).map_err(failure)?;
         let artifacts = prepared
             .output
@@ -479,10 +531,27 @@ impl ToolTarget {
         Ok(artifacts)
     }
 
+    /// The target's prerequisite checks, run on first use and kept for the collection.
+    fn checked(&mut self) -> Result<&Checked, String> {
+        self.checked
+            .get_or_insert_with(|| self.manifest.check_target())
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The executables the target's passed checks pinned; launching needs them checked.
+    fn pins(&self) -> Result<&Pins, String> {
+        match &self.checked {
+            Some(Ok(checked)) => Ok(&checked.pins),
+            Some(Err(err)) => Err(err.clone()),
+            None => Err("target prerequisites were not checked".into()),
+        }
+    }
+
     fn inspect(&self, unit: String) -> Result<Prepared, String> {
-        let output = self
-            .manifest
-            .prepare(&self.session.operation_input()?, &unit)?;
+        let output =
+            self.manifest
+                .prepare(&self.session.operation_input()?, &unit, self.pins()?)?;
         let revision = self
             .manifest
             .target_revision(&self.session.workspace, &output)?;
@@ -516,6 +585,7 @@ impl ToolTarget {
             "target",
             &self.session.workspace,
             scenarios,
+            self.pins()?,
         )?;
         // Reinspect the prebuilt workspace: a file added during execution can
         // affect resolution even when all previous artefacts are intact.
@@ -548,9 +618,13 @@ impl ToolTarget {
             .filter(|p| p.unit == unit && p.revision == revision)
             .ok_or("target revision was not prepared for this unit")?;
         self.ensure_revision(prepared)?;
-        let item =
-            self.manifest
-                .run_checker(&unit, &self.session.workspace, &prepared.output, request)?;
+        let item = self.manifest.run_checker(
+            &unit,
+            &self.session.workspace,
+            &prepared.output,
+            request,
+            self.pins()?,
+        )?;
         // Reinspect the prebuilt workspace: a file added or changed during checker
         // execution invalidates the run, just as during replay.
         if self.inspect(unit)?.revision != prepared.revision {
@@ -595,8 +669,9 @@ fn execute(
     driver: &Driver,
     bindings: Json,
     side: &str,
-    root: &std::path::Path,
+    root: &Path,
     scenarios: &[Scenario],
+    pins: &Pins,
 ) -> Result<ExecutionReply, String> {
     for scenario in scenarios {
         for point in scenario.points() {
@@ -613,7 +688,7 @@ fn execute(
         }
     }
     let start_client = || -> Result<Client, String> {
-        let mut client = Client::start(&mut manifest.command(driver, &bindings)?)?;
+        let mut client = Client::start(&mut manifest.command(driver, &bindings, pins)?)?;
         client.initialize(
             side,
             root,

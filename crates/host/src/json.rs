@@ -18,6 +18,8 @@ use ata_types::{
     scenario::is_name,
 };
 
+use crate::prerequisite::Pins;
+
 pub(crate) type Fields = Map<String, Json>;
 
 pub(crate) fn is_extension_name(value: &str) -> bool {
@@ -298,13 +300,15 @@ impl Argv {
     /// The process for this command. `host` is the host executable, required only when the
     /// command names the host; `search` is never consulted for it. `artifacts` maps input
     /// artifact keys to their resolved paths (`bindings.artifacts`), required only when the
-    /// command references a prepared artifact.
+    /// command references a prepared artifact. A bare executable name `pins` maps (its side's
+    /// checked prerequisites, tool protocol §2.1) launches the pinned path instead of searching.
     pub(crate) fn command(
         &self,
         directory: &Path,
         search: &OsStr,
         host: Option<&Path>,
         artifacts: Option<&Fields>,
+        pins: &Pins,
     ) -> Result<Command, String> {
         let artifact = |key: &str| {
             artifacts
@@ -333,7 +337,10 @@ impl Argv {
             }
             Executable::File(path) => launch(path.clone())?,
             Executable::Artifact(key) => launch(artifact(key)?)?,
-            Executable::Name(name) => Command::new(search_path(name, search)?),
+            Executable::Name(name) => match pins.get(name) {
+                Some(path) => Command::new(path),
+                None => Command::new(search_path(name, search)?),
+            },
         };
         for argument in &self.arguments {
             let path = match argument {

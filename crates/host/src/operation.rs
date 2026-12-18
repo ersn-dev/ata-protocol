@@ -28,6 +28,7 @@ use crate::{
     MANIFEST_FILE, ProcessTree, ToolSession,
     json::{self, Argv, Scope},
     manifest::{Bindings, Manifest, PreparedOutput, bindings},
+    prerequisite::Pins,
 };
 
 /// Raw stdout bound for one tool operation reply, including the wire envelope and any JSON
@@ -35,12 +36,13 @@ use crate::{
 pub(crate) const MAX_REPLY_BYTES: u64 = 1024 * 1024;
 const POLL: Duration = Duration::from_millis(1);
 
-/// Run one operation command. Its whole process tree is killed on every exit path; a reply
-/// longer than `max_reply_bytes` fails the operation and is never truncated.
+/// Run one operation command, writing `request` to its piped stdin when given. Its whole
+/// process tree is killed on every exit path; a reply longer than `max_reply_bytes` fails the
+/// operation and is never truncated.
 pub(crate) fn run(
     command: &mut Command,
     operation: &str,
-    request: Json,
+    request: Option<Json>,
     timeout: Duration,
     max_reply_bytes: u64,
 ) -> Result<Vec<u8>, String> {
@@ -54,20 +56,21 @@ pub(crate) fn run(
 
 fn exchange(
     tree: &mut ProcessTree,
-    request: Json,
+    request: Option<Json>,
     start: Instant,
     timeout: Duration,
     limit: u64,
 ) -> Result<Vec<u8>, String> {
-    let mut input = tree.stdin.take().expect("piped stdin");
+    let input = request.map(|request| (tree.stdin.take().expect("piped stdin"), request));
     let output = tree.stdout.take().expect("piped stdout");
     let (finished, reply) = mpsc::sync_channel(1);
     thread::Builder::new()
         .name("ata-tool-operation".into())
         .spawn(move || {
-            let wrote = serde_json::to_writer(&mut input, &request)
-                .and_then(|()| input.write_all(b"\n").map_err(serde_json::Error::io));
-            drop(input);
+            let wrote = input.map_or(Ok(()), |(mut input, request)| {
+                serde_json::to_writer(&mut input, &request)
+                    .and_then(|()| input.write_all(b"\n").map_err(serde_json::Error::io))
+            });
             let mut bytes = Vec::new();
             let read = output.take(limit + 1).read_to_end(&mut bytes);
             let exceeded = bytes.len() as u64 > limit;
@@ -672,6 +675,7 @@ fn read_append(path: &Path) -> Result<Json, String> {
 
 impl Manifest {
     pub(crate) fn discover(&self, session: &Json) -> Result<Vec<DiscoveredUnit>, String> {
+        let no_pins = Pins::new();
         let parse_units = |reply: &Json| -> Result<Vec<DiscoveredUnit>, String> {
             let result = json::fields(reply, &["units"], &[], true)?;
             let single_source = (self.sources.len() == 1).then(|| {
@@ -723,16 +727,22 @@ impl Manifest {
             Ok(units)
         };
         let request = operation_request("discover", session, None);
-        let reply = self.compose("discover", &self.discover, request, |r| {
+        let reply = self.compose("discover", &self.discover, request, &no_pins, |r| {
             parse_units(r).map(drop)
         })?;
         parse_units(&reply)
     }
 
-    pub(crate) fn prepare(&self, session: &Json, unit: &str) -> Result<PreparedOutput, String> {
+    /// Run the target's `prepare`; `pins` are the target's checked prerequisites.
+    pub(crate) fn prepare(
+        &self,
+        session: &Json,
+        unit: &str,
+        pins: &Pins,
+    ) -> Result<PreparedOutput, String> {
         let request = operation_request("prepare", session, Some(unit));
         let check = |reply: &Json| prepared_output(reply).map(drop);
-        prepared_output(&self.compose("prepare", &self.prepare, request, check)?)
+        prepared_output(&self.compose("prepare", &self.prepare, request, pins, check)?)
     }
 
     pub(crate) fn context(
@@ -747,7 +757,7 @@ impl Manifest {
         let session = session.operation_input()?;
         let request =
             json!({"operation":"context", "session":session, "unit":unit, "context":envelope});
-        let payload = self.compose("context", context, request, |output| {
+        let payload = self.compose("context", context, request, &Pins::new(), |output| {
             check_context_size(output)?;
             validate(output)
         })?;
@@ -757,16 +767,17 @@ impl Manifest {
 
     /// Run an operation in its composition mode; every stage's request carries the entry's
     /// `slots`. `check` validates the default stage's output before a refinement sees it; the
-    /// caller validates the returned payload.
+    /// caller validates the returned payload. `pins` are the side's checked prerequisites.
     fn compose(
         &self,
         name: &str,
         operation: &Operation,
         mut request: Json,
+        pins: &Pins,
         check: impl Fn(&Json) -> Result<(), String>,
     ) -> Result<Json, String> {
         request["slots"] = operation.slots.clone();
-        let run = |command, request| self.invoke_request(name, command, request);
+        let run = |command, request| self.invoke_request(name, command, request, pins);
         match &operation.mode {
             Mode::Command(command) => run(command, request),
             Mode::Refine { base, command } => {
@@ -798,6 +809,7 @@ impl Manifest {
         operation: &str,
         command: &Argv,
         request: Json,
+        pins: &Pins,
     ) -> Result<Json, String> {
         self.ensure_current()?;
         let timeout = if operation == "context" {
@@ -811,9 +823,10 @@ impl Manifest {
                 &env::var_os("PATH").unwrap_or_default(),
                 self.host.as_deref(),
                 None,
+                pins,
             )?,
             operation,
-            request,
+            Some(request),
             timeout,
             MAX_REPLY_BYTES,
         )?;
@@ -842,7 +855,7 @@ mod tests {
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped()),
                 operation,
-                request,
+                Some(request),
                 limit,
                 MAX_REPLY_BYTES,
             )
@@ -877,7 +890,7 @@ mod tests {
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped()),
                 "discover",
-                Json::Null,
+                Some(Json::Null),
                 timeout,
                 limit,
             );
