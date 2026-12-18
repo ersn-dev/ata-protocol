@@ -192,6 +192,7 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
             rejected: Rc::new(RefCell::new(None)),
             received: Rc::new(RefCell::new(None)),
             scenario_change: Rc::new(Cell::new(ScenarioChange::None)),
+            prerequisites: Rc::new(RefCell::new(BTreeMap::new())),
         }),
         Box::new(Target {
             prepare_fails: Rc::new(Cell::new(false)),
@@ -206,6 +207,7 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
             check_requests: Rc::new(RefCell::new(Vec::new())),
             run_check: Rc::new(RefCell::new(None)),
             default_compare: Rc::new(Cell::new(None)),
+            prerequisites: Rc::new(RefCell::new(Ok(BTreeMap::new()))),
         }),
         Box::new(BuiltinComparator),
         Box::new(store.clone()),

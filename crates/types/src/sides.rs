@@ -196,6 +196,13 @@ pub trait OriginalSide {
             message: "original side does not support executing explicit scenarios".into(),
         })
     }
+    /// The results of `source`'s `required_commands` checks (tool protocol §2.1): each
+    /// prerequisite name to the stdout its check printed, one final LF or CRLF removed. The
+    /// side runs the checks before its first launch for `source` and returns the same results
+    /// for the rest of its collection; a failed check is an error naming the prerequisite.
+    fn required_commands(&mut self, _source: &str) -> Result<BTreeMap<String, String>, SideError> {
+        Ok(BTreeMap::new())
+    }
 }
 
 /// The target side bound to a project and a target workspace.
@@ -252,5 +259,12 @@ pub trait TargetSide {
         Err(SideError {
             message: "target does not support configured checker checks".into(),
         })
+    }
+    /// The results of the session target's `required_commands` checks (tool protocol §2.1):
+    /// each prerequisite name to the stdout its check printed, one final LF or CRLF removed.
+    /// The side runs the checks before its first launch and returns the same results for the
+    /// rest of its collection; a failed check is an error naming the prerequisite.
+    fn required_commands(&mut self) -> Result<BTreeMap<String, String>, SideError> {
+        Ok(BTreeMap::new())
     }
 }

@@ -158,6 +158,7 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
             rejected: h.original_rejected.clone(),
             received: h.original_received.clone(),
             scenario_change: h.scenario_change.clone(),
+            prerequisites: h.original_prerequisites.clone(),
         }),
         Box::new(Target {
             prepare_fails: h.prepare_fails.clone(),
@@ -172,6 +173,7 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
             check_requests: h.check_requests.clone(),
             run_check: h.run_check.clone(),
             default_compare: h.default_compare.clone(),
+            prerequisites: h.target_prerequisites.clone(),
         }),
         Box::new(BuiltinComparator),
         Box::new(h.store.clone()),

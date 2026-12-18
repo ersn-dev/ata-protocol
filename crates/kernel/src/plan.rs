@@ -14,10 +14,12 @@ use crate::error;
 
 /// Build a baseline set from an original capture stream, requiring non-empty unit,
 /// at least one scenario, no failures, and one usable observation per declared point.
+/// `required_commands` holds the source's prerequisite results the recording ran under.
 pub(super) fn build_baseline(
     unit: String,
     source: String,
     revision: String,
+    required_commands: BTreeMap<String, String>,
     scenarios: Vec<Scenario>,
     reply: ExecutionReply,
 ) -> Result<BaselineSet, String> {
@@ -74,6 +76,7 @@ pub(super) fn build_baseline(
         unit,
         source: Some(source),
         revision,
+        required_commands,
         scenarios,
         observations,
     })

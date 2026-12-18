@@ -169,6 +169,22 @@ impl Runtime {
                 ),
             });
         }
+        let current_commands = original
+            .required_commands(&info.source)
+            .map_err(|err| side_error(session.tool_reference(), None, err))?;
+        if let Some(name) = info
+            .required_commands
+            .keys()
+            .chain(current_commands.keys())
+            .find(|name| info.required_commands.get(*name) != current_commands.get(*name))
+        {
+            return Err(ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: format!(
+                    "source prerequisite {name:?} does not match the active baseline's recorded stdout"
+                ),
+            });
+        }
         if count == 0 || info.scenarios.is_empty() {
             let response = kernel.seal(SealRequest {
                 unit: unit.to_owned(),

@@ -628,3 +628,59 @@ fn configured_checks_verification_and_negative_controls() {
     );
     assert!(h.check_requests.borrow().is_empty());
 }
+
+#[test]
+fn a_failed_target_prerequisite_publishes_a_failed_gate_naming_it() {
+    let validator = evidence_validator();
+    let mut h = Harness::new();
+    h.record();
+    *h.target_prerequisites.borrow_mut() =
+        Err("required command \"cargo\" was not found on the driver search path".into());
+    let gate = h.gate();
+    assert!(!gate.event.passed);
+    assert!(
+        gate.event.reasons.iter().any(|r| r.contains("\"cargo\"")),
+        "{:?}",
+        gate.event.reasons
+    );
+    assert_eq!(h.prepare_calls.get(), 0, "prepare must not run");
+    let comparison = gate.comparison.unwrap();
+    assert!(
+        comparison
+            .points
+            .iter()
+            .all(|p| p.verdict().as_str() == "not-run")
+    );
+    let object = report_object(&h, &gate.event);
+    assert!(object.get("required_commands").is_none());
+    assert!(validator.is_valid(&object));
+}
+
+#[test]
+fn the_gate_report_records_target_prerequisite_results_only_when_declared() {
+    let validator = evidence_validator();
+    let mut h = Harness::new();
+    h.record();
+    let empty = h.gate().event;
+    assert!(empty.passed, "{:?}", empty.reasons);
+    assert!(report_object(&h, &empty).get("required_commands").is_none());
+    *h.target_prerequisites.borrow_mut() = Ok(BTreeMap::from([(
+        "cargo".to_owned(),
+        "cargo 1.90.0".to_owned(),
+    )]));
+    let declared = h.gate().event;
+    assert!(declared.passed, "{:?}", declared.reasons);
+    let object = report_object(&h, &declared);
+    assert_eq!(
+        object["required_commands"],
+        json!({"cargo": {"stdout": "cargo 1.90.0"}})
+    );
+    assert!(
+        validator.is_valid(&object),
+        "{:?}",
+        validator
+            .iter_errors(&object)
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+    );
+}

@@ -355,6 +355,7 @@ pub(super) fn merge_baseline(b0: &BaselineSet, revealed: &[SealedEntry]) -> Base
         unit: b0.unit.clone(),
         source: b0.source.clone(),
         revision: b0.revision.clone(),
+        required_commands: b0.required_commands.clone(),
         scenarios,
         observations,
     }

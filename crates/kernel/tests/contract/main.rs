@@ -275,6 +275,7 @@ struct FakeOriginal {
     rejected: Rc<RefCell<Option<Observation>>>,
     received: Rc<RefCell<Option<PointObservation>>>,
     scenario_change: Rc<Cell<ScenarioChange>>,
+    prerequisites: Rc<RefCell<BTreeMap<String, String>>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -345,7 +346,15 @@ impl OriginalSide for FakeOriginal {
             reply,
         }])
     }
+
+    fn required_commands(&mut self, source: &str) -> Result<BTreeMap<String, String>, SideError> {
+        assert_eq!(source, "original");
+        Ok(self.prerequisites.borrow().clone())
+    }
 }
+
+/// Target prerequisite results, or the error message of a failed check.
+type Prerequisites = Result<BTreeMap<String, String>, String>;
 
 #[derive(Default, Clone)]
 enum TargetReply {
@@ -374,9 +383,16 @@ struct Target {
     check_requests: Rc<RefCell<Vec<CheckerRequest>>>,
     run_check: Rc<RefCell<Option<CheckResponder>>>,
     default_compare: Rc<Cell<Option<CompareSettings>>>,
+    prerequisites: Rc<RefCell<Prerequisites>>,
 }
 
 impl TargetSide for Target {
+    fn required_commands(&mut self) -> Result<BTreeMap<String, String>, SideError> {
+        self.prerequisites
+            .borrow()
+            .clone()
+            .map_err(|message| SideError { message })
+    }
     fn identity(&self) -> SideIdentity {
         SideIdentity {
             tool: "test".into(),
@@ -540,6 +556,8 @@ struct Harness {
     original_received: Rc<RefCell<Option<PointObservation>>>,
     scenario_change: Rc<Cell<ScenarioChange>>,
     default_compare: Rc<Cell<Option<CompareSettings>>>,
+    original_prerequisites: Rc<RefCell<BTreeMap<String, String>>>,
+    target_prerequisites: Rc<RefCell<Prerequisites>>,
 }
 
 impl Harness {
@@ -562,6 +580,8 @@ impl Harness {
         let original_received = Rc::new(RefCell::new(None));
         let scenario_change = Rc::new(Cell::new(ScenarioChange::default()));
         let default_compare = Rc::new(Cell::new(None));
+        let original_prerequisites = Rc::new(RefCell::new(BTreeMap::new()));
+        let target_prerequisites = Rc::new(RefCell::new(Ok(BTreeMap::new())));
         let kernel = Kernel::new(
             Box::new(FakeOriginal {
                 revision: original_revision.clone(),
@@ -569,6 +589,7 @@ impl Harness {
                 rejected: original_rejected.clone(),
                 received: original_received.clone(),
                 scenario_change: scenario_change.clone(),
+                prerequisites: original_prerequisites.clone(),
             }),
             Box::new(Target {
                 prepare_fails: prepare_fails.clone(),
@@ -583,6 +604,7 @@ impl Harness {
                 check_requests: check_requests.clone(),
                 run_check: run_check.clone(),
                 default_compare: default_compare.clone(),
+                prerequisites: target_prerequisites.clone(),
             }),
             Box::new(BuiltinComparator),
             Box::new(store.clone()),
@@ -608,6 +630,8 @@ impl Harness {
             original_received,
             scenario_change,
             default_compare,
+            original_prerequisites,
+            target_prerequisites,
         };
         harness
             .kernel
