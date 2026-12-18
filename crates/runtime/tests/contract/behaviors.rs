@@ -6,9 +6,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ata_compare::BuiltinComparator;
 use ata_host::{MANIFEST_FILE, Tool, ToolSession};
 use ata_kernel::Kernel;
+use ata_kernel::compare::BuiltinComparator;
 use ata_store_fs::FsStore;
 use ata_types::{
     api::{

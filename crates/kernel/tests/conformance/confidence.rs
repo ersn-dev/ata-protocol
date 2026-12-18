@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use ata_compare::BuiltinComparator;
 use ata_kernel::Kernel;
+use ata_kernel::compare::BuiltinComparator;
 use ata_kernel::confidence::{
     CheckerEvalInput, ComparisonEvalInput, ConfidenceEvalInput, evaluate_confidence_v1,
     evaluate_independence_verdict, outputs_agreement,

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ata_compare::BuiltinComparator;
+use ata_kernel::compare::BuiltinComparator;
 use ata_types::compare::{Comparator, CompareRequest, DiffKind, PlannedPoint, Status, diff_json};
 use ata_types::contract::Contract;
 use ata_types::json::{parse_strict, serde_json::Value, serde_json::json};
@@ -51,7 +51,7 @@ fn records(list: &Value, standalone: bool) -> Vec<PointObservation> {
 }
 
 fn comparator_contract(comparator: &dyn Comparator) {
-    let fixture = parse_strict(include_str!("../../../conformance/compare/cases.json"))
+    let fixture = parse_strict(include_str!("../../../../conformance/compare/cases.json"))
         .expect("fixture is JSON");
     for case in fixture["cases"].as_array().expect("case list") {
         let name = case["name"].as_str().expect("name");

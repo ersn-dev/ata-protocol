@@ -2,8 +2,7 @@
 //!
 //! Pairs target records with the kernel's plan by `(scenario_id, point)` only; reports
 //! completeness problems separately from behavioral differences.
-//!
-//! - `BuiltinComparator`: the comparator implementation (single-module crate).
+//! The rest of the kernel sees only the `Comparator` trait; front ends pass this implementation.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;

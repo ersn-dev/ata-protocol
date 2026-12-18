@@ -8,9 +8,11 @@
 //! - `plan`, `review`: comparison plans/contract checks; proposal reviews.
 //! - `ledger`, `context`: session-log fold; per-call store view.
 //! - `agent`, `confidence`: agent-channel projection; confidence summary.
+//! - `compare`: the built-in point-keyed comparator (`BuiltinComparator`).
 
 mod agent;
 mod api;
+pub mod compare;
 pub mod confidence;
 mod context;
 mod gate;
