@@ -38,7 +38,9 @@ tests on its own fixtures. Anything else is not claimed.
 
 These are gaps in the reference runtime, not changes to the accepted standard.
 
-- Nonempty `required_commands` are not implemented. Draft configuration keys such as `x-env`
+- `required_commands` in source and target sections are not implemented
+  ([#72](https://github.com/ersn-dev/ata-protocol/issues/72)): the host still accepts only an empty top-level member (which the schema now rejects) and
+  neither checks prerequisites nor records their stdout. Draft configuration keys such as `x-env`
   affect execution in this implementation ([#33](https://github.com/ersn-dev/ata-protocol/issues/33), [#37](https://github.com/ersn-dev/ata-protocol/issues/37)). Scenario inputs come from the
   `scenario_pools` member ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `components.generators` is not a manifest member, while `targets.<R>.checkers` runs policy-configured external checks under `urn:ata-protocol:schema:checker-request:0` ([#18](https://github.com/ersn-dev/ata-protocol/issues/18)).
 - Gate verification implements `preserve`, `may-differ`, `excluded`, `must-change`, and
