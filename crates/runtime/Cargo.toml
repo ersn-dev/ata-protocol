@@ -10,7 +10,6 @@ license.workspace = true
 ata-host = { path = "../host" }
 ata-kernel = { path = "../kernel" }
 ata-orchestrator = { path = "../orchestrator" }
-ata-store-fs = { path = "../store-fs" }
 ata-types = { path = "../types" }
 jiff = { version = "1", default-features = false, features = ["std"] }
 

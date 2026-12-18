@@ -101,6 +101,7 @@ version = "0.0.0"
 dependencies = [
  "ata-testkit",
  "ata-types",
+ "getrandom",
  "jsonschema",
  "process-wrap",
  "rustix",
@@ -142,21 +143,11 @@ dependencies = [
  "ata-host",
  "ata-kernel",
  "ata-orchestrator",
- "ata-store-fs",
  "ata-testkit",
  "ata-types",
  "jiff",
  "jsonschema",
  "tempfile",
-]
-
-[[package]]
-name = "ata-store-fs"
-version = "0.0.0"
-dependencies = [
- "ata-types",
- "getrandom",
- "rustix",
 ]
 
 [[package]]

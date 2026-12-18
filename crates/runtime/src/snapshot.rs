@@ -9,7 +9,7 @@ use std::{
 };
 
 use ata_host::MANIFEST_FILE;
-use ata_store_fs::FsStore;
+use ata_host::store::FsStore;
 use ata_types::{
     api::{ApiError, ErrorCode},
     state::{Event, Store, StoreTransaction, ToolSnapshot},

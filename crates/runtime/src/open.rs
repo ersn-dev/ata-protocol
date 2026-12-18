@@ -6,10 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use ata_host::store::FsStore;
 use ata_host::{MANIFEST_FILE, Tool};
 use ata_kernel::compare::BuiltinComparator;
 use ata_kernel::{Kernel, sanitize_agent_error};
-use ata_store_fs::FsStore;
 use ata_types::{
     api::{
         ApiError, ErrorCode, InitRequest, KernelApi, SnapshotCommit, SnapshotRequest,

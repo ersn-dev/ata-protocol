@@ -8,9 +8,10 @@ license.workspace = true
 
 [dependencies]
 ata-types = { path = "../types" }
+getrandom = "0.4"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(windows)'.dependencies]
 process-wrap = { version = "11", default-features = false, features = ["std", "job-object", "kill-on-drop"] }

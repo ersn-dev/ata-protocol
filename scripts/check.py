@@ -17,7 +17,11 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CORE_CRATES = ["ata-types", "ata-kernel", "ata-store-fs", "ata-orchestrator"]
+CORE_CRATES = ["ata-types", "ata-kernel", "ata-orchestrator"]
+# Platform-sensitive tests inside full-only crates, run by `core` as (package, target args, filters).
+CORE_FILTERED = [
+    ("ata-host", ["--lib", "--test", "contract"], ["store::"]),
+]
 CROSS_TARGETS = [
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
@@ -122,13 +126,11 @@ def workspace_layering():
     allowed_normal = {
         "ata-types": set(),
         "ata-kernel": {"ata-types"},
-        "ata-store-fs": {"ata-types"},
         "ata-orchestrator": {"ata-types"},
         "ata-host": {"ata-types"},
         "ata-runtime": {
             "ata-types",
             "ata-kernel",
-            "ata-store-fs",
             "ata-orchestrator",
             "ata-host",
         },
@@ -148,8 +150,6 @@ def workspace_layering():
                 continue
             if dep_name == "ata-testkit":
                 errors.append(f"{name} -> {dep_name} (ata-testkit is dev-only)")
-            elif dep_name == "ata-store-fs" and name != "ata-runtime":
-                errors.append(f"{name} -> {dep_name} (only ata-runtime may depend on ata-store-fs)")
             elif dep_name not in allowed_normal[name]:
                 errors.append(f"{name} -> {dep_name} (not in allowed normal dependencies)")
     if errors:
@@ -172,6 +172,8 @@ def full():
 def core():
     workspace_layering()
     run("cargo", "test", "--locked", *(arg for crate in CORE_CRATES for arg in ("-p", crate)))
+    for package, targets, filters in CORE_FILTERED:
+        run("cargo", "test", "--locked", "-p", package, *targets, "--", *filters)
     javascript_conformance()
 
 
