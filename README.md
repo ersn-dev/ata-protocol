@@ -145,7 +145,7 @@ Keep the project tool out of the writing agent's reach whenever possible. By def
 3. **Hand the migration to an agent**, through `ata migrate -- <launcher>` or by giving the agent `ata-mcp`. `ata-mcp` resolves the tool directly from the session (no `ATA_TOOL_PATH` required). The agent reads findings and each unit's source with `ata_context` (or `ata_discover` / `ata_record` if not yet recorded), writes the target, and calls `ata_compare` and `ata_gate` until the gate passes. Both `ata-mcp` (`AgentRuntime`) and `ata migrate` (`Orchestrator`) run `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and `ata-mcp` surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs.
 4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`. If you edit the tool after `init`, run `ata snapshot` yourself to update the pinned snapshot.
 
-For common cases step 1 is configuration, not code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `crates/cli/tests/command_driver.rs` gates such a manifest end to end. Still open: a runtime without a shipped driver needs one written, and each driver call is bounded to 30 seconds ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)). A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
+For common cases step 1 is configuration, not code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `crates/e2e/tests/cli/command_driver.rs` gates such a manifest end to end. Still open: a runtime without a shipped driver needs one written, and each driver call is bounded to 30 seconds ([#75](https://github.com/ersn-dev/ata-protocol/issues/75)). A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
 
 ## Building an *X Anything* tool today
 
@@ -336,22 +336,25 @@ The full development checks also need Python, Go and Node.js: `python3 scripts/c
 
 | Crate | Role |
 |---|---|
-| `types` | Shared data contract: values, IDL, scenarios, baselines, contracts, policy, state and API types. No business logic. |
-| `kernel` | Pure decision core: plan, gate, reproduce, ledger, confidence, review and the agent channel. No I/O. |
-| `compare` | Built-in point-keyed comparison under a migration contract. |
-| `store-fs` | Filesystem state store: immutable objects, signed history, locking and local enrollment. |
-| `host` | Tool composition: manifest, snapshot lock, checkers, subprocess and host commands, operations, copy scan, fuzzer and drivers. |
-| `orchestrator` | Migration loop over the kernel API and the agent invocation contract. |
-| `runtime` | Embeds the kernel for local front ends: open and init, seal, workspace isolation, context and responses. |
-| `cli` | The `ata` binary. |
+| `types` | Shared data contract: values, IDL, scenarios, baselines, contracts, policy, state, the session log (`log`) and API types. No business logic. |
+| `kernel` | Pure decision core: plan, gate, reproduce, built-in comparison, ledger, confidence, review and the agent channel. No I/O. |
+| `host` | Tool host: manifest, snapshot lock, checkers (`checker`), the runner-side driver session, subprocess and host commands, operations, copy scan, fuzzer and the filesystem state store (`store`). |
+| `drivers` | The drivers shipped in `ata` (`ata driver command`, `ata driver http-sequence`) and their shared JSON-RPC framing. |
+| `runtime` | Embeds the kernel for local front ends: open and init, seal, workspace isolation, context, responses, the migration loop (`migrate`) and the agent launcher. |
+| `cli` | The `ata` binary: argument parsing and terminal output. |
 | `mcp` | The `ata-mcp` server. |
-| `testkit` | Shared test fixtures. |
+| `testkit` | Shared test fixtures (depends on `types` only). |
+| `e2e` | End-to-end tests across the `ata` and `ata-mcp` binaries and runtime entry points. |
 
-`cli` and `mcp` wrap `Runtime` methods and hold no business logic. Beyond the crates:
+Dependencies point one way: `kernel` and `host` use only `types`; `drivers` builds on `host`;
+`runtime` wires `kernel` and `host`; `cli` (which also serves `drivers`) and `mcp` sit on `runtime`;
+`e2e` only tests. `cli` and `mcp` wrap `Runtime` methods and hold no business logic. Beyond the
+crates:
 
 ```text
-drivers/            Example and test-fixture drivers (such as python-function)
-tools/              Reference tools and prototype fixtures
+drivers/            Reference drivers outside the workspace (such as python-function)
+crates/drivers/     The drivers shipped in `ata` (a workspace crate)
+tools/              Fixture and example tools (manifests, pools, operations) used by tests and docs
 schemas/            Shared data schemas
 conformance/        Implementation-independent fixtures
 conformance-js/     Independent JavaScript checks
