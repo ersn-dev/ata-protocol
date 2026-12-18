@@ -121,6 +121,7 @@ dependencies = [
  "getrandom",
  "jsonschema",
  "process-wrap",
+ "regex",
  "rustix",
  "tempfile",
 ]

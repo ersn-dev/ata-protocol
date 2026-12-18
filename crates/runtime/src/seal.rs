@@ -21,7 +21,7 @@ use ata_types::{
     },
     scenario::{PointObservation, ProducerIdentity, Scenario},
     sealed::{BaselineKind, SealedEntry},
-    sides::OriginalSide,
+    sides::{OriginalSide, prerequisite_drift},
     state::Session,
 };
 
@@ -172,17 +172,10 @@ impl Runtime {
         let current_commands = original
             .required_commands(&info.source)
             .map_err(|err| side_error(session.tool_reference(), None, err))?;
-        if let Some(name) = info
-            .required_commands
-            .keys()
-            .chain(current_commands.keys())
-            .find(|name| info.required_commands.get(*name) != current_commands.get(*name))
-        {
+        if let Some(reason) = prerequisite_drift(&info.required_commands, &current_commands) {
             return Err(ApiError {
                 code: ErrorCode::InvalidRequest,
-                message: format!(
-                    "source prerequisite {name:?} does not match the active baseline's recorded stdout"
-                ),
+                message: format!("active baseline is not reproduced: {reason}"),
             });
         }
         if count == 0 || info.scenarios.is_empty() {

@@ -60,7 +60,11 @@ fn required_commands_belong_to_a_side_and_name_a_bare_executable() {
         "{err}"
     );
 
-    let valid = json!({"python": {"check": ["python3", "--version"], "identity": "Python 3"}});
+    let valid = json!({
+        "python": {"check": ["python3", "--version"], "identity": "Python 3"},
+        "node": {"check": ["node", "--version"], "version": ">=20 <23"},
+        "gcc": {"check": ["gcc", "--version"], "pattern": "(?m)^gcc .* (?<version>\\d+(\\.\\d+)+)$", "version": ">=13"},
+    });
     let (_temp, tool) = fixture(|manifest, _| {
         manifest["sources"]["original"]["required_commands"] = valid.clone();
         manifest["targets"]["target"]["required_commands"] = valid.clone();
@@ -105,6 +109,50 @@ fn required_commands_belong_to_a_side_and_name_a_bare_executable() {
             "unexpected member",
         ),
         (json!({"tool": {}}), "missing member \"check\""),
+        (
+            json!({"tool": {"check": ["tool"], "identity": "tool 1", "version": ">=1"}}),
+            "identity must not be combined",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "identity": "tool 1", "pattern": "tool"}}),
+            "identity must not be combined",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "version": 3}}),
+            "version must be a string",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "pattern": true}}),
+            "pattern must be a string",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "pattern": ""}}),
+            "pattern must not be empty",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "pattern": "(unclosed"}}),
+            "invalid pattern",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "pattern": "(?=look)ahead"}}),
+            "invalid pattern",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "version": ">="}}),
+            "invalid version range",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "version": ">=3.x"}}),
+            "invalid version range",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "version": "=>3"}}),
+            "invalid version range",
+        ),
+        (
+            json!({"tool": {"check": ["tool"], "version": ">=3  <4"}}),
+            "invalid version range",
+        ),
         (
             json!({"Tool": {"check": ["tool"]}}),
             "invalid prerequisite name",
@@ -162,12 +210,22 @@ mod unix {
     use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt as _, path::Path};
 
     use ata_types::{
-        json::serde_json::json,
+        json::serde_json::{Value, json},
         scenario::Scenario,
-        sides::{DiscoveredUnit, OriginalSide as _, TargetSide as _},
+        sides::{DiscoveredUnit, OriginalSide as _, PrerequisiteResult, TargetSide as _},
     };
 
     use super::{driver_path, fixture, session};
+
+    fn unruled(name: &str, stdout: &str) -> BTreeMap<String, PrerequisiteResult> {
+        BTreeMap::from([(
+            name.into(),
+            PrerequisiteResult {
+                stdout: stdout.into(),
+                ruled: false,
+            },
+        )])
+    }
 
     fn script(directory: &Path, name: &str, body: &str) {
         fs::create_dir_all(directory).unwrap();
@@ -215,7 +273,7 @@ mod unix {
                 .map_err(|err| err.message);
             match (result, expected) {
                 (Ok(stdout), Ok(expected)) => {
-                    assert_eq!(stdout, BTreeMap::from([("tool".into(), expected.into())]));
+                    assert_eq!(stdout, unruled("tool", expected));
                 }
                 (Err(err), Err(expected)) => assert!(
                     err.starts_with("source \"original\" prerequisite \"tool\": ")
@@ -223,6 +281,98 @@ mod unix {
                     "{check:?}: {err}"
                 ),
                 (result, _) => panic!("{check:?}: {result:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn version_and_pattern_rules_check_the_output_and_mark_the_result_ruled() {
+        let gcc =
+            "printf 'gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\\r\\nCopyright (C) 2023\\r\\n'";
+        let pattern = r"(?m)^gcc .* (?<version>\d+\.\d+\.\d+)$";
+        type Expected = Result<(&'static str, bool), &'static str>;
+        let cases: [(&str, Value, Expected); 8] = [
+            (
+                "echo v22.4.1",
+                json!({"version": ">=20 <23"}),
+                Ok(("v22.4.1", true)),
+            ),
+            (
+                "echo v23.0.0",
+                json!({"version": ">=20 <23"}),
+                Err("version 23.0.0 does not satisfy \">=20 <23\""),
+            ),
+            (
+                "echo tool 22",
+                json!({"version": ">=1"}),
+                Err("no version in stdout"),
+            ),
+            (
+                "echo 'Apple clang version 21.0.0'",
+                json!({"pattern": pattern, "version": ">=13"}),
+                Err("stdout does not match pattern"),
+            ),
+            (
+                gcc,
+                json!({"pattern": pattern, "version": ">=13"}),
+                Ok((
+                    "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\r\nCopyright (C) 2023",
+                    true,
+                )),
+            ),
+            (
+                gcc,
+                json!({"pattern": pattern, "version": ">=14"}),
+                Err("version 13.3.0 does not satisfy \">=14\""),
+            ),
+            // `$` under `(?m)` matches before a CRLF line's LF only once CRLF reads as LF.
+            (
+                gcc,
+                json!({"pattern": "(?m)^Copyright \\(C\\) 2023$"}),
+                Ok((
+                    "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\r\nCopyright (C) 2023",
+                    true,
+                )),
+            ),
+            (
+                "echo tool 1",
+                json!({"identity": "tool 1"}),
+                Ok(("tool 1", false)),
+            ),
+        ];
+        for (body, rules, expected) in cases {
+            let (temp, tool) = fixture(|manifest, root| {
+                let bin = root.join("bin");
+                script(&bin, "tool", body);
+                let source = &mut manifest["sources"]["original"];
+                driver_path(&mut source["driver"], &[&bin]);
+                let mut entry = rules.clone();
+                entry["check"] = json!(["tool"]);
+                source["required_commands"] = json!({"tool": entry});
+            });
+            let result = tool
+                .unwrap()
+                .original(session(temp.path()))
+                .required_commands("original")
+                .map_err(|err| err.message);
+            match (result, expected) {
+                (Ok(results), Ok((stdout, ruled))) => assert_eq!(
+                    results,
+                    BTreeMap::from([(
+                        "tool".into(),
+                        PrerequisiteResult {
+                            stdout: stdout.into(),
+                            ruled
+                        }
+                    )]),
+                    "{rules}"
+                ),
+                (Err(err), Err(expected)) => assert!(
+                    err.starts_with("source \"original\" prerequisite \"tool\": ")
+                        && err.contains(expected),
+                    "{rules}: {err}"
+                ),
+                (result, _) => panic!("{rules}: {result:?}"),
             }
         }
     }
@@ -268,10 +418,7 @@ mod unix {
         };
 
         let (checked, prepared, launched) = run("tool 1");
-        assert_eq!(
-            checked.unwrap(),
-            BTreeMap::from([("tool".into(), "tool 1".into())])
-        );
+        assert_eq!(checked.unwrap(), unruled("tool", "tool 1"));
         // `prepare` resolves its executable on the host PATH, where no `tool` exists; it
         // launches the checked path rather than the one now first on the driver's PATH.
         prepared.unwrap();
@@ -328,7 +475,7 @@ mod unix {
         let mut original = tool.unwrap().original(session(&root));
         assert_eq!(
             original.required_commands("original").unwrap(),
-            BTreeMap::from([("python".into(), "py 3".into())])
+            unruled("python", "py 3")
         );
         script(&root.join("late"), "py", "exit 1");
         let recordings = original

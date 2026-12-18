@@ -738,7 +738,7 @@ fn policy_review_flags_environment_relaxation_and_copy_scan_ignore_additions() {
 #[test]
 fn reproduction_fails_naming_a_source_prerequisite_whose_stdout_changed() {
     let mut h = crate::Harness::new();
-    let python = |stdout: &str| BTreeMap::from([("python".to_owned(), stdout.to_owned())]);
+    let python = |stdout: &str| python_result(stdout, false);
     *h.original_prerequisites.borrow_mut() = python("Python 3.12.1");
     h.record();
     *h.original_prerequisites.borrow_mut() = python("Python 3.13.0");
@@ -763,5 +763,38 @@ fn reproduction_fails_naming_a_source_prerequisite_whose_stdout_changed() {
     assert_eq!(report["kernel_checks"]["baseline_reproduction"], "fail");
     // The recorded stdout reproduces again.
     *h.original_prerequisites.borrow_mut() = python("Python 3.12.1");
+    h.kernel.reproduce(crate::UNIT.into(), None, None).unwrap();
+}
+
+fn python_result(
+    stdout: &str,
+    ruled: bool,
+) -> BTreeMap<String, ata_types::sides::PrerequisiteResult> {
+    BTreeMap::from([(
+        "python".to_owned(),
+        ata_types::sides::PrerequisiteResult {
+            stdout: stdout.to_owned(),
+            ruled,
+        },
+    )])
+}
+
+#[test]
+fn a_ruled_source_prerequisite_reproduces_with_other_stdout_but_an_unruled_one_does_not() {
+    let mut h = crate::Harness::new();
+    *h.original_prerequisites.borrow_mut() = python_result("Python 3.12.1", false);
+    h.record();
+    // The same new stdout without a rule is drift, in reproduce and in the local gate.
+    *h.original_prerequisites.borrow_mut() = python_result("Python 3.13.0", false);
+    let err = h
+        .kernel
+        .reproduce(crate::UNIT.into(), None, None)
+        .unwrap_err();
+    assert!(err.message.contains("\"python\""), "{}", err.message);
+    assert!(!h.gate().event.passed);
+    // A passed rule accepts the new stdout: the local gate re-records and passes, then reproduce does.
+    *h.original_prerequisites.borrow_mut() = python_result("Python 3.13.0", true);
+    let gate = h.gate().event;
+    assert!(gate.passed, "{:?}", gate.reasons);
     h.kernel.reproduce(crate::UNIT.into(), None, None).unwrap();
 }

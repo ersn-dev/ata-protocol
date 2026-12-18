@@ -158,6 +158,43 @@ impl<'de> Deserialize<'de> for DiscoveredUnit {
     }
 }
 
+/// One passed `required_commands` check (tool protocol §2.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrerequisiteResult {
+    /// The stdout the check printed, one final LF or CRLF removed.
+    pub stdout: String,
+    /// Whether the entry declares a `version` or `pattern` rule, which this stdout satisfied.
+    /// Such an entry accepts other stdout at reproduction and sealing (tool protocol §5.3).
+    pub ruled: bool,
+}
+
+/// Why the current source prerequisite results do not reproduce the `recorded` stdout of a
+/// baseline, naming each prerequisite; `None` when they do. A ruled result reproduces with any
+/// stdout, since its check passed; any other result needs the recorded stdout.
+pub fn prerequisite_drift(
+    recorded: &BTreeMap<String, String>,
+    current: &BTreeMap<String, PrerequisiteResult>,
+) -> Option<String> {
+    let mut reasons = Vec::new();
+    for (name, stdout) in recorded {
+        match current.get(name) {
+            Some(now) if now.ruled || now.stdout == *stdout => {}
+            Some(_) => reasons.push(format!(
+                "source prerequisite {name:?} printed other stdout than the baseline records"
+            )),
+            None => reasons.push(format!(
+                "source prerequisite {name:?} recorded in the baseline was not checked"
+            )),
+        }
+    }
+    for name in current.keys().filter(|name| !recorded.contains_key(*name)) {
+        reasons.push(format!(
+            "source prerequisite {name:?} is not recorded in the baseline"
+        ));
+    }
+    (!reasons.is_empty()).then(|| reasons.join("; "))
+}
+
 /// One original-side recording of a unit: the scenarios executed and the raw reply.
 /// The kernel, not the side, checks completeness and builds the baseline set.
 #[derive(Debug, Clone)]
@@ -196,11 +233,14 @@ pub trait OriginalSide {
             message: "original side does not support executing explicit scenarios".into(),
         })
     }
-    /// The results of `source`'s `required_commands` checks (tool protocol §2.1): each
-    /// prerequisite name to the stdout its check printed, one final LF or CRLF removed. The
-    /// side runs the checks before its first launch for `source` and returns the same results
-    /// for the rest of its collection; a failed check is an error naming the prerequisite.
-    fn required_commands(&mut self, _source: &str) -> Result<BTreeMap<String, String>, SideError> {
+    /// The results of `source`'s `required_commands` checks (tool protocol §2.1), by
+    /// prerequisite name. The side runs the checks before its first launch for `source` and
+    /// returns the same results for the rest of its collection; a failed check is an error
+    /// naming the prerequisite.
+    fn required_commands(
+        &mut self,
+        _source: &str,
+    ) -> Result<BTreeMap<String, PrerequisiteResult>, SideError> {
         Ok(BTreeMap::new())
     }
 }
@@ -260,11 +300,11 @@ pub trait TargetSide {
             message: "target does not support configured checker checks".into(),
         })
     }
-    /// The results of the session target's `required_commands` checks (tool protocol §2.1):
-    /// each prerequisite name to the stdout its check printed, one final LF or CRLF removed.
-    /// The side runs the checks before its first launch and returns the same results for the
-    /// rest of its collection; a failed check is an error naming the prerequisite.
-    fn required_commands(&mut self) -> Result<BTreeMap<String, String>, SideError> {
+    /// The results of the session target's `required_commands` checks (tool protocol §2.1), by
+    /// prerequisite name. The side runs the checks before its first launch and returns the
+    /// same results for the rest of its collection; a failed check is an error naming the
+    /// prerequisite.
+    fn required_commands(&mut self) -> Result<BTreeMap<String, PrerequisiteResult>, SideError> {
         Ok(BTreeMap::new())
     }
 }

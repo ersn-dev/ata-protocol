@@ -25,8 +25,8 @@ use ata_types::contract::CompareSettings;
 use ata_types::json::{canonical_json, digest, serde_json::json};
 use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
 use ata_types::sides::{
-    CheckerRequest, ComponentIdentity, EvidenceItem, EvidenceStatus, OriginalSide, Recording,
-    SideError, SideIdentity, TargetSide,
+    CheckerRequest, ComponentIdentity, EvidenceItem, EvidenceStatus, OriginalSide,
+    PrerequisiteResult, Recording, SideError, SideIdentity, TargetSide,
 };
 use ata_types::state::*;
 
@@ -275,7 +275,7 @@ struct FakeOriginal {
     rejected: Rc<RefCell<Option<Observation>>>,
     received: Rc<RefCell<Option<PointObservation>>>,
     scenario_change: Rc<Cell<ScenarioChange>>,
-    prerequisites: Rc<RefCell<BTreeMap<String, String>>>,
+    prerequisites: Rc<RefCell<BTreeMap<String, PrerequisiteResult>>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -347,7 +347,10 @@ impl OriginalSide for FakeOriginal {
         }])
     }
 
-    fn required_commands(&mut self, source: &str) -> Result<BTreeMap<String, String>, SideError> {
+    fn required_commands(
+        &mut self,
+        source: &str,
+    ) -> Result<BTreeMap<String, PrerequisiteResult>, SideError> {
         assert_eq!(source, "original");
         Ok(self.prerequisites.borrow().clone())
     }
@@ -387,10 +390,24 @@ struct Target {
 }
 
 impl TargetSide for Target {
-    fn required_commands(&mut self) -> Result<BTreeMap<String, String>, SideError> {
+    fn required_commands(&mut self) -> Result<BTreeMap<String, PrerequisiteResult>, SideError> {
         self.prerequisites
             .borrow()
             .clone()
+            .map(|results| {
+                results
+                    .into_iter()
+                    .map(|(name, stdout)| {
+                        (
+                            name,
+                            PrerequisiteResult {
+                                stdout,
+                                ruled: false,
+                            },
+                        )
+                    })
+                    .collect()
+            })
             .map_err(|message| SideError { message })
     }
     fn identity(&self) -> SideIdentity {
@@ -556,7 +573,7 @@ struct Harness {
     original_received: Rc<RefCell<Option<PointObservation>>>,
     scenario_change: Rc<Cell<ScenarioChange>>,
     default_compare: Rc<Cell<Option<CompareSettings>>>,
-    original_prerequisites: Rc<RefCell<BTreeMap<String, String>>>,
+    original_prerequisites: Rc<RefCell<BTreeMap<String, PrerequisiteResult>>>,
     target_prerequisites: Rc<RefCell<Prerequisites>>,
 }
 
