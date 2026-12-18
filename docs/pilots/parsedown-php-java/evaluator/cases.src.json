@@ -1,0 +1,413 @@
+{
+  "parsedown_api": [
+    "text",
+    "line",
+    "setMarkupEscaped"
+  ],
+  "cases": [
+    {
+      "id": "inline_html_tags_and_pseudo_tags",
+      "category": "inline_html",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "Press <kbd>Ctrl</kbd>+<kbd>C</kbd> or <span class=\"x\" data-a='1' hidden>span</span>.\nI <3 you > all, a < b and c<d.\n<abbr title\n=\"y\">z</abbr> <x-tag/> </ x> </em > <!-- note --> <!--> no -->\n\n<Span>mixed case</Span> stays inline, <br> too\n\nPara text\n<div>interrupts</div>\nmore"
+        }
+      ]
+    },
+    {
+      "id": "block_markup_comment_continuation",
+      "category": "inline_html",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "<div class=\"note\">\n*not emphasized*\n</div>\n\n<!-- a\nmulti-line\ncomment --> trailing\nafter comment\n\n<> empty tag line\nstill raw\n\n<section/>\n\n  <DIV>indented upper</DIV>\n\n<span>inline first</span> then *em*"
+        }
+      ]
+    },
+    {
+      "id": "markup_escaped_toggle_same_input",
+      "category": "markup_escaped",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "<div>\n<b>bold</b> & <i>it</i>\n</div>\n\n<!-- c -->\n\nInline <span title=\"q\">x</span> and <a href='y'>link</a> & \"quotes\""
+        },
+        {
+          "op": "setMarkupEscaped",
+          "arg": true
+        },
+        {
+          "op": "text",
+          "arg": "<div>\n<b>bold</b> & <i>it</i>\n</div>\n\n<!-- c -->\n\nInline <span title=\"q\">x</span> and <a href='y'>link</a> & \"quotes\""
+        },
+        {
+          "op": "setMarkupEscaped",
+          "arg": false
+        },
+        {
+          "op": "text",
+          "arg": "<div>\n<b>bold</b> & <i>it</i>\n</div>\n\n<!-- c -->\n\nInline <span title=\"q\">x</span> and <a href='y'>link</a> & \"quotes\""
+        }
+      ]
+    },
+    {
+      "id": "markup_escaped_keeps_autolinks_entities",
+      "category": "markup_escaped",
+      "steps": [
+        {
+          "op": "setMarkupEscaped",
+          "arg": true
+        },
+        {
+          "op": "text",
+          "arg": "<http://example.com/?a=1&b=2> <me@example.org> <mailto:x@y.co>\n&copy; &amp; <b>*em*</b> `<code>` </b>\n\n<p>block</p>\n\n<!-- not a comment -->\n\n```html\n<p>fenced</p>\n```"
+        },
+        {
+          "op": "line",
+          "arg": "<em>x</em> **y** <https://z.io> &lt;"
+        }
+      ]
+    },
+    {
+      "id": "markup_escaped_in_tables_lists",
+      "category": "markup_escaped",
+      "steps": [
+        {
+          "op": "setMarkupEscaped",
+          "arg": true
+        },
+        {
+          "op": "text",
+          "arg": "| <b>h</b> | x |\n|---|:-:|\n| <i>c</i> | <br> |\n\n- <li>item</li>\n- > <q>quoted</q>\n\n> <blockquote>q</blockquote>"
+        },
+        {
+          "op": "setMarkupEscaped",
+          "arg": false
+        },
+        {
+          "op": "text",
+          "arg": "| <b>h</b> | x |\n|---|:-:|\n| <i>c</i> | <br> |\n\n- <li>item</li>\n- > <q>quoted</q>\n\n> <blockquote>q</blockquote>"
+        }
+      ]
+    },
+    {
+      "id": "line_inline_only",
+      "category": "line_text",
+      "steps": [
+        {
+          "op": "line",
+          "arg": "# not a heading *but em* and > not quote"
+        },
+        {
+          "op": "line",
+          "arg": "a  \nb\r\nc\\\nd"
+        },
+        {
+          "op": "line",
+          "arg": "- [x](y) `code` ~~del~~ <b>raw</b> http://u.example/x."
+        },
+        {
+          "op": "line",
+          "arg": ""
+        },
+        {
+          "op": "line",
+          "arg": "  leading and trailing  "
+        },
+        {
+          "op": "line",
+          "arg": "1. still inline\n\n    not code"
+        }
+      ]
+    },
+    {
+      "id": "line_uses_definitions_from_previous_text",
+      "category": "line_text",
+      "steps": [
+        {
+          "op": "line",
+          "arg": "[Ref] and [ref][] and [text][REF]"
+        },
+        {
+          "op": "text",
+          "arg": "[ref]: http://example.com/r \"Ref Title\"\n\nUse [ref]."
+        },
+        {
+          "op": "line",
+          "arg": "[Ref] and [ref][] and [text][REF]"
+        },
+        {
+          "op": "text",
+          "arg": "No definitions here."
+        },
+        {
+          "op": "line",
+          "arg": "[ref]"
+        }
+      ]
+    },
+    {
+      "id": "reference_defined_in_quote_render_order",
+      "category": "links",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "[early] link\n\n> [early]: http://q.example/early\n> quoted [early]\n\n[early] after the quote\n\n- [late]: http://l.example\n- item [late]\n\n[late]"
+        }
+      ]
+    },
+    {
+      "id": "inline_links_images_refs",
+      "category": "links",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "[a [nested] text](http://x.com/a_(b) 'it\"s') ![img \"alt\" & <b>](/i.png \"T'itle\")\n[![badge](https://b.io/b.svg)](https://ci.io)\n[http://inner.com](http://outer.com) [a [b](c)](d)\n*[a*](http://e.com) [spaced] [Ref] [ref]  [Ref][]\n[x]( http://ws.com )  [y](<http://angle.com>) [z](u \"t1\" junk) [](empty) [e]()\n\n[ref]: <http://ref.example/x?a=1&amp;b=2> (paren title)\n[spaced]: /s 'single \"q\" & it'"
+        }
+      ]
+    },
+    {
+      "id": "bare_urls_and_angle_autolinks",
+      "category": "links",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "Visit http://example.com/path_(x)., or https://a.b/c//. and ftp://not.linked\nxhttp://no.boundary <https://tag.example/a?b=c&d> <ftp://files.example/f>\nmail <User.Name+tag@Example.co.uk> or <mailto:u@x.io>, not <a@b> or <a b@c.d>\nhttps://end.example/trail/// done (http://paren.example/x) **http://strong.example**\n[link http://inside.example](http://outside.example) `http://code.example`"
+        }
+      ]
+    },
+    {
+      "id": "table_alignment_and_row_shapes",
+      "category": "tables",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "Name | Qty | Note\n:--- | ---: | :---:\n`a|b` | 1 | x \\| y\n| short |\n| 1 | 2 | 3 | 4 |\na||c\n|   | **b** |   |\n|\nafter table"
+        }
+      ]
+    },
+    {
+      "id": "table_detection_edge_cases",
+      "category": "tables",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "| One |\n| --- |\nno pipe row\n\\| escaped\n\nA \\| B | C\n---|---\n\nH1 | H2\n-- | --\n\nx | y\n--- | --- | ---\n\nTerm\n:--\nleft-only\n\n| a | b |\n|-|-|\n| 1 | 2 |\n\n| c | d |\n|:-|-:|\n| 3 | 4 |\n\ntwo\nline | header\n--- | ---"
+        }
+      ]
+    },
+    {
+      "id": "emphasis_precedence_and_flanking",
+      "category": "emphasis",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "***strong em*** and **bold *nested* bold** and *em **strong** em*\nsnake_case_name vs snake*case*name and 2*3*4\n__a__b _a_b _a_ b __init__\n*[a*](http://x.com) and *a `*` b* and `*a*`\na * b * c and ** x ** and **unclosed and *also\n*a \\* b* **a \\*\\* b** _x \\_ y_ **a*b**\n~~del **b**~~ ~not~ ~~ x~~ ~~~a~~~ ~~a\nb~~"
+        }
+      ]
+    },
+    {
+      "id": "unicode_word_boundaries_and_case",
+      "category": "unicode",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "_caf\u00e9_\u00fc and _\u00e9_ and __\u00df__x\n**\u7c97\u4f53**\u6587\u5b57 and *\u659c\u4f53*\u5b57 and \u4e2d_\u6587_\u5b57\n\u00e9http://x.example and http://y.example/a\u00a0b and https://\u4f8b\u3048.jp/\u30d1\u30b9\u3002\n# \u00dcn\u00efc\u00f6d\u00e9 \u2713 #\n\n[\u00c4rger]: http://umlaut.example\n[\u00e4rger], [\u00c4rger], [\u00c4RGER]\n\n```\n\ud83d\ude00\tx\n\u00e9\ty\nab\tc\n```"
+        }
+      ]
+    },
+    {
+      "id": "escape_sequences_inline_and_block",
+      "category": "escapes",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "\\*not em\\* \\_n\\_ \\`c\\` \\\\ \\[x\\](y) \\<b> \\&amp; \\! \\| \\~~s~~ \\{\\} \\q \\\"\n\\# not heading\n\n1\\. not a list\n\n\\- not a list\n\n\\> not a quote\n\n\\***strong-ish**\n\n`\\*in code\\*`\n\ntrailing backslash \\"
+        }
+      ]
+    },
+    {
+      "id": "atx_and_setext_headings",
+      "category": "headings",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "#tight\n## spaced ##   \n### trailing #s ###\n####### seven\n#\n# *em* `code` [l](u) #\n\nSetext one\n===\nSetext two\n  ---  \nMulti\nline\n-\nNot setext\n= =\n\nAfter blank\n\n===\n\n    Indented\n    ---\nPara\n    ===="
+        }
+      ]
+    },
+    {
+      "id": "thematic_breaks_vs_setext_and_lists",
+      "category": "hr",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "***\n- - -\n_ _ _ _\n  ***  \n--- a\n\nPara\n***\nPara two\n---\nPara three\n- - -\n\n* * *\n*\t*\t*\n\n__\n\n-- -\n\n=====\n\nx\n___"
+        }
+      ]
+    },
+    {
+      "id": "ordered_lists_start_and_interrupts",
+      "category": "lists",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "Intro text\n2. does not interrupt\n1. does interrupt\n2. second\n3) new list paren\n4) continues\n\n007. leading zeros\n0. zero\n\n1234567890. too many digits\n\n- dash\n* star switches\n+ plus switches\n\nPara\n- dash interrupts"
+        }
+      ]
+    },
+    {
+      "id": "lists_nesting_loose_lazy_blocks",
+      "category": "lists",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "- a\n  - b\n    - c\n  - d\n- e\nlazy line\n\n  para in e\n- f\n\n1. one\n\n   indented para\n2. two\n   ```\n   code in li\n   ```\n\n- h\n---\n- i\n***\n- j\n[lr]: http://list-ref.example\n- [lr]\n\n- x\n  \t- tab nested"
+        }
+      ]
+    },
+    {
+      "id": "lists_empty_items_and_content_indent",
+      "category": "lists",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "-      five spaces\n\nPara\n\n-\n  foo\n-\n\n  bar\n\nPara2\n\n*\ttab after marker\n*\n\n  orphan\n\n1.\n2.    x\n\n+ a\n\n\n+ b"
+        }
+      ]
+    },
+    {
+      "id": "indented_code_and_code_spans",
+      "category": "code",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "Para\n    not code (lazy)\n\n    code <a> & \"q\"\n\n\n    after two blanks\n\tTab indented\n  \tmixed indent\n      six spaces\n\nText\n\n``` a`b\n\n`` code with ` tick `` and `  spaced  ` and `multi\nline   \nspan` and ``unmatched` and `a``b`\n\n```<x> y\n<raw> & \"q\"\n```"
+        }
+      ]
+    },
+    {
+      "id": "fenced_code_closers_and_unclosed",
+      "category": "code",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "```\na\n\n\n```\n\n````md\n```\nnot closed by three\n`````\n\n~~~ python\ndef f():\n\treturn 1  \n~~~\n\n``` x\n``` no\n```   \n\n```\nlast\nunclosed"
+        }
+      ]
+    },
+    {
+      "id": "blockquote_lazy_nested_and_blocks",
+      "category": "blockquote",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "> # Title\n> some *text*\nlazy continuation\n>\n>     code in quote\n>> nested\n> > also nested?\n>no space\n\n> - item one\n> - item two\n>\n> 1. ordered\n\n> first quote\n\n> second quote\n\n>\n\nend"
+        }
+      ]
+    },
+    {
+      "id": "hard_breaks_spaces_tabs_backslash",
+      "category": "breaks",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "two spaces  \nnext\nthree   \nnext\nbackslash\\\nnext\ntab\t\nnext\ntabs\t\nnext\n*em  \nacross*\n> quote  \n> break\n- item  \n  break\n\ntrailing two at end  "
+        }
+      ]
+    },
+    {
+      "id": "entities_and_html_escaping",
+      "category": "entities",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "&copy; &#169; &#xA9; &amp; & &foo &nbsp;x AT&T &bogus; &#; & ;\n`&amp; <b>` [a&b](http://x.com/?a=1&b=2&amp;c=3 \"t&amp;t\")\n![&quot;](i.png)\n\n    &amp; in code\n\n\"quotes\" and 'single' and <tags> outside > html"
+        },
+        {
+          "op": "setMarkupEscaped",
+          "arg": true
+        },
+        {
+          "op": "line",
+          "arg": "&lt;b&gt; & &amp; \"q\" 'a' <i>"
+        }
+      ]
+    },
+    {
+      "id": "crlf_empty_and_blank_inputs",
+      "category": "whitespace",
+      "steps": [
+        {
+          "op": "text",
+          "arg": ""
+        },
+        {
+          "op": "text",
+          "arg": "\n\n  \n\t\n"
+        },
+        {
+          "op": "text",
+          "arg": "\r\n\r\n   Indented para  \r\n   continues\t\r\n\r\n\r\n    code\r\n\r\n- a\r- b\r\n\r\n"
+        },
+        {
+          "op": "line",
+          "arg": " \r\n "
+        }
+      ]
+    },
+    {
+      "id": "indentation_and_tab_stops",
+      "category": "whitespace",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "   three-space para\n      deeper continuation\n\n  # heading with indent\n   > quote with indent\n\n\t- tab list is code\n\n-\tx\n\n\u00a0nbsp start\n\ntrailing spaces   \n\nmid  \t  tabs\nab\t| cd\n--\t|--"
+        }
+      ]
+    },
+    {
+      "id": "realistic_readme",
+      "category": "realistic",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "# ProjectX\n\n[![Build](https://ci.example.com/badge.svg?branch=main&style=flat)](https://ci.example.com/projectx) [![License: MIT][license-badge]][license]\n\n> **Note**\n> ProjectX is *experimental*. APIs may change between `0.x` releases.\n\n## Table of Contents\n\n1. [Installation](#installation)\n2. [Usage](#usage)\n   - [CLI](#cli)\n   - [Library](#library)\n3. [FAQ](#faq)\n\n## Installation\n\nRequires PHP >= 7.1 and the `mbstring` extension:\n\n```bash\n$ composer require vendor/projectx:^1.2\n$ ./vendor/bin/projectx --version\n```\n\n## Usage\n\n### CLI\n\nRun `projectx <input> [--out=<dir>]`. Options:\n\n| Flag | Default | Description |\n|:-----|:-------:|------------:|\n| `--out` | `./build` | Output directory |\n| `--quiet`, `-q` | off | Suppress *all* output |\n| `--jobs=N` | 4 | Parallel jobs (N > 0) |\n\n### Library\n\n    $p = new ProjectX();\n    echo $p->render(\"Hello & <World>\");\n\nSee the [API docs][api] or email <support@projectx.example>.\n\n* * *\n\n## FAQ\n\n**Q: Does it support Windows?**  \nA: Yes, since v1.1. Paths like `C:\\Users\\me` work.\n\n**Q: Where do I report bugs?**  \nA: Open an issue at https://github.com/vendor/projectx/issues.\n\n<!-- TODO: add more questions -->\n\n[api]: https://docs.projectx.example/api \"API Reference\"\n[license]: LICENSE\n[license-badge]: https://img.shields.io/badge/license-MIT-blue.svg\n"
+        }
+      ]
+    },
+    {
+      "id": "realistic_changelog",
+      "category": "realistic",
+      "steps": [
+        {
+          "op": "text",
+          "arg": "Changelog\n=========\n\nAll notable changes are documented here. The format follows *Keep a Changelog*.\n\nUnreleased\n----------\n\n### Added\n- New `--dry-run` flag ([#42])\n- Support for **nested** lists:\n  1. first level\n  2. second level\n     - deep item with `code`\n\n### Fixed\n\n- Crash when input contains a tab\tcharacter.\n\n- Escaping of `<` and `>` in titles\n\n  Previously `a < b` rendered as raw HTML.\n\n1.0.0 - 2024-01-31\n------------------\n\n| Area | Change |\n| ---- | ------ |\n| Parser | Rewrote ~~regex~~ *state machine* |\n| CLI | `-v` now prints version |\n\n> **Upgrade note:** run\n>\n>     projectx migrate --from=0.9\n>\n> before deploying.\n\n[#42]: https://github.com/vendor/projectx/pull/42\n"
+        }
+      ]
+    },
+    {
+      "id": "realistic_user_comment_escaped",
+      "category": "realistic",
+      "steps": [
+        {
+          "op": "setMarkupEscaped",
+          "arg": true
+        },
+        {
+          "op": "text",
+          "arg": "Hi all,\n\nI tried <script>alert('x')</script> and it was **escaped** \u2014 good.\n<img src=x onerror=alert(1)>\n\n<div onclick=\"evil()\">\n# still a heading?\n</div>\n\n- [click me](javascript:alert(1)) \n- <a href=\"http://x\">raw link</a>\n- ![pic](data:image/png;base64,AAAA \"t\")\n\n> Quote with <b>tags</b> & entities &hearts;\n\nThanks!\u00a0\u2014 \u00dcnal \ud83d\udc4d"
+        },
+        {
+          "op": "setMarkupEscaped",
+          "arg": false
+        },
+        {
+          "op": "line",
+          "arg": "<script>alert('x')</script> *ok*"
+        }
+      ]
+    }
+  ]
+}
