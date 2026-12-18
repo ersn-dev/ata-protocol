@@ -82,8 +82,10 @@ Refer to code by symbol (`Tool::original`, `wire::terminate`), not by line numbe
 `scripts/fetch-reference.sh` checks out `rust-anything`, the first tool to integrate, into
 `.reference/rust-anything`.
 
-Shipped language-neutral drivers run as host subcommands (`ata driver command`, `ata driver http-sequence`).
-`drivers/` holds example/test-fixture drivers such as the Python function driver and its reference codecs.
+Shipped language-neutral drivers live in the `ata-drivers` crate and run as host subcommands
+(`ata driver command`, `ata driver http-sequence`). The top-level `drivers/` directory holds
+example/test-fixture drivers outside the workspace, such as the Python function driver and its
+reference codecs.
 `tools/` holds tool manifests (`ata-tool.json`) and operation commands. The runtime accesses them through
 configuration and protocols, not as Cargo crates. These directories are not architectural layers;
 language-specific implementations can be developed, shared and reused independently.
@@ -126,13 +128,17 @@ instead of bundling a multi-layer feature into one commit at the end (see [`CONT
 | Crate | May depend on |
 | --- | --- |
 | `types` | nothing in the workspace |
-| `kernel`, `compare`, `store-fs`, `orchestrator`, `host` | `types` only |
-| `runtime`, `cli`, `mcp` (front-ends) | any crate; they are the only wiring points |
-| `testkit` (dev-only) | any crate; installs the draft-tool fixture and builds the fake launcher for end-to-end tests |
+| `kernel`, `host` | `types` only |
+| `drivers` | `types`, `host` |
+| `runtime` | `types`, `kernel`, `host` |
+| `cli` | `types`, `host`, `drivers`, `runtime` |
+| `mcp` | `types`, `runtime` |
+| `e2e` | nothing; its tests use any crate as dev-dependencies |
+| `testkit` (dev-only) | `types` only; installs the draft-tool fixture and builds the workspace binaries for end-to-end tests |
 
-Add a dependency when code first uses it (Cargo warns on unused ones), and only along this table.
-Dev-dependencies may also use `testkit` and the crate a test exercises (`orchestrator` tests
-against `runtime`).
+`scripts/check.py` enforces this table. Add a dependency when code first uses it (Cargo warns on
+unused ones), and only along this table. Dev-dependencies may also use `testkit` and the crate a
+test exercises.
 
 Rules at existing block boundaries:
 
