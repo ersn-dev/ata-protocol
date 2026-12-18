@@ -259,11 +259,14 @@ A tool cannot approve a contract, mark a unit verified, or override a mismatch.
   gate verdict names each unit's source, the tool's origin (`installed` or `--manifest`), whether
   it was snapshotted, and any snapshot replacement since `init`; `ata_context` also names each
   unit's source.
-- A **baseline** binds the unit's source section (`sources.<S>`): its driver entry, its files and
-  inputs, `original_files`, the scenario pool, and the host identity when the original driver is a
-  host command. A change there—or changing the unit's source—makes the baseline stale.
+- A **baseline** binds the unit's source section (`sources.<S>`): its driver entry, its
+  `required_commands` and the stdout their checks printed, its files and inputs, `original_files`,
+  the scenario pool, and the host identity when the original driver is a host command. A change
+  there—or changing the unit's source—makes the baseline stale, and a source check printing other
+  stdout fails baseline reproduction.
 - **Target evidence** binds the canonical manifest, every `files` and `lock_files` entry, the
-  prepared artifacts, `target-artifact`, and `host` when any command is an `ata` host command.
+  prepared artifacts, `target-artifact`, and `host` when any command is an `ata` host command; the
+  gate report records the stdout of the target's `required_commands` checks.
 - A **checker identity** covers its manifest entry and files, not the inputs it examines.
 
 Name bound files in commands by key (`{"file": …}`, `{"artifact": …}`), not by path, so moving
