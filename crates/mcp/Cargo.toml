@@ -11,7 +11,6 @@ name = "ata-mcp"
 path = "src/main.rs"
 
 [dependencies]
-ata-orchestrator = { path = "../orchestrator" }
 ata-runtime = { path = "../runtime" }
 ata-types = { path = "../types" }
 serde = "1"

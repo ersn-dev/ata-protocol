@@ -1,11 +1,13 @@
-//! `ata migrate`: drive an external coding agent through bounded migration attempts via the orchestrator.
+//! `ata migrate`: drive an external coding agent through bounded migration attempts via the migration loop.
 
 use std::{collections::BTreeMap, env, ffi::OsString, num::NonZeroU32, path::PathBuf};
 
-use ata_orchestrator::{
-    InvocationResult, McpLaunch, MigrationError, MigrationReport, Orchestrator,
+use ata_runtime::{
+    CommandAgent, RuntimeConfig,
+    launcher::{InvocationResult, McpLaunch},
+    migrate::{MigrationError, MigrationReport, Orchestrator},
+    response,
 };
-use ata_runtime::{CommandAgent, RuntimeConfig, response};
 use ata_types::{
     api::{ApiError, ErrorCode},
     json::serde_json::{Value, json},

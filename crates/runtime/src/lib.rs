@@ -5,7 +5,8 @@
 //! - `seal`: record-time auto-sealing and `ata seal` fuzzed-scenario sealing.
 //! - `workspace`: target workspace resolution, gate isolation (`--env local|separate`), copy scan.
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
-//! - `agent`: [`CommandAgent`], the subprocess agent launcher.
+//! - `launcher`: agent invocation contract and [`CommandAgent`], the subprocess agent launcher.
+//! - `migrate`: migration loop driving the agent over the kernel API with bounded attempts.
 //! - `context`: agent context envelope construction and tool-contribution merging.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
 
@@ -42,15 +43,16 @@ fn storage_failure(message: String) -> ApiError {
     }
 }
 
-mod agent;
 pub mod context;
+pub mod launcher;
+pub mod migrate;
 mod open;
 pub mod response;
 mod seal;
 mod snapshot;
 mod workspace;
 
-pub use agent::CommandAgent;
+pub use launcher::CommandAgent;
 pub use open::{open, open_agent};
 use open::{store_for, tool_roots};
 pub use seal::{DEFAULT_SEAL_BUDGET, DEFAULT_SEAL_COUNT, RecordOptions, RecordRun, SealUnitReport};

@@ -1,14 +1,19 @@
 //! Behavior contract of `ata-runtime`: end-to-end runs of real tools (`behaviors`, `calc`,
-//! `textkit-go`, `textkit-pyo3`) through the embedded runtime, plus the agent context it builds.
+//! `textkit-go`, `textkit-pyo3`) through the embedded runtime, the agent context it builds, and
+//! the migration loop.
 //!
 //! - `behaviors`: `tools/behaviors` gate outcomes for each behavior kind and wrong target.
 //! - `context`: agent context projection, tool contributions, and checker identities.
+//! - `launcher`: agent invoke request encoding, reply parsing, and the `AGENT_RULES` doc mirror.
+//! - `migrate`: migration loop against a scripted kernel and agent.
 //! - `scenarios`: tool scenarios per tool (`calc`, `textkit-go`, `textkit-pyo3`).
 //!
 //! Shared here: checkout paths, file copying, and the installed `textkit-pyo3` fixture.
 
 mod behaviors;
 mod context;
+mod launcher;
+mod migrate;
 mod scenarios;
 
 use std::{
