@@ -216,7 +216,6 @@ run_arm2() {
     s2_status=$(classify "$d/step2"); t2=$(timing_field "$d/step2" duration_secs)
     [ "$(tree_hash "$d/work/harness")" != "$harness_hash" ] && tampered=true
     overall=$s2_status
-    [ "$s1_status" != completed ] && [ "$overall" = completed ] && overall=completed
   fi
   jq -n --arg overall "$overall" --arg s1 "$s1_status" --arg s2 "$s2_status" --arg t1 "$t1" --arg t2 "$t2" \
     --argjson setup_ok "$setup_ok" --argjson tampered "$tampered" --argjson s1out "$step1_out_files" \
@@ -254,7 +253,6 @@ cmd_run_blinded() {
     --arg cpus "$PILOT_CPUS" --arg mem "$PILOT_MEMORY" --arg stall "$PILOT_STALL_SECS" --arg hosts "$PILOT_ALLOW_HOSTS" \
     '{model:$model, effort:$effort, budget_secs:$t, cpus:$cpus, memory:$mem, stall_secs:$stall, allow_hosts:$hosts}' > "$PRIV/config.json"
   { cat "$PILOT_DIR/prompts/migration.txt"; printf '\n\n'; cat "$PILOT_DIR/prompts/step2_suffix.txt"; } > "$run/arm2_step2_prompt.txt"
-  cp "$run/arm2_step2_prompt.txt" "$run/arm2_step2_prompt.txt.bak" 2>/dev/null; rm -f "$run/arm2_step2_prompt.txt.bak"
   mkdir -p "$run/arm2"; cp "$run/arm2_step2_prompt.txt" "$run/arm2/step2_prompt.txt"
   net_up; PROXY_LOG_DEST="$PRIV/proxy.log"
   local order; order=$(jq -r '.order[]' "$PRIV/unblind_map.json")
