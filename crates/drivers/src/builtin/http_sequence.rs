@@ -4,46 +4,36 @@
 //! Each scenario runs against a fresh app process started lazily at step 0 and stopped after the
 //! last step, on a scenario failure, or on `shutdown`, so no state survives between scenarios.
 //!
-//! - this module: the JSON-RPC session (`initialize`, `begin`, `step`, `shutdown`) and the
-//!   per-scenario state.
-//! - `slots`: the `initialize` bindings and slots.
-//! - `step`: `request` step decoding, JSON body encoding and placeholder substitution.
-//! - `app`: the per-scenario app process and its readiness.
-//! - `http`: the HTTP/1.1 client against the app.
-//! - `body`: response body decoding, binding lookups and ADR-015 conversion.
-
-mod app;
-mod body;
-mod http;
-mod slots;
-mod step;
+//! Sections, in order:
+//! - the JSON-RPC session (`initialize`, `begin`, `step`, `shutdown`) and the per-scenario state.
+//! - the `initialize` bindings and slots.
+//! - `request` step decoding, JSON body encoding and placeholder substitution.
+//! - the per-scenario app process and its readiness.
+//! - the HTTP/1.1 client against the app.
+//! - response body decoding, binding lookups and ADR-015 conversion.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    io::{self, BufRead, Write},
-    path::{Path, PathBuf},
-    time::Duration,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpStream},
+    path::{Component, Path, PathBuf},
+    process::{Command, Stdio},
+    sync::mpsc::{self, RecvTimeoutError},
+    thread,
+    time::{Duration, Instant},
 };
 
+use ata_host::ProcessTree;
 use ata_types::{
     json::serde_json::{Map, Value as Json, json},
-    scenario::SCHEMA,
+    scenario::{SCHEMA, is_name},
     value::{Data, Value},
 };
 
-use self::{
-    app::App,
-    body::{BodyValue, decode_body},
-    slots::{
-        Bindings, read_headers_slot, read_observations_slot, read_timeout_slot, resolve_app,
-        resolve_launch,
-    },
-    step::{BodyInput, RequestInput, substitute_placeholders},
-};
 use crate::rpc::{
-    self, Handler, MAX_SAFE_INT, METHOD_NOT_FOUND, Rpc, SESSION_STATE, check_members, is_digest,
-    read_points,
+    self, Handler, INFRASTRUCTURE, MAX_SAFE_INT, METHOD_NOT_FOUND, Rpc, SESSION_STATE,
+    check_members, is_digest, read_points,
 };
 
 const PROTOCOL: &str = "ata-driver-sequence/0";
@@ -449,9 +439,1241 @@ fn as_positive_safe_u64(value: &Json) -> Option<u64> {
     as_nonneg_safe_u64(value).filter(|&n| n >= 1)
 }
 
+const DEFAULT_TIMEOUT_SECS: f64 = 10.0;
+const MAX_TIMEOUT_SECS: f64 = 600.0;
+
+struct Bindings {
+    files: BTreeMap<String, PathBuf>,
+    artifacts: BTreeMap<String, PathBuf>,
+}
+
+impl Bindings {
+    fn read(bindings: Option<&Json>) -> Result<Self, String> {
+        let bindings = bindings
+            .and_then(Json::as_object)
+            .ok_or("bindings must be exactly {files, lock_files, artifacts}")?;
+        if bindings.len() != 3
+            || !bindings.contains_key("files")
+            || !bindings.contains_key("lock_files")
+            || !bindings.contains_key("artifacts")
+        {
+            return Err("bindings must be exactly {files, lock_files, artifacts}".into());
+        }
+        let read_map = |section: &str| -> Result<BTreeMap<String, PathBuf>, String> {
+            let entries = bindings[section]
+                .as_object()
+                .ok_or_else(|| format!("bindings.{section} must be an object"))?;
+            let mut out = BTreeMap::new();
+            for (key, value) in entries {
+                let path = value
+                    .as_str()
+                    .filter(|p| is_name(key) && !p.contains('\0') && Path::new(p).is_absolute())
+                    .ok_or_else(|| {
+                        format!("bindings.{section} maps binding names to absolute paths")
+                    })?;
+                out.insert(key.clone(), PathBuf::from(path));
+            }
+            Ok(out)
+        };
+        let files = read_map("files")?;
+        let _lock_files = read_map("lock_files")?;
+        let artifacts = read_map("artifacts")?;
+        Ok(Self { files, artifacts })
+    }
+
+    fn resolve_ref(&self, element: &Json, what: &str) -> Result<PathBuf, String> {
+        let shape = || format!("{what} reference must be {{\"file\": …}} or {{\"artifact\": …}}");
+        let object = element
+            .as_object()
+            .filter(|object| object.len() == 1)
+            .ok_or_else(shape)?;
+        let (kind, value) = object.iter().next().ok_or_else(shape)?;
+        let key = value
+            .as_str()
+            .filter(|key| !key.is_empty())
+            .ok_or_else(shape)?;
+        match kind.as_str() {
+            "file" => self
+                .files
+                .get(key)
+                .cloned()
+                .ok_or_else(|| format!("unknown file binding {key:?}")),
+            "artifact" => self
+                .artifacts
+                .get(key)
+                .cloned()
+                .ok_or_else(|| format!("unknown artifact binding {key:?}")),
+            _ => Err(shape()),
+        }
+    }
+}
+
+fn resolve_app(app: Option<&Json>, root: &Path, bindings: &Bindings) -> Result<PathBuf, Rpc> {
+    let app = app.ok_or_else(|| Rpc::params("slot app must be a path relative to root"))?;
+    match app {
+        Json::String(rel) => {
+            if rel.is_empty() || rel.contains('\0') || Path::new(rel).is_absolute() {
+                return Err(Rpc::params("slot app must be a path relative to root"));
+            }
+            let app_path = normalize_path(&root.join(rel));
+            if !app_path.is_file() {
+                return Err(Rpc::new(
+                    INFRASTRUCTURE,
+                    format!("app {rel:?} is not a file under root"),
+                ));
+            }
+            Ok(app_path)
+        }
+        Json::Object(_) => {
+            let app_path = bindings.resolve_ref(app, "slot app").map_err(Rpc::params)?;
+            if !app_path.is_file() {
+                return Err(Rpc::new(
+                    INFRASTRUCTURE,
+                    format!("app {} is not a file", app_path.display()),
+                ));
+            }
+            Ok(app_path)
+        }
+        _ => Err(Rpc::params("slot app must be a path relative to root")),
+    }
+}
+
+fn resolve_launch(
+    launch: Option<&Json>,
+    app_path: &Path,
+    bindings: &Bindings,
+) -> Result<Vec<OsString>, Rpc> {
+    let Some(launch) = launch else {
+        return Ok(vec![app_path.as_os_str().to_owned()]);
+    };
+    let items = launch
+        .as_array()
+        .ok_or_else(|| Rpc::params("slot launch must be an array of non-empty strings"))?;
+    let mut argv = Vec::with_capacity(items.len() + 1);
+    let mut has_placeholder = false;
+    for item in items {
+        match item {
+            Json::String(s) if !s.is_empty() && !s.contains('\0') => {
+                if s == "{app}" {
+                    argv.push(app_path.as_os_str().to_owned());
+                    has_placeholder = true;
+                } else {
+                    argv.push(OsString::from(s));
+                }
+            }
+            Json::Object(_) => {
+                let path = bindings
+                    .resolve_ref(item, "slot launch")
+                    .map_err(Rpc::params)?;
+                if !path.is_file() {
+                    return Err(Rpc::params(format!(
+                        "slot launch binding {} is not a file",
+                        path.display()
+                    )));
+                }
+                argv.push(path.into_os_string());
+            }
+            _ => {
+                return Err(Rpc::params(
+                    "slot launch must be an array of non-empty strings or binding references",
+                ));
+            }
+        }
+    }
+    if !has_placeholder {
+        argv.push(app_path.as_os_str().to_owned());
+    }
+    Ok(argv)
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(component.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn read_headers_slot(headers: Option<&Json>) -> Result<Vec<String>, String> {
+    let Some(headers) = headers else {
+        return Ok(Vec::new());
+    };
+    let items = headers
+        .as_array()
+        .ok_or("slot headers must be an array of distinct lowercase header names")?;
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let name = item
+            .as_str()
+            .filter(|h| is_header_name(h) && seen.insert(*h))
+            .ok_or("slot headers must be an array of distinct lowercase header names")?;
+        out.push(name.to_owned());
+    }
+    Ok(out)
+}
+
+fn read_timeout_slot(timeout: Option<&Json>) -> Result<Duration, String> {
+    let Some(timeout) = timeout else {
+        return Ok(Duration::from_secs_f64(DEFAULT_TIMEOUT_SECS));
+    };
+    let seconds = timeout
+        .as_f64()
+        .filter(|s| s.is_finite() && *s > 0.0 && *s <= MAX_TIMEOUT_SECS)
+        .ok_or("slot timeout_seconds must be a number in (0, 600]")?;
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+fn read_observations_slot(observations: Option<&Json>) -> Result<(), String> {
+    let Some(observations) = observations else {
+        return Ok(());
+    };
+    let items = observations
+        .as_array()
+        .ok_or("slot observations must be an array of distinct names")?;
+    let mut seen = BTreeSet::new();
+    let mut unsupported = Vec::new();
+    for item in items {
+        let name = item
+            .as_str()
+            .filter(|n| seen.insert(*n))
+            .ok_or("slot observations must be an array of distinct names")?;
+        if !COMPONENTS.contains(&name) {
+            unsupported.push(format!("{name:?}"));
+        }
+    }
+    if !unsupported.is_empty() {
+        return Err(format!(
+            "unsupported observations {}",
+            unsupported.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+enum BodyInput {
+    Raw(Vec<u8>),
+    Json(String),
+}
+
+#[derive(Debug, Clone)]
+enum BindSegment {
+    Key(String),
+    Index(i64),
+}
+
+struct RequestInput {
+    method: String,
+    path: String,
+    headers: BTreeMap<String, String>,
+    body: Option<BodyInput>,
+    bind: Vec<(String, Vec<BindSegment>)>,
+}
+
+impl RequestInput {
+    fn parse(value: Value) -> Result<Self, ScenarioFailure> {
+        let Data::Map(entries) = value.data else {
+            return Err(ScenarioFailure::new(
+                "request input must be a map of method, path, headers, body, bind",
+            ));
+        };
+        let mut method: Option<String> = None;
+        let mut path: Option<String> = None;
+        let mut headers = BTreeMap::new();
+        let mut body: Option<BodyInput> = None;
+        let mut bind = Vec::new();
+
+        for (key, val) in entries {
+            let Data::String(key) = key.data else {
+                return Err(ScenarioFailure::new("request maps need string keys"));
+            };
+            match key.as_str() {
+                "method" => match val.data {
+                    Data::String(s)
+                        if !s.is_empty() && s.bytes().all(|b| b.is_ascii_uppercase()) =>
+                    {
+                        method = Some(s);
+                    }
+                    _ => {
+                        return Err(ScenarioFailure::new("method must be an uppercase token"));
+                    }
+                },
+                "path" => match val.data {
+                    Data::String(s) if s.starts_with('/') && !s.contains(['\r', '\n']) => {
+                        path = Some(s);
+                    }
+                    _ => {
+                        return Err(ScenarioFailure::new("path must start with /"));
+                    }
+                },
+                "headers" => {
+                    let Data::Map(items) = val.data else {
+                        return Err(ScenarioFailure::new(
+                            "headers must map lowercase header names to strings",
+                        ));
+                    };
+                    for (hk, hv) in items {
+                        let (Data::String(hk), Data::String(hv)) = (hk.data, hv.data) else {
+                            return Err(ScenarioFailure::new(
+                                "headers must map lowercase header names to strings",
+                            ));
+                        };
+                        if !is_header_name(&hk) || hv.contains(['\r', '\n']) {
+                            return Err(ScenarioFailure::new(
+                                "headers must map lowercase header names to strings",
+                            ));
+                        }
+                        headers.insert(hk, hv);
+                    }
+                }
+                "body" => match val.data {
+                    Data::Null => body = None,
+                    Data::Bytes(bytes) => body = Some(BodyInput::Raw(bytes)),
+                    _ => body = Some(BodyInput::Json(encode_body_json(&val)?)),
+                },
+                "bind" => {
+                    let Data::Map(items) = val.data else {
+                        return Err(ScenarioFailure::new(
+                            "bind must map variable names to body locations",
+                        ));
+                    };
+                    for (bk, bv) in items {
+                        let Data::String(name) = bk.data else {
+                            return Err(ScenarioFailure::new(
+                                "bind must map variable names to body locations",
+                            ));
+                        };
+                        if !is_name(&name) {
+                            return Err(ScenarioFailure::new(format!(
+                                "bind {name:?} needs a list of map keys and list indexes"
+                            )));
+                        }
+                        let Data::List(segments) = bv.data else {
+                            return Err(ScenarioFailure::new(format!(
+                                "bind {name:?} needs a list of map keys and list indexes"
+                            )));
+                        };
+                        let mut parsed = Vec::with_capacity(segments.len());
+                        for seg in segments {
+                            match seg.data {
+                                Data::String(s) => parsed.push(BindSegment::Key(s)),
+                                Data::Int(s) => {
+                                    let idx = s.as_str().parse::<i64>().map_err(|_| {
+                                        ScenarioFailure::new(format!(
+                                            "bind {name:?} index out of range"
+                                        ))
+                                    })?;
+                                    parsed.push(BindSegment::Index(idx));
+                                }
+                                _ => {
+                                    return Err(ScenarioFailure::new(format!(
+                                        "bind {name:?} needs a list of map keys and list indexes"
+                                    )));
+                                }
+                            }
+                        }
+                        bind.push((name, parsed));
+                    }
+                }
+                _ => {
+                    return Err(ScenarioFailure::new(
+                        "request input must be a map of method, path, headers, body, bind",
+                    ));
+                }
+            }
+        }
+
+        let method =
+            method.ok_or_else(|| ScenarioFailure::new("method must be an uppercase token"))?;
+        let path = path.ok_or_else(|| ScenarioFailure::new("path must start with /"))?;
+        Ok(Self {
+            method,
+            path,
+            headers,
+            body,
+            bind,
+        })
+    }
+}
+
+fn encode_body_json(value: &Value) -> Result<String, ScenarioFailure> {
+    let mut out = String::new();
+    write_body_json(value, &mut out)?;
+    Ok(out)
+}
+
+fn write_body_json(value: &Value, out: &mut String) -> Result<(), ScenarioFailure> {
+    match &value.data {
+        Data::Null => out.push_str("null"),
+        Data::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Data::Int(s) => out.push_str(s.as_str()),
+        Data::Float(x) => {
+            if !x.is_finite() {
+                return Err(ScenarioFailure::new(
+                    "invalid body: JSON has no NaN or infinity",
+                ));
+            }
+            if *x == 0.0 && x.is_sign_negative() {
+                out.push_str("-0.0");
+            } else {
+                let s = ata_types::json::serde_json::to_string(x)
+                    .map_err(|err| ScenarioFailure::new(format!("invalid body float: {err}")))?;
+                out.push_str(&s);
+            }
+        }
+        Data::String(s) => {
+            let encoded = ata_types::json::serde_json::to_string(s)
+                .map_err(|err| ScenarioFailure::new(format!("invalid body string: {err}")))?;
+            out.push_str(&encoded);
+        }
+        Data::List(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_body_json(item, out)?;
+            }
+            out.push(']');
+        }
+        Data::Map(entries) => {
+            out.push('{');
+            for (i, (k, v)) in entries.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                let Data::String(key) = &k.data else {
+                    return Err(ScenarioFailure::new("request maps need string keys"));
+                };
+                let encoded = ata_types::json::serde_json::to_string(key)
+                    .map_err(|err| ScenarioFailure::new(format!("invalid body key: {err}")))?;
+                out.push_str(&encoded);
+                out.push(':');
+                write_body_json(v, out)?;
+            }
+            out.push('}');
+        }
+        Data::Bytes(_) => {
+            return Err(ScenarioFailure::new(
+                "invalid body: nested $bytes cannot be JSON-encoded",
+            ));
+        }
+        Data::Extension { tag, .. } => {
+            return Err(ScenarioFailure::new(format!(
+                "unsupported {tag} value in request body"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn substitute_placeholders(
+    path: &str,
+    variables: &BTreeMap<String, String>,
+) -> Result<String, ScenarioFailure> {
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('}') else {
+            out.push_str(&rest[open..]);
+            return Ok(out);
+        };
+        let inside = &after_open[..close];
+        if inside.contains('{') {
+            // Only replace innermost `{[^{}]*}`, matching Python's `\{([^{}]*)\}`.
+            let next_open = inside.find('{').unwrap();
+            out.push('{');
+            out.push_str(&inside[..next_open]);
+            rest = &after_open[next_open..];
+            continue;
+        }
+        let value = variables.get(inside).ok_or_else(|| {
+            ScenarioFailure::new(format!("path uses unbound variable {inside:?}"))
+        })?;
+        out.push_str(value);
+        rest = &after_open[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+const MAX_PORT_LINE: usize = 256;
+
+struct App {
+    tree: ProcessTree,
+    port: u16,
+    timeout: Duration,
+    stdout_thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl App {
+    fn start(argv: &[OsString], cwd: &Path, timeout: Duration) -> Result<Self, ScenarioFailure> {
+        let mut command = Command::new(&argv[0]);
+        command
+            .args(&argv[1..])
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        let mut tree = ProcessTree::spawn(&mut command)
+            .map_err(|err| ScenarioFailure::new(format!("cannot start app: {err}")))?;
+        let stdout = tree
+            .stdout
+            .take()
+            .ok_or_else(|| ScenarioFailure::new("cannot capture app stdout"))?;
+
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(1);
+        let stdout_thread = thread::spawn(move || {
+            read_app_stdout(stdout, tx, io::stderr());
+        });
+
+        let line = match rx.recv_timeout(timeout) {
+            Ok(line) => line,
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = tree.terminate();
+                let _ = stdout_thread.join();
+                return Err(ScenarioFailure::new(format!(
+                    "app did not report its port within {} s",
+                    format_timeout(timeout)
+                )));
+            }
+            Err(RecvTimeoutError::Disconnected) => Vec::new(),
+        };
+
+        let Some(port) = parse_port_line(&line) else {
+            let _ = tree.terminate();
+            let _ = stdout_thread.join();
+            return Err(ScenarioFailure::new(format!(
+                "app did not report its port: {:?}",
+                String::from_utf8_lossy(&line)
+            )));
+        };
+
+        Ok(Self {
+            tree,
+            port,
+            timeout,
+            stdout_thread: Some(stdout_thread),
+        })
+    }
+
+    fn stop(&mut self) {
+        let _ = self.tree.terminate();
+        if let Some(handle) = self.stdout_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn read_app_stdout(
+    mut stdout: impl Read,
+    first_tx: mpsc::SyncSender<Vec<u8>>,
+    mut diagnostics: impl Write,
+) {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    while line.len() < MAX_PORT_LINE {
+        match stdout.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {
+                line.push(byte[0]);
+                if byte[0] == b'\n' {
+                    break;
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                line.clear();
+                break;
+            }
+        }
+    }
+    let ended_with_lf = line.ends_with(b"\n");
+    let _ = first_tx.send(line);
+    if ended_with_lf {
+        let mut buf = [0u8; 8192];
+        loop {
+            match stdout.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let _ = diagnostics.write_all(&buf[..n]);
+                    let _ = diagnostics.flush();
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+fn parse_port_line(line: &[u8]) -> Option<u16> {
+    if !line.ends_with(b"\n") {
+        return None;
+    }
+    let trimmed = std::str::from_utf8(line).ok()?.trim();
+    if !(1..=5).contains(&trimmed.len()) || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let port: u16 = trimmed.parse().ok()?;
+    (port > 0).then_some(port)
+}
+
+fn format_timeout(timeout: Duration) -> String {
+    let secs = timeout.as_secs_f64();
+    if (secs.fract()).abs() < f64::EPSILON {
+        format!("{}", secs as u64)
+    } else {
+        format!("{secs}")
+    }
+}
+
+struct HttpResponse {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl App {
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &BTreeMap<String, String>,
+        body: Option<&[u8]>,
+    ) -> Result<HttpResponse, ScenarioFailure> {
+        let deadline = Instant::now() + self.timeout;
+        let timeout_err =
+            || ScenarioFailure::new(format!("{method} {path}: HTTP request deadline exceeded"));
+        let remaining = || -> Result<Duration, ScenarioFailure> {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                Err(timeout_err())
+            } else {
+                Ok(rem)
+            }
+        };
+
+        let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+        let mut stream = TcpStream::connect_timeout(&addr, remaining()?).map_err(|err| {
+            if Instant::now() >= deadline || is_timeout(&err) {
+                timeout_err()
+            } else {
+                ScenarioFailure::new(format!("{method} {path}: {err}"))
+            }
+        })?;
+        let _ = stream.set_nodelay(true);
+
+        // Build HTTP/1.1 request bytes.
+        let mut req_buf = Vec::new();
+        let _ = write!(req_buf, "{method} {path} HTTP/1.1\r\n");
+        if !headers.contains_key("host") {
+            let _ = write!(req_buf, "host: 127.0.0.1:{}\r\n", self.port);
+        }
+        if !headers.contains_key("connection") {
+            req_buf.extend_from_slice(b"connection: close\r\n");
+        }
+        if let Some(bytes) = body
+            && !headers.contains_key("content-length")
+        {
+            let _ = write!(req_buf, "content-length: {}\r\n", bytes.len());
+        }
+        for (k, v) in headers {
+            let _ = write!(req_buf, "{k}: {v}\r\n");
+        }
+        req_buf.extend_from_slice(b"\r\n");
+        if let Some(bytes) = body {
+            req_buf.extend_from_slice(bytes);
+        }
+
+        // Write request with deadline.
+        let mut written = 0;
+        while written < req_buf.len() {
+            stream
+                .set_write_timeout(Some(remaining()?))
+                .map_err(|err| ScenarioFailure::new(format!("{method} {path}: {err}")))?;
+            match stream.write(&req_buf[written..]) {
+                Ok(0) => {
+                    return Err(ScenarioFailure::new(format!(
+                        "{method} {path}: connection closed while sending request"
+                    )));
+                }
+                Ok(n) => written += n,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => {
+                    return Err(if Instant::now() >= deadline || is_timeout(&err) {
+                        timeout_err()
+                    } else {
+                        ScenarioFailure::new(format!("{method} {path}: {err}"))
+                    });
+                }
+            }
+        }
+
+        let mut reader = BufReader::new(DeadlineReader { stream, deadline });
+        read_http_response(&mut reader, method, path, deadline)
+    }
+}
+
+struct DeadlineReader {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl Read for DeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "HTTP request deadline exceeded",
+            ));
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.read(buf)
+    }
+}
+
+fn is_timeout(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    )
+}
+
+fn map_http_io(err: io::Error, method: &str, path: &str, deadline: Instant) -> ScenarioFailure {
+    if Instant::now() >= deadline || is_timeout(&err) {
+        ScenarioFailure::new(format!("{method} {path}: HTTP request deadline exceeded"))
+    } else {
+        ScenarioFailure::new(format!("{method} {path}: {err}"))
+    }
+}
+
+fn read_http_line(
+    reader: &mut BufReader<DeadlineReader>,
+    method: &str,
+    path: &str,
+    deadline: Instant,
+) -> Result<Option<String>, ScenarioFailure> {
+    let mut buf = Vec::new();
+    let n = reader
+        .read_until(b'\n', &mut buf)
+        .map_err(|err| map_http_io(err, method, path, deadline))?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.ends_with(b"\n") {
+        buf.pop();
+        if buf.ends_with(b"\r") {
+            buf.pop();
+        }
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|err| ScenarioFailure::new(format!("{method} {path}: invalid HTTP header: {err}")))
+}
+
+fn read_http_response(
+    reader: &mut BufReader<DeadlineReader>,
+    method: &str,
+    path: &str,
+    deadline: Instant,
+) -> Result<HttpResponse, ScenarioFailure> {
+    let (status, headers) = loop {
+        let Some(status_line) = read_http_line(reader, method, path, deadline)? else {
+            return Err(ScenarioFailure::new(format!(
+                "{method} {path}: RemoteDisconnected: connection closed without response"
+            )));
+        };
+        let mut parts = status_line.splitn(3, ' ');
+        let version = parts.next().unwrap_or("");
+        let code_str = parts.next().unwrap_or("");
+        if !version.starts_with("HTTP/1.") {
+            return Err(ScenarioFailure::new(format!(
+                "{method} {path}: BadStatusLine: {status_line:?}"
+            )));
+        }
+        let status: u16 = code_str.parse().map_err(|_| {
+            ScenarioFailure::new(format!("{method} {path}: BadStatusLine: {status_line:?}"))
+        })?;
+        let mut headers = Vec::new();
+        loop {
+            let Some(line) = read_http_line(reader, method, path, deadline)? else {
+                return Err(ScenarioFailure::new(format!(
+                    "{method} {path}: connection closed in headers"
+                )));
+            };
+            if line.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                headers.push((name.trim().to_ascii_lowercase(), value.trim().to_owned()));
+            }
+        }
+        // Skip 1xx interim responses (e.g. 100 Continue).
+        if (100..200).contains(&status) && status != 101 {
+            continue;
+        }
+        break (status, headers);
+    };
+
+    let raw = if method == "HEAD" || matches!(status, 204 | 304) || (100..200).contains(&status) {
+        Vec::new()
+    } else if is_chunked(&headers) {
+        read_chunked_body(reader, method, path, deadline)?
+    } else if let Some(len) = content_length(&headers, method, path)? {
+        let mut buf = vec![0u8; len];
+        reader
+            .read_exact(&mut buf)
+            .map_err(|err| map_http_io(err, method, path, deadline))?;
+        buf
+    } else {
+        let mut buf = Vec::new();
+        reader
+            .read_to_end(&mut buf)
+            .map_err(|err| map_http_io(err, method, path, deadline))?;
+        buf
+    };
+
+    if Instant::now() >= deadline {
+        return Err(ScenarioFailure::new(format!(
+            "{method} {path}: HTTP request deadline exceeded"
+        )));
+    }
+    Ok(HttpResponse {
+        status,
+        headers,
+        body: raw,
+    })
+}
+
+fn is_chunked(headers: &[(String, String)]) -> bool {
+    headers.iter().any(|(k, v)| {
+        k == "transfer-encoding"
+            && v.split(',')
+                .any(|token| token.trim().eq_ignore_ascii_case("chunked"))
+    })
+}
+
+fn content_length(
+    headers: &[(String, String)],
+    method: &str,
+    path: &str,
+) -> Result<Option<usize>, ScenarioFailure> {
+    let mut found = None;
+    for (k, v) in headers {
+        if k == "content-length" {
+            let parsed = v.trim().parse::<usize>().map_err(|_| {
+                ScenarioFailure::new(format!("{method} {path}: invalid content-length {v:?}"))
+            })?;
+            found = Some(parsed);
+        }
+    }
+    Ok(found)
+}
+
+fn read_chunked_body(
+    reader: &mut BufReader<DeadlineReader>,
+    method: &str,
+    path: &str,
+    deadline: Instant,
+) -> Result<Vec<u8>, ScenarioFailure> {
+    let mut out = Vec::new();
+    loop {
+        let Some(size_line) = read_http_line(reader, method, path, deadline)? else {
+            return Err(ScenarioFailure::new(format!(
+                "{method} {path}: IncompleteRead in chunked body"
+            )));
+        };
+        let hex = size_line.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(hex, 16).map_err(|_| {
+            ScenarioFailure::new(format!("{method} {path}: invalid chunk size {size_line:?}"))
+        })?;
+        if size == 0 {
+            // Drain trailer lines until empty line.
+            while let Some(trailer) = read_http_line(reader, method, path, deadline)? {
+                if trailer.is_empty() {
+                    break;
+                }
+            }
+            return Ok(out);
+        }
+        let start = out.len();
+        out.resize(start + size, 0);
+        reader
+            .read_exact(&mut out[start..])
+            .map_err(|err| map_http_io(err, method, path, deadline))?;
+        // Consume trailing CRLF after chunk payload.
+        let _ = read_http_line(reader, method, path, deadline)?;
+    }
+}
+
+const MAX_JSON_DEPTH: usize = 1024;
+
+#[derive(Debug)]
+enum BodyValue {
+    Null,
+    Bool(bool),
+    Int(String),
+    Float(f64),
+    String(String),
+    Array(Vec<BodyValue>),
+    Object(Vec<(String, BodyValue)>),
+}
+
+impl BodyValue {
+    fn lookup(&self, path: &[BindSegment]) -> Option<&BodyValue> {
+        let mut current = self;
+        for segment in path {
+            match (segment, current) {
+                (BindSegment::Key(key), BodyValue::Object(pairs)) => {
+                    current = pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v)?;
+                }
+                (BindSegment::Index(idx), BodyValue::Array(items)) => {
+                    let idx = usize::try_from(*idx).ok()?;
+                    current = items.get(idx)?;
+                }
+                _ => return None,
+            }
+        }
+        Some(current)
+    }
+
+    fn to_adr015_json(&self) -> Json {
+        match self {
+            BodyValue::Null => Json::Null,
+            BodyValue::Bool(b) => Json::Bool(*b),
+            BodyValue::Int(s) => {
+                if let Ok(n) = s.parse::<i64>()
+                    && (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&n)
+                {
+                    json!(n)
+                } else {
+                    json!({"$int": s})
+                }
+            }
+            BodyValue::Float(x) => {
+                if x.is_infinite() {
+                    json!({"$float": if x.is_sign_positive() { "inf" } else { "-inf" }})
+                } else if *x == 0.0 && x.is_sign_negative() {
+                    json!({"$float": "-0"})
+                } else {
+                    json!({"$float": x})
+                }
+            }
+            BodyValue::String(s) => Json::String(s.clone()),
+            BodyValue::Array(items) => {
+                Json::Array(items.iter().map(Self::to_adr015_json).collect())
+            }
+            BodyValue::Object(pairs) => {
+                let entries: Vec<Json> = pairs
+                    .iter()
+                    .map(|(k, v)| json!([k, v.to_adr015_json()]))
+                    .collect();
+                json!({"$map": entries})
+            }
+        }
+    }
+}
+
+fn decode_body(headers: &[(String, String)], raw: &[u8]) -> Option<BodyValue> {
+    let media = headers
+        .iter()
+        .find(|(k, _)| k == "content-type")
+        .map(|(_, v)| {
+            v.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .unwrap_or_default();
+    if !(media == "application/json" || media.ends_with("+json")) {
+        return None;
+    }
+    let text = std::str::from_utf8(raw).ok()?;
+    parse_body_json(text).ok()
+}
+
+struct JsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    depth: usize,
+}
+
+fn parse_body_json(text: &str) -> Result<BodyValue, ()> {
+    let mut parser = JsonParser {
+        bytes: text.as_bytes(),
+        pos: 0,
+        depth: 0,
+    };
+    parser.skip_ws();
+    let val = parser.parse_value()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err(());
+    }
+    Ok(val)
+}
+
+impl<'a> JsonParser<'a> {
+    fn skip_ws(&mut self) {
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn parse_value(&mut self) -> Result<BodyValue, ()> {
+        self.skip_ws();
+        match self.peek().ok_or(())? {
+            b'n' => {
+                self.expect_bytes(b"null")?;
+                Ok(BodyValue::Null)
+            }
+            b't' => {
+                self.expect_bytes(b"true")?;
+                Ok(BodyValue::Bool(true))
+            }
+            b'f' => {
+                self.expect_bytes(b"false")?;
+                Ok(BodyValue::Bool(false))
+            }
+            b'"' => self.parse_string().map(BodyValue::String),
+            b'[' => self.parse_array(),
+            b'{' => self.parse_object(),
+            b'-' | b'0'..=b'9' => self.parse_number(),
+            _ => Err(()),
+        }
+    }
+
+    fn expect_bytes(&mut self, expected: &[u8]) -> Result<(), ()> {
+        if self.bytes.get(self.pos..self.pos + expected.len()) == Some(expected) {
+            self.pos += expected.len();
+            Ok(())
+        } else {
+            Err(())
+        }
+    }
+
+    fn parse_array(&mut self) -> Result<BodyValue, ()> {
+        self.depth += 1;
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(());
+        }
+        self.pos += 1; // '['
+        self.skip_ws();
+        let mut items = Vec::new();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            self.depth -= 1;
+            return Ok(BodyValue::Array(items));
+        }
+        loop {
+            items.push(self.parse_value()?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    self.depth -= 1;
+                    return Ok(BodyValue::Array(items));
+                }
+                _ => return Err(()),
+            }
+        }
+    }
+
+    fn parse_object(&mut self) -> Result<BodyValue, ()> {
+        self.depth += 1;
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(());
+        }
+        self.pos += 1; // '{'
+        self.skip_ws();
+        let mut pairs = Vec::new();
+        let mut seen = BTreeSet::new();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            self.depth -= 1;
+            return Ok(BodyValue::Object(pairs));
+        }
+        loop {
+            self.skip_ws();
+            if self.peek() != Some(b'"') {
+                return Err(());
+            }
+            let key = self.parse_string()?;
+            if !seen.insert(key.clone()) {
+                return Err(());
+            }
+            self.skip_ws();
+            if self.peek() != Some(b':') {
+                return Err(());
+            }
+            self.pos += 1;
+            let val = self.parse_value()?;
+            pairs.push((key, val));
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    self.depth -= 1;
+                    return Ok(BodyValue::Object(pairs));
+                }
+                _ => return Err(()),
+            }
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, ()> {
+        self.pos += 1; // '"'
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == b'"' {
+                self.pos += 1;
+                return Ok(out);
+            }
+            if b < 0x20 {
+                return Err(());
+            }
+            if b == b'\\' {
+                self.pos += 1;
+                let esc = *self.bytes.get(self.pos).ok_or(())?;
+                self.pos += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\x08'),
+                    b'f' => out.push('\x0c'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        let code = self.parse_hex4()?;
+                        if (0xD800..=0xDBFF).contains(&code) {
+                            // High surrogate must be followed by `\u` + low surrogate.
+                            if self.bytes.get(self.pos..self.pos + 2) != Some(b"\\u") {
+                                return Err(());
+                            }
+                            self.pos += 2;
+                            let low = self.parse_hex4()?;
+                            if !(0xDC00..=0xDFFF).contains(&low) {
+                                return Err(());
+                            }
+                            let scalar = 0x10000
+                                + (((u32::from(code) - 0xD800) << 10) | (u32::from(low) - 0xDC00));
+                            let ch = char::from_u32(scalar).ok_or(())?;
+                            out.push(ch);
+                        } else if (0xDC00..=0xDFFF).contains(&code) {
+                            // Lone low surrogate.
+                            return Err(());
+                        } else {
+                            let ch = char::from_u32(u32::from(code)).ok_or(())?;
+                            out.push(ch);
+                        }
+                    }
+                    _ => return Err(()),
+                }
+            } else {
+                // Safe because `self.bytes` came from a valid UTF-8 `&str`.
+                let rest = std::str::from_utf8(&self.bytes[self.pos..]).map_err(|_| ())?;
+                let ch = rest.chars().next().ok_or(())?;
+                out.push(ch);
+                self.pos += ch.len_utf8();
+            }
+        }
+        Err(())
+    }
+
+    fn parse_hex4(&mut self) -> Result<u16, ()> {
+        let slice = self.bytes.get(self.pos..self.pos + 4).ok_or(())?;
+        let text = std::str::from_utf8(slice).map_err(|_| ())?;
+        let val = u16::from_str_radix(text, 16).map_err(|_| ())?;
+        self.pos += 4;
+        Ok(val)
+    }
+
+    fn parse_number(&mut self) -> Result<BodyValue, ()> {
+        let start = self.pos;
+        if self.peek() == Some(b'-') {
+            self.pos += 1;
+        }
+        match self.peek() {
+            Some(b'0') => self.pos += 1,
+            Some(b'1'..=b'9') => {
+                self.pos += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err(()),
+        }
+        let mut is_float = false;
+        if self.peek() == Some(b'.') {
+            is_float = true;
+            self.pos += 1;
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err(());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            is_float = true;
+            self.pos += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.peek(), Some(b'0'..=b'9')) {
+                return Err(());
+            }
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        let token = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| ())?;
+        if token == "-0" {
+            return Ok(BodyValue::Float(-0.0));
+        }
+        if is_float {
+            let x: f64 = token.parse().map_err(|_| ())?;
+            Ok(BodyValue::Float(x))
+        } else {
+            Ok(BodyValue::Int(token.to_owned()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, io::Cursor};
 
     use ata_types::json::{parse_strict, serde_json::json};
     use tempfile::TempDir;
@@ -1002,5 +2224,39 @@ server.serve_forever()
         assert_eq!(session.call("shutdown", json!({})), Json::Null);
         assert!(session.driver.finished);
         assert!(session.driver.active.is_none());
+    }
+
+    #[test]
+    fn silent_and_partial_port_apps_time_out_and_are_reaped() {
+        let root = tempfile::tempdir().unwrap();
+        for setup in ["", "print(12345, end='', flush=True)"] {
+            let code = format!("{setup}\nimport time; time.sleep(4)");
+            let argv = vec![
+                OsString::from("python3"),
+                OsString::from("-c"),
+                OsString::from(code),
+            ];
+            let started = Instant::now();
+            let err = App::start(&argv, root.path(), Duration::from_millis(200))
+                .err()
+                .expect("expected startup timeout");
+            assert!(
+                err.0.contains("did not report its port within"),
+                "{}",
+                err.0
+            );
+            assert!(started.elapsed() < Duration::from_secs(3));
+        }
+    }
+
+    #[test]
+    fn read_app_stdout_forwards_post_ready_diagnostics() {
+        let input = b"12345\napp diagnostic";
+        let (tx, rx) = mpsc::sync_channel(1);
+        let mut diag = Vec::new();
+        read_app_stdout(Cursor::new(input), tx, &mut diag);
+        let line = rx.recv().unwrap();
+        assert_eq!(parse_port_line(&line), Some(12345));
+        assert_eq!(diag, b"app diagnostic");
     }
 }

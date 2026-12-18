@@ -348,8 +348,29 @@ The full development checks also need Python, Go and Node.js: `python3 scripts/c
 
 Dependencies point one way: `kernel` and `host` use only `types`; `drivers` builds on `host`;
 `runtime` wires `kernel` and `host`; `cli` (which also serves `drivers`) and `mcp` sit on `runtime`;
-`e2e` only tests. `cli` and `mcp` wrap `Runtime` methods and hold no business logic. Beyond the
-crates:
+`e2e` only tests. `cli` and `mcp` wrap `Runtime` methods and hold no business logic.
+
+Each crate is a shallow tree: at most one folder level below `src/`, `tests/contract/` and
+`tests/conformance/` as the crate's integration targets.
+
+```text
+crates/
+  types/    src/{lib,value,json,idl,sides,scenario,baseline,contract,policy,compare,
+                 confidence,sealed,state,log,api}.rs
+  kernel/   src/{lib,api,reproduce,compare,plan,gate,ledger,confidence,context,review,agent}.rs
+            src/gate/{attempt,sealed,replay}.rs
+  host/     src/{lib,store,manifest,snapshot,checker,process,operation,driver,json,copy_scan,
+                 fuzzer}.rs
+  drivers/  src/{lib,rpc,builtin}.rs, src/builtin/{command,http_sequence}.rs
+  runtime/  src/{lib,open,seal,workspace,snapshot,context,response,migrate,launcher}.rs
+  cli/      src/{main,args,output,commands}.rs
+            src/commands/{driver,fuzzer,migrate,operation,scenarios}.rs
+  mcp/      src/{main,tools}.rs
+  testkit/  src/lib.rs, src/bin/{ata-fake-launcher,ata-inc-fixture}.rs
+  e2e/      tests/{mcp,migrate,parity}.rs, tests/cli/ (one file per CLI flow)
+```
+
+Beyond the crates:
 
 ```text
 drivers/            Reference drivers outside the workspace (such as python-function)

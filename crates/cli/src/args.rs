@@ -314,7 +314,7 @@ pub(crate) enum Command {
     #[command(hide = true)]
     Driver {
         #[command(subcommand)]
-        name: crate::driver::Name,
+        name: crate::commands::driver::Name,
     },
     /// Run a shipped fuzzer (`["ata", "fuzzer", <name>]`) on stdin/stdout.
     #[command(hide = true)]

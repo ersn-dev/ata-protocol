@@ -1,4 +1,8 @@
-//! Exercise the real MCP binary over stdio with an installed draft tool.
+//! End-to-end tests of the real `ata-mcp` binary.
+//!
+//! Exercises the MCP protocol over stdio with an installed draft tool: protocol negotiation and
+//! framing, delivery-log behavior, project enrollment and traversal checks, confidence, and the
+//! record/gate flow with human handoffs. Tests that need the user channel re-run this binary.
 
 use std::env;
 use std::fs;
@@ -166,10 +170,7 @@ fn rejects_duplicate_json_members_without_losing_framing() {
 
 fn init_via_user_channel(project: &Path, tool: &Path, data_home: &Path) {
     let status = Command::new(env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "stdio::migrates_through_proposal_but_never_approves_it",
-        ])
+        .args(["--exact", "migrates_through_proposal_but_never_approves_it"])
         .env(INIT_PROJECT_ENV, project)
         .env("ATA_TOOL_PATH", tool)
         .env("XDG_DATA_HOME", data_home)
