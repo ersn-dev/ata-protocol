@@ -11,7 +11,10 @@ use std::{
 
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::{
-    json::{parse_strict, serde_json::Value},
+    json::{
+        parse_strict,
+        serde_json::{Value, json},
+    },
     sealed::REVEALED_BATCH_SCHEMA,
 };
 use tempfile::TempDir;
@@ -210,6 +213,78 @@ fn ata_seal_refills_with_authority_flag() {
         cmp_after["comparison"]["points"].as_array().unwrap().len(),
         13
     );
+}
+
+/// Write the executable `tool` script printing `stdout` into `bin`.
+#[cfg(unix)]
+fn write_tool_script(bin: &Path, stdout: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = bin.join("tool");
+    fs::write(&path, format!("#!/bin/sh\necho {stdout}\n")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn ata_seal_refuses_when_a_source_prerequisite_drifts_from_the_baseline() {
+    let fixture = Fixture::new();
+    let authority = tempfile::tempdir().unwrap();
+    let auth = authority.path().to_str().unwrap();
+
+    // The source declares `tool` (no identity); the script lives on the driver's `x-env` PATH,
+    // which is not a bound file, so changing it never changes the original revision.
+    let bin = fixture.config.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    write_tool_script(&bin, "v1");
+    let manifest_path = fixture.tool_dir.join("ata-tool.json");
+    let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin.clone())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    manifest["sources"]["original"]["driver"]["x-env"]["PATH"] = json!(path.to_str().unwrap());
+    manifest["sources"]["original"]["required_commands"] = json!({"tool": {"check": ["tool"]}});
+    fs::write(&manifest_path, manifest.to_string()).unwrap();
+
+    fixture.json(
+        &[
+            "--authority",
+            auth,
+            "init",
+            "--tool",
+            "inc-fixture",
+            "--workspace",
+            "migrated",
+        ],
+        0,
+    );
+    fixture.json(&["--authority", auth, "discover"], 0);
+    fixture.json(&["--authority", auth, "record", "inc", "--no-seal"], 0);
+
+    let seal_args = [
+        "--authority",
+        auth,
+        "seal",
+        "inc",
+        "--count",
+        "15",
+        "--seed",
+        "42",
+    ];
+    write_tool_script(&bin, "v2");
+    let refused = fixture.json(&seal_args, 2);
+    let message = refused["message"].as_str().unwrap();
+    assert!(
+        message.contains("source prerequisite \"tool\""),
+        "unexpected refusal: {refused}"
+    );
+
+    // The refusal sealed nothing; restoring the recorded stdout lets sealing proceed.
+    write_tool_script(&bin, "v1");
+    let sealed = fixture.json(&seal_args, 0);
+    assert_eq!(sealed["added"], 15, "full seal response: {sealed}");
+    assert_eq!(sealed["remaining"], 15);
 }
 
 #[test]
