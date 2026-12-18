@@ -49,7 +49,8 @@ Both arms run sequentially in separate `--rm` containers on an internal docker n
 an allowlist CONNECT proxy (`PILOT_ALLOW_HOSTS`, default the model API host). Each container gets a
 fresh tmpfs `$HOME`. Host credentials (`omp auth export`, only the provider in use) are mounted read-only
 and imported into that `$HOME`; nothing is written to the host credential store and no credential is part
-of any image.
+of any image. The mounted file stays readable by the agent for the whole session; the only way out is the
+allowlisted model API host, so the agent can use the credential but not exfiltrate it elsewhere.
 
 Raw event streams and stderr are kept only in `results/private/` and are masked right after each
 container exits (`lib/redact.py`): the literal credential values of the exported auth, token shapes
@@ -122,6 +123,9 @@ evaluator/prevalidate.sh        # evaluator checks (no agents)
 - A shell-capable agent can edit `.ata/` inside its own container (documented ATA trust limit); the pilot
   checks the harness, not `.ata/` state.
 - The model may know Parsedown from training; both arms share that advantage.
+- Candidate code runs in the same container as the evaluator and could read `cases.json`. Neither arm sees
+  the evaluator, its path or its format, so this needs prior knowledge no arm has; a candidate that reads
+  files outside its own working set would show up in the blind analysis of its source.
 
 ## 8. README bug showcase (skeleton)
 
