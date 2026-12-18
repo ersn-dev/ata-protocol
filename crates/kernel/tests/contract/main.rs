@@ -17,8 +17,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use ata_compare::BuiltinComparator;
 use ata_kernel::Kernel;
+use ata_kernel::compare::BuiltinComparator;
 use ata_types::api::*;
 use ata_types::compare::{ComparisonInForce, ComparisonSource};
 use ata_types::contract::CompareSettings;

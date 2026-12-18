@@ -8,9 +8,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use ata_compare::BuiltinComparator;
 use ata_host::copy_scan;
 use ata_kernel::Kernel;
+use ata_kernel::compare::BuiltinComparator;
 use ata_types::{
     api::{
         ApiError, CopyScanReport, CopyScanStatus, ErrorCode, ExecutionIsolation, GateEnvironment,

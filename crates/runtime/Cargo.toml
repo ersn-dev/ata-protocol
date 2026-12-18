@@ -7,7 +7,6 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-ata-compare = { path = "../compare" }
 ata-host = { path = "../host" }
 ata-kernel = { path = "../kernel" }
 ata-orchestrator = { path = "../orchestrator" }

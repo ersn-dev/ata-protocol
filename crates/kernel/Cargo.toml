@@ -10,8 +10,6 @@ license.workspace = true
 ata-types = { path = "../types" }
 
 [dev-dependencies]
-# The trust tests evaluate real comparisons; the kernel itself only sees the trait.
-ata-compare = { path = "../compare" }
 jsonschema = { version = "0.66", default-features = false, features = ["arbitrary-precision"] }
 
 [lints]

@@ -17,7 +17,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CORE_CRATES = ["ata-types", "ata-kernel", "ata-compare", "ata-store-fs", "ata-orchestrator"]
+CORE_CRATES = ["ata-types", "ata-kernel", "ata-store-fs", "ata-orchestrator"]
 CROSS_TARGETS = [
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",
@@ -122,14 +122,12 @@ def workspace_layering():
     allowed_normal = {
         "ata-types": set(),
         "ata-kernel": {"ata-types"},
-        "ata-compare": {"ata-types"},
         "ata-store-fs": {"ata-types"},
         "ata-orchestrator": {"ata-types"},
         "ata-host": {"ata-types"},
         "ata-runtime": {
             "ata-types",
             "ata-kernel",
-            "ata-compare",
             "ata-store-fs",
             "ata-orchestrator",
             "ata-host",
