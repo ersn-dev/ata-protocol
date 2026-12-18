@@ -39,7 +39,7 @@
             "x-kwargs-after"
           ]
         },
-        "x-env": {
+        "env": {
           "PYTHONHASHSEED": "0",
           "PYTHONDONTWRITEBYTECODE": "1"
         }
@@ -90,7 +90,7 @@
             "x-kwargs-after"
           ]
         },
-        "x-env": {
+        "env": {
           "PYTHONHASHSEED": "0",
           "PYTHONDONTWRITEBYTECODE": "1"
         }

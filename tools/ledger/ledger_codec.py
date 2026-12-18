@@ -19,7 +19,7 @@ noise below that precision vanish, except where the noise straddles a rounding b
 Decoding accepts any unit in `UNITS` and a decimal string; encoding always emits the base unit.
 
 Driver-side evidence: the codec writes one JSON line to stderr on load and one at process exit,
-naming itself, its process, the time and the `CODEC_TOOL` the launching manifest set (x-env). The
+naming itself, its process, the time and the `CODEC_TOOL` the launching manifest set (driver env). The
 load line lists the codec files of the tools directory backing a live module (`codec_modules`, as
 `<tool>/<file>`); the exit line lists those opened after load (`opened_after_load`, audit hook).
 The base is the driver's own default codec, which the driver publishes as

@@ -92,7 +92,7 @@ pub fn host_identity_digest() -> Result<String, String> {
 /// target) and its visible files, so editing another target leaves it valid.
 ///
 /// Tool manifests use `scenario_pools` (unit to input JSONL file binding),
-/// `original_files` (file bindings relative to the session root) and `x-env`
+/// `original_files` (file bindings relative to the session root) and `env`
 /// (driver environment additions). The host checks the common `observations`
 /// slot and that `value_codec` names one of the driver's file bindings, then
 /// passes the slots unchanged. Driver `initialize` carries `bindings`: the

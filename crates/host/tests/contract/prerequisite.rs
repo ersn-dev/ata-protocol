@@ -43,10 +43,10 @@ fn session(root: &Path) -> ToolSession {
     }
 }
 
-/// Set a driver's `x-env` `PATH` to `directories`, in order.
+/// Set a driver's `env` `PATH` to `directories`, in order.
 fn driver_path(driver: &mut Value, directories: &[&Path]) {
     let path = std::env::join_paths(directories).unwrap();
-    driver["x-env"]["PATH"] = json!(path.to_str().unwrap());
+    driver["env"]["PATH"] = json!(path.to_str().unwrap());
 }
 
 #[test]
@@ -247,7 +247,7 @@ mod unix {
             (vec!["fails"], None, Err("exited")),
             (vec!["binary"], None, Err("not valid UTF-8")),
             (vec!["missing"], None, Err("not on PATH")),
-            // The driver's `x-env` PATH replaces the host's for resolution.
+            // The driver's `env` PATH replaces the host's for resolution.
             (vec!["sh", "-c", "true"], None, Err("not on PATH")),
         ];
         for (check, identity, expected) in cases {

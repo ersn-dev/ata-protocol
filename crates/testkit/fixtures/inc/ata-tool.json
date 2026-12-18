@@ -44,7 +44,7 @@
             "x-kwargs-after"
           ]
         },
-        "x-env": {
+        "env": {
           "PYTHONDONTWRITEBYTECODE": "1"
         }
       }
@@ -81,7 +81,7 @@
             "stdout"
           ]
         },
-        "x-env": {
+        "env": {
           "PYTHONDONTWRITEBYTECODE": "1"
         }
       }

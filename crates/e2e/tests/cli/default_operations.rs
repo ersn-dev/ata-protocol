@@ -128,7 +128,7 @@ fn ad_hoc_tool(directory: &Path) {
             r#"{{"name": "python-function", "version": "0.1.0", "execution": "batch",
                 "command": ["python3", "driver.py"], "files": ["driver", "codec"],
                 "slots": {{"module": "subject", "import_root": "{import_root}", "observations": ["result"]}},
-                "x-env": {{"PYTHONDONTWRITEBYTECODE": "1"}}}}"#
+                "env": {{"PYTHONDONTWRITEBYTECODE": "1"}}}}"#
         )
     };
     let manifest = format!(

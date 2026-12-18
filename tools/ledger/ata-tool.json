@@ -40,7 +40,7 @@
             "x-kwargs-after"
           ]
         },
-        "x-env": {
+        "env": {
           "PYTHONHASHSEED": "0",
           "PYTHONDONTWRITEBYTECODE": "1",
           "CODEC_TOOL": "ledger"
@@ -89,7 +89,7 @@
             "x-kwargs-after"
           ]
         },
-        "x-env": {
+        "env": {
           "PYTHONHASHSEED": "0",
           "PYTHONDONTWRITEBYTECODE": "1",
           "CODEC_TOOL": "ledger"

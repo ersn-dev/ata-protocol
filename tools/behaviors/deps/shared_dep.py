@@ -1,4 +1,4 @@
-"""Local dependency module bound via manifest `files` and `x-env` PYTHONPATH."""
+"""Local dependency module bound via manifest `files` and driver `env` PYTHONPATH."""
 
 TAG_PREFIX = "behaviors"
 

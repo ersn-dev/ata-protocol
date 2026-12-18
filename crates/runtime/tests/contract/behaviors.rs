@@ -676,7 +676,7 @@ fn local_dependency_edit_invalidates_revisions_and_gate() {
         UnitStatus::Verified
     );
 
-    // 2. Editing the manifest `files` + `x-env` dependency (`deps/shared_dep.py`) stales
+    // 2. Editing the manifest `files` + `env` dependency (`deps/shared_dep.py`) stales
     // both original and target revisions.
     let shared_dep = fixture.tool_dir.join("deps/shared_dep.py");
     let orig_shared_dep = fs::read_to_string(&shared_dep).unwrap();

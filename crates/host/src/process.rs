@@ -45,15 +45,19 @@ pub struct ProcessTree {
     pub stderr: Option<ChildStderr>,
 }
 
+/// Variables the host removes from every child environment, so no child learns the local
+/// authority location (state and trust).
+pub(crate) const STRIPPED_ENV: [&str; 2] = ["ATA_AUTHORITY_DIR", "XDG_DATA_HOME"];
+
 impl ProcessTree {
     /// Spawn `command` as the root of a new process tree.
     ///
     /// Strips `ATA_AUTHORITY_DIR` and `XDG_DATA_HOME` from the child environment so spawned
     /// drivers, operations, checkers, and agents do not inherit local authority locations.
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
-        command
-            .env_remove("ATA_AUTHORITY_DIR")
-            .env_remove("XDG_DATA_HOME");
+        for name in STRIPPED_ENV {
+            command.env_remove(name);
+        }
         #[cfg(unix)]
         let (child, (stdin, stdout, stderr)) = {
             use std::os::unix::process::CommandExt as _;
@@ -351,7 +355,7 @@ mod host_command {
             manifest["operations"]["discover"]["command"] = json!(["ata", "discover"]);
             let original = &mut manifest["sources"]["original"]["driver"];
             original["command"] = json!(["ata", "driver", "command"]);
-            original["x-env"]["PATH"] = json!(path);
+            original["env"]["PATH"] = json!(path);
         });
         let mut tool = tool.unwrap();
 
