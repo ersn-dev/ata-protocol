@@ -165,3 +165,47 @@ fn manifest_schema_checks_required_commands_rules_as_the_host_does() {
         assert!(!with(entry.clone()), "{entry}");
     }
 }
+
+#[test]
+fn manifest_schema_checks_driver_env_names_and_values() {
+    let validator = validator();
+    let calc = parse_strict(
+        &fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let with = |env| {
+        ["/sources/python/driver", "/targets/python/driver"]
+            .into_iter()
+            .map(|pointer| {
+                let mut manifest = calc.clone();
+                manifest.pointer_mut(pointer).unwrap()["env"] = json!(env);
+                validator.is_valid(&manifest)
+            })
+            .collect::<Vec<_>>()
+    };
+    for env in [
+        json!({}),
+        json!({"PYTHONHASHSEED": "0", "PATH": "/usr/bin", "EMPTY": ""}),
+        json!({"PYTHONPATH": "deps\nmore", "ATA_AUTHORITY_DIR_X": "1"}),
+    ] {
+        assert_eq!(with(env.clone()), [true, true], "{env}");
+    }
+    for env in [
+        json!([]),
+        json!({"": "1"}),
+        json!({"A=B": "1"}),
+        json!({"A\u{0}": "1"}),
+        json!({"A": 1}),
+        json!({"A": null}),
+        json!({"A": "nul\u{0}"}),
+        json!({"ATA_AUTHORITY_DIR": "/tmp/a"}),
+        json!({"ata_authority_dir": "/tmp/a"}),
+        json!({"XDG_DATA_HOME": "/tmp/d"}),
+        json!({"Xdg_Data_Home": "/tmp/d"}),
+    ] {
+        assert_eq!(with(env.clone()), [false, false], "{env}");
+    }
+}
