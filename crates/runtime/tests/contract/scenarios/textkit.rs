@@ -2,7 +2,7 @@
 //! failed init, the agent-channel API handle, and external checkers in the gate.
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -10,13 +10,12 @@ use ata_host::MANIFEST_FILE;
 use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource};
 use ata_types::{
     api::{ErrorCode, ProposeContractRequest, RecordRequest, StatusRequest, UnitStatus},
-    compare::Status,
     json::{canonical_json, digest, parse_strict, serde_json::json},
     sides::TargetSide as _,
 };
 
 use crate::{
-    CHECKER_SCRIPT_OK, Fixture, TARGET, TOOL, approve_policy, copy_files, install_checker_fixture,
+    CHECKER_SCRIPT_OK, Fixture, TARGET, TOOL, approve_policy, install_checker_fixture,
     target_checker_pin, unit,
 };
 
@@ -43,6 +42,12 @@ fn textkit_tool_refuses_go_and_gates_python_target() {
 #[cfg(target_os = "linux")]
 #[test]
 fn textkit_tool_binds_an_available_native_target() {
+    use std::env;
+
+    use ata_types::compare::Status;
+
+    use crate::copy_files;
+
     const NATIVE_FILES: [&str; 2] = ["__init__.py", "_native.abi3.so"];
 
     // A locally built PyO3 `textkit_rs` package (rust-anything 47d5302's target implementation); CI has none.

@@ -4,7 +4,7 @@
 //! baseline is a demonstrated limit.
 
 use std::{
-    env, fs,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -324,7 +324,7 @@ fn built_in_runner_checks_the_driver_negotiation() {
 #[cfg(unix)]
 #[test]
 fn drivers_resolve_commands_on_the_effective_path() {
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::{env, os::unix::fs::PermissionsExt as _};
     const SOURCE: &str = "python";
     let fixture = Fixture::new("target");
     let host_path = env::var("PATH").unwrap();
