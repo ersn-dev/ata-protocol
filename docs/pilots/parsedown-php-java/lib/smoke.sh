@@ -66,7 +66,7 @@ cmd_smoke() {
 
   log "== budget, stall and process-tree handling (stand-in omp)"
   local fake="$PILOT_DIR/lib/fake-omp.sh" sd; sd=$(mktemp -d); echo "p" > "$sd/p.txt"
-  mkdir -p "$sd/m1" "$sd/m2"
+  mkdir -p "$sd/m1" "$sd/m2" "$sd/m3"
   sr "$IMG_ARM1" -v "$fake:/usr/local/bin/omp:ro" -v "$sd/m1:/meta" -v "$sd/p.txt:/p.txt:ro" \
     -e PILOT_MODEL=x -e PILOT_EFFORT=x -e PILOT_STEP=smoke -e FAKE_BEHAVIOR=hang -- \
     bash -c 'pilot-omp 6 600 /p.txt; if kill -0 "$(cat /meta/child.pid)" 2>/dev/null; then echo ALIVE > /meta/after.txt; else echo DEAD > /meta/after.txt; fi' >/dev/null 2>&1
@@ -74,6 +74,9 @@ cmd_smoke() {
   sr "$IMG_ARM1" -v "$fake:/usr/local/bin/omp:ro" -v "$sd/m2:/meta" -v "$sd/p.txt:/p.txt:ro" \
     -e PILOT_MODEL=x -e PILOT_EFFORT=x -e PILOT_STEP=smoke -e FAKE_BEHAVIOR=stall -- pilot-omp 120 6 /p.txt >/dev/null 2>&1
   chkx "no-output stall is detected and recorded as stalled" "[ \"\$(jq -r .stalled $sd/m2/timing.json)\" = true ] && [ \"\$(jq -r .timed_out $sd/m2/timing.json)\" = false ]"
+  sr "$IMG_ARM1" -v "$fake:/usr/local/bin/omp:ro" -v "$sd/m3:/meta" -v "$sd/p.txt:/p.txt:ro" \
+    -e PILOT_MODEL=x -e PILOT_EFFORT=x -e PILOT_STEP=smoke -e FAKE_BEHAVIOR=hang_ignore_term -- pilot-omp 4 600 /p.txt >/dev/null 2>&1
+  chkx "a timeout that needs the KILL escalation is still recorded as timed out" "[ \"\$(jq -r .exit_code $sd/m3/timing.json)\" = 137 ] && [ \"\$(jq -r .timed_out $sd/m3/timing.json)\" = true ]"
   [ "$(step2_budget 2400 100.4)" = 2299 ] && [ "$(step2_budget 2400 2400.3)" = exhausted ] && [ "$(step2_budget 2400 2400)" = exhausted ] \
     && [ "$(step2_budget 2400 2399.5)" = exhausted ] && ok "step2_budget arithmetic" || bad "step2_budget arithmetic"
   rm -rf "$sd"

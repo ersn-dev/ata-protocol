@@ -1,10 +1,11 @@
 #!/bin/bash
 # Stand-in for `omp`, used ONLY by `run.sh --smoke` (mounted over /usr/local/bin/omp) to exercise the
 # runner's budget, stall, process-tree, mount and blinding paths without a model call.
-# Behavior: FAKE_BEHAVIOR=hang|stall|slow overrides; otherwise per-step (PILOT_STEP).
+# Behavior: FAKE_BEHAVIOR=hang|hang_ignore_term|stall|slow overrides; otherwise per-step (PILOT_STEP).
 echo '{"type":"fake_event","step":"'"$PILOT_STEP"'"}'
 case "${FAKE_BEHAVIOR:-}" in
   hang)  sleep 1000 & echo $! > /meta/child.pid; sleep 1000; exit 0 ;;
+  hang_ignore_term) trap '' TERM; sleep 1000; exit 0 ;;
   stall) sleep 1000; exit 0 ;;
   slow)  sleep "${FAKE_SECS:-30}"; exit 0 ;;
 esac

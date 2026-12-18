@@ -28,7 +28,12 @@ while kill -0 "$pid" 2>/dev/null; do
 done
 wait "$pid"; rc=$?
 end=$(date +%s.%N)
-timed_out=false; [ "$rc" = 124 ] && timed_out=true
+# timeout exits 124 after TERM, but 137 when omp ignored TERM and the -k KILL hit the process group.
+# A 137 before the budget ran out is an outside kill (OOM, stall watchdog), not a timeout.
+timed_out=false
+if [ "$rc" = 124 ]; then timed_out=true
+elif [ "$rc" = 137 ] && [ "$stalled" = 0 ] && awk -v s="$start" -v e="$end" -v t="$T" 'BEGIN { exit !(e - s >= t) }'; then timed_out=true
+fi
 jq -n --argjson rc "$rc" --argjson stalled "$stalled" --argjson timed_out "$timed_out" \
   --arg t0 "$start" --arg t1 "$end" --argjson budget "$T" \
   '{exit_code:$rc, stalled:($stalled==1), timed_out:$timed_out, budget_secs:$budget,
