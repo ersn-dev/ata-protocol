@@ -22,3 +22,9 @@ out the next commit. Commit `Cargo.lock` together with the change that adds or a
 dependency or workspace crate. Commits with `scripts/check.py` must pass with `--locked`.
 When bisecting commits that predate that script, use their historical checks without
 `--locked`; do not rewrite the commits or move the evidence tags to repair their lockfiles.
+
+**Platform-specific process code went untested on macOS and Windows.** CI runs only `core`
+there, which runs the host's contract tests filtered by `CORE_FILTERED` in `scripts/check.py`.
+A `ProcessTree` bug (Darwin's `killpg` returns `EPERM` for a group holding only the exited
+direct child) surfaced only once the `prerequisite::` tests joined that filter. Add every test
+module that spawns processes or resolves executables to `CORE_FILTERED`.
