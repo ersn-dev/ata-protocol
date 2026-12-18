@@ -38,8 +38,8 @@ use ata_types::{
     policy::{ToolCheckerSpec, ToolPolicyDefaults},
     scenario::{ExecutionReply, Scenario},
     sides::{
-        CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, OriginalSide, Recording,
-        SideError, SideIdentity, TargetSide,
+        CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, OriginalSide,
+        PrerequisiteResult, Recording, SideError, SideIdentity, TargetSide,
     },
     state::{StagedObject, ToolSnapshot},
 };
@@ -306,10 +306,13 @@ impl OriginalSide for ToolOriginal {
             .collect()
     }
 
-    fn required_commands(&mut self, source: &str) -> Result<BTreeMap<String, String>, SideError> {
+    fn required_commands(
+        &mut self,
+        source: &str,
+    ) -> Result<BTreeMap<String, PrerequisiteResult>, SideError> {
         self.check(source).map_err(failure)?;
         self.checked(source)
-            .map(|checked| checked.stdout.clone())
+            .map(|checked| checked.results.clone())
             .map_err(failure)
     }
 
@@ -504,9 +507,9 @@ impl TargetSide for ToolTarget {
             .map_err(failure)
     }
 
-    fn required_commands(&mut self) -> Result<BTreeMap<String, String>, SideError> {
+    fn required_commands(&mut self) -> Result<BTreeMap<String, PrerequisiteResult>, SideError> {
         self.checked()
-            .map(|checked| checked.stdout.clone())
+            .map(|checked| checked.results.clone())
             .map_err(failure)
     }
 }

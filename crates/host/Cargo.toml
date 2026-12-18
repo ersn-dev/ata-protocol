@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 ata-types = { path = "../types" }
 getrandom = "0.4"
+regex = "1.9"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }

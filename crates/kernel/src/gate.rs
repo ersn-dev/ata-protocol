@@ -254,11 +254,11 @@ impl Kernel {
                     attempt.checks.baseline_reproduction = "pass";
                 } else {
                     // Bind the same original inputs; only approved exclusions relax observation equality.
-                    let mut sets = match self.record_original(
+                    let (mut sets, prerequisites) = match self.record_original(
                         vec![discovered.clone()],
                         Some(&mut attempt.original_observations),
                     ) {
-                        Ok(sets) => sets,
+                        Ok(recorded) => recorded,
                         Err(err) => {
                             attempt.checks.baseline_reproduction = "fail";
                             return attempt.reason(err.to_string());
@@ -280,9 +280,9 @@ impl Kernel {
                         return attempt
                             .reason("original recording does not reproduce the baseline");
                     }
-                    if let Some(reason) = crate::reproduce::prerequisite_drift(
+                    if let Some(reason) = ata_types::sides::prerequisite_drift(
                         &baseline.required_commands,
-                        &original.required_commands,
+                        &prerequisites[&discovered.source],
                     ) {
                         attempt.checks.baseline_reproduction = "fail";
                         return attempt.reason(reason);
@@ -439,7 +439,10 @@ impl Kernel {
             .required_commands()
             .map_err(|err| side_failure("target.required_commands", err))
             .and_then(|results| {
-                attempt.required_commands = results;
+                attempt.required_commands = results
+                    .into_iter()
+                    .map(|(name, result)| (name, result.stdout))
+                    .collect();
                 self.target
                     .prepare(unit.to_owned())
                     .map_err(|err| side_failure("target.prepare", err))

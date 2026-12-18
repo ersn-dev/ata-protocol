@@ -130,7 +130,7 @@ impl KernelApi for Kernel {
         let candidates = if run.is_empty() {
             Vec::new()
         } else {
-            self.record_original(run.clone(), None)?
+            self.record_original(run.clone(), None)?.0
         };
         let mut fresh: BTreeMap<String, BaselineSet> =
             run.into_iter().map(|u| u.id).zip(candidates).collect();

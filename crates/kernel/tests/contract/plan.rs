@@ -1026,7 +1026,15 @@ fn record_binds_source_prerequisite_stdout_into_the_baseline_digest() {
         let mut h = Harness::new();
         *h.original_prerequisites.borrow_mut() = prerequisites
             .iter()
-            .map(|(name, stdout)| ((*name).to_owned(), (*stdout).to_owned()))
+            .map(|(name, stdout)| {
+                (
+                    (*name).to_owned(),
+                    ata_types::sides::PrerequisiteResult {
+                        stdout: (*stdout).to_owned(),
+                        ruled: false,
+                    },
+                )
+            })
             .collect();
         let digest = h.record().recorded.remove(0).baseline_digest;
         let text = h.store.0.borrow().objects[&digest].clone();

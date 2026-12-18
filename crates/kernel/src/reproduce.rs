@@ -10,7 +10,7 @@ use ata_types::contract::Contract;
 use ata_types::json::{digest, is_digest};
 use ata_types::scenario::{ExecutionReply, Scenario};
 use ata_types::sealed::{BaselineKind, SealedEntry};
-use ata_types::sides::{DiscoveredUnit, Recording};
+use ata_types::sides::{DiscoveredUnit, PrerequisiteResult, Recording, prerequisite_drift};
 use ata_types::state::{Event, ReproduceEvent, Session, StagedObject, verification_context};
 
 use crate::context::Context;
@@ -37,6 +37,9 @@ pub(crate) struct ReplayOutcome {
     pub(crate) visible_report: CompareReport,
     pub(crate) hidden_report: Option<CompareReport>,
 }
+
+/// Each recorded source's prerequisite results, as the original side just checked them.
+pub(crate) type SourcePrerequisites = BTreeMap<String, BTreeMap<String, PrerequisiteResult>>;
 
 impl Kernel {
     /// Reproduce a unit's baseline on the original side and append a signed `reproduce` event.
@@ -99,7 +102,7 @@ impl Kernel {
             ));
         }
         let mut original_observations_text: Option<String> = None;
-        let mut sets = self.record_original(
+        let (mut sets, prerequisites) = self.record_original(
             vec![discovered.clone()],
             Some(&mut original_observations_text),
         )?;
@@ -117,7 +120,8 @@ impl Kernel {
                 "original recording does not reproduce the baseline",
             ));
         }
-        if let Some(reason) = prerequisite_drift(&b0.required_commands, &original.required_commands)
+        if let Some(reason) =
+            prerequisite_drift(&b0.required_commands, &prerequisites[&discovered.source])
         {
             return Err(error(ErrorCode::SideFailure, reason));
         }
@@ -353,7 +357,7 @@ impl Kernel {
         &mut self,
         units: Vec<DiscoveredUnit>,
         mut replay_records: Option<&mut Option<String>>,
-    ) -> Result<Vec<BaselineSet>, ApiError> {
+    ) -> Result<(Vec<BaselineSet>, SourcePrerequisites), ApiError> {
         let expected = units.clone();
         let recordings = self
             .original
@@ -365,7 +369,7 @@ impl Kernel {
                 "original.record did not return one recording per unit",
             ));
         }
-        let mut prerequisites: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        let mut prerequisites = SourcePrerequisites::new();
         for recording in &recordings {
             if !prerequisites.contains_key(&recording.source) {
                 let results = self
@@ -375,7 +379,7 @@ impl Kernel {
                 prerequisites.insert(recording.source.clone(), results);
             }
         }
-        recordings
+        let sets = recordings
             .into_iter()
             .zip(expected)
             .map(|(recording, expected_unit)| {
@@ -434,7 +438,10 @@ impl Kernel {
                     *scenario = canonical;
                 }
                 self.check_observations(&scenarios)?;
-                let required_commands = prerequisites[&expected_unit.source].clone();
+                let required_commands = prerequisites[&expected_unit.source]
+                    .iter()
+                    .map(|(name, result)| (name.clone(), result.stdout.clone()))
+                    .collect();
                 plan::build_baseline(
                     expected_unit.id,
                     expected_unit.source,
@@ -445,7 +452,8 @@ impl Kernel {
                 )
                 .map_err(|err| error(ErrorCode::SideFailure, err))
             })
-            .collect()
+            .collect::<Result<_, _>>()?;
+        Ok((sets, prerequisites))
     }
 
     pub(crate) fn check_observations(
@@ -565,30 +573,4 @@ impl Kernel {
             }
         }
     }
-}
-
-/// Why a reproduction's source prerequisite results differ from the ones the baseline set
-/// records, naming each differing prerequisite; `None` when they agree.
-pub(crate) fn prerequisite_drift(
-    recorded: &BTreeMap<String, String>,
-    current: &BTreeMap<String, String>,
-) -> Option<String> {
-    let mut reasons = Vec::new();
-    for (name, stdout) in recorded {
-        match current.get(name) {
-            Some(now) if now == stdout => {}
-            Some(_) => reasons.push(format!(
-                "source prerequisite {name:?} printed other stdout than the baseline records"
-            )),
-            None => reasons.push(format!(
-                "source prerequisite {name:?} recorded in the baseline was not checked"
-            )),
-        }
-    }
-    for name in current.keys().filter(|name| !recorded.contains_key(*name)) {
-        reasons.push(format!(
-            "source prerequisite {name:?} is not recorded in the baseline"
-        ));
-    }
-    (!reasons.is_empty()).then(|| reasons.join("; "))
 }
