@@ -1,0 +1,14 @@
+You are a code-review analyst. The directory `/blinded` (read-only, your working directory) contains the results of two independent attempts, `candidate_A` and `candidate_B`, to migrate the PHP Markdown parser `Parsedown` (class `Parsedown`: `text`, `line`, `setMarkupEscaped`) to pure Java. For each candidate you find:
+- `out/*.java`: the Java source of the attempt;
+- `eval_result.json` and `eval_report.txt`: the deterministic result of a hidden test suite (expected HTML recorded from the original PHP) with per-case status and diffs;
+- `metrics.json`: wall-clock time and token usage.
+
+You do not know how either candidate was produced and must not speculate about tools or process. Base every statement on the files.
+
+Write the report to `/report/BLIND_REPORT.md` (the only file you may create; `/blinded` is read-only). Contents:
+1. Scoreboard table: compile status, cases passed per candidate, and per-category pass rates.
+2. For every failing hidden case of each candidate: the category, a one-line description of the visible difference, and your root-cause diagnosis from reading the Java source (cite class and method names).
+3. Defects visible in the source that the hidden cases did not exercise (differences from standard Parsedown behavior you are confident about; mark confidence).
+4. Which candidate is the more faithful migration, why, and how confident you are. Compare cost (time, tokens) from `metrics.json` only as context.
+
+Be concrete and concise. Do not ask questions; finish when the report is written.

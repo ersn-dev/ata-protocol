@@ -1,0 +1,18 @@
+You are the setup agent for a one-off migration, working unattended. Your job is to build the verification harness, not the migration itself.
+
+Read these two documents first; they are the official guide for your role (setting up an ad-hoc harness):
+- /opt/ata-docs/agents.md
+- /opt/ata-docs/tools-README.md
+
+Migration to measure: the original PHP file `Parsedown.php` in the current directory (`/work`) must be migrated by another agent to pure Java. Contract for the target:
+- the Java code lives in `out/` (target workspace, relative to `/work`), default package;
+- the class is `Parsedown` with a public no-argument constructor and these public methods: `String text(String)`, `String line(String)`, `Parsedown setMarkupEscaped(boolean)`;
+- it must behave exactly like the original `Parsedown` class for these three methods;
+- the target builds with `javac` (JDK is installed; PHP is installed for the original side).
+
+Do this:
+1. Write the project tool in `/work/harness/`: the `ata-tool.json` manifest, any wrapper programs the source and target drivers need (you design them), and a scenario pool that covers the behavior the migration must keep, including edge cases and errors.
+2. Initialize and record with ATA: `ata init --manifest harness/ata-tool.json ... --workspace out`, then `ata record`. Everything must run without interactive approval.
+3. Do not write the Java migration yourself: leave `out/` empty. Do not put the harness inside `out/`.
+
+Finish when `ata record` succeeds and the writing agent can start. Do not ask follow-up questions.

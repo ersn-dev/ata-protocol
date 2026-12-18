@@ -1,0 +1,3 @@
+# Raw agent logs, the A/B mapping and per-run work trees never leave the machine.
+results/private/
+results/tmp/

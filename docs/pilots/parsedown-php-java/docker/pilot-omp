@@ -1,0 +1,37 @@
+#!/bin/bash
+# pilot-omp <timeout_secs> <stall_secs> <prompt_file> [extra omp args...]
+# Runs one headless omp session under a hard wall-clock cap, with a no-output stall watchdog.
+# Writes /meta/omp.jsonl (event stream), /meta/omp.stderr and /meta/timing.json.
+set -uo pipefail
+T=$1; STALL=$2; PROMPT=$3; shift 3
+META=/meta
+mkdir -p "$META"
+: > "$META/omp.jsonl"; : > "$META/omp.stderr"
+start=$(date +%s.%N)
+set -m
+timeout -k 10 "$T" omp -p --mode json --no-title --no-session --offline \
+  --approval-mode yolo --model "$PILOT_MODEL" --thinking "$PILOT_EFFORT" \
+  "$@" "$(cat "$PROMPT")" </dev/null >"$META/omp.jsonl" 2>"$META/omp.stderr" &
+pid=$!
+last=$(date +%s); lastsize=0; stalled=0
+while kill -0 "$pid" 2>/dev/null; do
+  sleep 2
+  sz=$(( $(stat -c %s "$META/omp.jsonl") + $(stat -c %s "$META/omp.stderr") ))
+  now=$(date +%s)
+  if [ "$sz" != "$lastsize" ]; then
+    lastsize=$sz; last=$now
+  elif [ $((now - last)) -ge "$STALL" ]; then
+    stalled=1
+    kill -TERM -- "-$pid" 2>/dev/null; sleep 5; kill -KILL -- "-$pid" 2>/dev/null
+    break
+  fi
+done
+wait "$pid"; rc=$?
+end=$(date +%s.%N)
+timed_out=false; [ "$rc" = 124 ] && timed_out=true
+jq -n --argjson rc "$rc" --argjson stalled "$stalled" --argjson timed_out "$timed_out" \
+  --arg t0 "$start" --arg t1 "$end" --argjson budget "$T" \
+  '{exit_code:$rc, stalled:($stalled==1), timed_out:$timed_out, budget_secs:$budget,
+    start:($t0|tonumber), "end":($t1|tonumber), duration_secs:((($t1|tonumber)-($t0|tonumber))*1000|round/1000)}' \
+  > "$META/timing.json"
+exit 0
