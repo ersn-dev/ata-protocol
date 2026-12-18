@@ -263,7 +263,7 @@ A tool cannot approve a contract, mark a unit verified, or override a mismatch.
   `required_commands` and the stdout their checks printed, its files and inputs, `original_files`,
   the scenario pool, and the host identity when the original driver is a host command. A change
   there—or changing the unit's source—makes the baseline stale, and a source check printing other
-  stdout fails baseline reproduction.
+  stdout fails baseline reproduction unless its entry declares a `version` or `pattern` rule.
 - **Target evidence** binds the canonical manifest, every `files` and `lock_files` entry, the
   prepared artifacts, `target-artifact`, and `host` when any command is an `ata` host command; the
   gate report records the stdout of the target's `required_commands` checks.
