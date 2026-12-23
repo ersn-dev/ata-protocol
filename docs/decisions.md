@@ -26,7 +26,7 @@ Append-only decision log for ATA.
 | [ADR-014](#adr-014) | Pair-specific knowledge lives in optional hint packs | Superseded by ADR-025 | [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-015](#adr-015) | Canonical value encoding in JSON | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-016](#adr-016) | Scenarios, observations and pool provenance | Accepted | [data-model.md](spec/data-model.md) |
-| [ADR-017](#adr-017) | Optional neutral interface description | Accepted | [data-model.md](spec/data-model.md) |
+| [ADR-017](#adr-017) | Optional neutral interface description | Withdrawn by #159 | [data-model.md](spec/data-model.md) |
 | [ADR-018](#adr-018) | Tool manifests, operations and driver protocol | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-019](#adr-019) | Repository state and decision trust | Accepted | [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-020](#adr-020) | Compare observations under a migration contract | Accepted | [verification.md](spec/verification.md) |
@@ -69,10 +69,12 @@ Originally separated source, target, and bridge roles as the integration unit to
 Values are `null`, `bool`, `int`, `float`, `string`, `bytes`, `list`, and `map`, plus `$x-<name>` tagged extensions whose valid payloads the kernel preserves without knowing their native meaning. Rejects lossy simplifications like a single "number" type so distinctions such as `3` vs `3.0` are never erased.
 
 ### <a id="adr-005"></a>ADR-005: Observations store what happened, not native representation
-- **Status:** Accepted (revised 2026-12-06)
+- **Status:** Accepted (revised 2026-12-06, 2026-12-23)
 - **Spec:** [data-model.md](spec/data-model.md)
 
 Observations store canonical values while native representation constraints (integer widths, float precision, pointer/length pairs) stay with the tool or in an optional IDL. Keeping representation details out of observations keeps recorded evidence portable across targets.
+
+Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159)): ATA no longer defines an IDL ([ADR-017](#adr-017) is withdrawn); native representation constraints stay with the tool.
 
 ### <a id="adr-006"></a>ADR-006: Authoritative comparison in the kernel, execution outside it
 - **Status:** Accepted (revised 2026-12-06)
@@ -145,10 +147,12 @@ Revised 2026-12-11 ([#86](https://github.com/ersn-dev/ata-protocol/issues/86), [
 Revised 2026-12-13 ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)): `stderr` (`$bytes`), `exit_code` (`int`) and `files` (a `$map` from declared relative path to `$bytes`) become standard observation components next to `stdout`, and the normative command observation profile (`data-model.md` §2.7) defines how a driver runs a program per step: `run` steps whose input is `args` with optional `stdin` and `env`; the program, its environment, declared output files and a per-step timeout as driver slots; each scenario in a fresh run directory shared by its steps; an environment holding only the configured and step variables; a declared file that does not exist omitted from `files`; and a timeout or a program ended without an exit status as a scenario failure. The shipped command driver depends on these names, so they are first-class rather than `x-`. Rejects an `x-` prefix (a key the shipped workflow depends on cannot stay experimental), reporting the exit status inside `result` (a process exit is neither a return value nor a raised error, and `result` would need a second meaning), inheriting the driver's environment (observations would depend on the machine), a declared working directory (scenarios would share and leak state through it), and a `null` entry for a missing file (it would add a second value type to `files`).
 
 ### <a id="adr-017"></a>ADR-017: Optional neutral interface description
-- **Status:** Accepted
+- **Status:** Withdrawn by #159
 - **Spec:** [data-model.md](spec/data-model.md)
 
 Defines an optional canonical JSON IDL (`urn:ata-protocol:schema:idl:0`) for function parameter/return types and representation constraints, while keeping discovery, execution, and verification functional without an IDL. Rejects mandatory IDLs, trace-inferred signatures, and embedding representation widths in scenario values so non-function domains stay supported and signature metadata stays outside verification authority.
+
+Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159)): withdrawn. The IDL format, its schema, reader and vectors are removed: nothing but its own tests used it, and tools can bind their own interface files as ordinary artifacts.
 
 ### <a id="adr-018"></a>ADR-018: Tool manifests, operations and driver protocol
 - **Status:** Accepted (revised 2026-12-07, 2026-12-13)

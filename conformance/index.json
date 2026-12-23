@@ -3,7 +3,6 @@
   "families": [
     {"path": "value/cases.json", "class": "normative", "adrs": ["ADR-015"], "schema": "schemas/value.schema.json"},
     {"path": "digest/cases.json", "class": "normative", "adrs": ["ADR-015", "ADR-016", "ADR-019", "ADR-020"]},
-    {"path": "idl/cases.json", "class": "normative", "adrs": ["ADR-017"], "schema": "schemas/idl.schema.json"},
     {"path": "selector/cases.json", "class": "normative", "adrs": ["ADR-020"]},
     {"path": "compare/cases.json", "class": "normative", "adrs": ["ADR-020"]},
     {"path": "state/cases.json", "class": "normative", "adrs": ["ADR-019", "ADR-021"]},

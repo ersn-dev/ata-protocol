@@ -41,7 +41,7 @@
         "scenario": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"},
         "path": {
           "type": "string",
-          "description": "First filter only. Parsed as a point path (data-model §4.3) before a rule is resolved.",
+          "description": "First filter only. Parsed as a point path (data-model §3.3) before a rule is resolved.",
           "pattern": "^[a-z0-9][a-z0-9._-]*:\\$[^\\r\\n]*(?![\\s\\S])"
         }
       },

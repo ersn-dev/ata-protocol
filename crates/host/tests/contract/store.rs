@@ -92,7 +92,7 @@ fn a_modified_digest_named_object_is_not_read_or_overwritten() {
     let ws = Workspace::new();
     ws.init();
     let mut tx = ws.store().lock().unwrap();
-    let text = "canonical IDL";
+    let text = "canonical object";
     let expected = digest(text);
     tx.commit(publish(text), vec![staged(text)]).unwrap();
     let path = ws.path(&format!("objects/{}", &expected[7..]));

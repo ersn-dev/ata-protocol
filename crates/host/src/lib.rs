@@ -82,8 +82,8 @@ pub fn host_identity_digest() -> Result<String, String> {
 /// the body), launches the manifest's driver for the side and executes the selection with the
 /// driver's declared shape: `batch` (one `execute`) or `sequence` (`begin` and one `step` per
 /// step, ADR-018). Either way the host receives point-keyed observations and scenario
-/// failures; the kernel never sees steps or the execution shape. No IDL is synthesized:
-/// discovery returns the tool's opaque unit ids.
+/// failures; the kernel never sees steps or the execution shape. Discovery returns the
+/// tool's opaque unit ids.
 ///
 /// A manifest declares one source and named targets; a tool binds to one target at load,
 /// whose section (`prepare`, `driver`, `checkers`, own `files` and `lock_files`) joins the

@@ -28,7 +28,7 @@ This specification defines cooperative scenario management, authoritative kernel
 
 ### 2.1 Scenarios, Translators, and Baseline Kinds
 
-- A scenario consists of steps (opaque actions interpreted by drivers) and named observation points; a single function call is a one-step scenario. An interface description (IDL, ADR-017) is optional.
+- A scenario consists of steps (opaque actions interpreted by drivers) and named observation points; a single function call is a one-step scenario.
 - When platforms realize the same behavior with different step sequences, scenarios may be written at a behavior level and expanded by each side's driver via a translator configured in its `slots`. Translators are evidence-affecting code: their identities and files must be bound to the verdict ([Tool Protocol](tool-protocol.md)).
 - **Baseline kinds:**
   - `reproduced`: recorded from re-executable scenario inputs on the original.
@@ -66,7 +66,7 @@ The kernel validates the exact same JSON migration contract document at proposal
 ### 3.3 Pairing and Completeness Semantics
 
 - The kernel's frozen plan supplies the expected `(scenario_id, point)` pairs and their declared components.
-- Compare usable target observations at those pairs — never records paired by arrival order, execution step index, or IDL parameter.
+- Compare usable target observations at those pairs — never records paired by arrival order or execution step index.
 - **Missing vs. not-run:**
   - `not-run`: no valid runner reply covered the point's scenario (not assigned, arm not reached, or runner invocation failed).
   - `missing`: the scenario was assigned to an invocation that returned a valid reply, but that reply contains no usable record for the point — including every point of a scenario omitted from the reply or reported in `failures`.

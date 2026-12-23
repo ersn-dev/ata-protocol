@@ -3,7 +3,6 @@
 
 mod digest;
 mod formats;
-mod idl;
 mod policy;
 mod selector;
 mod value;

@@ -162,7 +162,7 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
 
 | Operation | Requirement | Success Payload (`ok`) and Semantics |
 | --- | --- | --- |
-| `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. Each entry is `{"id": "<unit>", "source": "<source>"}` naming a declared source in `sources`, or a bare string `<unit>` only when the manifest declares exactly one source. An IDL is a separate optional tool artifact (ADR-017). |
+| `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. Each entry is `{"id": "<unit>", "source": "<source>"}` naming a declared source in `sources`, or a bare string `<unit>` only when the manifest declares exactly one source. |
 | `prepare` | Required, per target | `{"artifacts":{...}}` mapping binding names to paths relative to `session.workspace`. Must name every prepared output used for execution or evidence; the map may be empty when the target runs in place and nothing is prepared, and then target evidence binds no workspace file. Optional `target_artifact` designates a key from `artifacts` for the target executable or native artifact. The host resolves paths within the workspace and binds the files before use. |
 | `context` | Optional | A contribution to the ATA agent context envelope in the contribution shape below. |
 

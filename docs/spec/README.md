@@ -7,7 +7,7 @@ The ATA Open Specification defines an open, language-neutral standard for code m
 | Document | Description | Status |
 | --- | --- | --- |
 | [architecture.md](architecture.md) | Product scope, responsibilities, and architectural invariants | Accepted |
-| [data-model.md](data-model.md) | Canonical value model, encoding, scenarios, observations, optional IDL, and migration contracts | Accepted |
+| [data-model.md](data-model.md) | Canonical value model, encoding, scenarios, observations, and migration contracts | Accepted |
 | [tool-protocol.md](tool-protocol.md) | Tool manifests, operations, runner–driver JSON-RPC protocol, and agent context envelope | Accepted |
 | [state-and-trust.md](state-and-trust.md) | Project state, HMAC history, and decision trust boundary | Accepted |
 | [verification.md](verification.md) | Comparison semantics, verification gate, gate policy, evidence items, hidden partition, sealed scenarios, copy scan, independence reporting, confidence, kernel API, and cooperative scenarios | Accepted |
@@ -33,7 +33,7 @@ The ATA Open Specification defines an open, language-neutral standard for code m
 - **baseline**: the observations of the original side that the target is compared against. See [Baseline Publication and Baseline-Free Eligibility](state-and-trust.md#5-baseline-publication-and-baseline-free-eligibility-adr-019).
 - **compare**: the non-authoritative comparison run. See [Comparison Under a Migration Contract](verification.md#3-comparison-under-a-migration-contract-adr-020).
 - **gate**: the only path to `verified`. See [Verification Gate Over Bound Evidence](verification.md#4-verification-gate-over-bound-evidence-adr-021).
-- **migration contract**: the user-approved statement of what must stay equal and what may differ between sides. See [Migration Contracts & Path Selectors](data-model.md#4-migration-contracts--path-selectors-adr-027-adr-020).
+- **migration contract**: the user-approved statement of what must stay equal and what may differ between sides. See [Migration Contracts & Path Selectors](data-model.md#3-migration-contracts--path-selectors-adr-027-adr-020).
 - **gate policy**: the approved document that sets what the gate requires. See [Gate Policy Document and Approval](verification.md#61-gate-policy-document-and-approval-set-policy).
 - **hidden scenarios**: the kernel-private partition of scenarios, hidden from the agent. See [Hidden Partition and Independence Reporting](verification.md#62-hidden-partition-and-independence-reporting).
 - **evidence item**: a unit of bound evidence that the gate consumes. See [Evidence Items and Configured Checks](verification.md#63-evidence-items-and-configured-checks).

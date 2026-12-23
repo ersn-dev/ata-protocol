@@ -1097,7 +1097,9 @@ mod tests {
                 0
             );
         }
-        let line = tx.commit(publish("idl"), vec![staged("idl")]).unwrap();
+        let line = tx
+            .commit(publish("object"), vec![staged("object")])
+            .unwrap();
         let pinned = fs::read_to_string(&local.head).unwrap();
         assert_eq!(pinned, line.head().to_canonical());
         match ws.store().lock() {

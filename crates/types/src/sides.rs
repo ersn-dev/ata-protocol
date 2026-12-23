@@ -216,7 +216,7 @@ pub trait OriginalSide {
     /// The original side's identity for a specific declared source.
     fn identity_for(&self, source: &str) -> SideIdentity;
 
-    /// Distinct opaque unit ids and their sources for the pinned session; no interface description.
+    /// Distinct opaque unit ids and their sources for the pinned session.
     fn discover(&mut self) -> Result<Vec<DiscoveredUnit>, SideError>;
     /// The original revision of one unit on its source.
     fn revision(&mut self, unit: String, source: String) -> Result<String, SideError>;

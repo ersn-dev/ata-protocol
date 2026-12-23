@@ -345,7 +345,7 @@ The full development checks also need Python, Go and Node.js: `python3 scripts/c
 
 | Crate | Role |
 |---|---|
-| `types` | Shared data contract: values, IDL, scenarios, baselines, contracts, policy, state, the session log (`log`) and API types. No business logic. |
+| `types` | Shared data contract: values, scenarios, baselines, contracts, policy, state, the session log (`log`) and API types. No business logic. |
 | `kernel` | Pure decision core: plan, gate, reproduce, built-in comparison, ledger, confidence, review and the agent channel. No I/O. |
 | `host` | Tool host: manifest, snapshot lock, checkers (`checker`), the runner-side driver session, subprocess and host commands, operations, copy scan, fuzzer and the filesystem state store (`store`). |
 | `drivers` | The drivers shipped in `ata` (`ata driver command`, `ata driver http-sequence`) and their shared JSON-RPC framing. |
@@ -364,7 +364,7 @@ Each crate is a shallow tree: at most one folder level below `src/`, `tests/cont
 
 ```text
 crates/
-  types/    src/{lib,value,json,idl,sides,scenario,baseline,contract,policy,compare,
+  types/    src/{lib,value,json,sides,scenario,baseline,contract,policy,compare,
                  confidence,sealed,state,log,api}.rs
   kernel/   src/{lib,api,reproduce,compare,plan,gate,ledger,confidence,context,review,agent}.rs
             src/gate/{attempt,sealed,replay}.rs
