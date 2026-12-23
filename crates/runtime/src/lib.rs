@@ -6,6 +6,7 @@
 //! - `workspace`: target workspace resolution, gate isolation (`--env local|separate`), copy scan.
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
 //! - `context`: agent context envelope construction and tool-contribution merging.
+//! - `diff`: `ata diff OLD NEW`, comparing two programs on given inputs without a session.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
 
 use std::path::{Path, PathBuf};
@@ -51,6 +52,7 @@ fn storage_failure(message: String) -> ApiError {
 }
 
 pub mod context;
+pub mod diff;
 mod open;
 pub mod response;
 mod seal;

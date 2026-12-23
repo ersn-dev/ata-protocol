@@ -51,7 +51,7 @@ pub struct ProcessTree {
 
 /// Variables the host removes from every child environment, so no child learns the local
 /// authority location (state and trust).
-pub(crate) const STRIPPED_ENV: [&str; 2] = ["ATA_AUTHORITY_DIR", "XDG_DATA_HOME"];
+pub const STRIPPED_ENV: [&str; 2] = ["ATA_AUTHORITY_DIR", "XDG_DATA_HOME"];
 
 impl ProcessTree {
     /// Spawn `command` as the root of a new process tree.

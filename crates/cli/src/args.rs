@@ -1,10 +1,13 @@
 //! Clap definitions of every `ata` subcommand, flag and long-help text.
 
-use std::path::PathBuf;
+use std::{num::NonZeroU32, path::PathBuf};
 
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 
 const ATA_HELP: &str = "\
+Without setup:
+  ata diff \"python3 old.py\" \"node new.js\" --samples DIR
+
 Workflow:
   ata init --tool TOOL [--target TARGET] --workspace DIR
   ata record            discover units (if needed) and record baselines
@@ -26,6 +29,7 @@ Setup & Recording:
   seal        Generate and seal additional fuzzed scenarios
 
 Verification:
+  diff        Run two programs on the same inputs and show where they differ
   compare     Build and compare target with baseline (diagnostic)
   reproduce   Reproduce a baseline on the original side
   gate        Reproduce baseline and attest verification checks
@@ -53,6 +57,24 @@ Advanced:
       --authority <AUTHORITY>  Local authority directory outside `.ata/` (overrides `ATA_AUTHORITY_DIR`)
 
 {after-help}";
+
+pub(crate) const DIFF_HELP: &str = "\
+Example:
+  ata diff \"python3 old.py\" \"node new.js\" --samples tests/fixtures/
+
+OLD and NEW are commands. They run directly, without a shell, in the project
+folder. Quotes keep a word together. They get your environment, except
+XDG_DATA_HOME and ATA_AUTHORITY_DIR, which ATA removes. Files the programs
+write are not compared and stay where they are, so each program can see the
+files the other left.
+
+--samples gives every file in the folder and its subfolders on stdin.
+--inputs reads one JSON object per line; - reads the lines from stdin:
+  {\"args\": [\"--sum\", \"1\", \"2\"]}
+  {\"args\": [], \"stdin\": \"text\\n\", \"env\": {\"LANG\": \"C\"}}
+
+stdout, stderr and the exit code are compared exactly.
+Exit codes: 0 no difference found, 1 difference found, 2 could not check.";
 
 pub(crate) const DISCOVER_HELP: &str = "\
 Manifest usage:
@@ -216,6 +238,24 @@ pub(crate) enum Command {
     Show {
         #[command(subcommand)]
         target: ShowCommand,
+    },
+    /// Run two programs on the same inputs and show where they differ. Needs no setup.
+    #[command(after_long_help = DIFF_HELP)]
+    #[command(group(ArgGroup::new("given").required(true).multiple(true).args(["samples", "inputs"])))]
+    Diff {
+        /// Command of the program that defines the behavior.
+        old: String,
+        /// Command of the program that must behave the same.
+        new: String,
+        /// Folder whose files are given on stdin, one input each.
+        #[arg(long, value_name = "DIR")]
+        samples: Option<PathBuf>,
+        /// File with one JSON input per line, or `-` for stdin.
+        #[arg(long, value_name = "FILE")]
+        inputs: Option<PathBuf>,
+        /// Time limit for each run, in seconds.
+        #[arg(long, value_name = "N", default_value = "10")]
+        timeout_seconds: NonZeroU32,
     },
     /// Build the target and compare it with the recorded baseline; the result is not authoritative.
     Compare { units: Vec<String> },
