@@ -1,10 +1,10 @@
-//! Agent invocation contract: canonical invoke requests, launcher reply parsing, and the
-//! `AGENT_RULES` mirror in `docs/agents.md`.
+//! Agent invocation contract: canonical invoke requests and launcher reply parsing.
 
 use std::collections::BTreeMap;
 
-use ata_runtime::launcher::{
-    AGENT_RULES, AgentTask, InvocationResult, McpLaunch, invoke_request, parse_invoke_reply,
+use ata_runtime::{
+    AGENT_RULES,
+    launcher::{AgentTask, InvocationResult, McpLaunch, invoke_request, parse_invoke_reply},
 };
 
 #[test]
@@ -36,16 +36,6 @@ fn invoke_request_builds_canonical_json_and_instruction_digest() {
     assert_eq!(
         request.instruction_digest,
         ata_types::json::digest(&instruction)
-    );
-}
-
-#[test]
-fn agents_doc_repeats_agent_rules_verbatim() {
-    let doc = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/agents.md"))
-        .unwrap();
-    assert!(
-        doc.contains(AGENT_RULES),
-        "docs/agents.md must contain AGENT_RULES verbatim"
     );
 }
 

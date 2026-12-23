@@ -141,7 +141,7 @@ pub(crate) fn parse() -> Args {
     let command = Args::command().mut_subcommand("migrate", |migrate| {
         migrate.after_long_help(format!(
             "{MIGRATE_HELP}{}\nFor agents: {AGENTS_DOC}",
-            ata_runtime::launcher::AGENT_RULES.trim_end()
+            ata_runtime::AGENT_RULES.trim_end()
         ))
     });
     let mut matches = command.get_matches();

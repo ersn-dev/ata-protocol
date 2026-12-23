@@ -4,11 +4,12 @@
 //!
 //! - `behaviors`: `tools/behaviors` gate outcomes for each behavior kind and wrong target.
 //! - `context`: agent context projection, tool contributions, and checker identities.
-//! - `launcher`: agent invoke request encoding, reply parsing, and the `AGENT_RULES` doc mirror.
+//! - `launcher`: agent invoke request encoding and reply parsing.
 //! - `migrate`: migration loop against a scripted kernel and agent.
 //! - `scenarios`: tool scenarios per tool (`calc`, `textkit-go`, `textkit-pyo3`).
 //!
-//! Shared here: checkout paths, file copying, and the installed `textkit-pyo3` fixture.
+//! Here: the `AGENT_RULES` mirror in `docs/agents.md`, and the shared checkout paths, file copying
+//! and installed `textkit-pyo3` fixture.
 
 mod behaviors;
 mod context;
@@ -22,7 +23,7 @@ use std::{
 };
 
 use ata_host::{MANIFEST_FILE, Tool, ToolSession, ToolTarget};
-use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, open};
+use ata_runtime::{AGENT_RULES, InitOptions, Runtime, RuntimeConfig, ToolSource, open};
 use ata_types::{
     api::{
         ApiError, DecideRequest, ProposalRequest, ProposePolicyRequest, RecordRequest, UnitRequest,
@@ -35,6 +36,15 @@ use ata_types::{
 
 fn checkout() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+#[test]
+fn agents_doc_repeats_agent_rules_verbatim() {
+    let doc = fs::read_to_string(checkout().join("docs/agents.md")).unwrap();
+    assert!(
+        doc.contains(AGENT_RULES),
+        "docs/agents.md must contain AGENT_RULES verbatim"
+    );
 }
 
 fn unit(id: &str) -> UnitRequest {

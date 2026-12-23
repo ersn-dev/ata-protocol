@@ -36,6 +36,18 @@ use ata_types::{
 /// Environment variable overriding the local authority directory outside `.ata/`.
 pub const AUTHORITY_ENV: &str = "ATA_AUTHORITY_DIR";
 
+/// Rules for the agent that writes the migration target, as a Markdown list. The single
+/// source for the `ata migrate` launch instruction and the `ata-mcp` `instructions` field;
+/// `docs/agents.md` repeats it verbatim.
+pub const AGENT_RULES: &str = "\
+- Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
+- Write only in the target workspace. Never edit `.ata/` or the tool's files.
+- Loop: edit the target, call `ata_compare` until no differences remain, then call `ata_gate`. A unit is done only when `ata_gate` passes.
+- If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`); only the user approves it.
+- If any tool reports `requires_human: true` (for example a pending proposal, exhausted sealed pool, `copy_scan` match, stale original revision, or recovery), stop and ask the user to run the suggested `next_command`.
+- Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
+";
+
 fn storage_failure(message: String) -> ApiError {
     ApiError {
         code: ErrorCode::StorageFailure,
