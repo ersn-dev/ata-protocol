@@ -8,8 +8,8 @@ formats.
 The current direction is #158 and ADR-032. Where an older ADR conflicts with it, follow ADR-032
 and the issue you are working on.
 
-Decide on the merits of a universal standard. `rust-anything`, where the idea came from, is the
-first tool to be integrated, not a model for this project's design.
+Decide on the merits of a universal standard. `rust-anything`, where the idea came from, is a
+reference to compare with, not a model for this project's design.
 
 Architecture ([`docs/spec/architecture.md`](docs/spec/architecture.md)): independent tools and
 agents or harnesses connect to ATA through the open standard. ATA combines shared migration
@@ -82,7 +82,7 @@ choice from the maintainer before or during the work, open its body with a **Dec
 section listing the options and which of them change the spec; the work waits for the answer.
 Refer to code by symbol (`Tool::original`, `wire::terminate`), not by line number, which drifts.
 
-`scripts/fetch-reference.sh` checks out `rust-anything`, the first tool to integrate, into
+`scripts/fetch-reference.sh` checks out `rust-anything`, the reference, into
 `.reference/rust-anything`.
 
 Built-in, language-neutral drivers live in the `ata-drivers` crate (`crates/drivers/`) and run as
