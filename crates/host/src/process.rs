@@ -14,11 +14,15 @@
 use std::{
     env,
     fs::{File, Metadata},
-    io,
+    io::{self, Read, Write as _},
     path::{Path, PathBuf},
-    process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus},
-    sync::Mutex,
-    time::SystemTime,
+    process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
+    sync::{
+        Mutex,
+        mpsc::{self, Receiver, RecvTimeoutError},
+    },
+    thread,
+    time::{Duration, Instant, SystemTime},
 };
 
 use ata_types::json::{
@@ -158,6 +162,138 @@ impl Drop for ProcessTree {
     }
 }
 
+/// One program run to its end, or stopped at its deadline.
+#[derive(Debug)]
+pub enum ProgramRun {
+    /// The program ended and its output was read to the end.
+    Finished {
+        /// How the program ended.
+        status: ExitStatus,
+        /// What it wrote to stdout.
+        stdout: Capture,
+        /// What it wrote to stderr.
+        stderr: Capture,
+    },
+    /// The deadline passed before the program ended or its output closed.
+    TimedOut,
+}
+
+/// The bytes read from one output stream, up to the caller's limit.
+#[derive(Debug)]
+pub struct Capture {
+    /// The first bytes of the stream.
+    pub bytes: Vec<u8>,
+    /// Whether the stream held more than the limit.
+    pub truncated: bool,
+}
+
+/// How often a running program is checked for its exit.
+const POLL: Duration = Duration::from_millis(1);
+
+/// Run `command` once with `stdin`, keeping at most `limit` bytes of each output stream.
+///
+/// The whole process tree is killed when the program exits and at the deadline. A descendant
+/// that escaped the tree and holds an output open cannot outlast the deadline either.
+pub fn run_program(
+    command: &mut Command,
+    stdin: Vec<u8>,
+    timeout: Duration,
+    limit: usize,
+) -> io::Result<ProgramRun> {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let deadline = Instant::now() + timeout;
+    let mut tree = ProcessTree::spawn(command)?;
+    if let Some(mut pipe) = tree.stdin.take() {
+        thread::spawn(move || {
+            // A program that exits without reading its input closes the pipe; that is its
+            // behavior, not a failure of the run.
+            let _ = pipe.write_all(&stdin);
+        });
+    }
+    let stdout = capture(tree.stdout.take(), limit);
+    let stderr = capture(tree.stderr.take(), limit);
+    let status = loop {
+        if let Some(status) = tree.try_finish()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            tree.terminate()?;
+            return Ok(ProgramRun::TimedOut);
+        }
+        thread::sleep(POLL);
+    };
+    let (Some(stdout), Some(stderr)) = (received(&stdout, deadline)?, received(&stderr, deadline)?)
+    else {
+        return Ok(ProgramRun::TimedOut);
+    };
+    Ok(ProgramRun::Finished {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+/// Read a pipe to its end on its own thread, keeping at most `limit` bytes.
+fn capture(
+    pipe: Option<impl Read + Send + 'static>,
+    limit: usize,
+) -> Receiver<io::Result<Capture>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let read = || {
+            let mut bytes = Vec::new();
+            let Some(pipe) = pipe else {
+                return Ok(Capture {
+                    bytes,
+                    truncated: false,
+                });
+            };
+            let mut limited = pipe.take(limit as u64 + 1);
+            limited.read_to_end(&mut bytes)?;
+            let truncated = bytes.len() > limit;
+            if truncated {
+                bytes.truncate(limit);
+                io::copy(&mut limited.into_inner(), &mut io::sink())?;
+            }
+            Ok(Capture { bytes, truncated })
+        };
+        let _ = sender.send(read());
+    });
+    receiver
+}
+
+/// The captured stream, or `None` when it is still open at the deadline. A program that has
+/// just ended gets a moment for its last output to arrive.
+fn received(
+    capture: &Receiver<io::Result<Capture>>,
+    deadline: Instant,
+) -> io::Result<Option<Capture>> {
+    let wait = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(100));
+    match capture.recv_timeout(wait) {
+        Ok(result) => result.map(Some),
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+        Err(RecvTimeoutError::Disconnected) => Err(io::Error::other("output reader panicked")),
+    }
+}
+
+/// The exit code of an ended program: the POSIX status, or Windows' unsigned 32-bit exit code.
+/// `None` when it ended without one (a POSIX signal).
+pub fn exit_code(status: ExitStatus) -> Option<i64> {
+    #[cfg(windows)]
+    {
+        status.code().map(|code| i64::from(code.cast_unsigned()))
+    }
+    #[cfg(not(windows))]
+    {
+        status.code().map(i64::from)
+    }
+}
+
 /// Test helper: whether `pid` names a live (not zombie) process, polled briefly so a just-killed
 /// process has time to disappear.
 #[cfg(all(test, unix))]
@@ -267,7 +403,103 @@ pub(crate) fn named_by(command: &Json) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Read as _, process::Stdio};
+
+    /// `sh -c <script>`, or `cmd /C <script>` on Windows.
+    fn shell(unix: &str, windows: &str) -> Command {
+        let (program, flag, script) = if cfg!(windows) {
+            ("cmd", "/C", windows)
+        } else {
+            ("sh", "-c", unix)
+        };
+        let mut command = Command::new(program);
+        command.args([flag, script]);
+        command
+    }
+
+    fn finished(run: ProgramRun) -> (ExitStatus, Capture, Capture) {
+        match run {
+            ProgramRun::Finished {
+                status,
+                stdout,
+                stderr,
+            } => (status, stdout, stderr),
+            ProgramRun::TimedOut => panic!("timed out"),
+        }
+    }
+
+    #[test]
+    fn a_program_run_reports_both_streams_and_the_exit_code() {
+        let mut command = shell(
+            "echo out; echo err >&2; exit 3",
+            "echo out& echo err>&2& exit 3",
+        );
+        let run = run_program(&mut command, Vec::new(), Duration::from_secs(20), 1024).unwrap();
+        let (status, stdout, stderr) = finished(run);
+        assert_eq!(exit_code(status), Some(3));
+        assert_eq!(String::from_utf8_lossy(&stdout.bytes).trim(), "out");
+        assert_eq!(String::from_utf8_lossy(&stderr.bytes).trim(), "err");
+        assert!(!stdout.truncated && !stderr.truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_run_passes_stdin_and_bounds_its_output() {
+        let run = |limit| {
+            let mut command = Command::new("cat");
+            finished(
+                run_program(
+                    &mut command,
+                    b"abcd".to_vec(),
+                    Duration::from_secs(20),
+                    limit,
+                )
+                .unwrap(),
+            )
+            .1
+        };
+        let whole = run(4);
+        assert_eq!(
+            (whole.bytes.as_slice(), whole.truncated),
+            (&b"abcd"[..], false)
+        );
+        let cut = run(3);
+        assert_eq!((cut.bytes.as_slice(), cut.truncated), (&b"abc"[..], true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_run_stops_at_its_deadline() {
+        let started = Instant::now();
+        let mut command = shell("sleep 30", "");
+        let run = run_program(&mut command, Vec::new(), Duration::from_millis(200), 1024).unwrap();
+        assert!(matches!(run, ProgramRun::TimedOut));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A descendant in its own session outlives the tree and keeps stdout open.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_escaped_output_holder_cannot_outlast_the_deadline() {
+        let started = Instant::now();
+        let directory = tempfile::tempdir().unwrap();
+        let pid = directory.path().join("pid");
+        let mut command = shell(
+            r#"setsid sh -c 'echo $$ > "$PID_FILE"; exec sleep 30' & while [ ! -s "$PID_FILE" ]; do sleep 0.01; done"#,
+            "",
+        );
+        command.env("PID_FILE", &pid);
+        let run = run_program(&mut command, Vec::new(), Duration::from_secs(1), 1024).unwrap();
+        let escaped = std::fs::read_to_string(&pid).unwrap();
+        assert!(
+            Command::new("kill")
+                .arg(escaped.trim())
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(matches!(run, ProgramRun::TimedOut));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 
     #[test]
     fn spawn_strips_authority_and_xdg_data_home_env_vars() {

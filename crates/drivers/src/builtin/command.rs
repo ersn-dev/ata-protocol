@@ -17,14 +17,13 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    io::{self, BufRead, Read, Write},
+    io::{self, BufRead, Write},
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
-    thread,
-    time::{Duration, Instant},
+    process::Command,
+    time::Duration,
 };
 
-use ata_host::ProcessTree;
+use ata_host::{ProgramRun, exit_code, run_program};
 use ata_types::{
     json::serde_json::{Map, Value as Json, json},
     scenario::{SCHEMA, Scenario, is_name},
@@ -53,7 +52,6 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Bound on each captured stream and each captured file; a larger capture fails the scenario.
 /// Non-normative.
 const MAX_CAPTURE: usize = 4 << 20;
-const POLL: Duration = Duration::from_millis(1);
 
 /// Serve one driver session: one request per line in, one reply per line out. Returns whether
 /// the session ended with `shutdown`.
@@ -581,44 +579,20 @@ impl Config {
             .current_dir(directory)
             .env_clear()
             .envs(&self.env)
-            .envs(run.env.iter().map(|(key, value)| (key, value)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut tree = ProcessTree::spawn(&mut command).map_err(|err| {
-            Rpc::new(
-                INFRASTRUCTURE,
-                format!("cannot start {}: {err}", self.executable.display()),
-            )
-        })?;
-        let stdin = tree.stdin.take();
-        let input = run.stdin.clone();
-        let writer = thread::spawn(move || {
-            if let Some(mut stdin) = stdin {
-                // A program that exits without reading its input closes the pipe; that is its
-                // behavior, not a driver failure.
-                let _ = stdin.write_all(&input);
-            }
-        });
-        let stdout = drain(tree.stdout.take());
-        let stderr = drain(tree.stderr.take());
-        let deadline = Instant::now() + self.timeout;
-        let infrastructure =
-            |err: io::Error| Rpc::new(INFRASTRUCTURE, format!("waiting for the program: {err}"));
-        let status = loop {
-            if let Some(status) = tree.try_finish().map_err(infrastructure)? {
-                break Some(status);
-            }
-            if Instant::now() >= deadline {
-                tree.terminate().map_err(infrastructure)?;
-                break None;
-            }
-            thread::sleep(POLL);
-        };
-        let _ = writer.join();
-        let stdout = joined(stdout)?;
-        let stderr = joined(stderr)?;
-        let Some(status) = status else {
+            .envs(run.env.iter().map(|(key, value)| (key, value)));
+        let ended = run_program(&mut command, run.stdin.clone(), self.timeout, MAX_CAPTURE)
+            .map_err(|err| {
+                Rpc::new(
+                    INFRASTRUCTURE,
+                    format!("cannot run {}: {err}", self.executable.display()),
+                )
+            })?;
+        let ProgramRun::Finished {
+            status,
+            stdout,
+            stderr,
+        } = ended
+        else {
             return Err(Fault::Scenario(format!(
                 "the program did not finish within {} s",
                 self.timeout.as_secs()
@@ -627,16 +601,16 @@ impl Config {
         let exit_code = exit_code(status).ok_or_else(|| {
             Fault::Scenario(format!("the program ended without an exit code: {status}"))
         })?;
-        for (stream, (_, over)) in [("stdout", &stdout), ("stderr", &stderr)] {
-            if *over {
+        for (stream, capture) in [("stdout", &stdout), ("stderr", &stderr)] {
+            if capture.truncated {
                 return Err(Fault::Scenario(format!(
                     "{stream} exceeds {MAX_CAPTURE} bytes"
                 )));
             }
         }
         Ok(Captured {
-            stdout: stdout.0,
-            stderr: stderr.0,
+            stdout: stdout.bytes,
+            stderr: stderr.bytes,
             exit_code,
         })
     }
@@ -791,47 +765,6 @@ fn run_directory() -> Result<TempDir, Rpc> {
                 format!("cannot create a run directory: {err}"),
             )
         })
-}
-
-type Drained = thread::JoinHandle<io::Result<(Vec<u8>, bool)>>;
-
-/// Read a pipe to its end on its own thread, keeping at most [`MAX_CAPTURE`] bytes and whether
-/// there were more.
-fn drain(pipe: Option<impl Read + Send + 'static>) -> Drained {
-    thread::spawn(move || {
-        let mut captured = Vec::new();
-        let Some(pipe) = pipe else {
-            return Ok((captured, false));
-        };
-        let mut limited = pipe.take(MAX_CAPTURE as u64 + 1);
-        limited.read_to_end(&mut captured)?;
-        let over = captured.len() > MAX_CAPTURE;
-        if over {
-            captured.truncate(MAX_CAPTURE);
-            io::copy(&mut limited.into_inner(), &mut io::sink())?;
-        }
-        Ok((captured, over))
-    })
-}
-
-fn joined(handle: Drained) -> Result<(Vec<u8>, bool), Rpc> {
-    handle
-        .join()
-        .map_err(|_| Rpc::new(INFRASTRUCTURE, "output reader panicked"))?
-        .map_err(|err| Rpc::new(INFRASTRUCTURE, format!("reading program output: {err}")))
-}
-
-/// The exit status as the profile reports it: the POSIX status, or Windows' unsigned 32-bit
-/// exit code. `None` when the program ended without one (a POSIX signal).
-fn exit_code(status: ExitStatus) -> Option<i64> {
-    #[cfg(windows)]
-    {
-        status.code().map(|code| i64::from(code.cast_unsigned()))
-    }
-    #[cfg(not(windows))]
-    {
-        status.code().map(i64::from)
-    }
 }
 
 fn value(data: Data) -> Value {
