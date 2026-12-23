@@ -131,27 +131,36 @@ Whatever you build, some things are not yours to change: comparison, migration c
 
 ## Comparing two programs
 
-`ata diff` runs an old and a new command-line program on the same inputs and shows where they differ. It needs no manifest, session or setup:
+`ata diff` runs an old and a new command-line program on the same inputs and shows where they differ. It needs no manifest, session or setup (output abridged):
 
 ```console
-$ ata diff "python3 old.py" "node new.js" --inputs inputs.jsonl
-Compared 3 inputs: 2 the same, 1 different
-
-1. 1 input differs in stdout
-  smallest input: {"args":["2.5"]}
+$ ata diff "python3 old.py" "node new.js" --inputs inputs.jsonl --ignore-stderr --extra 300
+Compared 2 inputs and 300 made from them: 273 the same, 29 different
+Tried: arguments. Options: none. Variables: none.
+…
+2. 10 inputs differ in stdout
+  smallest input: {"args":[".5"]}
   stdout, line 1:
-    old: 2
-    new: 3
-
+    old: 0
+    new: 1
+…
 Note: Only these inputs were compared. Files the programs write were not, and each program can see the files the other left.
+Note: stderr differed on 196 of the inputs and was not counted.
 Note: Only the first differing line is shown, and one group can hold more than one mistake. --json lists every input of a group.
 Next: fix the new program, then run the same command again
 ```
 
 - `--samples DIR` gives every file in a folder on stdin, one input each. `--inputs FILE` reads one JSON object per line with `args` and optional `stdin` and `env`; `--inputs -` reads the lines from stdin, for example from a generator. Both can be used together.
-- stdout, stderr and the exit code are compared exactly. Differences that look alike are one group, shown with the smallest input that was given.
-- Commands run without a shell, one after the other, in the project folder. They get your environment, except `XDG_DATA_HOME` and `ATA_AUTHORITY_DIR`. Characters such as `|` and `>` are refused unless they are quoted.
-- Exit codes: `0` no difference found, `1` difference found, `2` could not check. A run that reaches `--timeout-seconds` is never counted as the same.
+- Without `--extra`, only the given inputs run, once per program.
+- `--extra N` also makes N inputs from the given ones, each with a change in stdin or in a value such as `7` or `--size 7`: a half, a negative number, a missing line. Both programs behave the same on the two given inputs here, and only the made ones show the difference. The same inputs always give the same new ones.
+- `Tried` names what the inputs used, so a missing option is easy to see. ATA only knows the options you give.
+- The programs really run on the made inputs. ATA never adds, leaves out or rewrites arguments, and it does not change options, `true` and `false`, variables, a first word followed by others (it may be a subcommand) or names of files. Another value can still do harm in some programs, and stdin may name files too. For those leave `--extra` out.
+- Up to 8 inputs run at once (`--jobs N`). ATA watches the project folder. When it sees that the programs change files there, it runs one input at a time and changes no more arguments, because they may name files. It looks after every few inputs, so some may already have run. It does not see changes in other places, in `.git`, `.venv`, `node_modules` and `__pycache__`, or in a folder with more than 20,000 files.
+- With `--extra`, ATA runs the old program again for the first 10 groups. If it gives another output for the same input, the answer says that the difference may not be real.
+- stdout, stderr and the exit code are compared exactly. With `--ignore-stderr`, stderr does not count, and the answer says on how many inputs it differed. This helps between languages, where error texts are rarely the same.
+- Differences that look alike are one group. With `--extra`, ATA looks for a smaller input that shows the same for the first 5 groups. Made inputs with characters that people rarely type come last.
+- Commands run without a shell, in the project folder. They get your environment, except `XDG_DATA_HOME` and `ATA_AUTHORITY_DIR`. Characters such as `|` and `>` are refused unless they are quoted.
+- Exit codes: `0` no difference found, `1` difference found, `2` could not check. A run that reaches `--timeout-seconds` is never counted as the same: if only the new program is still running, that is a difference.
 
 The result helps while writing the new program. It is not evidence for the gate.
 
@@ -401,7 +410,7 @@ crates/
   host/     src/{lib,store,manifest,snapshot,checker,process,operation,driver,json,copy_scan,
                  fuzzer}.rs
   drivers/  src/{lib,rpc,builtin}.rs, src/builtin/{command,http_sequence}.rs
-  runtime/  src/{lib,open,seal,workspace,snapshot,context,response,diff}.rs, src/diff/{input,group}.rs
+  runtime/  src/{lib,open,seal,workspace,snapshot,context,response,diff}.rs, src/diff/{input,group,multiply,shrink}.rs
   cli/      src/{main,args,output,commands}.rs
             src/commands/{diff,driver,fuzzer,operation,scenarios}.rs
   mcp/      src/{main,tools}.rs
