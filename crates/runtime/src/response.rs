@@ -15,6 +15,74 @@ use ata_types::{
 };
 use serde_json::{Value, json};
 
+use crate::diff::{DiffReport, End, ProgramOutput, text_or_bytes};
+
+/// Encode the comparison of two programs. Not part of `api.schema.json`: the form may change
+/// until `ata start` uses it.
+pub fn diff(report: &DiffReport) -> Value {
+    let input = |index: usize| {
+        let input = &report.inputs[index];
+        let mut value = json!({ "input": input.to_json() });
+        if let Some(sample) = &input.sample {
+            value["sample"] = json!(sample);
+        }
+        value
+    };
+    let output = |output: &ProgramOutput| {
+        json!({
+            "exit": match output.end {
+                End::Code(code) => json!(code),
+                End::Signal(signal) => json!({ "signal": signal }),
+            },
+            "stdout": text_or_bytes(&output.stdout),
+            "stderr": text_or_bytes(&output.stderr),
+        })
+    };
+    let groups: Vec<_> = report
+        .groups
+        .iter()
+        .map(|group| {
+            let mut example = input(group.example);
+            example["old"] = output(&group.old);
+            example["new"] = output(&group.new);
+            let differs: Vec<_> = group.differs.iter().map(|stream| stream.as_str()).collect();
+            // A sample is named by its file alone, so its content is not repeated here.
+            let members: Vec<_> = group
+                .inputs
+                .iter()
+                .map(|&index| match &report.inputs[index].sample {
+                    Some(sample) => json!({ "sample": sample }),
+                    None => input(index),
+                })
+                .collect();
+            json!({
+                "count": members.len(),
+                "differs": differs,
+                "example": example,
+                "inputs": members,
+            })
+        })
+        .collect();
+    let not_checked: Vec<_> = report
+        .not_checked
+        .iter()
+        .map(|(index, reason)| {
+            let mut value = input(*index);
+            value["reason"] = json!(reason);
+            value
+        })
+        .collect();
+    json!({
+        "inputs": report.inputs.len(),
+        "same": report.same,
+        "different": report.different(),
+        "groups": groups,
+        "not_checked": not_checked,
+        "notes": report.notes(),
+        "next": report.next(),
+    })
+}
+
 /// Encode the new persistent configuration.
 pub fn init(session: &Session) -> Value {
     json!({ "session": session })

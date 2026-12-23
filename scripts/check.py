@@ -20,7 +20,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CORE_CRATES = ["ata-types", "ata-kernel"]
 # Platform-sensitive tests inside full-only crates, run by `core` as (package, target args, filters).
 CORE_FILTERED = [
-    ("ata-host", ["--lib", "--test", "contract"], ["store::", "prerequisite::"]),
+    ("ata-host", ["--lib", "--test", "contract"], ["store::", "prerequisite::", "process::"]),
+    ("ata-runtime", ["--lib"], ["diff::"]),
 ]
 CROSS_TARGETS = [
     "x86_64-pc-windows-msvc",

@@ -2,6 +2,7 @@
 //!
 //! - `cli_surface`: command grouping, auto-discover, multi-unit defaults, and `Next:` hints.
 //! - `command_driver`: the shipped `command` driver.
+//! - `diff`: `ata diff OLD NEW` without a session.
 //! - `default_operations`: default discover/prepare operations run by the binary itself.
 //! - `http_sequence_driver`: the shipped `http-sequence` driver over NDJSON.
 //! - `independence_and_confidence`: cheat checks, honest gate reports, and `ata confidence`.
@@ -14,6 +15,7 @@
 mod cli_surface;
 mod command_driver;
 mod default_operations;
+mod diff;
 mod http_sequence_driver;
 mod independence_and_confidence;
 mod reproduce_and_env;

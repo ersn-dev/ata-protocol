@@ -1,0 +1,419 @@
+//! What `ata diff` runs: a command line per side, and the inputs both sides receive.
+
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{MAIN_SEPARATOR, Path, PathBuf},
+};
+
+use ata_host::{STRIPPED_ENV, search_path};
+use ata_types::{
+    api::ApiError,
+    json::{
+        parse_strict,
+        serde_json::{Map, Value as Json, json},
+    },
+    value::{Data, Value},
+};
+
+use super::invalid;
+
+/// What a program is given for one run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProgramInput {
+    /// The sample file `stdin` was read from, relative to the samples folder.
+    pub sample: Option<String>,
+    /// Arguments after the ones in the command line.
+    pub args: Vec<String>,
+    /// Bytes given on stdin.
+    pub stdin: Vec<u8>,
+    /// Environment variables added for this run.
+    pub env: BTreeMap<String, String>,
+}
+
+impl ProgramInput {
+    /// How much there is to read in this input; the smallest one becomes the example.
+    pub(super) fn size(&self) -> usize {
+        let args = self.args.iter().map(|arg| arg.len() + 1).sum::<usize>();
+        let env = self
+            .env
+            .iter()
+            .map(|(name, value)| name.len() + value.len() + 1);
+        args + self.stdin.len() + env.sum::<usize>()
+    }
+
+    /// The input in the form [`read_inputs`] accepts, without empty optional members.
+    pub fn to_json(&self) -> Json {
+        let mut members = Map::new();
+        members.insert("args".into(), json!(self.args));
+        if !self.stdin.is_empty() {
+            members.insert("stdin".into(), text_or_bytes(&self.stdin));
+        }
+        if !self.env.is_empty() {
+            members.insert("env".into(), json!(self.env));
+        }
+        Json::Object(members)
+    }
+}
+
+/// UTF-8 text as a string, any other bytes as `{"$bytes": "<base64>"}` (data model §1.2).
+pub(crate) fn text_or_bytes(bytes: &[u8]) -> Json {
+    let data = match std::str::from_utf8(bytes) {
+        Ok(text) => Data::String(text.to_owned()),
+        Err(_) => Data::Bytes(bytes.to_owned()),
+    };
+    Value { data, native: None }.to_json()
+}
+
+/// Every file in `directory` and its subfolders as one input given on stdin, in path order.
+pub fn read_samples(directory: &Path) -> Result<Vec<ProgramInput>, ApiError> {
+    let mut files = Vec::new();
+    collect(directory, &mut files)?;
+    if files.is_empty() {
+        return Err(invalid(format!("{}: no sample files", directory.display())));
+    }
+    files.sort();
+    files
+        .into_iter()
+        .map(|path| {
+            let stdin = fs::read(&path).map_err(|err| failed(&path, &err))?;
+            let name = path.strip_prefix(directory).unwrap_or(&path);
+            Ok(ProgramInput {
+                sample: Some(name.to_string_lossy().replace(MAIN_SEPARATOR, "/")),
+                stdin,
+                ..ProgramInput::default()
+            })
+        })
+        .collect()
+}
+
+fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), ApiError> {
+    for entry in fs::read_dir(directory).map_err(|err| failed(directory, &err))? {
+        let entry = entry.map_err(|err| failed(directory, &err))?;
+        let path = entry.path();
+        // A linked file is a sample; a linked folder could lead back here.
+        let linked = entry.file_type().map_err(|err| failed(&path, &err))?;
+        let kind = fs::metadata(&path).map_err(|err| failed(&path, &err))?;
+        if kind.is_file() {
+            files.push(path);
+        } else if linked.is_dir() {
+            collect(&path, files)?;
+        } else {
+            return Err(invalid(format!(
+                "{}: a sample must be a regular file",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// One input per line: a JSON object with `args` and optional `stdin` and `env`. `stdin` is a
+/// string, or `{"$bytes": "<base64>"}` for bytes that are not UTF-8.
+pub fn read_inputs(text: &str) -> Result<Vec<ProgramInput>, ApiError> {
+    let inputs = text
+        .lines()
+        .zip(1..)
+        .map(|(line, number)| {
+            read_input(line).map_err(|err| invalid(format!("inputs line {number}: {err}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if inputs.is_empty() {
+        return Err(invalid("the inputs are empty"));
+    }
+    Ok(inputs)
+}
+
+fn read_input(line: &str) -> Result<ProgramInput, String> {
+    if line.trim().is_empty() {
+        return Err("expected a JSON object".into());
+    }
+    let json = parse_strict(line).map_err(|err| err.to_string())?;
+    let members = json.as_object().ok_or("expected a JSON object")?;
+    let mut input = ProgramInput::default();
+    let mut has_args = false;
+    for (name, value) in members {
+        match name.as_str() {
+            "args" => {
+                has_args = true;
+                input.args = value
+                    .as_array()
+                    .and_then(|args| args.iter().map(plain_text).collect())
+                    .ok_or("args must be a list of strings without NUL")?;
+            }
+            "stdin" => {
+                input.stdin = match Value::from_json(value).map(|value| value.data) {
+                    Ok(Data::String(text)) => text.into_bytes(),
+                    Ok(Data::Bytes(bytes)) => bytes,
+                    _ => return Err("stdin must be a string or {\"$bytes\": \"<base64>\"}".into()),
+                };
+            }
+            "env" => {
+                input.env = value
+                    .as_object()
+                    .and_then(|env| {
+                        env.iter()
+                            .map(|(name, value)| {
+                                let valid = !name.is_empty() && !name.contains(['=', '\0']);
+                                valid.then(|| Some((name.clone(), plain_text(value)?)))?
+                            })
+                            .collect()
+                    })
+                    .ok_or("env must map variable names to strings")?;
+                let removed = |name: &&String| {
+                    STRIPPED_ENV
+                        .iter()
+                        .any(|stripped| name.eq_ignore_ascii_case(stripped))
+                };
+                if let Some(name) = input.env.keys().find(removed) {
+                    return Err(format!(
+                        "env cannot set {name}, which ATA removes from every program it runs"
+                    ));
+                }
+            }
+            _ => return Err(format!("unknown member {name:?}")),
+        }
+    }
+    if !has_args {
+        return Err("args is missing; use [] for none".into());
+    }
+    Ok(input)
+}
+
+fn plain_text(value: &Json) -> Option<String> {
+    let text = value.as_str()?;
+    (!text.contains('\0')).then(|| text.to_owned())
+}
+
+/// One side's command line, ready to launch without a shell.
+#[derive(Debug)]
+pub(super) struct Program {
+    pub(super) side: &'static str,
+    pub(super) executable: PathBuf,
+    pub(super) arguments: Vec<String>,
+    pub(super) directory: PathBuf,
+}
+
+impl Program {
+    /// Split `line` and find its executable: a bare name on `PATH`, a path from `directory`.
+    pub(super) fn resolve(
+        side: &'static str,
+        line: &str,
+        directory: &Path,
+    ) -> Result<Self, ApiError> {
+        let error = |err: String| invalid(format!("{side} program: {err}"));
+        let mut words = split(line).map_err(error)?.into_iter();
+        let name = words
+            .next()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| error("the command is empty".into()))?;
+        let is_path = name.contains('/') || (cfg!(windows) && name.contains('\\'));
+        let executable = if is_path {
+            let path = directory.join(&name);
+            if !path.is_file() {
+                return Err(error(format!("{name:?} is not a file")));
+            }
+            path
+        } else {
+            search_path(&name, &env::var_os("PATH").unwrap_or_default()).map_err(|err| {
+                if directory.join(&name).is_file() {
+                    error(format!("{err}; to run the file here, write \"./{name}\""))
+                } else {
+                    error(err)
+                }
+            })?
+        };
+        Ok(Self {
+            side,
+            executable,
+            arguments: words.collect(),
+            directory: directory.to_owned(),
+        })
+    }
+}
+
+/// Characters a shell would act on. Passing them to the program would compare something else
+/// than what was written, so they are refused unless they are quoted.
+const SHELL: [char; 7] = ['|', '&', ';', '<', '>', '$', '`'];
+
+/// Split a command line at spaces. Single or double quotes keep a word together and pass on
+/// the characters of [`SHELL`]; a backslash in a Windows path stays as it is.
+fn split(line: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for character in line.chars() {
+        match quote {
+            Some(open) if character == open => quote = None,
+            Some(_) => word.get_or_insert_default().push(character),
+            None if character == '"' || character == '\'' => {
+                quote = Some(character);
+                word.get_or_insert_default();
+            }
+            None if character.is_whitespace() => words.extend(word.take()),
+            None if SHELL.contains(&character) => {
+                return Err(format!(
+                    "{character} needs a shell and commands run without one; put it in a script, or quote it to pass it on"
+                ));
+            }
+            None if character == '\0' => return Err("the command contains NUL".into()),
+            None => word.get_or_insert_default().push(character),
+        }
+    }
+    if let Some(open) = quote {
+        return Err(format!("the quote {open} is not closed"));
+    }
+    words.extend(word);
+    Ok(words)
+}
+
+fn failed(path: &Path, error: &std::io::Error) -> ApiError {
+    invalid(format!("{}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_line_is_split_without_shell_rules() {
+        for (line, expected) in [
+            ("python3 old.py", vec!["python3", "old.py"]),
+            ("  node   'my app.js' ", vec!["node", "my app.js"]),
+            (r#"app --name="a b" """#, vec!["app", "--name=a b", ""]),
+            (
+                r"C:\bin\app.exe '$HOME' '|' x",
+                vec![r"C:\bin\app.exe", "$HOME", "|", "x"],
+            ),
+        ] {
+            assert_eq!(split(line).unwrap(), expected, "{line}");
+        }
+        assert!(split("app 'open").unwrap_err().contains("not closed"));
+        for shell in [
+            "old | sort",
+            "old |sort",
+            "a && b",
+            "a; b",
+            "old < in.txt",
+            "old 2>/dev/null",
+            "old >out",
+            "old $HOME/x",
+            "old `date`",
+        ] {
+            assert!(
+                split(shell).unwrap_err().contains("needs a shell"),
+                "{shell}"
+            );
+        }
+    }
+
+    #[test]
+    fn inputs_round_trip_and_broken_lines_are_named() {
+        let text = concat!(
+            r#"{"args":["-n","2"],"stdin":"héllo\n","env":{"LANG":"C"}}"#,
+            "\n",
+            r#"{"args":[],"stdin":{"$bytes":"/w=="}}"#,
+            "\n",
+            r#"{"args":[]}"#,
+            "\n",
+        );
+        let inputs = read_inputs(text).unwrap();
+        assert_eq!(inputs[0].args, ["-n", "2"]);
+        assert_eq!(inputs[0].stdin, "héllo\n".as_bytes());
+        assert_eq!(inputs[0].env["LANG"], "C");
+        assert_eq!(inputs[1].stdin, [0xff]);
+        for (line, input) in text.lines().zip(&inputs) {
+            assert_eq!(parse_strict(line).unwrap(), input.to_json());
+        }
+        for (broken, expected) in [
+            ("", "the inputs are empty"),
+            (
+                "{\"args\":[]}\n\n{\"args\":[]}",
+                "inputs line 2: expected a JSON object",
+            ),
+            ("[]", "inputs line 1: expected a JSON object"),
+            ("{}", "inputs line 1: args is missing"),
+            (r#"{"args":[1]}"#, "inputs line 1: args must be"),
+            (r#"{"args":["a\u0000"]}"#, "inputs line 1: args must be"),
+            (r#"{"args":[],"stdin":1}"#, "inputs line 1: stdin must be"),
+            (
+                r#"{"args":[],"env":{"A=B":"x"}}"#,
+                "inputs line 1: env must map",
+            ),
+            (r#"{"args":[],"input":""}"#, "inputs line 1: unknown member"),
+            (
+                r#"{"args":[],"env":{"xdg_data_home":"/x"}}"#,
+                "inputs line 1: env cannot set xdg_data_home",
+            ),
+            (r#"{"args":[],"args":[]}"#, "inputs line 1: "),
+            ("not json", "inputs line 1: "),
+        ] {
+            let message = read_inputs(broken).unwrap_err().message;
+            assert!(message.starts_with(expected), "{broken:?}: {message}");
+        }
+    }
+
+    #[test]
+    fn every_file_in_the_samples_folder_is_an_input() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(
+            read_samples(root.path())
+                .unwrap_err()
+                .message
+                .contains("no sample files")
+        );
+        assert!(read_samples(&root.path().join("missing")).is_err());
+        fs::create_dir(root.path().join("more")).unwrap();
+        fs::write(root.path().join("b.txt"), "b").unwrap();
+        fs::write(root.path().join("more/a.bin"), [0xff]).unwrap();
+        let samples = read_samples(root.path()).unwrap();
+        let names: Vec<_> = samples
+            .iter()
+            .map(|input| input.sample.as_deref())
+            .collect();
+        assert_eq!(names, [Some("b.txt"), Some("more/a.bin")]);
+        assert_eq!(samples[1].stdin, [0xff]);
+        assert!(samples.iter().all(|input| input.args.is_empty()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_refused_instead_of_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a"), "a").unwrap();
+        std::os::unix::fs::symlink(root.path(), root.path().join("loop")).unwrap();
+        let message = read_samples(root.path()).unwrap_err().message;
+        assert!(
+            message.ends_with("a sample must be a regular file"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_program_is_a_name_on_path_or_a_path_from_the_folder() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("tool"), "").unwrap();
+        let resolve = |line: &str| Program::resolve("old", line, root.path());
+        let program = resolve("./tool -x").unwrap();
+        assert!(program.executable.is_file() && program.executable.is_absolute());
+        assert_eq!(program.arguments, ["-x"]);
+        assert!(
+            resolve("tool")
+                .unwrap_err()
+                .message
+                .contains("write \"./tool\"")
+        );
+        assert!(
+            resolve("./none")
+                .unwrap_err()
+                .message
+                .contains("is not a file")
+        );
+        assert!(
+            resolve(" ")
+                .unwrap_err()
+                .message
+                .contains("the command is empty")
+        );
+    }
+}

@@ -15,9 +15,14 @@ mod output;
 use std::{
     io::{self, IsTerminal, Write},
     process::ExitCode,
+    time::Duration,
 };
 
-use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, response};
+use ata_runtime::{
+    InitOptions, Runtime, RuntimeConfig, ToolSource,
+    diff::{DiffRequest, Verdict},
+    response,
+};
 use ata_types::{
     api::{
         ApiError, BaselineResponse, DecideRequest, ErrorCode, GateEnvironment, ProposalRequest,
@@ -41,8 +46,7 @@ fn main() -> ExitCode {
     let args = Args::parse();
     let json = args.json;
     match execute(args) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
+        Ok(code) => code,
         Err(error) => {
             if json {
                 eprintln!("{}", canonical(response::error(&error)));
@@ -54,7 +58,16 @@ fn main() -> ExitCode {
     }
 }
 
-fn execute(args: Args) -> Result<bool, ApiError> {
+/// The exit code of a command that either holds or does not.
+fn passed(holds: bool) -> ExitCode {
+    if holds {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn execute(args: Args) -> Result<ExitCode, ApiError> {
     let Args {
         project,
         authority,
@@ -347,6 +360,28 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 );
             }
         },
+        Command::Diff {
+            old,
+            new,
+            samples,
+            inputs,
+            timeout_seconds,
+        } => {
+            let inputs = commands::diff::read(samples, inputs)?;
+            let report = ata_runtime::diff::diff(DiffRequest {
+                old,
+                new,
+                directory: project,
+                inputs,
+                timeout: Duration::from_secs(timeout_seconds.get().into()),
+            })?;
+            output.emit(|| response::diff(&report), || commands::diff::show(&report));
+            return Ok(match report.verdict() {
+                Verdict::NoDifference => ExitCode::SUCCESS,
+                Verdict::Difference => ExitCode::FAILURE,
+                Verdict::NotChecked => ExitCode::from(2),
+            });
+        }
         Command::Compare { units } => {
             let explicit_single = units.len() == 1;
             let mut runtime =
@@ -388,9 +423,9 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     }
                 },
             );
-            return Ok(results.iter().all(|(_, response)| {
+            return Ok(passed(results.iter().all(|(_, response)| {
                 response.comparison.complete() && response.comparison.no_mismatch()
-            }));
+            })));
         }
         Command::Propose {
             unit,
@@ -621,7 +656,9 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                     }
                 },
             );
-            return Ok(responses.iter().all(|response| response.event.passed));
+            return Ok(passed(
+                responses.iter().all(|response| response.event.passed),
+            ));
         }
         Command::Status { unit } => {
             let response =
@@ -670,12 +707,12 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                 || show_confidence(&response),
             );
         }
-        Command::Operation(operation) => return commands::operation::run(operation),
-        Command::Scenarios(command) => return commands::scenarios::run(command),
-        Command::Driver { name } => return Ok(commands::driver::run(name)),
-        Command::Fuzzer { name } => return commands::fuzzer::run(name),
+        Command::Operation(operation) => return commands::operation::run(operation).map(passed),
+        Command::Scenarios(command) => return commands::scenarios::run(command).map(passed),
+        Command::Driver { name } => return Ok(passed(commands::driver::run(name))),
+        Command::Fuzzer { name } => return commands::fuzzer::run(name).map(passed),
     }
-    Ok(true)
+    Ok(ExitCode::SUCCESS)
 }
 
 fn resolve_units(
