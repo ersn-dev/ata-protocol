@@ -923,6 +923,32 @@ mod tests {
         }
 
         #[test]
+        fn nonzero_exit_kills_the_descendant() {
+            let script = format!("{HOLDER} exit 7");
+            let (result, pid, elapsed) = launch(&script, Duration::from_secs(20), 1024);
+            assert!(result.unwrap_err().contains("command exited with"));
+            assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+            assert!(dead_soon(&pid), "descendant {pid} survived failure");
+        }
+
+        /// A descendant in its own session outlives the tree and keeps stdout open; the
+        /// deadline still bounds the operation.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn escaped_stdout_holder_cannot_outlast_the_deadline() {
+            // The PID is written only after `setsid`, so the direct child exits after the escape.
+            let script = r#"read line
+                setsid sh -c 'echo $$ > "$1/pid"; exec sleep 30' sh "$1" &
+                while [ ! -s "$1/pid" ]; do sleep 0.01; done
+                printf '{"ok":{}}'"#;
+            let (result, pid, elapsed) = launch(script, Duration::from_secs(1), 1024);
+            let killed = Command::new("kill").arg(&pid).status().unwrap();
+            assert!(killed.success(), "{pid} did not escape the tree");
+            assert!(result.unwrap_err().contains("timed out"));
+            assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+        }
+
+        #[test]
         fn oversized_tool_reply_fails_and_kills_the_tree() {
             let script = format!("{HOLDER} head -c 100 /dev/zero; wait");
             let (result, pid, _) = launch(&script, Duration::from_secs(20), 99);

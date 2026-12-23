@@ -1,8 +1,8 @@
 //! Parity across the entry points that drive the same verification.
 //!
-//! - Entry points: `ata`, `ata-mcp`, and `ata migrate` run `record -> gate` on the same fixture
-//!   and must produce identical verification outcomes.
-//! - Runtime: `AgentRuntime` (MCP) and `GuardedKernel` (`ata migrate`) parity and human handoff.
+//! - Entry points: `ata` and `ata-mcp` run `record -> gate` on the same fixture and must produce
+//!   identical verification outcomes.
+//! - Runtime: `AgentRuntime` (the `ata-mcp` handle) verdicts, review guards and human handoff.
 
 use std::{
     fs,
@@ -68,28 +68,6 @@ def inc(value):
     return compute_successor(value)
 ";
 
-/// Minimal cross-platform Python launcher for `ata migrate` that writes `TARGET_PROGRAM`
-/// into the requested workspace and emits a valid `urn:ata-protocol:schema:agent-invoke-result:0`.
-const PARITY_LAUNCHER_PY: &str = r#"
-import json, os, sys
-from pathlib import Path
-
-req = json.loads(sys.stdin.read())
-assert req["schema"] == "urn:ata-protocol:schema:agent-invoke:0"
-assert req["unit"] == "inc"
-ws = Path(req["workspace"])
-ws.mkdir(parents=True, exist_ok=True)
-(ws / "subject.py").write_text(os.environ["ATA_PARITY_TARGET_CODE"], encoding="utf-8")
-transcript = f"parity-launcher-{os.getpid()}.jsonl"
-Path(transcript).write_text('{"unit":"inc"}\n', encoding="utf-8")
-print(json.dumps({
-    "schema": "urn:ata-protocol:schema:agent-invoke-result:0",
-    "outcome": "finished",
-    "agent": {"cli": "parity-launcher", "cli_version": "1.0", "model": "test"},
-    "transcript": transcript,
-}))
-"#;
-
 struct ParityFixture {
     project: TempDir,
     config: TempDir,
@@ -118,8 +96,7 @@ impl ParityFixture {
         command
             .current_dir(self.root())
             .env("ATA_TOOL_PATH", &self.tool_dir)
-            .env("XDG_DATA_HOME", self.config.path())
-            .env("ATA_MCP", mcp_bin());
+            .env("XDG_DATA_HOME", self.config.path());
         command
     }
 
@@ -270,7 +247,7 @@ fn extract_outcome(confidence_json: &Value, label: &str) -> ParityOutcome {
 }
 
 #[test]
-fn cli_mcp_and_orchestrator_record_and_gate_parity() {
+fn cli_and_mcp_record_and_gate_parity() {
     // 1. CLI entry point (`ata record` -> `ata gate`)
     let cli_fixture = ParityFixture::new();
     cli_fixture.init();
@@ -303,35 +280,6 @@ fn cli_mcp_and_orchestrator_record_and_gate_parity() {
     let mcp_confidence = mcp.call_tool("ata_confidence", json!({"unit": "inc"}));
     let mcp_outcome = extract_outcome(&mcp_confidence, "MCP");
 
-    // 3. Orchestrator entry point (`ata migrate` -> auto-record + auto-seal + temp-dir gate)
-    let orch_fixture = ParityFixture::new();
-    orch_fixture.init();
-    let launcher = orch_fixture.config.path().join("parity_launcher.py");
-    fs::write(&launcher, PARITY_LAUNCHER_PY).unwrap();
-    let python = if cfg!(windows) { "python" } else { "python3" };
-    let migrate_output = orch_fixture
-        .ata()
-        .env("ATA_PARITY_TARGET_CODE", TARGET_PROGRAM)
-        .args([
-            "migrate",
-            "inc",
-            "--attempts",
-            "1",
-            "--deadline-seconds",
-            "30",
-            "--json",
-            "--",
-            python,
-        ])
-        .arg(&launcher)
-        .output()
-        .unwrap();
-    assert_exit(&migrate_output, 0);
-    let migrate_json = parse_strict(std::str::from_utf8(&migrate_output.stdout).unwrap()).unwrap();
-    assert_eq!(migrate_json["units"][0]["gate"]["passed"], true);
-    let orch_confidence = orch_fixture.ata_json(&["confidence", "inc"], 0);
-    let orch_outcome = extract_outcome(&orch_confidence, "Orchestrator");
-
     // Verify absolute verification guarantees on the baseline CLI outcome:
     assert!(cli_outcome.gate_passed);
     assert_eq!(cli_outcome.outputs_not_run, 0);
@@ -346,14 +294,9 @@ fn cli_mcp_and_orchestrator_record_and_gate_parity() {
     assert!(cli_outcome.sealed_batch_size > 0);
     assert_eq!(cli_outcome.copy_scan_status, "pass");
 
-    // Enforce strict three-way parity across CLI, MCP, and Orchestrator:
     assert_eq!(
         mcp_outcome, cli_outcome,
         "MCP entry point drifted from CLI verification outcome"
-    );
-    assert_eq!(
-        orch_outcome, cli_outcome,
-        "Orchestrator (`ata migrate`) entry point drifted from CLI verification outcome"
     );
 }
 
@@ -454,42 +397,6 @@ fn agent_runtime_record_and_gate_achieves_independent_verdict_yes() {
         IndependenceVerdict::Yes,
         "confidence summary: {:?}",
         conf.units[0]
-    );
-}
-
-#[test]
-fn guarded_kernel_record_and_gate_achieves_independent_verdict_yes() {
-    let (project, _tools, _auth, config) = setup_project();
-    let runtime = ata_runtime::open(project.path().to_path_buf(), config).unwrap();
-    let mut api = runtime.into_api();
-
-    api.discover().unwrap();
-    let rec = api.record(RecordRequest { units: None }).unwrap();
-    assert_eq!(rec.recorded.len(), 1);
-    assert_eq!(rec.recorded[0].unit, "inc");
-
-    fs::create_dir_all(project.path().join("migrated")).unwrap();
-    fs::write(
-        project.path().join("migrated/subject.py"),
-        CLEAN_TARGET_PROGRAM,
-    )
-    .unwrap();
-
-    let gate = api.gate(UnitRequest { unit: "inc".into() }).unwrap();
-    assert!(
-        gate.event.passed,
-        "expected gate pass: {:?}",
-        gate.event.reasons
-    );
-    assert!(
-        gate.event.revealed_digest.is_some(),
-        "expected sealed scenarios to be drawn and revealed"
-    );
-    assert_eq!(
-        gate.independence.verdict,
-        IndependenceVerdict::Yes,
-        "independence summary: {:?}",
-        gate.independence
     );
 }
 
@@ -694,15 +601,6 @@ fn agent_runtime_record_auto_discovers_and_enforces_review_required_on_staged_ga
         })
         .unwrap_err();
     assert_eq!(rec_err.code, ErrorCode::ReviewRequired);
-
-    // GuardedKernel (Orchestrator) must equally enforce ReviewRequired on staged gate.
-    let mut guarded = ata_runtime::open(project.path().to_path_buf(), config)
-        .unwrap()
-        .into_api();
-    let guarded_err = guarded
-        .gate(UnitRequest { unit: "inc".into() })
-        .unwrap_err();
-    assert_eq!(guarded_err.code, ErrorCode::ReviewRequired);
 
     // Confirm no gate event was committed while review was pending.
     let statuses = agent

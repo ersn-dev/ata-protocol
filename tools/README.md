@@ -25,8 +25,8 @@ scenario pool and a value codec, with no operation scripts. The
 | Comparison | Exact equality by default (`key_order`, `messages`, `error_native`); tool combination defaults and per-unit contracts override | — | Set `targets.<R>.sources.<S>.compare`, or propose a contract (the user approves it) | Tolerances or custom relations |
 | Gate policy | Without an approved policy: `hidden: 0`, no checks | — | Propose a policy (the user approves it) | Approve it |
 | Checkers | None | — | Lint, types, performance | Clear a kernel mismatch |
-| Workflow | `ata migrate` | — | A custom workflow over the CLI or MCP | Mark a unit `verified` outside the gate |
-| Agent launcher | None; the user passes it (`ata migrate -- <cmd>`) | One, when using `ata migrate` | Any agent or harness | — |
+| Workflow | The steps, in `ata-mcp` and the `ata` CLI; the agent runs the loop | — | A custom workflow over the CLI, MCP or the kernel API | Mark a unit `verified` outside the gate |
+| Agent connection | `ata-mcp` | — | Any agent or harness | — |
 | Cutover | None, by design | The tool's own step | — | — |
 
 The minimum for a migration: a manifest, the scenario bodies, and a driver unless the target is a

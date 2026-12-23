@@ -361,8 +361,7 @@
             "unknown_proposal",
             "proposal_changed",
             "already_decided",
-            "storage_failure",
-            "agent_failure"
+            "storage_failure"
           ]
         },
         "message": {

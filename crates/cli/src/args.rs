@@ -1,16 +1,14 @@
 //! Clap definitions of every `ata` subcommand, flag and long-help text.
 
-use std::{ffi::OsString, num::NonZeroU32, path::PathBuf};
+use std::path::PathBuf;
 
-use clap::{ArgGroup, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-
-const AGENTS_DOC: &str = "https://github.com/ersn-dev/ata-protocol/blob/main/docs/agents.md";
+use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 
 const ATA_HELP: &str = "\
 Workflow:
   ata init --tool TOOL [--target TARGET] --workspace DIR
   ata record            discover units (if needed) and record baselines
-  # Connect your agent via ata-mcp, or run: ata migrate -- CMD
+  # Connect your agent via ata-mcp; it writes the target and runs the gate
   ata gate              reproduce baselines and attest verification checks
   ata confidence        inspect the deterministic confidence summary
 
@@ -28,7 +26,6 @@ Setup & Recording:
   seal        Generate and seal additional fuzzed scenarios
 
 Verification:
-  migrate     Run an agent launcher per unit, gating after each attempt
   compare     Build and compare target with baseline (diagnostic)
   reproduce   Reproduce a baseline on the original side
   gate        Reproduce baseline and attest verification checks
@@ -56,19 +53,6 @@ Advanced:
       --authority <AUTHORITY>  Local authority directory outside `.ata/` (overrides `ATA_AUTHORITY_DIR`)
 
 {after-help}";
-
-const MIGRATE_HELP: &str = "\
-Loop, per unit (until the gate passes or --attempts is used up):
-  1. The launcher (everything after `--`) is started with the agent request as
-     JSON on stdin: the unit, the target workspace and how to start `ata-mcp`
-     (the `ata-mcp` binary beside `ata`, or the absolute path in ATA_MCP).
-  2. The agent connects to `ata-mcp` and works through its tools until the
-     launcher exits or --deadline-seconds passes.
-  3. ata gates the unit. A failing gate starts the next attempt.
-The exit status is success only if every migrated unit passes its gate.
-
-Rules for the agent writing the target (also sent as the `ata-mcp` instructions):
-";
 
 pub(crate) const DISCOVER_HELP: &str = "\
 Manifest usage:
@@ -135,18 +119,6 @@ scenario is refused. Example, for the `command` driver:
   {\"points\":{\"p\":{\"after_step\":0,\"components\":[\"stdout\",\"exit_code\"]}},
    \"steps\":[{\"action\":\"run\",\"input\":{\"$map\":[[\"args\",[\"hello\"]]]}}]}
 (written on a single line)";
-
-/// Parse the command line; `ata migrate --help` embeds the shipped agent rules.
-pub(crate) fn parse() -> Args {
-    let command = Args::command().mut_subcommand("migrate", |migrate| {
-        migrate.after_long_help(format!(
-            "{MIGRATE_HELP}{}\nFor agents: {AGENTS_DOC}",
-            ata_runtime::AGENT_RULES.trim_end()
-        ))
-    });
-    let mut matches = command.get_matches();
-    Args::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit())
-}
 
 #[derive(Parser)]
 #[command(
@@ -291,19 +263,6 @@ pub(crate) enum Command {
     Status { unit: Option<String> },
     /// Show the deterministic v1 confidence summary derived from the latest gate evidence.
     Confidence { unit: Option<String> },
-    /// Run an agent launcher to migrate one or all discovered units, gating each after every attempt.
-    Migrate {
-        unit: Option<String>,
-        /// Maximum migration attempts per unit.
-        #[arg(long, default_value_t = 3)]
-        attempts: usize,
-        /// Per-attempt launcher deadline, in seconds.
-        #[arg(long, default_value = "300")]
-        deadline_seconds: NonZeroU32,
-        /// Launcher executable and arguments (after `--`).
-        #[arg(last = true, required = true, num_args = 1.., allow_hyphen_values = true, value_name = "LAUNCHER")]
-        agent: Vec<OsString>,
-    },
     /// Run a default tool operation (host command; reads the request on stdin).
     #[command(subcommand, hide = true)]
     Operation(crate::commands::operation::Operation),

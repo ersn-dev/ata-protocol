@@ -1,5 +1,5 @@
 //! The `textkit-pyo3` tool: target binding, installed-tool search, `prepare` bindings,
-//! failed init, the agent-channel API handle, and external checkers in the gate.
+//! failed init, the agent-channel runtime handle, and external checkers in the gate.
 
 use std::{
     fs,
@@ -7,9 +7,12 @@ use std::{
 };
 
 use ata_host::MANIFEST_FILE;
-use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource};
+use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, open_agent};
 use ata_types::{
-    api::{ErrorCode, ProposeContractRequest, RecordRequest, StatusRequest, UnitStatus},
+    api::{
+        AgentKernelApi as _, ErrorCode, ProposeContractRequest, RecordRequest, StatusRequest,
+        UnitStatus,
+    },
     json::{canonical_json, digest, parse_strict, serde_json::json},
     sides::TargetSide as _,
 };
@@ -291,7 +294,7 @@ fn failed_init_does_not_create_state_directory() {
 }
 
 #[test]
-fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
+fn open_agent_binds_agent_channel_and_enforces_review_guards() {
     let fixture = Fixture::new();
     fixture.install_tool(false);
     let mut runtime = fixture.runtime();
@@ -321,19 +324,25 @@ fn runtime_into_api_binds_agent_channel_and_enforces_review_guards() {
         })
         .unwrap();
 
-    // `into_api()` must hand the orchestrator an agent-restricted handle that enforces review guards.
-    let mut api = runtime.into_api();
-    assert_eq!(api.discover().unwrap_err().code, ErrorCode::ReviewRequired);
+    drop(runtime);
+
+    // `open_agent` must return an agent-restricted handle that enforces review guards.
+    let mut agent = open_agent(fixture.root.clone(), fixture.config()).unwrap();
     assert_eq!(
-        api.record(RecordRequest {
-            units: Some(vec!["textkit".into()])
-        })
-        .unwrap_err()
-        .code,
+        agent.agent_discover().unwrap_err().code,
         ErrorCode::ReviewRequired
     );
     assert_eq!(
-        api.gate(unit("textkit")).unwrap_err().code,
+        agent
+            .agent_record(RecordRequest {
+                units: Some(vec!["textkit".into()])
+            })
+            .unwrap_err()
+            .code,
+        ErrorCode::ReviewRequired
+    );
+    assert_eq!(
+        agent.agent_gate(unit("textkit")).unwrap_err().code,
         ErrorCode::ReviewRequired
     );
 }

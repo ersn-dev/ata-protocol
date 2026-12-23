@@ -5,8 +5,6 @@
 //! - `seal`: record-time auto-sealing and `ata seal` fuzzed-scenario sealing.
 //! - `workspace`: target workspace resolution, gate isolation (`--env local|separate`), copy scan.
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
-//! - `launcher`: agent invocation contract and [`CommandAgent`], the subprocess agent launcher.
-//! - `migrate`: migration loop driving the agent over the kernel API with bounded attempts.
 //! - `context`: agent context envelope construction and tool-contribution merging.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
 
@@ -17,13 +15,11 @@ use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error};
 use ata_types::{
     api::{
         AgentGateResponse, AgentKernelApi, AgentPendingUnit, AgentProposalSummary,
-        AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError, CompareResponse,
-        DiscoverResponse, ErrorCode, FilesResponse, GateEnvironment, GateResponse, InitRequest,
-        InitResponse, KernelApi, ProposalRequest, ProposalResponse, ProposeContractRequest,
-        ProposePolicyRequest, ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse,
-        StatusRequest, StatusResponse, UnitRequest, UserDecisionApi,
+        AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode,
+        FilesResponse, GateEnvironment, GateResponse, KernelApi, ProposeContractRequest,
+        ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse, StatusRequest,
+        UnitRequest, UserDecisionApi,
     },
-    baseline::BaselineSet,
     compare::CompareReport,
     confidence::{ConfidenceRequest, ConfidenceResponse},
     contract::{CompareSettings, Rule},
@@ -36,9 +32,8 @@ use ata_types::{
 /// Environment variable overriding the local authority directory outside `.ata/`.
 pub const AUTHORITY_ENV: &str = "ATA_AUTHORITY_DIR";
 
-/// Rules for the agent that writes the migration target, as a Markdown list. The single
-/// source for the `ata migrate` launch instruction and the `ata-mcp` `instructions` field;
-/// `docs/agents.md` repeats it verbatim.
+/// Rules for the agent that writes the migration target, as a Markdown list. `ata-mcp` sends
+/// them as its `instructions`; `docs/agents.md` repeats them verbatim.
 pub const AGENT_RULES: &str = "\
 - Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
 - Write only in the target workspace. Never edit `.ata/` or the tool's files.
@@ -56,15 +51,12 @@ fn storage_failure(message: String) -> ApiError {
 }
 
 pub mod context;
-pub mod launcher;
-pub mod migrate;
 mod open;
 pub mod response;
 mod seal;
 mod snapshot;
 mod workspace;
 
-pub use launcher::CommandAgent;
 pub use open::{open, open_agent};
 use open::{store_for, tool_roots};
 pub use seal::{DEFAULT_SEAL_BUDGET, DEFAULT_SEAL_COUNT, RecordOptions, RecordRun, SealUnitReport};
@@ -271,20 +263,9 @@ impl Runtime {
         Ok(envelope)
     }
 
-    /// Transfer ownership of the kernel as an agent-restricted non-deciding API handle.
-    pub fn into_api(mut self) -> Box<dyn KernelApi> {
-        self.restrict_to_agent();
-        Box::new(GuardedKernel { runtime: self })
-    }
-
     /// The persistent configuration used to construct this runtime.
     pub fn session(&self) -> &Session {
         &self.session
-    }
-
-    /// The canonical project root used to bind the tool.
-    pub fn root(&self) -> &Path {
-        &self.root
     }
 
     /// The resolved workspace used by the target side.
@@ -376,69 +357,6 @@ impl Runtime {
                 Event::Snapshot(ev) if history.trusts(line.seq) => Some(ev.snapshot_digest.clone()),
                 _ => None,
             }))
-    }
-}
-
-/// An embedded runtime bound to the agent channel, exposing only redacted views and
-/// non-deciding kernel operations.
-/// Keeps a materialized tool snapshot alive while callers hold the boxed [`KernelApi`].
-struct GuardedKernel {
-    runtime: Runtime,
-}
-
-impl KernelApi for GuardedKernel {
-    fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError> {
-        self.runtime.kernel.init(request)
-    }
-
-    fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
-        self.runtime.discover()
-    }
-
-    fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
-        self.runtime.record(request)
-    }
-
-    fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError> {
-        self.runtime.kernel.baseline(request)
-    }
-
-    fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
-        self.runtime.files(request)
-    }
-
-    fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
-        self.runtime.kernel.compare(request)
-    }
-
-    fn propose_contract(
-        &mut self,
-        request: ProposeContractRequest,
-    ) -> Result<ProposeResponse, ApiError> {
-        self.runtime.propose_contract(request)
-    }
-
-    fn propose_policy(
-        &mut self,
-        request: ProposePolicyRequest,
-    ) -> Result<ProposeResponse, ApiError> {
-        self.runtime.kernel.propose_policy(request)
-    }
-
-    fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError> {
-        self.runtime.kernel.proposal(request)
-    }
-
-    fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError> {
-        self.runtime.gate(request.unit)
-    }
-
-    fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError> {
-        self.runtime.kernel.status(request)
-    }
-
-    fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError> {
-        self.runtime.confidence(request)
     }
 }
 
