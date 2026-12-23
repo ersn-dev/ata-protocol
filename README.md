@@ -119,8 +119,8 @@ ATA serves three kinds of users. For each, the table shows the goal, what works 
 
 | You want to… | Goal | Today | Open work |
 |---|---|---|---|
-| **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works without code for anything run from a command line: a project tool is a manifest bound directly with `ata init --manifest`, using the default operations, the `command` driver and a pool from `ata scenarios encode`; see [Migrating one project today](#migrating-one-project-today); agents read [`docs/agents.md`](docs/agents.md). A runtime the shipped drivers do not cover still needs a driver. | [#135](https://github.com/ersn-dev/ata-protocol/issues/135) |
-| **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, language drivers are vendored into the tool, and one manifest can declare one or more sources and targets. | [#97](https://github.com/ersn-dev/ata-protocol/issues/97), [#122](https://github.com/ersn-dev/ata-protocol/issues/122) |
+| **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works without code for anything run from a command line: a project tool is a manifest bound directly with `ata init --manifest`, using the default operations, the `command` driver and a pool from `ata scenarios encode`; see [Migrating one project today](#migrating-one-project-today); agents read [`docs/agents.md`](docs/agents.md). A runtime the shipped drivers do not cover still needs a driver. | [#158](https://github.com/ersn-dev/ata-protocol/issues/158) |
+| **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent loop. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, language drivers are vendored into the tool, and one manifest can declare one or more sources and targets. | [#97](https://github.com/ersn-dev/ata-protocol/issues/97) |
 | **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers and checkers work; tools vendor them and reference them by binding key. A language driver is written once per language or runtime and serves either side of every tool. Scenario generators are not supported; static scenario pools cover the current cases. | [#74](https://github.com/ersn-dev/ata-protocol/issues/74) (closed until a pool falls short) |
 
 Whatever you build, some things are not yours to change: comparison, migration contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
@@ -166,7 +166,7 @@ Every step of a migration has a built-in default in ATA. Your tool keeps it, con
 | tell the agent about a unit | ATA's findings, read through `ata_context` | a `context` command that adds your hints |
 | connect an agent | `ata-mcp` | a launcher that `ata migrate` starts |
 
-Planned: commands your tool offers the agent, and launchers installed like tools ([#122](https://github.com/ersn-dev/ata-protocol/issues/122)). The exact contract of each point is in [tool-protocol §1.1](docs/spec/tool-protocol.md#11-extension-points).
+The exact contract of each point is in [tool-protocol §1.1](docs/spec/tool-protocol.md#11-extension-points).
 
 The steps below build a tool end to end.
 
@@ -302,7 +302,7 @@ The experiments so far use Python function execution, an existing PyO3 target im
 
 The HTTP prototype exercises multi-step scenarios, multiple observation points, and intentional behavior changes. Tests also cover incomplete execution, fabricated observations, stale evidence, state recovery, and independent conformance.
 
-These results establish parts of the verification infrastructure. They do not yet show that ATA improves how well coding agents migrate software; that comparison is planned ([#24](https://github.com/ersn-dev/ata-protocol/issues/24)). See [STATUS.md](docs/STATUS.md) for the full evidence.
+These results establish parts of the verification infrastructure. They do not yet show that ATA improves how well coding agents migrate software. The next measurement is described in [#158](https://github.com/ersn-dev/ata-protocol/issues/158). See [STATUS.md](docs/STATUS.md) for the full evidence.
 
 ## Limitations
 
