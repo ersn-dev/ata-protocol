@@ -34,7 +34,7 @@ fn context_projects_latest_visible_findings_and_preserves_ata_fields() {
         r#"
 import json, sys
 request = json.load(sys.stdin)
-context = request['context']
+context = request['agent_context']
 assert all(item['source'] == 'ata' for item in context['items'])
 assert context['data'] == {'ata': context['data']['ata']}
 print(json.dumps({'ok': {

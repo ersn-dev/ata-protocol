@@ -68,7 +68,7 @@ assert request == {
     'unit': 'calc',
     'session': {'root': str(pathlib.Path.cwd()), 'workspace': str(pathlib.Path.cwd() / 'work'),
                 'target': 'python'},
-    'context': {'unit': 'calc', 'data': {'ata': {'workspace': 'work'}}},
+    'agent_context': {'unit': 'calc', 'data': {'ata': {'workspace': 'work'}}},
     'slots': {'hint': 1},
     **({'default_output': {'text': ['base']}} if sys.argv[1] == 'refine' else {}),
 }

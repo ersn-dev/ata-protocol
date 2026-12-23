@@ -185,7 +185,7 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
 
 ### 3.4 Tool Contributions (`context`)
 
-- `context` commands receive the ordinary operation request plus `unit` and `context` (the read-only `urn:ata-protocol:schema:agent-context:0` envelope). A `refine` command additionally receives `default_output`.
+- `context` commands receive the ordinary operation request plus `unit` and `agent_context` (the read-only `urn:ata-protocol:schema:agent-context:0` envelope). A `refine` command additionally receives `default_output`.
 - All modes return `{"ok":{...}}` using the same contribution shape:
   - Optional `items`: envelope items without `id` or `source`, using local category names; each entry has `severity` (`error`, `warning`, or `info`), `category`, and `message`.
   - Optional `text`: an array of strings.
@@ -310,7 +310,7 @@ Workflows and MCP clients deliver migration context as an agent-client-independe
 
 - **Locations:** An observation `location` identifies the `scenario_id`, `point` (observation point name), and `path` using the point-qualified path syntax in [Verification](verification.md). File locations and references are relative to the project root.
 - **Projection and confidentiality:** ATA builds its portion of the envelope from the kernel's read-only visible projection and the relevant target workspace state after partitioning. Context and other agent-facing results must never expose unreleased hidden inputs, hidden observations, unspent sealed scenarios, or references that resolve to them. Sealed scenarios revealed by prior trusted `gate` events (`revealed-batch:0`, ADR-030) are part of the effective visible baseline and are surfaced in `ata_context`.
-- **Tool integration:** When configured, the tool's `context` operation receives this ATA-constructed envelope as `context` and returns a contribution (Section 3.4). Tool contributions are merged into `items`, `text`, and `data` under `tool:<name>`; no tool contribution can replace or alter ATA's fields or items.
+- **Tool integration:** When configured, the tool's `context` operation receives this ATA-constructed envelope as `agent_context` and returns a contribution (Section 3.4). Tool contributions are merged into `items`, `text`, and `data` under `tool:<name>`; no tool contribution can replace or alter ATA's fields or items.
 - **Cross-client determinism:** Identical logical inputs must produce the exact same canonical envelope bytes across agent clients. Agent client identity, wall-clock timestamps, process IDs, and invocation details are never inputs to the envelope.
 
 ### 6.2 `ata_context` MCP Tool
