@@ -31,7 +31,7 @@ This section is informative: it indexes, for tool authors, where a tool may use 
 | Comparison | exact; per-unit differences only through a user-approved contract | `targets.<R>.sources.<S>.compare` and `may_differ` per source × target combination (`key_order`, `messages`, `error_native`, scenario-less non-root `may_differ` rules) and driver-reported error kinds (`x-` names) | §2.1, [Verification](verification.md), [Data Model](data-model.md) |
 | Additional checks | — | `targets.<R>.checkers` (non-optional activated at `ata init`, `optional: true` in `--strict` mode) and `targets.<R>.policy` / `targets.<R>.sources.<S>.policy` defaults, overridable per unit via gate policy | §2.1, [Verification](verification.md) |
 | Agent context | ATA's envelope through `ata_context` | `context` operation that adds a contribution | §3.4, §6 |
-| Agent connection | `ata-mcp` | launcher started by the orchestrator | §6.2, §6.3 |
+| Agent connection | `ata-mcp` | any agent or custom workflow over MCP, the `ata` CLI or the kernel API | §6.2 |
 
 Fixed by ATA, never replaceable by a tool: the runner (§4.1), the hidden partition of scenarios, comparison and contract approval, the gate, and the evidence and history (state-and-trust).
 
@@ -289,7 +289,7 @@ A session binds one tool (either an installed `tool` name or a project-relative 
 
 ---
 
-## 6. Agent Context Envelope, `ata_context`, and Launcher Invocation (ADR-002, ADR-028)
+## 6. Agent Context Envelope and `ata_context` (ADR-002, ADR-028)
 
 ### 6.1 Agent Context Envelope (`urn:ata-protocol:schema:agent-context:0`)
 
@@ -315,23 +315,4 @@ Workflows and MCP clients deliver migration context as an agent-client-independe
 
 ### 6.2 `ata_context` MCP Tool
 
-Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, history recovery, and tool snapshot replacement via `ata snapshot` exist only on the local user decision channel). The reference server (`ata-mcp`) resolves the session's tool (`tool` or `manifest`, and its active snapshot when snapshotted) from `.ata/session.json` and sends the agent rules for writing the target, and only those, in the `initialize` result's `instructions`.
-
-### 6.3 Launcher Invocation (Reference Orchestrator Interface)
-
-When an orchestrator invokes an external agent launcher for one migration attempt, it runs the launcher command directly from the project root (without inheriting `ATA_CONTEXT_DELIVERY_LOG`, the MCP server's delivery-log variable, which the orchestrator passes only through the request's `mcp.env`). In the reference orchestrator (`ata migrate`), `mcp.command` is the `ata-mcp` next to the `ata` executable, or the absolute path in the `ATA_MCP` environment variable. The request:
-
-- **Request on stdin:** Canonical JSON object with:
-  - `schema`: `"urn:ata-protocol:schema:agent-invoke:0"`
-  - `unit`: target unit ID
-  - `workspace`: project-relative target workspace path
-  - `mcp`: `{"command": [...], "cwd": ".", "env": {...}}` specifying how the launcher starts ATA's MCP server
-  - `instruction`: agent prompt naming `unit` and the target workspace, followed by the same agent rules `ata-mcp` sends as MCP `instructions` (Section 6.2)
-  - `deadline_seconds`: positive integer per-attempt timeout in seconds
-- **Reply on stdout:** JSON object with:
-  - `schema`: `"urn:ata-protocol:schema:agent-invoke-result:0"`
-  - `outcome`: `"finished"` or `"failed"`
-  - `agent`: `{"cli": "...", "cli_version": "...", "model": "..."}` (nonempty strings without NUL)
-  - `transcript`: nonempty launcher-reported transcript reference
-
-Launcher outcomes and provenance are recorded outside kernel state; they carry no verification authority and do not establish a gate verdict.
+Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, history recovery, and tool snapshot replacement via `ata snapshot` exist only on the local user decision channel). The reference server (`ata-mcp`) resolves the session's tool (`tool` or `manifest`, and its active snapshot when snapshotted) from `.ata/session.json` and sends the agent rules for writing the target, and only those, in the `initialize` result's `instructions`. When `ATA_CONTEXT_DELIVERY_LOG` names a file, it appends one JSON line there for each `ata_context` answer, with the unit, the envelope digest and the client; the log is diagnostic and never evidence.

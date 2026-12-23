@@ -15,7 +15,7 @@ Independent migration tools <-> Open standard <-> ATA <-> Open standard <-> Inde
 Two properties motivate this combined scope:
 
 1. **Independent verification authority.** A migration tool cannot credibly grade its own output. ATA provides a closed verification verdict separated from tool execution and agent claims.
-2. **Reusable migration infrastructure.** Without shared infrastructure, every tool author must rebuild and re-validate recording, replay, scenario management, comparison, state management, and agent orchestration. Pooling shared infrastructure accumulates hardening across tools: a false-pass bug discovered in one migration path can be fixed for all tools and turned into a negative control or conformance fixture.
+2. **Reusable migration infrastructure.** Without shared infrastructure, every tool author must rebuild and re-validate recording, replay, scenario management, comparison, and state management. Pooling shared infrastructure accumulates hardening across tools: a false-pass bug discovered in one migration path can be fixed for all tools and turned into a negative control or conformance fixture.
 
 Design principles following from this product scope:
 
@@ -31,7 +31,7 @@ ATA separates into two architectural responsibilities—not two prescribed physi
 
 ### 2.1 Common Migration Infrastructure
 
-Common migration infrastructure provides language- and domain-neutral capabilities, including recording, replay, scenario management, planning, and orchestration.
+Common migration infrastructure provides language- and domain-neutral capabilities, including recording, replay, scenario management, and planning.
 
 - In the shipped workflow, these capabilities work together through public interfaces.
 - Users may instead invoke individual capabilities through language-neutral interfaces in custom workflows.
@@ -63,10 +63,10 @@ Internal boundaries use owned data and no shared mutable state. Keeping shared c
 
 Five architectural invariants govern all callers and implementations:
 
-1. **Only the kernel writes state (ADR-007).** Migration state is written exclusively by the kernel through its public API. Agents, tools, and orchestrators must never edit project migration state files directly.
+1. **Only the kernel writes state (ADR-007).** Migration state is written exclusively by the kernel through its public API. Agents, tools, and workflows must never edit project migration state files directly.
 2. **`verified` only through the gate (ADR-008).** A migration unit transitions to `verified` exclusively through a kernel gate event. An agent reporting completion or a passing diagnostic check carries no verification authority.
-3. **Outer loop: orchestrator; inner loop: agent; one API (ADR-009).** In the shipped automatic workflow, the orchestrator drives the outer loop and invokes the coding agent only for the migration step. In interactive mode, an agent invokes the same operations via MCP tools. Users may run custom workflows; all callers use the same kernel API, and none can assume verification or user-approval authority.
-4. **Orchestrator is a client outside the kernel (ADR-010).** Both the shipped orchestrator and any user-supplied replacement access the kernel solely through its public API. No privileged internal caller bypasses API-level validation, locking, or authorization rules.
+3. **The caller drives the loop; one API (ADR-009).** The coding agent runs the migration loop itself, through MCP tools or the CLI. Users may run custom workflows over the CLI, MCP, or the kernel API; all callers use the same kernel API, and none can assume verification or user-approval authority.
+4. **Workflows are clients outside the kernel (ADR-010).** Every front end and workflow, shipped or user-supplied, accesses the kernel solely through its public API. No privileged internal caller bypasses API-level validation, locking, or authorization rules.
 5. **State lives as files in the project (ADR-011).** Migration state is stored as files inside the migrated project (`.ata/`) rather than an external private database, so state can be versioned with git and reviewed alongside code changes (subject to the integrity and trust-pinning rules in [state-and-trust.md](state-and-trust.md)).
 
 ## 4. Specification-First & Reference Runtime Boundary (ADR-013, ADR-023)
@@ -81,6 +81,6 @@ ATA reuses existing, standard transports rather than inventing a new transport l
 
 - **Tool operations:** One-shot commands exchanging JSON over `stdin`/`stdout` (no RPC server or SDK required).
 - **Driver sessions:** Persistent runner-to-driver connections use JSON-RPC.
-- **Agent front-end:** Agents interact with ATA workflows and operations over MCP; orchestrators and programmatic workflows can call the public kernel API directly.
+- **Agent front-end:** Agents interact with ATA workflows and operations over MCP; programmatic workflows can call the public kernel API directly.
 
 Neither tool command `stdin`/`stdout` streams nor runner–driver JSON-RPC traffic constitutes kernel-to-tool communication; protocol details for manifests, operations, drivers, and the agent context envelope are specified in [tool-protocol.md](tool-protocol.md).

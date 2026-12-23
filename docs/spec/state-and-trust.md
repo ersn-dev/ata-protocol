@@ -23,7 +23,7 @@ Only the kernel writes migration state. Every kernel write or validation-and-pub
 
 **Hidden arm and sealed scenario confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, migration contract, proposal, or object reads. Unspent sealed fuzzed scenarios (ADR-030) are likewise kept in plain kernel-private storage outside `.ata/` inside the local authority directory (keyed by `(enrollment, unit, baseline_digest)` and portable via `--authority` / `ATA_AUTHORITY_DIR`), never under `.ata/objects/` until revealed on use at a gate. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
 
-This confidentiality holds for agent-facing results (MCP, agent context, `ata migrate`), not against tool processes or anything else running as the same OS user. Under `--env local`, the gate stages a temporary directory holding only the target workspace and bound tool files (without `original_files`, `.git`, or `.ata`) and reports `execution_isolation: {method: "temp-dir", original_absent_checked}` ([Verification](verification.md)); under `--env separate --authority <dir>`, the gate runs in a separate environment where `original_files` are physically absent on disk and reports `execution_isolation: {method: "separate", original_absent_checked}`. Neither mode provides OS-level confinement against a hostile same-OS-user process that reads the recorded baseline in `.ata/objects`, the local key directory, or external paths directly.
+This confidentiality holds for agent-facing results (MCP, agent context), not against tool processes or anything else running as the same OS user. Under `--env local`, the gate stages a temporary directory holding only the target workspace and bound tool files (without `original_files`, `.git`, or `.ata`) and reports `execution_isolation: {method: "temp-dir", original_absent_checked}` ([Verification](verification.md)); under `--env separate --authority <dir>`, the gate runs in a separate environment where `original_files` are physically absent on disk and reports `execution_isolation: {method: "separate", original_absent_checked}`. Neither mode provides OS-level confinement against a hostile same-OS-user process that reads the recorded baseline in `.ata/objects`, the local key directory, or external paths directly.
 
 ---
 
@@ -152,7 +152,7 @@ The local review presentation must show:
 
 ### 6.3 Decision Authority and Lifecycle
 
-- **User-only decisions:** Only the user can `approve` or `reject` through the local decision channel; tools, orchestrators, MCP servers, and other clients cannot decide.
+- **User-only decisions:** Only the user can `approve` or `reject` through the local decision channel; tools, custom workflows, MCP servers, and other clients cannot decide.
 - Under `.ata/lock`, the kernel rechecks that the reviewed proposal digest matches and that the prior state (`prior_contract_digest`) is still current.
 - The first trusted decision on a proposal is final; if a proposal becomes stale, a new proposal must be submitted.
 - A decision must name the exact trusted proposal (`id` and `proposal_digest`), and only a trusted `approve` activates that candidate contract.
