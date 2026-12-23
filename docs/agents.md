@@ -17,8 +17,8 @@ the context the writing agent reads through `ata_context`
 
 ## Writing the target
 
-You reach ATA through `ata-mcp`, either started for you by `ata migrate` or configured in your
-client. The rules:
+You run the migration loop yourself and reach ATA through `ata-mcp`, configured in your client.
+The rules:
 
 - Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
 - Write only in the target workspace. Never edit `.ata/` or the tool's files.
@@ -27,19 +27,17 @@ client. The rules:
 - If any tool reports `requires_human: true` (for example a pending proposal, exhausted sealed pool, `copy_scan` match, stale original revision, or recovery), stop and ask the user to run the suggested `next_command`.
 - Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
 
-`ata-mcp` sends exactly this list as its MCP `instructions`, and `ata migrate` sends it in every
-launch request's `instruction`, after the unit and the workspace
-([tool-protocol §6.3](spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)).
-An `ata-mcp` client receives only this section; the sections below are for agents the user trusts
-with the harness.
+`ata-mcp` sends exactly this list as its MCP `instructions`
+([tool-protocol §6.2](spec/tool-protocol.md#62-ata_context-mcp-tool)). An `ata-mcp` client
+receives only this section; the sections below are for agents the user trusts with the harness.
 
 `ata_context` returns the agent context envelope: findings with their scenario, observation point
 and path, the migration contract, and the tool's hints
-([tool-protocol §6.1](spec/tool-protocol.md#6-agent-context-envelope-ata_context-and-launcher-invocation-adr-002-adr-028)).
-`ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. Both `ata-mcp`
-(`AgentRuntime`) and `ata migrate` (`Orchestrator`) run `--env local` temp-dir staging, copy scan,
-and auto-sealing (matching CLI `ata gate` / `ata record`), and `ata-mcp` surfaces safe non-hidden
-failure reasons and structured `requires_human` / `next_command` handoffs. Read-only
+([tool-protocol §6.1](spec/tool-protocol.md#6-agent-context-envelope-and-ata_context-adr-002-adr-028)).
+`ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. `ata-mcp`
+(`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI
+`ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured
+`requires_human` / `next_command` handoffs. Read-only
 `ata_confidence` reports the deterministic `v1` confidence summary for the unit or session, and
 `ata_propose_contract` submits a contract proposal; approving contracts, policies and history
 recovery is not available through MCP.
@@ -216,9 +214,8 @@ Before handing over, confirm the harness works: once the session exists, `ata di
 list every unit with its source (units outside `--source` or not accepted by the target appear as
 `"not-supported"`), and `ata record` must record every supported unit's scenarios without a
 failure (`ata record` also auto-discovers units when none are discovered yet). Run `ata record`
-only when the user asked you to record; otherwise hand the command to the user. Then
-`ata migrate -- <launcher>` or an `ata-mcp` client (which resolves the tool from the session) takes
-over.
+only when the user asked you to record; otherwise hand the command to the user. Then the writing
+agent takes over through `ata-mcp`, which resolves the tool from the session.
 
 ## Building an *X Anything* tool
 
@@ -246,8 +243,6 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
   `ata show checkers` lists them ([verification §6](spec/verification.md#6-gate-policy-evidence-items-independence-and-confidence-adr-029-adr-030-adr-031)).
 - **Internal host commands**: `operation`, `driver`, and `fuzzer` are internal host commands hidden
   from top-level `ata --help` (still invoked by tool manifests).
-- **Launcher**: `ata migrate` starts an agent launcher once per attempt
-  ([tool-protocol §6.3](spec/tool-protocol.md#63-launcher-invocation-reference-orchestrator-interface)).
 
 A tool cannot approve a contract, mark a unit verified, or override a mismatch.
 

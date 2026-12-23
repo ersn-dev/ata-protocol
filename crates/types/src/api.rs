@@ -1,4 +1,4 @@
-//! The kernel API (ADR-022): one surface for the orchestrator, the CLI and MCP. Owned by the state slice.
+//! The kernel API (ADR-022): one surface for the CLI, MCP and custom workflows. Owned by the state slice.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -51,8 +51,6 @@ pub enum ErrorCode {
     AlreadyDecided,
     /// State or the local key could not be read or written.
     StorageFailure,
-    /// The launcher or agent failed outside any kernel operation (reported by the CLI only).
-    AgentFailure,
 }
 
 impl ErrorCode {
@@ -75,7 +73,6 @@ impl ErrorCode {
             Self::ProposalChanged => "proposal_changed",
             Self::AlreadyDecided => "already_decided",
             Self::StorageFailure => "storage_failure",
-            Self::AgentFailure => "agent_failure",
         }
     }
 }
@@ -651,7 +648,7 @@ pub struct AgentGateResponse {
     pub next_command: Option<String>,
 }
 
-/// Common API shared by the orchestrator and CLI without user decision authority.
+/// Common API shared by every caller without user decision authority.
 pub trait KernelApi {
     /// Start a new session.
     fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError>;

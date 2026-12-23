@@ -29,6 +29,7 @@ use ata_types::{
     policy::VerificationMode,
     state::{Action, Proposal},
 };
+use clap::Parser as _;
 
 use args::{Args, Command, GateEnvArg, ShowCommand};
 use output::{
@@ -37,7 +38,7 @@ use output::{
 };
 
 fn main() -> ExitCode {
-    let args = args::parse();
+    let args = Args::parse();
     let json = args.json;
     match execute(args) {
         Ok(true) => ExitCode::SUCCESS,
@@ -202,9 +203,7 @@ fn execute(args: Args) -> Result<bool, ApiError> {
                         first.proposal, first.proposal
                     );
                 } else {
-                    println!(
-                        "Next: connect your agent via ata-mcp (or run ata migrate -- <LAUNCHER>)"
-                    );
+                    println!("Next: connect your agent via ata-mcp");
                 }
             }
         }
@@ -669,22 +668,6 @@ fn execute(args: Args) -> Result<bool, ApiError> {
             output.emit(
                 || response::confidence(&response),
                 || show_confidence(&response),
-            );
-        }
-        Command::Migrate {
-            unit,
-            attempts,
-            deadline_seconds,
-            agent,
-        } => {
-            return commands::migrate::run(
-                project,
-                authority,
-                unit,
-                attempts,
-                deadline_seconds,
-                agent,
-                &output,
             );
         }
         Command::Operation(operation) => return commands::operation::run(operation),

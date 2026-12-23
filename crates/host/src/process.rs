@@ -1,6 +1,6 @@
-//! Subprocess lifecycle for every command ATA launches (tools, drivers, runners, checkers and
-//! agent launchers), and the resolution of host commands: a command whose executable is
-//! exactly `ata` names the ATA host itself (tool protocol §2.4); evidence binds its identity.
+//! Subprocess lifecycle for every command ATA launches (tools, drivers, runners and checkers),
+//! and the resolution of host commands: a command whose executable is exactly `ata` names the
+//! ATA host itself (tool protocol §2.4); evidence binds its identity.
 //!
 //! On Unix the command starts in its own process group. Once the direct child exits, or when
 //! the caller gives up on it, the whole group receives `SIGKILL` before the direct child is
@@ -53,7 +53,7 @@ impl ProcessTree {
     /// Spawn `command` as the root of a new process tree.
     ///
     /// Strips `ATA_AUTHORITY_DIR` and `XDG_DATA_HOME` from the child environment so spawned
-    /// drivers, operations, checkers, and agents do not inherit local authority locations.
+    /// drivers, operations, and checkers do not inherit local authority locations.
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
         for name in STRIPPED_ENV {
             command.env_remove(name);

@@ -224,7 +224,6 @@ pub fn sanitize_agent_error(err: ApiError) -> ApiError {
         ErrorCode::ProposalChanged => "The proposal changed.",
         ErrorCode::AlreadyDecided => "The proposal already has a decision.",
         ErrorCode::StorageFailure => "ATA could not read or write the migration state.",
-        ErrorCode::AgentFailure => "The launcher or agent failed.",
     };
     error(err.code, message)
 }
