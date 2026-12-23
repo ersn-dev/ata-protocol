@@ -16,10 +16,11 @@ pub const DEFAULT_FUZZER_VERSION: &str = "0.1.0";
 const MAX_SAFE_INT: u64 = 9_007_199_254_740_991;
 
 /// Deterministic SplitMix64 PRNG (zero external dependencies).
-struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64) -> Self {
+    /// The same `seed` always gives the same numbers.
+    pub fn new(seed: u64) -> Self {
         Self(seed)
     }
 
@@ -31,7 +32,8 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    fn usize(&mut self, bound: usize) -> usize {
+    /// A number below `bound`; 0 when `bound` is 0.
+    pub fn usize(&mut self, bound: usize) -> usize {
         if bound <= 1 {
             0
         } else {

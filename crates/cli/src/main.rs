@@ -366,6 +366,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             samples,
             inputs,
             timeout_seconds,
+            extra,
+            ignore_stderr,
+            jobs,
         } => {
             let inputs = commands::diff::read(samples, inputs)?;
             let report = ata_runtime::diff::diff(DiffRequest {
@@ -374,6 +377,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 directory: project,
                 inputs,
                 timeout: Duration::from_secs(timeout_seconds.get().into()),
+                extra,
+                ignore_stderr,
+                jobs: jobs.map(usize::from),
             })?;
             output.emit(|| response::diff(&report), || commands::diff::show(&report));
             return Ok(match report.verdict() {

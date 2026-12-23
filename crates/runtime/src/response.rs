@@ -26,6 +26,9 @@ pub fn diff(report: &DiffReport) -> Value {
         if let Some(sample) = &input.sample {
             value["sample"] = json!(sample);
         }
+        if index >= report.given {
+            value["made"] = json!(true);
+        }
         value
     };
     let output = |output: &ProgramOutput| {
@@ -33,6 +36,7 @@ pub fn diff(report: &DiffReport) -> Value {
             "exit": match output.end {
                 End::Code(code) => json!(code),
                 End::Signal(signal) => json!({ "signal": signal }),
+                End::TimedOut(seconds) => json!({ "timed_out_seconds": seconds }),
             },
             "stdout": text_or_bytes(&output.stdout),
             "stderr": text_or_bytes(&output.stderr),
@@ -42,7 +46,10 @@ pub fn diff(report: &DiffReport) -> Value {
         .groups
         .iter()
         .map(|group| {
-            let mut example = input(group.example);
+            let mut example = match &group.smaller {
+                Some(smaller) => json!({ "input": smaller.to_json(), "made": true }),
+                None => input(group.example),
+            };
             example["old"] = output(&group.old);
             example["new"] = output(&group.new);
             let differs: Vec<_> = group.differs.iter().map(|stream| stream.as_str()).collect();
@@ -59,6 +66,7 @@ pub fn diff(report: &DiffReport) -> Value {
                 "count": members.len(),
                 "differs": differs,
                 "example": example,
+                "stable": group.stable,
                 "inputs": members,
             })
         })
@@ -72,15 +80,27 @@ pub fn diff(report: &DiffReport) -> Value {
             value
         })
         .collect();
-    json!({
+    let mut value = json!({
         "inputs": report.inputs.len(),
+        "given": report.given,
+        "made": report.inputs.len() - report.given,
         "same": report.same,
         "different": report.different(),
+        "tried": {
+            "stdin": report.tried.stdin,
+            "arguments": report.tried.arguments,
+            "options": report.tried.options,
+            "variables": report.tried.variables,
+        },
         "groups": groups,
         "not_checked": not_checked,
         "notes": report.notes(),
         "next": report.next(),
-    })
+    });
+    if let Some(count) = report.stderr_ignored {
+        value["stderr_ignored"] = json!(count);
+    }
+    value
 }
 
 /// Encode the new persistent configuration.

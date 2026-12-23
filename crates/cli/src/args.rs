@@ -66,14 +66,26 @@ OLD and NEW are commands. They run directly, without a shell, in the project
 folder. Quotes keep a word together. They get your environment, except
 XDG_DATA_HOME and ATA_AUTHORITY_DIR, which ATA removes. Files the programs
 write are not compared and stay where they are, so each program can see the
-files the other left.
+files the other left. Several inputs run at once. When ATA sees that the
+programs change files, it runs one at a time and changes no arguments.
 
 --samples gives every file in the folder and its subfolders on stdin.
 --inputs reads one JSON object per line; - reads the lines from stdin:
   {\"args\": [\"--sum\", \"1\", \"2\"]}
   {\"args\": [], \"stdin\": \"text\\n\", \"env\": {\"LANG\": \"C\"}}
 
-stdout, stderr and the exit code are compared exactly.
+Only the given inputs run, once per program. With --extra 300 ATA also makes
+300 inputs from them: a given one with a change in stdin or in a value, such as
+another number, an empty word or a missing line. This finds many mistakes that
+the given inputs do not show. The same inputs always give the same new ones.
+For the first groups of differences ATA then looks for a smaller input. Which
+arguments there are, options, variables, a subcommand and names of files stay.
+The programs really run on all of them: leave --extra out if another value
+could do harm.
+
+stdout, stderr and the exit code are compared exactly, up to 4 MiB each. Error
+texts often differ between languages: with --ignore-stderr they do not count,
+and the answer says on how many inputs they differed.
 Exit codes: 0 no difference found, 1 difference found, 2 could not check.";
 
 pub(crate) const DISCOVER_HELP: &str = "\
@@ -256,6 +268,15 @@ pub(crate) enum Command {
         /// Time limit for each run, in seconds.
         #[arg(long, value_name = "N", default_value = "10")]
         timeout_seconds: NonZeroU32,
+        /// Also run N inputs made from the given ones, and make the examples smaller.
+        #[arg(long, value_name = "N", default_value = "0")]
+        extra: usize,
+        /// Do not count differences in stderr; the answer says how many there were.
+        #[arg(long)]
+        ignore_stderr: bool,
+        /// How many inputs run at once [default: the number of cores, at most 8]
+        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=64))]
+        jobs: Option<u8>,
     },
     /// Build the target and compare it with the recorded baseline; the result is not authoritative.
     Compare { units: Vec<String> },
