@@ -7,10 +7,10 @@
 
 use std::{
     collections::{BTreeMap, btree_map::Entry},
-    mem,
+    iter, mem,
 };
 
-use super::{End, ProgramOutput};
+use super::{End, ProgramInput, ProgramOutput};
 
 /// How many texts of one shape stay separate groups.
 const VARIANTS: usize = 3;
@@ -53,14 +53,69 @@ pub struct Group {
     pub inputs: Vec<usize>,
     /// Index of the smallest input in this group.
     pub example: usize,
+    /// A still smaller input that shows the same difference, found after the comparison.
+    pub smaller: Option<ProgramInput>,
+    /// Whether the old program did the same when it ran on the example again; `None` when it
+    /// did not run again.
+    pub stable: Option<bool>,
     /// What the old program did with the example.
     pub old: ProgramOutput,
     /// What the new program did with the example.
     pub new: ProgramOutput,
     example_size: usize,
+    shape: Shape,
+    texts: Texts,
+    merged: bool,
+}
+
+/// Which of the compared streams differ between two runs.
+pub(super) fn differing(
+    old: &ProgramOutput,
+    new: &ProgramOutput,
+    ignore_stderr: bool,
+) -> Vec<Stream> {
+    [
+        (Stream::Exit, old.end != new.end),
+        (Stream::Stdout, old.stdout != new.stdout),
+        (Stream::Stderr, !ignore_stderr && old.stderr != new.stderr),
+    ]
+    .into_iter()
+    .filter_map(|(stream, differs)| differs.then_some(stream))
+    .collect()
+}
+
+/// Where a difference belongs: its shape and its texts.
+fn place(differs: &[Stream], old: &ProgramOutput, new: &ProgramOutput) -> (Shape, Texts) {
+    let texts = texts(differs, old, new);
+    let shape = (
+        differs.to_vec(),
+        (old.end != new.end).then_some((old.end, new.end)),
+        texts
+            .iter()
+            .map(|(old, new)| (shape(old), shape(new)))
+            .collect(),
+    );
+    (shape, texts)
 }
 
 impl Group {
+    /// Whether a difference looks like this group and not like one of the `others`.
+    pub(super) fn holds(
+        &self,
+        others: &[Self],
+        differs: &[Stream],
+        old: &ProgramOutput,
+        new: &ProgramOutput,
+    ) -> bool {
+        let (shape, texts) = place(differs, old, new);
+        shape == self.shape
+            && (self.merged
+                || texts == self.texts
+                || !others
+                    .iter()
+                    .any(|other| other.shape == shape && other.texts == texts))
+    }
+
     /// Take over the members of `other`, keeping the smaller example, the earlier on a tie.
     fn absorb(&mut self, other: Self) {
         let mut inputs = mem::take(&mut self.inputs);
@@ -91,38 +146,28 @@ enum Family {
 pub(super) struct Groups(BTreeMap<Shape, Family>);
 
 impl Groups {
-    /// Add an input of `size` whose outputs differ.
+    /// Add an input of `size` whose outputs differ in `differs`.
     pub(super) fn add(
         &mut self,
         index: usize,
         size: usize,
+        differs: Vec<Stream>,
         old: ProgramOutput,
         new: ProgramOutput,
     ) {
-        let differs: Vec<_> = [
-            (Stream::Exit, old.end != new.end),
-            (Stream::Stdout, old.stdout != new.stdout),
-            (Stream::Stderr, old.stderr != new.stderr),
-        ]
-        .into_iter()
-        .filter_map(|(stream, differs)| differs.then_some(stream))
-        .collect();
-        let texts = texts(&differs, &old, &new);
-        let shape = (
-            differs.clone(),
-            (old.end != new.end).then_some((old.end, new.end)),
-            texts
-                .iter()
-                .map(|(old, new)| (shape(old), shape(new)))
-                .collect(),
-        );
+        let (shape, texts) = place(&differs, &old, &new);
         let group = Group {
             differs,
             inputs: vec![index],
             example: index,
+            smaller: None,
+            stable: None,
             old,
             new,
             example_size: size,
+            shape: shape.clone(),
+            texts: texts.clone(),
+            merged: false,
         };
         let family = self
             .0
@@ -148,17 +193,24 @@ impl Groups {
         }
     }
 
-    /// The groups, most inputs first, then in the order their example ran.
-    pub(super) fn finish(self) -> Vec<Group> {
+    /// The groups: first those that hold one of the first `given` inputs, then most inputs
+    /// first, then in the order their example ran.
+    pub(super) fn finish(self, given: usize) -> Vec<Group> {
         let mut groups: Vec<_> = self
             .0
             .into_values()
             .flat_map(|family| match family {
-                Family::Merged(group) => vec![*group],
+                Family::Merged(mut group) => {
+                    group.merged = true;
+                    vec![*group]
+                }
                 Family::Separate(variants) => variants.into_values().collect(),
             })
             .collect();
-        groups.sort_by_key(|group| (usize::MAX - group.inputs.len(), group.example));
+        groups.sort_by_key(|group| {
+            let only_made = group.inputs[0] >= given;
+            (only_made, usize::MAX - group.inputs.len(), group.example)
+        });
         groups
     }
 }
@@ -171,8 +223,8 @@ fn texts(differs: &[Stream], old: &ProgramOutput, new: &ProgramOutput) -> Texts 
     if differ(Stream::Stderr) {
         texts.push(first_text(&old.stderr, &new.stderr));
         // Many runtimes print the error itself last, below a trace.
-        let (old, new) = (last_line(&old.stderr), last_line(&new.stderr));
-        texts.push(core(&visible(old), &visible(new)));
+        let last = |output: &ProgramOutput| without_quoted(visible(last_line(&output.stderr)));
+        texts.push(core(&last(old), &last(new)));
     }
     if differ(Stream::Stdout) && !(differ(Stream::Exit) && differ(Stream::Stderr)) {
         texts.push(first_text(&old.stdout, &new.stdout));
@@ -203,6 +255,23 @@ fn last_line(bytes: &[u8]) -> &[u8] {
         .unwrap_or_default()
 }
 
+/// A line without what stands between two equal quotes: error messages repeat the input there.
+fn without_quoted(line: Vec<char>) -> Vec<char> {
+    let mut kept = Vec::with_capacity(line.len());
+    let mut rest = &line[..];
+    while let Some((&first, after)) = rest.split_first() {
+        kept.push(first);
+        rest = after;
+        if matches!(first, '\'' | '"' | '`')
+            && let Some(end) = rest.iter().rposition(|&other| other == first)
+        {
+            kept.push(first);
+            rest = &rest[end + 1..];
+        }
+    }
+    kept
+}
+
 /// The first line that differs: its number from 1, where it starts, and both sides with their
 /// line ends. A side that has already ended is empty.
 fn differing_line<'a>(old: &'a [u8], new: &'a [u8]) -> Option<(usize, usize, &'a [u8], &'a [u8])> {
@@ -222,12 +291,19 @@ fn differing_line<'a>(old: &'a [u8], new: &'a [u8]) -> Option<(usize, usize, &'a
     }
 }
 
-/// Bytes as characters, with control characters and invalid UTF-8 written as escapes.
+/// Whether a character cannot be seen or looks like a space without being one.
+pub fn is_hidden(character: char) -> bool {
+    character.is_control()
+        || (character.is_whitespace() && character != ' ')
+        || matches!(character, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// Bytes as characters, with hidden characters and invalid UTF-8 written as escapes.
 fn visible(bytes: &[u8]) -> Vec<char> {
     let mut text = Vec::new();
     for chunk in bytes.utf8_chunks() {
         for character in chunk.valid().chars() {
-            if character.is_control() {
+            if is_hidden(character) {
                 text.extend(character.escape_default());
             } else {
                 text.push(character);
@@ -238,6 +314,12 @@ fn visible(bytes: &[u8]) -> Vec<char> {
         }
     }
     text
+}
+
+/// The bytes with every backslash twice.
+fn doubled(bytes: &[u8]) -> Vec<u8> {
+    let twice = |&byte: &u8| iter::repeat_n(byte, 1 + usize::from(byte == b'\\'));
+    bytes.iter().flat_map(twice).collect()
 }
 
 /// How many characters both texts share at the start and, after that, at the end.
@@ -322,7 +404,11 @@ pub fn first_difference(old: &[u8], new: &[u8]) -> Option<LineDifference> {
     if let (Some(old_text), Some(new_text)) = (old.strip_suffix(b"\n"), new.strip_suffix(b"\n")) {
         (old, new) = (old_text, new_text);
     }
-    let (old_text, new_text) = (visible(old), visible(new));
+    let (mut old_text, mut new_text) = (visible(old), visible(new));
+    if old_text == new_text {
+        // One side holds an escape such as `\\r` as text, the other the character itself.
+        (old_text, new_text) = (visible(&doubled(old)), visible(&doubled(new)));
+    }
     let start = shared(&old_text, &new_text).0.saturating_sub(BEFORE);
     Some(LineDifference {
         line,
@@ -367,9 +453,9 @@ mod tests {
         let mut groups = Groups::default();
         for (index, (old, new)) in cases.into_iter().enumerate() {
             let size = old.stdout.len();
-            groups.add(index, size, old, new);
+            groups.add(index, size, differing(&old, &new, false), old, new);
         }
-        let groups = groups.finish();
+        let groups = groups.finish(usize::MAX);
         groups
             .into_iter()
             .map(|group| (group.inputs, group.example))
@@ -402,19 +488,52 @@ mod tests {
             (output("1 2 3\n"), trace("KeyError: 'x'")),
             (output("4\n"), trace("KeyError: 'x'")),
             (output("5 five\n"), trace("ZeroDivisionError")),
+            // The quoted part is the input, whatever quotes it holds itself.
+            (output("7 7 7 7\n"), trace("KeyError: '7'\"'")),
         ]);
-        assert_eq!(groups, [(vec![0, 1], 1), (vec![2], 2)]);
+        assert_eq!(groups, [(vec![0, 1, 3], 1), (vec![2], 2)]);
     }
 
     #[test]
     fn a_group_names_everything_that_differs() {
         let mut groups = Groups::default();
-        groups.add(0, 1, output("a"), crash("bad\n"));
-        let groups = groups.finish();
+        let (old, new) = (output("a"), crash("bad\n"));
+        groups.add(0, 1, differing(&old, &new, false), old.clone(), new.clone());
+        let groups = groups.finish(1);
         assert_eq!(
             groups[0].differs,
             [Stream::Exit, Stream::Stdout, Stream::Stderr]
         );
+        assert_eq!(differing(&old, &new, true), [Stream::Exit, Stream::Stdout]);
+    }
+
+    #[test]
+    fn a_group_holds_what_looks_like_it_and_not_like_another() {
+        let mut groups = Groups::default();
+        for (index, (old, new)) in [("a None", "a null"), ("True", "true"), ("2", "3")]
+            .into_iter()
+            .enumerate()
+        {
+            groups.add(index, 1, vec![Stream::Stdout], output(old), output(new));
+        }
+        let groups = groups.finish(3);
+        let holds = |group: usize, old, new| {
+            groups[group].holds(&groups, &[Stream::Stdout], &output(old), &output(new))
+        };
+        assert!(holds(0, "None", "null"));
+        assert!(!holds(0, "True", "true"));
+        assert!(holds(2, "4", "5"));
+        assert!(!holds(2, "4", ""));
+    }
+
+    #[test]
+    fn groups_with_a_given_input_come_first() {
+        let mut groups = Groups::default();
+        for (index, text) in ["same", "x", "1", "1"].into_iter().enumerate().skip(1) {
+            groups.add(index, 1, vec![Stream::Stdout], output(text), output("?"));
+        }
+        let order: Vec<_> = groups.finish(2).into_iter().map(|g| g.inputs).collect();
+        assert_eq!(order, [vec![1], vec![2, 3]]);
     }
 
     #[test]
@@ -428,6 +547,10 @@ mod tests {
         // A missing or different line end is visible.
         assert_eq!(show(b"a\n", b"a"), (1, some("a\\n"), some("a")));
         assert_eq!(show(b"a\r\n", b"a\n"), (1, some("a\\r"), some("a")));
+        // An escape that is text differs from the character.
+        assert_eq!(show(b"a\\r\n", b"a\r\n"), (1, some("a\\\\r"), some("a\\r")));
+        let (_, old, new) = show("\u{feff}a\u{a0}b".as_bytes(), b"a b");
+        assert_eq!((old, new), (some("\\u{feff}a\\u{a0}b"), some("a b")));
         // A side that ended is not an empty line.
         assert_eq!(show(b"a\nb\n", b"a\n"), (2, some("b"), vec![]));
         let trace = "1\n2\n3\n4\n5\n6\n7\n8\n";

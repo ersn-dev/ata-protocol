@@ -4,7 +4,8 @@
 use std::{fs, io, path::PathBuf};
 
 use ata_runtime::diff::{
-    DiffReport, End, Group, ProgramInput, Stream, first_difference, read_inputs, read_samples,
+    DiffReport, End, Group, ProgramInput, Stream, first_difference, is_hidden, read_inputs,
+    read_samples,
 };
 use ata_types::api::ApiError;
 
@@ -38,7 +39,7 @@ pub(crate) fn read(
 
 /// Print what was compared, one example per group of differences, and the next step.
 pub(crate) fn show(report: &DiffReport) {
-    let total = report.inputs.len();
+    let made = report.inputs.len() - report.given;
     let mut parts = vec![format!("{} the same", report.same)];
     if report.both_always_failed() {
         parts.push("but both programs failed every time".to_owned());
@@ -49,11 +50,23 @@ pub(crate) fn show(report: &DiffReport) {
     if !report.not_checked.is_empty() {
         parts.push(format!("{} not checked", report.not_checked.len()));
     }
-    let noun = if total == 1 { "input" } else { "inputs" };
-    println!("Compared {total} {noun}: {}", parts.join(", "));
+    let noun = if report.given == 1 { "input" } else { "inputs" };
+    let made = match made {
+        0 => String::new(),
+        _ => format!(
+            " and {made} made from {}",
+            if report.given == 1 { "it" } else { "them" }
+        ),
+    };
+    println!(
+        "Compared {} {noun}{made}: {}",
+        report.given,
+        parts.join(", ")
+    );
+    println!("Tried: {}", report.tried);
     for (number, group) in report.groups.iter().take(SHOWN).enumerate() {
         println!();
-        show_group(number + 1, group, &report.inputs[group.example]);
+        show_group(number + 1, group, report);
     }
     more(report.groups.len(), "groups of differences");
     if !report.not_checked.is_empty() {
@@ -76,7 +89,7 @@ fn more(count: usize, what: &str) {
     }
 }
 
-fn show_group(number: usize, group: &Group, input: &ProgramInput) {
+fn show_group(number: usize, group: &Group, report: &DiffReport) {
     let differs: Vec<_> = group.differs.iter().map(|stream| stream.as_str()).collect();
     let count = group.inputs.len();
     let (noun, verb) = if count == 1 {
@@ -85,8 +98,18 @@ fn show_group(number: usize, group: &Group, input: &ProgramInput) {
         ("inputs", "differ")
     };
     println!("{number}. {count} {noun} {verb} in {}", differs.join(", "));
-    println!("  smallest input: {}", describe(input));
-    for stream in &group.differs {
+    println!("  smallest input: {}", describe(report.example(group)));
+    if group.stable == Some(false) {
+        println!("  not stable: the old program gave another output for it the second time");
+    }
+    let given = group.inputs[0];
+    if given < report.given && (group.smaller.is_some() || group.example >= report.given) {
+        println!("  seen with: {}", describe(&report.inputs[given]));
+    }
+    // How a program explains its failure helps even when stderr is not counted.
+    let explains = report.stderr_ignored.is_some() && group.differs.contains(&Stream::Exit);
+    let shown = group.differs.iter().map(|stream| (stream, ""));
+    for (stream, mark) in shown.chain(explains.then_some((&Stream::Stderr, " (not counted)"))) {
         let (old, new) = match stream {
             Stream::Exit => {
                 println!(
@@ -102,7 +125,7 @@ fn show_group(number: usize, group: &Group, input: &ProgramInput) {
         let Some(found) = first_difference(old, new) else {
             continue;
         };
-        println!("  {}, line {}:", stream.as_str(), found.line);
+        println!("  {}{mark}, line {}:", stream.as_str(), found.line);
         for (side, lines) in [("old", found.old), ("new", found.new)] {
             let lines = if lines.is_empty() {
                 "(no more output)".to_owned()
@@ -118,6 +141,7 @@ fn end(end: End) -> String {
     match end {
         End::Code(code) => code.to_string(),
         End::Signal(signal) => format!("signal {signal}"),
+        End::TimedOut(seconds) => format!("still running after {seconds} s"),
     }
 }
 
@@ -126,9 +150,19 @@ fn describe(input: &ProgramInput) -> String {
     if let Some(sample) = &input.sample {
         return format!("sample {sample}");
     }
-    let line = canonical(input.to_json());
+    let mut line = String::new();
+    for character in canonical(input.to_json()).chars() {
+        // Written so that it can be seen and the line still repeats the input.
+        if is_hidden(character) {
+            for unit in character.encode_utf16(&mut [0; 2]) {
+                line.push_str(&format!("\\u{unit:04x}"));
+            }
+        } else {
+            line.push(character);
+        }
+    }
     match line.char_indices().nth(INPUT_WIDTH) {
-        Some((cut, _)) => format!("{}…", &line[..cut]),
+        Some((cut, _)) => format!("{}… ({} characters)", &line[..cut], line.chars().count()),
         None => line,
     }
 }

@@ -3,24 +3,57 @@
 //!
 //! - `input`: the two command lines and the inputs, from a folder of samples or JSON lines.
 //! - `group`: where two outputs first differ, and which differences look alike.
+//! - `multiply`: new inputs made from the given ones. `shrink`: a smaller input per group.
 
 mod group;
 mod input;
+mod multiply;
+mod shrink;
 
-pub use group::{Group, LineDifference, Stream, first_difference};
+pub use group::{Group, LineDifference, Stream, first_difference, is_hidden};
 pub(crate) use input::text_or_bytes;
 pub use input::{ProgramInput, read_inputs, read_samples};
 
-use std::{path::PathBuf, process::Command, time::Duration};
+use std::{
+    collections::BTreeSet,
+    fmt, fs, mem,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
 
 use ata_host::{ProgramRun, exit_code, run_program};
 use ata_types::api::{ApiError, ErrorCode};
 
-use group::Groups;
+use group::{Groups, differing};
 use input::Program;
+use multiply::Maker;
 
 /// Bound on each captured stream; an input whose output exceeds it is not compared.
 const MAX_CAPTURE: usize = 4 << 20;
+/// For how many groups a smaller input is searched, how many inputs are tried for each, and
+/// how long all of it may take.
+const SHRUNK_GROUPS: usize = 5;
+const SHRINK_TRIES: usize = 60;
+const SHRINK_TIME: Duration = Duration::from_secs(20);
+
+/// How many inputs run at once when the request names no number.
+const JOBS: usize = 8;
+/// How many inputs per job are compared before the next ones are made.
+const PART: usize = 4;
+/// How many given inputs run alone first, to see whether the programs change files.
+const ALONE: usize = 3;
+/// How many files in the folder are watched for changes; with more, none are.
+const WATCHED: usize = 20_000;
+/// Folders that are not watched: Git's, installed packages and Python's compiled files.
+const IGNORED: [&str; 4] = [".git", ".venv", "node_modules", "__pycache__"];
+/// For how many groups the old program runs again, to see whether its output is stable.
+const REPEATED_GROUPS: usize = 10;
 
 /// Two programs to run on the same inputs.
 #[derive(Debug)]
@@ -35,6 +68,13 @@ pub struct DiffRequest {
     pub inputs: Vec<ProgramInput>,
     /// Bound on each run.
     pub timeout: Duration,
+    /// How many inputs to make from the given ones. With 0 only the given inputs run, once per
+    /// program: nothing is repeated or made smaller.
+    pub extra: usize,
+    /// Whether a difference in stderr alone counts as the same.
+    pub ignore_stderr: bool,
+    /// How many inputs run at once; `None` for as many as the machine has cores, at most 8.
+    pub jobs: Option<usize>,
 }
 
 /// How a program ended.
@@ -44,6 +84,8 @@ pub enum End {
     Code(i64),
     /// A POSIX signal ended it.
     Signal(i32),
+    /// It was stopped after this many seconds.
+    TimedOut(u64),
 }
 
 /// What one run of a program did.
@@ -60,8 +102,10 @@ pub struct ProgramOutput {
 /// The comparison of two programs. Every input is the same, different or not checked.
 #[derive(Debug)]
 pub struct DiffReport {
-    /// The inputs, in the order they ran.
+    /// The inputs, in the order they ran: the given ones, then the ones made from them.
     pub inputs: Vec<ProgramInput>,
+    /// How many of the inputs were given.
+    pub given: usize,
     /// How many inputs gave the same output and ending on both sides.
     pub same: usize,
     /// The differences that look alike, most frequent first.
@@ -70,6 +114,76 @@ pub struct DiffReport {
     pub not_checked: Vec<(usize, String)>,
     /// Whether the old program failed on every input it finished.
     pub old_always_failed: bool,
+    /// Whether the new program failed on every input, although the old one did not.
+    pub new_always_failed: bool,
+    /// Whether the programs changed files in their folder.
+    pub changed_files: Option<ChangedFiles>,
+    /// Whether changes of files could be seen at all.
+    pub watched: bool,
+    /// How many given inputs were too large to make others from.
+    pub too_large: usize,
+    /// On how many inputs stderr differed, when that was not counted.
+    pub stderr_ignored: Option<usize>,
+    /// How many made inputs were dropped because the old program gave no result.
+    pub dropped: usize,
+    /// Whether inputs were to be made from the given ones.
+    pub wanted_more: bool,
+    /// What the compared inputs used.
+    pub tried: Tried,
+}
+
+/// When it was seen that the programs change files in their folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangedFiles {
+    /// Before several inputs ran at once.
+    Early,
+    /// Only after several inputs had run at once.
+    AtOnce,
+    /// Only after inputs had run with other arguments than the given ones.
+    Changed,
+}
+
+/// What the compared inputs used, so that what is missing can be seen.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Tried {
+    /// Whether an input had something on stdin.
+    pub stdin: bool,
+    /// Whether an input had an argument that is not an option.
+    pub arguments: bool,
+    /// The options in the inputs and in the command of the old program.
+    pub options: BTreeSet<String>,
+    /// The environment variables the inputs set.
+    pub variables: BTreeSet<String>,
+}
+
+impl Tried {
+    fn add(&mut self, input: &ProgramInput) {
+        self.stdin |= !input.stdin.is_empty();
+        for argument in &input.args {
+            match input::option_name(argument) {
+                Some(name) => drop(self.options.insert(name.to_owned())),
+                None => self.arguments = true,
+            }
+        }
+        self.variables.extend(input.env.keys().cloned());
+    }
+}
+
+impl fmt::Display for Tried {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let given = match (self.stdin, self.arguments) {
+            (true, true) => "stdin, arguments",
+            (true, false) => "stdin",
+            (false, true) => "arguments",
+            (false, false) => "no arguments and nothing on stdin",
+        };
+        let names = |names: &BTreeSet<String>| match names.len() {
+            0 => "none".to_owned(),
+            _ => names.iter().cloned().collect::<Vec<_>>().join(", "),
+        };
+        let (options, variables) = (names(&self.options), names(&self.variables));
+        write!(out, "{given}. Options: {options}. Variables: {variables}.")
+    }
 }
 
 /// What a comparison says as a whole.
@@ -105,20 +219,75 @@ impl DiffReport {
         self.old_always_failed && self.verdict() == Verdict::NoDifference
     }
 
+    /// The smallest input known to show the differences of `group`.
+    pub fn example<'a>(&'a self, group: &'a Group) -> &'a ProgramInput {
+        group
+            .smaller
+            .as_ref()
+            .unwrap_or(&self.inputs[group.example])
+    }
+
     /// What this comparison does not say.
-    pub fn notes(&self) -> Vec<&'static str> {
+    pub fn notes(&self) -> Vec<String> {
         let mut notes = vec![
-            "Only these inputs were compared. Files the programs write were not, and each program can see the files the other left.",
+            "Only these inputs were compared. Files the programs write were not, and each program can see the files the other left.".to_owned(),
         ];
+        let mut note = |text: &str| notes.push(text.to_owned());
+        if let Some(count) = self.stderr_ignored.filter(|&count| count > 0) {
+            note(&format!(
+                "stderr differed on {count} of the inputs and was not counted."
+            ));
+        }
+        if self.dropped > 0 {
+            note(&format!(
+                "{} made inputs were dropped, because the old program gave no result for them.",
+                self.dropped
+            ));
+        }
+        match self.changed_files {
+            Some(ChangedFiles::Early) => note(
+                "The programs change files in this folder. The inputs ran one at a time, and ATA changed no arguments, as they may name files.",
+            ),
+            Some(ChangedFiles::AtOnce) => note(
+                "The programs change files in this folder. ATA saw this only after several inputs had run at once. If they use the same files, repeat this with --jobs 1.",
+            ),
+            Some(ChangedFiles::Changed) => note(
+                "The programs change files in this folder. ATA saw this only after inputs had run that it made. If other values can do harm, leave out --extra.",
+            ),
+            None => {}
+        }
+        if !self.watched {
+            note(
+                "There are too many files in this folder to see whether the programs change them.",
+            );
+        }
+        if self.too_large > 0 {
+            note(&format!(
+                "{} given inputs are too large to make others from.",
+                self.too_large
+            ));
+        }
+        let unstable = self
+            .groups
+            .iter()
+            .filter(|group| group.stable == Some(false));
+        let unstable = unstable.count();
+        if unstable > 0 {
+            note(&format!(
+                "{unstable} of the groups may not be real: the old program gave another output when it ran again on the same input."
+            ));
+        }
         if !self.groups.is_empty() {
-            notes.push(
+            note(
                 "Only the first differing line is shown, and one group can hold more than one mistake. --json lists every input of a group.",
             );
         }
         if self.both_always_failed() {
-            notes.push("Both programs failed on every input, in the same way.");
+            note("Both programs failed on every input, in the same way.");
         } else if self.old_always_failed {
-            notes.push("The old program failed on every input. Check its command and the inputs.");
+            note("The old program failed on every input. Check its command and the inputs.");
+        } else if self.new_always_failed {
+            note("The new program failed on every input. Check its command.");
         }
         notes
     }
@@ -129,7 +298,16 @@ impl DiffReport {
             Verdict::NoDifference if self.old_always_failed => {
                 "check the commands and the inputs, or add an input that works"
             }
-            Verdict::NoDifference => "add more inputs, or continue with the next part",
+            Verdict::NoDifference if !self.wanted_more => {
+                "run it again with --extra 300 to try more inputs made from these, or continue with the next part"
+            }
+            Verdict::NoDifference => "add other inputs, or continue with the next part",
+            Verdict::Difference
+                if self.groups.iter().any(|group| group.stable == Some(false))
+                    && self.groups.iter().all(|group| group.stable != Some(true)) =>
+            {
+                "make the old program give the same output every time, for example with a fixed date or seed"
+            }
             Verdict::Difference => "fix the new program, then run the same command again",
             Verdict::NotChecked => {
                 "change what kept these inputs from being checked, then run the same command again"
@@ -138,7 +316,291 @@ impl DiffReport {
     }
 }
 
-/// Run both programs once per input, one after the other, and compare what they did.
+/// The outputs of one input that both programs finished.
+struct Compared {
+    differs: Vec<Stream>,
+    old: ProgramOutput,
+    new: ProgramOutput,
+}
+
+/// Why an input has no comparison.
+enum Missing {
+    Old(String),
+    New(String),
+}
+
+/// What became of one input.
+type Outcome = Result<Compared, Missing>;
+
+struct Programs {
+    old: Program,
+    new: Program,
+    ignore_stderr: bool,
+}
+
+impl Programs {
+    /// Run both programs on one input, the old one first.
+    fn compare(&self, input: &ProgramInput, timeout: Duration) -> Outcome {
+        let old = self.old.run(input, timeout).map_err(Missing::Old)?;
+        if let End::TimedOut(seconds) = old.end {
+            return Err(Missing::Old(format!(
+                "the old program did not finish within {seconds} s"
+            )));
+        }
+        let new = self.new.run(input, timeout).map_err(Missing::New)?;
+        Ok(Compared {
+            differs: differing(&old, &new, self.ignore_stderr),
+            old,
+            new,
+        })
+    }
+
+    /// Run the inputs, `jobs` at a time. The outcomes are in the order of the inputs.
+    fn compare_all(&self, inputs: &[ProgramInput], timeout: Duration, jobs: usize) -> Vec<Outcome> {
+        let next = AtomicUsize::new(0);
+        let outcomes = Mutex::new(Vec::with_capacity(inputs.len()));
+        thread::scope(|scope| {
+            for _ in 0..jobs.min(inputs.len()) {
+                scope.spawn(|| {
+                    while let Some((index, input)) = {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        inputs.get(index).map(|input| (index, input))
+                    } {
+                        let outcome = self.compare(input, timeout);
+                        let mut outcomes = outcomes.lock().expect("no run panics");
+                        outcomes.push((index, outcome));
+                    }
+                });
+            }
+        });
+        let mut outcomes = outcomes.into_inner().expect("no run panics");
+        outcomes.sort_unstable_by_key(|&(index, _)| index);
+        outcomes.into_iter().map(|(_, outcome)| outcome).collect()
+    }
+
+    /// A smaller input for one of the groups and what the programs do with it.
+    fn smaller(
+        &self,
+        groups: &[Group],
+        group: &Group,
+        start: &ProgramInput,
+        timeout: Duration,
+        deadline: Instant,
+    ) -> Option<(ProgramInput, ProgramOutput, ProgramOutput)> {
+        let mut found = None;
+        let directory = &self.old.directory;
+        let smaller = shrink::shrink(start.clone(), directory, SHRINK_TRIES, |input| {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            let Ok(run) = self.compare(input, timeout.min(left)) else {
+                return Some(false);
+            };
+            let same = group.holds(groups, &run.differs, &run.old, &run.new);
+            if same {
+                found = Some((run.old, run.new));
+            }
+            Some(same)
+        });
+        found.map(|(old, new)| (smaller, old, new))
+    }
+
+    /// Look for a smaller input for the first groups. Groups that end at the same input were
+    /// one and are joined.
+    fn shrink(
+        &self,
+        groups: &mut Vec<Group>,
+        inputs: &[ProgramInput],
+        timeout: Duration,
+        jobs: usize,
+    ) {
+        let deadline = Instant::now() + SHRINK_TIME;
+        let count = groups.len().min(SHRUNK_GROUPS);
+        for first in (0..count).step_by(jobs) {
+            let last = (first + jobs).min(count);
+            let found: Vec<_> = thread::scope(|scope| {
+                let groups = &groups[..];
+                let searches: Vec<_> = groups[first..last]
+                    .iter()
+                    .map(|group| {
+                        // Trying a program that hangs again and again takes too long.
+                        let hangs = matches!(group.new.end, End::TimedOut(_));
+                        (group.stable != Some(false) && !hangs).then(|| {
+                            scope.spawn(|| {
+                                let start = &inputs[group.example];
+                                self.smaller(groups, group, start, timeout, deadline)
+                            })
+                        })
+                    })
+                    .collect();
+                searches
+                    .into_iter()
+                    .map(|search| search?.join().expect("no search panics"))
+                    .collect()
+            });
+            for (group, found) in groups[first..last].iter_mut().zip(found) {
+                if let Some((smaller, old, new)) = found {
+                    (group.old, group.new) = (old, new);
+                    group.smaller = Some(smaller);
+                }
+            }
+        }
+        let mut index = 0;
+        while index < groups.len() {
+            let smaller = groups[index].smaller.as_ref();
+            let twin = groups[..index]
+                .iter()
+                .position(|group| smaller.is_some() && group.smaller.as_ref() == smaller);
+            if let Some(twin) = twin {
+                let joined = groups.remove(index);
+                groups[twin].inputs.extend(joined.inputs);
+                groups[twin].inputs.sort_unstable();
+            } else {
+                index += 1;
+            }
+        }
+    }
+
+    /// Run the old program again on the example of the first groups and mark those for which
+    /// everything that differs is something else this time.
+    fn repeat(&self, groups: &mut [Group], inputs: &[ProgramInput], timeout: Duration) {
+        for group in groups.iter_mut().take(REPEATED_GROUPS) {
+            let again = self.old.run(&inputs[group.example], timeout);
+            // A difference is real when one of the things that differ did not change by itself.
+            let stable = again.is_ok_and(|again| {
+                let changed = differing(&group.old, &again, self.ignore_stderr);
+                group.differs.iter().any(|stream| !changed.contains(stream))
+            });
+            group.stable = Some(stable);
+        }
+    }
+}
+
+/// The files in the project folder before the programs ran.
+struct Watch<'a> {
+    directory: &'a Path,
+    before: Option<Files>,
+}
+
+/// Name, size and time of the files in a folder and its subfolders.
+type Files = BTreeSet<(PathBuf, u64, Option<SystemTime>)>;
+
+impl<'a> Watch<'a> {
+    fn new(directory: &'a Path) -> Self {
+        Self {
+            directory,
+            before: files_in(directory),
+        }
+    }
+
+    /// Whether a file was added, changed or removed since then.
+    fn sees_change(&self) -> bool {
+        self.before.is_some() && files_in(self.directory) != self.before
+    }
+}
+
+/// The files in a folder, without what tools keep there for themselves. `None` when there are
+/// too many.
+fn files_in(directory: &Path) -> Option<Files> {
+    let mut files = BTreeSet::new();
+    let mut folders = vec![directory.to_owned()];
+    while let Some(folder) = folders.pop() {
+        // What cannot be read cannot be watched, but the rest can.
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            if IGNORED.iter().any(|ignored| name == *ignored) {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if metadata.is_dir() {
+                folders.push(entry.path());
+            } else {
+                files.insert((entry.path(), metadata.len(), metadata.modified().ok()));
+            }
+            if files.len() + folders.len() > WATCHED {
+                return None;
+            }
+        }
+    }
+    Some(files)
+}
+
+/// Collects what became of the inputs.
+struct Collector {
+    report: DiffReport,
+    /// How many inputs the report has so far.
+    count: usize,
+    groups: Groups,
+    old_worked: usize,
+    old_failed: usize,
+    new_worked: usize,
+}
+
+impl Collector {
+    /// Run the inputs and add what became of them. Returns those that were compared or could not
+    /// be checked.
+    fn run<'a>(
+        &mut self,
+        programs: &Programs,
+        inputs: &'a [ProgramInput],
+        timeout: Duration,
+        jobs: usize,
+    ) -> Vec<&'a ProgramInput> {
+        let mut kept = Vec::new();
+        // In parts, so that not all outputs are held at once.
+        for part in inputs.chunks(jobs * PART) {
+            let outcomes = programs.compare_all(part, timeout, jobs);
+            for (input, outcome) in part.iter().zip(outcomes) {
+                if self.add(input, outcome) {
+                    kept.push(input);
+                }
+            }
+        }
+        kept
+    }
+
+    /// Returns whether the input is part of the report.
+    fn add(&mut self, input: &ProgramInput, outcome: Outcome) -> bool {
+        let report = &mut self.report;
+        let index = self.count;
+        match outcome {
+            Ok(Compared { differs, old, new }) => {
+                if old.end == End::Code(0) {
+                    self.old_worked += 1;
+                } else {
+                    self.old_failed += 1;
+                }
+                self.new_worked += usize::from(new.end == End::Code(0));
+                report.tried.add(input);
+                if let Some(count) = &mut report.stderr_ignored {
+                    *count += usize::from(old.stderr != new.stderr);
+                }
+                if differs.is_empty() {
+                    report.same += 1;
+                } else {
+                    self.groups.add(index, input.size(), differs, old, new);
+                }
+            }
+            // Nobody asked for this input, and there is nothing to compare the new program to.
+            Err(Missing::Old(_)) if index >= report.given => {
+                report.dropped += 1;
+                return false;
+            }
+            Err(Missing::Old(reason) | Missing::New(reason)) => {
+                report.not_checked.push((index, reason));
+            }
+        }
+        self.count += 1;
+        true
+    }
+}
+
+/// Run both programs once per input, the old one first, and compare what they did. When more
+/// inputs are asked for, do the same with inputs made from the given ones, and look for a
+/// smaller input per group.
 pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     if request.inputs.is_empty() {
         return Err(invalid("no inputs to compare"));
@@ -147,35 +609,109 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
         .directory
         .canonicalize()
         .map_err(|err| invalid(format!("{}: {err}", request.directory.display())))?;
-    let old = Program::resolve("old", &request.old, &directory)?;
-    let new = Program::resolve("new", &request.new, &directory)?;
-    let mut same = 0;
-    let mut groups = Groups::default();
-    let mut not_checked = Vec::new();
-    let (mut finished, mut failed) = (0, 0);
-    for (index, input) in request.inputs.iter().enumerate() {
-        let before = match old.run(input, request.timeout) {
-            Ok(output) => output,
-            Err(reason) => {
-                not_checked.push((index, reason));
-                continue;
+    let programs = Programs {
+        old: Program::resolve("old", &request.old, &directory)?,
+        new: Program::resolve("new", &request.new, &directory)?,
+        ignore_stderr: request.ignore_stderr,
+    };
+    let options = programs.old.arguments.iter();
+    let options = options.filter_map(|argument| input::option_name(argument));
+    let given = request.inputs.len();
+    let mut collector = Collector {
+        report: DiffReport {
+            inputs: Vec::new(),
+            given,
+            same: 0,
+            groups: Vec::new(),
+            not_checked: Vec::new(),
+            old_always_failed: false,
+            new_always_failed: false,
+            changed_files: None,
+            watched: true,
+            too_large: 0,
+            stderr_ignored: request.ignore_stderr.then_some(0),
+            dropped: 0,
+            wanted_more: request.extra > 0,
+            tried: Tried {
+                options: options.map(str::to_owned).collect(),
+                ..Tried::default()
+            },
+        },
+        count: 0,
+        groups: Groups::default(),
+        old_worked: 0,
+        old_failed: 0,
+        new_worked: 0,
+    };
+    let mut jobs = request.jobs.unwrap_or_else(|| {
+        thread::available_parallelism().map_or(1, |cores| cores.get().min(JOBS))
+    });
+    let watch = Watch::new(&directory);
+    collector.report.watched = watch.before.is_some();
+    let (first, rest) = request.inputs.split_at(ALONE.min(given));
+    collector.run(&programs, first, request.timeout, 1);
+    let mut changed_files = watch.sees_change().then_some(ChangedFiles::Early);
+    if changed_files.is_some() {
+        jobs = 1;
+    }
+    collector.run(&programs, rest, request.timeout, jobs);
+    if changed_files.is_none() && watch.sees_change() {
+        let seen_in_time = jobs == 1;
+        changed_files = Some(if seen_in_time {
+            ChangedFiles::Early
+        } else {
+            ChangedFiles::AtOnce
+        });
+        jobs = 1;
+    }
+    let mut made: Vec<ProgramInput> = Vec::new();
+    let mut left = request.extra;
+    // Without a single result the commands are wrong, not the inputs.
+    if left > 0 && collector.report.not_checked.len() < given {
+        // An argument may name the file that is written; another value would write another file.
+        let mut maker = Maker::new(&request.inputs, &directory, changed_files.is_some());
+        collector.report.too_large = maker.too_large();
+        while left > 0 {
+            let part: Vec<_> = maker.by_ref().take(left.min(jobs * PART)).collect();
+            if part.is_empty() {
+                break;
             }
-        };
-        finished += 1;
-        failed += usize::from(before.end != End::Code(0));
-        match new.run(input, request.timeout) {
-            Ok(after) if after == before => same += 1,
-            Ok(after) => groups.add(index, input.size(), before, after),
-            Err(reason) => not_checked.push((index, reason)),
+            left -= part.len();
+            let kept = collector.run(&programs, &part, request.timeout, jobs);
+            made.extend(kept.into_iter().cloned());
+            if changed_files.is_none() && watch.sees_change() {
+                changed_files = Some(ChangedFiles::Changed);
+                jobs = 1;
+                maker.keep_arguments();
+            }
         }
     }
-    Ok(DiffReport {
-        inputs: request.inputs,
-        same,
-        groups: groups.finish(),
-        not_checked,
-        old_always_failed: finished > 0 && failed == finished,
-    })
+    let Collector {
+        mut report,
+        count: _,
+        groups,
+        old_worked,
+        old_failed,
+        new_worked,
+    } = collector;
+    report.inputs = request.inputs;
+    report.inputs.append(&mut made);
+    report.old_always_failed = old_failed > 0 && old_worked == 0;
+    report.new_always_failed = old_worked > 0 && new_worked == 0;
+    report.groups = groups.finish(given);
+    // More runs only when they were asked for, and not of what writes files.
+    if changed_files.is_none() && request.extra > 0 {
+        programs.repeat(&mut report.groups, &report.inputs, request.timeout);
+        programs.shrink(&mut report.groups, &report.inputs, request.timeout, jobs);
+        changed_files = watch.sees_change().then_some(ChangedFiles::Changed);
+    }
+    report.changed_files = changed_files;
+    // What people rarely type comes last, unless it was given.
+    let mut groups = mem::take(&mut report.groups);
+    groups
+        .sort_by_cached_key(|group| group.inputs[0] >= given && !report.example(group).is_ascii());
+    report.groups = groups;
+    Ok(report)
 }
 
 impl Program {
@@ -196,10 +732,11 @@ impl Program {
             stderr,
         } = run
         else {
-            return Err(format!(
-                "the {side} program did not finish within {} s",
-                timeout.as_secs()
-            ));
+            return Ok(ProgramOutput {
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                end: End::TimedOut(timeout.as_secs()),
+            });
         };
         for (name, capture) in [("stdout", &stdout), ("stderr", &stderr)] {
             if capture.truncated {
@@ -245,6 +782,9 @@ mod tests {
                 ..ProgramInput::default()
             }],
             timeout: Duration::from_secs(60),
+            extra: 0,
+            ignore_stderr: false,
+            jobs: None,
         }
     }
 
@@ -295,13 +835,43 @@ mod tests {
     }
 
     #[test]
+    fn what_was_tried_names_options_and_variables() {
+        let mut tried = Tried::default();
+        assert_eq!(
+            tried.to_string(),
+            "no arguments and nothing on stdin. Options: none. Variables: none."
+        );
+        tried.add(&ProgramInput {
+            args: ["--tax=8", "-5", "--sort", "name", "-"]
+                .map(str::to_owned)
+                .into(),
+            stdin: b"x".to_vec(),
+            env: [("LANG".to_owned(), String::new())].into(),
+            ..ProgramInput::default()
+        });
+        assert_eq!(
+            tried.to_string(),
+            "stdin, arguments. Options: --sort, --tax. Variables: LANG."
+        );
+    }
+
+    #[test]
     fn an_unchecked_input_is_never_a_match() {
         let report = |groups, not_checked| DiffReport {
             inputs: Vec::new(),
+            given: 0,
             same: 5,
             groups,
             not_checked,
             old_always_failed: false,
+            new_always_failed: false,
+            changed_files: None,
+            watched: true,
+            too_large: 0,
+            stderr_ignored: None,
+            dropped: 0,
+            wanted_more: false,
+            tried: Tried::default(),
         };
         let unchecked = || vec![(0, "slow".to_owned())];
         assert_eq!(
@@ -314,9 +884,9 @@ mod tests {
             end: End::Code(0),
         };
         let mut groups = Groups::default();
-        groups.add(1, 1, output("a"), output("b"));
+        groups.add(1, 1, vec![Stream::Stdout], output("a"), output("b"));
         assert_eq!(
-            report(groups.finish(), unchecked()).verdict(),
+            report(groups.finish(2), unchecked()).verdict(),
             Verdict::Difference
         );
     }

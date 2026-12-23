@@ -19,7 +19,7 @@ use ata_types::{
 use super::invalid;
 
 /// What a program is given for one run.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct ProgramInput {
     /// The sample file `stdin` was read from, relative to the samples folder.
     pub sample: Option<String>,
@@ -42,6 +42,13 @@ impl ProgramInput {
         args + self.stdin.len() + env.sum::<usize>()
     }
 
+    /// Whether all of it can be typed on any keyboard.
+    pub(super) fn is_ascii(&self) -> bool {
+        self.stdin.is_ascii()
+            && self.args.iter().all(|arg| arg.is_ascii())
+            && self.env.values().all(|value| value.is_ascii())
+    }
+
     /// The input in the form [`read_inputs`] accepts, without empty optional members.
     pub fn to_json(&self) -> Json {
         let mut members = Map::new();
@@ -54,6 +61,14 @@ impl ProgramInput {
         }
         Json::Object(members)
     }
+}
+
+/// The name of an option such as `-v` or `--size=10`; `None` for a value, a negative number or
+/// a single `-`.
+pub(super) fn option_name(argument: &str) -> Option<&str> {
+    let is_option =
+        argument.len() > 1 && argument.starts_with('-') && argument.parse::<f64>().is_err();
+    is_option.then(|| argument.split('=').next().unwrap_or(argument))
 }
 
 /// UTF-8 text as a string, any other bytes as `{"$bytes": "<base64>"}` (data model §1.2).
