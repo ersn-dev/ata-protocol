@@ -334,7 +334,7 @@ Adds gate execution without the original on disk, precomputed fingerprint copy s
 - **Status:** Accepted (2026-12-23, [#158](https://github.com/ersn-dev/ata-protocol/issues/158), [#159](https://github.com/ersn-dev/ata-protocol/issues/159))
 - **Spec:** not changed by this decision; each step updates the spec with its own change
 
-ATA is the agent's toolbox and an independent judge. The agent runs the loop: it writes the code and decides how to work. ATA runs both programs itself, so the evidence never depends on what an agent says. Rejects an ATA-owned loop that launches the agent.
+ATA is the agent's toolbox and an independent judge. ATA does the work every agent would otherwise do itself in a migration: collect inputs, make more of them, compare, group the differences and shrink them. What it finds is evidence the person can trust. The agent runs the loop: it writes the code and decides how to work. ATA runs both programs itself, so the evidence never depends on what an agent says. Rejects an ATA-owned loop that launches the agent.
 
 The old commands are replaced step by step, as planned in #158. An old command is removed when its replacement works and its tests pass. `ata migrate` and the launcher protocol went first (#159) and get no replacement, because the agent runs the loop. The new commands named in #158 do not exist yet; [STATUS.md](STATUS.md) lists what works today.
 
