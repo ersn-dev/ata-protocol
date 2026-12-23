@@ -41,6 +41,7 @@ Append-only decision log for ATA.
 | [ADR-029](#adr-029) | Gate policy, evidence items and held-out partition | Accepted | [verification.md](spec/verification.md), [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-030](#adr-030) | Sealed fuzzed scenarios | Accepted | [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md), [data-model.md](spec/data-model.md) |
 | [ADR-031](#adr-031) | Gate without the original, copy scan, independence verdict, and confidence summary | Accepted | [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md) |
+| [ADR-032](#adr-032) | Direction: the agent's toolbox and an independent judge | Accepted | Each step updates the spec |
 
 ## Decisions
 
@@ -328,3 +329,24 @@ Adds gate execution without the original on disk, precomputed fingerprint copy s
 - **Copy scan & policy extensions:** `policy:1` adds optional `environment` (`"local"` | `"separate"`) and `copy_scan: {ignore?: [...]}`. Copy scan checks target workspace text files (excluding user-approved ignores) and UTF-8 / printable byte runs in `prepared.*` and `target-artifact` binary artifacts against `fingerprints_digest`, flagging a contiguous whitespace-normalized match of at least 200 chars (`"contiguous"`) or at least 3 non-overlapping 64-char windows from the same original file (`"windows"`). Original files below threshold are reported in `too_small_files`; omitted/empty `original_files` or zero scannable files report `not-applicable`, never `pass`.
 - **Two-line independence report & `confidence` (`v1`):** Every gate reports `outputs match: N/N` and `ran independently: yes | no | unknown`, where `yes` requires all three ATA layers (sealed scenarios, absent-original execution, and applicable copy scan) to pass and no pinned `no-original-invocation` / `x-no-original-invocation` checker to fail; `no` names any failing layer or checker; `unknown` covers all other cases. `confidence` computes a read-only, deterministic ordinal summary (`v1`) strictly from the unit's latest gate evidence, exposing all underlying components alongside the ordinal level while obeying hidden publication rules.
 - **Threat-model scope:** Rejects OS-level sandboxing, out-of-band OS-user principal separation (Option C), cryptographic authority hardening, and obfuscated-copy detection as out of scope for the kernel; all boundaries are documented explicitly in [state-and-trust.md](spec/state-and-trust.md) §8.
+
+### <a id="adr-032"></a>ADR-032: Direction: the agent's toolbox and an independent judge
+- **Status:** Accepted (2026-12-23, [#158](https://github.com/ersn-dev/ata-protocol/issues/158), [#159](https://github.com/ersn-dev/ata-protocol/issues/159))
+- **Spec:** not changed by this decision; each step updates the spec with its own change
+
+ATA is the agent's toolbox and an independent judge. The agent runs the loop: it writes the code and decides how to work. ATA runs both programs itself, so the evidence never depends on what an agent says. Rejects an ATA-owned loop that launches the agent.
+
+The old commands are replaced step by step, as planned in #158. An old command is removed when its replacement works and its tests pass. `ata migrate` and the launcher protocol went first (#159) and get no replacement, because the agent runs the loop. The new commands named in #158 do not exist yet; [STATUS.md](STATUS.md) lists what works today.
+
+The verification rules do not change: only the kernel writes state, only the gate verifies, and only the user approves looser rules.
+
+Older decisions checked against this direction. Each one keeps its text until the pull request that changes the behavior updates it. Where they conflict, this decision wins:
+
+| ADR | Conflict | Still valid |
+| --- | --- | --- |
+| [ADR-009](#adr-009) | Resolved in #159: an orchestrator drove the outer loop | One kernel API for every caller |
+| [ADR-010](#adr-010) | Resolved in #159: ATA shipped an orchestrator | Workflows stay outside the kernel and use only its public API |
+| [ADR-017](#adr-017) | No conflict. Whether the optional IDL stays is undecided; [#127](https://github.com/ersn-dev/ata-protocol/issues/127) decides | All of it, until then |
+| [ADR-023](#adr-023) | Resolved in #159: agents could connect through a launcher | ATA as judge plus shared infrastructure; authority never moves to a tool or an agent |
+| [ADR-025](#adr-025) | Partly: `ata init` and `ata gate` are to be replaced (#160). `ata migrate` and its launcher were resolved in #159 | The manifest, tool, driver and session rules, until a step changes them |
+| [ADR-031](#adr-031) | Partly: the confidence summary is to be removed and `ata gate` replaced (#160). `reproduce` and `--env separate` are undecided there | The independence check and the copy scan |
