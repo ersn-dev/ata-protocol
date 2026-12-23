@@ -129,6 +129,32 @@ ATA serves three kinds of users. For each, the table shows the goal, what works 
 
 Whatever you build, some things are not yours to change: comparison, migration contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
 
+## Comparing two programs
+
+`ata diff` runs an old and a new command-line program on the same inputs and shows where they differ. It needs no manifest, session or setup:
+
+```console
+$ ata diff "python3 old.py" "node new.js" --inputs inputs.jsonl
+Compared 3 inputs: 2 the same, 1 different
+
+1. 1 input differs in stdout
+  smallest input: {"args":["2.5"]}
+  stdout, line 1:
+    old: 2
+    new: 3
+
+Note: Only these inputs were compared. Files the programs write were not, and each program can see the files the other left.
+Note: Only the first differing line is shown, and one group can hold more than one mistake. --json lists every input of a group.
+Next: fix the new program, then run the same command again
+```
+
+- `--samples DIR` gives every file in a folder on stdin, one input each. `--inputs FILE` reads one JSON object per line with `args` and optional `stdin` and `env`; `--inputs -` reads the lines from stdin, for example from a generator. Both can be used together.
+- stdout, stderr and the exit code are compared exactly. Differences that look alike are one group, shown with the smallest input that was given.
+- Commands run without a shell, one after the other, in the project folder. They get your environment, except `XDG_DATA_HOME` and `ATA_AUTHORITY_DIR`. Characters such as `|` and `>` are refused unless they are quoted.
+- Exit codes: `0` no difference found, `1` difference found, `2` could not check. A run that reaches `--timeout-seconds` is never counted as the same.
+
+The result helps while writing the new program. It is not evidence for the gate.
+
 ## Migrating one project today
 
 You do not need a dedicated *Python-to-Node* product to migrate one Node.js service. Today, a one-off migration uses a small **project tool**: an ATA tool that lives next to the project and is never published.
@@ -353,7 +379,7 @@ The full development checks also need Python, Go and Node.js: `python3 scripts/c
 | `kernel` | Pure decision core: plan, gate, reproduce, built-in comparison, ledger, confidence, review and the agent channel. No I/O. |
 | `host` | Tool host: manifest, snapshot lock, checkers (`checker`), the runner-side driver session, subprocess and host commands, operations, copy scan, fuzzer and the filesystem state store (`store`). |
 | `drivers` | The drivers shipped in `ata` (`ata driver command`, `ata driver http-sequence`) and their shared JSON-RPC framing. |
-| `runtime` | Embeds the kernel for local front ends: open and init, seal, workspace isolation, context and responses. |
+| `runtime` | Embeds the kernel for local front ends: open and init, seal, workspace isolation, context and responses. Also compares two programs without a session (`diff`). |
 | `cli` | The `ata` binary: argument parsing and terminal output. |
 | `mcp` | The `ata-mcp` server. |
 | `testkit` | Shared test fixtures (depends on `types` only). |
@@ -375,9 +401,9 @@ crates/
   host/     src/{lib,store,manifest,snapshot,checker,process,operation,driver,json,copy_scan,
                  fuzzer}.rs
   drivers/  src/{lib,rpc,builtin}.rs, src/builtin/{command,http_sequence}.rs
-  runtime/  src/{lib,open,seal,workspace,snapshot,context,response}.rs
+  runtime/  src/{lib,open,seal,workspace,snapshot,context,response,diff}.rs, src/diff/{input,group}.rs
   cli/      src/{main,args,output,commands}.rs
-            src/commands/{driver,fuzzer,operation,scenarios}.rs
+            src/commands/{diff,driver,fuzzer,operation,scenarios}.rs
   mcp/      src/{main,tools}.rs
   testkit/  src/lib.rs, src/bin/ata-inc-fixture.rs
   e2e/      tests/{manual_loop,mcp,parity}.rs, tests/cli/ (one file per CLI flow)
