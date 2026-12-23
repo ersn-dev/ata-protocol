@@ -273,12 +273,14 @@ Revised 2026-12-16 ([#74](https://github.com/ersn-dev/ata-protocol/issues/74)): 
 Defines a signed, versioned per-unit contract with five distinct categories (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`) that keep original baselines, user expectations, and port observations separate. Rejects ad-hoc case-by-case waivers and a general contract DSL so intentional changes scale without inflating verified preservation claims.
 
 ### <a id="adr-028"></a>ADR-028: Agent context envelope
-- **Status:** Accepted (revised 2026-12-15)
+- **Status:** Accepted (revised 2026-12-15, 2026-12-23)
 - **Spec:** [tool-protocol.md](spec/tool-protocol.md)
 
 Standardizes a read-only, harness-independent `ata.agent-context/0` envelope built from visible kernel projections and target state, letting tool `context` commands append contributions without altering ATA fields or exposing held-out evidence. Rejects letting tools replace the envelope so all agent harnesses receive byte-identical logical context and cannot suppress kernel findings.
 
 Revised 2026-12-15 ([#120](https://github.com/ersn-dev/ata-protocol/issues/120)): adds required `source` (the unit's declared source runtime) to `urn:ata-protocol:schema:agent-context:0` alongside `tool` and `target` ([ADR-025](#adr-025)).
+
+Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159)): the `context` operation's request carries the envelope in `agent_context` instead of `context`, so the member no longer shares its name with the operation. The operation, the `agent-context` envelope and `ata_context` keep their names. Changed in place before the first release, with no alias.
 
 ### <a id="adr-029"></a>ADR-029: Gate policy, evidence items and held-out partition
 - **Status:** Accepted (revised 2026-12-11, 2026-12-13, 2026-12-16)

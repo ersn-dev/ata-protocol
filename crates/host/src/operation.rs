@@ -758,8 +758,9 @@ impl Manifest {
             return Ok(None);
         };
         let session = session.operation_input()?;
-        let request =
-            json!({"operation":"context", "session":session, "unit":unit, "context":envelope});
+        let request = json!({
+            "operation": "context", "session": session, "unit": unit, "agent_context": envelope
+        });
         let payload = self.compose("context", context, request, &Pins::new(), |output| {
             check_context_size(output)?;
             validate(output)
