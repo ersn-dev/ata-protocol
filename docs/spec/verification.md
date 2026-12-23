@@ -199,19 +199,19 @@ External evidence items and policy checks add claims; they never replace or clea
 
 ## 5. One Kernel API (ADR-022)
 
-One kernel API owns migration state, comparisons, and the verification gate, regardless of caller (CLI, orchestrator, MCP server, or custom workflows). All clients share the same validation and publication rules; only the local user decision channel holds decision authority.
+One kernel API owns migration state, comparisons, and the verification gate, regardless of caller (CLI, MCP server, or custom workflows). All clients share the same validation and publication rules; only the local user decision channel holds decision authority.
 
 | Operation | Core Semantics |
 | --- | --- |
 | `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. |
 | `reproduce` | Re-execute baseline reproduction on the original side, compute precomputed whitespace-normalized copy-scan fingerprints over `original_files` (stored under `.ata/objects/<fingerprints_digest>` without raw original source text), and append a signed `reproduce` event binding `(unit, baseline_digest, original_revision, fingerprints_digest?, original_observations_digest, at)`. |
 | `propose_contract`, `propose_policy` | Submit a candidate migration contract (`set-contract`) or gate policy (`set-policy`) and review reason for a unit. The kernel validates the candidate and binds the current `prior_contract_digest` or `prior_policy_digest` and exact candidate digest to the stored proposal. |
-| `proposal`, `decide` | Retrieve a proposal and its digest for review; `approve` or `reject` that exact proposal through the local user decision channel only. Only a trusted, current approval activates the candidate. MCP and orchestrators may propose, never decide. |
+| `proposal`, `decide` | Retrieve a proposal and its digest for review; `approve` or `reject` that exact proposal through the local user decision channel only. Only a trusted, current approval activates the candidate. MCP and custom workflows may propose, never decide. |
 | `compare`, `gate` | Return or address a point-keyed comparison (one evidence arm) broken down by contract category (`preserve`, `may-differ`, `excluded`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any evidence items the policy requires and is the sole path that publishes a trusted verdict; `compare` is diagnostic and never a gate. |
 | `status` | Return derived unit status (`discovered`, `recorded`, `verified`, `not-supported`), unit `source`, and reasons, never an independent client verdict. |
 | `confidence` | Read-only deterministic ordinal confidence summary (`v1`) derived strictly from the unit's latest gate evidence, exposing all underlying components alongside the ordinal level and obeying hidden publication rules (Section 6.5). |
-| `recover` | Start a new trusted history suffix after lost authority, through the local user decision channel only. MCP and orchestrators cannot recover. |
-| `snapshot` | Replace the session's kernel-owned tool snapshot in `.ata/objects/` and append a signed `snapshot` event, through the local user decision channel only. MCP and orchestrators cannot replace snapshots. |
+| `recover` | Start a new trusted history suffix after lost authority, through the local user decision channel only. MCP and custom workflows cannot recover. |
+| `snapshot` | Replace the session's kernel-owned tool snapshot in `.ata/objects/` and append a signed `snapshot` event, through the local user decision channel only. MCP and custom workflows cannot replace snapshots. |
 
 **Shared API invariants:**
 - One-point and multi-point scenarios share the exact same observation keys and report structure.

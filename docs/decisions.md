@@ -18,8 +18,8 @@ Append-only decision log for ATA.
 | [ADR-006](#adr-006) | Authoritative comparison in the kernel, execution outside it | Accepted | [architecture.md](spec/architecture.md), [verification.md](spec/verification.md) |
 | [ADR-007](#adr-007) | Only the kernel writes state | Accepted | [architecture.md](spec/architecture.md) |
 | [ADR-008](#adr-008) | `verified` only through the gate | Accepted | [architecture.md](spec/architecture.md), [verification.md](spec/verification.md) |
-| [ADR-009](#adr-009) | Outer loop: orchestrator; inner loop: agent; one API | Accepted | [architecture.md](spec/architecture.md) |
-| [ADR-010](#adr-010) | The orchestrator is a client outside the kernel | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-009](#adr-009) | The caller drives the loop; one API | Accepted | [architecture.md](spec/architecture.md) |
+| [ADR-010](#adr-010) | Workflows are clients outside the kernel | Accepted | [architecture.md](spec/architecture.md) |
 | [ADR-011](#adr-011) | State lives as files in the repository | Accepted | [architecture.md](spec/architecture.md), [state-and-trust.md](spec/state-and-trust.md) |
 | [ADR-012](#adr-012) | Keep the kernel small and extract interfaces when needed | Accepted | [architecture.md](spec/architecture.md) |
 | [ADR-013](#adr-013) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted | [architecture.md](spec/architecture.md) |
@@ -92,17 +92,21 @@ Migration state is written exclusively by the kernel through its API rather than
 
 A unit becomes `verified` solely through the kernel gate event rather than trusting an agent's "done" claim, backing the claim of a proven migration with checked evidence.
 
-### <a id="adr-009"></a>ADR-009: Outer loop: orchestrator; inner loop: agent; one API
-- **Status:** Accepted (revised 2026-12-06)
+### <a id="adr-009"></a>ADR-009: The caller drives the loop; one API
+- **Status:** Accepted (revised 2026-12-06, 2026-12-23)
 - **Spec:** [architecture.md](spec/architecture.md)
 
 In the automatic workflow, the orchestrator drives the outer loop and invokes the agent only for porting, while interactive mode exposes the same steps as MCP tools over one kernel API. Keeping outer-loop orchestration out of the agent improves harness independence, token efficiency, and reproducibility without building a second system.
 
-### <a id="adr-010"></a>ADR-010: The orchestrator is a client outside the kernel
-- **Status:** Accepted
+Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159)): ATA ships no orchestrator. The coding agent runs the whole loop itself, through `ata-mcp` or the `ata` CLI, because ATA is a toolbox the agent drives ([#158](https://github.com/ersn-dev/ata-protocol/issues/158)). `ata migrate` and its retry loop are removed, and nothing replaces them. The one-API half of the decision stands: every caller, custom workflows included, uses the same kernel API, and none gains verification or approval authority. Formerly titled "Outer loop: orchestrator; inner loop: agent; one API". Rejects keeping a second, ATA-driven loop beside the agent's own.
+
+### <a id="adr-010"></a>ADR-010: Workflows are clients outside the kernel
+- **Status:** Accepted (revised 2026-12-23)
 - **Spec:** [architecture.md](spec/architecture.md)
 
 The shipped orchestrator and custom workflows sit outside the kernel and call only its public API rather than being embedded inside it. This proves that verification and approval invariants are enforced at the API boundary, not by a privileged caller.
+
+Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159)): the shipped orchestrator is removed ([ADR-009](#adr-009)). The rule covers every remaining caller: the `ata` CLI, `ata-mcp` and custom workflows sit outside the kernel and call only its public API. The agent-restricted handle that only the orchestrator used (`Runtime::into_api`) is removed too; `ata-mcp` reaches the kernel through `AgentRuntime`, which enforces the same review guards. Formerly titled "The orchestrator is a client outside the kernel".
 
 ### <a id="adr-011"></a>ADR-011: State lives as files in the repository
 - **Status:** Accepted
@@ -201,12 +205,14 @@ Requires the gate to verify bindings and authority, re-execute reproducible base
 Defines one shared kernel API (`record`, `baseline`, `propose`, `proposal`, `decide`, `verify`, `gate`, `status`, `recover`) for all callers, enforcing local-only `decide`/`recover` authority and point-keyed reports without case-level waivers. Rejects direct state writes, client-side gate assembly, and freezing unexercised API endpoints before prototype evidence.
 
 ### <a id="adr-023"></a>ADR-023: Product scope: verification authority plus reusable migration infrastructure
-- **Status:** Accepted (revised 2026-12-06, 2026-12-07, 2026-12-13)
+- **Status:** Accepted (revised 2026-12-06, 2026-12-07, 2026-12-13, 2026-12-23)
 - **Spec:** [architecture.md](spec/architecture.md)
 
 Frames ATA as both an independent verification authority and ready-to-use migration infrastructure over an open standard, rather than a thin protocol layer, verification-only core, or hook-driven framework. Sharing common infrastructure lets false-pass classes discovered on one tool be fixed once for every tool.
 
 Revised 2026-12-13 ([#107](https://github.com/ersn-dev/ata-protocol/issues/107)): purpose. ATA is the middle layer of a code migration. Tools plug in on one side and supply migration knowledge: which units exist, how to build and run each side, and what to suggest for equivalence. Agents connect on the other side, through `ata-mcp` or a launcher, and write the target. ATA owns what neither side may decide: the scenarios and the hidden partition, comparison, approval, the gate, and the evidence; kernel authority never moves to a tool or an agent. A tool turns one or more source runtimes into one or more target runtimes and declares the combinations it supports; *X Anything* names a published tool, and a project tool is the same concept for one project. A session binds one tool and one of its targets; another target is another session. The session and manifest changes this needs are tracked in #107. Rejects a separate plugin concept beside tools, and a separate harness concept beside agents.
+
+Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159)): agents connect through `ata-mcp` or the `ata` CLI; the launcher is removed ([ADR-009](#adr-009)).
 
 ### <a id="adr-024"></a>ADR-024: Common migration infrastructure and closed verification kernel
 - **Status:** Accepted (revised 2026-12-06)
@@ -215,7 +221,7 @@ Revised 2026-12-13 ([#107](https://github.com/ersn-dev/ata-protocol/issues/107))
 Separates ATA into reusable, language-neutral migration infrastructure and a minimal, closed verification kernel that sees only scenario/point IDs, canonical observations, and bound evidence. Rejects putting execution shapes or domain rules into the kernel or turning it into a passive attestation hub so new domains never touch kernel trust logic.
 
 ### <a id="adr-025"></a>ADR-025: Tool protocol, configuration and session scope
-- **Status:** Accepted (revised 2026-12-06, 2026-12-11, 2026-12-12, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-18)
+- **Status:** Accepted (revised 2026-12-06, 2026-12-11, 2026-12-12, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-18, 2026-12-23)
 - **Spec:** [tool-protocol.md](spec/tool-protocol.md)
 
 Makes a manifest-defined tool the logical integration unit with `default`/`refine`/`own` operation modes, per-tool session-scoped composition, and tool-managed ecosystem dependencies, superseding [ADR-003](#adr-003) and [ADR-014](#adr-014). Rejects target-blind role splits, language-specific SDKs, an ATA package manager, and a universal hook system; trade-off: session scope separates configuration, not security privileges.
@@ -257,6 +263,8 @@ Revised 2026-12-18 ([#72](https://github.com/ersn-dev/ata-protocol/issues/72), r
 Revised 2026-12-18 ([#72](https://github.com/ersn-dev/ata-protocol/issues/72) Part 2): `required_commands` entries gain two optional rules besides the exact `identity`, which cannot be combined with them. `version` is a range of space-separated comparators (`>=`, `>`, `<=`, `<`, `=`) that must all hold, checked against the first `N.N[.N…]` run in stdout or the `version` group of `pattern`. `pattern` is a regex in the Rust `regex` crate syntax (RE2 family) searched unanchored in stdout, with CRLF read as LF. A probe of six GitHub-hosted runners (posted in #72) found a different Python on nearly every machine, so exact identities cannot serve one manifest across platforms. It also found version formats such as `v24.20.0`, `go1.26.12` and `17.0.21.1` that one extractor reads, CRLF in multi-line Windows output, and `gcc` that is Apple clang on macOS, which a regex can tell apart. Evidence still records the actual stdout, but an entry with a rule accepts any stdout its passing check prints at reproduction and sealing: the tool stated which toolchains it accepts, and observations are still compared exactly. Entries with `identity` or no rule keep requiring identical stdout. Rejects `prefix` matching, which the regex subsumes, and hashing the resolved executable, which differs on every machine and platform and would bind installation details instead of the toolchain the tool accepts.
 
 Revised 2026-12-18 ([#153](https://github.com/ersn-dev/ata-protocol/issues/153)): the driver's experimental `x-env` becomes the standard optional `env` member of `sources.<S>.driver` and `targets.<R>.driver`, because every shipped tool and the shipped workflow depend on it (§2.3 forbids such a member staying `x-`). Names and values follow the default `prepare`'s `slots.env` rules (nonempty names without `=` or NUL, string values without NUL, passed verbatim). Two names differing only in ASCII case are refused on every platform, since Windows treats them as one variable and one manifest serves every platform. `env` cannot name `ATA_AUTHORITY_DIR` or `XDG_DATA_HOME`, which the host still removes from every child environment; naming either is refused instead of being silently dropped. Its `PATH` is the side's driver search path for the driver and that side's `required_commands`, and as part of the driver entry `env` is bound in the baseline or the target evidence. Rejects keeping `x-env` as an alias before the first release, and leaves operations and checkers without an `env` member until a tool needs one.
+
+Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159)): `ata migrate`, the launcher protocol (`agent-invoke:0`, `agent-invoke-result:0`), the `ATA_MCP` variable and the `agent_failure` error code are removed, because the agent runs the loop itself ([ADR-009](#adr-009)). The rules for the agent that writes the target now live at `ata_runtime::AGENT_RULES`, with unchanged text: `ata-mcp` sends them as its `instructions` and `docs/agents.md` repeats them. No command help prints them. Rejects an alias or a deprecation period before the first release.
 
 ### <a id="adr-026"></a>ADR-026: Cooperative scenario management
 - **Status:** Accepted (revised 2026-12-16)
