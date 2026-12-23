@@ -14,6 +14,9 @@
   <a href="docs/STATUS.md">Status</a> · <a href="docs/spec/">Specification</a> · <a href="docs/decisions.md">Decisions</a> · <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
+> [!IMPORTANT]
+> ATA is changing direction, see [#158](https://github.com/ersn-dev/ata-protocol/issues/158). The commands below still work today.
+
 ATA is the middle layer of a code migration. **Tools** plug in on one side and supply migration knowledge: which units exist, how to build and run each side, and what to suggest for equivalence. **Agents** connect on the other side, through `ata-mcp`, and write the target. ATA owns what neither side may decide: the scenarios and the hidden ones among them, comparison, approval, the gate, and the evidence.
 
 A tool turns one or more source runtimes into one or more target runtimes: rust-anything turns 11 languages into Rust, and X→Y is the narrowest case. An *X Anything* tool is a published tool; a project tool is the same thing for one project. A manifest declares one or more sources (each an environment—runtime plus driver—never interpreted by ATA) and one or more targets; a session migrates to one target and can pin one source with `--source`.

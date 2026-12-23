@@ -5,6 +5,9 @@ on an independent open standard ([`docs/spec/architecture.md`](docs/spec/archite
 runtime is replaceable; its implementation choices must not leak into schemas, fixtures or wire
 formats.
 
+The current direction is #158 and ADR-032. Where an older ADR conflicts with it, follow ADR-032
+and the issue you are working on.
+
 Decide on the merits of a universal standard. `rust-anything`, where the idea came from, is the
 first tool to be integrated, not a model for this project's design.
 
@@ -35,7 +38,7 @@ On demand, only what the task touches:
 | Manifests, operations, drivers, the runner, checkers, agent context | [`docs/spec/tool-protocol.md`](docs/spec/tool-protocol.md) |
 | Store, sessions, approvals, recovery, trust | [`docs/spec/state-and-trust.md`](docs/spec/state-and-trust.md) |
 | Comparison, gate, gate policy, hidden, kernel API | [`docs/spec/verification.md`](docs/spec/verification.md) |
-| Why a rule exists, or changing one | [`docs/decisions.md`](docs/decisions.md) (`ADR-001`..`ADR-031`): do not contradict an accepted decision; propose a revision via a `type:arch` issue |
+| Why a rule exists, or changing one | [`docs/decisions.md`](docs/decisions.md) (`ADR-001`..`ADR-032`): do not contradict an accepted decision; propose a revision via a `type:arch` issue |
 | What works and how it was checked | [`docs/STATUS.md`](docs/STATUS.md) |
 
 ## Project Radar (GitHub Issues)
