@@ -349,4 +349,5 @@ Older decisions checked against this direction. Each one keeps its text until th
 | [ADR-017](#adr-017) | No conflict. Whether the optional IDL stays is undecided; [#127](https://github.com/ersn-dev/ata-protocol/issues/127) decides | All of it, until then |
 | [ADR-023](#adr-023) | Resolved in #159: agents could connect through a launcher | ATA as judge plus shared infrastructure; authority never moves to a tool or an agent |
 | [ADR-025](#adr-025) | Partly: `ata init` and `ata gate` are to be replaced (#160). `ata migrate` and its launcher were resolved in #159 | The manifest, tool, driver and session rules, until a step changes them |
+| [ADR-028](#adr-028) | Partly: `ata_context`, `ata show context` and the `context` operation are to be replaced by `ata` and `ata diff` (#160) | Hidden and unused sealed inputs are never shown to the agent |
 | [ADR-031](#adr-031) | Partly: the confidence summary is to be removed and `ata gate` replaced (#160). `reproduce` and `--env separate` are undecided there | The independence check and the copy scan |
