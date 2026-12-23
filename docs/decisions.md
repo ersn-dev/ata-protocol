@@ -336,7 +336,7 @@ Adds gate execution without the original on disk, precomputed fingerprint copy s
 
 ATA is the agent's toolbox and an independent judge. ATA does the work every agent would otherwise do itself in a migration: collect inputs, make more of them, compare, group the differences and shrink them. What it finds is evidence the person can trust. The agent runs the loop: it writes the code and decides how to work. ATA runs both programs itself, so the evidence never depends on what an agent says. Rejects an ATA-owned loop that launches the agent.
 
-The old commands are replaced step by step, as planned in #158. An old command is removed when its replacement works and its tests pass. `ata migrate` and the launcher protocol went first (#159) and get no replacement, because the agent runs the loop. The new commands named in #158 do not exist yet; [STATUS.md](STATUS.md) lists what works today.
+The old commands are replaced step by step, as planned in #158. An old command is removed when its replacement works and its tests pass. `ata migrate` and the launcher protocol went first (#159) and get no replacement, because the agent runs the loop. The new commands named in #158 do not exist yet. Today ATA records, fuzzes and compares; collecting inputs from a project's own tests, grouping differences by cause and shrinking them are still to be built. [STATUS.md](STATUS.md) lists what works today.
 
 The verification rules do not change: only the kernel writes state, only the gate verifies, and only the user approves looser rules.
 
