@@ -21,7 +21,7 @@ Only the kernel writes migration state. Every kernel write or validation-and-pub
 | `.ata/objects/<64 hex>` | Immutable canonical JSON or raw snapshot blobs | Content-addressed objects. Wire digests use `sha256:` plus 64 lowercase hex digits; the filename is the 64-digit hex part. JSON artifacts (including the `urn:ata-protocol:schema:tool-snapshot:0` descriptor) store and hash the canonical text of ADR-015 item 9; raw tool snapshot files store and hash their raw bytes. On read, a JSON object whose bytes are not its canonical text, or any object whose SHA-256 differs from its address, fails with `invalid_state_file`. |
 | `.ata/log.jsonl` | `urn:ata-protocol:schema:log:0` | Append-only LF-delimited log and the sole authoritative history. Commit `.ata/session.json`, `.ata/log.jsonl`, and public `.ata/objects/` files with the target; never commit `.ata/lock` or temporary files. |
 
-**Hidden arm and sealed scenario confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, migration contract, proposal, or object reads. Unspent sealed fuzzed scenarios (ADR-030) are likewise kept in plain kernel-private storage outside `.ata/` inside the local authority directory (keyed by `(enrollment, unit, baseline_digest)` and portable via `--authority` / `ATA_AUTHORITY_DIR`), never under `.ata/objects/` until revealed on use at a gate. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
+**Hidden arm and sealed scenario confidentiality:** Data that reveals a hidden arm must stay kernel-private, including artifacts reachable through baseline, migration contract, proposal, or object reads. Unspent sealed fuzzed scenarios (ADR-030) are likewise kept in plain kernel-private storage outside `.ata/` inside the local authority directory (keyed by `(enrollment, unit, root)`, where `root` is the active baseline's root (Section 5.3), and portable via `--authority` / `ATA_AUTHORITY_DIR`), never under `.ata/objects/` until revealed on use at a gate. Public inputs may have hidden membership, but do not qualify for a policy that requires secret inputs ([Verification](verification.md)).
 
 This confidentiality holds for agent-facing results (MCP, agent context), not against tool processes or anything else running as the same OS user. Under `--env local`, the gate stages a temporary directory holding only the target workspace and bound tool files (without `original_files`, `.git`, or `.ata`) and reports `execution_isolation: {method: "temp-dir", original_absent_checked}` ([Verification](verification.md)); under `--env separate --authority <dir>`, the gate runs in a separate environment where `original_files` are physically absent on disk and reports `execution_isolation: {method: "separate", original_absent_checked}`. Neither mode provides OS-level confinement against a hostile same-OS-user process that reads the recorded baseline in `.ata/objects`, the local key directory, or external paths directly.
 
@@ -33,7 +33,7 @@ The kernel addresses scenario, baseline, migration contract, plan, target observ
 
 - A stored scenario record's object address hashes the full record; `scenario_id` hashes only its body (ADR-016).
 - Observations are keyed strictly by `(scenario_id, point)`, never by capture order, step index, or an IDL parameter.
-- **Original-only baseline identity:** Baselines bind only original inputs and revision for the unit's declared `source` (the `source` name, `sources.<S>.driver` and its recording configuration and dependencies, the source's `required_commands` and the stdout their checks printed at recording, scenario and observation point declarations, original observations, and recording provenance; [Tool Protocol](tool-protocol.md) §5.3 lists the bound inputs). Neither the target, unrelated sources, the contract, nor the whole two-sided manifest is part of a baseline's identity, so the same original inputs yield the same baseline identity in every target's session; each gate binds its own target revision.
+- **Original-only baseline identity:** Baselines bind only original inputs and revision for the unit's declared `source` (the `source` name, `sources.<S>.driver` and its recording configuration and dependencies, the source's `required_commands` and the stdout their checks printed at recording, scenario and observation point declarations, original observations, and recording provenance; [Tool Protocol](tool-protocol.md) §5.3 lists the bound inputs). Neither the target, unrelated sources, the contract, nor the whole two-sided manifest is part of a baseline's identity, so the same original inputs, recorded in the same order, yield the same baseline identity in every target's session; each gate binds its own target revision.
 - **Separation of evidence sources:** Baseline observations, contract expectations, and target observations remain distinct records at all times.
 - **Report addressing:** A signed `gate` event addresses its canonical report by digest. The report in turn addresses the plan, full target observation records, baseline set, and approved contract as applicable ([Verification](verification.md)). Evidence items stored in or addressed by that report are claims, not authority ([Verification](verification.md)).
 - Any object not reachable from a log event is not committed evidence. A content digest verifies byte integrity only — not provenance, authorization, or a verdict.
@@ -67,9 +67,9 @@ The kernel addresses scenario, baseline, migration contract, plan, target observ
 | Event | Semantics |
 | --- | --- |
 | `discover` | Commits the complete set of distinct opaque units returned for the pinned session (as `{"id", "source"}` objects, or legacy bare unit ID strings for single-source logs), without an IDL. The latest trusted `discover` event determines the known units and their sources after restart. Rediscovery may remove a unit from that set or change its source, but does not erase its prior evidence. |
-| `record` | Publishes original evidence for one unit or a batch of distinct units (`unit`, optional `source`, `baseline_digest`, and `approval` proposal ID when required). |
+| `record` | Publishes original evidence for one unit or a batch of distinct units (`unit`, optional `source`, `baseline_digest`, and either `approval`, the proposal ID when approval is required, or `extends`, the digest of the baseline that an addition extends, or `null` when `add_inputs` records a unit's first inputs (Section 5.3); never both). `added` accompanies `extends` and lists the new `scenario_id`s in recording order. |
 | `reproduce` | Records baseline reproduction on the original side (`unit`, `baseline_digest`, `original_revision`, optional `fingerprints_digest`, `original_observations_digest`, `at`), enabling `--env local` reuse at the same `original_revision` and `--env separate` gating and copy scan without original files on disk (ADR-031). |
-| `propose` | Records a `re-record`, `set-contract`, or `set-policy` proposal. The kernel allocates unique proposal IDs (`p-<n>`) under the lock. |
+| `propose` | Records a `re-record`, `remove-inputs`, `set-contract`, or `set-policy` proposal. The kernel allocates unique proposal IDs (`p-<n>`) under the lock. |
 | `approve` / `reject` | Records a user decision naming the proposal ID (`p-<n>`) and the canonical proposal-body digest (excluding `seq`, `prev_digest`, and `sig`). |
 | `gate` | Records a verification gate attempt, its canonical report digest, and optional `revealed_digest` addressing a `revealed-batch:0` object when Phase 2 reveals a sealed batch (ADR-030). |
 | `recover` | Authorizes a new trusted suffix after loss of history trust, naming the recovery reason and replaced pin (or `null`). |
@@ -77,7 +77,7 @@ The kernel addresses scenario, baseline, migration contract, plan, target observ
 
 ### 3.4 Durable Publication and Chain Verification
 
-- **Publication order:** Durably publish new `.ata/objects/` files before appending to `.ata/log.jsonl`, and never overwrite existing objects. Make objects, log data, and directory entries durable in that order of publication. The durable log line is the commit point for a batch.
+- **Publication order:** Durably publish new `.ata/objects/` files before appending to `.ata/log.jsonl`, and never overwrite an existing object whose bytes match its address. One whose bytes do not match is damaged; publishing the same address again replaces it. Make objects, log data, and directory entries durable in that order of publication. The durable log line is the commit point for a batch.
 - **Tail handling:** Ignore an unterminated final line in `.ata/log.jsonl` and replace it on the next append. Any other unreadable line, broken `prev_digest` link, or wrong `seq` fails with `invalid_state_file`.
 - **Pin advancement:** Never report a successful write until the external local pin has advanced to the new head.
 - **Load verification:** Verify the entire chain from `seq = 1` and verify that it reaches the pinned head (subject to the recovery rules in Section 4). Verify local HMAC signatures from the start or from the latest authorized `recover` event. A fully authenticated tail may advance an earlier pin after an interrupted update. Any bad signature within the locally trusted suffix fails with `invalid_state_file`.
@@ -110,13 +110,31 @@ History trust is lost when any of the following occurs:
 ### 5.1 Baseline Publication Rules
 
 - In a fresh enrollment, a unit's first baseline may be recorded without a separate approval.
+- **Stable results only:** An input is recorded for the first time only when two runs on the original agree (Section 5.3). `record` refuses a unit with an unstable input: it would fail every later baseline reproduction. The reply names an input that is new in this request. For recorded inputs an agent-facing reply gives only their number, since some of them may be hidden.
 - After recovery, **the first baseline publication in each unit requires explicit user approval**, even if the damaged or truncated log shows no earlier baseline.
 - For any approval-required recording:
   1. The kernel stages the exact candidate baseline object without activating it.
   2. A `re-record` proposal binds the unit, candidate digest, and the trusted `record` event `seq` being replaced (or `null` if none exists in the trusted suffix after recovery).
   3. The local review displays the candidate and any available former baseline, clearly marking untrusted data or an unavailable former baseline.
-  4. The subsequent `record` event must cite and consume that approval; under the lock, the kernel rechecks both the candidate digest and the previous `record` reference.
-- Every later replacement of a baseline uses the same approval rule, even when the candidate bytes are identical. No replay or passing comparison can substitute for this approval.
+  4. The subsequent `record` event must cite and consume that approval; under the lock, the kernel rechecks both the candidate digest and the previous `record` reference. A candidate whose `revision` is no longer the original's current one is stale and is never published.
+- **Recording a unit that already has a baseline:** `record` runs every scenario of the unit's active trusted baseline `A`, whether or not the pool still lists it, and every new input of the pool (Section 5.3). The recording *keeps* `A` when both of the following hold:
+  1. It has the same `source` and the same original `revision`, which does not cover the scenario pool ([Tool Protocol](tool-protocol.md) §5.3), and its `required_commands` results reproduce those of `A` ([Verification](verification.md) §4.3).
+  2. Its observations for the scenarios of `A` reproduce the records of `A` under the reproduction comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` rules.
+
+  | Recording | Condition | Effect |
+  | --- | --- | --- |
+  | Unchanged | Keeps `A` and has no new input (Section 5.3). | Publishes nothing and stages no proposal. `A` stays active with its own records, and a current gate stays current. |
+  | Addition | Keeps `A`, has at least one new input, and meets every condition of Section 5.3. | Extends `A` without approval. |
+  | Replacement | Does not keep `A`. | Needs approval as above. The proposal's `reason` names the condition that failed. |
+
+- **A replacement never interrupts the work:** Until the user approves it, `A` stays the active baseline with its own records. Editing the target, `compare`, and every other command go on; only the gate cannot pass while the original no longer reproduces `A`. The reply names what changed in the original and says that restoring it settles the matter without a decision. Before staging a replacement, the kernel runs the recording again and stages nothing when the two runs disagree, so that an unstable result is reported as such and is never put to the user as a change.
+- **Review of a replacement:** It lists the recorded results that change and every revealed input ([Verification](verification.md) §4.1) that would leave the effective visible baseline, so that an input that failed at a gate is never dropped unnoticed.
+- A changed original `revision` is a replacement even when every recorded result is the same: the recording shows nothing about inputs that nobody has recorded yet, and later additions would take their expected results from the changed original.
+- No replay or passing comparison can substitute for the approval of a replacement.
+- **Pool and baseline:** The baseline holds its scenarios itself, so it decides which recorded inputs count, not the pool file:
+  - Deleting a recorded input from the pool changes nothing. The input is still compared and gated, and nobody is asked. Only an approved removal (Section 5.4) takes it out.
+  - An input of the pool that is neither recorded, revealed, removed, nor listed in `new_requirement_scenarios` of the active contract makes the baseline stale: it cannot verify the unit until an addition records that input.
+  - Pool order does not matter.
 - **Per-unit source staleness:** A baseline records the unit's `source` runtime. If rediscovery changes a unit's `source` from the `source` recorded in its active baseline, that baseline is stale and cannot verify the unit until a replacement baseline is recorded and approved.
 - Reproduced baselines still require exact reproduction at gate time; passive observed baselines are identified as `observed` ([Verification](verification.md)).
 
@@ -129,6 +147,55 @@ History trust is lost when any of the following occurs:
 - If a historical baseline for the scenario is known to exist but is unavailable or unauthenticated, restore or adopt it instead; never reclassify it as absent.
 - Contract exclusions (`excluded`) never authorize baseline-free eligibility.
 
+### 5.3 Adding Inputs
+
+Any client, including an agent, may add inputs to a unit at any time without approval. An addition can only make verification stricter: it never removes an input and never changes a recorded result.
+
+- **Where added inputs live:** `add_inputs` ([Verification](verification.md) §5) takes the inputs in the request and publishes them, with their results, in the extended baseline under `.ata/objects/`. It writes no pool file and does not replace the tool snapshot, so an addition never touches a tool, and neither a later `ata snapshot` nor an edited pool file can lose an added input. In a session where the pool file itself gained inputs, `record` adds them under the same rules.
+- **New inputs:** An input is new when its `scenario_id` is neither in the active baseline nor in a trusted revealed batch that applies to it. `record` also passes over removed inputs of the pool (Section 5.4) and those listed in `new_requirement_scenarios` of the active contract. Only `scenario_id` ([Data Model](data-model.md) §2.4) decides this:
+  - An input whose `scenario_id` is already recorded or revealed is not recorded again, and its earlier result stays. The reply is the same whether or not that scenario is hidden.
+  - A body that differs in any member, `x-` members included, is another input, even if it makes the program do the same thing.
+- **Recording only the new inputs:** The original runs the new inputs twice; `add_inputs` runs nothing else. The addition succeeds only when:
+  - the unit's `source` is that of the active baseline;
+  - the original `revision` equals that of the active baseline before and after each run, and the `required_commands` results reproduce the recorded ones;
+  - both runs return exactly one usable record per declared `(scenario_id, point)`; a `result.error` is an ordinary result;
+  - the second run reproduces the first under the comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` rules. The records of the first run are published.
+- **Refusals:** `add_inputs` refuses the whole request, publishes nothing, and names the units, inputs or proposal concerned when:
+  - a condition above fails. When the original changed, the reply says to restore it: a new input must not take its expected result from another original than the recorded ones did;
+  - a new input declares an observation component the target does not support;
+  - an approved `re-record` proposal of the unit is not yet published and is still current (Section 5.1), because the addition would discard the user's decision. The reply says to run `record` first, which publishes it without another decision;
+  - an input is listed in `new_requirement_scenarios` of the active contract or of an undecided `set-contract` proposal;
+  - the unit has no baseline and its pool holds an input that `record` would record. The reply says to run `record` first, so that the requester cannot choose which inputs the first baseline starts from;
+  - the unit has no active trusted baseline and its first one needs approval because of a recovery (Section 5.1).
+- **Pending proposals do not block:** Except for the scenarios that a `set-contract` proposal lists as new requirements, an undecided proposal never blocks an addition. An addition makes an undecided `re-record` proposal stale. It leaves `remove-inputs`, `set-contract` and `set-policy` proposals current.
+- **Requirements stay requirements:** No baseline, first ones included, may be published without approval if it contains a scenario listed in `new_requirement_scenarios` of the unit's active contract or of an undecided `set-contract` proposal. The user decides the expected result of that scenario; the original's result must not take its place.
+- **Extended baseline:** The published set has the `unit`, `source`, `revision`, and `required_commands` of the active baseline. Its `scenarios` are those of the active baseline in their order, followed by the new ones in request order (pool order for `record`); the records of the active baseline are copied unchanged.
+- **Publication:** Under one hold of the lock, the kernel validates the whole request, then appends one `record` event whose entries carry `extends`. A request with nothing new appends no event.
+- **Reading an extension:** In the trusted suffix, a non-null `extends` must name the unit's active trusted baseline at that point of the log, and `null` is valid only when the unit has none. The kernel publishes an extension only after checking that the set is the one it extends, unchanged, followed by exactly the `added` scenarios and their records, with the same `unit`, `source`, `revision`, and `required_commands`. The signed entry and the content digests keep that result, so reading state needs only the active set and the set at its root, however many additions lie between them. The `scenario_id`s of the active set must be those at the root, plus the added and without the removed ones since then; anything else fails with `invalid_state_file`.
+- **Lost objects:** A set between the root and the active one, or under an earlier root, is not needed and may be missing. When an earlier revealed batch cannot be read, no scenario is eligible for the hidden partition (Section 6.2 of [Verification](verification.md)). When the active set or its root is missing or damaged, the unit cannot be verified. When the original still gives exactly the lost active set, `record` stores it again and nothing else changes; otherwise it stages a replacement. Its review says that the former baseline is unavailable, lists every recorded or revealed input that is still known and missing from the candidate, and warns when others may be missing that cannot be listed. While any revealed batch of a unit cannot be read, nothing is sealed for it, since an input that was already seen could be taken for an unseen one.
+- **Root:** The root of a baseline publication is the root of the publication it was made from when it is an addition to a baseline or an approved removal, and otherwise the publication itself. It is identified by the `seq` of that `record` event, not by a digest: the same bytes published again by an approved replacement have a new root. So neither an addition nor a removal changes the root, while an approved replacement sets a new one.
+- **What carries over:** Everything bound to the root or to the unit stays in force after an addition, without being copied or rewritten:
+  - revealed batches, so inputs that failed at a gate stay in the effective visible baseline;
+  - unspent sealed scenarios and the record of spent ones;
+  - the hidden partition, or its absence before the first draw ([Verification](verification.md) §6.2);
+  - the approved migration contract and gate policy. A rule without `scenario` covers added inputs like all others.
+- **No sealed scenarios:** An addition makes none, so it stays quick; only a recording that sets a new root does, and `ata seal`. A unit that started without inputs therefore has none until the user runs `ata seal`, and its gate reports `independence.sealed` as `unavailable`, never as `pass`.
+- **What does not carry over:** An addition is a baseline publication, so an earlier passing gate of that unit is no longer current. Gates of other units are not affected. A `reproduce` event covers only the baseline it names; `--env separate` needs a new one after an addition.
+- **Starting without inputs:** A unit's pool may be empty or hold only scenarios listed in `new_requirement_scenarios` of the active contract. Recording such a unit publishes nothing, the unit stays `discovered`, and the reply says that it has no inputs and how to add one. Other units in the same request are recorded as usual. Adding the first inputs records the unit's first baseline under Section 5.1, without approval in a fresh enrollment. Its `record` entry has `extends: null`, and none of its scenarios is eligible for the hidden partition, because whoever added them knows them.
+- **After recovery:** Added inputs are part of the former baseline, which is no longer trusted. The review of the first baseline after recovery lists every input of an available former baseline that the candidate lacks.
+
+### 5.4 Removing Inputs
+
+Only the user removes a recorded input, because a removal can hide a difference. Asking for one never interrupts the work.
+
+- **Proposal:** Any client may submit a `remove-inputs` proposal with the `unit`, a `reason`, the nonempty sorted list `scenario_ids`, and `root`, the `seq` that identifies the active baseline's root (Section 5.3). Every listed scenario must be in the active baseline, and at least one other must remain. The reply never says whether a listed scenario is hidden. A revealed scenario cannot be removed; an approved contract rule covers it instead.
+- **While it is undecided:** The inputs keep counting everywhere, the gate included. The proposal waits with the others until the user decides; it blocks no command.
+- **Review:** It shows the reason, each input with its recorded result, and every rule of the active contract that names one of them and would no longer apply.
+- **Approval:** Under one hold of the lock, the kernel appends the `approve` event and then a `record` event whose entry cites it. The published set is the active baseline without the listed scenarios and their records; the rest is copied unchanged, and nothing runs. If the kernel stops between the two events, the next command that writes to the unit completes the removal first. The kernel checks before publishing that the set is exactly that; readers check its `scenario_id`s as in Section 5.3.
+- **Staleness:** The proposal is stale when the unit's root is no longer `root`, when a listed scenario is no longer in the active baseline, or when no scenario would remain. Additions and other removals do not make it stale otherwise.
+- **Effect:** The root stays, so revealed batches and unspent sealed scenarios stay in force. Removing a scenario that was eligible for the hidden partition changes the eligible set and draws the partition again ([Verification](verification.md) §6.2). An earlier passing gate is no longer current.
+- **A removed input stays removed:** The kernel ignores it in the pool until an `add_inputs` request names it again; it is then a new input.
+
 ---
 
 ## 6. Contract Approval and Review (ADR-019)
@@ -137,7 +204,7 @@ History trust is lost when any of the following occurs:
 
 - Any user, tool, or agent may submit a candidate migration contract. The kernel validates the document, stores it immutably, and appends a `propose` event for `set-contract` containing `unit`, `reason`, `prior_contract_digest` (`null` on first adoption), and `contract_digest`.
 - The `unit` is the opaque ID of the selected unit under the pinned session; the candidate contract's `unit` must equal it.
-- An exact scenario selector (`selector.scenario`) must resolve against the scenario and observation point declarations of either the unit's trusted baseline set or a stored scenario record whose address the proposal lists in `new_requirement_scenarios`; nothing else can be selected ([Verification](verification.md)).
+- An exact scenario selector (`selector.scenario`) must resolve against the scenario and observation point declarations of the unit's trusted baseline set, a trusted revealed batch that applies to it, or a stored scenario record whose address the proposal lists in `new_requirement_scenarios`; nothing else can be selected ([Verification](verification.md)).
 - **Versioning:** First adoption in a trusted history has `prior_contract_digest: null` and may use any positive integer `revision`. Every subsequent revision must increment the active `revision` by exactly `1`. Changing comparison settings (`key_order`, `messages`, `error_native`) is a contract change just like changing a rule.
 
 ### 6.2 Local Review Requirements
@@ -175,7 +242,7 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 
 - **Non-vacuity:** A gate whose report evaluates no behavioral assertion (a `preserve` comparison against a baseline, a `must-change` expectation, or a `new-requirement` on a selected observation point) cannot pass.
 - An eligible baseline-free unit can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` permissions and `excluded` exclusions alone do not qualify.
-- Unauthenticated history, loss of trust in the contract a gate bound, a later failed gate, a replaced baseline, or any changed input binding prevents a unit from remaining `verified`.
+- Unauthenticated history, loss of trust in the contract a gate bound, a later failed gate, a replaced or extended baseline, or any changed input binding prevents a unit from remaining `verified`.
 - Status outputs must report reasons, including when historical baselines or contracts exist on disk but are untrusted.
 
 ---

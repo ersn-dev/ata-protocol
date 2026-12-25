@@ -31,6 +31,7 @@ The ATA Open Specification defines an open, language-neutral standard for code m
 - **observation point** (a **point**): a named place in a scenario where a side's behavior is observed. See [Scenarios, Observation Points, Observations & Pool Provenance](data-model.md#2-scenarios-observation-points-observations--pool-provenance-adr-016-adr-026).
 - **observation**: what a side produced at a point, made of **components** (`result`, `args_after`, `stdout`, ...). See [Observation Components & `result`](data-model.md#23-observation-components--result).
 - **baseline**: the observations of the original side that the target is compared against. See [Baseline Publication and Baseline-Free Eligibility](state-and-trust.md#5-baseline-publication-and-baseline-free-eligibility-adr-019).
+- **addition**: a recording that only adds inputs to a unit's baseline and needs no approval. The **root** of a baseline is the set that its additions and removals started from. See [Adding Inputs](state-and-trust.md#53-adding-inputs).
 - **compare**: the non-authoritative comparison run. See [Comparison Under a Migration Contract](verification.md#3-comparison-under-a-migration-contract-adr-020).
 - **gate**: the only path to `verified`. See [Verification Gate Over Bound Evidence](verification.md#4-verification-gate-over-bound-evidence-adr-021).
 - **migration contract**: the user-approved statement of what must stay equal and what may differ between sides. See [Migration Contracts & Path Selectors](data-model.md#4-migration-contracts--path-selectors-adr-027-adr-020).
