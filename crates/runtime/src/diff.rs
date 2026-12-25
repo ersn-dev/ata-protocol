@@ -4,9 +4,11 @@
 //! - `input`: the two command lines and the inputs, from a folder of samples or JSON lines.
 //! - `group`: where two outputs first differ, and which differences look alike.
 //! - `multiply`: new inputs made from the given ones. `shrink`: a smaller input per group.
+//! - `kept`: what in the given inputs never changed.
 
 mod group;
 mod input;
+mod kept;
 mod multiply;
 mod shrink;
 
@@ -126,10 +128,15 @@ pub struct DiffReport {
     pub stderr_ignored: Option<usize>,
     /// How many made inputs were dropped because the old program gave no result.
     pub dropped: usize,
+    /// How many made inputs did not run, because others changed files.
+    pub not_run: usize,
     /// Whether inputs were to be made from the given ones.
     pub wanted_more: bool,
-    /// Whether the given inputs hold values in arguments, but none that ATA may change.
-    pub unmarked: bool,
+    /// Indexes of given inputs that hold a value or a stdin ATA may not change. Of inputs that
+    /// differ only in what ATA may change, the first.
+    pub never_changed: Vec<usize>,
+    /// Whether ATA may change something in a given input.
+    pub marked: bool,
     /// What the compared inputs used.
     pub tried: Tried,
 }
@@ -141,7 +148,7 @@ pub enum ChangedFiles {
     Early,
     /// Only after several inputs had run at once.
     AtOnce,
-    /// Only after inputs had run with other arguments than the given ones.
+    /// Only after inputs had run that ATA made. It then stopped.
     Changed,
 }
 
@@ -187,6 +194,11 @@ impl fmt::Display for Tried {
         write!(out, "{given}. Options: {options}. Variables: {variables}.")
     }
 }
+
+/// How the values that ATA may change are marked.
+const MARK: &str = r#"{"args":["round",{"vary":"2.5"}],"stdin":{"vary":"a 1\n"}}"#;
+/// How many of the inputs that never changed are named in a note.
+const NAMED: usize = 5;
 
 /// What a comparison says as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,21 +258,36 @@ impl DiffReport {
                 self.dropped
             ));
         }
-        if self.wanted_more && self.unmarked {
-            note(
-                "No arguments were changed, because none is marked. In --inputs, {\"args\":[\"round\",{\"vary\":\"2.5\"}]} lets ATA change 2.5 and nothing else.",
-            );
+        if self.wanted_more && !self.never_changed.is_empty() {
+            let named = self.never_changed.iter().take(NAMED);
+            let named: Vec<_> = named
+                .map(|&index| kept::describe(&self.inputs[index]))
+                .collect();
+            let more = match self.never_changed.len().saturating_sub(NAMED) {
+                0 => String::new(),
+                more => format!("; {more} more, see --json"),
+            };
+            note(&format!(
+                "Never changed, apart from what … stands for: {}{more}. Where another value can do no harm, mark it, as in {MARK}",
+                named.join("; ")
+            ));
         }
         match self.changed_files {
-            Some(ChangedFiles::Early) => note(
-                "The programs change files in this folder. The inputs ran one at a time, and ATA changed no arguments, as they may name files.",
-            ),
+            Some(ChangedFiles::Early) => {
+                note("The programs change files in this folder, so the inputs ran one at a time.")
+            }
             Some(ChangedFiles::AtOnce) => note(
                 "The programs change files in this folder. ATA saw this only after several inputs had run at once. If they use the same files, repeat this with --jobs 1.",
             ),
-            Some(ChangedFiles::Changed) => note(
-                "The programs change files in this folder. ATA saw this only after inputs had run that it made. If other values can do harm, do not mark them, or leave out --extra.",
-            ),
+            Some(ChangedFiles::Changed) => {
+                let not_run = match self.not_run {
+                    0 => String::new(),
+                    count => format!(" {count} more inputs were not run."),
+                };
+                note(&format!(
+                    "Inputs that ATA made changed files in this folder, and no given input did. ATA stopped there.{not_run} Check whether what is marked can do harm."
+                ));
+            }
             None => {}
         }
         if !self.watched {
@@ -300,13 +327,18 @@ impl DiffReport {
     }
 
     /// What to do next.
-    pub fn next(&self) -> &'static str {
+    pub fn next(&self) -> String {
         match self.verdict() {
             Verdict::NoDifference if self.old_always_failed => {
                 "check the commands and the inputs, or add an input that works"
             }
-            Verdict::NoDifference if self.unmarked => {
-                "mark values that are safe to change, such as {\"args\":[\"round\",{\"vary\":\"2.5\"}]}, and run it again with --extra 300 to try others, or continue with the next part"
+            Verdict::NoDifference if !self.marked && !self.never_changed.is_empty() => {
+                return format!(
+                    "mark what can do no harm whatever stands there, as in {MARK}, and run it again with --extra 300 to try other values, or continue with the next part"
+                );
+            }
+            Verdict::NoDifference if self.changed_files == Some(ChangedFiles::Changed) => {
+                "check which files the made inputs changed before you run this again"
             }
             Verdict::NoDifference if !self.wanted_more => {
                 "run it again with --extra 300 to try more inputs made from these, or continue with the next part"
@@ -323,6 +355,7 @@ impl DiffReport {
                 "change what kept these inputs from being checked, then run the same command again"
             }
         }
+        .to_owned()
     }
 }
 
@@ -388,7 +421,8 @@ impl Programs {
         outcomes.into_iter().map(|(_, outcome)| outcome).collect()
     }
 
-    /// A smaller input for one of the groups and what the programs do with it.
+    /// A smaller input for one of the groups and what the programs do with it. Stops when `watch`
+    /// sees a change.
     fn smaller(
         &self,
         groups: &[Group],
@@ -396,14 +430,19 @@ impl Programs {
         start: &ProgramInput,
         timeout: Duration,
         deadline: Instant,
+        watch: Option<&Watch>,
     ) -> Option<(ProgramInput, ProgramOutput, ProgramOutput)> {
         let mut found = None;
-        let mut smaller = shrink::shrink(start.clone(), SHRINK_TRIES, |input| {
+        let smaller = shrink::shrink(start.clone(), SHRINK_TRIES, |input| {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return None;
             }
-            let Ok(run) = self.compare(input, timeout.min(left)) else {
+            let run = self.compare(input, timeout.min(left));
+            if watch.is_some_and(Watch::sees_change) {
+                return None;
+            }
+            let Ok(run) = run else {
                 return Some(false);
             };
             let same = group.holds(groups, &run.differs, &run.old, &run.new);
@@ -412,8 +451,6 @@ impl Programs {
             }
             Some(same)
         });
-        // Two groups that end at the same input are one, whatever was marked at the start.
-        smaller.vary.clear();
         found.map(|(old, new)| (smaller, old, new))
     }
 
@@ -425,6 +462,7 @@ impl Programs {
         inputs: &[ProgramInput],
         timeout: Duration,
         jobs: usize,
+        watch: Option<&Watch>,
     ) {
         let deadline = Instant::now() + SHRINK_TIME;
         let count = groups.len().min(SHRUNK_GROUPS);
@@ -440,7 +478,7 @@ impl Programs {
                         (group.stable != Some(false) && !hangs).then(|| {
                             scope.spawn(|| {
                                 let start = &inputs[group.example];
-                                self.smaller(groups, group, start, timeout, deadline)
+                                self.smaller(groups, group, start, timeout, deadline, watch)
                             })
                         })
                     })
@@ -459,10 +497,13 @@ impl Programs {
         }
         let mut index = 0;
         while index < groups.len() {
-            let smaller = groups[index].smaller.as_ref();
-            let twin = groups[..index]
-                .iter()
-                .position(|group| smaller.is_some() && group.smaller.as_ref() == smaller);
+            // Whatever is marked in them.
+            let twin = groups[index].smaller.as_ref().and_then(|smaller| {
+                groups[..index].iter().position(|group| {
+                    let other = group.smaller.as_ref();
+                    other.is_some_and(|other| other.runs_like(smaller))
+                })
+            });
             if let Some(twin) = twin {
                 let joined = groups.remove(index);
                 groups[twin].inputs.extend(joined.inputs);
@@ -642,13 +683,13 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
             too_large: 0,
             stderr_ignored: request.ignore_stderr.then_some(0),
             dropped: 0,
+            not_run: 0,
             wanted_more: request.extra > 0,
-            unmarked: request.inputs.iter().all(|input| input.vary.is_empty())
-                && request
-                    .inputs
-                    .iter()
-                    .flat_map(|input| &input.args)
-                    .any(|argument| input::value_start(argument).is_some()),
+            never_changed: kept::never_changed(&request.inputs),
+            marked: request
+                .inputs
+                .iter()
+                .any(|input| input.vary_stdin || !input.vary.is_empty()),
             tried: Tried {
                 options: options.map(str::to_owned).collect(),
                 ..Tried::default()
@@ -685,8 +726,7 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     let mut left = request.extra;
     // Without a single result the commands are wrong, not the inputs.
     if left > 0 && collector.report.not_checked.len() < given {
-        // An argument may name the file that is written; another value would write another file.
-        let mut maker = Maker::new(&request.inputs, changed_files.is_some());
+        let mut maker = Maker::new(&request.inputs);
         collector.report.too_large = maker.too_large();
         while left > 0 {
             let part: Vec<_> = maker.by_ref().take(left.min(jobs * PART)).collect();
@@ -696,10 +736,11 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
             left -= part.len();
             let kept = collector.run(&programs, &part, request.timeout, jobs);
             made.extend(kept.into_iter().cloned());
+            // No given input did this, so what is marked may do more harm than was thought.
             if changed_files.is_none() && watch.sees_change() {
                 changed_files = Some(ChangedFiles::Changed);
-                jobs = 1;
-                maker.keep_arguments();
+                collector.report.not_run = left;
+                break;
             }
         }
     }
@@ -718,11 +759,15 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     report.groups = groups.finish(given);
     // Before the first groups run again and shrink, so that these are the ones shown first.
     rare_last(&mut report);
-    // More runs only when they were asked for, and not of what writes files.
-    if changed_files.is_none() && request.extra > 0 {
-        programs.repeat(&mut report.groups, &report.inputs, request.timeout);
-        programs.shrink(&mut report.groups, &report.inputs, request.timeout, jobs);
-        changed_files = watch.sees_change().then_some(ChangedFiles::Changed);
+    // More runs only when they were asked for, and not after made inputs changed files.
+    if changed_files != Some(ChangedFiles::Changed) && request.extra > 0 {
+        let watch = changed_files.is_none().then_some(&watch);
+        let (groups, inputs) = (&mut report.groups, &report.inputs);
+        programs.repeat(groups, inputs, request.timeout);
+        programs.shrink(groups, inputs, request.timeout, jobs, watch);
+        if watch.is_some_and(Watch::sees_change) {
+            changed_files = Some(ChangedFiles::Changed);
+        }
     }
     report.changed_files = changed_files;
     // A smaller example may have lost its rare characters.
@@ -895,8 +940,10 @@ mod tests {
             too_large: 0,
             stderr_ignored: None,
             dropped: 0,
+            not_run: 0,
             wanted_more: false,
-            unmarked: false,
+            never_changed: Vec::new(),
+            marked: false,
             tried: Tried::default(),
         };
         let unchecked = || vec![(0, "slow".to_owned())];

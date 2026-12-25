@@ -66,30 +66,40 @@ OLD and NEW are commands. They run directly, without a shell, in the project
 folder. Quotes keep a word together. They get your environment, except
 XDG_DATA_HOME and ATA_AUTHORITY_DIR, which ATA removes. Files the programs
 write are not compared and stay where they are, so each program can see the
-files the other left. Several inputs run at once. When ATA sees that the
-programs change files, it runs one at a time and changes no arguments.
+files the other left. ATA cannot see or stop what they do outside the project
+folder, such as sending a request. Several inputs run at once, but only one at
+a time when the given ones change files in the project folder.
 
 --samples gives every file in the folder and its subfolders on stdin.
---inputs reads one JSON object per line; - reads the lines from stdin:
+--inputs reads one JSON object per line; - reads the lines from stdin. Both are
+found from the current folder, also with --project:
   {\"args\": [\"--sum\", \"1\", \"2\"]}
   {\"args\": [], \"stdin\": \"text\\n\", \"env\": {\"LANG\": \"C\"}}
 Write a stdin that is not UTF-8 as {\"$bytes\": \"<base64>\"}.
 
 Only the given inputs run, once per program. With --extra 300 ATA also makes
-300 inputs from them: a given one with a change in stdin or in a marked value,
-such as another number, an empty word or a missing line. This finds many
-mistakes that the given inputs do not show. The same inputs always give the
-same new ones. For the first groups of differences ATA then looks for a smaller
-input. No difference is not proof: a limit such as 2000 may never be tried, so
-give inputs at such limits yourself.
+300 inputs from them: a given one with a change in what you mark, such as
+another number, an empty word or a missing line. This finds many mistakes that
+the given inputs do not show. The same inputs always give the same new ones.
+For the first groups of differences ATA then looks for a smaller input. No
+difference is not proof: a limit such as 2000 may never be tried, so give
+inputs at such limits yourself.
 
-ATA cannot know what an argument means, so it changes only the ones you mark:
+A mark says: whatever stands here does no harm. ATA cannot know that, and the
+programs really run. It changes only what you mark, also when it looks for a
+smaller input:
   {\"args\": [\"round\", \"--dry-run\", \"1\", {\"vary\": \"2.5\"}]}
-Here only 2.5 changes, also when ATA looks for a smaller input. In
-{\"vary\": \"--size=10\"} only 10 does. Marking a few inputs is enough. Do not mark
-a subcommand, a switch, the name of a file or anything else where another value
-could do harm: the programs really run on all inputs. Leave --extra out if
-another stdin could do harm.
+  {\"args\": [{\"vary\": \"--size=10\"}], \"stdin\": {\"vary\": \"a 1\\nb 2\\n\"}}
+Here 2.5, 10 and the second stdin change, and nothing else. Before you mark
+something, ask: could 0, an empty text or the number of another record here
+delete, overwrite or send something? Then do not mark it. That is often so for
+subcommands, switches, names of files, record numbers and limits such as
+--older-than 30. An option itself cannot be marked, only its value. The answer
+names what was never changed.
+
+With --samples, --extra is the mark: ATA then changes the content of every
+sample. If inputs that ATA made are the first to change files in the project
+folder, ATA stops and says how many it did not run.
 
 stdout, stderr and the exit code are compared exactly, up to 4 MiB each. Error
 texts often differ between languages: with --ignore-stderr they do not count,

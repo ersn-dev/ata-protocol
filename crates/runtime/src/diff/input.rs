@@ -32,6 +32,8 @@ pub struct ProgramInput {
     /// Indexes in `args` whose value ATA may change. It cannot know which values are safe to
     /// change, so whoever writes the input says it.
     pub vary: Vec<usize>,
+    /// Whether ATA may change stdin. A sample needs no mark of its own.
+    pub vary_stdin: bool,
 }
 
 impl ProgramInput {
@@ -52,13 +54,27 @@ impl ProgramInput {
             && self.env.values().all(|value| value.is_ascii())
     }
 
-    /// What the program was given, in the form [`read_inputs`] accepts, without empty optional
-    /// members and without marks.
+    /// Whether a program is given the same, whatever is marked.
+    pub(super) fn runs_like(&self, other: &Self) -> bool {
+        (&self.args, &self.stdin, &self.env) == (&other.args, &other.stdin, &other.env)
+    }
+
+    /// The input in the form [`read_inputs`] accepts, with its marks and without empty optional
+    /// members.
     pub fn to_json(&self) -> Json {
+        let mark = |value: Json, marked| match marked {
+            true => json!({ "vary": value }),
+            false => value,
+        };
+        let args = self.args.iter().enumerate();
+        let args: Vec<_> = args
+            .map(|(index, argument)| mark(json!(argument), self.vary.contains(&index)))
+            .collect();
         let mut members = Map::new();
-        members.insert("args".into(), json!(self.args));
+        members.insert("args".into(), json!(args));
         if !self.stdin.is_empty() {
-            members.insert("stdin".into(), text_or_bytes(&self.stdin));
+            let stdin = mark(text_or_bytes(&self.stdin), self.vary_stdin);
+            members.insert("stdin".into(), stdin);
         }
         if !self.env.is_empty() {
             members.insert("env".into(), json!(self.env));
@@ -111,6 +127,7 @@ pub fn read_samples(directory: &Path) -> Result<Vec<ProgramInput>, ApiError> {
             Ok(ProgramInput {
                 sample: Some(name.to_string_lossy().replace(MAIN_SEPARATOR, "/")),
                 stdin,
+                vary_stdin: true,
                 ..ProgramInput::default()
             })
         })
@@ -139,8 +156,8 @@ fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), ApiError> {
 }
 
 /// One input per line: a JSON object with `args` and optional `stdin` and `env`. An argument is
-/// a string, or `{"vary": "<string>"}` when ATA may change its value. `stdin` is a string, or
-/// `{"$bytes": "<base64>"}` for bytes that are not UTF-8.
+/// a string and `stdin` a string or, for bytes that are not UTF-8, `{"$bytes": "<base64>"}`.
+/// Either can stand in `{"vary": …}` when ATA may change it.
 pub fn read_inputs(text: &str) -> Result<Vec<ProgramInput>, ApiError> {
     let inputs = text
         .lines()
@@ -169,10 +186,7 @@ fn read_input(line: &str) -> Result<ProgramInput, String> {
                 has_args = true;
                 let args = value.as_array().ok_or(ARGS)?;
                 for (index, argument) in args.iter().enumerate() {
-                    let marked = argument
-                        .as_object()
-                        .filter(|members| members.len() == 1)
-                        .and_then(|members| members.get("vary"));
+                    let marked = marked(argument);
                     let text = plain_text(marked.unwrap_or(argument)).ok_or(ARGS)?;
                     if marked.is_some() {
                         if value_start(&text).is_none() {
@@ -186,10 +200,18 @@ fn read_input(line: &str) -> Result<ProgramInput, String> {
                 }
             }
             "stdin" => {
+                let marked = marked(value);
+                input.vary_stdin = marked.is_some();
+                let value = marked.unwrap_or(value);
                 input.stdin = match Value::from_json(value).map(|value| value.data) {
                     Ok(Data::String(text)) => text.into_bytes(),
                     Ok(Data::Bytes(bytes)) => bytes,
-                    _ => return Err("stdin must be a string or {\"$bytes\": \"<base64>\"}".into()),
+                    _ => {
+                        return Err(
+                            "stdin must be a string or {\"$bytes\": \"<base64>\"}; {\"vary\": …} around it lets ATA change it"
+                                .into(),
+                        );
+                    }
                 };
             }
             "env" => {
@@ -222,6 +244,12 @@ fn read_input(line: &str) -> Result<ProgramInput, String> {
         return Err("args is missing; use [] for none".into());
     }
     Ok(input)
+}
+
+/// What stands in `{"vary": …}`.
+fn marked(value: &Json) -> Option<&Json> {
+    let members = value.as_object().filter(|members| members.len() == 1)?;
+    members.get("vary")
 }
 
 const ARGS: &str =
@@ -361,6 +389,10 @@ mod tests {
             "\n",
             r#"{"args":[],"stdin":{"$bytes":"/w=="}}"#,
             "\n",
+            r#"{"args":["round",{"vary":"-2.5"},{"vary":"--size=10"}],"stdin":{"vary":"a"}}"#,
+            "\n",
+            r#"{"args":[],"stdin":{"vary":{"$bytes":"/w=="}}}"#,
+            "\n",
             r#"{"args":[]}"#,
             "\n",
         );
@@ -369,6 +401,13 @@ mod tests {
         assert_eq!(inputs[0].stdin, "héllo\n".as_bytes());
         assert_eq!(inputs[0].env["LANG"], "C");
         assert_eq!(inputs[1].stdin, [0xff]);
+        assert_eq!(inputs[2].args, ["round", "-2.5", "--size=10"]);
+        assert_eq!(
+            (&inputs[2].vary[..], inputs[2].vary_stdin),
+            (&[1, 2][..], true)
+        );
+        assert!(!inputs[1].vary_stdin && inputs[3].vary_stdin);
+        assert!(inputs[1].runs_like(&inputs[3]));
         for (line, input) in text.lines().zip(&inputs) {
             assert_eq!(parse_strict(line).unwrap(), input.to_json());
         }
@@ -397,6 +436,10 @@ mod tests {
             (r#"{"args":["a\u0000"]}"#, "inputs line 1: args must be"),
             (r#"{"args":[],"stdin":1}"#, "inputs line 1: stdin must be"),
             (
+                r#"{"args":[],"stdin":{"vary":{"vary":"a"}}}"#,
+                "inputs line 1: stdin must be",
+            ),
+            (
                 r#"{"args":[],"env":{"A=B":"x"}}"#,
                 "inputs line 1: env must map",
             ),
@@ -411,18 +454,6 @@ mod tests {
             let message = read_inputs(broken).unwrap_err().message;
             assert!(message.starts_with(expected), "{broken:?}: {message}");
         }
-    }
-
-    #[test]
-    fn marked_values_are_read_and_not_part_of_what_the_program_was_given() {
-        let line = r#"{"args":["round",{"vary":"-2.5"},{"vary":"--size=10"}]}"#;
-        let input = &read_inputs(line).unwrap()[0];
-        assert_eq!(input.args, ["round", "-2.5", "--size=10"]);
-        assert_eq!(input.vary, [1, 2]);
-        assert_eq!(
-            input.to_json(),
-            json!({"args": ["round", "-2.5", "--size=10"]})
-        );
     }
 
     #[test]

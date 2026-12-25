@@ -1,6 +1,6 @@
-//! Makes an input smaller while it still shows the same difference: leaves out lines of stdin,
-//! then characters of stdin and of values marked with `vary`. Everything else stays, because
-//! without `--dry-run`, for example, a program may do what nobody asked for.
+//! Makes an input smaller while it still shows the same difference: leaves out lines and
+//! characters of what is marked with `vary`. Everything else stays, because without
+//! `--dry-run`, for example, a program may do what nobody asked for.
 
 use std::collections::HashSet;
 
@@ -45,14 +45,16 @@ fn pass(
             .map(<[u8]>::to_vec)
             .collect()
     };
-    reduce(
-        input,
-        holds,
-        |input| lines(&input.stdin),
-        |input, lines| {
-            input.stdin = lines.concat();
-        },
-    )?;
+    if input.vary_stdin {
+        reduce(
+            input,
+            holds,
+            |input| lines(&input.stdin),
+            |input, lines| {
+                input.stdin = lines.concat();
+            },
+        )?;
+    }
     for index in input.vary.clone() {
         let Some(start) = value_start(&input.args[index]) else {
             continue;
@@ -75,7 +77,9 @@ fn pass(
             },
         )?;
     }
-    if std::str::from_utf8(&input.stdin).is_ok() {
+    if !input.vary_stdin {
+        Some(())
+    } else if std::str::from_utf8(&input.stdin).is_ok() {
         reduce(
             input,
             holds,
@@ -134,6 +138,7 @@ mod tests {
             stdin: stdin.into(),
             env: [("A".to_owned(), "1".to_owned())].into(),
             vary: Vec::new(),
+            vary_stdin: true,
         }
     }
 
@@ -164,10 +169,15 @@ mod tests {
             assert!(small.stdin.is_empty());
             assert_eq!((small.args, small.env), (start.args, start.env));
         }
-        let mut start = input(&["undelete", "--size=10", "a-b", "7"], "");
+        let mut start = input(
+            &["undelete", "--size=10", "a-b", "7"],
+            "{\"dry_run\": true}",
+        );
         start.vary = vec![1, 2];
+        start.vary_stdin = false;
         let small = shrink(start.clone(), 500, |_| Some(true));
         assert_eq!(small.args, ["undelete", "--size=", "", "7"]);
+        assert_eq!(small.stdin, start.stdin);
         // What is left never becomes an option.
         let small = shrink(start, 500, |input| {
             assert_ne!(input.args[2], "-b");

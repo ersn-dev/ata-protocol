@@ -1,8 +1,8 @@
 //! Makes new inputs from the given ones. Each is a given input, or one made before, with one
 //! change, so most of it stays valid. The same inputs always give the same new ones.
 //!
-//! ATA cannot know what an argument means, and a program may delete files. So only stdin and the
-//! values marked with `vary` change: never another argument, an option or a variable.
+//! ATA cannot know what an input means, and a program may delete files. So only what is marked
+//! with `vary` changes: never another argument, an option, a variable or another stdin.
 
 use std::{
     collections::HashSet,
@@ -27,8 +27,6 @@ const LARGE: usize = 256 << 10;
 /// What is needed to make the next input.
 pub(super) struct Maker<'a> {
     given: &'a [ProgramInput],
-    /// Whether arguments stay as they are.
-    keep_arguments: bool,
     /// Inputs made before, for a second change on top.
     made: Vec<ProgramInput>,
     /// Hashes of all inputs, given and made.
@@ -41,29 +39,22 @@ pub(super) struct Maker<'a> {
 }
 
 impl<'a> Maker<'a> {
-    pub(super) fn new(given: &'a [ProgramInput], keep_arguments: bool) -> Self {
+    pub(super) fn new(given: &'a [ProgramInput]) -> Self {
         Self {
             given,
-            keep_arguments,
             made: Vec::new(),
             seen: given.iter().map(hash).collect(),
-            parts: all_parts(given, keep_arguments),
+            parts: all_parts(given),
             turn: 0,
             rng: Rng::new(0),
         }
     }
 
-    /// How many given inputs are too large to be changed.
+    /// How many given inputs are too large to be changed, although something in them is marked.
     pub(super) fn too_large(&self) -> usize {
-        self.given.iter().filter(|input| is_large(input)).count()
-    }
-
-    /// Change no arguments from now on.
-    pub(super) fn keep_arguments(&mut self) {
-        self.keep_arguments = true;
-        self.made.clear();
-        self.parts = all_parts(self.given, true);
-        self.turn = 0;
+        let marked = |input: &&ProgramInput| input.vary_stdin || !input.vary.is_empty();
+        let large = self.given.iter().filter(|input| is_large(input));
+        large.filter(marked).count()
     }
 
     /// `made` when it is new and not too large.
@@ -112,12 +103,12 @@ fn is_large(input: &ProgramInput) -> bool {
 }
 
 /// The parts of all given inputs.
-fn all_parts(given: &[ProgramInput], keep_arguments: bool) -> Vec<(usize, Part)> {
+fn all_parts(given: &[ProgramInput]) -> Vec<(usize, Part)> {
     let inputs = given.iter().enumerate();
     inputs
         .filter(|(_, input)| !is_large(input))
         .flat_map(|(index, input)| {
-            let parts = parts(input, keep_arguments).into_iter();
+            let parts = parts(input).into_iter();
             parts.map(move |part| (index, part))
         })
         .collect()
@@ -172,7 +163,9 @@ impl Part {
                         return None;
                     }
                 }
-                if let Ok(text) = std::str::from_utf8(&base.stdin) {
+                if base.vary_stdin
+                    && let Ok(text) = std::str::from_utf8(&base.stdin)
+                {
                     made.stdin = change_numbers(text, kind).into();
                 }
                 Some(made)
@@ -253,13 +246,12 @@ fn change_numbers(text: &str, kind: usize) -> String {
 }
 
 /// What gets every kind of change in an input.
-fn parts(input: &ProgramInput, keep_arguments: bool) -> Vec<Part> {
-    let stdin = std::str::from_utf8(&input.stdin).unwrap_or_default();
-    let arguments = if keep_arguments {
-        Vec::new()
-    } else {
-        marked_values(input)
+fn parts(input: &ProgramInput) -> Vec<Part> {
+    let stdin = match input.vary_stdin {
+        true => std::str::from_utf8(&input.stdin).unwrap_or_default(),
+        false => "",
     };
+    let arguments = marked_values(input);
     let texts = arguments
         .iter()
         .map(|&(index, start)| (Some((index, start)), &input.args[index][start..], start))
@@ -279,7 +271,7 @@ fn parts(input: &ProgramInput, keep_arguments: bool) -> Vec<Part> {
             }));
         }
     }
-    if numbers.len() > 1 && !keep_arguments {
+    if numbers.len() > 1 {
         parts.push(Part::Numbers);
     }
     for (mut found, limit) in [(numbers, NUMBERS), (words, WORDS)] {
@@ -335,7 +327,7 @@ impl Iterator for Maker<'_> {
             if is_large(base) {
                 continue;
             }
-            let made = multiply(base, self.keep_arguments, &mut self.rng);
+            let made = multiply(base, &mut self.rng);
             if let Some(made) = made.and_then(|made| self.accept(made)) {
                 return Some(made);
             }
@@ -352,13 +344,12 @@ enum Spot {
 }
 
 /// `input` with one change, or `None` when nothing in it can change.
-fn multiply(input: &ProgramInput, keep_arguments: bool, rng: &mut Rng) -> Option<ProgramInput> {
-    let mut spots = Vec::new();
-    if !keep_arguments {
-        let marked = marked_values(input).into_iter();
-        spots.extend(marked.map(|(index, start)| Spot::Argument(index, start)));
-    }
-    if !input.stdin.is_empty() {
+fn multiply(input: &ProgramInput, rng: &mut Rng) -> Option<ProgramInput> {
+    let marked = marked_values(input).into_iter();
+    let mut spots: Vec<_> = marked
+        .map(|(index, start)| Spot::Argument(index, start))
+        .collect();
+    if input.vary_stdin && !input.stdin.is_empty() {
         // As likely as all arguments together: it often holds most of the input.
         spots.extend((0..spots.len().max(1)).map(|_| Spot::Stdin));
     }
@@ -654,10 +645,12 @@ fn change_bytes(mut bytes: Vec<u8>, rng: &mut Rng) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    /// Arguments that stay and a stdin that may change.
     fn input(args: &[&str], stdin: &str) -> ProgramInput {
         ProgramInput {
             args: args.iter().map(|&arg| arg.to_owned()).collect(),
             stdin: stdin.into(),
+            vary_stdin: true,
             ..ProgramInput::default()
         }
     }
@@ -671,7 +664,7 @@ mod tests {
     }
 
     fn made(given: &[ProgramInput], count: usize) -> Vec<ProgramInput> {
-        Maker::new(given, false).take(count).collect()
+        Maker::new(given).take(count).collect()
     }
 
     #[test]
@@ -797,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn only_stdin_and_marked_values_change() {
+    fn only_what_is_marked_changes() {
         for args in [
             &["undelete"][..],
             &["--delete", "0", "keep.txt"],
@@ -827,6 +820,13 @@ mod tests {
         for made in made(&[marked(&["--size=10"], "")], 60) {
             assert!(made.args[0].starts_with("--size="), "{:?}", made.args);
         }
+        let mut kept = marked(&["2.5", "7"], "{\"dry_run\": true, \"id\": 500}");
+        kept.vary_stdin = false;
+        let found = made(&[kept.clone()], 100);
+        assert!(found.len() > 50);
+        assert!(found.iter().all(|made| made.stdin == kept.stdin));
+        kept.vary.clear();
+        assert_eq!(made(&[kept], 5), []);
         // Nothing to change ends the search instead of repeating it.
         assert_eq!(made(&[input(&["-v", "7"], "")], 5), []);
         assert_eq!(made(&[input(&[], "")], 5), []);
@@ -838,7 +838,7 @@ mod tests {
             input(&[], &"a 1\n".repeat(100_000)),
             input(&[], &"b 2\n".repeat(20_000)),
         ];
-        let mut maker = Maker::new(&given, false);
+        let mut maker = Maker::new(&given);
         assert_eq!(maker.too_large(), 1);
         let made: Vec<_> = maker.by_ref().take(100).collect();
         assert_eq!(made.len(), 100);
@@ -848,24 +848,6 @@ mod tests {
                 .iter()
                 .any(|made| made.stdin.starts_with(b"a 1\na 1\na 1\n"))
         );
-    }
-
-    #[test]
-    fn arguments_stay_when_they_may_name_files() {
-        let given = [marked(&["--out", "report", "--n", "3"], "1\n2\n")];
-        let made: Vec<_> = Maker::new(&given, true).take(80).collect();
-        assert_eq!(made.len(), 80);
-        assert!(made.iter().all(|made| made.args == given[0].args));
-        // The same when it turns out later.
-        let mut maker = Maker::new(&given, false);
-        assert!(
-            maker
-                .by_ref()
-                .take(40)
-                .any(|made| made.args != given[0].args)
-        );
-        maker.keep_arguments();
-        assert!(maker.take(40).all(|made| made.args == given[0].args));
     }
 
     #[test]
@@ -907,6 +889,7 @@ mod tests {
     fn bytes_that_are_not_text_change_too() {
         let given = ProgramInput {
             stdin: vec![0xff, 0xfe, 0x00],
+            vary_stdin: true,
             ..ProgramInput::default()
         };
         assert_eq!(made(&[given], 10).len(), 10);
