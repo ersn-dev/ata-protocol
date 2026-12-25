@@ -73,15 +73,23 @@ programs change files, it runs one at a time and changes no arguments.
 --inputs reads one JSON object per line; - reads the lines from stdin:
   {\"args\": [\"--sum\", \"1\", \"2\"]}
   {\"args\": [], \"stdin\": \"text\\n\", \"env\": {\"LANG\": \"C\"}}
+Write a stdin that is not UTF-8 as {\"$bytes\": \"<base64>\"}.
 
 Only the given inputs run, once per program. With --extra 300 ATA also makes
-300 inputs from them: a given one with a change in stdin or in a value, such as
-another number, an empty word or a missing line. This finds many mistakes that
-the given inputs do not show. The same inputs always give the same new ones.
-For the first groups of differences ATA then looks for a smaller input. Which
-arguments there are, options, variables, a subcommand and names of files stay.
-The programs really run on all of them: leave --extra out if another value
-could do harm.
+300 inputs from them: a given one with a change in stdin or in a marked value,
+such as another number, an empty word or a missing line. This finds many
+mistakes that the given inputs do not show. The same inputs always give the
+same new ones. For the first groups of differences ATA then looks for a smaller
+input. No difference is not proof: a limit such as 2000 may never be tried, so
+give inputs at such limits yourself.
+
+ATA cannot know what an argument means, so it changes only the ones you mark:
+  {\"args\": [\"round\", \"--dry-run\", \"1\", {\"vary\": \"2.5\"}]}
+Here only 2.5 changes, also when ATA looks for a smaller input. In
+{\"vary\": \"--size=10\"} only 10 does. Marking a few inputs is enough. Do not mark
+a subcommand, a switch, the name of a file or anything else where another value
+could do harm: the programs really run on all inputs. Leave --extra out if
+another stdin could do harm.
 
 stdout, stderr and the exit code are compared exactly, up to 4 MiB each. Error
 texts often differ between languages: with --ignore-stderr they do not count,
