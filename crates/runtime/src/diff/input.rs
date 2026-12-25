@@ -29,6 +29,9 @@ pub struct ProgramInput {
     pub stdin: Vec<u8>,
     /// Environment variables added for this run.
     pub env: BTreeMap<String, String>,
+    /// Indexes in `args` whose value ATA may change. It cannot know which values are safe to
+    /// change, so whoever writes the input says it.
+    pub vary: Vec<usize>,
 }
 
 impl ProgramInput {
@@ -49,7 +52,8 @@ impl ProgramInput {
             && self.env.values().all(|value| value.is_ascii())
     }
 
-    /// The input in the form [`read_inputs`] accepts, without empty optional members.
+    /// What the program was given, in the form [`read_inputs`] accepts, without empty optional
+    /// members and without marks.
     pub fn to_json(&self) -> Json {
         let mut members = Map::new();
         members.insert("args".into(), json!(self.args));
@@ -66,9 +70,20 @@ impl ProgramInput {
 /// The name of an option such as `-v` or `--size=10`; `None` for a value, a negative number or
 /// a single `-`.
 pub(super) fn option_name(argument: &str) -> Option<&str> {
-    let is_option =
-        argument.len() > 1 && argument.starts_with('-') && argument.parse::<f64>().is_err();
+    // `-inf` parses as a number, but is more likely `-i -n -f`.
+    let is_number =
+        argument.contains(|digit: char| digit.is_ascii_digit()) && argument.parse::<f64>().is_ok();
+    let is_option = argument.len() > 1 && argument.starts_with('-') && !is_number;
     is_option.then(|| argument.split('=').next().unwrap_or(argument))
+}
+
+/// Where the value in an argument starts: at 0, or after the `=` of `--name=value`. `None` for
+/// an option without a value.
+pub(super) fn value_start(argument: &str) -> Option<usize> {
+    match option_name(argument) {
+        Some(name) => (name.len() < argument.len()).then_some(name.len() + 1),
+        None => Some(0),
+    }
 }
 
 /// UTF-8 text as a string, any other bytes as `{"$bytes": "<base64>"}` (data model §1.2).
@@ -123,8 +138,9 @@ fn collect(directory: &Path, files: &mut Vec<PathBuf>) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// One input per line: a JSON object with `args` and optional `stdin` and `env`. `stdin` is a
-/// string, or `{"$bytes": "<base64>"}` for bytes that are not UTF-8.
+/// One input per line: a JSON object with `args` and optional `stdin` and `env`. An argument is
+/// a string, or `{"vary": "<string>"}` when ATA may change its value. `stdin` is a string, or
+/// `{"$bytes": "<base64>"}` for bytes that are not UTF-8.
 pub fn read_inputs(text: &str) -> Result<Vec<ProgramInput>, ApiError> {
     let inputs = text
         .lines()
@@ -151,10 +167,23 @@ fn read_input(line: &str) -> Result<ProgramInput, String> {
         match name.as_str() {
             "args" => {
                 has_args = true;
-                input.args = value
-                    .as_array()
-                    .and_then(|args| args.iter().map(plain_text).collect())
-                    .ok_or("args must be a list of strings without NUL")?;
+                let args = value.as_array().ok_or(ARGS)?;
+                for (index, argument) in args.iter().enumerate() {
+                    let marked = argument
+                        .as_object()
+                        .filter(|members| members.len() == 1)
+                        .and_then(|members| members.get("vary"));
+                    let text = plain_text(marked.unwrap_or(argument)).ok_or(ARGS)?;
+                    if marked.is_some() {
+                        if value_start(&text).is_none() {
+                            return Err(format!(
+                                "{text} is an option; mark a value with vary, not an option"
+                            ));
+                        }
+                        input.vary.push(index);
+                    }
+                    input.args.push(text);
+                }
             }
             "stdin" => {
                 input.stdin = match Value::from_json(value).map(|value| value.data) {
@@ -194,6 +223,9 @@ fn read_input(line: &str) -> Result<ProgramInput, String> {
     }
     Ok(input)
 }
+
+const ARGS: &str =
+    "args must be a list of strings without NUL; {\"vary\": \"2.5\"} marks a value ATA may change";
 
 fn plain_text(value: &Json) -> Option<String> {
     let text = value.as_str()?;
@@ -349,6 +381,19 @@ mod tests {
             ("[]", "inputs line 1: expected a JSON object"),
             ("{}", "inputs line 1: args is missing"),
             (r#"{"args":[1]}"#, "inputs line 1: args must be"),
+            (r#"{"args":[{"vary":1}]}"#, "inputs line 1: args must be"),
+            (
+                r#"{"args":[{"vary":"1","x":"2"}]}"#,
+                "inputs line 1: args must be",
+            ),
+            (
+                r#"{"args":[{"vary":"--dry-run"}]}"#,
+                "inputs line 1: --dry-run is an option",
+            ),
+            (
+                r#"{"args":[{"vary":"-inf"}]}"#,
+                "inputs line 1: -inf is an option",
+            ),
             (r#"{"args":["a\u0000"]}"#, "inputs line 1: args must be"),
             (r#"{"args":[],"stdin":1}"#, "inputs line 1: stdin must be"),
             (
@@ -366,6 +411,18 @@ mod tests {
             let message = read_inputs(broken).unwrap_err().message;
             assert!(message.starts_with(expected), "{broken:?}: {message}");
         }
+    }
+
+    #[test]
+    fn marked_values_are_read_and_not_part_of_what_the_program_was_given() {
+        let line = r#"{"args":["round",{"vary":"-2.5"},{"vary":"--size=10"}]}"#;
+        let input = &read_inputs(line).unwrap()[0];
+        assert_eq!(input.args, ["round", "-2.5", "--size=10"]);
+        assert_eq!(input.vary, [1, 2]);
+        assert_eq!(
+            input.to_json(),
+            json!({"args": ["round", "-2.5", "--size=10"]})
+        );
     }
 
     #[test]

@@ -128,6 +128,8 @@ pub struct DiffReport {
     pub dropped: usize,
     /// Whether inputs were to be made from the given ones.
     pub wanted_more: bool,
+    /// Whether the given inputs hold values in arguments, but none that ATA may change.
+    pub unmarked: bool,
     /// What the compared inputs used.
     pub tried: Tried,
 }
@@ -244,6 +246,11 @@ impl DiffReport {
                 self.dropped
             ));
         }
+        if self.wanted_more && self.unmarked {
+            note(
+                "No arguments were changed, because none is marked. In --inputs, {\"args\":[\"round\",{\"vary\":\"2.5\"}]} lets ATA change 2.5 and nothing else.",
+            );
+        }
         match self.changed_files {
             Some(ChangedFiles::Early) => note(
                 "The programs change files in this folder. The inputs ran one at a time, and ATA changed no arguments, as they may name files.",
@@ -252,7 +259,7 @@ impl DiffReport {
                 "The programs change files in this folder. ATA saw this only after several inputs had run at once. If they use the same files, repeat this with --jobs 1.",
             ),
             Some(ChangedFiles::Changed) => note(
-                "The programs change files in this folder. ATA saw this only after inputs had run that it made. If other values can do harm, leave out --extra.",
+                "The programs change files in this folder. ATA saw this only after inputs had run that it made. If other values can do harm, do not mark them, or leave out --extra.",
             ),
             None => {}
         }
@@ -297,6 +304,9 @@ impl DiffReport {
         match self.verdict() {
             Verdict::NoDifference if self.old_always_failed => {
                 "check the commands and the inputs, or add an input that works"
+            }
+            Verdict::NoDifference if self.unmarked => {
+                "mark values that are safe to change, such as {\"args\":[\"round\",{\"vary\":\"2.5\"}]}, and run it again with --extra 300 to try others, or continue with the next part"
             }
             Verdict::NoDifference if !self.wanted_more => {
                 "run it again with --extra 300 to try more inputs made from these, or continue with the next part"
@@ -388,8 +398,7 @@ impl Programs {
         deadline: Instant,
     ) -> Option<(ProgramInput, ProgramOutput, ProgramOutput)> {
         let mut found = None;
-        let directory = &self.old.directory;
-        let smaller = shrink::shrink(start.clone(), directory, SHRINK_TRIES, |input| {
+        let mut smaller = shrink::shrink(start.clone(), SHRINK_TRIES, |input| {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return None;
@@ -403,6 +412,8 @@ impl Programs {
             }
             Some(same)
         });
+        // Two groups that end at the same input are one, whatever was marked at the start.
+        smaller.vary.clear();
         found.map(|(old, new)| (smaller, old, new))
     }
 
@@ -632,6 +643,12 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
             stderr_ignored: request.ignore_stderr.then_some(0),
             dropped: 0,
             wanted_more: request.extra > 0,
+            unmarked: request.inputs.iter().all(|input| input.vary.is_empty())
+                && request
+                    .inputs
+                    .iter()
+                    .flat_map(|input| &input.args)
+                    .any(|argument| input::value_start(argument).is_some()),
             tried: Tried {
                 options: options.map(str::to_owned).collect(),
                 ..Tried::default()
@@ -669,7 +686,7 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     // Without a single result the commands are wrong, not the inputs.
     if left > 0 && collector.report.not_checked.len() < given {
         // An argument may name the file that is written; another value would write another file.
-        let mut maker = Maker::new(&request.inputs, &directory, changed_files.is_some());
+        let mut maker = Maker::new(&request.inputs, changed_files.is_some());
         collector.report.too_large = maker.too_large();
         while left > 0 {
             let part: Vec<_> = maker.by_ref().take(left.min(jobs * PART)).collect();
@@ -699,6 +716,8 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     report.old_always_failed = old_failed > 0 && old_worked == 0;
     report.new_always_failed = old_worked > 0 && new_worked == 0;
     report.groups = groups.finish(given);
+    // Before the first groups run again and shrink, so that these are the ones shown first.
+    rare_last(&mut report);
     // More runs only when they were asked for, and not of what writes files.
     if changed_files.is_none() && request.extra > 0 {
         programs.repeat(&mut report.groups, &report.inputs, request.timeout);
@@ -706,12 +725,18 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
         changed_files = watch.sees_change().then_some(ChangedFiles::Changed);
     }
     report.changed_files = changed_files;
-    // What people rarely type comes last, unless it was given.
-    let mut groups = mem::take(&mut report.groups);
-    groups
-        .sort_by_cached_key(|group| group.inputs[0] >= given && !report.example(group).is_ascii());
-    report.groups = groups;
+    // A smaller example may have lost its rare characters.
+    rare_last(&mut report);
     Ok(report)
+}
+
+/// Move groups with characters that people rarely type to the end, unless one was given.
+fn rare_last(report: &mut DiffReport) {
+    let mut groups = mem::take(&mut report.groups);
+    groups.sort_by_cached_key(|group| {
+        group.inputs[0] >= report.given && !report.example(group).is_ascii()
+    });
+    report.groups = groups;
 }
 
 impl Program {
@@ -871,6 +896,7 @@ mod tests {
             stderr_ignored: None,
             dropped: 0,
             wanted_more: false,
+            unmarked: false,
             tried: Tried::default(),
         };
         let unchecked = || vec![(0, "slow".to_owned())];

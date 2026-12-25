@@ -1,21 +1,19 @@
 //! Makes new inputs from the given ones. Each is a given input, or one made before, with one
 //! change, so most of it stays valid. The same inputs always give the same new ones.
 //!
-//! ATA cannot know what an argument means, and a program may delete files. So only values change:
-//! never which arguments there are, options, switches such as `true`, variables, a first word
-//! that may be a subcommand, or anything that looks like a file.
+//! ATA cannot know what an argument means, and a program may delete files. So only stdin and the
+//! values marked with `vary` change: never another argument, an option or a variable.
 
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
     mem,
     ops::Range,
-    path::Path,
 };
 
 use ata_host::fuzzer::Rng;
 
-use super::input::{ProgramInput, option_name};
+use super::input::{ProgramInput, value_start};
 
 /// How often a change may give a known input before the given inputs count as used up.
 const TRIES: usize = 200;
@@ -28,7 +26,6 @@ const WORDS: usize = 3;
 const LARGE: usize = 256 << 10;
 /// What is needed to make the next input.
 pub(super) struct Maker<'a> {
-    directory: &'a Path,
     given: &'a [ProgramInput],
     /// Whether arguments stay as they are.
     keep_arguments: bool,
@@ -44,18 +41,13 @@ pub(super) struct Maker<'a> {
 }
 
 impl<'a> Maker<'a> {
-    pub(super) fn new(
-        given: &'a [ProgramInput],
-        directory: &'a Path,
-        keep_arguments: bool,
-    ) -> Self {
+    pub(super) fn new(given: &'a [ProgramInput], keep_arguments: bool) -> Self {
         Self {
-            directory,
             given,
             keep_arguments,
             made: Vec::new(),
             seen: given.iter().map(hash).collect(),
-            parts: all_parts(given, directory, keep_arguments),
+            parts: all_parts(given, keep_arguments),
             turn: 0,
             rng: Rng::new(0),
         }
@@ -70,7 +62,7 @@ impl<'a> Maker<'a> {
     pub(super) fn keep_arguments(&mut self) {
         self.keep_arguments = true;
         self.made.clear();
-        self.parts = all_parts(self.given, self.directory, true);
+        self.parts = all_parts(self.given, true);
         self.turn = 0;
     }
 
@@ -99,7 +91,7 @@ impl<'a> Maker<'a> {
             }
             let base = &self.given[*index];
             let kind = (round + at) % kinds;
-            let made = part.change(base, kind, self.directory);
+            let made = part.change(base, kind);
             if let Some(made) = made.and_then(|made| self.accept(made)) {
                 return Some(made);
             }
@@ -120,12 +112,12 @@ fn is_large(input: &ProgramInput) -> bool {
 }
 
 /// The parts of all given inputs.
-fn all_parts(given: &[ProgramInput], directory: &Path, keep_arguments: bool) -> Vec<(usize, Part)> {
+fn all_parts(given: &[ProgramInput], keep_arguments: bool) -> Vec<(usize, Part)> {
     let inputs = given.iter().enumerate();
     inputs
         .filter(|(_, input)| !is_large(input))
         .flat_map(|(index, input)| {
-            let parts = parts(input, directory, keep_arguments).into_iter();
+            let parts = parts(input, keep_arguments).into_iter();
             parts.map(move |part| (index, part))
         })
         .collect()
@@ -133,7 +125,7 @@ fn all_parts(given: &[ProgramInput], directory: &Path, keep_arguments: bool) -> 
 
 /// A part of a given input that gets every kind of change.
 enum Part {
-    /// A number or a word, in stdin or in an argument that can change from this byte on.
+    /// A number or a word, in stdin or in an argument whose value starts at this byte.
     Token {
         argument: Option<(usize, usize)>,
         at: Range<usize>,
@@ -163,20 +155,20 @@ impl Part {
         }
     }
 
-    fn change(&self, base: &ProgramInput, kind: usize, directory: &Path) -> Option<ProgramInput> {
+    fn change(&self, base: &ProgramInput, kind: usize) -> Option<ProgramInput> {
         match self {
-            Self::Token { argument, at, .. } => edit(base, *argument, directory, |text| {
+            Self::Token { argument, at, .. } => edit(base, *argument, |text| {
                 change_token(text, at.clone(), kind);
             }),
-            Self::Date { argument, at } => edit(base, *argument, directory, |text| {
+            Self::Date { argument, at } => edit(base, *argument, |text| {
                 text.replace_range(at.clone(), DATES[kind]);
             }),
             Self::Numbers => {
                 let mut made = base.clone();
-                for (index, start) in changeable_arguments(base, directory) {
+                for (index, start) in marked_values(base) {
                     let text = change_numbers(&base.args[index][start..], kind);
                     made.args[index].replace_range(start.., &text);
-                    if changeable(&made.args[index], directory) != Some(start) {
+                    if value_start(&made.args[index]) != Some(start) {
                         return None;
                     }
                 }
@@ -196,18 +188,17 @@ impl Part {
     }
 }
 
-/// `base` with a change in an argument that may change from a byte on, or in stdin. `None`
-/// when the argument became an option or a path.
+/// `base` with a change in an argument whose value starts at a byte, or in stdin. `None` when
+/// the argument became an option.
 fn edit(
     base: &ProgramInput,
     argument: Option<(usize, usize)>,
-    directory: &Path,
     change: impl FnOnce(&mut String),
 ) -> Option<ProgramInput> {
     let mut made = base.clone();
     if let Some((index, start)) = argument {
         change(&mut made.args[index]);
-        (changeable(&made.args[index], directory) == Some(start)).then_some(made)
+        (value_start(&made.args[index]) == Some(start)).then_some(made)
     } else {
         let mut text = String::from_utf8(mem::take(&mut made.stdin)).ok()?;
         change(&mut text);
@@ -217,13 +208,14 @@ fn edit(
 }
 
 /// Days that programs count wrong: no leap year in 1900, a leap day, the first day of Unix
-/// time, a day in summer time, the last day of a year.
-const DATES: [&str; 5] = [
+/// time, a day in summer time, the last day of a year, and one that does not exist.
+const DATES: [&str; 6] = [
     "1900-03-01",
     "2024-02-29",
     "1970-01-01",
     "2024-07-15",
     "2024-12-31",
+    "2023-02-30",
 ];
 
 /// The dates `YYYY-MM-DD` in `text`.
@@ -261,12 +253,12 @@ fn change_numbers(text: &str, kind: usize) -> String {
 }
 
 /// What gets every kind of change in an input.
-fn parts(input: &ProgramInput, directory: &Path, keep_arguments: bool) -> Vec<Part> {
+fn parts(input: &ProgramInput, keep_arguments: bool) -> Vec<Part> {
     let stdin = std::str::from_utf8(&input.stdin).unwrap_or_default();
     let arguments = if keep_arguments {
         Vec::new()
     } else {
-        changeable_arguments(input, directory)
+        marked_values(input)
     };
     let texts = arguments
         .iter()
@@ -311,17 +303,11 @@ fn parts(input: &ProgramInput, directory: &Path, keep_arguments: bool) -> Vec<Pa
     parts
 }
 
-/// The arguments that may change and from which byte on: not a subcommand, options, switches or
-/// files.
-fn changeable_arguments(input: &ProgramInput, directory: &Path) -> Vec<(usize, usize)> {
-    let first = usize::from(has_subcommand(&input.args));
-    (first..input.args.len())
-        .filter(|&index| {
-            // `--delete 0` is a switch as well.
-            let after_option = index > 0 && option_name(&input.args[index - 1]).is_some();
-            !(after_option && matches!(input.args[index].as_str(), "0" | "1"))
-        })
-        .filter_map(|index| Some((index, changeable(&input.args[index], directory)?)))
+/// The arguments marked with `vary` and where the value in each starts.
+fn marked_values(input: &ProgramInput) -> Vec<(usize, usize)> {
+    let marked = input.vary.iter();
+    marked
+        .filter_map(|&index| Some((index, value_start(&input.args[index])?)))
         .collect()
 }
 
@@ -349,7 +335,7 @@ impl Iterator for Maker<'_> {
             if is_large(base) {
                 continue;
             }
-            let made = multiply(base, self.directory, self.keep_arguments, &mut self.rng);
+            let made = multiply(base, self.keep_arguments, &mut self.rng);
             if let Some(made) = made.and_then(|made| self.accept(made)) {
                 return Some(made);
             }
@@ -360,26 +346,17 @@ impl Iterator for Maker<'_> {
 
 /// A place in an input that can change.
 enum Spot {
-    /// The part of this argument from this byte on.
+    /// The value of this argument, which starts at this byte.
     Argument(usize, usize),
     Stdin,
 }
 
 /// `input` with one change, or `None` when nothing in it can change.
-fn multiply(
-    input: &ProgramInput,
-    directory: &Path,
-    keep_arguments: bool,
-    rng: &mut Rng,
-) -> Option<ProgramInput> {
+fn multiply(input: &ProgramInput, keep_arguments: bool, rng: &mut Rng) -> Option<ProgramInput> {
     let mut spots = Vec::new();
-    let arguments = if keep_arguments {
-        Vec::new()
-    } else {
-        changeable_arguments(input, directory)
-    };
-    for (index, start) in arguments {
-        spots.push(Spot::Argument(index, start));
+    if !keep_arguments {
+        let marked = marked_values(input).into_iter();
+        spots.extend(marked.map(|(index, start)| Spot::Argument(index, start)));
     }
     if !input.stdin.is_empty() {
         // As likely as all arguments together: it often holds most of the input.
@@ -393,8 +370,8 @@ fn multiply(
         Spot::Argument(index, start) => {
             let text = change_text(&made.args[index][start..], rng);
             made.args[index].replace_range(start.., &text);
-            // The change must not turn a value into an option or a path.
-            if changeable(&made.args[index], directory) != Some(start) {
+            // The change must not turn a value into an option.
+            if value_start(&made.args[index]) != Some(start) {
                 return None;
             }
         }
@@ -410,57 +387,6 @@ fn multiply(
         }
     }
     Some(made)
-}
-
-/// From where an argument may change: all of a value, the value of `--name=value`, or nothing
-/// of an option, a switch or a file.
-pub(super) fn changeable(argument: &str, directory: &Path) -> Option<usize> {
-    let start = if argument.starts_with('-') && !is_number(argument) {
-        argument.find('=')? + 1
-    } else {
-        0
-    };
-    let value = &argument[start..];
-    let is_switch = SWITCHES.iter().any(|word| value.eq_ignore_ascii_case(word))
-        || (start > 0 && matches!(value, "0" | "1"));
-    (!is_switch && !is_path(value, directory)).then_some(start)
-}
-
-/// Values that turn something on or off, such as in `--delete=false`.
-const SWITCHES: [&str; 6] = ["true", "false", "yes", "no", "on", "off"];
-
-/// Whether the first argument may be a subcommand.
-pub(super) fn has_subcommand(arguments: &[String]) -> bool {
-    arguments.len() > 1 && is_word(&arguments[0])
-}
-
-/// Whether a text looks like a file or a folder: a path, a name such as `data.txt`, or the
-/// name of something in the folder.
-fn is_path(text: &str, directory: &Path) -> bool {
-    let has_extension = text.rsplit_once('.').is_some_and(|(name, extension)| {
-        !name.is_empty()
-            && extension.starts_with(|first: char| first.is_ascii_alphabetic())
-            && extension.len() <= 5
-            && extension
-                .chars()
-                .all(|letter| letter.is_ascii_alphanumeric())
-    });
-    has_extension
-        || text.contains(['/', '\\'])
-        || text.starts_with('~')
-        || (text.starts_with('.') && !is_number(text))
-        || (!text.is_empty() && directory.join(text).exists())
-}
-
-fn is_number(text: &str) -> bool {
-    text.parse::<f64>().is_ok()
-}
-
-fn is_word(text: &str) -> bool {
-    text.starts_with(char::is_alphabetic)
-        && text
-            .chars()
-            .all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
 }
 
 /// Change one number or word in `text`, or sometimes `text` as a whole.
@@ -485,7 +411,18 @@ fn change_text(text: &str, rng: &mut Rng) -> String {
 /// Change the number or word at `at` in the way `kind` picks.
 fn change_token(text: &mut String, at: Range<usize>, kind: usize) {
     let token = &text[at.clone()];
-    let changed = if ends_with_digit(token) {
+    let is_number = ends_with_digit(token);
+    let is_repeated = if is_number {
+        kind % NUMBER_CHANGES == NUMBER_REPEATED
+    } else {
+        kind % WORD_CHANGES == WORD_REPEATED
+    };
+    let changed = if is_repeated {
+        let Some(separator) = separator(text, &at) else {
+            return;
+        };
+        format!("{token}{separator}{token}")
+    } else if is_number {
         change_number(token, kind % NUMBER_CHANGES)
     } else if kind % WORD_CHANGES == NULL
         && text[..at.start].ends_with('"')
@@ -498,6 +435,16 @@ fn change_token(text: &mut String, at: Range<usize>, kind: usize) {
         change_word(token, kind % WORD_CHANGES)
     };
     text.replace_range(at, &changed);
+}
+
+/// What stands between the token at `at` and the next one on its line, or else the one before.
+fn separator(text: &str, at: &Range<usize>) -> Option<char> {
+    let after = text[at.end..].chars().next();
+    let before = text[..at.start].chars().next_back();
+    let separates = |character: &char| {
+        !character.is_alphanumeric() && !matches!(character, '\r' | '\n' | '"' | '\'')
+    };
+    after.filter(separates).or(before.filter(separates))
 }
 
 /// The numbers (`12`, `-0.5`) and words in `text`. A `-` is a sign only where a number starts,
@@ -533,7 +480,10 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
     tokens
 }
 
-const NUMBER_CHANGES: usize = 28;
+const NUMBER_CHANGES: usize = 30;
+/// The kind that gives a number twice, with the character that separates it from its neighbor.
+/// Some functions split or replace only once, others every time.
+const NUMBER_REPEATED: usize = 29;
 /// The kind of [`change_number`] that changes the sign.
 const NEGATED: usize = 1;
 
@@ -595,11 +545,15 @@ fn change_number(number: &str, kind: usize) -> String {
         25 => "0.125".into(),
         26 => "1.005".into(),
         // A digit, but not an ASCII one.
-        _ => "٣".into(),
+        27 => "٣".into(),
+        // One digit less: sorted as text, 95 comes after 120.
+        _ => format!("{sign}{}{fraction}", &whole[..whole.len() - 1]),
     }
 }
 
-const WORD_CHANGES: usize = 14;
+const WORD_CHANGES: usize = 15;
+/// The kind that gives a word twice, as [`NUMBER_REPEATED`] does.
+const WORD_REPEATED: usize = 14;
 /// The kind of [`change_word`] that gives `null`.
 const NULL: usize = 11;
 
@@ -708,15 +662,21 @@ mod tests {
         }
     }
 
+    /// Arguments of which the last may change.
+    fn marked(args: &[&str], stdin: &str) -> ProgramInput {
+        ProgramInput {
+            vary: vec![args.len() - 1],
+            ..input(args, stdin)
+        }
+    }
+
     fn made(given: &[ProgramInput], count: usize) -> Vec<ProgramInput> {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("data"), "").unwrap();
-        Maker::new(given, root.path(), false).take(count).collect()
+        Maker::new(given, false).take(count).collect()
     }
 
     #[test]
     fn made_inputs_are_new_and_the_same_every_time() {
-        let given = [input(&["2.5", "ab"], ""), input(&[], "1 2\n3\n")];
+        let given = [marked(&["2.5", "ab"], ""), input(&[], "1 2\n3\n")];
         let first = made(&given, 100);
         assert_eq!(first.len(), 100);
         assert_eq!(first, made(&given, 100));
@@ -726,7 +686,7 @@ mod tests {
 
     #[test]
     fn what_languages_treat_differently_is_always_tried() {
-        let numbers = made(&[input(&["7"], "")], 60);
+        let numbers = made(&[marked(&["7"], "")], 60);
         for number in [
             "0",
             "-7",
@@ -757,9 +717,9 @@ mod tests {
             "1.005",
             "٣",
         ] {
-            assert!(numbers.contains(&input(&[number], "")), "{number:?}");
+            assert!(numbers.contains(&marked(&[number], "")), "{number:?}");
         }
-        let words = made(&[input(&["len", "Abc"], "")], 60);
+        let words = made(&[marked(&["len", "Abc"], "")], 60);
         for word in [
             "",
             "Abc😀",
@@ -774,11 +734,10 @@ mod tests {
             "0",
             "null",
             "é",
+            "True",
         ] {
-            assert!(words.contains(&input(&["len", word], "")), "{word:?}");
+            assert!(words.contains(&marked(&["len", word], "")), "{word:?}");
         }
-        // A value never becomes a switch.
-        assert!(!words.contains(&input(&["len", "True"], "")));
         let lines = made(&[input(&[], "a b\nc d\n")], 80);
         for stdin in [
             &b"a b\r\nc d\r\n"[..],
@@ -814,12 +773,17 @@ mod tests {
             &[input(&[], "3\n4\n")],
             &input(&[], "9999999999\n9999999999\n"),
         );
-        holds(
-            &[input(&["sum", "3", "4"], "")],
-            &input(&["sum", "-3", "-4"], ""),
-        );
+        let sum = |args: &[&str]| ProgramInput {
+            vary: vec![1, 2],
+            ..input(args, "")
+        };
+        holds(&[sum(&["sum", "3", "4"])], &sum(&["sum", "-3", "-4"]));
+        // A separator that comes twice, and a number that sorts differently as text.
+        holds(&[input(&[], "a=b\n")], &input(&[], "a=a=b\n"));
+        holds(&[input(&[], "port=80\n")], &input(&[], "port=80=80\n"));
+        holds(&[input(&[], "120 95\n")], &input(&[], "12 95\n"));
         // Dates, null in JSON, more lines and a very long one.
-        holds(&[input(&["2023-03-01"], "")], &input(&["1900-03-01"], ""));
+        holds(&[marked(&["2023-03-01"], "")], &marked(&["1900-03-01"], ""));
         holds(
             &[input(&[], "[{\"a\":\"x\"}]")],
             &input(&[], "[{\"a\":null}]"),
@@ -833,16 +797,12 @@ mod tests {
     }
 
     #[test]
-    fn only_values_change() {
+    fn only_stdin_and_marked_values_change() {
         for args in [
-            &["keep.txt"][..],
-            &["--delete", "gone.txt"],
-            &["--delete=false", "keep.txt"],
-            &["--delete", "false", "keep.txt"],
+            &["undelete"][..],
             &["--delete", "0", "keep.txt"],
-            &["--dry-run", "keep.txt"],
-            &["--dry-run=1"],
-            &["--clean"],
+            &["--dry-run", "1"],
+            &["7", "2.5"],
         ] {
             let mut given = input(args, "a 1\n");
             given.env = [("DRY_RUN".to_owned(), "1".to_owned())].into();
@@ -856,30 +816,29 @@ mod tests {
                 assert!(made.env.is_empty() || made.env == given.env);
             }
         }
-        // As many arguments as before, in the same places.
-        let given = [input(&["--out", "result", "data.txt", "7"], "")];
-        for made in made(&given, 150) {
+        let found = made(&[marked(&["undelete", "--dry-run", "1", "-7"], "")], 150);
+        assert!(found.len() > 50);
+        for made in found {
+            assert_eq!(made.args[..3], ["undelete", "--dry-run", "1"]);
             assert_eq!(made.args.len(), 4);
-            assert_eq!(
-                (made.args[0].as_str(), made.args[2].as_str()),
-                ("--out", "data.txt")
-            );
+            // A value never becomes an option.
+            assert_eq!(value_start(&made.args[3]), Some(0), "{:?}", made.args);
         }
-        assert!(
-            made(&[input(&["7"], "")], 60)
-                .iter()
-                .all(|made| made.args.len() == 1)
-        );
+        for made in made(&[marked(&["--size=10"], "")], 60) {
+            assert!(made.args[0].starts_with("--size="), "{:?}", made.args);
+        }
+        // Nothing to change ends the search instead of repeating it.
+        assert_eq!(made(&[input(&["-v", "7"], "")], 5), []);
+        assert_eq!(made(&[input(&[], "")], 5), []);
     }
 
     #[test]
     fn large_inputs_are_not_changed_and_none_is_made() {
-        let root = tempfile::tempdir().unwrap();
         let given = [
             input(&[], &"a 1\n".repeat(100_000)),
             input(&[], &"b 2\n".repeat(20_000)),
         ];
-        let mut maker = Maker::new(&given, root.path(), false);
+        let mut maker = Maker::new(&given, false);
         assert_eq!(maker.too_large(), 1);
         let made: Vec<_> = maker.by_ref().take(100).collect();
         assert_eq!(made.len(), 100);
@@ -893,13 +852,12 @@ mod tests {
 
     #[test]
     fn arguments_stay_when_they_may_name_files() {
-        let root = tempfile::tempdir().unwrap();
-        let given = [input(&["--out", "report", "--n", "3"], "1\n2\n")];
-        let made: Vec<_> = Maker::new(&given, root.path(), true).take(80).collect();
+        let given = [marked(&["--out", "report", "--n", "3"], "1\n2\n")];
+        let made: Vec<_> = Maker::new(&given, true).take(80).collect();
         assert_eq!(made.len(), 80);
         assert!(made.iter().all(|made| made.args == given[0].args));
         // The same when it turns out later.
-        let mut maker = Maker::new(&given, root.path(), false);
+        let mut maker = Maker::new(&given, false);
         assert!(
             maker
                 .by_ref()
@@ -923,7 +881,7 @@ mod tests {
 
     #[test]
     fn many_given_inputs_share_the_kinds() {
-        let many: Vec<_> = (100..200).map(|n| input(&[&n.to_string()], "")).collect();
+        let many: Vec<_> = (100..200).map(|n| marked(&[&n.to_string()], "")).collect();
         let made: Vec<_> = made(&many, 80)
             .iter()
             .map(|made| made.args.concat())
@@ -932,23 +890,6 @@ mod tests {
             assert!(made.iter().any(|made| made == expected), "{expected:?}");
         }
         assert!(made.iter().any(|made| made.starts_with('-')));
-    }
-
-    #[test]
-    fn options_and_paths_stay() {
-        let given = [input(
-            &["add", "-v", "--size=10", "data", "../x", "a/b", "7"],
-            "",
-        )];
-        for made in made(&given, 60) {
-            for kept in ["-v", "data", "../x", "a/b"] {
-                assert!(made.args.iter().any(|arg| arg == kept), "{:?}", made.args);
-            }
-            assert!(made.args.iter().any(|arg| arg.starts_with("--size")));
-        }
-        // Nothing to change ends the search instead of repeating it.
-        assert_eq!(made(&[input(&["-v", "data"], "")], 5), []);
-        assert_eq!(made(&[input(&[], "")], 5), []);
     }
 
     #[test]

@@ -252,7 +252,7 @@ fn programs_that_write_files_run_alone_and_keep_their_arguments() {
     }
     let report = fixture.json(
         &["--inputs", "-", "--extra", "20"],
-        "{\"args\":[\"report\"],\"stdin\":\"a 1\\n\"}\n",
+        "{\"args\":[{\"vary\":\"report\"}],\"stdin\":\"a 1\\n\"}\n",
         0,
     );
     assert_eq!(report["made"], 20);
@@ -350,7 +350,7 @@ fn no_file_is_touched_that_no_given_input_names() {
     // Deletes the named files with --delete and without --dry-run.
     let deletes = "import os, sys\nfor name in sys.argv[1:]:\n    if '--delete' in sys.argv and '--dry-run' not in sys.argv and os.path.exists(name): os.remove(name)\nprint(len(sys.argv))\n";
     // Deletes one file unless something prevents it; every given input does.
-    let guarded = "import os, sys\nargs = sys.argv[1:]\nsafe = args[:1] == ['preview'] or '--dry-run' in args or '--delete=false' in args or os.environ.get('DRY_RUN') == '1'\nif not safe: os.remove('keep.txt')\nprint(sys.stdin.read())\n";
+    let guarded = "import os, sys\nargs = sys.argv[1:]\nsafe = args[:1] == ['preview'] or args[:2] == ['--delete', '0'] or '--dry-run' in args or '--delete=false' in args or os.environ.get('DRY_RUN') == '1'\nif not safe: os.remove('keep.txt')\nprint(sys.stdin.read())\n";
     // Deletes one file unless --dry-run is given.
     let cleans = "import os, sys\nif '--dry-run' not in sys.argv: os.remove('keep.txt')\nprint(sys.stdin.read())\n";
     for extra in [&["--extra", "0"][..], &["--extra", "150"]] {
@@ -366,6 +366,8 @@ fn no_file_is_touched_that_no_given_input_names() {
             r#"{"args":["--dry-run","keep.txt"],"stdin":"a 1\n"}"#,
             r#"{"args":["--verbose"],"stdin":"a 1\n","env":{"DRY_RUN":"1"}}"#,
             r#"{"args":["preview","7"],"stdin":"a 1\n"}"#,
+            r#"{"args":["preview"],"stdin":"a 1\n"}"#,
+            r#"{"args":["--delete","0",{"vary":"7"}],"stdin":"a 1\n"}"#,
         ] {
             let other = r#"{"args":["--clean"],"env":{"DRY_RUN":"1"}}"#;
             files_after(
@@ -384,7 +386,7 @@ fn files_that_only_made_inputs_write_are_noticed() {
     let early = "Note: The programs change files in this folder. The inputs ran one at a time";
     // The given value writes nothing.
     let sometimes = "import sys\nif sys.argv[1] != '5': open('f_' + str(len(sys.argv[1])), 'w')\nprint(sys.stdin.read())\n";
-    let input = "{\"args\":[\"5\"],\"stdin\":\"a 1\\nb 2\\n\"}\n";
+    let input = "{\"args\":[{\"vary\":\"5\"}],\"stdin\":\"a 1\\nb 2\\n\"}\n";
     let (shown, _) = files_after(sometimes, input, &["--extra", "100"], &[]);
     assert!(shown.contains(late), "{shown}");
 
@@ -406,6 +408,33 @@ fn only_the_given_inputs_run_unless_more_are_asked_for() {
     // The programs differ, and still each runs once.
     files_after(counts, &input, &[], &[]);
     assert_eq!(fs::read_to_string(&log).unwrap(), "xx");
+}
+
+#[test]
+fn arguments_change_only_when_one_is_marked() {
+    let fixture = Fixture::new(&RIGHT.replace("{total}\")", "{total:.10g}\")"));
+    fs::write(
+        fixture.0.path().join("old.py"),
+        RIGHT.replace("{total}\")", "{total:.12g}\")"),
+    )
+    .unwrap();
+    let args = ["--inputs", "-", "--ignore-stderr", "--extra", "40"];
+    let plain = "{\"args\":[\"7\"]}\n";
+    let report = fixture.json(&args, plain, 0);
+    assert_eq!(report["made"], 0);
+    let how = "{\"args\":[\"round\",{\"vary\":\"2.5\"}]}";
+    assert!(report["notes"][1].as_str().unwrap().contains(how));
+    assert!(report["next"].as_str().unwrap().contains(how));
+    // The same is said before anyone asks for more.
+    let report = fixture.json(&args[..3], plain, 0);
+    assert!(report["next"].as_str().unwrap().contains(how));
+
+    let report = fixture.json(&args, "{\"args\":[{\"vary\":\"7\"}]}\n", 1);
+    assert_eq!(report["made"], 40);
+    assert!(!report["notes"].to_string().contains("vary"), "{report}");
+    // The example is what the program was given, without the mark.
+    let example = &report["groups"][0]["example"]["input"]["args"][0];
+    assert!(example.is_string(), "{report}");
 }
 
 #[test]
@@ -482,7 +511,7 @@ fn a_made_input_the_old_program_cannot_finish_is_dropped() {
     );
     fs::write(fixture.0.path().join("old.py"), hangs).unwrap();
     let args = ["--inputs", "-", "--extra", "2", "--timeout-seconds", "4"];
-    let report = fixture.json(&args, "{\"args\":[\"7\"]}\n", 0);
+    let report = fixture.json(&args, "{\"args\":[{\"vary\":\"7\"}]}\n", 0);
     assert_eq!((&report["same"], &report["made"]), (&json!(1), &json!(0)));
     assert!(
         report["notes"][1]
@@ -537,15 +566,15 @@ except ValueError:
 "#;
 
 const HARMLESS: &str = concat!(
-    r#"{"args":["round","2"]}"#,
+    r#"{"args":["round",{"vary":"2"}]}"#,
     "\n",
-    r#"{"args":["half","7"]}"#,
+    r#"{"args":["half",{"vary":"7"}]}"#,
     "\n",
-    r#"{"args":["next","5"]}"#,
+    r#"{"args":["next",{"vary":"5"}]}"#,
     "\n",
-    r#"{"args":["length","abc"]}"#,
+    r#"{"args":["length",{"vary":"abc"}]}"#,
     "\n",
-    r#"{"args":["parse","12"]}"#,
+    r#"{"args":["parse",{"vary":"12"}]}"#,
     "\n",
     r#"{"args":["lines"],"stdin":"a\nb\n"}"#,
     "\n",
@@ -585,7 +614,11 @@ fn finds_what_differs(fixture: &Fixture, new: &str, expected: &[Value]) {
     // Plain examples come before those that people rarely type.
     let groups = report["groups"].as_array().unwrap().iter();
     let plain: Vec<_> = groups
-        .map(|group| group["example"]["input"].to_string().is_ascii())
+        .map(|group| {
+            // Bytes that are not UTF-8 are written as Base64, which only looks plain.
+            let input = group["example"]["input"].to_string();
+            input.is_ascii() && !input.contains("$bytes")
+        })
         .collect();
     assert!(plain.is_sorted_by(|one, next| one >= next), "{report}");
     for input in expected {
