@@ -92,6 +92,8 @@ pub fn diff(report: &DiffReport) -> Value {
             "options": report.tried.options,
             "variables": report.tried.variables,
         },
+        "never_changed": report.never_changed.iter().map(|&index| input(index)).collect::<Vec<_>>(),
+        "not_run": report.not_run,
         "groups": groups,
         "not_checked": not_checked,
         "notes": report.notes(),
