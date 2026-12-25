@@ -142,7 +142,7 @@ Compared 2 inputs and 300 made from them: 82 the same, 220 different
 Tried: arguments. Options: none. Variables: none.
 …
 4. 2 inputs differ in stdout
-  smallest input: {"args":["2.5"]}
+  smallest input: {"args":[{"vary":"2.5"}]}
   stdout, line 1:
     old: 2
     new: 3
@@ -155,11 +155,12 @@ Next: fix the new program, then run the same command again
 
 - `--samples DIR` gives every file in a folder on stdin, one input each. `--inputs FILE` reads one JSON object per line with `args` and optional `stdin` and `env`; `--inputs -` reads the lines from stdin, for example from a generator. Both can be used together.
 - Without `--extra`, only the given inputs run, once per program.
-- `--extra N` also makes N inputs from the given ones, each with a change in stdin or in a marked value: a half, a negative number, a date that does not exist, a missing line. Both programs behave the same on the two given inputs here, and only the made ones show the difference. The same inputs always give the same new ones.
-- ATA cannot know what an argument means, so it changes only the values you mark with `vary`. In `{"args":["round","--dry-run","1",{"vary":"2.5"}]}` only `2.5` changes, and in `{"vary":"--size=10"}` only `10`. Marking a few inputs is enough. Do not mark a subcommand, a switch, the name of a file or anything else where another value could do harm.
+- `--extra N` also makes N inputs from the given ones, each with a change in what you mark: a half, a negative number, a date that does not exist, a missing line. Both programs behave the same on the two given inputs here, and only the made ones show the difference. The same inputs always give the same new ones.
+- A mark says: whatever stands here does no harm. ATA cannot know that, and the programs really run, so it changes only what you mark with `vary`. In `{"args":["round","--dry-run","1",{"vary":"2.5"}]}` only `2.5` changes, in `{"vary":"--size=10"}` only `10`, and stdin only as `"stdin":{"vary":"a 1\n"}`. With `--samples`, `--extra` itself is the mark.
+- Before you mark something, ask: could `0`, an empty text or the number of another record here delete, overwrite or send something? Then do not mark it. That is often so for subcommands, switches, names of files, record numbers and limits such as `--older-than 30`.
+- The answer names what was never changed, with `…` for what did change. `--json` lists all of it.
 - `Tried` names what the inputs used, so a missing option is easy to see. ATA only knows the options you give.
-- The programs really run on the made inputs. With `--extra`, stdin changes without a mark. If another stdin could do harm, for example because it names files to delete, leave `--extra` out.
-- Up to 8 inputs run at once (`--jobs N`). ATA watches the project folder. When it sees that the programs change files there, it runs one input at a time and changes no more arguments, not even marked ones, because they may name files. It looks after every few inputs, so some may already have run. It does not see changes in other places, in `.git`, `.venv`, `node_modules` and `__pycache__`, or in a folder with more than 20,000 files.
+- Up to 8 inputs run at once (`--jobs N`). ATA watches the project folder. When the given inputs change files there, it runs one input at a time. When only inputs that ATA made do, it stops and says how many it did not run. It looks after every few inputs, so some may already have run. It cannot see or stop what programs do in other places, such as sending a request, and it does not see changes in `.git`, `.venv`, `node_modules` and `__pycache__`, or in a folder with more than 20,000 files.
 - With `--extra`, ATA runs the old program again for the first 10 groups. If it gives another output for the same input, the answer says that the difference may not be real.
 - stdout, stderr and the exit code are compared exactly. With `--ignore-stderr`, stderr does not count, and the answer says on how many inputs it differed. This helps between languages, where error texts are rarely the same.
 - Differences that look alike are one group. With `--extra`, ATA looks for a smaller input that shows the same for the first 5 groups. Made inputs with characters that people rarely type come last.
@@ -414,7 +415,7 @@ crates/
   host/     src/{lib,store,manifest,snapshot,checker,process,operation,driver,json,copy_scan,
                  fuzzer}.rs
   drivers/  src/{lib,rpc,builtin}.rs, src/builtin/{command,http_sequence}.rs
-  runtime/  src/{lib,open,seal,workspace,snapshot,context,response,diff}.rs, src/diff/{input,group,multiply,shrink}.rs
+  runtime/  src/{lib,open,seal,workspace,snapshot,context,response,diff}.rs, src/diff/{input,group,kept,multiply,shrink}.rs
   cli/      src/{main,args,output,commands}.rs
             src/commands/{diff,driver,fuzzer,operation,scenarios}.rs
   mcp/      src/{main,tools}.rs
