@@ -467,6 +467,9 @@ impl Programs {
         let deadline = Instant::now() + SHRINK_TIME;
         let count = groups.len().min(SHRUNK_GROUPS);
         for first in (0..count).step_by(jobs) {
+            if watch.is_some_and(Watch::sees_change) {
+                break;
+            }
             let last = (first + jobs).min(count);
             let found: Vec<_> = thread::scope(|scope| {
                 let groups = &groups[..];

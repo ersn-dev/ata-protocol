@@ -421,6 +421,50 @@ fn files_that_only_made_inputs_write_are_noticed() {
 }
 
 #[test]
+fn shrinking_stops_when_it_changes_files() {
+    // Neither the given inputs nor the one made from them are short enough to write.
+    let short = "import sys\ntext = sys.stdin.read()\nif len(text) < 20: open('short', 'a').write('x')\nprint(text[:1])\n";
+    let fixture = Fixture::new(&short.replace(
+        "text[:1]",
+        "text[:1] + '!' * (1 + text.count('b')) * (len(text) >= 20)",
+    ));
+    fs::write(fixture.0.path().join("old.py"), short).unwrap();
+    let inputs: String = ["a", "b"]
+        .map(|letter| {
+            let text = format!("{letter} ").repeat(50);
+            format!("{{\"args\":[],\"stdin\":{{\"vary\":\"{text}\\n\"}}}}\n")
+        })
+        .concat();
+    let args = ["--inputs", "-", "--extra", "1", "--jobs", "1"];
+    let report = fixture.json(&args, &inputs, 1);
+    assert_eq!(
+        (&report["made"], &report["not_run"]),
+        (&json!(1), &json!(0))
+    );
+    assert!(report["groups"].as_array().unwrap().len() > 1, "{report}");
+    let notes = report["notes"].to_string();
+    assert!(notes.contains("ATA stopped there. Check"), "{notes}");
+    // One input for each program, and no other group is tried after that.
+    let runs = fs::read_to_string(fixture.0.path().join("short")).unwrap();
+    assert_eq!(runs, "xx");
+}
+
+#[test]
+fn plain_differences_are_made_small_before_rare_ones() {
+    let fixture = Fixture::new("");
+    // More kinds of rare characters differ, and more often, than examples are made small for.
+    let new = "import sys\ntext = sys.argv[1]\nfor mark, part in zip('!?%&~/', ['😀', 'é', 'İ', '\\xa0', '\\u0301', '٣']):\n    if part in text: print(mark); break\nelse: print('=' if '0x1' in text else 'ok')\n";
+    fs::write(fixture.0.path().join("old.py"), "print('ok')\n").unwrap();
+    fs::write(fixture.0.path().join("new.py"), new).unwrap();
+    let inputs = "{\"args\":[{\"vary\":\"Abc\"}]}\n{\"args\":[{\"vary\":\"7\"}]}\n";
+    let report = fixture.json(&["--inputs", "-", "--extra", "200"], inputs, 1);
+    let groups = report["groups"].as_array().unwrap();
+    assert!(groups.len() > 5, "{report}");
+    let example = &groups[0]["example"]["input"];
+    assert_eq!(unmarked(example), json!({"args": ["0x1"]}), "{report}");
+}
+
+#[test]
 fn only_the_given_inputs_run_unless_more_are_asked_for() {
     let counts = "import sys\nopen(sys.argv[1], 'a').write('x')\nprint(sys.stdin.read())\n";
     let input = "{\"args\":[\"/dev/null\"],\"stdin\":\"a 1\\n\"}\n";
