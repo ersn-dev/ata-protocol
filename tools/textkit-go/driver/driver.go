@@ -242,12 +242,16 @@ func isDir(path string) bool {
 
 // checkBindings validates `bindings`. The driver reads none of them: the target is linked in.
 func checkBindings(bindings *node) error {
-	if bindings == nil || bindings.kind != jObj || len(bindings.keys) != len(bindingMaps) {
-		return paramsError("bindings must be exactly {files, lock_files, artifacts}")
+	members := len(bindingMaps)
+	if bindings != nil && bindings.kind == jObj && bindings.member("ignored_names") != nil {
+		members++
+	}
+	if bindings == nil || bindings.kind != jObj || len(bindings.keys) != members {
+		return paramsError("bindings must be {files, lock_files, artifacts}, with ignored_names where declared")
 	}
 	for _, what := range bindingMaps {
 		if bindings.member(what) == nil {
-			return paramsError("bindings must be exactly {files, lock_files, artifacts}")
+			return paramsError("bindings must be {files, lock_files, artifacts}, with ignored_names where declared")
 		}
 	}
 	for _, what := range bindingMaps {

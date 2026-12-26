@@ -249,6 +249,16 @@ fn drivers_receive_the_project_files_that_they_declare() {
 }
 
 #[test]
+fn every_driver_receives_the_declared_ignored_names() {
+    let project = Project::new(|manifest| manifest["ignored_names"] = json!(["cache"]));
+    for side in ["original", "target"] {
+        let bindings = &project.bindings(side)["bindings"];
+        assert_eq!(bindings["ignored_names"], json!(["cache"]), "{side}");
+        assert!(bindings.get("shared_files").is_none(), "{side}");
+    }
+}
+
+#[test]
 fn an_artifact_can_be_a_folder_and_a_dot_is_the_whole_workspace() {
     let project = Project::new(|manifest| {
         manifest["targets"]["target"]["driver"]["inputs"] = json!({"artifacts": ["app"]});
