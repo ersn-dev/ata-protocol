@@ -924,6 +924,15 @@ pub trait UserDecisionApi: KernelApi {
     fn seal_info(&mut self, request: UnitRequest) -> Result<SealedPoolInfo, ApiError>;
 }
 
+/// The recorded inputs of a unit that an agent may see.
+#[derive(Debug, Clone)]
+pub struct AgentInputs {
+    /// Recorded and revealed inputs outside the hidden partition, in recording order.
+    pub scenarios: Vec<Scenario>,
+    /// Whether the policy hides inputs and no gate has chosen them yet. None is listed then.
+    pub undrawn: bool,
+}
+
 /// Agent-restricted kernel operations returning sanitized errors and redacted projections.
 pub trait AgentKernelApi {
     /// Discover units and commit their ids.
@@ -944,6 +953,8 @@ pub trait AgentKernelApi {
     fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Replay the current target and return the kernel's agent-facing comparison.
     fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
+    /// List the recorded inputs that `agent_compare` shows results for. Runs nothing.
+    fn agent_inputs(&mut self, request: UnitRequest) -> Result<AgentInputs, ApiError>;
     /// Read progress and visible findings from the same project transaction.
     fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError>;
     /// Submit a candidate contract and return redacted proposal metadata.

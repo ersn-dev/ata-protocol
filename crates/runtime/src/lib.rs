@@ -15,12 +15,12 @@ use ata_host::{Tool, ToolSession, copy_scan};
 use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error, sanitize_recording_error};
 use ata_types::{
     api::{
-        AddInputsRequest, AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentKernelApi,
-        AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError,
-        DiscoverResponse, ErrorCode, FilesResponse, GateEnvironment, GateResponse, KernelApi,
-        ProposalRequest, ProposalResponse, ProposeContractRequest, ProposeRemovalRequest,
-        ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse, SetModeRequest,
-        StatusRequest, UnitRequest, UserDecisionApi,
+        AddInputsRequest, AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentInputs,
+        AgentKernelApi, AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState,
+        ApiError, DiscoverResponse, ErrorCode, FilesResponse, GateEnvironment, GateResponse,
+        KernelApi, ProposalRequest, ProposalResponse, ProposeContractRequest,
+        ProposeRemovalRequest, ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse,
+        SetModeRequest, StatusRequest, UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
     confidence::{ConfidenceRequest, ConfidenceResponse},
@@ -469,6 +469,10 @@ impl AgentKernelApi for AgentRuntime {
     fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
         // Kernel-side hidden-scenario redaction stays inside `Kernel::agent_compare`.
         self.runtime.kernel.agent_compare(request)
+    }
+
+    fn agent_inputs(&mut self, request: UnitRequest) -> Result<AgentInputs, ApiError> {
+        self.runtime.kernel.agent_inputs(request)
     }
 
     fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError> {

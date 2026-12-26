@@ -252,12 +252,7 @@ impl Kernel {
         validate_contract_for_unit(&contract, effective.as_ref())?;
         let scenarios = combined_scenarios(effective.as_ref(), &contract);
         let hidden = if filter_for_agent {
-            let tool_hidden = self
-                .target
-                .default_policy(&discovered.source)
-                .and_then(|p| p.hidden_count)
-                .unwrap_or(0);
-            Self::resolve_agent_hidden(ctx, unit, baseline.as_ref(), &contract, tool_hidden)?
+            self.agent_hidden(ctx, discovered, baseline.as_ref(), &contract)?
         } else {
             AgentHidden::None
         };
@@ -318,18 +313,20 @@ impl Kernel {
 
     /// The agent view hides the partition persisted for the current bound inputs; before the
     /// first gate draws it, the agent sees no point at all.
-    pub(crate) fn resolve_agent_hidden(
+    pub(crate) fn agent_hidden(
+        &self,
         ctx: &Context,
-        unit: &str,
+        discovered: &DiscoveredUnit,
         baseline: Option<&Baseline>,
         contract: &Contract,
-        tool_hidden: u64,
     ) -> Result<AgentHidden, ApiError> {
+        let unit = discovered.id.as_str();
         let policy = ctx.active_policy(unit)?;
-        let hidden_count = if !policy.is_implicit() {
-            policy.hidden_count
+        let hidden_count = if policy.is_implicit() {
+            let policy = self.target.default_policy(&discovered.source);
+            policy.and_then(|policy| policy.hidden_count).unwrap_or(0)
         } else {
-            tool_hidden
+            policy.hidden_count
         };
         if hidden_count == 0 {
             return Ok(AgentHidden::None);
