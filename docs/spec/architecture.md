@@ -49,7 +49,7 @@ The verification kernel evaluates evidence and owns:
 
 Kernel boundary rules:
 
-- **Records decisions, never makes them.** The kernel records user approvals and rejections; it never supplies or substitutes user authority.
+- **Records decisions, never makes them.** The kernel records user approvals and rejections; it never supplies or substitutes user authority. Under a decision mode it applies a decision that the user made in advance, and records that it did ([state-and-trust.md](state-and-trust.md) §6.4).
 - **Domain and execution ignorance.** The kernel knows neither languages, domains, nor execution shapes—only scenario and observation-point IDs, canonical observations, and bound evidence. New domains and new execution shapes must never require kernel changes.
 - **Gate inputs and mandatory checks.** Gate inputs consist of evidence items carrying `{kind, claim, scenarios_digest, checker, bound, status}` (wire details in [verification.md](verification.md)). Baseline reproduction (when applicable), completeness, and built-in canonical comparison are mandatory. External checks add evidence; they cannot overrule a kernel mismatch. Replacing the workflow or execution capability never bypasses user approval or applicable kernel checks.
 - **Execution outside, comparison inside (ADR-006).** When recording or replay is applicable, execution runs outside the kernel on either side and emits canonical observations. Converting native values to canonical form is not comparison. The kernel alone applies authoritative comparison and comparison-time normalization; diagnostic results and additional evidence do not replace it.

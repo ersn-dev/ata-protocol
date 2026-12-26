@@ -202,7 +202,7 @@ An IDL describes native representations only, never program data; step inputs an
 - **Schema:** `urn:ata-protocol:schema:contract:1` ([contract.schema.json](../../schemas/contract.schema.json))
 - **Conformance:** [selector/cases.json](../../conformance/selector/cases.json)
 
-A **migration contract** is one user-approved, signed, immutable, versioned document per migration unit. Tools may propose contract templates and agents may propose changes, but **only the user approves** through the local decision channel. The verification gate binds the contract's canonical digest; any change invalidates prior verdicts, loosening changes are presented as diffs, and broad rules trigger warnings.
+A **migration contract** is one user-approved, signed, immutable, versioned document per migration unit. Tools may propose contract templates and agents may propose changes, but **only the user approves**, through the local decision channel or in advance by a decision mode ([state-and-trust.md](state-and-trust.md) §6.4). The verification gate binds the contract's canonical digest; any change invalidates prior verdicts, loosening changes are presented as diffs, and broad rules trigger warnings.
 
 ### 4.1 Contract Document Structure
 
@@ -226,7 +226,7 @@ Five categories govern verification outcomes and remain distinct in every eviden
 | --- | --- | --- | --- |
 | `preserve` | Implicit default | Not written as a rule `category` | Compares the remaining behavior against the baseline. Reports `match` or `mismatch`. |
 | `may-differ` | Yes | `selector.path` must be strictly below point root (cannot be `<point>:$`); `selector.scenario` optional; `expected` forbidden. | Permits differences from the baseline at the selected subtree. Reports `differs-as-allowed`, or `match` under `may-differ` if equal (never counted as verified preservation). |
-| `excluded` | Yes | `selector.path` may be point root or subtree; `selector.scenario` optional; `expected` forbidden. | Excludes the selected path or observation from comparison; listed separately as `excluded` and not counted as verified. |
+| `excluded` | Yes | `selector.path` may be point root or subtree; `selector.scenario` optional; `expected` forbidden. | Excludes the selected path or observation from the verdict; listed separately as `excluded`, with what differs there, and not counted as verified. |
 | `must-change` | Yes | `selector.scenario` required (exact `sha256:...` ID with a baseline); `expected` observation required. | Compares the target at `selector.path` against `expected` (baseline subtree may be absent). Reports `meets-new-expectation` or `mismatch`. Differing from the baseline alone does not pass; the kernel warns if `expected` compares equal to the baseline. |
 | `new-requirement` | Yes | `selector.scenario` required (exact `sha256:...` ID without a baseline); `selector.path` must be point root (`<point>:$`); `expected` observation required. | Asserts the entire observation for a baseline-free scenario. Reports `meets-requirement` or `mismatch`. Every point of a baseline-free scenario requires a root `new-requirement` or a root `excluded`. |
 

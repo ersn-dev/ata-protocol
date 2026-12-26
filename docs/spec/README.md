@@ -36,6 +36,7 @@ The ATA Open Specification defines an open, language-neutral standard for code m
 - **gate**: the only path to `verified`. See [Verification Gate Over Bound Evidence](verification.md#4-verification-gate-over-bound-evidence-adr-021).
 - **migration contract**: the user-approved statement of what must stay equal and what may differ between sides. See [Migration Contracts & Path Selectors](data-model.md#4-migration-contracts--path-selectors-adr-027-adr-020).
 - **gate policy**: the approved document that sets what the gate requires. See [Gate Policy Document and Approval](verification.md#61-gate-policy-document-and-approval-set-policy).
+- **decision mode**: the user's setting for the project that says which proposals take effect without waiting for the user: `ask`, `auto` or `skip`. It is unrelated to the verification mode of a gate (`default` or `strict`). See [Decision Modes](state-and-trust.md#64-decision-modes-adr-034).
 - **hidden scenarios**: the kernel-private partition of scenarios, hidden from the agent. See [Hidden Partition and Independence Reporting](verification.md#62-hidden-partition-and-independence-reporting).
 - **evidence item**: a unit of bound evidence that the gate consumes. See [Evidence Items and Configured Checks](verification.md#63-evidence-items-and-configured-checks).
 - **kernel**: the minimal, closed verification core that alone decides `verified`. See [Minimal, Closed Verification Kernel](architecture.md#22-minimal-closed-verification-kernel).
