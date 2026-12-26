@@ -123,7 +123,7 @@ History trust is lost when any of the following occurs:
   4. The subsequent `record` event must cite and consume that approval; under the lock, the kernel rechecks both the candidate digest and the previous `record` reference. A candidate whose `revision` is no longer the original's current one is stale and is never published.
 - **Recording a unit that already has a baseline:** `record` runs every scenario of the unit's active trusted baseline `A`, whether or not the pool still lists it, and every new input of the pool (Section 5.3). The recording *keeps* `A` when both of the following hold:
   1. It has the same `source` and the same original `revision`, which does not cover the scenario pool ([Tool Protocol](tool-protocol.md) §5.3), and its `required_commands` results reproduce those of `A` ([Verification](verification.md) §4.3).
-  2. Its observations for the scenarios of `A` reproduce the records of `A` under the reproduction comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` rules.
+  2. Its observations for the scenarios of `A` reproduce the records of `A` under the reproduction comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` rules and `excluded` rules from current undecided `set-contract` proposals for that unit. No comparison, `reproduce`, or `gate` uses undecided exclusions — the gate still counts those locations until the user approves the proposal.
 
   | Recording | Condition | Effect |
   | --- | --- | --- |
@@ -164,7 +164,7 @@ Any client, including an agent, may add inputs to a unit at any time without app
   - the unit's `source` is that of the active baseline;
   - the original `revision` equals that of the active baseline before and after each run, and the `required_commands` results reproduce the recorded ones;
   - both runs return exactly one usable record per declared `(scenario_id, point)`; a `result.error` is an ordinary result;
-  - the second run reproduces the first under the comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` rules. The records of the first run are published.
+  - the second run reproduces the first under the comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` rules and `excluded` rules from current undecided `set-contract` proposals for that unit (no comparison, `reproduce`, or `gate` uses undecided exclusions; the gate still counts those locations until the user approves the proposal). The records of the first run are published.
 - **Refusals:** `add_inputs` refuses the whole request, publishes nothing, and names the units, inputs or proposal concerned when:
   - a condition above fails. When the original changed, the reply says to restore it: a new input must not take its expected result from another original than the recorded ones did;
   - a new input declares an observation component the target does not support;
