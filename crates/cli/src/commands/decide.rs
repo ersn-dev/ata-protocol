@@ -270,8 +270,15 @@ fn confirm_one(
     Ok(())
 }
 
-/// Text of a review line without digests, which tell a person nothing.
+/// Text of a review line without digests, which tell a person nothing. Preserves any
+/// `expecting <canonical_json>` value verbatim.
 fn without_digests(line: &str) -> Cow<'_, str> {
+    if let Some((before, after)) = line.split_once(" expecting ") {
+        return match without_digests(before) {
+            Cow::Borrowed(_) => Cow::Borrowed(line),
+            Cow::Owned(prefix) => Cow::Owned(format!("{prefix} expecting {after}")),
+        };
+    }
     if !line.contains("sha256:") {
         return Cow::Borrowed(line);
     }
@@ -702,6 +709,23 @@ mod tests {
             "{short}"
         );
         assert!(!short.contains("expecting 1"), "{short}");
+    }
+
+    #[test]
+    fn the_short_view_preserves_accepted_under_expectations_verbatim() {
+        let line = format!(
+            "accepted under auto in p-1: added rule \"bad\": must-change after-call:$.result.ok in input {DIGEST} expecting {{\"result\":{{\"ok\":\"{DIGEST}\"}}}}"
+        );
+        let card = card("tidy", &[&line], &[], None);
+        let mut screen = Vec::new();
+        write_short(&mut screen, &card, None).unwrap();
+        let short = shown(screen);
+        assert!(
+            short.contains(&format!(
+                "accepted under auto in p-1: added rule \"bad\": must-change after-call:$.result.ok in one input expecting {{\"result\":{{\"ok\":\"{DIGEST}\"}}}}"
+            )),
+            "{short}"
+        );
     }
 
     #[test]

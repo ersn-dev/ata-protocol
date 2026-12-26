@@ -389,8 +389,10 @@ fn a_migration_with_an_undecided_contract_reaches_a_report_without_any_decision(
     );
 
     let text = String::from_utf8(fixture.run(&["gate", "inc"], 1).stdout).unwrap();
+    let mode = text.find("decision mode: ask").expect(&text);
+    let verdict = text.find("Failed.").expect(&text);
     let waiting = text.find(&proposal).expect(&text);
-    assert!(waiting < text.find("Failed.").expect(&text), "{text}");
+    assert!(mode < verdict && verdict < waiting, "{text}");
     fixture.write_target(INC_PROGRAM);
     fixture.gate(true);
 }
@@ -423,6 +425,86 @@ fn what_a_mode_accepted_is_named_before_the_verdict() {
         let verdict = text.find(verdict).expect(&text);
         assert!(mode < accepted && accepted < verdict, "{text}");
     }
+
+    let conf_text = String::from_utf8(fixture.run(&["confidence", "inc"], 0).stdout).unwrap();
+    assert!(!conf_text.contains("gate: passed\n"), "{conf_text}");
+    let mode = conf_text.find("decision mode: auto").expect(&conf_text);
+    let accepted = conf_text
+        .find(&format!("{proposal} set-contract under auto"))
+        .expect(&conf_text);
+    let verdict = conf_text
+        .find("1 difference was accepted by the agent's decision (mode auto).")
+        .expect(&conf_text);
+    assert!(mode < accepted && accepted < verdict, "{conf_text}");
+}
+
+#[test]
+fn show_proposal_surfaces_prior_auto_must_change_expectation() {
+    let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &[]);
+    fixture.record();
+    let scenario_id = fixture.baseline_ids().remove(0);
+    fixture
+        .user()
+        .api()
+        .set_mode(SetModeRequest {
+            mode: DecisionMode::Auto,
+        })
+        .unwrap();
+    let rev1 = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "inc",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true},
+        "rules": {
+            "bad": {
+                "category": "must-change",
+                "selector": {"scenario": scenario_id, "path": "after-call:$.result.ok"},
+                "expected": {"result": {"ok": 999999}}
+            }
+        }
+    });
+    let file = fixture.project.path().join("rev1.json");
+    fs::write(&file, rev1.to_string()).unwrap();
+    fixture.json(
+        &[
+            "propose",
+            "inc",
+            "--contract",
+            file.to_str().unwrap(),
+            "--reason",
+            "auto change",
+        ],
+        0,
+    );
+    fixture
+        .user()
+        .api()
+        .set_mode(SetModeRequest {
+            mode: DecisionMode::Ask,
+        })
+        .unwrap();
+    let mut rev2 = rev1;
+    rev2["revision"] = json!(2);
+    rev2["x-note"] = json!("tidy");
+    let file2 = fixture.project.path().join("rev2.json");
+    fs::write(&file2, rev2.to_string()).unwrap();
+    let proposed = fixture.json(
+        &[
+            "propose",
+            "inc",
+            "--contract",
+            file2.to_str().unwrap(),
+            "--reason",
+            "tidy",
+        ],
+        0,
+    );
+    let id = proposed["proposal"]["id"].as_str().unwrap();
+    let shown = String::from_utf8(fixture.run(&["show", "proposal", id], 0).stdout).unwrap();
+    assert!(
+        shown.contains("accepted under auto") && shown.contains("999999"),
+        "{shown}"
+    );
 }
 
 #[test]
