@@ -1,4 +1,4 @@
-//! The textkit Go target, gated through `tools/textkit-go` against the textkit-pyo3 baseline.
+//! The textkit Go target, gated through `tools/textkit-go` against its own recorded baseline.
 
 use std::{
     collections::BTreeMap,

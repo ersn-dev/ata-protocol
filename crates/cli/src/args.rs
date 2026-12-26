@@ -153,8 +153,8 @@ Step: {\"action\": \"run\", \"input\": {\"$map\": [[\"args\", [\"-v\"]],
   [\"stdin\", {\"$bytes\": \"...\"}], [\"env\", {\"$map\": [[\"K\", \"v\"]]}]]}}
 `stdin` and `env` are optional. Steps of a scenario share a fresh, empty working
 directory. Observations: `stdout`, `stderr` ($bytes), `exit_code` (int) and
-`files` (output path -> $bytes). A batch must finish within 30 seconds; use
-`sequence` for long pools.";
+`files` (output path -> $bytes). Each scenario of a
+batch, or each step of a sequence, must finish within 30 seconds.";
 
 pub(crate) const DRIVER_HTTP_SEQUENCE_HELP: &str = "\
 Manifest usage: \"command\": [\"ata\", \"driver\", \"http-sequence\"], \"execution\"
