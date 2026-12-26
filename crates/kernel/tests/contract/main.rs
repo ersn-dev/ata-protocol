@@ -10,8 +10,10 @@ mod agent;
 mod gate;
 mod ledger;
 mod plan;
+mod record;
 mod reproduce;
 mod review;
+mod support;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -26,7 +28,7 @@ use ata_types::json::{canonical_json, digest, serde_json::json};
 use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
 use ata_types::sides::{
     CheckerRequest, ComponentIdentity, EvidenceItem, EvidenceStatus, OriginalSide,
-    PrerequisiteResult, Recording, SideError, SideIdentity, TargetSide,
+    PrerequisiteResult, SideError, SideIdentity, TargetSide,
 };
 use ata_types::state::*;
 
@@ -44,6 +46,7 @@ struct Data {
     pin: Option<Head>,
     key_unavailable: bool,
     locked: bool,
+    object_reads: Cell<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -96,6 +99,8 @@ impl StoreTransaction for Transaction {
     }
 
     fn object(&self, hash: String) -> Result<Option<String>, ApiError> {
+        let reads = &self.0.0.borrow().object_reads;
+        reads.set(reads.get() + 1);
         // Match the production store's content-addressed read semantics.
         if self
             .0
@@ -141,13 +146,19 @@ impl StoreTransaction for Transaction {
         Ok(())
     }
 
-    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
+    fn store_objects(&mut self, objects: Vec<StagedObject>) -> Result<(), ApiError> {
         let mut data = self.0.0.borrow_mut();
         for object in objects {
             assert_eq!(object.digest, digest(&object.bytes));
             let text = String::from_utf8(object.bytes).expect("test objects are UTF-8");
             data.objects.entry(object.digest).or_insert(text);
         }
+        Ok(())
+    }
+
+    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
+        self.store_objects(objects)?;
+        let mut data = self.0.0.borrow_mut();
         let log = LogEvent::new(
             event,
             data.log.last().map(LogEvent::head),
@@ -308,12 +319,29 @@ impl OriginalSide for FakeOriginal {
         Ok(self.revision.get().to_string())
     }
 
-    fn record(
+    fn pool(&mut self, unit: String) -> Result<Vec<Scenario>, SideError> {
+        assert_eq!(unit, UNIT);
+        let mut scenarios = scenarios();
+        match self.scenario_change.get() {
+            ScenarioChange::None => {}
+            ScenarioChange::NumberSpelling => {
+                scenarios[1].body["x-number"] = json!(1.0);
+                scenarios[1].body["steps"][0]["input"] = json!({"$int":"1"});
+            }
+            ScenarioChange::InputWithoutNewId => {
+                scenarios[1].body["steps"][0]["input"] = json!(2);
+            }
+        }
+        Ok(scenarios)
+    }
+
+    fn run_scenarios(
         &mut self,
-        units: Vec<ata_types::sides::DiscoveredUnit>,
-    ) -> Result<Vec<Recording>, SideError> {
-        assert_eq!(units.len(), 1);
-        assert_eq!(units[0].id, UNIT);
+        unit: String,
+        _source: String,
+        scenarios: Vec<Scenario>,
+    ) -> Result<(String, ExecutionReply), SideError> {
+        assert_eq!(unit, UNIT);
         let mut reply = reply(&self.values.borrow(), None);
         if let Some(observation) = self.rejected.borrow().as_ref() {
             reply
@@ -327,24 +355,12 @@ impl OriginalSide for FakeOriginal {
             reply.observations.retain(|item| item.point != record.point);
             reply.observations.push(record.clone());
         }
-        let mut scenarios = scenarios();
-        match self.scenario_change.get() {
-            ScenarioChange::None => {}
-            ScenarioChange::NumberSpelling => {
-                scenarios[1].body["x-number"] = json!(1.0);
-                scenarios[1].body["steps"][0]["input"] = json!({"$int":"1"});
-            }
-            ScenarioChange::InputWithoutNewId => {
-                scenarios[1].body["steps"][0]["input"] = json!(2);
-            }
-        }
-        Ok(vec![Recording {
-            unit: UNIT.into(),
-            source: units[0].source.clone(),
-            revision: self.revision.get().to_string(),
-            scenarios,
-            reply,
-        }])
+        reply.observations.retain(|record| {
+            scenarios
+                .iter()
+                .any(|s| s.scenario_id == record.scenario_id)
+        });
+        Ok((self.revision.get().to_string(), reply))
     }
 
     fn required_commands(

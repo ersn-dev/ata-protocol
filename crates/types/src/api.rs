@@ -197,6 +197,9 @@ pub struct RecordedUnit {
     pub unit: String,
     /// Digest of its baseline set.
     pub baseline_digest: String,
+    /// How many inputs an addition recorded; `None` for a first recording from the pool and for
+    /// an approved replacement, which set a new root.
+    pub added: Option<u64>,
 }
 
 /// A candidate staged for user approval instead of being published.
@@ -208,6 +211,8 @@ pub struct PendingUnit {
     pub proposal: String,
     /// Digest of the staged candidate baseline set.
     pub candidate_digest: String,
+    /// What no longer matches the active baseline, and how to settle it without a decision.
+    pub reason: String,
 }
 
 /// The publications and staged candidates of one record operation.
@@ -217,6 +222,57 @@ pub struct RecordResponse {
     pub recorded: Vec<RecordedUnit>,
     /// Candidates that need approval first, in request order.
     pub pending: Vec<PendingUnit>,
+    /// Units whose active baseline was reproduced and has no new input, in request order.
+    pub unchanged: Vec<String>,
+    /// Units without any input to record, in request order.
+    pub without_inputs: Vec<String>,
+}
+
+/// Inputs to add to one unit.
+#[derive(Debug, Clone)]
+pub struct UnitInputs {
+    /// Unit id.
+    pub unit: String,
+    /// The inputs, in the order they are recorded.
+    pub scenarios: Vec<Scenario>,
+}
+
+/// Add inputs to one or more distinct units without approval.
+#[derive(Debug, Clone)]
+pub struct AddInputsRequest {
+    /// The inputs per unit.
+    pub units: Vec<UnitInputs>,
+}
+
+/// The additions to one unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedInputs {
+    /// Unit id.
+    pub unit: String,
+    /// Digest of the unit's active baseline set after the request.
+    pub baseline_digest: String,
+    /// Inputs recorded by this request; 0 when all were already known.
+    pub added: u64,
+    /// Inputs that were already recorded or revealed. Never says which of them are hidden.
+    pub known: u64,
+}
+
+/// Result of adding inputs, in request order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddInputsResponse {
+    /// The additions per unit.
+    pub units: Vec<AddedInputs>,
+}
+
+/// Ask the user to remove recorded inputs (`remove-inputs`); they count until approval.
+#[derive(Debug, Clone)]
+pub struct ProposeRemovalRequest {
+    /// The unit id.
+    pub unit: String,
+    /// The scenario ids to remove, in any order.
+    pub scenario_ids: Vec<String>,
+    /// Why they should not count.
+    pub reason: String,
 }
 
 /// Select one discovered unit.
@@ -615,6 +671,8 @@ pub struct AgentPendingUnit {
     pub unit: String,
     /// The `re-record` proposal id awaiting review.
     pub proposal: String,
+    /// What no longer matches the active baseline, and how to settle it without a decision.
+    pub reason: String,
 }
 
 /// Agent-facing record summary without evidence addresses.
@@ -624,6 +682,21 @@ pub struct AgentRecordResponse {
     pub recorded: Vec<String>,
     /// Units whose candidates await user approval.
     pub pending: Vec<AgentPendingUnit>,
+    /// Units whose active baseline was reproduced and has no new input.
+    pub unchanged: Vec<String>,
+    /// Units without any input to record.
+    pub without_inputs: Vec<String>,
+}
+
+/// Agent-facing additions to one unit, without evidence addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentAddedInputs {
+    /// Unit id.
+    pub unit: String,
+    /// Inputs recorded by this request.
+    pub added: u64,
+    /// Inputs that were already recorded or revealed.
+    pub known: u64,
 }
 
 /// Agent-facing proposal summary without contract digests or timestamps.
@@ -631,7 +704,7 @@ pub struct AgentRecordResponse {
 pub struct AgentProposalSummary {
     /// Allocated proposal id.
     pub id: String,
-    /// Proposal action (`set-contract` or `re-record`).
+    /// Proposal action.
     pub action: Action,
 }
 
@@ -655,8 +728,17 @@ pub trait KernelApi {
     /// Discover units and commit their ids.
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError>;
     /// Record baselines; replacements and first publications after recovery are staged
-    /// for approval and published by a later record that cites the approval.
+    /// for approval and published by a later record that cites the approval. A recording that
+    /// keeps the active baseline extends it with new pool inputs or publishes nothing.
     fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError>;
+    /// Record only the new inputs of the request and extend each baseline, without approval.
+    /// All or nothing.
+    fn add_inputs(&mut self, request: AddInputsRequest) -> Result<AddInputsResponse, ApiError>;
+    /// Ask the user to remove recorded inputs; nothing waits for the decision.
+    fn propose_removal(
+        &mut self,
+        request: ProposeRemovalRequest,
+    ) -> Result<ProposeResponse, ApiError>;
     /// Read the trusted baseline set without running a side or writing evidence.
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError>;
     /// List the target files of a unit in the target workspace; creates none.
@@ -750,6 +832,16 @@ pub trait AgentKernelApi {
     fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError>;
     /// Record baselines for units and return redacted status.
     fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError>;
+    /// Record only the new inputs of the request, without approval.
+    fn agent_add_inputs(
+        &mut self,
+        request: AddInputsRequest,
+    ) -> Result<Vec<AgentAddedInputs>, ApiError>;
+    /// Ask the user to remove recorded inputs and return redacted proposal metadata.
+    fn agent_propose_removal(
+        &mut self,
+        request: ProposeRemovalRequest,
+    ) -> Result<AgentProposalSummary, ApiError>;
     /// List the target files of a unit in the target workspace; creates none.
     fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Replay the current target and return the kernel's agent-facing comparison.

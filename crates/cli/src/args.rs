@@ -23,29 +23,31 @@ const ATA_HELP_TEMPLATE: &str = "\
 {usage-heading} {usage}
 
 Setup & Recording:
-  init        Set up a migration session
-  discover    Discover and commit the unit ids
-  record      Record baselines (auto-discovers if needed)
-  seal        Generate and seal additional fuzzed scenarios
+  init           Set up a migration session
+  discover       Discover and commit the unit ids
+  record         Record baselines (auto-discovers if needed)
+  add-inputs     Add inputs to a unit; needs no approval
+  seal           Generate and seal additional fuzzed scenarios
 
 Verification:
-  diff        Run two programs on the same inputs and show where they differ
-  compare     Build and compare target with baseline (diagnostic)
-  reproduce   Reproduce a baseline on the original side
-  gate        Reproduce baseline and attest verification checks
-  status      Show migration status and reasons
-  confidence  Show deterministic confidence summary
+  diff           Run two programs on the same inputs and show where they differ
+  compare        Build and compare target with baseline (diagnostic)
+  reproduce      Reproduce a baseline on the original side
+  gate           Reproduce baseline and attest verification checks
+  status         Show migration status and reasons
+  confidence     Show deterministic confidence summary
 
 Review & Trust:
-  propose     Propose a migration contract or gate policy for review
-  decide      Interactively approve or reject a proposal
-  recover     Interactively authorize a new trusted history suffix
-  snapshot    Replace the session's pinned tool snapshot
+  propose        Propose a migration contract or gate policy for review
+  remove-inputs  Propose to remove recorded inputs from a unit
+  decide         Interactively approve or reject a proposal
+  recover        Interactively authorize a new trusted history suffix
+  snapshot       Replace the session's pinned tool snapshot
 
 Inspection & Authoring:
-  show        Inspect recorded state, files, checkers, context, or proposals
-  scenarios   Author scenario pools
-  help        Print this message or the help of the given subcommand(s)
+  show           Inspect recorded state, files, checkers, context, or proposals
+  scenarios      Author scenario pools
+  help           Print this message or the help of the given subcommand(s)
 
 Options:
       --project <PROJECT>  Project root [default: .]
@@ -172,6 +174,12 @@ scenario is refused. Example, for the `command` driver:
    \"steps\":[{\"action\":\"run\",\"input\":{\"$map\":[[\"args\",[\"hello\"]]]}}]}
 (written on a single line)";
 
+pub(crate) const ADD_INPUTS_HELP: &str = "\
+Input: one JSON scenario body per line, no `scenario_id`, in the format that
+`ata scenarios encode --help` describes. Only inputs that are not yet recorded
+run on the original, twice each. Earlier results stay as they are. Adding
+inputs makes no sealed scenarios; `ata seal UNIT` makes them.";
+
 #[derive(Parser)]
 #[command(
     name = "ata",
@@ -243,16 +251,34 @@ pub(crate) enum Command {
     /// Discover and commit the unit ids.
     Discover,
     /// Record baselines, for all discovered units if none are specified. Auto-discovers
-    /// when no units are discovered yet. Replacements and first publications after recovery
-    /// are staged as proposals for `decide`.
+    /// when no units are discovered yet. A recorded unit only gains new pool inputs;
+    /// replacements and first publications after recovery are staged as proposals for `decide`.
     Record {
         units: Vec<String>,
-        /// Target number of fuzzed scenarios to seal per recorded unit (default 80).
+        /// Target number of fuzzed scenarios to seal per newly recorded or replaced unit
+        /// (default 80). Units that only gain inputs are not sealed again.
         #[arg(long, default_value_t = ata_runtime::DEFAULT_SEAL_COUNT, help_heading = "Advanced")]
         seal_count: usize,
         /// Skip record-time fuzzing and sealing.
         #[arg(long, help_heading = "Advanced")]
         no_seal: bool,
+    },
+    /// Add inputs to a unit and record their results on the original. Needs no approval.
+    #[command(after_long_help = ADD_INPUTS_HELP)]
+    AddInputs {
+        unit: String,
+        /// File with one scenario body per line, or `-` for stdin.
+        #[arg(long, value_name = "FILE")]
+        inputs: PathBuf,
+    },
+    /// Propose to remove recorded inputs from a unit. They count until the user approves.
+    RemoveInputs {
+        unit: String,
+        #[arg(required = true, value_name = "SCENARIO_ID")]
+        scenario_ids: Vec<String>,
+        /// Explanation the user will review.
+        #[arg(long, value_name = "TEXT")]
+        reason: String,
     },
     /// Generate and seal additional fuzzed scenarios for recorded units without re-recording.
     Seal {
@@ -360,4 +386,43 @@ pub(crate) enum Command {
         #[command(subcommand)]
         name: crate::commands::fuzzer::Name,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Command, clap::Error> {
+        Args::try_parse_from(["ata"].iter().chain(args)).map(|args| args.command)
+    }
+
+    #[test]
+    fn input_commands_require_their_source_ids_and_reason() {
+        let Command::AddInputs { unit, inputs } =
+            parse(&["add-inputs", "calc", "--inputs", "-"]).unwrap()
+        else {
+            panic!("expected add-inputs");
+        };
+        assert_eq!(unit, "calc");
+        assert_eq!(inputs, PathBuf::from("-"));
+
+        let Command::RemoveInputs {
+            unit,
+            scenario_ids,
+            reason,
+        } = parse(&["remove-inputs", "calc", "a", "b", "--reason", "wrong"]).unwrap()
+        else {
+            panic!("expected remove-inputs");
+        };
+        assert_eq!((unit.as_str(), reason.as_str()), ("calc", "wrong"));
+        assert_eq!(scenario_ids, ["a", "b"]);
+
+        for incomplete in [
+            &["add-inputs", "calc"][..],
+            &["remove-inputs", "calc", "--reason", "wrong"],
+            &["remove-inputs", "calc", "a"],
+        ] {
+            assert!(parse(incomplete).is_err(), "{incomplete:?}");
+        }
+    }
 }

@@ -21,10 +21,12 @@ You run the migration loop yourself and reach ATA through `ata-mcp`, configured 
 The rules:
 
 - Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
-- Write only in the target workspace. Never edit `.ata/` or the tool's files.
+- Write only in the target workspace, except to restore a changed original. Never edit `.ata/` or the tool's files.
 - Loop: edit the target, call `ata_compare` until no differences remain, then call `ata_gate`. A unit is done only when `ata_gate` passes.
+- Add inputs at any time with `ata_add_inputs`; no approval is needed. To remove one, submit `ata_propose_removal` and keep working.
+- If the original changed, restore it; the gate cannot pass and no inputs can be added until then. If the change is wanted, `ata_record` stages it for the user; keep working.
 - If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`); only the user approves it.
-- If any tool reports `requires_human: true` (for example a pending proposal, exhausted sealed pool, `copy_scan` match, stale original revision, or recovery), stop and ask the user to run the suggested `next_command`.
+- If any tool reports `requires_human: true` (for example a pending contract or policy proposal, exhausted sealed pool, `copy_scan` match, or recovery), stop and ask the user to run the suggested `next_command`. A pending removal or a changed original is no reason to stop.
 - Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
 
 `ata-mcp` sends exactly this list as its MCP `instructions`
@@ -39,8 +41,17 @@ and path, the migration contract, and the tool's hints
 `ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured
 `requires_human` / `next_command` handoffs. Read-only
 `ata_confidence` reports the deterministic `v1` confidence summary for the unit or session, and
-`ata_propose_contract` submits a contract proposal; approving contracts, policies and history
-recovery is not available through MCP.
+`ata_propose_contract` submits a contract proposal; approving contracts, policies, removals and
+history recovery is not available through MCP.
+
+`ata_add_inputs` takes a `unit` and `inputs`, an array of scenario bodies without `scenario_id`
+([data-model §2](spec/data-model.md)). It records only the inputs that are not yet known and
+answers with how many it `added` and how many were already `known`. `ata_propose_removal` takes a
+`unit`, `scenario_ids` and a `reason`; the inputs keep counting until the user approves
+([state-and-trust §5.3](spec/state-and-trust.md#53-adding-inputs)). `ata_record` lists units with
+nothing new under `unchanged`, units that have no inputs yet under `without_inputs`, and a changed
+original under `pending` with the `reason`. After `ata recover`, the first inputs of such a unit go
+into its pool file instead, because the user must approve that recording.
 
 ## Setting up an ad-hoc harness
 
@@ -58,12 +69,12 @@ the snapshot (`ata snapshot`) is a local user-channel command only and is never 
 `ata-mcp`.
 
 With `--no-snapshot`, ATA runs live files on disk: each unit's recorded baseline binds its
-original side (`sources.<S>` driver entry and the files it uses, `original_files`, the scenario
-pool), so later edits there—or changing the unit's source—make the baseline stale and the gate
-fails, while the target side (`prepare`, target driver, and other target entries) is only recorded
-in the gate evidence, so editing live target-side files can change how the target is measured and
-still pass. Under [ADR-031](decisions.md#adr-031), `ata gate` runs under `--env local` (default,
-temp-dir staging without `original_files`, `.git`, or `.ata`) or `--env separate --authority <dir>`
+original side (`sources.<S>` driver entry and the files it uses, `original_files`), so later edits
+there—or changing the unit's source—make the baseline stale and the gate fails, while the target
+side (`prepare`, target driver, and other target entries) is only recorded in the gate evidence, so
+editing live target-side files can change how the target is measured and still pass. Under
+[ADR-031](decisions.md#adr-031), `ata gate` runs under `--env local` (default, temp-dir staging
+without `original_files`, `.git`, or `.ata`) or `--env separate --authority <dir>`
 (with `original_files` physically absent on disk, using precomputed fingerprints from
 `ata reproduce` for the copy scan and recording `execution_isolation: {method, original_absent_checked}`).
 Same-OS-user confinement against a shell-capable agent editing `.ata/` or running local CLI
@@ -171,6 +182,17 @@ keep, including errors and edge cases; verification is only as good as the scena
 them into visible and hidden: the kernel does that, under the user's gate policy
 ([verification §6.2](spec/verification.md#62-hidden-partition-and-independence-reporting)).
 
+A recorded unit gains inputs without touching the tool or its pool, from the same bodies:
+
+```sh
+ata add-inputs <UNIT> --inputs bodies.jsonl    # or `--inputs -` for stdin
+```
+
+It needs no approval and runs only the new inputs on the original, twice each. A unit whose pool is
+empty starts this way too. Deleting a recorded input from the pool has no effect;
+`ata remove-inputs <UNIT> <SCENARIO_ID>... --reason <TEXT>` asks the user to remove it, and the
+input counts until then ([state-and-trust §5.4](spec/state-and-trust.md#54-removing-inputs)).
+
 ### What to leave to the user
 
 - `ata init (--tool T | --manifest <path>) [--target R] [--source S] [--no-snapshot] --workspace W`:
@@ -184,7 +206,10 @@ them into visible and hidden: the kernel does that, under the user's gate policy
   auto-discovers units when none are discovered yet and defaults to all supported discovered units)
   before the writing agent starts
   ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)), and refills sealed
-  fuzzed scenarios with `ata seal [units...]`.
+  fuzzed scenarios with `ata seal [units...]`. `ata record` seals a unit's first baseline and every
+  approved replacement. Adding inputs makes no sealed scenarios, so a unit that started without
+  inputs has none until the user runs `ata seal`. If the original changed, `ata record`
+  keeps the old baseline and stages a proposal: restore the original, or approve the change.
 - Reproduction, comparison, gating, inspection, and confidence: `ata reproduce [units...]`
   precomputes original chunk fingerprints for copy scanning (reused by `--env local` and required
   for `--env separate`), `ata compare [units...]` compares the target, and
@@ -192,9 +217,9 @@ them into visible and hidden: the kernel does that, under the user's gate policy
   supported discovered units). Read-only inspection commands live under `ata show <...>`
   (`ata show checkers`, `ata show baseline`, `ata show files`, `ata show context`,
   `ata show proposal`), and `ata confidence` reports the deterministic `v1` confidence summary.
-- Approvals: migration contracts and gate policies (`ata propose`, then `ata decide`), and
-  `ata recover`. `ata decide` and `ata recover` require an interactive terminal; you can only
-  propose.
+- Approvals: migration contracts and gate policies (`ata propose`, then `ata decide`), removed
+  inputs (`ata remove-inputs`, then `ata decide`, which takes effect at once), and `ata recover`.
+  `ata decide` and `ata recover` require an interactive terminal; you can only propose.
 
 ### Team and CI workflow (`--env local` vs. `--env separate`)
 
@@ -256,7 +281,7 @@ A tool cannot approve a contract, mark a unit verified, or override a mismatch.
   unit's source.
 - A **baseline** binds the unit's source section (`sources.<S>`): its driver entry, its
   `required_commands` and the stdout their checks printed, its files and inputs, `original_files`,
-  the scenario pool, and the host identity when the original driver is a host command. A change
+  and the host identity when the original driver is a host command, but not the scenario pool. A change
   there—or changing the unit's source—makes the baseline stale, and a source check printing other
   stdout fails baseline reproduction unless its entry declares a `version` or `pattern` rule.
 - **Target evidence** binds the canonical manifest, every `files` and `lock_files` entry, the

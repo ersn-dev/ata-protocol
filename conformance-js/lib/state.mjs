@@ -71,10 +71,17 @@ function log(record) {
       members(['baselines']);
       requireThat(Array.isArray(record.baselines) && record.baselines.length > 0, 'expected baseline batch');
       for (const entry of record.baselines) {
-        fields(entry, ['unit', 'baseline_digest'], ['unit', 'source', 'baseline_digest', 'approval']);
+        fields(entry, ['unit', 'baseline_digest'], ['unit', 'source', 'baseline_digest', 'approval', 'extends', 'added']);
         requireThat(isString(entry.unit) && isDigest(entry.baseline_digest)
           && (!own(entry, 'source') || isName(entry.source))
-          && (!own(entry, 'approval') || proposal(entry.approval)), 'invalid baseline entry');
+          && (!own(entry, 'approval') || proposal(entry.approval))
+          && (!own(entry, 'extends')
+            || (!own(entry, 'approval') && (entry.extends === null || isDigest(entry.extends))))
+          && own(entry, 'extends') === own(entry, 'added')
+          && (!own(entry, 'added') || (Array.isArray(entry.added) && entry.added.length > 0
+            && entry.added.every(isDigest))),
+          'invalid baseline entry');
+        if (own(entry, 'added')) unique(entry.added, 'duplicate added scenario');
       }
       unique(record.baselines.map(({ unit }) => unit), 'duplicate baseline unit');
       break;
@@ -85,6 +92,12 @@ function log(record) {
         members([...base, 'candidate_digest', 'replaces']);
         requireThat(isDigest(record.candidate_digest) && (record.replaces === null || seqNumber(record.replaces)),
           'invalid re-record proposal');
+      } else if (record.action === 'remove-inputs') {
+        members([...base, 'scenario_ids', 'root']);
+        const ids = record.scenario_ids;
+        requireThat(Array.isArray(ids) && ids.length > 0
+          && ids.every((id, i) => isDigest(id) && (i === 0 || ids[i - 1] < id))
+          && seqNumber(record.root), 'invalid remove-inputs proposal');
       } else if (record.action === 'set-contract') {
         members([...base, 'contract_digest', 'prior_contract_digest']);
         requireThat(isDigest(record.contract_digest)

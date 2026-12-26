@@ -47,30 +47,6 @@ fn contract_approval_binds_the_current_prior_and_revisions_invalidate_verdicts()
 }
 
 #[test]
-fn replacing_a_baseline_requires_approval_even_for_identical_content() {
-    let mut h = Harness::new();
-    let first = h.record().recorded[0].baseline_digest.clone();
-    let staged = h.record();
-    assert!(staged.recorded.is_empty());
-    assert_eq!(staged.pending[0].candidate_digest, first);
-    // Recording again reuses the pending proposal instead of minting another.
-    assert_eq!(h.record().pending[0].proposal, staged.pending[0].proposal);
-    assert!(h.gate().event.passed);
-    h.approve(&staged.pending[0].proposal);
-    let published = h.record();
-    assert_eq!(published.recorded[0].baseline_digest, first);
-    // An intervening publication invalidates the gate even with identical bytes.
-    assert!(
-        h.status()
-            .reasons
-            .iter()
-            .any(|r| r.contains("baseline changed"))
-    );
-    // The approval was consumed.
-    assert!(!h.record().pending.is_empty());
-}
-
-#[test]
 fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
     let mut h = Harness::new();
     let text = format!("{}\n", contract(1, status_rules(422)));
@@ -86,6 +62,8 @@ fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
                 action: Action::SetContract,
                 candidate_digest: None,
                 replaces: None,
+                scenario_ids: None,
+                root: None,
                 contract_digest: Some(address.clone()),
                 prior_contract_digest: Some(None),
                 policy_digest: None,

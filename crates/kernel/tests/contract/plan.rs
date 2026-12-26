@@ -513,8 +513,8 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
     assert_eq!(statuses(&report, "added"), ["missing"]);
     assert!(report.no_mismatch());
 
-    // 4. Proposing `new-requirement` before `record`, then recording a baseline that includes
-    // the same scenario, must fail at gate `bindings` rather than silently overriding baseline.
+    // 4. A pool input that the approved contract requires is not recorded: the user decided
+    // its expected result, and the original's result must not take its place.
     let mut conflict_h = Harness::new();
     let baseline_scenario = scenarios()[0].clone();
     let mut conflict_doc: serde_json::Value = serde_json::from_str(&contract(
@@ -542,10 +542,22 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
         .unwrap();
     conflict_h.approve(&pid);
     conflict_h.record();
+    let recorded = conflict_h.kernel.baseline(request()).unwrap().scenarios;
+    assert_eq!(recorded.len(), 1);
+    assert_ne!(recorded[0].scenario_id, multi_id());
+    for scenario in scenarios() {
+        for point in scenario.points() {
+            let (status, id) = &original_values()[&point.name];
+            conflict_h.extra_target.borrow_mut().insert(
+                (scenario.scenario_id.clone(), point.name),
+                observation(*status, id),
+            );
+        }
+    }
     let gate = conflict_h.gate();
-    assert!(!gate.event.passed);
-    let obj = report_object(&conflict_h, &gate.event);
-    assert_eq!(obj["kernel_checks"]["bindings"], "fail");
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+    assert_eq!(gate.event.counts["meets-requirement"], 1);
+    assert_eq!(gate.event.counts["match"], 1);
 }
 
 #[test]

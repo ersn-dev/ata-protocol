@@ -358,6 +358,223 @@
       "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"reproduce\",\"fingerprints_digest\":\"not-a-digest\",\"original_observations_digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"original_revision\":\"r1\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:97a0a0d38ddbbe4c7e7b695c6dd1fe3917751eb27cda5b0901bf917edd714f5c\",\"unit\":\"a/λ\"}",
       "valid": false,
       "rejected_by": "schema"
+    },
+    {
+      "name": "record that extends a baseline",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:7e8af967c0b54484ff794ecdf5941f976c7de9fefcdcad9f1ce2d640baa6b458\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:7e8af967c0b54484ff794ecdf5941f976c7de9fefcdcad9f1ce2d640baa6b458\"}"
+    },
+    {
+      "name": "record of the first added inputs",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":null,\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:ce807c16e94ee59cda1937c321bee71b34a7087c7726f5f23bece83d29e5922a\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":null,\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:ce807c16e94ee59cda1937c321bee71b34a7087c7726f5f23bece83d29e5922a\"}"
+    },
+    {
+      "name": "record with approval and extends",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"approval\":\"p-2\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:4d7a0504e11d272e4d0388d4fe7870afb1f36abfcb19da8f78b69bc7506edc3d\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "record with approval and null extends",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"approval\":\"p-2\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":null,\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:66eed7d9cf6646a284445cf7b8700ba8ebf58f2ea05565db7a8fdf797ca0eb79\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "record extending a non-digest",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":\"sha256:2\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:1750e6574cbedd58bd57166c1f1d7fb6c3a4b90f2ff3a26a9d6b2dbd8d561e53\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "record that extends a baseline without added",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:862eb139620d886562959e307f210bed225d3a4772f0a7ee178b2fbbfa9cadaf\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "record of first added inputs without added",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":null,\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:787d40d56c046a2da5ed90d4417f6d3b7800a907ffba90f126752479b9f06bb5\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "record with nothing added",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[],\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:596fa0998dc28e354bfd6d01d0697d9306830c197d88191c159c942ade2661e7\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "record adding a scenario twice",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:db75870aad1560e0e795b4d442b4790f31e1c61a2ad5651af84c532f3496837e\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "record adding a non-digest",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"a\"],\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:7d4f8c1ded7f59332bd81771f7a8538a56e847368faba916fb8070c700beb066\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "record with added and no extends",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:ad613d9dbc0ec80b2880ea5a76c563f391a1080ef17508d242efdc106132d282\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs proposal",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:20345c13aa56b8cf2860e5d16afd6dd4a56df95b7d7b48ce2a9f0f982a6f1994\",\"unit\":\"a\"}",
+      "valid": true,
+      "canonical": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:20345c13aa56b8cf2860e5d16afd6dd4a56df95b7d7b48ce2a9f0f982a6f1994\",\"unit\":\"a\"}"
+    },
+    {
+      "name": "remove-inputs without scenario_ids",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"seq\":2,\"sig\":\"hmac-sha256:60163e78319d5bb7e488537e893f375a5abc8cda907a864afcd1ebcb546f9a35\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with no scenario ids",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"scenario_ids\":[],\"seq\":2,\"sig\":\"hmac-sha256:5802717975cb3221287d03f2dc439a6c0bc4229524c016e23f390b4d0f4ca20b\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with unsorted scenario ids",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"scenario_ids\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"seq\":2,\"sig\":\"hmac-sha256:414c1161aac356d0f08cce5c39fecdba4ed0b64f251858e33a8f2af73e58185f\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "reader"
+    },
+    {
+      "name": "remove-inputs with a repeated scenario id",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"seq\":2,\"sig\":\"hmac-sha256:1025966056ba9a5b33970cba05d9b5f07c0c268c28001510bc553d27d2e1ddaf\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with a non-digest scenario id",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"scenario_ids\":[\"a\"],\"seq\":2,\"sig\":\"hmac-sha256:22e47aa2603155dad06516e0433d7aa4384c958722b3de06d645524c1eafe911\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs without root",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:1ede22303a8c74cb2e957c38d7a41f81d26d2f90c1bee7092ee53c3d23072f1b\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with root zero",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":0,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:3581ba0526d33c5a79c5670daec032538a71e7699708876c955fb42d9d87c4e3\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with null root",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":null,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:c20b96b009a1b2af07412d21dc1bda6ed6d0d79af9136b35be6d81df9acac541\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with a candidate digest",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"candidate_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:d7fff9ed9f82fb36484fe254003f17395fbd4401ecdc204799a6ed97254d5d3f\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with replaces",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"replaces\":null,\"root\":2,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:c42f9a44426b83d9f074b9fea064f3a64e05d7dda06af7493182565c79452f1f\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with a contract digest",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"contract_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:08f3819308d4b8a3ea5c55f5a04efb399b54cfd4a7ae73861284a4fe609b2716\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with a policy digest",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"policy_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":2,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:8e14ccfd1d7fca33b10de2e29d41ea20a144ad34681ded2d7f89c4fce1a7fb8d\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "re-record with scenario_ids",
+      "format": "log",
+      "input": "{\"action\":\"re-record\",\"at\":\"2026-12-04T10:11:12Z\",\"candidate_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"r\",\"replaces\":null,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"seq\":2,\"sig\":\"hmac-sha256:d1470dbbdf8da00f44dd0c13763b2c2f29cf55e04f76799dd8a49e7804975f09\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "re-record with root",
+      "format": "log",
+      "input": "{\"action\":\"re-record\",\"at\":\"2026-12-04T10:11:12Z\",\"candidate_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"r\",\"replaces\":null,\"root\":2,\"seq\":2,\"sig\":\"hmac-sha256:b229ddcfc97a6c49ac0f271f3bd5963e8894eb30f3578ac4e5680f99172753a3\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "set-contract with scenario_ids",
+      "format": "log",
+      "input": "{\"action\":\"set-contract\",\"at\":\"2026-12-04T10:11:12Z\",\"contract_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"prior_contract_digest\":null,\"reason\":\"r\",\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"seq\":2,\"sig\":\"hmac-sha256:e40c309fa89ebc4b377b333bb2a1a0359e67112abb9f174b430da7fe0dbbf495\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "set-contract with root",
+      "format": "log",
+      "input": "{\"action\":\"set-contract\",\"at\":\"2026-12-04T10:11:12Z\",\"contract_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"prior_contract_digest\":null,\"reason\":\"r\",\"root\":2,\"seq\":2,\"sig\":\"hmac-sha256:7d15c0ed2a6fd406912c049e3d5cd8ebcada2d9478f8c7f680e7fad021c23886\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "set-policy with scenario_ids",
+      "format": "log",
+      "input": "{\"action\":\"set-policy\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"policy_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"prior_policy_digest\":null,\"reason\":\"r\",\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"seq\":2,\"sig\":\"hmac-sha256:38605020651c25ee9fa12c9bd1148d754d362aee010df2a71cbecb64149555fe\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "set-policy with root",
+      "format": "log",
+      "input": "{\"action\":\"set-policy\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"policy_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"prior_policy_digest\":null,\"reason\":\"r\",\"root\":2,\"seq\":2,\"sig\":\"hmac-sha256:4f8b9db0970983116cb521973a8e1a2548253cb3312f2b780e2f356d8f5589f2\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
+    },
+    {
+      "name": "remove-inputs with an unsafe root",
+      "format": "log",
+      "input": "{\"action\":\"remove-inputs\",\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"propose\",\"id\":\"p-3\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"reason\":\"Wrong input\",\"root\":9007199254740992,\"scenario_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"seq\":2,\"sig\":\"hmac-sha256:bd86b64795a9e0f522afbf89bd7fa9936e36689b3d311cfd663cb63a145a7515\",\"unit\":\"a\"}",
+      "valid": false,
+      "rejected_by": "schema"
     }
   ],
   "hmac": [

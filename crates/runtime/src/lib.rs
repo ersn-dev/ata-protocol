@@ -12,14 +12,14 @@
 use std::path::{Path, PathBuf};
 
 use ata_host::{Tool, ToolSession, copy_scan};
-use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error};
+use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error, sanitize_recording_error};
 use ata_types::{
     api::{
-        AgentGateResponse, AgentKernelApi, AgentPendingUnit, AgentProposalSummary,
-        AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode,
-        FilesResponse, GateEnvironment, GateResponse, KernelApi, ProposeContractRequest,
-        ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse, StatusRequest,
-        UnitRequest, UserDecisionApi,
+        AddInputsRequest, AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentKernelApi,
+        AgentPendingUnit, AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState,
+        ApiError, DiscoverResponse, ErrorCode, FilesResponse, GateEnvironment, GateResponse,
+        KernelApi, ProposeContractRequest, ProposeRemovalRequest, ProposeResponse, RecordRequest,
+        RecordResponse, ReproduceResponse, StatusRequest, UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
     confidence::{ConfidenceRequest, ConfidenceResponse},
@@ -37,10 +37,12 @@ pub const AUTHORITY_ENV: &str = "ATA_AUTHORITY_DIR";
 /// them as its `instructions`; `docs/agents.md` repeats them verbatim.
 pub const AGENT_RULES: &str = "\
 - Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
-- Write only in the target workspace. Never edit `.ata/` or the tool's files.
+- Write only in the target workspace, except to restore a changed original. Never edit `.ata/` or the tool's files.
 - Loop: edit the target, call `ata_compare` until no differences remain, then call `ata_gate`. A unit is done only when `ata_gate` passes.
+- Add inputs at any time with `ata_add_inputs`; no approval is needed. To remove one, submit `ata_propose_removal` and keep working.
+- If the original changed, restore it; the gate cannot pass and no inputs can be added until then. If the change is wanted, `ata_record` stages it for the user; keep working.
 - If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`); only the user approves it.
-- If any tool reports `requires_human: true` (for example a pending proposal, exhausted sealed pool, `copy_scan` match, stale original revision, or recovery), stop and ask the user to run the suggested `next_command`.
+- If any tool reports `requires_human: true` (for example a pending contract or policy proposal, exhausted sealed pool, `copy_scan` match, or recovery), stop and ask the user to run the suggested `next_command`. A pending removal or a changed original is no reason to stop.
 - Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
 ";
 
@@ -172,11 +174,25 @@ impl Runtime {
     }
 
     /// Record baselines for the requested (or all supported) units, auto-running `discover` once
-    /// when no units have been discovered yet, and best-effort auto-sealing newly recorded units.
+    /// when no units have been discovered yet, and best-effort auto-sealing units whose recording
+    /// set a new root.
     pub fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
         Ok(self
             .record_with_options(request, RecordOptions::default())?
             .response)
+    }
+
+    /// Add inputs to recorded or empty units without approval. Seals nothing.
+    pub fn add_inputs(&mut self, request: AddInputsRequest) -> Result<AddInputsResponse, ApiError> {
+        self.kernel.add_inputs(request)
+    }
+
+    /// Ask the user to remove recorded inputs; they count until approval.
+    pub fn propose_removal(
+        &mut self,
+        request: ProposeRemovalRequest,
+    ) -> Result<ProposeResponse, ApiError> {
+        self.kernel.propose_removal(request)
     }
 
     /// List the original files associated with a discovered unit.
@@ -380,7 +396,10 @@ impl AgentKernelApi for AgentRuntime {
     }
 
     fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError> {
-        let response = self.runtime.record(request).map_err(sanitize_agent_error)?;
+        let response = self
+            .runtime
+            .record(request)
+            .map_err(sanitize_recording_error)?;
         Ok(AgentRecordResponse {
             recorded: response
                 .recorded
@@ -393,8 +412,45 @@ impl AgentKernelApi for AgentRuntime {
                 .map(|entry| AgentPendingUnit {
                     unit: entry.unit,
                     proposal: entry.proposal,
+                    reason: entry.reason,
                 })
                 .collect(),
+            unchanged: response.unchanged,
+            without_inputs: response.without_inputs,
+        })
+    }
+
+    fn agent_add_inputs(
+        &mut self,
+        request: AddInputsRequest,
+    ) -> Result<Vec<AgentAddedInputs>, ApiError> {
+        let response = self
+            .runtime
+            .add_inputs(request)
+            .map_err(sanitize_recording_error)?;
+        Ok(response
+            .units
+            .into_iter()
+            .map(|entry| AgentAddedInputs {
+                unit: entry.unit,
+                added: entry.added,
+                known: entry.known,
+            })
+            .collect())
+    }
+
+    fn agent_propose_removal(
+        &mut self,
+        request: ProposeRemovalRequest,
+    ) -> Result<AgentProposalSummary, ApiError> {
+        let proposal = self
+            .runtime
+            .propose_removal(request)
+            .map_err(sanitize_recording_error)?
+            .proposal;
+        Ok(AgentProposalSummary {
+            id: proposal.id,
+            action: proposal.action,
         })
     }
 

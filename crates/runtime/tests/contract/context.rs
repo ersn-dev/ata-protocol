@@ -350,7 +350,7 @@ fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
         })
         .unwrap()
         .proposal;
-    let contract_digest = proposal.artifact().to_owned();
+    let contract_digest = proposal.artifact().unwrap().to_owned();
     let reviewed = runtime
         .api()
         .proposal(ProposalRequest {

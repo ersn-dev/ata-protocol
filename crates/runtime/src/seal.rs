@@ -36,7 +36,8 @@ pub const DEFAULT_SEAL_BUDGET: Duration = Duration::from_secs(30);
 /// Options controlling baseline recording and automatic sealing on [`Runtime::record_with_options`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordOptions {
-    /// Target number of fuzzed scenarios to auto-seal per newly recorded unit (`0` skips sealing).
+    /// Target number of fuzzed scenarios to auto-seal per unit whose recording set a new root
+    /// (`0` skips sealing). An addition never seals.
     pub seal_count: usize,
     /// Per-unit time budget for automatic sealing.
     pub seal_budget: Duration,
@@ -59,7 +60,7 @@ pub struct RecordRun {
     pub auto_discovered: Option<usize>,
     /// Kernel record response.
     pub response: RecordResponse,
-    /// Best-effort auto-sealing outcome for each newly recorded unit, in recording order.
+    /// Best-effort auto-sealing outcome for each unit with a new root, in recording order.
     pub seals: Vec<(String, Result<SealUnitReport, ApiError>)>,
 }
 
@@ -90,14 +91,15 @@ impl Runtime {
         };
         let response = self.kernel.record(request)?;
         let mut seals = Vec::new();
-        if options.seal_count > 0 && !response.recorded.is_empty() {
+        if options.seal_count > 0 {
             // When bound to the agent channel, use a local non-agent kernel for automatic sealing
             // so direct agent-channel `seal`/`seal_info` calls stay blocked.
             let mut local_seal_kernel = self.agent_channel.then(|| {
                 let store = store_for(self.root.clone(), &self.config);
                 kernel_for_tool(store, &self.root, &self.workspace, &self.tool)
             });
-            for entry in &response.recorded {
+            // An addition keeps the root, and with it the unit's sealed pool.
+            for entry in response.recorded.iter().filter(|e| e.added.is_none()) {
                 let seal_kernel = local_seal_kernel.as_mut().unwrap_or(&mut self.kernel);
                 let result = Self::seal_unit_with_kernel(
                     seal_kernel,

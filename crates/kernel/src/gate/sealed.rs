@@ -10,6 +10,7 @@ use ata_types::json::{
 use ata_types::scenario::Scenario;
 use ata_types::state::StoreTransaction;
 
+use crate::context::Baseline;
 use crate::error;
 
 fn sample_index(tx: &dyn StoreTransaction, bound: usize) -> Result<usize, ApiError> {
@@ -49,8 +50,8 @@ fn sample_hidden(
     Ok(pool)
 }
 
-/// Distinct eligible scenario ids in canonical order.
-pub(crate) fn eligible_ids(scenarios: &[Scenario]) -> Vec<String> {
+/// Distinct scenario ids in canonical order.
+pub(super) fn distinct_ids(scenarios: &[Scenario]) -> Vec<String> {
     scenarios
         .iter()
         .map(|scenario| scenario.scenario_id.clone())
@@ -62,24 +63,29 @@ pub(crate) fn eligible_ids(scenarios: &[Scenario]) -> Vec<String> {
 /// Kernel-private key and binding of the hidden partition for one set of bound inputs.
 ///
 /// The partition is drawn once per binding and reused by every later gate and agent view,
-/// so repeated gating cannot expose a different visible complement each time.
+/// so neither repeated gating nor added inputs can expose a different visible complement.
 fn partition_binding(
     unit: &str,
     policy: Option<&str>,
     contract: Option<&str>,
-    baseline: Option<&str>,
-    eligible_ids: &[String],
+    baseline: Option<&Baseline>,
 ) -> (String, Json) {
+    let eligible_ids = eligible_ids(baseline);
     let eligible = digest(canonical_json(&json!(eligible_ids)).expect("ids are canonicalizable"));
     let binding = json!({
         "unit": unit,
         "policy": policy,
         "contract": contract,
-        "baseline": baseline,
+        "root": baseline.map(|baseline| baseline.root),
         "eligible": eligible,
     });
     let key = digest(canonical_json(&binding).expect("binding is canonicalizable"));
     (format!("hidden-{}", &key[7..]), binding)
+}
+
+/// The scenarios a partition may hide; none without a baseline.
+pub(super) fn eligible_ids(baseline: Option<&Baseline>) -> &[String] {
+    baseline.map_or(&[], |baseline| &baseline.eligible)
 }
 
 /// The persisted partition for this binding, if one was drawn; a malformed record is a state
@@ -89,12 +95,11 @@ pub(crate) fn persisted_partition(
     unit: &str,
     policy: Option<&str>,
     contract: Option<&str>,
-    baseline: Option<&str>,
-    eligible_ids: &[String],
+    baseline: Option<&Baseline>,
     k: u64,
 ) -> Result<Option<BTreeSet<String>>, ApiError> {
-    let (key, binding) = partition_binding(unit, policy, contract, baseline, eligible_ids);
-    read_partition(tx, key, &binding, eligible_ids, k)
+    let (key, binding) = partition_binding(unit, policy, contract, baseline);
+    read_partition(tx, key, &binding, eligible_ids(baseline), k)
 }
 
 fn read_partition(
@@ -146,11 +151,11 @@ pub(super) fn hidden_partition(
     unit: &str,
     policy: Option<&str>,
     contract: Option<&str>,
-    baseline: Option<&str>,
-    eligible_ids: &[String],
+    baseline: Option<&Baseline>,
     k: u64,
 ) -> Result<BTreeSet<String>, ApiError> {
-    let (key, binding) = partition_binding(unit, policy, contract, baseline, eligible_ids);
+    let (key, binding) = partition_binding(unit, policy, contract, baseline);
+    let eligible_ids = eligible_ids(baseline);
     if let Some(ids) = read_partition(tx, key.clone(), &binding, eligible_ids, k)? {
         return Ok(ids);
     }

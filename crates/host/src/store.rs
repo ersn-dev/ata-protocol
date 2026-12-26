@@ -243,20 +243,7 @@ impl StoreTransaction for Transaction {
         Ok(())
     }
 
-    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
-        let snapshot = self.take_snapshot()?;
-        if !snapshot.trusted {
-            return Err(error(
-                ErrorCode::UnauthenticatedHistory,
-                "local history must be recovered before committing",
-            ));
-        }
-        if matches!(event, Event::Recover(_)) {
-            return Err(error(
-                ErrorCode::InvalidRequest,
-                "recovery must use the enrolled checkpoint",
-            ));
-        }
+    fn store_objects(&mut self, objects: Vec<StagedObject>) -> Result<(), ApiError> {
         for object in &objects {
             let valid_digest = object.digest.strip_prefix("sha256:").is_some_and(|hex| {
                 hex.len() == 64
@@ -271,24 +258,42 @@ impl StoreTransaction for Transaction {
                 ));
             }
         }
+        if objects.is_empty() {
+            return Ok(());
+        }
+        for object in objects {
+            self.publish_object(object.digest, &object.bytes)?;
+        }
+        // A prior attempt may have stopped after creating the objects directory or
+        // renaming an object, but before syncing the corresponding parent.
+        sync_dir(&self.dir.join("objects"))?;
+        sync_dir(&self.dir)?;
+        #[cfg(test)]
+        self.checkpoint(Boundary::ObjectDirectorySynced)?;
+        Ok(())
+    }
+
+    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
+        let snapshot = self.take_snapshot()?;
+        if !snapshot.trusted {
+            return Err(error(
+                ErrorCode::UnauthenticatedHistory,
+                "local history must be recovered before committing",
+            ));
+        }
+        if matches!(event, Event::Recover(_)) {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "recovery must use the enrolled checkpoint",
+            ));
+        }
         let key = read_key(&snapshot.local.key)?.ok_or_else(|| {
             error(
                 ErrorCode::UnauthenticatedHistory,
                 "local signing key disappeared",
             )
         })?;
-        let has_objects = !objects.is_empty();
-        for object in objects {
-            self.publish_object(object.digest, &object.bytes)?;
-        }
-        if has_objects {
-            // A prior attempt may have stopped after creating the objects directory or
-            // renaming an object, but before syncing the corresponding parent.
-            sync_dir(&self.dir.join("objects"))?;
-            sync_dir(&self.dir)?;
-            #[cfg(test)]
-            self.checkpoint(Boundary::ObjectDirectorySynced)?;
-        }
+        self.store_objects(objects)?;
         self.append(event, snapshot, &key)
     }
 
@@ -1078,6 +1083,8 @@ mod tests {
                     source: None,
                     baseline_digest: digest(text),
                     approval: None,
+                    extends: None,
+                    added: None,
                 })
                 .collect(),
         })

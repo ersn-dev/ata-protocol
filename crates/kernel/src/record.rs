@@ -1,0 +1,932 @@
+//! Recording flow: first baselines, added inputs, staged replacements and approved removals
+//! (state-and-trust §5).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ata_types::api::*;
+use ata_types::baseline::BaselineSet;
+use ata_types::compare::{CompareRequest, Status};
+use ata_types::contract::Contract;
+use ata_types::json::digest;
+use ata_types::scenario::{ExecutionReply, Scenario};
+use ata_types::sides::{DiscoveredUnit, prerequisite_drift};
+use ata_types::state::{Action, Event, Proposal, RecordEntry, RecordEvent, StagedObject};
+
+use crate::context::{Baseline, Context, Remains, readable};
+use crate::ledger::staged_object;
+use crate::plan::{baseline_plan, subset, without};
+use crate::reproduce::OriginalRun;
+use crate::{Kernel, error, invalid, side_failure, unknown};
+
+/// Why a baseline is stale while its unit's pool holds inputs nobody recorded.
+pub(crate) const UNRECORDED_INPUTS: &str = "stale baseline: the scenario pool has inputs that are not recorded; record the unit to add them";
+
+/// What recording one unit comes to.
+enum Recorded {
+    WithoutInputs,
+    Unchanged,
+    /// A publication that needs no further decision.
+    Publish {
+        entry: RecordEntry,
+        /// The set, unless its proposal already stored it.
+        object: Option<StagedObject>,
+        added: Option<u64>,
+    },
+    Stage(Replacement),
+}
+
+/// A candidate that needs the user's approval.
+struct Replacement {
+    candidate: BaselineSet,
+    replaces: Option<u64>,
+    /// Which condition for keeping the active baseline failed.
+    reason: String,
+    /// How to settle it.
+    advice: &'static str,
+}
+
+impl Kernel {
+    pub(super) fn record_in(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        let units = match request.units {
+            None => ctx
+                .units(true)
+                .into_iter()
+                .filter(|unit| self.unsupported_reason(&ctx.session, unit).is_none())
+                .collect(),
+            Some(requested) => self.select_units(&ctx, requested)?,
+        };
+        self.require_agent_work(&ctx, |pending| units.iter().any(|unit| unit.id == pending))?;
+        for unit in &units {
+            self.complete_removal(&mut ctx, &unit.id)?;
+        }
+        let recordings = units
+            .iter()
+            .map(|unit| self.record_unit(&mut ctx, unit))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut response = RecordResponse {
+            recorded: Vec::new(),
+            pending: Vec::new(),
+            unchanged: Vec::new(),
+            without_inputs: Vec::new(),
+        };
+        let mut entries = Vec::new();
+        let mut objects = Vec::new();
+        for (unit, recording) in units.into_iter().zip(recordings) {
+            match recording {
+                Recorded::WithoutInputs => response.without_inputs.push(unit.id),
+                Recorded::Unchanged => response.unchanged.push(unit.id),
+                Recorded::Publish {
+                    entry,
+                    object,
+                    added,
+                } => {
+                    response.recorded.push(RecordedUnit {
+                        unit: unit.id,
+                        baseline_digest: entry.baseline_digest.clone(),
+                        added,
+                    });
+                    entries.push(entry);
+                    objects.extend(object);
+                }
+                Recorded::Stage(replacement) => {
+                    let pending = self.stage_replacement(&mut ctx, unit.id, replacement)?;
+                    response.pending.push(pending);
+                }
+            }
+        }
+        self.publish(&mut ctx, entries, objects)?;
+        Ok(response)
+    }
+
+    pub(super) fn add_inputs_in(
+        &mut self,
+        request: AddInputsRequest,
+    ) -> Result<AddInputsResponse, ApiError> {
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        let (ids, inputs): (Vec<_>, Vec<_>) = request
+            .units
+            .into_iter()
+            .map(|unit| (unit.unit, unit.scenarios))
+            .unzip();
+        let units = self.select_units(&ctx, ids)?;
+        for unit in &units {
+            self.complete_removal(&mut ctx, &unit.id)?;
+        }
+        let mut response = AddInputsResponse { units: Vec::new() };
+        let mut entries = Vec::new();
+        let mut objects = Vec::new();
+        for (unit, inputs) in units.iter().zip(inputs) {
+            let (added, publication) = self.add_unit_inputs(&ctx, unit, inputs)?;
+            response.units.push(added);
+            if let Some((entry, object)) = publication {
+                entries.push(entry);
+                objects.push(object);
+            }
+        }
+        self.publish(&mut ctx, entries, objects)?;
+        Ok(response)
+    }
+
+    pub(super) fn propose_removal_in(
+        &mut self,
+        request: ProposeRemovalRequest,
+    ) -> Result<ProposeResponse, ApiError> {
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        let discovered = ctx.unit(&request.unit)?;
+        self.require_supported(&ctx.session, &discovered)?;
+        self.complete_removal(&mut ctx, &request.unit)?;
+        let baseline = ctx.baseline(&request.unit)?;
+        let ids: BTreeSet<String> = request.scenario_ids.into_iter().collect();
+        if ids.is_empty() {
+            return Err(refusal(&request.unit, "the request names no input"));
+        }
+        for id in &ids {
+            if !baseline.set.scenarios.iter().any(|s| s.scenario_id == *id) {
+                return Err(refusal(
+                    &request.unit,
+                    if baseline.knows(id) {
+                        format!(
+                            "input {id} was revealed by a gate and cannot be removed; propose a contract rule for it instead"
+                        )
+                    } else {
+                        format!("input {id} is not recorded")
+                    },
+                ));
+            }
+        }
+        let ids: Vec<String> = ids.into_iter().collect();
+        if without(&baseline.set, &ids).is_none() {
+            return Err(refusal(
+                &request.unit,
+                "a removal must leave at least one recorded input",
+            ));
+        }
+        let proposal = Proposal {
+            id: ctx.ledger.next_id(),
+            at: self.clock.now(),
+            unit: request.unit,
+            action: Action::RemoveInputs,
+            candidate_digest: None,
+            replaces: None,
+            scenario_ids: Some(ids),
+            root: Some(baseline.root),
+            contract_digest: None,
+            prior_contract_digest: None,
+            policy_digest: None,
+            prior_policy_digest: None,
+            reason: request.reason,
+        };
+        ctx.tx
+            .commit(Event::Propose(proposal.clone()), Vec::new())?;
+        Ok(ProposeResponse { proposal })
+    }
+
+    /// Publish the unit's approved removal that has no `record` event yet. `decide` appends
+    /// both events; when it was interrupted between them, the next command that writes to the
+    /// unit starts here.
+    pub(super) fn complete_removal(&self, ctx: &mut Context, unit: &str) -> Result<(), ApiError> {
+        let Some(approved) = ctx.ledger.approved(unit, Action::RemoveInputs).next() else {
+            return Ok(());
+        };
+        if ctx.damaged_baseline(unit)?.is_some() {
+            // Only a replacement can follow; `record_over_damage` leaves these inputs out.
+            return Ok(());
+        }
+        let approval = approved.id.clone();
+        let ids = approved
+            .scenario_ids
+            .as_deref()
+            .expect("a removal lists inputs");
+        let kept = without(&ctx.baseline(unit)?.set, ids)
+            .ok_or_else(|| invalid("an approved removal does not fit the active baseline"))?;
+        let (entry, object) = publication(&kept, Some(approval));
+        self.publish(ctx, vec![entry], vec![object])?;
+        ctx.refresh()
+    }
+
+    /// Inputs of the unit's pool that a recording would add: neither recorded, revealed,
+    /// removed, nor new requirements of the active contract (state-and-trust §5.3).
+    pub(super) fn new_pool_inputs(
+        &mut self,
+        unit: &str,
+        contract: &Contract,
+        baseline: Option<&Baseline>,
+    ) -> Result<Vec<Scenario>, ApiError> {
+        let mut inputs = self
+            .original
+            .pool(unit.to_owned())
+            .map_err(|err| side_failure("original.pool", err))?;
+        inputs.retain(|input| {
+            let id = &input.scenario_id;
+            !contract.scenarios.iter().any(|s| s.scenario_id == *id)
+                && baseline.is_none_or(|baseline| !baseline.knows(id) && !baseline.removed(id))
+        });
+        Ok(inputs)
+    }
+
+    /// Whether the unit's pool holds inputs that make its active baseline stale.
+    pub(super) fn has_unrecorded_inputs(
+        &mut self,
+        ctx: &Context,
+        baseline: &Baseline,
+    ) -> Result<bool, ApiError> {
+        let unit = &baseline.set.unit;
+        let (contract, _, _) = ctx.active_contract(unit, None, Vec::new())?;
+        Ok(!self
+            .new_pool_inputs(unit, &contract, Some(baseline))?
+            .is_empty())
+    }
+
+    /// The supported units with these distinct ids, in request order.
+    fn select_units(
+        &self,
+        ctx: &Context,
+        requested: Vec<String>,
+    ) -> Result<Vec<DiscoveredUnit>, ApiError> {
+        let known = ctx.units(true);
+        let mut selected: Vec<DiscoveredUnit> = Vec::with_capacity(requested.len());
+        for id in requested {
+            if selected.iter().any(|unit| unit.id == id) {
+                return Err(error(
+                    ErrorCode::InvalidRequest,
+                    format!("duplicate requested unit {id:?}"),
+                ));
+            }
+            let unit = known
+                .iter()
+                .find(|unit| unit.id == id)
+                .ok_or_else(|| unknown(&id))?;
+            self.require_supported(&ctx.session, unit)?;
+            selected.push(unit.clone());
+        }
+        Ok(selected)
+    }
+
+    /// Append one `record` event for all entries; nothing for none.
+    fn publish(
+        &self,
+        ctx: &mut Context,
+        entries: Vec<RecordEntry>,
+        objects: Vec<StagedObject>,
+    ) -> Result<(), ApiError> {
+        if !entries.is_empty() {
+            let event = RecordEvent {
+                at: self.clock.now(),
+                baselines: entries,
+            };
+            ctx.tx.commit(Event::Record(event), objects)?;
+        }
+        Ok(())
+    }
+
+    fn stage_replacement(
+        &self,
+        ctx: &mut Context,
+        unit: String,
+        replacement: Replacement,
+    ) -> Result<PendingUnit, ApiError> {
+        let object = staged(&replacement.candidate);
+        let candidate_digest = object.digest.clone();
+        // A pending proposal whose candidate is lost can be neither reviewed nor decided.
+        let reviewable = readable(ctx.baseline_set(&candidate_digest))?.is_some();
+        let proposal = match ctx.ledger.pending_rerecord(&unit, &candidate_digest) {
+            Some(pending) if reviewable => pending.id.clone(),
+            _ => {
+                let id = ctx.ledger.next_id();
+                let proposal = Proposal {
+                    id: id.clone(),
+                    at: self.clock.now(),
+                    unit: unit.clone(),
+                    action: Action::ReRecord,
+                    candidate_digest: Some(candidate_digest.clone()),
+                    replaces: Some(replacement.replaces),
+                    scenario_ids: None,
+                    root: None,
+                    contract_digest: None,
+                    prior_contract_digest: None,
+                    policy_digest: None,
+                    prior_policy_digest: None,
+                    reason: replacement.reason.clone(),
+                };
+                ctx.tx.commit(Event::Propose(proposal), vec![object])?;
+                ctx.refresh()?;
+                id
+            }
+        };
+        Ok(PendingUnit {
+            unit,
+            proposal,
+            candidate_digest,
+            reason: format!("{}; {}", replacement.reason, replacement.advice),
+        })
+    }
+
+    fn record_unit(
+        &mut self,
+        ctx: &mut Context,
+        unit: &DiscoveredUnit,
+    ) -> Result<Recorded, ApiError> {
+        if let Some(approved) = self.approved_candidate(ctx, unit)? {
+            return Ok(Recorded::Publish {
+                entry: RecordEntry {
+                    unit: unit.id.clone(),
+                    source: Some(unit.source.clone()),
+                    baseline_digest: staged_object(approved).to_owned(),
+                    approval: Some(approved.id.clone()),
+                    extends: None,
+                    added: None,
+                },
+                object: None,
+                added: None,
+            });
+        }
+        let (contract, _, _) = self.contract_in_force(ctx, unit)?;
+        if let Some(remains) = ctx.damaged_baseline(&unit.id)? {
+            let lost = remains.set.is_none().then(|| remains.digest.clone());
+            let replacement = self.record_over_damage(ctx, unit, remains, &contract)?;
+            let object = staged(&replacement.candidate);
+            if lost.as_ref() == Some(&object.digest) {
+                // The original gave back the exact set that was lost, so nothing changes.
+                ctx.tx.store_objects(vec![object])?;
+                return self.record_unit(ctx, unit);
+            }
+            return Ok(Recorded::Stage(replacement));
+        }
+        let active = ctx.active_baseline(&unit.id)?;
+        let new = self.new_pool_inputs(&unit.id, &contract, active.as_ref())?;
+        let new = canonical_pool(unit, new)?;
+        refuse_requirements(ctx, unit, &new, &contract)?;
+        let Some(active) = active else {
+            if new.is_empty() {
+                return Ok(Recorded::WithoutInputs);
+            }
+            let set = self.record_new(unit, new, &contract)?.set;
+            return Ok(if ctx.history.recovery.is_some() {
+                Recorded::Stage(Replacement {
+                    candidate: set,
+                    replaces: None,
+                    reason: "first baseline publication in this unit after recovery".into(),
+                    advice: "it needs the user's approval",
+                })
+            } else {
+                let (entry, object) = publication(&set, None);
+                Recorded::Publish {
+                    entry,
+                    object: Some(object),
+                    added: None,
+                }
+            });
+        };
+        let mut scenarios = active.set.scenarios.clone();
+        scenarios.extend(new.iter().cloned());
+        let named = scenario_ids(&new);
+        self.require_supported_inputs(unit, &scenarios, &named)?;
+        let first = self.run_unchanged(unit, scenarios.clone(), &named)?;
+        let changes = self.changes(unit, &active.set, &first, &contract);
+        if !changes.is_empty() {
+            let second = self.run_unchanged(unit, scenarios, &named)?;
+            self.require_stable(unit, &first.set, &second.set, &contract, &named)?;
+            return Ok(Recorded::Stage(Replacement {
+                candidate: first.set,
+                replaces: Some(active.seq),
+                reason: changes.join("; "),
+                advice: "restoring the original settles this without a decision, and until the user approves the change the recorded baseline stays in force",
+            }));
+        }
+        if new.is_empty() {
+            return Ok(Recorded::Unchanged);
+        }
+        let added = new.len() as u64;
+        let recorded = subset(&first.set, |id| !active.knows(id));
+        let second = self.run_unchanged(unit, new, &named)?;
+        self.require_stable(unit, &recorded, &second.set, &contract, &named)?;
+        let (entry, object) = extension(active, recorded)?;
+        Ok(Recorded::Publish {
+            entry,
+            object: Some(object),
+            added: Some(added),
+        })
+    }
+
+    /// Stage a replacement for a baseline that cannot be read in full: its inputs, as far as
+    /// they can be read, and those of the pool.
+    fn record_over_damage(
+        &mut self,
+        ctx: &Context,
+        unit: &DiscoveredUnit,
+        remains: Remains,
+        contract: &Contract,
+    ) -> Result<Replacement, ApiError> {
+        let removed = ctx.ledger.active(&unit.id).map(|active| &active.removed);
+        let removing: Vec<&String> = ctx
+            .ledger
+            .approved(&unit.id, Action::RemoveInputs)
+            .flat_map(|approved| approved.scenario_ids.iter().flatten())
+            .collect();
+        let set_known = remains.set.is_some();
+        let former = remains.set.clone().or(remains.root_set);
+        let mut scenarios = remains.set.map_or_else(Vec::new, |set| set.scenarios);
+        scenarios.retain(|scenario| !removing.contains(&&scenario.scenario_id));
+        let mut new = self.new_pool_inputs(&unit.id, contract, None)?;
+        new.retain(|input| {
+            let id = &input.scenario_id;
+            !removing.contains(&id)
+                && !removed.is_some_and(|removed| removed.contains(id))
+                && !scenarios.iter().any(|s| s.scenario_id == *id)
+                && !remains
+                    .revealed
+                    .iter()
+                    .any(|entry| entry.scenario.scenario_id == *id)
+        });
+        let mut new = canonical_pool(unit, new)?;
+        refuse_requirements(ctx, unit, &new, contract)?;
+        // Without the set, any pool input can be a recorded one, and so a hidden one.
+        let named = if set_known {
+            scenario_ids(&new)
+        } else {
+            BTreeSet::new()
+        };
+        scenarios.append(&mut new);
+        if scenarios.is_empty() {
+            return Err(refusal(
+                &unit.id,
+                "its recorded baseline cannot be read and its scenario pool has no inputs; put the inputs in the pool file, then run `record`",
+            ));
+        }
+        self.require_supported_inputs(unit, &scenarios, &named)?;
+        let first = self.run_unchanged(unit, scenarios.clone(), &named)?;
+        let second = self.run_unchanged(unit, scenarios, &named)?;
+        self.require_stable(unit, &first.set, &second.set, contract, &named)?;
+        let mut reason =
+            "the recorded baseline cannot be read, because part of it is missing or damaged"
+                .to_owned();
+        let changes = match &former {
+            Some(former) => {
+                let rerun = scenario_ids(&first.set.scenarios);
+                let former = subset(former, |id| rerun.contains(id));
+                self.changes(unit, &former, &first, contract)
+            }
+            None => vec!["whether the original changed as well cannot be told".into()],
+        };
+        for change in &changes {
+            reason.push_str("; ");
+            reason.push_str(change);
+        }
+        Ok(Replacement {
+            candidate: first.set,
+            replaces: Some(remains.seq),
+            reason,
+            advice: if changes.is_empty() {
+                "restoring the lost files settles this without a decision, and until then or until the user approves the replacement no gate can pass"
+            } else {
+                "restoring the lost files settles the damage and restoring the original settles a change of it, both without a decision, and until then or until the user approves the replacement no gate can pass"
+            },
+        })
+    }
+
+    fn add_unit_inputs(
+        &mut self,
+        ctx: &Context,
+        unit: &DiscoveredUnit,
+        inputs: Vec<Scenario>,
+    ) -> Result<(AddedInputs, Option<(RecordEntry, StagedObject)>), ApiError> {
+        let refuse = |reason: &str| refusal(&unit.id, reason);
+        if inputs.is_empty() {
+            return Err(refuse("the request names no input"));
+        }
+        let requested = inputs.len();
+        let active = ctx.active_baseline(&unit.id)?;
+        let mut distinct = BTreeSet::new();
+        let mut new = canonical(inputs).map_err(|reason| refuse(&reason))?;
+        new.retain(|input| {
+            active
+                .as_ref()
+                .is_none_or(|active| !active.knows(&input.scenario_id))
+                && distinct.insert(input.scenario_id.clone())
+        });
+        let added = new.len() as u64;
+        let response = |baseline_digest: String| AddedInputs {
+            unit: unit.id.clone(),
+            baseline_digest,
+            added,
+            known: requested as u64 - added,
+        };
+        if let Some(active) = &active
+            && new.is_empty()
+        {
+            return Ok((response(active.digest.clone()), None));
+        }
+        let (contract, _, _) = self.contract_in_force(ctx, unit)?;
+        refuse_requirements(ctx, unit, &new, &contract)?;
+        if let Some(approved) = self.approved_candidate(ctx, unit)? {
+            return Err(refuse(&format!(
+                "approved proposal {} is not published yet; run `record` first, which publishes it without another decision",
+                approved.id
+            )));
+        }
+        if active.is_none() {
+            let pool_is_empty = self.new_pool_inputs(&unit.id, &contract, None)?.is_empty();
+            if ctx.history.recovery.is_some() {
+                return Err(refuse(if pool_is_empty {
+                    "the first baseline after a recovery is recorded from the scenario pool, which has no inputs; put them in the pool file, then run `record`, which asks the user for approval"
+                } else {
+                    "the first baseline after a recovery needs the user's approval; run `record` first"
+                }));
+            }
+            if !pool_is_empty {
+                return Err(refuse(
+                    "its scenario pool has inputs that are not recorded; run `record` first",
+                ));
+            }
+        }
+        if let Some(active) = &active {
+            // Refuse before running anything when the original is already another one.
+            let revision = self.original_revision(unit)?;
+            require_same_original(unit, &active.set, &revision)?;
+        }
+        let run = self.record_new(unit, new, &contract)?;
+        let (entry, object) = match active {
+            Some(active) => {
+                require_same_original(unit, &active.set, &run.set.revision)?;
+                if let Some(drift) =
+                    prerequisite_drift(&active.set.required_commands, &run.prerequisites)
+                {
+                    return Err(other_original(unit, &drift));
+                }
+                extension(active, run.set)?
+            }
+            None => {
+                let (mut entry, object) = publication(&run.set, None);
+                entry.extends = Some(None);
+                entry.added = Some(recording_order(&run.set.scenarios));
+                (entry, object)
+            }
+        };
+        Ok((
+            response(entry.baseline_digest.clone()),
+            Some((entry, object)),
+        ))
+    }
+
+    /// The approved replacement that the next recording publishes as reviewed. A candidate is
+    /// stale while the original is not the one it was recorded from, or when it holds an input
+    /// whose removal the user approved since.
+    fn approved_candidate<'a>(
+        &mut self,
+        ctx: &'a Context,
+        unit: &DiscoveredUnit,
+    ) -> Result<Option<&'a Proposal>, ApiError> {
+        let mut revision = None;
+        let removing: BTreeSet<&String> = ctx
+            .ledger
+            .approved(&unit.id, Action::RemoveInputs)
+            .flat_map(|approved| approved.scenario_ids.iter().flatten())
+            .collect();
+        for approved in ctx.ledger.approved(&unit.id, Action::ReRecord) {
+            // A lost candidate cannot be published; the next recording stages another.
+            let Some(candidate) = readable(ctx.baseline_set(staged_object(approved)))? else {
+                continue;
+            };
+            if candidate
+                .scenarios
+                .iter()
+                .any(|scenario| removing.contains(&scenario.scenario_id))
+            {
+                continue;
+            }
+            if revision.is_none() {
+                revision = Some(self.original_revision(unit)?);
+            }
+            if revision.as_ref() == Some(&candidate.revision)
+                && candidate.source.as_ref() == Some(&unit.source)
+            {
+                return Ok(Some(approved));
+            }
+        }
+        Ok(None)
+    }
+
+    fn original_revision(&mut self, unit: &DiscoveredUnit) -> Result<String, ApiError> {
+        self.original
+            .revision(unit.id.clone(), unit.source.clone())
+            .map_err(|err| side_failure("original.revision", err))
+    }
+
+    /// Record inputs for the first time: the first of two runs that agree.
+    fn record_new(
+        &mut self,
+        unit: &DiscoveredUnit,
+        inputs: Vec<Scenario>,
+        contract: &Contract,
+    ) -> Result<OriginalRun, ApiError> {
+        let named = scenario_ids(&inputs);
+        self.require_supported_inputs(unit, &inputs, &named)?;
+        let first = self.run_unchanged(unit, inputs.clone(), &named)?;
+        let second = self.run_unchanged(unit, inputs, &named)?;
+        self.require_stable(unit, &first.set, &second.set, contract, &named)?;
+        Ok(first)
+    }
+
+    fn require_supported_inputs(
+        &self,
+        unit: &DiscoveredUnit,
+        inputs: &[Scenario],
+        new: &BTreeSet<String>,
+    ) -> Result<(), ApiError> {
+        let mut unsupported = BTreeSet::new();
+        let mut components = BTreeSet::new();
+        for input in inputs {
+            if let Some(component) = self.unsupported_component(input) {
+                unsupported.insert(input.scenario_id.as_str());
+                components.insert(component);
+            }
+        }
+        if unsupported.is_empty() {
+            return Ok(());
+        }
+        let components: Vec<String> = components.into_iter().collect();
+        Err(error(
+            ErrorCode::UnsupportedObservation,
+            format!(
+                "unit {:?}: the target does not support {} of {}",
+                unit.id,
+                components.join(", "),
+                self.name_inputs(&unsupported, new)
+            ),
+        ))
+    }
+
+    /// One run during which the original did not change. `new` as in `run_original`.
+    fn run_unchanged(
+        &mut self,
+        unit: &DiscoveredUnit,
+        scenarios: Vec<Scenario>,
+        new: &BTreeSet<String>,
+    ) -> Result<OriginalRun, ApiError> {
+        let run = self
+            .run_original(unit, scenarios, new, None)
+            .map_err(|err| error(err.code, format!("unit {:?}: {}", unit.id, err.message)))?;
+        if self.original_revision(unit)? != run.set.revision {
+            return Err(changed_while_recording(unit));
+        }
+        Ok(run)
+    }
+
+    /// Refuse results that a second run does not reproduce: they would fail every later gate.
+    fn require_stable(
+        &self,
+        unit: &DiscoveredUnit,
+        first: &BaselineSet,
+        second: &BaselineSet,
+        contract: &Contract,
+        new: &BTreeSet<String>,
+    ) -> Result<(), ApiError> {
+        if second.revision != first.revision {
+            return Err(changed_while_recording(unit));
+        }
+        let unstable = self.not_reproduced(first, second, contract);
+        if unstable.is_empty() {
+            return Ok(());
+        }
+        let unstable = unstable.iter().map(String::as_str).collect();
+        Err(refusal(
+            &unit.id,
+            format!(
+                "two runs on the original gave different results for {}; nothing was recorded",
+                self.name_inputs(&unstable, new)
+            ),
+        ))
+    }
+
+    /// Scenarios of `recorded` whose records `rerun` does not reproduce (verification §4.3).
+    fn not_reproduced(
+        &self,
+        recorded: &BaselineSet,
+        rerun: &BaselineSet,
+        contract: &Contract,
+    ) -> BTreeSet<String> {
+        let ids: BTreeSet<&str> = recorded
+            .scenarios
+            .iter()
+            .map(|s| s.scenario_id.as_str())
+            .collect();
+        let observations = rerun
+            .observations
+            .iter()
+            .filter(|record| ids.contains(record.scenario_id.as_str()))
+            .cloned()
+            .collect();
+        self.comparator
+            .reproduce(CompareRequest {
+                plan: baseline_plan(recorded),
+                contract: contract.clone(),
+                reply: Some(ExecutionReply {
+                    observations,
+                    failures: Vec::new(),
+                }),
+            })
+            .points
+            .into_iter()
+            .filter(|point| point.verdict() >= Status::Mismatch)
+            .map(|point| point.scenario_id)
+            .collect()
+    }
+
+    /// Why a recording does not keep the active baseline; empty when it does. An agent sees
+    /// this text, so it names no scenario and quotes no digest.
+    fn changes(
+        &self,
+        unit: &DiscoveredUnit,
+        active: &BaselineSet,
+        run: &OriginalRun,
+        contract: &Contract,
+    ) -> Vec<String> {
+        let mut changes = Vec::new();
+        if let Some(source) = &active.source
+            && *source != unit.source
+        {
+            changes.push(format!(
+                "the unit's source changed from {source:?} to {:?}",
+                unit.source
+            ));
+        }
+        if run.set.revision != active.revision {
+            changes.push("the original changed since it was recorded".into());
+        }
+        changes.extend(prerequisite_drift(
+            &active.required_commands,
+            &run.prerequisites,
+        ));
+        let changed = self.not_reproduced(active, &run.set, contract).len();
+        if changed > 0 {
+            changes.push(format!(
+                "{changed} of {} recorded inputs have another result on the original",
+                active.scenarios.len()
+            ));
+        }
+        changes
+    }
+}
+
+fn publication(set: &BaselineSet, approval: Option<String>) -> (RecordEntry, StagedObject) {
+    let object = staged(set);
+    let entry = RecordEntry {
+        unit: set.unit.clone(),
+        source: set.source.clone(),
+        baseline_digest: object.digest.clone(),
+        approval,
+        extends: None,
+        added: None,
+    };
+    (entry, object)
+}
+
+/// Extend the active baseline with the records of new inputs. Readers rely on the signed
+/// entry, so the set is checked here in full: it must begin with the active set, unchanged.
+fn extension(active: Baseline, new: BaselineSet) -> Result<(RecordEntry, StagedObject), ApiError> {
+    let added = recording_order(&new.scenarios);
+    let new_ids = scenario_ids(&new.scenarios);
+    let kept = active.set.scenarios.len();
+    let set = extended(active.set, new);
+    let prefix = subset(&set, |id| !new_ids.contains(id));
+    if prefix.scenarios.len() != kept || prefix.digest() != active.digest {
+        return Err(invalid("an addition would change the active baseline"));
+    }
+    let (mut entry, object) = publication(&set, None);
+    entry.extends = Some(Some(active.digest));
+    entry.added = Some(added);
+    Ok((entry, object))
+}
+
+fn recording_order(scenarios: &[Scenario]) -> Vec<String> {
+    scenarios
+        .iter()
+        .map(|scenario| scenario.scenario_id.clone())
+        .collect()
+}
+
+fn scenario_ids(scenarios: &[Scenario]) -> BTreeSet<String> {
+    scenarios
+        .iter()
+        .map(|scenario| scenario.scenario_id.clone())
+        .collect()
+}
+
+fn staged(set: &BaselineSet) -> StagedObject {
+    let text = set.to_canonical();
+    StagedObject::text(digest(&text), text)
+}
+
+/// The active set followed by the new inputs and their records.
+fn extended(mut active: BaselineSet, new: BaselineSet) -> BaselineSet {
+    active.scenarios.extend(new.scenarios);
+    active.observations.extend(new.observations);
+    active
+}
+
+fn canonical_pool(unit: &DiscoveredUnit, inputs: Vec<Scenario>) -> Result<Vec<Scenario>, ApiError> {
+    canonical(inputs).map_err(|reason| {
+        error(
+            ErrorCode::SideFailure,
+            format!("unit {:?}: invalid pool: {reason}", unit.id),
+        )
+    })
+}
+
+/// Scenarios with canonical bodies. Callers can change a scenario after decoding it, so its
+/// id is checked again before it becomes evidence.
+fn canonical(scenarios: Vec<Scenario>) -> Result<Vec<Scenario>, String> {
+    scenarios
+        .into_iter()
+        .map(|scenario| {
+            let canonical = Scenario::from_body(scenario.body)
+                .map_err(|err| format!("scenario {}: {err}", scenario.scenario_id))?;
+            if canonical.scenario_id != scenario.scenario_id {
+                return Err(format!(
+                    "scenario {} does not match its body digest",
+                    scenario.scenario_id
+                ));
+            }
+            Ok(canonical)
+        })
+        .collect()
+}
+
+/// The user decides the expected result of a new requirement; a recording must not take its
+/// place without approval.
+fn refuse_requirements(
+    ctx: &Context,
+    unit: &DiscoveredUnit,
+    inputs: &[Scenario],
+    contract: &Contract,
+) -> Result<(), ApiError> {
+    let undecided: BTreeMap<String, &str> = ctx.undecided_requirements(&unit.id)?;
+    for input in inputs {
+        let id = &input.scenario_id;
+        if contract.scenarios.iter().any(|s| s.scenario_id == *id) {
+            return Err(refusal(
+                &unit.id,
+                format!("input {id} is a new requirement of the active contract"),
+            ));
+        }
+        if let Some(proposal) = undecided.get(id) {
+            return Err(refusal(
+                &unit.id,
+                format!(
+                    "input {id} is a new requirement in contract proposal {proposal}, which the user has not decided"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A new input must take its expected result from the original that the recorded ones did.
+fn require_same_original(
+    unit: &DiscoveredUnit,
+    active: &BaselineSet,
+    revision: &str,
+) -> Result<(), ApiError> {
+    if active.source.as_ref().is_some_and(|s| *s != unit.source) {
+        return Err(other_original(
+            unit,
+            "the unit's source changed since it was recorded",
+        ));
+    }
+    if active.revision != revision {
+        return Err(other_original(
+            unit,
+            "the original changed since it was recorded",
+        ));
+    }
+    Ok(())
+}
+
+fn other_original(unit: &DiscoveredUnit, change: &str) -> ApiError {
+    refusal(
+        &unit.id,
+        format!(
+            "{change}; restore it to add inputs, or run `record` to ask the user for a new baseline"
+        ),
+    )
+}
+
+fn changed_while_recording(unit: &DiscoveredUnit) -> ApiError {
+    refusal(
+        &unit.id,
+        "the original changed while it was recorded; nothing was recorded",
+    )
+}
+
+/// A refusal an agent may read: it names units, inputs and proposals from the request or the
+/// public history only.
+fn refusal(unit: &str, reason: impl AsRef<str>) -> ApiError {
+    error(
+        ErrorCode::InvalidRequest,
+        format!("unit {unit:?}: {}", reason.as_ref()),
+    )
+}

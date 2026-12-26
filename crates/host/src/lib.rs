@@ -39,7 +39,7 @@ use ata_types::{
     scenario::{ExecutionReply, Scenario},
     sides::{
         CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, OriginalSide,
-        PrerequisiteResult, Recording, SideError, SideIdentity, TargetSide,
+        PrerequisiteResult, SideError, SideIdentity, TargetSide,
     },
     state::{StagedObject, ToolSnapshot},
 };
@@ -291,19 +291,18 @@ impl OriginalSide for ToolOriginal {
 
     fn revision(&mut self, unit: String, source: String) -> Result<String, SideError> {
         self.manifest.ensure_current().map_err(failure)?;
-        let path = self.manifest.pool(&unit).map_err(failure)?;
-        let pool = json::read(&path).map_err(failure)?;
+        // A unit without a pool has no recording to revise.
+        self.manifest.pool(&unit).map_err(failure)?;
         self.manifest
-            .original_revision(&self.session.root, &source, &pool)
+            .original_revision(&self.session.root, &source)
             .map_err(failure)
     }
 
-    fn record(&mut self, units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
+    fn pool(&mut self, unit: String) -> Result<Vec<Scenario>, SideError> {
         self.manifest.ensure_current().map_err(failure)?;
-        units
-            .into_iter()
-            .map(|unit| self.record_unit(unit).map_err(failure))
-            .collect()
+        let path = self.manifest.pool(&unit).map_err(failure)?;
+        let bytes = json::read(&path).map_err(failure)?;
+        read_pool(&bytes).map_err(|err| failure(format!("{}: {err}", path.display())))
     }
 
     fn required_commands(
@@ -354,11 +353,10 @@ impl ToolOriginal {
         scenarios: &[Scenario],
     ) -> Result<(String, ExecutionReply), String> {
         self.check(source)?;
-        let pool = self.manifest.pool(unit)?;
-        let bytes = json::read(&pool)?;
+        self.manifest.pool(unit)?;
         let revision = self
             .manifest
-            .original_revision(&self.session.root, source, &bytes)?;
+            .original_revision(&self.session.root, source)?;
         let original = self.manifest.source_driver(source)?;
         let reply = execute(
             &self.manifest,
@@ -370,33 +368,6 @@ impl ToolOriginal {
             &self.checked(source)?.pins,
         )?;
         Ok((revision, reply))
-    }
-
-    fn record_unit(&mut self, unit: DiscoveredUnit) -> Result<Recording, String> {
-        self.check(&unit.source)?;
-        let pool = self.manifest.pool(&unit.id)?;
-        let bytes = json::read(&pool)?;
-        let revision = self
-            .manifest
-            .original_revision(&self.session.root, &unit.source, &bytes)?;
-        let scenarios = read_pool(&bytes).map_err(|err| format!("{}: {err}", pool.display()))?;
-        let original = self.manifest.source_driver(&unit.source)?;
-        let reply = execute(
-            &self.manifest,
-            original,
-            self.manifest.driver_bindings(original, None)?,
-            "original",
-            &self.session.root,
-            &scenarios,
-            &self.checked(&unit.source)?.pins,
-        )?;
-        Ok(Recording {
-            unit: unit.id,
-            source: unit.source,
-            revision,
-            scenarios,
-            reply,
-        })
     }
 }
 
@@ -659,14 +630,11 @@ fn read_pool(bytes: &[u8]) -> Result<Vec<Scenario>, String> {
         }
         scenarios.push(scenario);
     }
-    if scenarios.is_empty() {
-        return Err("scenario pool must contain at least one scenario".into());
-    }
     Ok(scenarios)
 }
 
 /// Launch the side's driver with its resolved `bindings` and execute the selection with its
-/// declared shape.
+/// declared shape. An empty selection launches nothing.
 fn execute(
     manifest: &Manifest,
     driver: &Driver,
@@ -676,6 +644,9 @@ fn execute(
     scenarios: &[Scenario],
     pins: &Pins,
 ) -> Result<ExecutionReply, String> {
+    if scenarios.is_empty() {
+        return Ok(ExecutionReply::default());
+    }
     for scenario in scenarios {
         for point in scenario.points() {
             if let Some(missing) = point

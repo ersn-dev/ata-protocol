@@ -1,7 +1,7 @@
 //! Per-call store view: one locked transaction with the session, history and ledger, plus
 //! typed object reads and the trusted/effective state lookups built on them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{ApiError, ErrorCode, StatusRequest};
 use ata_types::baseline::BaselineSet;
@@ -11,10 +11,11 @@ use ata_types::json::{canonical_json, digest, parse_strict, validate_plain};
 use ata_types::policy::{DefaultsSource, GatePolicy};
 use ata_types::sealed::{RevealedBatch, SealedEntry, SealedPool};
 use ata_types::sides::DiscoveredUnit;
-use ata_types::state::{Event, GateEvent, History, Session, StoreTransaction};
+use ata_types::state::{Action, Event, GateEvent, History, Proposal, Session, StoreTransaction};
 
 use crate::gate::{original_observations, validate_replay_records};
-use crate::ledger::Ledger;
+use crate::ledger::{Ledger, Revealed, staged_object};
+use crate::plan::without;
 use crate::{error, invalid, unauthenticated_history, unknown};
 
 pub(super) struct Context {
@@ -24,7 +25,107 @@ pub(super) struct Context {
     pub(super) ledger: Ledger,
 }
 
+/// A unit's active trusted baseline and everything bound to its root (state-and-trust §5.3).
+pub(super) struct Baseline {
+    /// Sequence of the active publication.
+    pub(super) seq: u64,
+    pub(super) digest: String,
+    /// Sequence and digest of the publication that additions and removals started from.
+    pub(super) root: u64,
+    root_digest: String,
+    /// `B0`: the active set, added inputs included.
+    pub(super) set: BaselineSet,
+    /// Inputs that gates revealed under this root, in log order.
+    pub(super) revealed: Vec<SealedEntry>,
+    /// Scenarios the hidden partition is drawn from, sorted (verification §6.2).
+    pub(super) eligible: Vec<String>,
+    /// Scenarios of `set` and `revealed`.
+    known: BTreeSet<String>,
+    /// Scenarios that gates revealed under any root.
+    revealed_ids: BTreeSet<String>,
+    /// Every scenario that a trusted addition to the unit recorded as new.
+    added: BTreeSet<String>,
+    /// Scenarios taken out by an approved removal and not added again.
+    removed: BTreeSet<String>,
+    /// Whether a batch revealed under an earlier root cannot be read.
+    earlier_batch_lost: bool,
+}
+
+/// What can still be read of an active baseline that is missing or damaged in part.
+pub(super) struct Remains {
+    pub(super) seq: u64,
+    pub(super) digest: String,
+    /// The active set, if it is not the damaged part.
+    pub(super) set: Option<BaselineSet>,
+    /// The set at the root, if the active set is lost and this one is not.
+    pub(super) root_set: Option<BaselineSet>,
+    /// The inputs of the active set, as far as the log and a readable set name them.
+    pub(super) inputs: Vec<String>,
+    /// Whether `inputs` names all of them.
+    pub(super) inputs_complete: bool,
+    /// Inputs revealed under the active root, from the batches that can be read.
+    pub(super) revealed: Vec<SealedEntry>,
+    /// How many batches under the active root cannot be read.
+    pub(super) lost_batches: usize,
+}
+
+impl Baseline {
+    /// The effective visible baseline: `B0` with the revealed inputs.
+    pub(super) fn effective(&self) -> BaselineSet {
+        merge_baseline(&self.set, &self.revealed)
+    }
+
+    /// Whether the scenario is already recorded or revealed.
+    pub(super) fn knows(&self, scenario_id: &str) -> bool {
+        self.known.contains(scenario_id)
+    }
+
+    /// Whether the user removed the scenario and nobody added it again.
+    pub(super) fn removed(&self, scenario_id: &str) -> bool {
+        self.removed.contains(scenario_id)
+    }
+
+    /// Refuse sealing while an input that a gate already showed could pass for an unseen one.
+    pub(super) fn require_sealable(&self) -> Result<(), ApiError> {
+        if self.earlier_batch_lost {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "inputs that an earlier gate revealed cannot be read, so nothing can be sealed as unseen; restore the lost files in `.ata/objects/`",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Every scenario that sealing must skip, because it was sealed before or somebody saw it.
+    pub(super) fn sealed_known_ids(&self, pool: &SealedPool) -> BTreeSet<String> {
+        [&self.known, &self.revealed_ids, &self.added, &self.removed]
+            .into_iter()
+            .flatten()
+            .chain(&pool.spent_ids)
+            .chain(pool.unspent.iter().map(|e| &e.scenario.scenario_id))
+            .cloned()
+            .collect()
+    }
+
+    /// Private storage key of the sealed pool. Recovery from a rolled-back log can use a
+    /// sequence again, so the root's digest is part of the key.
+    fn sealed_pool_key(&self) -> String {
+        let hash = digest(format!(
+            "{}\0{}\0{}",
+            self.set.unit, self.root, self.root_digest
+        ));
+        format!("sealed-{}", &hash[7..])
+    }
+}
+
 impl Context {
+    /// Read the history again after this call committed an event.
+    pub(super) fn refresh(&mut self) -> Result<(), ApiError> {
+        self.history = self.tx.history()?;
+        self.ledger = Ledger::read(&self.history)?;
+        Ok(())
+    }
+
     pub(super) fn require_trusted(&self) -> Result<(), ApiError> {
         self.history
             .trusted_from
@@ -112,75 +213,211 @@ impl Context {
         Ok(batch)
     }
 
-    /// All trusted revealed sealed entries for `unit` extending `baseline_digest`, in log order.
+    /// The entries of one trusted revealed batch of `unit`.
     pub(super) fn revealed_entries(
         &self,
         unit: &str,
-        baseline_digest: &str,
+        revealed: &Revealed,
     ) -> Result<Vec<SealedEntry>, ApiError> {
-        let mut entries = Vec::new();
-        let mut seen = BTreeSet::new();
-        for address in self.ledger.revealed_for(unit, baseline_digest) {
-            let batch = self.revealed_batch(address)?;
-            if batch.unit != unit || batch.baseline_digest != baseline_digest {
-                return Err(invalid(format!(
-                    "revealed batch {address} disagrees with its gate event"
-                )));
-            }
-            for entry in batch.entries {
-                if seen.insert(entry.scenario.scenario_id.clone()) {
-                    entries.push(entry);
-                }
-            }
+        let batch = self.revealed_batch(&revealed.digest)?;
+        if batch.unit != unit || batch.baseline_digest != revealed.baseline_digest {
+            return Err(invalid(format!(
+                "revealed batch {} disagrees with its gate event",
+                revealed.digest
+            )));
         }
-        Ok(entries)
+        Ok(batch.entries)
     }
 
-    /// Read the private sealed pool for `(unit, baseline_digest)`, or an empty pool if absent.
-    pub(super) fn sealed_pool(
-        &self,
-        unit: &str,
-        baseline_digest: &str,
-    ) -> Result<SealedPool, ApiError> {
-        let key = sealed_pool_key(unit, baseline_digest);
-        let Some(text) = self.tx.get_private(key)? else {
-            return Ok(SealedPool::empty(
-                unit.to_owned(),
-                baseline_digest.to_owned(),
-            ));
+    /// The baseline set of `unit` at `address`.
+    fn unit_set(&self, unit: &str, address: &str) -> Result<BaselineSet, ApiError> {
+        let set = self.baseline_set(address)?;
+        if set.unit != unit {
+            return Err(invalid("baseline set unit disagrees with its record event"));
+        }
+        Ok(set)
+    }
+
+    /// The unit's private sealed pool under the baseline's root, empty if absent. A sealed
+    /// scenario that somebody added is no longer unseen, so it is left out.
+    pub(super) fn sealed_pool(&self, baseline: &Baseline) -> Result<SealedPool, ApiError> {
+        let unit = &baseline.set.unit;
+        let Some(text) = self.tx.get_private(baseline.sealed_pool_key())? else {
+            return Ok(SealedPool::empty(unit.clone(), baseline.root));
         };
-        let pool: SealedPool = text
+        let mut pool: SealedPool = text
             .parse()
             .map_err(|err| invalid(format!("invalid sealed pool: {err}")))?;
-        if pool.unit != unit || pool.baseline_digest != baseline_digest {
+        if pool.unit != *unit || pool.root != baseline.root {
             return Err(invalid("sealed pool binding mismatch"));
         }
+        pool.unspent
+            .retain(|entry| !baseline.added.contains(&entry.scenario.scenario_id));
         Ok(pool)
     }
 
-    /// Resolve `B0` together with any trusted revealed batches extending `B0`, returning
-    /// `(b0, b0_digest, revealed_entries, effective_baseline)`.
-    pub(super) fn effective_baseline(
+    pub(super) fn put_sealed_pool(
+        &mut self,
+        baseline: &Baseline,
+        pool: &SealedPool,
+    ) -> Result<(), ApiError> {
+        self.tx
+            .put_private(baseline.sealed_pool_key(), pool.to_canonical())
+    }
+
+    /// The unit's active trusted baseline; the only way to trust one. The kernel checked every
+    /// addition and removal in full before it signed them, so the active set and its root are
+    /// enough here: their inputs must be what the log says, however long the history is.
+    pub(super) fn baseline(&self, unit: &str) -> Result<Baseline, ApiError> {
+        let Some(active) = self.ledger.active(unit) else {
+            if self.ledger.untrusted_record(unit).is_some() {
+                return Err(unauthenticated_history());
+            }
+            return Err(error(
+                ErrorCode::NotRecorded,
+                format!("no trusted baseline for {unit:?}"),
+            ));
+        };
+        let set = self.unit_set(unit, &active.digest)?;
+        let root = if active.root == active.seq {
+            None
+        } else {
+            Some(self.unit_set(unit, &active.root_digest)?)
+        };
+        let root_ids = input_ids(root.as_ref().unwrap_or(&set));
+        if active.inputs(&root_ids) != Some(input_ids(&set)) {
+            return Err(invalid(format!(
+                "baseline set {} does not hold the inputs that its record events name",
+                active.digest
+            )));
+        }
+        let mut known: BTreeSet<String> = input_ids(&set).into_iter().map(str::to_owned).collect();
+        let mut eligible: BTreeSet<&str> = root_ids
+            .into_iter()
+            .filter(|id| known.contains(*id) && !active.added.contains(*id))
+            .collect();
+        let mut revealed = Vec::new();
+        let mut revealed_ids = BTreeSet::new();
+        let mut earlier_batch_lost = false;
+        for batch in self.ledger.revealed(unit) {
+            let current = batch.root == active.root;
+            let entries = match self.revealed_entries(unit, batch) {
+                Ok(entries) => entries,
+                Err(err) if !current && err.code == ErrorCode::InvalidStateFile => {
+                    earlier_batch_lost = true;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            for entry in entries {
+                let id = &entry.scenario.scenario_id;
+                eligible.remove(id.as_str());
+                revealed_ids.insert(id.clone());
+                if current && known.insert(id.clone()) {
+                    revealed.push(entry);
+                }
+            }
+        }
+        if earlier_batch_lost {
+            // An eligible scenario could be one that a gate already showed.
+            eligible.clear();
+        }
+        Ok(Baseline {
+            seq: active.seq,
+            digest: active.digest.clone(),
+            root: active.root,
+            root_digest: active.root_digest.clone(),
+            eligible: eligible.into_iter().map(str::to_owned).collect(),
+            set,
+            revealed,
+            known,
+            revealed_ids,
+            added: active.added.clone(),
+            removed: active.removed.clone(),
+            earlier_batch_lost,
+        })
+    }
+
+    /// What is left of the unit's active baseline when an object it needs is missing or
+    /// damaged; `None` when all of them can be read, or when there is no baseline.
+    pub(super) fn damaged_baseline(&self, unit: &str) -> Result<Option<Remains>, ApiError> {
+        let Some(active) = self.ledger.active(unit) else {
+            return Ok(None);
+        };
+        let set = readable(self.unit_set(unit, &active.digest))?;
+        let root = if active.root == active.seq {
+            None
+        } else {
+            readable(self.unit_set(unit, &active.root_digest))?
+        };
+        let root_lost = active.root != active.seq && root.is_none();
+        let mut revealed = Vec::new();
+        let mut lost_batches = 0;
+        for batch in self.ledger.revealed(unit) {
+            if batch.root == active.root {
+                match readable(self.revealed_entries(unit, batch))? {
+                    Some(entries) => revealed.extend(entries),
+                    None => lost_batches += 1,
+                }
+            }
+        }
+        if set.is_some() && !root_lost && lost_batches == 0 {
+            return Ok(None);
+        }
+        let listed = match (&set, &root) {
+            (Some(set), _) => Some(input_ids(set)),
+            (None, Some(root)) => active.inputs(&input_ids(root)),
+            (None, None) => None,
+        };
+        let (inputs, inputs_complete) =
+            listed.map_or_else(|| active.logged_inputs(), |inputs| (inputs, true));
+        Ok(Some(Remains {
+            seq: active.seq,
+            digest: active.digest.clone(),
+            inputs: inputs.into_iter().map(str::to_owned).collect(),
+            inputs_complete,
+            root_set: root.filter(|_| set.is_none()),
+            set,
+            revealed,
+            lost_batches,
+        }))
+    }
+
+    /// The unit's active trusted baseline, or `None` for a unit that has none.
+    pub(super) fn active_baseline(&self, unit: &str) -> Result<Option<Baseline>, ApiError> {
+        self.ledger
+            .active(unit)
+            .map(|_| self.baseline(unit))
+            .transpose()
+    }
+
+    /// Whether approving `proposal` now would still take effect.
+    pub(super) fn proposal_is_current(&self, proposal: &Proposal) -> Result<bool, ApiError> {
+        if !self.ledger.proposal_is_current(proposal) {
+            return Ok(false);
+        }
+        match &proposal.scenario_ids {
+            Some(ids) => Ok(without(&self.baseline(&proposal.unit)?.set, ids).is_some()),
+            None => Ok(true),
+        }
+    }
+
+    /// Scenarios that undecided contract proposals of `unit` list as new requirements, each
+    /// with the proposal's id.
+    pub(super) fn undecided_requirements(
         &self,
         unit: &str,
-    ) -> Result<(BaselineSet, String, Vec<SealedEntry>, BaselineSet), ApiError> {
-        let b0_digest = match self.ledger.record(unit) {
-            Some((_, digest)) => digest.to_owned(),
-            None if self.ledger.untrusted_record(unit) => return Err(unauthenticated_history()),
-            None => {
-                return Err(error(
-                    ErrorCode::NotRecorded,
-                    format!("no trusted baseline for {unit:?}"),
-                ));
+    ) -> Result<BTreeMap<String, &str>, ApiError> {
+        let mut requirements = BTreeMap::new();
+        for proposal in self.ledger.review_proposals() {
+            if proposal.unit == unit && proposal.action == Action::SetContract {
+                let contract = self.contract_object(staged_object(proposal))?;
+                for scenario in contract.scenarios {
+                    requirements.insert(scenario.scenario_id, proposal.id.as_str());
+                }
             }
-        };
-        let b0 = self.baseline_set(&b0_digest)?;
-        if b0.unit != unit {
-            return Err(invalid("baseline set unit disagrees with its record event"));
         }
-        let revealed = self.revealed_entries(unit, &b0_digest)?;
-        let effective = merge_baseline(&b0, &revealed);
-        Ok((b0, b0_digest, revealed, effective))
+        Ok(requirements)
     }
 
     /// Resolve the remaining evidence after status has checked the baseline.
@@ -246,28 +483,11 @@ impl Context {
     pub(super) fn is_baseline_free_eligible(&self, unit: &str) -> bool {
         self.history.trusted_from.is_some()
             && self.history.recovery.is_none()
-            && self.ledger.record(unit).is_none()
-            && !self.ledger.untrusted_record(unit)
+            && self.ledger.active(unit).is_none()
+            && self.ledger.untrusted_record(unit).is_none()
             && self
                 .active_contract(unit, None, Vec::new())
                 .is_ok_and(|(c, _, _)| c.digest().is_some() && !c.scenarios.is_empty())
-    }
-
-    pub(super) fn trusted_baseline(&self, unit: &str) -> Result<BaselineSet, ApiError> {
-        match self.ledger.record(unit) {
-            Some((_, digest)) => {
-                let set = self.baseline_set(digest)?;
-                if set.unit != unit {
-                    return Err(invalid("baseline set unit disagrees with its record event"));
-                }
-                Ok(set)
-            }
-            None if self.ledger.untrusted_record(unit) => Err(unauthenticated_history()),
-            None => Err(error(
-                ErrorCode::NotRecorded,
-                format!("no trusted baseline for {unit:?}"),
-            )),
-        }
     }
 
     pub(super) fn active_contract(
@@ -331,32 +551,31 @@ impl Context {
     }
 }
 
-/// Private storage key isolating a unit's sealed pool per `(enrollment, unit, baseline_digest)`.
-pub(super) fn sealed_pool_key(unit: &str, baseline_digest: &str) -> String {
-    let hash = digest(format!("{unit}\0{baseline_digest}"));
-    format!("sealed-{}", &hash[7..])
+/// Scenario ids of a set in recording order.
+fn input_ids(set: &BaselineSet) -> Vec<&str> {
+    set.scenarios
+        .iter()
+        .map(|scenario| scenario.scenario_id.as_str())
+        .collect()
 }
 
-/// Merge `B0` with trusted revealed entries into an effective visible baseline set.
-pub(super) fn merge_baseline(b0: &BaselineSet, revealed: &[SealedEntry]) -> BaselineSet {
-    if revealed.is_empty() {
-        return b0.clone();
+/// `None` for a missing or damaged object; any other failure stays an error.
+pub(super) fn readable<T>(object: Result<T, ApiError>) -> Result<Option<T>, ApiError> {
+    match object {
+        Ok(object) => Ok(Some(object)),
+        Err(err) if err.code == ErrorCode::InvalidStateFile => Ok(None),
+        Err(err) => Err(err),
     }
-    let mut scenarios = b0.scenarios.clone();
-    let mut observations = b0.observations.clone();
-    let mut ids: BTreeSet<String> = b0.scenarios.iter().map(|s| s.scenario_id.clone()).collect();
+}
+
+/// `B0` followed by the revealed inputs, which it never contains.
+fn merge_baseline(b0: &BaselineSet, revealed: &[SealedEntry]) -> BaselineSet {
+    let mut effective = b0.clone();
     for entry in revealed {
-        if ids.insert(entry.scenario.scenario_id.clone()) {
-            scenarios.push(entry.scenario.clone());
-            observations.extend(entry.observations.iter().cloned());
-        }
+        effective.scenarios.push(entry.scenario.clone());
+        effective
+            .observations
+            .extend(entry.observations.iter().cloned());
     }
-    BaselineSet {
-        unit: b0.unit.clone(),
-        source: b0.source.clone(),
-        revision: b0.revision.clone(),
-        required_commands: b0.required_commands.clone(),
-        scenarios,
-        observations,
-    }
+    effective
 }

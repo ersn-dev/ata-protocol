@@ -14,17 +14,18 @@ use ata_types::json::{canonical_json, digest, serde_json::json};
 use ata_types::policy::{
     CheckPolicy, CheckScenarios, CheckersSource, DefaultsSource, VerificationMode,
 };
-use ata_types::scenario::{ExecutionReply, Scenario, is_name};
-use ata_types::sealed::{BaselineKind, RevealedBatch, SealedEntry};
+use ata_types::scenario::{Scenario, is_name};
+use ata_types::sealed::{RevealedBatch, SealedEntry};
 use ata_types::sides::{
     CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, EvidenceStatus,
 };
 
-use crate::context::{Context, merge_baseline, sealed_pool_key};
+use crate::context::{Baseline, Context};
 use crate::plan::{
     combined_plan, combined_scenarios, sealed_entries_plan, stamp_baseline_kinds,
     validate_contract_for_unit,
 };
+use crate::record::UNRECORDED_INPUTS;
 use crate::{EVIDENCE_SCHEMA, Kernel, side_failure};
 
 use attempt::build_arm_plans;
@@ -33,8 +34,8 @@ use replay::{filter_replay_records, is_digest};
 pub(crate) use replay::{
     original_observations, record_text, record_texts, validate_replay_records,
 };
-use sealed::hidden_partition;
-pub(crate) use sealed::{eligible_ids, persisted_partition};
+pub(crate) use sealed::persisted_partition;
+use sealed::{distinct_ids, eligible_ids, hidden_partition};
 
 impl Kernel {
     pub(super) fn gate_checks(
@@ -45,17 +46,14 @@ impl Kernel {
         options: &GateOptions,
     ) {
         let unit = discovered.id.as_str();
-        let (contract, source, contract_defaults_source) = match ctx.active_contract(
-            unit,
-            self.target.default_compare(&discovered.source),
-            self.target.default_may_differ(&discovered.source),
-        ) {
-            Ok(active) => active,
-            Err(err) => {
-                attempt.checks.bindings = "fail";
-                return attempt.reason(err.to_string());
-            }
-        };
+        let (contract, source, contract_defaults_source) =
+            match self.contract_in_force(ctx, discovered) {
+                Ok(active) => active,
+                Err(err) => {
+                    attempt.checks.bindings = "fail";
+                    return attempt.reason(err.to_string());
+                }
+            };
         attempt.defaults.contract = contract_defaults_source;
         attempt.comparison_in_force = ComparisonInForce {
             settings: contract.compare,
@@ -109,57 +107,40 @@ impl Kernel {
                 options.original_present_paths.join(", ")
             ));
         }
-        let baseline = match ctx.ledger.record(unit) {
-            Some((_, baseline_digest)) => match ctx.baseline_set(baseline_digest) {
-                Ok(set) => {
-                    attempt.event.baseline_digest = Some(baseline_digest.to_owned());
-                    Some((set, baseline_digest.to_owned()))
-                }
-                Err(err) => return attempt.reason(err.to_string()),
-            },
-            None if ctx.ledger.untrusted_record(unit) => {
+        let baseline = match ctx.active_baseline(unit) {
+            Ok(Some(baseline)) => Some(baseline),
+            Err(err) => {
+                attempt.checks.bindings = "fail";
+                return attempt.reason(err.to_string());
+            }
+            Ok(None) if ctx.ledger.untrusted_record(unit).is_some() => {
                 return attempt
                     .reason("historical baseline is unauthenticated; restore or adopt it instead");
             }
-            None if ctx.history.recovery.is_some() => {
+            Ok(None) if ctx.history.recovery.is_some() => {
                 return attempt.reason(
                     "baseline-free verification requires explicit confirmation after recovery",
                 );
             }
-            None if contract.digest().is_some() && !contract.scenarios.is_empty() => None,
-            None => {
-                attempt.reason("no trusted baseline for this unit");
-                return;
-            }
+            Ok(None) if contract.digest().is_some() && !contract.scenarios.is_empty() => None,
+            Ok(None) => return attempt.reason("no trusted baseline for this unit"),
         };
-        let (b0, b0_digest, revealed, effective_baseline, mut sealed_pool) = match baseline {
-            Some((b0, b0_digest)) => {
-                let revealed = match ctx.revealed_entries(unit, &b0_digest) {
-                    Ok(entries) => entries,
-                    Err(err) => {
-                        attempt.checks.bindings = "fail";
-                        return attempt.reason(err.to_string());
-                    }
-                };
-                let pool = match ctx.sealed_pool(unit, &b0_digest) {
-                    Ok(pool) => pool,
-                    Err(err) => {
-                        attempt.checks.bindings = "fail";
-                        return attempt.reason(err.to_string());
-                    }
-                };
-                attempt.sealed_remaining = pool.unspent.len() as u64;
-                let effective = merge_baseline(&b0, &revealed);
-                (
-                    Some(b0),
-                    Some(b0_digest),
-                    revealed,
-                    Some(effective),
-                    Some(pool),
-                )
+        let mut sealed_pool = None;
+        if let Some(baseline) = &baseline {
+            attempt.event.baseline_digest = Some(baseline.digest.clone());
+            match ctx.sealed_pool(baseline) {
+                Ok(pool) => {
+                    attempt.sealed_remaining = pool.unspent.len() as u64;
+                    sealed_pool = Some(pool);
+                }
+                Err(err) => {
+                    attempt.checks.bindings = "fail";
+                    return attempt.reason(err.to_string());
+                }
             }
-            None => (None, None, Vec::new(), None, None),
-        };
+        }
+        let revealed: &[SealedEntry] = baseline.as_ref().map_or(&[], |b| &b.revealed);
+        let effective_baseline = baseline.as_ref().map(Baseline::effective);
         if let Err(err) = validate_contract_for_unit(&contract, effective_baseline.as_ref()) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
@@ -169,8 +150,9 @@ impl Kernel {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
         }
-        let original_revision = if let Some(baseline) = &b0 {
-            if let Some(baseline_source) = &baseline.source
+        let original_revision = if let Some(baseline) = &baseline {
+            let b0 = &baseline.set;
+            if let Some(baseline_source) = &b0.source
                 && baseline_source != &discovered.source
             {
                 attempt.checks.bindings = "fail";
@@ -179,7 +161,6 @@ impl Kernel {
                     baseline_source, discovered.source
                 ));
             }
-            let b0_digest_str = b0_digest.as_deref().expect("b0 has digest");
             if options.env == GateEnvironment::Separate {
                 let Some((_, reproduce)) = ctx.ledger.reproduce_event(unit) else {
                     attempt.checks.bindings = "fail";
@@ -187,8 +168,8 @@ impl Kernel {
                         "separate gate requires a trusted reproduce event matching the current baseline and original revision",
                     );
                 };
-                if reproduce.baseline_digest != b0_digest_str
-                    || reproduce.original_revision != baseline.revision
+                if reproduce.baseline_digest != baseline.digest
+                    || reproduce.original_revision != b0.revision
                 {
                     attempt.checks.bindings = "fail";
                     return attempt.reason(
@@ -223,18 +204,27 @@ impl Kernel {
                     }
                 };
                 attempt.event.original_revision = Some(original_revision.clone());
-                if original_revision != baseline.revision {
+                if original_revision != b0.revision {
                     attempt.checks.bindings = "fail";
                     return attempt.reason("stale original revision");
                 }
-                attempt.checks.bindings = "pass";
+                match self.new_pool_inputs(unit, &contract, Some(baseline)) {
+                    Ok(new) if new.is_empty() => attempt.checks.bindings = "pass",
+                    Ok(_) => {
+                        attempt.checks.bindings = "fail";
+                        return attempt.reason(UNRECORDED_INPUTS);
+                    }
+                    Err(err) => {
+                        attempt.checks.bindings = "fail";
+                        return attempt.reason(err.to_string());
+                    }
+                }
 
                 let reusable_reproduce =
                     ctx.ledger.reproduce_event(unit).and_then(|(rep_seq, rep)| {
-                        (rep.baseline_digest == b0_digest_str
-                            && rep.original_revision == baseline.revision
-                            && (revealed.is_empty()
-                                || !ctx.ledger.has_revealed_after(unit, b0_digest_str, rep_seq)))
+                        (rep.baseline_digest == baseline.digest
+                            && rep.original_revision == b0.revision
+                            && !ctx.ledger.has_revealed_after(unit, baseline.root, rep_seq))
                         .then_some(rep)
                     });
                 if let Some(reproduce) = reusable_reproduce {
@@ -252,106 +242,16 @@ impl Kernel {
                     }
                     attempt.original_observations = Some(obs_text);
                     attempt.checks.baseline_reproduction = "pass";
+                } else if let Err(failed) = self.reproduce_baseline(
+                    discovered,
+                    baseline,
+                    &contract,
+                    &mut attempt.original_observations,
+                ) {
+                    attempt.checks.baseline_reproduction = "fail";
+                    attempt.warnings = failed.warnings;
+                    return attempt.reason(failed.reason);
                 } else {
-                    // Bind the same original inputs; only approved exclusions relax observation equality.
-                    let (mut sets, prerequisites) = match self.record_original(
-                        vec![discovered.clone()],
-                        Some(&mut attempt.original_observations),
-                    ) {
-                        Ok(recorded) => recorded,
-                        Err(err) => {
-                            attempt.checks.baseline_reproduction = "fail";
-                            return attempt.reason(err.to_string());
-                        }
-                    };
-                    let original = sets.pop().expect("one recording for one unit");
-                    if original.unit != baseline.unit
-                        || original.revision != baseline.revision
-                        || !original
-                            .scenarios
-                            .iter()
-                            .map(|scenario| &scenario.scenario_id)
-                            .eq(baseline
-                                .scenarios
-                                .iter()
-                                .map(|scenario| &scenario.scenario_id))
-                    {
-                        attempt.checks.baseline_reproduction = "fail";
-                        return attempt
-                            .reason("original recording does not reproduce the baseline");
-                    }
-                    if let Some(reason) = ata_types::sides::prerequisite_drift(
-                        &baseline.required_commands,
-                        &prerequisites[&discovered.source],
-                    ) {
-                        attempt.checks.baseline_reproduction = "fail";
-                        return attempt.reason(reason);
-                    }
-                    let reproduced = self.comparator.reproduce(CompareRequest {
-                        plan: crate::plan::baseline_plan(baseline),
-                        contract: contract.clone(),
-                        reply: Some(ExecutionReply {
-                            observations: original.observations,
-                            failures: Vec::new(),
-                        }),
-                    });
-                    if !reproduced.complete() || !reproduced.no_mismatch() {
-                        attempt.checks.baseline_reproduction = "fail";
-                        attempt.warnings = reproduced.warnings;
-                        return attempt
-                            .reason("original recording does not reproduce the baseline");
-                    }
-                    // Reproduce any previously revealed entries whose baseline_kind is Reproduced.
-                    let revealed_reproduced: Vec<SealedEntry> = revealed
-                        .iter()
-                        .filter(|entry| entry.baseline_kind == BaselineKind::Reproduced)
-                        .cloned()
-                        .collect();
-                    if !revealed_reproduced.is_empty() {
-                        let rev_scenarios: Vec<Scenario> = revealed_reproduced
-                            .iter()
-                            .map(|entry| entry.scenario.clone())
-                            .collect();
-                        let (rev, mut reply) = match self.original.run_scenarios(
-                            unit.to_owned(),
-                            discovered.source.clone(),
-                            rev_scenarios,
-                        ) {
-                            Ok(res) => res,
-                            Err(err) => {
-                                attempt.checks.baseline_reproduction = "fail";
-                                return attempt.reason(
-                                    side_failure("original.run_scenarios", err).to_string(),
-                                );
-                            }
-                        };
-                        if rev != baseline.revision {
-                            attempt.checks.baseline_reproduction = "fail";
-                            return attempt
-                                .reason("original revision changed during baseline reproduction");
-                        }
-                        if let Err(err) = reply
-                            .observations
-                            .iter_mut()
-                            .try_for_each(|record| record.take_received_canonical().map(drop))
-                        {
-                            attempt.checks.baseline_reproduction = "fail";
-                            return attempt
-                                .reason(format!("invalid original replay record: {err}"));
-                        }
-                        let reproduced_rev = self.comparator.reproduce(CompareRequest {
-                            plan: sealed_entries_plan(&revealed_reproduced),
-                            contract: contract.clone(),
-                            reply: Some(reply),
-                        });
-                        if !reproduced_rev.complete() || !reproduced_rev.no_mismatch() {
-                            attempt.checks.baseline_reproduction = "fail";
-                            attempt.warnings.extend(reproduced_rev.warnings);
-                            return attempt.reason(
-                                "original recording does not reproduce revealed baseline scenarios",
-                            );
-                        }
-                    }
                     attempt.checks.baseline_reproduction = "pass";
                 }
                 Some(original_revision)
@@ -362,18 +262,12 @@ impl Kernel {
             None
         };
 
-        // Static hidden_count partition draws strictly over B0 + contract scenarios, never over
-        // revealed sealed scenarios, so revealing a batch never triggers a re-draw.
-        let static_scenarios = combined_scenarios(b0.as_ref(), &contract);
-        let static_eligible_ids = eligible_ids(&static_scenarios);
-        let phase1_eligible_ids = eligible_ids(&scenarios);
-        let phase1_eligible_set: BTreeSet<&str> =
-            phase1_eligible_ids.iter().map(String::as_str).collect();
+        let selection_ids = distinct_ids(&scenarios);
         for (check_id, spec) in &effective_checks {
             if let CheckScenarios::Explicit(ids) = &spec.scenarios
                 && let Some(missing) = ids
                     .iter()
-                    .find(|id| !phase1_eligible_set.contains(id.as_str()))
+                    .find(|id| selection_ids.binary_search(id).is_err())
             {
                 attempt.checks.bindings = "fail";
                 return attempt.reason(format!(
@@ -381,12 +275,11 @@ impl Kernel {
                 ));
             }
         }
-        if effective_hidden_count > static_eligible_ids.len() as u64 {
+        let eligible = eligible_ids(baseline.as_ref()).len();
+        if effective_hidden_count > eligible as u64 {
             attempt.checks.bindings = "fail";
             return attempt.reason(format!(
-                "gate policy requires {} hidden scenarios, but only {} are eligible",
-                effective_hidden_count,
-                static_eligible_ids.len()
+                "gate policy requires {effective_hidden_count} hidden scenarios, but only {eligible} are eligible"
             ));
         }
 
@@ -396,8 +289,7 @@ impl Kernel {
                 unit,
                 attempt.event.policy_digest.as_deref(),
                 attempt.event.contract_digest.as_deref(),
-                attempt.event.baseline_digest.as_deref(),
-                &static_eligible_ids,
+                baseline.as_ref(),
                 effective_hidden_count,
             ) {
                 Ok(ids) => ids,
@@ -454,7 +346,7 @@ impl Kernel {
                 if attempt.hidden_commitment.is_some() {
                     let (mut visible_report, hidden_report) =
                         self.compare_arms(plan_points, &contract, None, &attempt.hidden_ids);
-                    stamp_baseline_kinds(&mut visible_report, &revealed);
+                    stamp_baseline_kinds(&mut visible_report, revealed);
                     attempt.report = Some(visible_report);
                     attempt.hidden_report = Some(hidden_report);
                     attempt.hidden_reason = Some("hidden arm was not run".into());
@@ -464,14 +356,14 @@ impl Kernel {
                         contract: contract.clone(),
                         reply: None,
                     });
-                    stamp_baseline_kinds(&mut visible_report, &revealed);
+                    stamp_baseline_kinds(&mut visible_report, revealed);
                     attempt.report = Some(visible_report);
                 }
                 self.run_configured_checks(
                     unit,
                     "",
                     &effective_checks,
-                    &phase1_eligible_ids,
+                    &selection_ids,
                     false,
                     attempt,
                 );
@@ -500,7 +392,7 @@ impl Kernel {
             true,
             &attempt.hidden_ids,
         );
-        stamp_baseline_kinds(&mut visible_report, &revealed);
+        stamp_baseline_kinds(&mut visible_report, revealed);
         attempt.full_observations = if attempt.hidden_commitment.is_some() {
             Some(full_records.unwrap_or_else(|| "[]".into()))
         } else {
@@ -604,7 +496,7 @@ impl Kernel {
             unit,
             &revision,
             &effective_checks,
-            &phase1_eligible_ids,
+            &selection_ids,
             true,
             attempt,
         );
@@ -618,7 +510,7 @@ impl Kernel {
         }
 
         // Phase 2: draw and execute unspent sealed scenarios (only when Phase 1 passed and B0 exists).
-        if let (Some(b0_digest), Some(pool)) = (b0_digest.as_deref(), sealed_pool.as_mut()) {
+        if let (Some(baseline), Some(pool)) = (&baseline, &mut sealed_pool) {
             let tool_sealed = tool_policy.as_ref().and_then(|p| p.sealed);
             let base_size = policy
                 .sealed
@@ -740,10 +632,7 @@ impl Kernel {
                     unit: unit.to_owned(),
                     source: Some(discovered.source.clone()),
                     revision: original_revision.clone().unwrap_or_default(),
-                    required_commands: b0
-                        .as_ref()
-                        .map(|b| b.required_commands.clone())
-                        .unwrap_or_default(),
+                    required_commands: baseline.set.required_commands.clone(),
                     scenarios: drawn.iter().map(|e| e.scenario.clone()).collect(),
                     observations: drawn
                         .iter()
@@ -757,15 +646,12 @@ impl Kernel {
                 );
                 let batch = RevealedBatch {
                     unit: unit.to_owned(),
-                    baseline_digest: b0_digest.to_owned(),
+                    baseline_digest: baseline.digest.clone(),
                     entries: drawn,
                 };
                 let batch_text = batch.to_canonical();
                 let batch_digest = digest(&batch_text);
-                if let Err(err) = ctx
-                    .tx
-                    .put_private(sealed_pool_key(unit, b0_digest), pool.to_canonical())
-                {
+                if let Err(err) = ctx.put_sealed_pool(baseline, pool) {
                     attempt.sealed_status = "fail";
                     attempt.sealed_reason = Some(err.to_string());
                     attempt.reason(err.to_string());
@@ -822,7 +708,7 @@ impl Kernel {
         unit: &str,
         revision: &str,
         checks: &BTreeMap<String, CheckPolicy>,
-        eligible_ids: &[String],
+        selection_ids: &[String],
         prepared: bool,
         attempt: &mut Attempt,
     ) {
@@ -875,7 +761,7 @@ impl Kernel {
 
         for (check_id, spec) in checks {
             let scenario_ids = match &spec.scenarios {
-                CheckScenarios::Selection => eligible_ids.to_vec(),
+                CheckScenarios::Selection => selection_ids.to_vec(),
                 CheckScenarios::Explicit(ids) => {
                     let mut sorted = ids.clone();
                     sorted.sort();

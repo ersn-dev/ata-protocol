@@ -1,5 +1,5 @@
 {
-  "$comment": "Replacing a baseline stages the candidate as a re-record proposal; a later record publishes exactly the approved candidate. Every replacement needs a fresh approval, even for identical content.",
+  "$comment": "Recording unchanged content publishes nothing and proposes nothing. A changed original stages the candidate as a re-record proposal and the recorded baseline stays in force; a later record publishes exactly the approved candidate. Every replacement needs a fresh approval, also one that returns to an earlier baseline.",
   "source": {
     "inputs": [
       1
@@ -64,7 +64,26 @@
             "baseline_digest": "$digest",
             "unit": "inc"
           }
-        ]
+        ],
+        "unchanged": [],
+        "without_inputs": []
+      }
+    },
+    {
+      "argv": [
+        "record",
+        "inc",
+        "--no-seal",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "pending": [],
+        "recorded": [],
+        "unchanged": [
+          "inc"
+        ],
+        "without_inputs": []
       }
     },
     {
@@ -95,10 +114,13 @@
           {
             "candidate_digest": "$digest",
             "proposal": "p-1",
+            "reason": "$message",
             "unit": "inc"
           }
         ],
-        "recorded": []
+        "recorded": [],
+        "unchanged": [],
+        "without_inputs": []
       }
     },
     {
@@ -130,7 +152,9 @@
             "baseline_digest": "${changed}",
             "unit": "inc"
           }
-        ]
+        ],
+        "unchanged": [],
+        "without_inputs": []
       }
     },
     {
@@ -152,10 +176,13 @@
           {
             "candidate_digest": "${original}",
             "proposal": "p-2",
+            "reason": "$message",
             "unit": "inc"
           }
         ],
-        "recorded": []
+        "recorded": [],
+        "unchanged": [],
+        "without_inputs": []
       }
     },
     {
@@ -187,7 +214,32 @@
             "baseline_digest": "${original}",
             "unit": "inc"
           }
-        ]
+        ],
+        "unchanged": [],
+        "without_inputs": []
+      }
+    },
+    {
+      "argv": [
+        "record",
+        "inc",
+        "--no-seal",
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "pending": [],
+        "recorded": [],
+        "unchanged": [
+          "inc"
+        ],
+        "without_inputs": []
+      }
+    },
+    {
+      "file": {
+        "path": "src/subject.py",
+        "write_text": "def inc(n):\n    return 9\n"
       }
     },
     {
@@ -201,12 +253,15 @@
       "json": {
         "pending": [
           {
-            "candidate_digest": "${original}",
+            "candidate_digest": "$digest",
             "proposal": "p-3",
+            "reason": "$message",
             "unit": "inc"
           }
         ],
-        "recorded": []
+        "recorded": [],
+        "unchanged": [],
+        "without_inputs": []
       }
     }
   ]

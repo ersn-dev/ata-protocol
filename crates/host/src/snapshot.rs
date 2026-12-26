@@ -59,12 +59,9 @@ impl Manifest {
 
     /// The baseline's original revision: original-side inputs only (tool protocol §5.3). No
     /// manifest digest or target-side binding enters it, so target edits leave baselines valid.
-    pub(crate) fn original_revision(
-        &self,
-        root: &Path,
-        source: &str,
-        pool: &[u8],
-    ) -> Result<String, String> {
+    /// The scenario pool enters only when the source driver declares it, so added inputs leave
+    /// earlier records valid.
+    pub(crate) fn original_revision(&self, root: &Path, source: &str) -> Result<String, String> {
         let driver = self.source_driver(source)?;
         let mut original = BTreeMap::new();
         hash_bindings(&mut original, &self.originals, Some(root), "original.")?;
@@ -74,7 +71,8 @@ impl Manifest {
         for key in &driver.locks {
             original.insert(format!("lock.{key}"), byte_digest(&self.locks[key])?);
         }
-        let mut revision = json!({"format":"point/0", "driver":driver.config_digest, "files":original, "scenario-pool":digest(pool)});
+        let mut revision =
+            json!({"format":"point/0", "driver":driver.config_digest, "files":original});
         let prerequisites = &self.source_prerequisites[source];
         if let Some(declared) = &prerequisites.declared
             && !prerequisites.is_empty()
@@ -227,10 +225,7 @@ mod tests {
             bindings["lock_files"],
             json!({"deps": temp.path().join("deps.lock")})
         );
-        let recorded = tool
-            .0
-            .original_revision(&root, "original", b"pool")
-            .unwrap();
+        let recorded = tool.0.original_revision(&root, "original").unwrap();
 
         // Target configuration, target inputs and target-only files change the manifest, not the baseline.
         let (target_temp, target_edited) = inc_fixture(|manifest| {
@@ -247,7 +242,7 @@ mod tests {
         assert_eq!(
             target_edited
                 .0
-                .original_revision(&target_root, "original", b"pool")
+                .original_revision(&target_root, "original")
                 .unwrap(),
             recorded
         );
@@ -255,9 +250,7 @@ mod tests {
         // The original's dependency lock is a recording input: changing it invalidates the baseline.
         std::fs::write(temp.path().join("deps.lock"), "upgraded").unwrap();
         assert_ne!(
-            tool.0
-                .original_revision(&root, "original", b"pool")
-                .unwrap(),
+            tool.0.original_revision(&root, "original").unwrap(),
             recorded
         );
     }
@@ -438,10 +431,7 @@ mod tests {
             target_artifact: None,
         };
         let root_a = temp_a.path().canonicalize().unwrap();
-        let orig_a = tool_a
-            .0
-            .original_revision(&root_a, "original", b"pool")
-            .unwrap();
+        let orig_a = tool_a.0.original_revision(&root_a, "original").unwrap();
         let tgt_a = tool_a.0.target_revision(&workspace_a, &prepared).unwrap();
 
         let (temp_b, tool_b) = inc_fixture(|manifest| {
@@ -456,10 +446,7 @@ mod tests {
         let workspace_b = temp_b.path().join("migrated");
         std::fs::create_dir(&workspace_b).unwrap();
         let root_b = temp_b.path().canonicalize().unwrap();
-        let orig_b = tool_b
-            .0
-            .original_revision(&root_b, "original", b"pool")
-            .unwrap();
+        let orig_b = tool_b.0.original_revision(&root_b, "original").unwrap();
         let tgt_b = tool_b.0.target_revision(&workspace_b, &prepared).unwrap();
 
         assert_ne!(tool_a.0.view_digest, tool_b.0.view_digest);

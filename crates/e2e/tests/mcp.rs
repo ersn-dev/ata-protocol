@@ -203,6 +203,7 @@ fn migrates_through_proposal_but_never_approves_it() {
     assert_eq!(
         names,
         [
+            "ata_add_inputs",
             "ata_compare",
             "ata_confidence",
             "ata_context",
@@ -210,6 +211,7 @@ fn migrates_through_proposal_but_never_approves_it() {
             "ata_files",
             "ata_gate",
             "ata_propose_contract",
+            "ata_propose_removal",
             "ata_record",
             "ata_status",
         ]
@@ -645,6 +647,97 @@ fn rejects_uninitialized_traversal_and_pinned_project_override() {
     // Without `project`, the pinned project continues to work normally.
     let status = pinned.tool("ata_status", json!({}), false);
     assert_eq!(status["units"], json!([]));
+}
+
+#[test]
+fn an_agent_adds_inputs_repeatedly_without_any_user_step() {
+    let project = fake_project(INC_PROGRAM);
+    let config = tempfile::tempdir().unwrap();
+    let tool = install_test_tool(config.path().join("inc-fixture"), &[1], &["result"]);
+    let authority = tempfile::tempdir().unwrap();
+    let runtime_config = ata_runtime::RuntimeConfig {
+        tool_roots: vec![config.path().to_path_buf()],
+        allow_direct: false,
+        key_dir: None,
+        authority_dir: Some(authority.path().to_path_buf()),
+        separate: false,
+    };
+    ata_runtime::Runtime::init(
+        project.path().to_path_buf(),
+        ata_runtime::InitOptions {
+            tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
+            source: None,
+            target: None,
+            workspace: "migrated".into(),
+            snapshot: true,
+        },
+        runtime_config.clone(),
+    )
+    .unwrap();
+
+    let mut client = Client::spawn(
+        Command::new(mcp_bin())
+            .arg("--project")
+            .arg(project.path())
+            .env("ATA_TOOL_PATH", &tool)
+            .env("XDG_DATA_HOME", config.path())
+            .env("ATA_AUTHORITY_DIR", authority.path()),
+    );
+    client.initialize("2025-11-25", "2025-11-25");
+    client.tool("ata_record", json!({}), false);
+
+    let body = |n: i64| {
+        json!({
+            "steps": [{"action": "call", "input": {"$map": [["fn", "inc"], ["args", [n]]]}}],
+            "points": {"after-call": {"after_step": 0, "components": ["result"]}},
+        })
+    };
+    let id = |n: i64| {
+        ata_types::scenario::Scenario::from_body(body(n))
+            .unwrap()
+            .scenario_id
+    };
+    let recorded_ids = || {
+        ata_runtime::open(project.path().to_path_buf(), runtime_config.clone())
+            .unwrap()
+            .api()
+            .baseline(ata_types::api::UnitRequest { unit: "inc".into() })
+            .unwrap()
+            .scenarios
+            .into_iter()
+            .map(|scenario| scenario.scenario_id)
+            .collect::<Vec<_>>()
+    };
+    let mut expected = vec![id(1)];
+    for n in [2, 3, 4] {
+        let added = client.tool(
+            "ata_add_inputs",
+            json!({"unit": "inc", "inputs": [body(n)]}),
+            false,
+        );
+        assert_eq!(
+            added,
+            json!({"units": [{"unit": "inc", "added": 1, "known": 0}]})
+        );
+        expected.push(id(n));
+        assert_eq!(recorded_ids(), expected);
+    }
+
+    // Asking for a removal tells the agent nothing to wait for, and the input keeps counting.
+    let removal = client.tool(
+        "ata_propose_removal",
+        json!({"unit": "inc", "scenario_ids": [id(4)], "reason": "not a real input"}),
+        false,
+    );
+    assert_eq!(removal["proposal"]["action"], "remove-inputs", "{removal}");
+    assert_eq!(removal.get("requires_human"), None, "{removal}");
+    assert_eq!(recorded_ids(), expected);
+    fs::create_dir_all(project.path().join("migrated")).unwrap();
+    fs::write(project.path().join("migrated/subject.py"), INC_PROGRAM).unwrap();
+    assert_eq!(
+        client.tool("ata_gate", json!({"unit": "inc"}), false),
+        json!({"passed": true})
+    );
 }
 
 #[test]

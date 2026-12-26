@@ -7,13 +7,13 @@ use ata_types::api::{ApiError, ErrorCode};
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::{CompareReport, PlannedPoint};
 use ata_types::contract::{Category, Contract, Rule, Segment};
-use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
+use ata_types::scenario::{PointObservation, Scenario};
 use ata_types::sealed::SealedEntry;
 
 use crate::error;
 
 /// Build a baseline set from an original capture stream, requiring non-empty unit,
-/// at least one scenario, no failures, and one usable observation per declared point.
+/// at least one scenario, and one usable observation per declared point.
 /// `required_commands` holds the source's prerequisite results the recording ran under.
 pub(super) fn build_baseline(
     unit: String,
@@ -21,7 +21,7 @@ pub(super) fn build_baseline(
     revision: String,
     required_commands: BTreeMap<String, String>,
     scenarios: Vec<Scenario>,
-    reply: ExecutionReply,
+    records: Vec<PointObservation>,
 ) -> Result<BaselineSet, String> {
     if unit.is_empty() {
         return Err("baseline unit must not be empty".into());
@@ -29,14 +29,8 @@ pub(super) fn build_baseline(
     if scenarios.is_empty() {
         return Err("a baseline set needs at least one scenario".into());
     }
-    if let Some(failure) = reply.failures.first() {
-        return Err(format!(
-            "original scenario {} failed: {}",
-            failure.scenario_id, failure.reason
-        ));
-    }
     let mut received: BTreeMap<(String, String), PointObservation> = BTreeMap::new();
-    for mut record in reply.observations {
+    for mut record in records {
         record.restore_received().map_err(|err| err.to_string())?;
         let key = (record.scenario_id.clone(), record.point.clone());
         if received.insert(key, record).is_some() {
@@ -80,6 +74,36 @@ pub(super) fn build_baseline(
         scenarios,
         observations,
     })
+}
+
+/// `set` with only the scenarios `keep` accepts and their records.
+pub(super) fn subset(set: &BaselineSet, keep: impl Fn(&str) -> bool) -> BaselineSet {
+    BaselineSet {
+        unit: set.unit.clone(),
+        source: set.source.clone(),
+        revision: set.revision.clone(),
+        required_commands: set.required_commands.clone(),
+        scenarios: set
+            .scenarios
+            .iter()
+            .filter(|scenario| keep(&scenario.scenario_id))
+            .cloned()
+            .collect(),
+        observations: set
+            .observations
+            .iter()
+            .filter(|record| keep(&record.scenario_id))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// `set` without the listed scenarios; `None` when one of them is not in it or none would remain.
+pub(super) fn without(set: &BaselineSet, scenario_ids: &[String]) -> Option<BaselineSet> {
+    let listed: BTreeSet<&str> = scenario_ids.iter().map(String::as_str).collect();
+    let kept = subset(set, |id| !listed.contains(id));
+    (!kept.scenarios.is_empty() && kept.scenarios.len() + listed.len() == set.scenarios.len())
+        .then_some(kept)
 }
 
 /// The comparison plan for one baseline set: every declared point in canonical order.
@@ -308,7 +332,26 @@ pub(super) fn validate_contract_for_unit(
                     ),
                 ));
             }
-        } else if !baseline.is_some_and(|b| b.declares(scenario_id, &rule.path.point)) {
+        }
+    }
+    check_expectations(candidate, baseline)
+}
+
+/// Every exact selector of a proposed contract must name a scenario and point in scope. An
+/// approved rule can outlive its scenario and then does not apply, so only a proposal is
+/// held to this (verification §3.5).
+pub(super) fn validate_selectors(
+    candidate: &Contract,
+    baseline: Option<&BaselineSet>,
+) -> Result<(), ApiError> {
+    for rule in &candidate.rules {
+        if let Some(scenario_id) = &rule.scenario
+            && !candidate
+                .scenarios
+                .iter()
+                .any(|s| s.scenario_id == *scenario_id)
+            && !baseline.is_some_and(|b| b.declares(scenario_id, &rule.path.point))
+        {
             return Err(error(
                 ErrorCode::InvalidRequest,
                 format!(
@@ -318,7 +361,7 @@ pub(super) fn validate_contract_for_unit(
             ));
         }
     }
-    check_expectations(candidate, baseline)
+    Ok(())
 }
 
 /// ADR-020: a root expectation asserts exactly the declared components, and a component

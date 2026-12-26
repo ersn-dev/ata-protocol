@@ -17,7 +17,7 @@ use ata_types::{
     },
     json::{digest, parse_strict},
     scenario::{ExecutionReply, Scenario, is_name},
-    sides::{DiscoveredUnit, OriginalSide, Recording, SideError, SideIdentity, TargetSide},
+    sides::{DiscoveredUnit, OriginalSide, SideError, SideIdentity, TargetSide},
     state::{Session, Store},
 };
 
@@ -419,7 +419,7 @@ impl OriginalSide for NoOriginalSide {
         })
     }
 
-    fn record(&mut self, _units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
+    fn pool(&mut self, _unit: String) -> Result<Vec<Scenario>, SideError> {
         Err(SideError {
             message: "original side is disabled in separate gate environment".into(),
         })

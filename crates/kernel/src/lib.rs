@@ -3,6 +3,7 @@
 //! kernel never interprets scenario steps and knows no language, domain or execution shape.
 //!
 //! - `api`: `KernelApi` and `UserDecisionApi` request surface.
+//! - `record`: recordings, added inputs, staged replacements and approved removals.
 //! - `gate`: verification gate flow, attempts, hidden partitions, replay records.
 //! - `reproduce`: reproduce/replay flow and verification context digests.
 //! - `plan`, `review`: comparison plans/contract checks; proposal reviews.
@@ -18,6 +19,7 @@ mod context;
 mod gate;
 mod ledger;
 mod plan;
+mod record;
 mod reproduce;
 mod review;
 
@@ -31,7 +33,7 @@ use ata_types::policy::GatePolicy;
 use ata_types::sides::{ComponentIdentity, DiscoveredUnit, OriginalSide, SideError, TargetSide};
 use ata_types::state::{Event, GateEvent, ReproduceEvent, Session, Store};
 
-pub use agent::{agent_gate_response, sanitize_agent_error};
+pub use agent::{agent_gate_response, sanitize_agent_error, sanitize_recording_error};
 use context::Context;
 use gate::Attempt;
 use ledger::Ledger;
@@ -141,11 +143,8 @@ impl Kernel {
             return Err(unknown(unit));
         };
         self.require_supported(&ctx.session, &discovered)?;
-        if agent_channel && ctx.ledger.pending_units().any(|pending| pending == unit) {
-            return Err(error(
-                ErrorCode::ReviewRequired,
-                "a current proposal awaits a user decision",
-            ));
+        if agent_channel {
+            agent::require_no_review(&ctx, |pending| pending == unit)?;
         }
         Ok(())
     }
@@ -163,6 +162,7 @@ impl Kernel {
         };
         self.require_supported(&ctx.session, &discovered)?;
         self.require_agent_work(&ctx, |pending| pending == unit)?;
+        self.complete_removal(&mut ctx, &unit)?;
         let default_comparison = match self.target.default_compare(&discovered.source) {
             Some(settings) => ComparisonInForce {
                 settings,
@@ -301,8 +301,8 @@ impl Kernel {
         {
             reason(format_args!("{}", recovery.description()));
         }
-        let Some((record_seq, baseline_digest)) = ctx.ledger.record(unit) else {
-            if ctx.ledger.untrusted_record(unit) {
+        let Some(active) = ctx.ledger.active(unit) else {
+            if ctx.ledger.untrusted_record(unit).is_some() {
                 reason(format_args!("historical baseline is unauthenticated"));
                 return UnitStatus::Discovered;
             }
@@ -354,13 +354,14 @@ impl Kernel {
             reason(format_args!("no trusted baseline"));
             return UnitStatus::Discovered;
         };
-        let baseline = match ctx.baseline_set(baseline_digest) {
-            Ok(set) => set,
+        let trusted = match ctx.baseline(unit) {
+            Ok(trusted) => trusted,
             Err(err) => {
                 reason(format_args!("{err}"));
                 return UnitStatus::Discovered;
             }
         };
+        let baseline = &trusted.set;
         if let Some(baseline_source) = &baseline.source
             && baseline_source != &discovered.source
         {
@@ -378,7 +379,13 @@ impl Kernel {
             .original
             .revision(unit.to_owned(), discovered.source.clone())
         {
-            Ok(revision) if revision == baseline.revision => {}
+            Ok(revision) if revision == baseline.revision => {
+                match self.has_unrecorded_inputs(ctx, &trusted) {
+                    Ok(false) => {}
+                    Ok(true) => reason(format_args!("{}", record::UNRECORDED_INPUTS)),
+                    Err(err) => reason(format_args!("{err}")),
+                }
+            }
             Ok(_) => reason(format_args!("stale original revision")),
             Err(err) => reason(format_args!(
                 "{}: original.revision: {}",
@@ -394,7 +401,7 @@ impl Kernel {
                 }
             }
             Some((seq, gate)) => {
-                if record_seq >= seq || gate.baseline_digest.as_deref() != Some(baseline_digest) {
+                if active.seq >= seq || gate.baseline_digest.as_ref() != Some(&active.digest) {
                     reason(format_args!("baseline changed since gate"));
                 }
                 let contract = ctx.ledger.contract(unit);

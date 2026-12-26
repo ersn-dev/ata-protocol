@@ -4,6 +4,7 @@
 //! - `behaviors`: `tools/behaviors` gate outcomes for each behavior kind and wrong target.
 //! - `context`: agent context projection, tool contributions, and checker identities.
 //! - `scenarios`: tool scenarios per tool (`calc`, `textkit-go`, `textkit-pyo3`).
+//! - `seal`: which recordings seal, and agent answers to additions.
 //!
 //! Here: the `AGENT_RULES` mirror in `docs/agents.md`, and the shared checkout paths, file copying
 //! and installed `textkit-pyo3` fixture.
@@ -11,6 +12,7 @@
 mod behaviors;
 mod context;
 mod scenarios;
+mod seal;
 
 use std::{
     env, fs,
@@ -299,7 +301,7 @@ fn approve_policy(
         })
         .unwrap()
         .proposal;
-    let digest_str = proposal.artifact().to_owned();
+    let digest_str = proposal.artifact().unwrap().to_owned();
     let reviewed = runtime
         .api()
         .proposal(ProposalRequest {

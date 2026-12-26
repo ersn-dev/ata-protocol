@@ -1146,17 +1146,9 @@ pub(crate) mod tests {
         assert_eq!(bindings["lock_files"], json!({}));
 
         // An input file is execution-affecting: its bytes bind the recorded revision.
-        let before = tool
-            .0
-            .original_revision(&root, "original", b"pool")
-            .unwrap();
+        let before = tool.0.original_revision(&root, "original").unwrap();
         std::fs::write(temp.path().join("pool.jsonl"), "changed").unwrap();
-        assert_ne!(
-            tool.0
-                .original_revision(&root, "original", b"pool")
-                .unwrap(),
-            before
-        );
+        assert_ne!(tool.0.original_revision(&root, "original").unwrap(), before);
 
         // The target driver's input lock files resolve at load, its input artifacts in the workspace after `prepare`.
         let workspace = root.join("migrated");
@@ -1215,7 +1207,7 @@ pub(crate) mod tests {
                 let root = temp.path().canonicalize().unwrap();
                 tool.unwrap()
                     .0
-                    .original_revision(&root, "original", b"pool")
+                    .original_revision(&root, "original")
                     .unwrap()
             };
             let reference = json!(["python3", {"file": "driver"}]);

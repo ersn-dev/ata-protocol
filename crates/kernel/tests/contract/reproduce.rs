@@ -14,9 +14,7 @@ use ata_types::json::{
 };
 use ata_types::policy::{CopyScanPolicy, POLICY_SCHEMA};
 use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
-use ata_types::sides::{
-    DiscoveredUnit, OriginalSide, Recording, SideError, SideIdentity, TargetSide,
-};
+use ata_types::sides::{DiscoveredUnit, OriginalSide, SideError, SideIdentity, TargetSide};
 use ata_types::state::*;
 
 const UNIT: &str = "calc";
@@ -117,13 +115,19 @@ impl StoreTransaction for Transaction {
         Ok(())
     }
 
-    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
+    fn store_objects(&mut self, objects: Vec<StagedObject>) -> Result<(), ApiError> {
         let mut data = self.0.0.borrow_mut();
         for object in objects {
             let text = String::from_utf8(object.bytes).expect("utf8 staged object");
             assert_eq!(object.digest, digest(&text));
             data.objects.entry(object.digest).or_insert(text);
         }
+        Ok(())
+    }
+
+    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
+        self.store_objects(objects)?;
+        let mut data = self.0.0.borrow_mut();
         let log = LogEvent::new(
             event,
             data.log.last().map(LogEvent::head),
@@ -179,7 +183,7 @@ fn obs(scenario_id: &str, value: i64) -> PointObservation {
 struct FakeOriginal {
     revision: Rc<RefCell<String>>,
     scenarios: Vec<Scenario>,
-    record_calls: Rc<Cell<usize>>,
+    runs: Rc<Cell<usize>>,
 }
 
 impl OriginalSide for FakeOriginal {
@@ -203,26 +207,26 @@ impl OriginalSide for FakeOriginal {
         Ok(self.revision.borrow().clone())
     }
 
-    fn record(&mut self, units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
-        self.record_calls.set(self.record_calls.get() + 1);
-        Ok(units
-            .into_iter()
-            .map(|unit| Recording {
-                unit: unit.id,
-                source: unit.source,
-                revision: self.revision.borrow().clone(),
-                scenarios: self.scenarios.clone(),
-                reply: ExecutionReply {
-                    observations: self
-                        .scenarios
-                        .iter()
-                        .enumerate()
-                        .map(|(i, s)| obs(&s.scenario_id, i as i64 + 10))
-                        .collect(),
-                    failures: Vec::new(),
-                },
-            })
-            .collect())
+    fn pool(&mut self, _unit: String) -> Result<Vec<Scenario>, SideError> {
+        Ok(self.scenarios.clone())
+    }
+
+    fn run_scenarios(
+        &mut self,
+        _unit: String,
+        _source: String,
+        scenarios: Vec<Scenario>,
+    ) -> Result<(String, ExecutionReply), SideError> {
+        self.runs.set(self.runs.get() + 1);
+        let reply = ExecutionReply {
+            observations: scenarios
+                .iter()
+                .enumerate()
+                .map(|(i, s)| obs(&s.scenario_id, i as i64 + 10))
+                .collect(),
+            failures: Vec::new(),
+        };
+        Ok((self.revision.borrow().clone(), reply))
     }
 }
 
@@ -247,8 +251,8 @@ impl OriginalSide for PanickingOriginal {
         panic!("original.revision must not be called in --env separate");
     }
 
-    fn record(&mut self, _units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
-        panic!("original.record must not be called in --env separate");
+    fn pool(&mut self, _unit: String) -> Result<Vec<Scenario>, SideError> {
+        panic!("original.pool must not be called in --env separate");
     }
 
     fn run_scenarios(
@@ -329,7 +333,7 @@ fn setup_recorded_session() -> (MemoryStore, FakeOriginal, Kernel) {
     let original = FakeOriginal {
         revision: Rc::new(RefCell::new("orig-rev-1".into())),
         scenarios: vec![scenario(1), scenario(2)],
-        record_calls: Rc::new(Cell::new(0)),
+        runs: Rc::new(Cell::new(0)),
     };
     let target = FakeTarget {
         revision: "target-rev-1".into(),
@@ -468,19 +472,18 @@ fn reproduce_and_separate_gate_pass_without_invoking_original_side() {
 }
 
 #[test]
-fn local_gate_reuses_trusted_reproduce_without_rerunning_original_record() {
+fn local_gate_reuses_trusted_reproduce_without_running_the_original_again() {
     let (_store, original, mut kernel) = setup_recorded_session();
-    assert_eq!(original.record_calls.get(), 1);
+    let recorded = original.runs.get();
 
     kernel.reproduce(UNIT.into(), None, None).unwrap();
-    assert_eq!(original.record_calls.get(), 2);
+    assert_eq!(original.runs.get(), recorded + 1);
 
     let gate = kernel
         .gate_with_options(UNIT.into(), GateOptions::default())
         .unwrap();
     assert!(gate.event.passed, "reasons: {:?}", gate.event.reasons);
-    // record_original was NOT called again during local gate.
-    assert_eq!(original.record_calls.get(), 2);
+    assert_eq!(original.runs.get(), recorded + 1);
 }
 
 #[test]

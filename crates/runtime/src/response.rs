@@ -2,11 +2,11 @@
 
 use ata_types::{
     api::{
-        AgentGateResponse, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
-        BaselineResponse, CompareResponse, DecideResponse, DiscoverResponse, ErrorCode,
-        FilesResponse, GateResponse, ProposalResponse, ProposeResponse, RecordResponse,
-        RecoverResponse, ReproduceResponse, SealResponse, SnapshotResponse, StatusResponse,
-        UnitStatus,
+        AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentProposalSummary,
+        AgentRecordResponse, AgentUnitState, ApiError, BaselineResponse, CompareResponse,
+        DecideResponse, DiscoverResponse, ErrorCode, FilesResponse, GateResponse, ProposalResponse,
+        ProposeResponse, RecordResponse, RecoverResponse, ReproduceResponse, SealResponse,
+        SnapshotResponse, StatusResponse, UnitStatus,
     },
     compare::CompareReport,
     json::serde_json,
@@ -115,19 +115,54 @@ pub fn discover(response: &DiscoverResponse) -> Value {
     json!({ "units": response.units })
 }
 
-/// Encode the published baselines and staged candidates in request order.
+/// Encode the published baselines, staged candidates and untouched units in request order.
 pub fn record(response: &RecordResponse) -> Value {
     let recorded: Vec<_> = response
         .recorded
         .iter()
-        .map(|unit| json!({ "unit": unit.unit, "baseline_digest": unit.baseline_digest }))
+        .map(|unit| {
+            let mut value = json!({ "unit": unit.unit, "baseline_digest": unit.baseline_digest });
+            if let Some(added) = unit.added {
+                value["added"] = json!(added);
+            }
+            value
+        })
         .collect();
     let pending: Vec<_> = response
         .pending
         .iter()
-        .map(|unit| json!({ "unit": unit.unit, "proposal": unit.proposal, "candidate_digest": unit.candidate_digest }))
+        .map(|unit| {
+            json!({
+                "unit": unit.unit,
+                "proposal": unit.proposal,
+                "candidate_digest": unit.candidate_digest,
+                "reason": unit.reason,
+            })
+        })
         .collect();
-    json!({ "recorded": recorded, "pending": pending })
+    json!({
+        "recorded": recorded,
+        "pending": pending,
+        "unchanged": response.unchanged,
+        "without_inputs": response.without_inputs,
+    })
+}
+
+/// Encode the additions per unit.
+pub fn add_inputs(response: &AddInputsResponse) -> Value {
+    let units: Vec<_> = response
+        .units
+        .iter()
+        .map(|entry| {
+            json!({
+                "unit": entry.unit,
+                "baseline_digest": entry.baseline_digest,
+                "added": entry.added,
+                "known": entry.known,
+            })
+        })
+        .collect();
+    json!({ "units": units })
 }
 
 /// Encode the result of sealing fuzzed scenarios for one unit.
@@ -277,7 +312,8 @@ pub fn agent_error(err: &ApiError) -> Value {
     obj
 }
 
-/// Encode agent-redacted record summary without evidence digests.
+/// Encode agent-redacted record summary without evidence digests. A staged replacement carries
+/// its reason but no handoff: restoring the original settles it without a decision.
 pub fn agent_record(response: &AgentRecordResponse) -> Value {
     let recorded: Vec<_> = response
         .recorded
@@ -287,17 +323,33 @@ pub fn agent_record(response: &AgentRecordResponse) -> Value {
     let pending: Vec<_> = response
         .pending
         .iter()
-        .map(|entry| json!({ "unit": entry.unit, "proposal": entry.proposal }))
+        .map(|entry| {
+            json!({ "unit": entry.unit, "proposal": entry.proposal, "reason": entry.reason })
+        })
         .collect();
-    let mut obj = json!({ "recorded": recorded, "pending": pending });
-    if let Some(first) = response.pending.first() {
-        obj["requires_human"] = json!(true);
-        obj["next_command"] = json!(format!("ata decide {} --approve", first.proposal));
-    }
-    obj
+    json!({
+        "recorded": recorded,
+        "pending": pending,
+        "unchanged": response.unchanged,
+        "without_inputs": response.without_inputs,
+    })
 }
 
-/// Encode agent-redacted proposal summary.
+/// Encode agent-redacted additions without evidence digests.
+pub fn agent_add_inputs(units: &[AgentAddedInputs]) -> Value {
+    let units: Vec<_> = units
+        .iter()
+        .map(|entry| json!({ "unit": entry.unit, "added": entry.added, "known": entry.known }))
+        .collect();
+    json!({ "units": units })
+}
+
+/// Encode agent-redacted removal proposal; nothing waits for its decision.
+pub fn agent_propose_removal(response: &AgentProposalSummary) -> Value {
+    json!({ "proposal": { "id": response.id, "action": response.action } })
+}
+
+/// Encode agent-redacted contract proposal, which waits for the user.
 pub fn agent_propose_contract(response: &AgentProposalSummary) -> Value {
     json!({
         "proposal": { "id": response.id, "action": response.action },
@@ -372,14 +424,15 @@ mod tests {
 
     use ata_types::{
         api::{
-            AgentGateResponse, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
-            AgentUnitState, ApiError, BaselineResponse, CompareResponse, DecideResponse,
-            DiscoverResponse, ErrorCode, FilesResponse, GateResponse, PendingUnit,
-            ProposalResponse, ProposeResponse, RecordResponse, RecordedUnit, RecoverResponse,
-            StatusEntry, StatusResponse, UnitStatus,
+            AddInputsResponse, AddedInputs, AgentAddedInputs, AgentGateResponse, AgentPendingUnit,
+            AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError, BaselineResponse,
+            CompareResponse, DecideResponse, DiscoverResponse, ErrorCode, FilesResponse,
+            GateResponse, PendingUnit, ProposalResponse, ProposeResponse, RecordResponse,
+            RecordedUnit, RecoverResponse, StatusEntry, StatusResponse, UnitStatus,
         },
         compare::{CompareReport, Outcome as CompareOutcome, PointReport, Status as CompareStatus},
         contract::Category,
+        scenario::Scenario,
         state::{Action, Decision, GateEvent, Proposal, RecoveryReason, SESSION_SCHEMA, Session},
     };
     use serde_json::{Value, json};
@@ -488,6 +541,8 @@ mod tests {
             prior_contract_digest: None,
             policy_digest: None,
             prior_policy_digest: None,
+            scenario_ids: None,
+            root: None,
             reason: "refresh baseline".into(),
         };
         let policy_prop = Proposal {
@@ -501,7 +556,19 @@ mod tests {
             prior_contract_digest: None,
             policy_digest: Some(digest('8')),
             prior_policy_digest: Some(None),
+            scenario_ids: None,
+            root: None,
             reason: "adopt gate policy".into(),
+        };
+        let removal_prop = Proposal {
+            id: "p-3".into(),
+            action: Action::RemoveInputs,
+            candidate_digest: None,
+            replaces: None,
+            scenario_ids: Some(vec![digest('4'), digest('5')]),
+            root: Some(3),
+            reason: "not a real input".into(),
+            ..prop.clone()
         };
         let decision = Decision {
             proposal: "p-1".into(),
@@ -548,17 +615,59 @@ mod tests {
             ),
             (
                 "record",
-                json!({ "units": ["calc", "other"] }),
+                json!({ "units": ["calc", "grown", "other", "same", "empty"] }),
                 record(&RecordResponse {
-                    recorded: vec![RecordedUnit {
-                        unit: "calc".into(),
-                        baseline_digest: digest('1'),
-                    }],
+                    recorded: vec![
+                        RecordedUnit {
+                            unit: "calc".into(),
+                            baseline_digest: digest('1'),
+                            added: None,
+                        },
+                        RecordedUnit {
+                            unit: "grown".into(),
+                            baseline_digest: digest('3'),
+                            added: Some(2),
+                        },
+                    ],
                     pending: vec![PendingUnit {
                         unit: "other".into(),
                         proposal: "p-1".into(),
                         candidate_digest: digest('2'),
+                        reason: "the original revision changed".into(),
                     }],
+                    unchanged: vec!["same".into()],
+                    without_inputs: vec!["empty".into()],
+                }),
+            ),
+            (
+                "add_inputs",
+                json!({ "units": [{
+                    "unit": "calc",
+                    "scenarios": [Scenario::from_body(json!({
+                        "steps": [{ "action": "call", "input": 1 }],
+                        "points": { "p": { "after_step": 0, "components": ["result"] } },
+                    }))
+                    .unwrap()
+                    .to_json()],
+                }] }),
+                add_inputs(&AddInputsResponse {
+                    units: vec![AddedInputs {
+                        unit: "calc".into(),
+                        baseline_digest: digest('1'),
+                        added: 1,
+                        known: 0,
+                    }],
+                }),
+            ),
+            (
+                "propose_removal",
+                json!({
+                    "unit": "calc",
+                    "scenario_ids": [digest('5'), digest('4')],
+                    "reason": "not a real input",
+                }),
+                propose(&ProposeResponse {
+                    proposal: removal_prop,
                 }),
             ),
             (
@@ -722,14 +831,36 @@ mod tests {
                 pending: vec![AgentPendingUnit {
                     unit: "other".into(),
                     proposal: "p-1".into(),
+                    reason: "the original revision changed".into(),
                 }],
+                unchanged: vec!["same".into()],
+                without_inputs: vec!["empty".into()],
             }),
             json!({
                 "recorded": [{"unit": "calc"}],
-                "pending": [{"unit": "other", "proposal": "p-1"}],
-                "requires_human": true,
-                "next_command": "ata decide p-1 --approve",
+                "pending": [{
+                    "unit": "other",
+                    "proposal": "p-1",
+                    "reason": "the original revision changed",
+                }],
+                "unchanged": ["same"],
+                "without_inputs": ["empty"],
             })
+        );
+        assert_eq!(
+            agent_add_inputs(&[AgentAddedInputs {
+                unit: "calc".into(),
+                added: 2,
+                known: 1,
+            }]),
+            json!({ "units": [{"unit": "calc", "added": 2, "known": 1}] })
+        );
+        assert_eq!(
+            agent_propose_removal(&AgentProposalSummary {
+                id: "p-3".into(),
+                action: Action::RemoveInputs,
+            }),
+            json!({ "proposal": { "id": "p-3", "action": "remove-inputs" } })
         );
         assert_eq!(
             agent_propose_contract(&AgentProposalSummary {
