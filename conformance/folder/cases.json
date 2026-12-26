@@ -1,0 +1,166 @@
+{
+  "$comment": "The digest of a bound folder (tool protocol sections 2.1 and 5.3). `tree` maps paths in the folder to a file (`text` in UTF-8, or `bytes` as numbers), a symbolic link (`link` is its text) or a `folder` that holds nothing; the folders on the way to a path exist as well. `ignored_names` is the manifest member. Match both the exact `canonical` text and its `digest`.",
+  "cases": [
+    {
+      "name": "nested files",
+      "ignored_names": [],
+      "tree": {
+        "main.py": {
+          "text": "import lib.util\n"
+        },
+        "lib/util.py": {
+          "text": "x = 1\n"
+        },
+        "lib/data/raw.bin": {
+          "bytes": [0, 255, 13, 10]
+        },
+        "empty.txt": {
+          "text": ""
+        }
+      },
+      "canonical": "{\"entries\":{\"empty.txt\":{\"digest\":\"sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"},\"lib/data/raw.bin\":{\"digest\":\"sha256:e9489f37fb3051e9efa1dc916004d7274e7b63975e3209708947267f2393a9be\"},\"lib/util.py\":{\"digest\":\"sha256:9e26bf369911c45c243c684147b23fc9e1dcfcf257d299a1c632016a6fcd33f4\"},\"main.py\":{\"digest\":\"sha256:33b2e8e06f9f137b1a02e1264f39762a0452c613c751f651734471fa81b7c922\"}},\"format\":\"folder/0\"}",
+      "digest": "sha256:d7641c2617fca1367eb981720eed1c92be7fc274ddf0bc21d8e647f0584e98d7"
+    },
+    {
+      "name": "a folder without entries",
+      "ignored_names": [],
+      "tree": {},
+      "canonical": "{\"entries\":{},\"format\":\"folder/0\"}",
+      "digest": "sha256:723bb71c1d3915e0001b0cead63a70de3de98a328c84ece94564856a895619b5"
+    },
+    {
+      "name": "an empty folder inside has an entry, one with entries has none",
+      "ignored_names": [],
+      "tree": {
+        "logs": {
+          "folder": true
+        },
+        "data/in/none": {
+          "folder": true
+        },
+        "data/a.txt": {
+          "text": "a"
+        }
+      },
+      "canonical": "{\"entries\":{\"data/a.txt\":{\"digest\":\"sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb\"},\"data/in/none\":{\"folder\":true},\"logs\":{\"folder\":true}},\"format\":\"folder/0\"}",
+      "digest": "sha256:4b8724fc9b8e66a26d10ae867e3ce7376ae51ed91d6649557e0cef558e123a30"
+    },
+    {
+      "name": "a link is bound by its text and not followed",
+      "ignored_names": [],
+      "tree": {
+        "lib/v1.txt": {
+          "text": "one"
+        },
+        "lib/now.txt": {
+          "link": "v1.txt"
+        },
+        "alias": {
+          "link": "lib"
+        },
+        "later": {
+          "link": "lib/missing"
+        }
+      },
+      "canonical": "{\"entries\":{\"alias\":{\"link\":\"lib\"},\"later\":{\"link\":\"lib/missing\"},\"lib/now.txt\":{\"link\":\"v1.txt\"},\"lib/v1.txt\":{\"digest\":\"sha256:7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed\"}},\"format\":\"folder/0\"}",
+      "digest": "sha256:48fa42f243015f6119ac085de02cf25b9eca83a84c9d771e1fbad499e181f465"
+    },
+    {
+      "name": "left-out names count at any depth and for files, folders and links",
+      "ignored_names": [
+        "__pycache__",
+        "notes.md"
+      ],
+      "tree": {
+        "app.py": {
+          "text": "app"
+        },
+        "app.pyc": {
+          "text": "kept"
+        },
+        "notes.md": {
+          "text": "no"
+        },
+        "__pycache__/app.pyc": {
+          "text": "no"
+        },
+        "sub/__pycache__/deep/x.pyc": {
+          "text": "no"
+        },
+        "sub/a.py": {
+          "text": "a"
+        },
+        "sub/notes.md": {
+          "link": "a.py"
+        },
+        ".git/HEAD": {
+          "text": "no"
+        },
+        "sub/.ata/log": {
+          "text": "no"
+        },
+        ".gitignore": {
+          "text": "kept"
+        }
+      },
+      "canonical": "{\"entries\":{\".gitignore\":{\"digest\":\"sha256:79f076abdd19a752db7267bfff2f9022161d120dea919fdaca2ffdfc24ca8c96\"},\"app.py\":{\"digest\":\"sha256:a172cedcae47474b615c54d510a5d84a8dea3032e958587430b413538be3f333\"},\"app.pyc\":{\"digest\":\"sha256:79f076abdd19a752db7267bfff2f9022161d120dea919fdaca2ffdfc24ca8c96\"},\"sub/a.py\":{\"digest\":\"sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb\"}},\"format\":\"folder/0\"}",
+      "digest": "sha256:fc693ef8fb6113511f8700b500484e7810dbddaa75420036d149d70fa0103770"
+    },
+    {
+      "name": "without ignored names only .git and .ata are left out",
+      "ignored_names": [],
+      "tree": {
+        "__pycache__/a.pyc": {
+          "text": "a"
+        },
+        ".git": {
+          "text": "gitdir: elsewhere"
+        },
+        "x/.git/HEAD": {
+          "text": "no"
+        }
+      },
+      "canonical": "{\"entries\":{\"__pycache__/a.pyc\":{\"digest\":\"sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb\"},\"x\":{\"folder\":true}},\"format\":\"folder/0\"}",
+      "digest": "sha256:d6a88a8439e89abc1e82f0e9e3d50d8543d5672ba667cf17337d2c0c15694d7b"
+    },
+    {
+      "name": "a folder that holds only left-out names counts as empty",
+      "ignored_names": [
+        "cache"
+      ],
+      "tree": {
+        "build/cache/a": {
+          "text": "a"
+        },
+        "build/.git/HEAD": {
+          "text": "no"
+        },
+        "deep/er/cache": {
+          "text": "a"
+        }
+      },
+      "canonical": "{\"entries\":{\"build\":{\"folder\":true},\"deep/er\":{\"folder\":true}},\"format\":\"folder/0\"}",
+      "digest": "sha256:26ef6dc0af1c2ce70711b9aaf139fba1934d6cf288bbf030770f9a9d32fb942e"
+    },
+    {
+      "name": "entries are in the order of canonical JSON, by UTF-16 code units",
+      "ignored_names": [],
+      "tree": {
+        "😀": {
+          "text": "smile"
+        },
+        "דּ": {
+          "text": "dalet"
+        },
+        "é": {
+          "text": "e"
+        },
+        "z": {
+          "text": "z"
+        }
+      },
+      "canonical": "{\"entries\":{\"z\":{\"digest\":\"sha256:594e519ae499312b29433b7dd8a97ff068defcba9755b6d5d00e84c524d67b06\"},\"é\":{\"digest\":\"sha256:3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea\"},\"😀\":{\"digest\":\"sha256:fa1eadc4c6995667412681c69ce33adfc9302a2965f521c40908549e670e2e4e\"},\"דּ\":{\"digest\":\"sha256:1fe1c3ef2488ac2c425e72f3df87261a7317c3243441ab130a91e7a6ef682ebb\"}},\"format\":\"folder/0\"}",
+      "digest": "sha256:e7f608044ec7fb732ebe141f8ced84cc2f8928c0135f3f040ca7ab944da446db"
+    }
+  ]
+}

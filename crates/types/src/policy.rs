@@ -222,16 +222,14 @@ impl ToolCheckerSpec {
 pub const POLICY_SCHEMA: &str = "urn:ata-protocol:schema:policy:1";
 
 /// Whether `key` is a valid evidence binding key (`manifest`, `contract`, `policy`,
-/// `baseline-set`, `target-artifact`, `scenario-pool`, or `(file|lock|prepared).<name>`).
+/// `baseline-set`, `target-artifact`, `scenario-pool`, or `(file|lock|prepared|shared).<name>`).
 pub fn is_binding_key(key: &str) -> bool {
     matches!(
         key,
         "manifest" | "contract" | "policy" | "baseline-set" | "target-artifact" | "scenario-pool"
-    ) || key
-        .strip_prefix("file.")
-        .or_else(|| key.strip_prefix("lock."))
-        .or_else(|| key.strip_prefix("prepared."))
-        .is_some_and(is_name)
+    ) || ["file.", "lock.", "prepared.", "shared."]
+        .iter()
+        .any(|kind| key.strip_prefix(kind).is_some_and(is_name))
 }
 
 /// Scenario coverage required by a configured checker check.

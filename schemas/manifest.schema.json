@@ -69,7 +69,21 @@
       "$ref": "#/$defs/bindings"
     },
     "original_files": {
+      "description": "Files and folders of the original program, relative to the project. The target never receives them.",
       "$ref": "#/$defs/bindings"
+    },
+    "shared_files": {
+      "description": "Files and folders that both the original and the target need, relative to the project. The host refuses paths that overlap `original_files` or the target workspace.",
+      "$ref": "#/$defs/bindings"
+    },
+    "ignored_names": {
+      "description": "Names of files and folders that are left out of every bound folder, at any depth.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?!\\.{1,2}(?![\\s\\S]))[^/\\\\:\\x00]+(?![\\s\\S])"
+      }
     },
     "scenario_pools": {
       "description": "Unit id to its scenario pool entry: either a bare `files` binding name (valid only when the manifest declares exactly one source) or `{\"pool\": <files key>, \"source\": <declared source>}`. The default discover operation returns these units with their sources.",
@@ -271,7 +285,14 @@
           "$ref": "#/$defs/operation"
         },
         "driver": {
-          "$ref": "#/$defs/driver"
+          "$ref": "#/$defs/driver",
+          "properties": {
+            "inputs": {
+              "properties": {
+                "original_files": false
+              }
+            }
+          }
         },
         "checkers": {
           "type": "object",
@@ -364,7 +385,7 @@
     },
     "bindingKey": {
       "type": "string",
-      "pattern": "^(?:(?:file|lock|prepared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool)(?![\\s\\S])"
+      "pattern": "^(?:(?:file|lock|prepared|shared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool)(?![\\s\\S])"
     },
     "mayDifferPath": {
       "description": "Scenario-less non-root <point>:<path> selector for combination-level default may-differ rules.",
@@ -631,6 +652,13 @@
               "$ref": "#/$defs/names"
             },
             "artifacts": {
+              "$ref": "#/$defs/names"
+            },
+            "original_files": {
+              "description": "Only a source's driver can receive original files.",
+              "$ref": "#/$defs/names"
+            },
+            "shared_files": {
               "$ref": "#/$defs/names"
             }
           },

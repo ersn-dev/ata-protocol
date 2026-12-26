@@ -209,3 +209,65 @@ fn manifest_schema_checks_driver_env_names_and_values() {
         assert_eq!(with(env.clone()), [false, false], "{env}");
     }
 }
+
+#[test]
+fn manifest_schema_checks_project_files_and_who_may_receive_them() {
+    let validator = validator();
+    let calc = parse_strict(
+        &fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let with = |pointer: &str, member: &str, value| {
+        let mut manifest = calc.clone();
+        manifest.pointer_mut(pointer).unwrap()[member] = value;
+        validator.is_valid(&manifest)
+    };
+    assert!(with("", "shared_files", json!({"data": "data"})));
+    assert!(!with("", "shared_files", json!({"Data": "data"})));
+    assert!(!with("", "shared_files", json!(["data"])));
+    for names in [
+        json!([]),
+        json!(["__pycache__", ".venv", "...", "a b", "..a"]),
+    ] {
+        assert!(with("", "ignored_names", names.clone()), "{names}");
+    }
+    for names in [
+        json!("cache"),
+        json!([1]),
+        json!([""]),
+        json!(["a", "a"]),
+        json!(["."]),
+        json!([".."]),
+        json!(["a/b"]),
+        json!(["a\\b"]),
+        json!(["a:"]),
+        json!(["a\u{0}"]),
+    ] {
+        assert!(!with("", "ignored_names", names.clone()), "{names}");
+    }
+    let (source, target) = ("/sources/python/driver", "/targets/python/driver");
+    let shared = json!({"shared_files": ["data"]});
+    let original = json!({"original_files": ["old"]});
+    assert!(with(source, "inputs", shared.clone()));
+    assert!(with(source, "inputs", original.clone()));
+    assert!(with(target, "inputs", shared.clone()));
+    assert!(!with(target, "inputs", original.clone()));
+    for (inputs, valid) in [
+        (json!({"files": []}), true),
+        (shared, false),
+        (original, false),
+    ] {
+        let checker = json!({"lint": {
+            "version": "1", "command": ["python3"], "files": ["pool"], "inputs": inputs,
+        }});
+        let accepted = with("/targets/python", "checkers", checker);
+        assert_eq!(accepted, valid, "{inputs}");
+    }
+    let checker = json!({"lint": {
+        "version": "1", "command": ["python3"], "files": ["pool"], "bound": ["shared.data"],
+    }});
+    assert!(with("/targets/python", "checkers", checker));
+}

@@ -42,6 +42,7 @@ Append-only decision log for ATA.
 | [ADR-030](#adr-030) | Sealed fuzzed scenarios | Accepted | [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md), [data-model.md](spec/data-model.md) |
 | [ADR-031](#adr-031) | Gate without the original, copy scan, independence verdict, and confidence summary | Accepted | [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md) |
 | [ADR-032](#adr-032) | Direction: the agent's toolbox and an independent judge | Accepted | Each step updates the spec |
+| [ADR-033](#adr-033) | Programs run in copies of the files the manifest names | Accepted | [tool-protocol.md](spec/tool-protocol.md), [data-model.md](spec/data-model.md) |
 
 ## Decisions
 
@@ -380,3 +381,19 @@ Older decisions checked against this direction. Each one keeps its text until th
 | [ADR-029](#adr-029) | Partly, decided: policy proposals can be accepted in advance (#160), and `ata --final` has no option for the number of inputs (#127) | The gate policy, evidence items and the hidden partition |
 | [ADR-030](#adr-030) | Partly, decided: sealing while recording, `ata seal`, `--seal-count` and `--no-seal` go; `ata --final` makes the inputs (#127) | Unused sealed inputs stay private, are shown once used, and are kept only when two runs of the original agree |
 | [ADR-031](#adr-031) | Partly: the confidence summary is to be removed and `ata gate` replaced (#160). `reproduce` and `--env separate` are undecided there | The independence check and the copy scan |
+
+### <a id="adr-033"></a>ADR-033: Programs run in copies of the files the manifest names
+- **Status:** Accepted (2026-12-26, [#160](https://github.com/ersn-dev/ata-protocol/issues/160))
+- **Spec:** [tool-protocol.md](spec/tool-protocol.md) §2.1, §2.2, §5.3, [data-model.md](spec/data-model.md) §2.7
+
+The command driver started every scenario in an empty directory with an empty environment. A program that reads a project file, or starts with `#!/usr/bin/env`, failed there although it works in `ata diff`.
+
+- **Named files, not the whole project.** The run directory holds copies of what the manifest names, so evidence binds every project file that a program finds there by a relative path. An unrelated edit in the project does not invalidate a baseline.
+- **The target never receives the original.** `original_files` go to the original side only, `shared_files` to both. The host refuses paths that overlap.
+- **Folders can be bound.** A program often needs a whole source tree or its installed packages. The content of project files is bound by one digest and not stored: a package folder can hold hundreds of megabytes, and the project's own version control keeps the rest. ATA notices a change but cannot restore the former content.
+- **Copy once.** A driver may put back what a scenario changed instead of copying everything again.
+- **Only named variables pass.** `pass_env` stores names, not values, so secrets and machine paths stay out of the evidence. The price: a result can depend on a value that no evidence shows.
+
+This is no sandbox. A program can still reach the real project by its full path, as [state-and-trust.md](spec/state-and-trust.md) §8 says for every program of the same user.
+
+Rejected: a copy of the whole project, because every edit would invalidate the baseline and the target could read the original; inheriting the whole environment, because secrets could end up in recorded output; storing the named files in `.ata/objects`, because of their size.

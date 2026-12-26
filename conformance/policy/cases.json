@@ -72,6 +72,13 @@
       "digest": "sha256:7dba5256f8e040035874b9adf5a8edddf357b3aab03c5c314c5b16622a1193d3"
     },
     {
+      "name": "policy with shared binding key",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1,\"checks\":{\"diff\":{\"kind\":\"differential\",\"checker\":{\"name\":\"external-diff\",\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\"},\"scenarios\":\"selection\",\"bound\":[\"shared.data\"]}}}",
+      "valid": true,
+      "canonical": "{\"checks\":{\"diff\":{\"bound\":[\"shared.data\"],\"checker\":{\"digest\":\"sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"name\":\"external-diff\"},\"kind\":\"differential\",\"scenarios\":\"selection\"}},\"revision\":1,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\"}",
+      "digest": "sha256:a5c40c39eb88e28bba5e33ec69498dd7c3243e368de7bd0bb95e7e971ce0e2df"
+    },
+    {
       "name": "wrong schema URI",
       "input": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"unit\":\"u\",\"revision\":1}",
       "valid": false,
