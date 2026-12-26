@@ -5,20 +5,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
-use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce};
+use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, ComparisonSource};
 use ata_types::contract::Contract;
 use ata_types::json::{digest, is_digest};
-use ata_types::scenario::{ExecutionReply, Scenario};
+use ata_types::policy::DefaultsSource;
+use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
 use ata_types::sealed::{BaselineKind, SealedEntry};
-use ata_types::sides::{DiscoveredUnit, PrerequisiteResult, Recording, prerequisite_drift};
+use ata_types::sides::{DiscoveredUnit, PrerequisiteResult, prerequisite_drift};
 use ata_types::state::{Event, ReproduceEvent, Session, StagedObject, verification_context};
 
-use crate::context::Context;
-use crate::gate::{eligible_ids, persisted_partition, record_text, record_texts};
-use crate::plan;
+use crate::context::{Baseline, Context};
+use crate::gate::{persisted_partition, record_text, record_texts};
 use crate::plan::{
-    combined_plan, combined_scenarios, stamp_baseline_kinds, validate_contract_for_unit,
+    baseline_plan, build_baseline, combined_plan, combined_scenarios, sealed_entries_plan,
+    stamp_baseline_kinds, validate_contract_for_unit,
 };
+use crate::record::UNRECORDED_INPUTS;
 use crate::{
     Kernel, count_errors_checked_by_kind_only, error, side_failure, unauthenticated_history,
     unknown,
@@ -38,8 +40,17 @@ pub(crate) struct ReplayOutcome {
     pub(crate) hidden_report: Option<CompareReport>,
 }
 
-/// Each recorded source's prerequisite results, as the original side just checked them.
-pub(crate) type SourcePrerequisites = BTreeMap<String, BTreeMap<String, PrerequisiteResult>>;
+/// One complete set of records from the original and the prerequisite results it ran under.
+pub(crate) struct OriginalRun {
+    pub(crate) set: BaselineSet,
+    pub(crate) prerequisites: BTreeMap<String, PrerequisiteResult>,
+}
+
+/// Why the original does not reproduce a baseline.
+pub(crate) struct NotReproduced {
+    pub(crate) reason: String,
+    pub(crate) warnings: Vec<String>,
+}
 
 impl Kernel {
     /// Reproduce a unit's baseline on the original side and append a signed `reproduce` event.
@@ -71,7 +82,9 @@ impl Kernel {
                 "fingerprints object digest does not match fingerprints_digest",
             ));
         }
-        let (b0, b0_digest, revealed, _) = ctx.effective_baseline(&unit)?;
+        self.complete_removal(&mut ctx, &unit)?;
+        let baseline = ctx.baseline(&unit)?;
+        let b0 = &baseline.set;
         if let Some(baseline_source) = &b0.source
             && baseline_source != &discovered.source
         {
@@ -83,11 +96,7 @@ impl Kernel {
                 ),
             ));
         }
-        let (contract, _, _) = ctx.active_contract(
-            &unit,
-            self.target.default_compare(&discovered.source),
-            self.target.default_may_differ(&discovered.source),
-        )?;
+        let (contract, _, _) = self.contract_in_force(&ctx, &discovered)?;
         let original_revision = self
             .original
             .revision(unit.clone(), discovered.source.clone())
@@ -101,87 +110,17 @@ impl Kernel {
                 ),
             ));
         }
-        let mut original_observations_text: Option<String> = None;
-        let (mut sets, prerequisites) = self.record_original(
-            vec![discovered.clone()],
-            Some(&mut original_observations_text),
-        )?;
-        let original = sets.pop().expect("one recording for one unit");
-        if original.unit != b0.unit
-            || original.revision != b0.revision
-            || !original
-                .scenarios
-                .iter()
-                .map(|scenario| &scenario.scenario_id)
-                .eq(b0.scenarios.iter().map(|scenario| &scenario.scenario_id))
+        // A separate gate cannot read the pool; it relies on this event.
+        if !self
+            .new_pool_inputs(&unit, &contract, Some(&baseline))?
+            .is_empty()
         {
-            return Err(error(
-                ErrorCode::SideFailure,
-                "original recording does not reproduce the baseline",
-            ));
+            return Err(error(ErrorCode::InvalidRequest, UNRECORDED_INPUTS));
         }
-        if let Some(reason) =
-            prerequisite_drift(&b0.required_commands, &prerequisites[&discovered.source])
-        {
-            return Err(error(ErrorCode::SideFailure, reason));
-        }
-        let reproduced = self.comparator.reproduce(CompareRequest {
-            plan: plan::baseline_plan(&b0),
-            contract: contract.clone(),
-            reply: Some(ExecutionReply {
-                observations: original.observations,
-                failures: Vec::new(),
-            }),
-        });
-        if !reproduced.complete() || !reproduced.no_mismatch() {
-            return Err(error(
-                ErrorCode::SideFailure,
-                "original recording does not reproduce the baseline",
-            ));
-        }
-        let revealed_reproduced: Vec<SealedEntry> = revealed
-            .iter()
-            .filter(|entry| entry.baseline_kind == BaselineKind::Reproduced)
-            .cloned()
-            .collect();
-        if !revealed_reproduced.is_empty() {
-            let rev_scenarios: Vec<Scenario> = revealed_reproduced
-                .iter()
-                .map(|entry| entry.scenario.clone())
-                .collect();
-            let (rev, mut reply) = self
-                .original
-                .run_scenarios(unit.clone(), discovered.source.clone(), rev_scenarios)
-                .map_err(|err| side_failure("original.run_scenarios", err))?;
-            if rev != b0.revision {
-                return Err(error(
-                    ErrorCode::SideFailure,
-                    "original revision changed during baseline reproduction",
-                ));
-            }
-            reply
-                .observations
-                .iter_mut()
-                .try_for_each(|record| record.take_received_canonical().map(drop))
-                .map_err(|err| {
-                    error(
-                        ErrorCode::SideFailure,
-                        format!("invalid original replay record: {err}"),
-                    )
-                })?;
-            let reproduced_rev = self.comparator.reproduce(CompareRequest {
-                plan: plan::sealed_entries_plan(&revealed_reproduced),
-                contract,
-                reply: Some(reply),
-            });
-            if !reproduced_rev.complete() || !reproduced_rev.no_mismatch() {
-                return Err(error(
-                    ErrorCode::SideFailure,
-                    "original recording does not reproduce revealed baseline scenarios",
-                ));
-            }
-        }
-        let obs_text = original_observations_text.unwrap_or_else(|| "[]".into());
+        let mut records = None;
+        self.reproduce_baseline(&discovered, &baseline, &contract, &mut records)
+            .map_err(|failed| error(ErrorCode::SideFailure, failed.reason))?;
+        let obs_text = records.expect("a reproduced baseline has replay records");
         let original_observations_digest = digest(&obs_text);
         let mut objects = vec![StagedObject::text(
             original_observations_digest.clone(),
@@ -193,7 +132,7 @@ impl Kernel {
         let event = ReproduceEvent {
             at: self.clock.now(),
             unit: unit.clone(),
-            baseline_digest: b0_digest.clone(),
+            baseline_digest: baseline.digest.clone(),
             original_revision: original_revision.clone(),
             fingerprints_digest: fingerprints_digest.clone(),
             original_observations_digest: original_observations_digest.clone(),
@@ -202,10 +141,80 @@ impl Kernel {
         Ok(ReproduceResponse {
             event: log_event,
             unit,
-            baseline_digest: b0_digest,
+            baseline_digest: baseline.digest,
             original_revision,
             fingerprints_digest,
             original_observations_digest,
+        })
+    }
+
+    /// The unit's approved contract, or the implicit one under the tool's defaults.
+    pub(crate) fn contract_in_force(
+        &self,
+        ctx: &Context,
+        unit: &DiscoveredUnit,
+    ) -> Result<(Contract, ComparisonSource, DefaultsSource), ApiError> {
+        ctx.active_contract(
+            &unit.id,
+            self.target.default_compare(&unit.source),
+            self.target.default_may_differ(&unit.source),
+        )
+    }
+
+    /// Run the baseline's reproducible scenarios on the original again and compare them with
+    /// its records; only approved exclusions relax equality (verification §4.3). `records`
+    /// receives the replay even when it reproduces nothing.
+    pub(crate) fn reproduce_baseline(
+        &mut self,
+        unit: &DiscoveredUnit,
+        baseline: &Baseline,
+        contract: &Contract,
+        records: &mut Option<String>,
+    ) -> Result<(), NotReproduced> {
+        let failed = |reason: String| NotReproduced {
+            reason,
+            warnings: Vec::new(),
+        };
+        let b0 = &baseline.set;
+        let revealed: Vec<SealedEntry> = baseline
+            .revealed
+            .iter()
+            .filter(|entry| entry.baseline_kind == BaselineKind::Reproduced)
+            .cloned()
+            .collect();
+        let scenarios = b0
+            .scenarios
+            .iter()
+            .chain(revealed.iter().map(|entry| &entry.scenario))
+            .cloned()
+            .collect();
+        let run = self
+            .run_original(unit, scenarios, &BTreeSet::new(), Some(records))
+            .map_err(|err| failed(err.message))?;
+        if run.set.revision != b0.revision {
+            return Err(failed(
+                "original revision changed during baseline reproduction".into(),
+            ));
+        }
+        if let Some(reason) = prerequisite_drift(&b0.required_commands, &run.prerequisites) {
+            return Err(failed(reason));
+        }
+        let mut plan = baseline_plan(b0);
+        plan.extend(sealed_entries_plan(&revealed));
+        let report = self.comparator.reproduce(CompareRequest {
+            plan,
+            contract: contract.clone(),
+            reply: Some(ExecutionReply {
+                observations: run.set.observations,
+                failures: Vec::new(),
+            }),
+        });
+        if report.complete() && report.no_mismatch() {
+            return Ok(());
+        }
+        Err(NotReproduced {
+            reason: "original recording does not reproduce the baseline".into(),
+            warnings: report.warnings,
         })
     }
 
@@ -217,21 +226,16 @@ impl Kernel {
         metadata: impl FnOnce(Option<&str>, &Contract, &str) -> T,
     ) -> Result<(T, CompareReport, ComparisonInForce, u64), ApiError> {
         let unit = discovered.id.as_str();
-        let (contract, source, _) = ctx.active_contract(
-            unit,
-            self.target.default_compare(&discovered.source),
-            self.target.default_may_differ(&discovered.source),
-        )?;
+        let (contract, source, _) = self.contract_in_force(ctx, discovered)?;
         let comparison_in_force = ComparisonInForce {
             settings: contract.compare,
             source,
         };
-        let (b0, b0_digest, revealed, effective) = match ctx.ledger.record(unit) {
-            Some(_) => {
-                let (b0, b0_digest, revealed, effective) = ctx.effective_baseline(unit)?;
-                (Some(b0), Some(b0_digest), revealed, Some(effective))
+        let baseline = match ctx.active_baseline(unit)? {
+            Some(baseline) => Some(baseline),
+            None if ctx.ledger.untrusted_record(unit).is_some() => {
+                return Err(unauthenticated_history());
             }
-            None if ctx.ledger.untrusted_record(unit) => return Err(unauthenticated_history()),
             None if ctx.history.recovery.is_some() => {
                 return Err(error(
                     ErrorCode::NotRecorded,
@@ -240,9 +244,7 @@ impl Kernel {
                     ),
                 ));
             }
-            None if contract.digest().is_some() && !contract.scenarios.is_empty() => {
-                (None, None, Vec::new(), None)
-            }
+            None if contract.digest().is_some() && !contract.scenarios.is_empty() => None,
             None => {
                 return Err(error(
                     ErrorCode::NotRecorded,
@@ -250,23 +252,16 @@ impl Kernel {
                 ));
             }
         };
+        let effective = baseline.as_ref().map(Baseline::effective);
         validate_contract_for_unit(&contract, effective.as_ref())?;
         let scenarios = combined_scenarios(effective.as_ref(), &contract);
-        let static_scenarios = combined_scenarios(b0.as_ref(), &contract);
         let hidden = if filter_for_agent {
             let tool_hidden = self
                 .target
                 .default_policy(&discovered.source)
                 .and_then(|p| p.hidden_count)
                 .unwrap_or(0);
-            Self::resolve_agent_hidden(
-                ctx,
-                unit,
-                b0_digest.as_deref(),
-                &contract,
-                &static_scenarios,
-                tool_hidden,
-            )?
+            Self::resolve_agent_hidden(ctx, unit, baseline.as_ref(), &contract, tool_hidden)?
         } else {
             AgentHidden::None
         };
@@ -275,7 +270,11 @@ impl Kernel {
             .target
             .prepare(unit.to_owned())
             .map_err(|err| side_failure("target.prepare", err))?;
-        let metadata = metadata(b0_digest.as_deref(), &contract, &revision);
+        let metadata = metadata(
+            baseline.as_ref().map(|baseline| baseline.digest.as_str()),
+            &contract,
+            &revision,
+        );
         let hidden_filter = match &hidden {
             AgentHidden::Partitioned(ids) => ids.clone(),
             _ => BTreeSet::new(),
@@ -303,7 +302,9 @@ impl Kernel {
                 warnings: Vec::new(),
             },
         };
-        stamp_baseline_kinds(&mut report, &revealed);
+        if let Some(baseline) = &baseline {
+            stamp_baseline_kinds(&mut report, &baseline.revealed);
+        }
         let errors_checked_by_kind_only = count_errors_checked_by_kind_only(
             &report,
             effective.as_ref(),
@@ -322,9 +323,8 @@ impl Kernel {
     pub(crate) fn resolve_agent_hidden(
         ctx: &Context,
         unit: &str,
-        baseline_digest: Option<&str>,
+        baseline: Option<&Baseline>,
         contract: &Contract,
-        scenarios: &[Scenario],
         tool_hidden: u64,
     ) -> Result<AgentHidden, ApiError> {
         let policy = ctx.active_policy(unit)?;
@@ -342,8 +342,7 @@ impl Kernel {
                 unit,
                 policy.digest().as_deref(),
                 contract.digest().as_deref(),
-                baseline_digest,
-                &eligible_ids(scenarios),
+                baseline,
                 hidden_count,
             )? {
                 Some(ids) => AgentHidden::Partitioned(ids),
@@ -352,131 +351,102 @@ impl Kernel {
         )
     }
 
-    /// Run the original side and build candidate baseline sets, in request order.
-    pub(crate) fn record_original(
+    /// Run `scenarios` on the original and collect exactly one usable record per declared
+    /// point. `new` holds the inputs an agent may see named in a refusal. `replay_records`
+    /// receives the records as they arrived.
+    pub(crate) fn run_original(
         &mut self,
-        units: Vec<DiscoveredUnit>,
-        mut replay_records: Option<&mut Option<String>>,
-    ) -> Result<(Vec<BaselineSet>, SourcePrerequisites), ApiError> {
-        let expected = units.clone();
-        let recordings = self
+        unit: &DiscoveredUnit,
+        scenarios: Vec<Scenario>,
+        new: &BTreeSet<String>,
+        replay_records: Option<&mut Option<String>>,
+    ) -> Result<OriginalRun, ApiError> {
+        let (revision, mut reply) = self
             .original
-            .record(units)
-            .map_err(|err| side_failure("original.record", err))?;
-        if recordings.len() != expected.len() {
-            return Err(error(
-                ErrorCode::SideFailure,
-                "original.record did not return one recording per unit",
-            ));
-        }
-        let mut prerequisites = SourcePrerequisites::new();
-        for recording in &recordings {
-            if !prerequisites.contains_key(&recording.source) {
-                let results = self
-                    .original
-                    .required_commands(&recording.source)
-                    .map_err(|err| side_failure("original.required_commands", err))?;
-                prerequisites.insert(recording.source.clone(), results);
-            }
-        }
-        let sets = recordings
-            .into_iter()
-            .zip(expected)
-            .map(|(recording, expected_unit)| {
-                let Recording {
-                    unit: recorded,
-                    source: recorded_source,
-                    revision,
-                    mut scenarios,
-                    mut reply,
-                } = recording;
-                if recorded != expected_unit.id {
-                    return Err(error(
-                        ErrorCode::SideFailure,
-                        format!(
-                            "original.record returned {recorded:?}, expected {:?}",
-                            expected_unit.id
-                        ),
-                    ));
-                }
-                if recorded_source != expected_unit.source {
-                    return Err(error(
-                        ErrorCode::SideFailure,
-                        format!(
-                            "original.record returned source {recorded_source:?} for {:?}, expected {:?}",
-                            expected_unit.id, expected_unit.source
-                        ),
-                    ));
-                }
-                if let Some(records) = replay_records.as_deref_mut() {
-                    *records = Some(record_text(&mut reply).map_err(|err| {
-                        error(
-                            ErrorCode::SideFailure,
-                            format!("invalid original replay record: {err}"),
-                        )
-                    })?);
-                }
-                // Stored baselines revalidate scenario ids while decoding. Side-supplied
-                // scenarios can be mutated after decoding, so recheck before using them.
-                for scenario in &mut scenarios {
-                    let canonical = Scenario::from_body(std::mem::take(&mut scenario.body))
-                        .map_err(|err| {
-                            error(
-                                ErrorCode::SideFailure,
-                                format!("invalid original scenario: {err}"),
-                            )
-                        })?;
-                    if canonical.scenario_id != scenario.scenario_id {
-                        return Err(error(
-                            ErrorCode::SideFailure,
-                            format!(
-                                "original scenario {} does not match its body digest",
-                                scenario.scenario_id
-                            ),
-                        ));
-                    }
-                    *scenario = canonical;
-                }
-                self.check_observations(&scenarios)?;
-                let required_commands = prerequisites[&expected_unit.source]
-                    .iter()
-                    .map(|(name, result)| (name.clone(), result.stdout.clone()))
-                    .collect();
-                plan::build_baseline(
-                    expected_unit.id,
-                    expected_unit.source,
-                    revision,
-                    required_commands,
-                    scenarios,
-                    reply,
+            .run_scenarios(unit.id.clone(), unit.source.clone(), scenarios.clone())
+            .map_err(|err| side_failure("original.run_scenarios", err))?;
+        if let Some(records) = replay_records {
+            *records = Some(record_text(&mut reply).map_err(|err| {
+                error(
+                    ErrorCode::SideFailure,
+                    format!("invalid original replay record: {err}"),
                 )
-                .map_err(|err| error(ErrorCode::SideFailure, err))
-            })
-            .collect::<Result<_, _>>()?;
-        Ok((sets, prerequisites))
+            })?);
+        }
+        let prerequisites = self
+            .original
+            .required_commands(&unit.source)
+            .map_err(|err| side_failure("original.required_commands", err))?;
+        // The precise reason can quote raw driver output or name a hidden scenario.
+        let for_agent = self
+            .agent_channel
+            .then(|| match unusable_inputs(&scenarios, &reply) {
+                unusable if unusable.is_empty() => {
+                    "the original returned records that no input declares".to_owned()
+                }
+                unusable => format!(
+                    "the original returned no usable result for {}",
+                    self.name_inputs(&unusable, new)
+                ),
+            });
+        let refused =
+            |reason: String| error(ErrorCode::InvalidRequest, for_agent.unwrap_or(reason));
+        if let Some(failure) = reply.failures.first() {
+            return Err(refused(format!(
+                "original scenario {} failed: {}",
+                failure.scenario_id, failure.reason
+            )));
+        }
+        let set = build_baseline(
+            unit.id.clone(),
+            unit.source.clone(),
+            revision,
+            prerequisites
+                .iter()
+                .map(|(name, result)| (name.clone(), result.stdout.clone()))
+                .collect(),
+            scenarios,
+            reply.observations,
+        )
+        .map_err(refused)?;
+        Ok(OriginalRun { set, prerequisites })
     }
 
-    pub(crate) fn check_observations(
-        &self,
-        scenarios: &[ata_types::scenario::Scenario],
-    ) -> Result<(), ApiError> {
-        let supported = self.target.identity().observations;
-        for point in scenarios
+    /// Name inputs in a refusal. An agent sees the names of `new` inputs only and the number of
+    /// the others, because recorded inputs can be hidden (verification §6.5).
+    pub(crate) fn name_inputs(&self, inputs: &BTreeSet<&str>, new: &BTreeSet<String>) -> String {
+        let (mut named, recorded): (Vec<&str>, Vec<&str>) = inputs
             .iter()
-            .flat_map(ata_types::scenario::Scenario::points)
-        {
-            if let Some(name) = point
-                .components
-                .iter()
-                .find(|name| *name != "result" && !supported.contains(name))
-            {
-                return Err(error(
-                    ErrorCode::UnsupportedObservation,
-                    format!("target does not support observation {name:?}"),
-                ));
-            }
+            .copied()
+            .partition(|id| !self.agent_channel || new.contains(*id));
+        let count = format!("{} recorded inputs", recorded.len());
+        if !recorded.is_empty() {
+            named.push(&count);
         }
-        Ok(())
+        named.join(", ")
+    }
+
+    /// The first observation component of `scenario` that the target does not support.
+    pub(crate) fn unsupported_component(&self, scenario: &Scenario) -> Option<String> {
+        let supported = self.target.identity().observations;
+        scenario
+            .points()
+            .into_iter()
+            .flat_map(|point| point.components)
+            .find(|name| name != "result" && !supported.contains(name))
+    }
+
+    pub(crate) fn check_observations(&self, scenarios: &[Scenario]) -> Result<(), ApiError> {
+        match scenarios
+            .iter()
+            .find_map(|scenario| self.unsupported_component(scenario))
+        {
+            Some(name) => Err(error(
+                ErrorCode::UnsupportedObservation,
+                format!("target does not support observation {name:?}"),
+            )),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn context_digest(&self, session: &Session, unit: &str, source: &str) -> String {
@@ -573,4 +543,32 @@ impl Kernel {
             }
         }
     }
+}
+
+/// Inputs without exactly one usable record per declared point in the reply.
+fn unusable_inputs<'a>(scenarios: &'a [Scenario], reply: &ExecutionReply) -> BTreeSet<&'a str> {
+    let mut received: BTreeMap<(&str, &str), Vec<&PointObservation>> = BTreeMap::new();
+    for record in &reply.observations {
+        received
+            .entry((&record.scenario_id, &record.point))
+            .or_default()
+            .push(record);
+    }
+    scenarios
+        .iter()
+        .filter(|scenario| {
+            let id = scenario.scenario_id.as_str();
+            reply
+                .failures
+                .iter()
+                .any(|failure| failure.scenario_id == id)
+                || scenario.points().iter().any(|point| {
+                    !matches!(
+                        received.get(&(id, point.name.as_str())).map(Vec::as_slice),
+                        Some([record]) if record.observation.has_exactly(&point.components)
+                    )
+                })
+        })
+        .map(|scenario| scenario.scenario_id.as_str())
+        .collect()
 }

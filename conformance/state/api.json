@@ -74,7 +74,9 @@
         },
         "response": {
           "recorded": [],
-          "pending": []
+          "pending": [],
+          "unchanged": [],
+          "without_inputs": []
         }
       }
     },
@@ -1040,6 +1042,807 @@
             "unexpected": [],
             "unapplied": []
           }
+        }
+      }
+    },
+    {
+      "name": "record with an addition, a pending, an unchanged and an empty unit",
+      "valid": true,
+      "exchange": {
+        "operation": "record",
+        "request": {},
+        "response": {
+          "recorded": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2
+            },
+            {
+              "unit": "b",
+              "baseline_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ],
+          "pending": [
+            {
+              "unit": "c",
+              "proposal": "p-1",
+              "candidate_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "reason": "the original revision changed; restore it to keep the baseline"
+            }
+          ],
+          "unchanged": [
+            "d"
+          ],
+          "without_inputs": [
+            "e"
+          ]
+        }
+      }
+    },
+    {
+      "name": "record response without unchanged",
+      "valid": false,
+      "exchange": {
+        "operation": "record",
+        "request": {},
+        "response": {
+          "recorded": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2
+            },
+            {
+              "unit": "b",
+              "baseline_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ],
+          "pending": [
+            {
+              "unit": "c",
+              "proposal": "p-1",
+              "candidate_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "reason": "the original revision changed; restore it to keep the baseline"
+            }
+          ],
+          "without_inputs": [
+            "e"
+          ]
+        }
+      }
+    },
+    {
+      "name": "record response without without_inputs",
+      "valid": false,
+      "exchange": {
+        "operation": "record",
+        "request": {},
+        "response": {
+          "recorded": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2
+            },
+            {
+              "unit": "b",
+              "baseline_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ],
+          "pending": [
+            {
+              "unit": "c",
+              "proposal": "p-1",
+              "candidate_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "reason": "the original revision changed; restore it to keep the baseline"
+            }
+          ],
+          "unchanged": [
+            "d"
+          ]
+        }
+      }
+    },
+    {
+      "name": "record response with a non-string unchanged unit",
+      "valid": false,
+      "exchange": {
+        "operation": "record",
+        "request": {},
+        "response": {
+          "recorded": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2
+            },
+            {
+              "unit": "b",
+              "baseline_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ],
+          "pending": [
+            {
+              "unit": "c",
+              "proposal": "p-1",
+              "candidate_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "reason": "the original revision changed; restore it to keep the baseline"
+            }
+          ],
+          "unchanged": [
+            1
+          ],
+          "without_inputs": [
+            "e"
+          ]
+        }
+      }
+    },
+    {
+      "name": "recorded unit with nothing added",
+      "valid": false,
+      "exchange": {
+        "operation": "record",
+        "request": {},
+        "response": {
+          "recorded": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 0
+            },
+            {
+              "unit": "b",
+              "baseline_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ],
+          "pending": [
+            {
+              "unit": "c",
+              "proposal": "p-1",
+              "candidate_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "reason": "the original revision changed; restore it to keep the baseline"
+            }
+          ],
+          "unchanged": [
+            "d"
+          ],
+          "without_inputs": [
+            "e"
+          ]
+        }
+      }
+    },
+    {
+      "name": "pending unit without a reason",
+      "valid": false,
+      "exchange": {
+        "operation": "record",
+        "request": {},
+        "response": {
+          "recorded": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2
+            },
+            {
+              "unit": "b",
+              "baseline_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+            }
+          ],
+          "pending": [
+            {
+              "unit": "c",
+              "proposal": "p-1",
+              "candidate_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+            }
+          ],
+          "unchanged": [
+            "d"
+          ],
+          "without_inputs": [
+            "e"
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_inputs",
+      "valid": true,
+      "exchange": {
+        "operation": "add_inputs",
+        "request": {
+          "units": [
+            {
+              "unit": "a",
+              "scenarios": [
+                {
+                  "scenario_id": "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "first"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "scenario_id": "sha256:ac46ae37d7567696ffcdcfe397db4300e43fd6b8972efc82e88e717d50322159",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "second"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2,
+              "known": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_inputs of known inputs only",
+      "valid": true,
+      "exchange": {
+        "operation": "add_inputs",
+        "request": {
+          "units": [
+            {
+              "unit": "a",
+              "scenarios": [
+                {
+                  "scenario_id": "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "first"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "scenario_id": "sha256:ac46ae37d7567696ffcdcfe397db4300e43fd6b8972efc82e88e717d50322159",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "second"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 0,
+              "known": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_inputs without units",
+      "valid": false,
+      "exchange": {
+        "operation": "add_inputs",
+        "request": {
+          "units": []
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2,
+              "known": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_inputs without scenarios",
+      "valid": false,
+      "exchange": {
+        "operation": "add_inputs",
+        "request": {
+          "units": [
+            {
+              "unit": "a",
+              "scenarios": []
+            }
+          ]
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2,
+              "known": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_inputs scenario without scenario_id",
+      "valid": false,
+      "exchange": {
+        "operation": "add_inputs",
+        "request": {
+          "units": [
+            {
+              "unit": "a",
+              "scenarios": [
+                {
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "first"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "scenario_id": "sha256:ac46ae37d7567696ffcdcfe397db4300e43fd6b8972efc82e88e717d50322159",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "second"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2,
+              "known": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_inputs scenario without body",
+      "valid": false,
+      "exchange": {
+        "operation": "add_inputs",
+        "request": {
+          "units": [
+            {
+              "unit": "a",
+              "scenarios": [
+                {
+                  "scenario_id": "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+                },
+                {
+                  "scenario_id": "sha256:ac46ae37d7567696ffcdcfe397db4300e43fd6b8972efc82e88e717d50322159",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "second"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2,
+              "known": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_inputs response with a negative count",
+      "valid": false,
+      "exchange": {
+        "operation": "add_inputs",
+        "request": {
+          "units": [
+            {
+              "unit": "a",
+              "scenarios": [
+                {
+                  "scenario_id": "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "first"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "scenario_id": "sha256:ac46ae37d7567696ffcdcfe397db4300e43fd6b8972efc82e88e717d50322159",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "second"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": -1,
+              "known": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_inputs response without known",
+      "valid": false,
+      "exchange": {
+        "operation": "add_inputs",
+        "request": {
+          "units": [
+            {
+              "unit": "a",
+              "scenarios": [
+                {
+                  "scenario_id": "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "first"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "scenario_id": "sha256:ac46ae37d7567696ffcdcfe397db4300e43fd6b8972efc82e88e717d50322159",
+                  "body": {
+                    "steps": [
+                      {
+                        "action": "call",
+                        "input": "second"
+                      }
+                    ],
+                    "points": {
+                      "after-call": {
+                        "after_step": 0,
+                        "components": [
+                          "result"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "added": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "propose_removal",
+      "valid": true,
+      "exchange": {
+        "operation": "propose_removal",
+        "request": {
+          "unit": "a",
+          "scenario_ids": [
+            "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+          ],
+          "reason": "Wrong input"
+        },
+        "response": {
+          "proposal": {
+            "id": "p-3",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "remove-inputs",
+            "scenario_ids": [
+              "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+            ],
+            "root": 2,
+            "reason": "Wrong input"
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_removal with no scenario ids",
+      "valid": false,
+      "exchange": {
+        "operation": "propose_removal",
+        "request": {
+          "unit": "a",
+          "scenario_ids": [],
+          "reason": "Wrong input"
+        },
+        "response": {
+          "proposal": {
+            "id": "p-3",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "remove-inputs",
+            "scenario_ids": [
+              "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+            ],
+            "root": 2,
+            "reason": "Wrong input"
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_removal with a repeated scenario id",
+      "valid": false,
+      "exchange": {
+        "operation": "propose_removal",
+        "request": {
+          "unit": "a",
+          "scenario_ids": [
+            "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f",
+            "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+          ],
+          "reason": "Wrong input"
+        },
+        "response": {
+          "proposal": {
+            "id": "p-3",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "remove-inputs",
+            "scenario_ids": [
+              "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+            ],
+            "root": 2,
+            "reason": "Wrong input"
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_removal without a reason",
+      "valid": false,
+      "exchange": {
+        "operation": "propose_removal",
+        "request": {
+          "unit": "a",
+          "scenario_ids": [
+            "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+          ]
+        },
+        "response": {
+          "proposal": {
+            "id": "p-3",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "remove-inputs",
+            "scenario_ids": [
+              "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+            ],
+            "root": 2,
+            "reason": "Wrong input"
+          }
+        }
+      }
+    },
+    {
+      "name": "remove-inputs proposal body without root",
+      "valid": false,
+      "exchange": {
+        "operation": "propose_removal",
+        "request": {
+          "unit": "a",
+          "scenario_ids": [
+            "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+          ],
+          "reason": "Wrong input"
+        },
+        "response": {
+          "proposal": {
+            "id": "p-3",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "remove-inputs",
+            "scenario_ids": [
+              "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+            ],
+            "reason": "Wrong input"
+          }
+        }
+      }
+    },
+    {
+      "name": "remove-inputs proposal body with replaces",
+      "valid": false,
+      "exchange": {
+        "operation": "propose_removal",
+        "request": {
+          "unit": "a",
+          "scenario_ids": [
+            "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+          ],
+          "reason": "Wrong input"
+        },
+        "response": {
+          "proposal": {
+            "id": "p-3",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "remove-inputs",
+            "scenario_ids": [
+              "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+            ],
+            "root": 2,
+            "reason": "Wrong input",
+            "replaces": null
+          }
+        }
+      }
+    },
+    {
+      "name": "remove-inputs proposal review",
+      "valid": true,
+      "exchange": {
+        "operation": "proposal",
+        "request": {
+          "proposal": "p-3"
+        },
+        "response": {
+          "proposal": {
+            "id": "p-3",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "remove-inputs",
+            "scenario_ids": [
+              "sha256:c7edc04a65a4572c20a1f61e7bdc345aa1fc4e23f9bfeed55440bfad80302a4f"
+            ],
+            "root": 2,
+            "reason": "Wrong input"
+          },
+          "proposal_digest": "sha256:d88812624bc81de4adb08ad23ebcc019b52d57126a21c16317fd9f0eea5f3aec",
+          "review": [
+            "unit: a"
+          ]
         }
       }
     }

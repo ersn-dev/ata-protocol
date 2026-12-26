@@ -64,7 +64,9 @@
             "baseline_digest": "$digest",
             "unit": "inc"
           }
-        ]
+        ],
+        "unchanged": [],
+        "without_inputs": []
       }
     },
     {
@@ -288,10 +290,13 @@
           {
             "candidate_digest": "${baseline}",
             "proposal": "p-1",
-            "unit": "inc"
+            "unit": "inc",
+            "reason": "$message"
           }
         ],
-        "recorded": []
+        "recorded": [],
+        "unchanged": [],
+        "without_inputs": []
       }
     },
     {
@@ -323,7 +328,9 @@
             "baseline_digest": "${baseline}",
             "unit": "inc"
           }
-        ]
+        ],
+        "unchanged": [],
+        "without_inputs": []
       }
     },
     {

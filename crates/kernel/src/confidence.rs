@@ -21,6 +21,7 @@ use ata_types::state::GateEvent;
 
 use crate::Kernel;
 use crate::context::Context;
+use crate::record::UNRECORDED_INPUTS;
 
 const SEPARATE_ORIGINAL_PRESENT_PREFIX: &str =
     "original sources are present in separate gate environment: ";
@@ -519,13 +520,18 @@ fn count_report_errors_checked_by_kind_only(
                 baseline_errors.insert((obs.scenario_id.clone(), obs.point.clone()));
             }
         }
-        if let Ok(revealed) = ctx.revealed_entries(&gate.unit, b0_digest) {
-            for entry in revealed {
-                for obs in entry.observations {
-                    if matches!(obs.observation.result, Some(ResultOutcome::Error(_))) {
-                        baseline_errors.insert((obs.scenario_id, obs.point));
-                    }
-                }
+        let root = ctx.ledger.gate_root(&gate.unit);
+        for obs in ctx
+            .ledger
+            .revealed(&gate.unit)
+            .iter()
+            .filter(|revealed| Some(revealed.root) == root)
+            .filter_map(|revealed| ctx.revealed_entries(&gate.unit, revealed).ok())
+            .flatten()
+            .flat_map(|entry| entry.observations)
+        {
+            if matches!(obs.observation.result, Some(ResultOutcome::Error(_))) {
+                baseline_errors.insert((obs.scenario_id, obs.point));
             }
         }
     }
@@ -749,7 +755,7 @@ impl Kernel {
             if ctx.history.recovery.is_some() {
                 reasons.push("baseline-free gate is not valid after recovery".into());
             }
-            if ctx.ledger.record(unit).is_some() {
+            if ctx.ledger.active(unit).is_some() {
                 reasons.push("baseline changed since gate".into());
             }
             let contract = ctx.ledger.contract(unit);
@@ -760,24 +766,24 @@ impl Kernel {
                 reasons.push("contract changed since gate".into());
             }
         } else {
-            match ctx.ledger.record(unit) {
+            match ctx.ledger.active(unit) {
                 None => {
-                    if ctx.ledger.untrusted_record(unit) {
+                    if ctx.ledger.untrusted_record(unit).is_some() {
                         reasons.push("historical baseline is unauthenticated".into());
                     } else {
                         reasons.push("no trusted baseline".into());
                     }
                 }
-                Some((record_seq, baseline_digest)) => {
-                    if record_seq >= seq || gate.baseline_digest.as_deref() != Some(baseline_digest)
-                    {
+                Some(active) => {
+                    if active.seq >= seq || gate.baseline_digest.as_ref() != Some(&active.digest) {
                         reasons.push("baseline changed since gate".into());
                     }
-                    if ctx.ledger.has_revealed_after(unit, baseline_digest, seq) {
+                    if ctx.ledger.has_revealed_after(unit, active.root, seq) {
                         reasons.push("sealed scenarios revealed since gate".into());
                     }
-                    match ctx.baseline_set(baseline_digest) {
-                        Ok(baseline) => {
+                    match ctx.baseline(unit) {
+                        Ok(trusted) => {
+                            let baseline = &trusted.set;
                             if let Some(baseline_source) = &baseline.source
                                 && baseline_source != &discovered.source
                             {
@@ -794,7 +800,17 @@ impl Kernel {
                                     .original
                                     .revision(unit.to_owned(), discovered.source.clone())
                                 {
-                                    Ok(revision) if revision == baseline.revision => {}
+                                    Ok(revision) if revision == baseline.revision => {
+                                        match self.has_unrecorded_inputs(ctx, &trusted) {
+                                            Ok(false) => {}
+                                            Ok(true) => reasons.push(UNRECORDED_INPUTS.into()),
+                                            Err(err) => reasons.push(if self.agent_channel {
+                                                "scenario pool could not be verified".into()
+                                            } else {
+                                                err.to_string()
+                                            }),
+                                        }
+                                    }
                                     Ok(_) => reasons.push("stale original revision".into()),
                                     Err(err) => reasons.push(if self.agent_channel {
                                         "original revision could not be verified".into()

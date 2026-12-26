@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 
 use ata_runtime::response;
 use ata_types::api::{
-    AgentKernelApi, ApiError, ErrorCode, ProposeContractRequest, RecordRequest, StatusRequest,
-    UnitRequest,
+    AddInputsRequest, AgentKernelApi, ApiError, ErrorCode, ProposeContractRequest,
+    ProposeRemovalRequest, RecordRequest, StatusRequest, UnitInputs, UnitRequest,
 };
 use ata_types::confidence::ConfidenceRequest;
 use ata_types::json::canonical_json;
+use ata_types::scenario::Scenario;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value as Json, json};
 
@@ -28,6 +29,8 @@ pub(super) struct CallOutput {
 enum Tool {
     Discover,
     Record,
+    AddInputs,
+    ProposeRemoval,
     Files,
     Compare,
     Context,
@@ -38,9 +41,11 @@ enum Tool {
 }
 
 impl Tool {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Discover,
         Self::Record,
+        Self::AddInputs,
+        Self::ProposeRemoval,
         Self::Files,
         Self::Compare,
         Self::Context,
@@ -54,6 +59,8 @@ impl Tool {
         match self {
             Self::Discover => "ata_discover",
             Self::Record => "ata_record",
+            Self::AddInputs => "ata_add_inputs",
+            Self::ProposeRemoval => "ata_propose_removal",
             Self::Files => "ata_files",
             Self::Compare => "ata_compare",
             Self::ProposeContract => "ata_propose_contract",
@@ -73,10 +80,38 @@ impl Tool {
                 object(json!({}), &[], dynamic_project),
             ),
             Self::Record => (
-                "Record the named units, or all discovered units if omitted.",
+                "Record the named units, or all discovered units if omitted. Units in `without_inputs` need `ata_add_inputs`, or after a recovery inputs in their pool file.",
                 object(
                     json!({"units":{"type":"array", "items":string()}}),
                     &[],
+                    dynamic_project,
+                ),
+            ),
+            Self::AddInputs => (
+                "Add inputs to a unit and record their results on the original. Needs no approval.",
+                object(
+                    json!({
+                        "unit":string(),
+                        "inputs":{
+                            "type":"array",
+                            "minItems":1,
+                            "items":{"type":"object"},
+                            "description":"Scenario bodies with `steps` and `points`, without `scenario_id`.",
+                        },
+                    }),
+                    &["unit", "inputs"],
+                    dynamic_project,
+                ),
+            ),
+            Self::ProposeRemoval => (
+                "Ask the user to remove recorded inputs. They count until the user approves; keep working.",
+                object(
+                    json!({
+                        "unit":string(),
+                        "scenario_ids":{"type":"array", "minItems":1, "items":string()},
+                        "reason":string(),
+                    }),
+                    &["unit", "scenario_ids", "reason"],
                     dynamic_project,
                 ),
             ),
@@ -129,6 +164,17 @@ impl Tool {
             Self::Record => Request::Record(RecordRequest {
                 units: args.optional("units")?,
             }),
+            Self::AddInputs => Request::AddInputs(AddInputsRequest {
+                units: vec![UnitInputs {
+                    unit: args.required("unit")?,
+                    scenarios: args.scenarios("inputs")?,
+                }],
+            }),
+            Self::ProposeRemoval => Request::ProposeRemoval(ProposeRemovalRequest {
+                unit: args.required("unit")?,
+                scenario_ids: args.required("scenario_ids")?,
+                reason: args.required("reason")?,
+            }),
             Self::Files => Request::Files(args.unit()?),
             Self::Compare => Request::Compare(args.unit()?),
             Self::Context => Request::Context(args.unit()?),
@@ -169,6 +215,8 @@ fn object(mut properties: Json, required: &[&str], dynamic_project: bool) -> Jso
 enum Request {
     Discover,
     Record(RecordRequest),
+    AddInputs(AddInputsRequest),
+    ProposeRemoval(ProposeRemovalRequest),
     Files(UnitRequest),
     Compare(UnitRequest),
     Context(UnitRequest),
@@ -193,6 +241,10 @@ fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<
     Ok(match request {
         Request::Discover => response::discover(&api.agent_discover()?),
         Request::Record(request) => response::agent_record(&api.agent_record(request)?),
+        Request::AddInputs(request) => response::agent_add_inputs(&api.agent_add_inputs(request)?),
+        Request::ProposeRemoval(request) => {
+            response::agent_propose_removal(&api.agent_propose_removal(request)?)
+        }
         Request::Files(request) => response::files(&api.agent_files(request)?),
         Request::Compare(request) => {
             json!({"comparison": response::comparison(&api.agent_compare(request)?)})
@@ -221,6 +273,17 @@ impl Arguments {
             .map(serde_json::from_value)
             .transpose()
             .map_err(|error| invalid(format!("argument {name:?}: {error}")))
+    }
+
+    fn scenarios(&mut self, name: &str) -> Result<Vec<Scenario>, ApiError> {
+        self.required::<Vec<Json>>(name)?
+            .into_iter()
+            .enumerate()
+            .map(|(index, body)| {
+                Scenario::from_body(body)
+                    .map_err(|error| invalid(format!("argument {name:?}[{index}]: {error}")))
+            })
+            .collect()
     }
 
     fn unit(&mut self) -> Result<UnitRequest, ApiError> {
@@ -318,8 +381,9 @@ pub(super) fn call(
 mod tests {
     use ata_types::{
         api::{
-            AgentGateResponse, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
-            AgentSnapshot, AgentUnitState, DiscoverResponse, FilesResponse, UnitStatus,
+            AgentAddedInputs, AgentGateResponse, AgentPendingUnit, AgentProposalSummary,
+            AgentRecordResponse, AgentSnapshot, AgentUnitState, DiscoverResponse, FilesResponse,
+            UnitStatus,
         },
         compare::CompareReport,
         state::Action,
@@ -345,7 +409,36 @@ mod tests {
                 pending: vec![AgentPendingUnit {
                     unit: "u".into(),
                     proposal: "p-1".into(),
+                    reason: "the original changed; restore it".into(),
                 }],
+                unchanged: Vec::new(),
+                without_inputs: Vec::new(),
+            })
+        }
+
+        fn agent_add_inputs(
+            &mut self,
+            request: AddInputsRequest,
+        ) -> Result<Vec<AgentAddedInputs>, ApiError> {
+            Ok(request
+                .units
+                .into_iter()
+                .map(|entry| AgentAddedInputs {
+                    unit: entry.unit,
+                    added: entry.scenarios.len() as u64,
+                    known: 0,
+                })
+                .collect())
+        }
+
+        fn agent_propose_removal(
+            &mut self,
+            request: ProposeRemovalRequest,
+        ) -> Result<AgentProposalSummary, ApiError> {
+            assert_eq!(request.scenario_ids, ["sha256:a"]);
+            Ok(AgentProposalSummary {
+                id: "p-3".into(),
+                action: Action::RemoveInputs,
             })
         }
 
@@ -437,7 +530,9 @@ mod tests {
         assert!(!names.contains(&"ata_recover"));
         assert!(!names.contains(&"ata_snapshot"));
         assert!(names.contains(&"ata_confidence"));
-        assert_eq!(names.len(), 9);
+        assert!(names.contains(&"ata_add_inputs"));
+        assert!(names.contains(&"ata_propose_removal"));
+        assert_eq!(names.len(), 11);
 
         let dynamic = list(&ProjectMode::Dynamic(PathBuf::from(".")));
         for tool in dynamic["tools"].as_array().unwrap() {
@@ -462,9 +557,13 @@ mod tests {
             execute(&mut api, Request::Record(RecordRequest { units: None })).unwrap(),
             json!({
                 "recorded": [{"unit": "u"}],
-                "pending": [{"unit": "u", "proposal": "p-1"}],
-                "requires_human": true,
-                "next_command": "ata decide p-1 --approve",
+                "pending": [{
+                    "unit": "u",
+                    "proposal": "p-1",
+                    "reason": "the original changed; restore it",
+                }],
+                "unchanged": [],
+                "without_inputs": [],
             })
         );
         assert_eq!(
@@ -493,6 +592,61 @@ mod tests {
         assert_eq!(
             err.message,
             "A tool operation failed. See the user-facing ATA diagnostics."
+        );
+    }
+    fn request(tool: Tool, arguments: Json) -> Result<Request, ApiError> {
+        let Json::Object(arguments) = arguments else {
+            panic!("arguments must be an object");
+        };
+        tool.request(Arguments(arguments))
+    }
+
+    #[test]
+    fn input_tools_parse_bodies_and_never_ask_the_agent_to_stop() {
+        let body = |input: Json| {
+            json!({
+                "steps": [{"action": "call", "input": input}],
+                "points": {"p": {"after_step": 0, "components": ["result"]}},
+            })
+        };
+        let mut api = FakeAgentKernel;
+        let add = request(
+            Tool::AddInputs,
+            json!({"unit": "u", "inputs": [body(json!(1)), body(json!(2))]}),
+        )
+        .unwrap();
+        assert_eq!(
+            execute(&mut api, add).unwrap(),
+            json!({"units": [{"unit": "u", "added": 2, "known": 0}]})
+        );
+        let removal = request(
+            Tool::ProposeRemoval,
+            json!({"unit": "u", "scenario_ids": ["sha256:a"], "reason": "wrong"}),
+        )
+        .unwrap();
+        assert_eq!(
+            execute(&mut api, removal).unwrap(),
+            json!({"proposal": {"id": "p-3", "action": "remove-inputs"}})
+        );
+
+        let Err(err) = request(
+            Tool::AddInputs,
+            json!({"unit": "u", "inputs": [body(json!(1)), {"steps": []}]}),
+        ) else {
+            panic!("an invalid body was accepted");
+        };
+        assert_eq!(err.code, ErrorCode::InvalidRequest);
+        assert!(
+            err.message.starts_with("argument \"inputs\"[1]: "),
+            "{}",
+            err.message
+        );
+        assert!(
+            request(
+                Tool::ProposeRemoval,
+                json!({"unit": "u", "scenario_ids": ["a"]})
+            )
+            .is_err()
         );
     }
 }

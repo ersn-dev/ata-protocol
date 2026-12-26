@@ -147,7 +147,6 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
 
     // 4. hidden == n (2 of 2): passes with empty visible points and empty public observations.
     approve_policy(&mut h, revision, 2);
-    revision += 1;
     let gate_all = h.gate();
     assert!(gate_all.event.passed, "{:?}", gate_all.event.reasons);
     assert!(gate_all.comparison.as_ref().unwrap().points.is_empty());
@@ -162,50 +161,56 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     assert_eq!(h.store.0.borrow().objects[orig_digest], "[]");
     assert_eq!(all_report["arms"][1]["counts"]["match"], 4);
 
-    // 5. Uniform sampling k=2 from n=4 (2 baseline + 2 new_requirement_scenarios).
-    let x1 = x_scenario(10);
-    let x2 = x_scenario(11);
-    let ok_obs = observation(200, "x-ok");
-    h.extra_target
-        .borrow_mut()
-        .insert((x1.scenario_id.clone(), "pong".into()), ok_obs.clone());
-    h.extra_target
-        .borrow_mut()
-        .insert((x2.scenario_id.clone(), "pong".into()), ok_obs.clone());
-    let contract_4 = json!({
-        "schema": "urn:ata-protocol:schema:contract:1",
-        "unit": UNIT,
-        "revision": 1,
-        "compare": {"key_order": true, "messages": false},
-        "rules": {
-            "x1-req": {
-                "category": "new-requirement",
-                "selector": {"scenario": x1.scenario_id, "path": "pong:$"},
-                "expected": ok_obs.to_json()
-            },
-            "x2-req": {
-                "category": "new-requirement",
-                "selector": {"scenario": x2.scenario_id, "path": "pong:$"},
-                "expected": ok_obs.to_json()
-            }
-        },
-        "new_requirement_scenarios": [x1.to_json(), x2.to_json()]
-    })
-    .to_string();
-    let c1 = h.propose_contract(&contract_4).unwrap();
-    h.approve(&c1);
+    // 5. Uniform sampling k=2 from n=4 recorded inputs.
+    let calc = crate::support::Calc::new(&[1, 2, 3, 4]);
     let mut subsets = std::collections::BTreeSet::new();
-    for _ in 0..8 {
-        approve_policy(&mut h, revision, 2);
-        revision += 1;
-        let gate = h.gate();
-        assert!(gate.event.passed, "{:?}", gate.event.reasons);
-        let ids = hidden_ids(&h.private_bundle(&gate.event));
-        assert_eq!(ids.len(), 2);
-        assert_ne!(ids[0], ids[1]);
-        subsets.insert(ids);
+    for revision in 1..=8 {
+        calc.policy(revision, json!({"hidden_count": 2}));
+        let gate = calc.gate();
+        assert!(gate.passed, "{:?}", gate.reasons);
+        let visible = calc.agent_sees();
+        assert_eq!(visible.len(), 2);
+        subsets.insert(visible);
     }
     assert!(subsets.len() > 1);
+}
+
+#[test]
+fn new_requirements_are_selected_but_never_eligible_for_the_hidden_partition() {
+    let mut h = Harness::new();
+    h.record();
+    let required = x_scenario(10);
+    let expected = observation(200, "x-ok");
+    h.extra_target.borrow_mut().insert(
+        (required.scenario_id.clone(), "pong".into()),
+        expected.clone(),
+    );
+    let mut doc: serde_json::Value = serde_json::from_str(&contract(
+        1,
+        json!({"required": {
+            "category": "new-requirement",
+            "selector": {"scenario": required.scenario_id, "path": "pong:$"},
+            "expected": expected.to_json()
+        }}),
+    ))
+    .unwrap();
+    doc["new_requirement_scenarios"] = json!([required.to_json()]);
+    let id = h.propose_contract(&doc.to_string()).unwrap();
+    h.approve(&id);
+
+    approve_policy(&mut h, 1, 3);
+    let gate = h.gate();
+    assert!(!gate.event.passed);
+    assert_eq!(
+        gate.event.reasons,
+        ["gate policy requires 3 hidden scenarios, but only 2 are eligible"]
+    );
+    approve_policy(&mut h, 2, 2);
+    let gate = h.gate();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+    let points = gate.comparison.unwrap().points;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].scenario_id, required.scenario_id);
 }
 
 #[test]

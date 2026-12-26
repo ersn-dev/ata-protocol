@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use ata_types::api::{
-    AgentGateResponse, AgentKernelApi, AgentPendingUnit, AgentProposalSummary, AgentRecordResponse,
-    AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode, FilesResponse,
-    GateResponse, KernelApi, ProposeContractRequest, RecordRequest, StatusRequest, UnitRequest,
-    UnitStatus,
+    AddInputsRequest, AgentAddedInputs, AgentGateResponse, AgentKernelApi, AgentPendingUnit,
+    AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError,
+    DiscoverResponse, ErrorCode, FilesResponse, GateResponse, KernelApi, ProposeContractRequest,
+    ProposeRemovalRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
 };
 use ata_types::compare::CompareReport;
 use ata_types::confidence::{ConfidenceRequest, ConfidenceResponse};
@@ -15,7 +15,30 @@ use ata_types::scenario::is_name;
 use ata_types::sides::DiscoveredUnit;
 
 use crate::context::Context;
+use crate::record::UNRECORDED_INPUTS;
 use crate::{Kernel, error};
+
+/// The agent's way out when the original is not the recorded one: no gate can pass until the
+/// original is restored or the user approves the change.
+const ORIGINAL_CHANGED: &str = "the original changed since it was recorded; restoring it settles this, or, if the change is wanted, record the unit: the new baseline waits for the user while other work goes on";
+
+/// Refuse while a contract or policy proposal of a selected unit awaits the user.
+pub(super) fn require_no_review(
+    ctx: &Context,
+    selected: impl Fn(&str) -> bool,
+) -> Result<(), ApiError> {
+    if ctx
+        .ledger
+        .review_proposals()
+        .any(|proposal| selected(&proposal.unit))
+    {
+        return Err(error(
+            ErrorCode::ReviewRequired,
+            "a current proposal awaits a user decision",
+        ));
+    }
+    Ok(())
+}
 
 impl Kernel {
     /// Bind this kernel client to the agent channel for subsequent requests.
@@ -23,15 +46,19 @@ impl Kernel {
         self.agent_channel = true;
     }
 
-    fn as_agent<T>(
-        &mut self,
-        f: impl FnOnce(&mut Self) -> Result<T, ApiError>,
-    ) -> Result<T, ApiError> {
+    fn on_agent_channel<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let prev = self.agent_channel;
         self.agent_channel = true;
         let result = f(self);
         self.agent_channel = prev;
-        result.map_err(sanitize_agent_error)
+        result
+    }
+
+    fn as_agent<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        self.on_agent_channel(f).map_err(sanitize_agent_error)
     }
 
     pub(super) fn require_agent_work(
@@ -39,11 +66,8 @@ impl Kernel {
         ctx: &Context,
         selected: impl Fn(&str) -> bool,
     ) -> Result<(), ApiError> {
-        if self.agent_channel && ctx.ledger.pending_units().any(selected) {
-            return Err(error(
-                ErrorCode::ReviewRequired,
-                "a current proposal awaits a user decision",
-            ));
+        if self.agent_channel {
+            require_no_review(ctx, selected)?;
         }
         Ok(())
     }
@@ -63,7 +87,11 @@ impl Kernel {
         } else {
             self.unit_status(ctx, &unit, Some(&mut raw_reasons))
         };
-        let pending_proposal = ctx.ledger.pending_proposal_for(&unit.id).map(str::to_owned);
+        let pending_proposal = ctx
+            .ledger
+            .review_proposals()
+            .find(|proposal| proposal.unit == unit.id)
+            .map(|proposal| proposal.id.clone());
         let review = pending_proposal.is_some();
         let (reasons, requires_human, next_command) =
             classify_agent_reasons(&unit.id, &raw_reasons, pending_proposal.as_deref());
@@ -117,7 +145,9 @@ impl AgentKernelApi for Kernel {
     }
 
     fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError> {
-        let response = self.as_agent(|kernel| kernel.record(request))?;
+        let response = self
+            .on_agent_channel(|kernel| kernel.record(request))
+            .map_err(sanitize_recording_error)?;
         Ok(AgentRecordResponse {
             recorded: response
                 .recorded
@@ -130,8 +160,43 @@ impl AgentKernelApi for Kernel {
                 .map(|entry| AgentPendingUnit {
                     unit: entry.unit,
                     proposal: entry.proposal,
+                    reason: entry.reason,
                 })
                 .collect(),
+            unchanged: response.unchanged,
+            without_inputs: response.without_inputs,
+        })
+    }
+
+    fn agent_add_inputs(
+        &mut self,
+        request: AddInputsRequest,
+    ) -> Result<Vec<AgentAddedInputs>, ApiError> {
+        let response = self
+            .on_agent_channel(|kernel| kernel.add_inputs(request))
+            .map_err(sanitize_recording_error)?;
+        Ok(response
+            .units
+            .into_iter()
+            .map(|entry| AgentAddedInputs {
+                unit: entry.unit,
+                added: entry.added,
+                known: entry.known,
+            })
+            .collect())
+    }
+
+    fn agent_propose_removal(
+        &mut self,
+        request: ProposeRemovalRequest,
+    ) -> Result<AgentProposalSummary, ApiError> {
+        let proposal = self
+            .on_agent_channel(|kernel| kernel.propose_removal(request))
+            .map_err(sanitize_recording_error)?
+            .proposal;
+        Ok(AgentProposalSummary {
+            id: proposal.id,
+            action: proposal.action,
         })
     }
 
@@ -218,7 +283,7 @@ pub fn sanitize_agent_error(err: ApiError) -> ApiError {
         ErrorCode::Locked => "Another operation holds the project lock.",
         ErrorCode::InvalidRequest => "The migration operation rejected the request.",
         ErrorCode::ReviewRequired => {
-            "A proposal awaits a user decision. Only ata_context, ata_status and ata_propose_contract are available in review."
+            "A proposal awaits a user decision. Only ata_context, ata_status, ata_propose_contract, adding inputs and asking for a removal are available in review."
         }
         ErrorCode::UnknownProposal => "The proposal does not exist.",
         ErrorCode::ProposalChanged => "The proposal changed.",
@@ -226,6 +291,16 @@ pub fn sanitize_agent_error(err: ApiError) -> ApiError {
         ErrorCode::StorageFailure => "ATA could not read or write the migration state.",
     };
     error(err.code, message)
+}
+
+/// Redact an error from `record`, `add_inputs` or `propose_removal` for an agent. The kernel
+/// writes their refusals from the request and public history, so they stay readable: they name
+/// the unit, inputs or proposal concerned and say what to do.
+pub fn sanitize_recording_error(err: ApiError) -> ApiError {
+    match err.code {
+        ErrorCode::InvalidRequest | ErrorCode::UnsupportedObservation => err,
+        _ => sanitize_agent_error(err),
+    }
 }
 
 /// Project a full gate response into an agent-facing gate verdict with safe, non-hidden reasons
@@ -305,15 +380,14 @@ fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) 
         return (raw.to_owned(), true, Some(format!("ata record {unit}")));
     }
 
-    // 3. Stale original revision.
+    // 3. Stale original revision: the agent can restore or record it, so it never waits.
     if matches!(
         raw,
         "stale original revision"
             | "original revision changed during gate"
             | "original revision changed during baseline reproduction"
-            | "original revision changed since gate"
     ) {
-        return (raw.to_owned(), true, Some(format!("ata record {unit}")));
+        return (ORIGINAL_CHANGED.to_owned(), false, None);
     }
 
     // 4. Exhausted sealed pool.
@@ -378,7 +452,6 @@ fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) 
         "target observations are incomplete: missing, unexpected or unusable records"
             | "the report evaluates no behavioral assertion"
             | "original recording does not reproduce the baseline"
-            | "original recording does not reproduce revealed baseline scenarios"
     ) {
         return (raw.to_owned(), false, None);
     }
@@ -427,6 +500,7 @@ fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) 
     if matches!(
         raw,
         "baseline changed since gate"
+            | "original revision changed since gate"
             | "contract changed since gate"
             | "policy changed since gate"
             | "target revision changed since gate"
@@ -434,6 +508,7 @@ fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) 
             | "no authenticated gate"
             | "no trusted baseline"
             | "no trusted baseline for this unit"
+            | UNRECORDED_INPUTS
     ) || raw.starts_with("stale baseline: unit source changed from ")
         || raw.starts_with("not supported in this session: ")
         || raw.starts_with("not supported by this target: ")

@@ -1,8 +1,11 @@
-//! `ata scenarios encode`: turn scenario bodies into a canonical scenario pool (data model §2).
+//! Scenario bodies, one per line: `ata scenarios encode` turns them into a canonical scenario pool
+//! (data model §2), and `ata add-inputs` reads them.
 
 use std::{
     collections::HashMap,
+    fs,
     io::{self, Read, Write},
+    path::Path,
 };
 
 use ata_types::{
@@ -38,11 +41,33 @@ pub(crate) fn run(command: Scenarios) -> Result<bool, ApiError> {
     Ok(true)
 }
 
-/// Encode JSON lines of scenario bodies (ADR-015 values in short or tagged form) as pool
-/// records `{"body", "scenario_id"}` in canonical form, keeping their order. A repeated
-/// scenario, after canonicalization, is refused rather than dropped.
+/// Read the scenario bodies of a file, or of stdin for `-`.
+pub(crate) fn read(path: &Path) -> Result<Vec<Scenario>, ApiError> {
+    let failure = |err: String| invalid_request(&format!("inputs {}: {err}", path.display()));
+    let text = if path.as_os_str() == "-" {
+        io::read_to_string(io::stdin())
+    } else {
+        fs::read_to_string(path)
+    }
+    .map_err(|err| failure(err.to_string()))?;
+    parse(&text).map_err(failure)
+}
+
+/// Encode JSON lines of scenario bodies as pool records `{"body", "scenario_id"}` in canonical
+/// form, keeping their order.
 fn encode(input: &str) -> Result<String, String> {
     let mut pool = String::new();
+    for scenario in parse(input)? {
+        pool.push_str(&canonical_json(&scenario.to_json())?);
+        pool.push('\n');
+    }
+    Ok(pool)
+}
+
+/// Parse JSON lines of scenario bodies (ADR-015 values in short or tagged form). A repeated
+/// scenario, after canonicalization, is refused rather than dropped.
+fn parse(input: &str) -> Result<Vec<Scenario>, String> {
+    let mut scenarios = Vec::new();
     let mut seen = HashMap::new();
     let mut lines = input.split('\n').zip(1..).peekable();
     while let Some((line, number)) = lines.next() {
@@ -57,13 +82,12 @@ fn encode(input: &str) -> Result<String, String> {
                 scenario.scenario_id
             ));
         }
-        pool.push_str(&canonical_json(&scenario.to_json())?);
-        pool.push('\n');
+        scenarios.push(scenario);
     }
-    if pool.is_empty() {
+    if scenarios.is_empty() {
         return Err("expected at least one scenario body".into());
     }
-    Ok(pool)
+    Ok(scenarios)
 }
 
 #[cfg(test)]

@@ -25,21 +25,23 @@ use ata_runtime::{
 };
 use ata_types::{
     api::{
-        ApiError, BaselineResponse, DecideRequest, ErrorCode, GateEnvironment, ProposalRequest,
-        ProposeContractRequest, ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest,
-        UnitStatus, UserDecisionApi,
+        AddInputsRequest, ApiError, BaselineResponse, DecideRequest, ErrorCode, GateEnvironment,
+        ProposalRequest, ProposeContractRequest, ProposePolicyRequest, ProposeRemovalRequest,
+        RecordRequest, StatusRequest, UnitInputs, UnitRequest, UnitStatus, UserDecisionApi,
     },
     confidence::ConfidenceRequest,
     json::serde_json::json,
     policy::VerificationMode,
-    state::{Action, Proposal},
+    state::Proposal,
 };
 use clap::Parser as _;
 
 use args::{Args, Command, GateEnvArg, ShowCommand};
 use output::{
-    Output, canonical, gate_next_hint, show_comparison, show_confidence, show_gate, show_proposal,
-    show_seal_summary, status_next_hint, write_compare_header, write_context, write_init,
+    Output, approved_next_hint, canonical, gate_next_hint, record_next_hint, show_comparison,
+    show_confidence, show_gate, show_proposal, show_seal_summary, status_next_hint,
+    write_added_inputs, write_compare_header, write_context, write_init, write_record,
+    write_removal,
 };
 
 fn main() -> ExitCode {
@@ -180,45 +182,62 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             output.emit(
                 || response::record(&response),
                 || {
-                    println!("Recorded {} baselines", response.recorded.len());
-                    for entry in &response.recorded {
-                        println!("  {:?}: {}", entry.unit, entry.baseline_digest);
+                    let _ = write_record(&mut io::stdout().lock(), &response);
+                    for (unit, result) in &run.seals {
+                        match result {
+                            Ok(report) => show_seal_summary(report, effective_seal_count),
+                            Err(err) => eprintln!(
+                                "  {unit:?}: sealing skipped ({})",
+                                err.message.escape_debug()
+                            ),
+                        }
                     }
-                    for entry in &response.pending {
-                        println!(
-                            "  {:?}: candidate {} needs approval: ata decide {} --approve",
-                            entry.unit, entry.candidate_digest, entry.proposal
-                        );
+                    let after_recovery = response.pending.first().is_some_and(|first| {
+                        let proposal = first.proposal.clone();
+                        runtime
+                            .api()
+                            .proposal(ProposalRequest { proposal })
+                            .is_ok_and(|reviewed| reviewed.proposal.replaces == Some(None))
+                    });
+                    println!("Next: {}", record_next_hint(&response, after_recovery));
+                },
+            );
+        }
+        Command::AddInputs { unit, inputs } => {
+            let scenarios = commands::scenarios::read(&inputs)?;
+            let response =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
+                    .add_inputs(AddInputsRequest {
+                        units: vec![UnitInputs { unit, scenarios }],
+                    })?;
+            output.emit(
+                || response::add_inputs(&response),
+                || {
+                    let _ = write_added_inputs(&mut io::stdout().lock(), &response);
+                    for entry in &response.units {
+                        println!("Next: ata compare {}", entry.unit);
                     }
                 },
             );
-            for (unit, seal_result) in &run.seals {
-                match seal_result {
-                    Ok(report) => {
-                        if !json {
-                            show_seal_summary(report, effective_seal_count);
-                        }
-                    }
-                    Err(err) => {
-                        if !json {
-                            eprintln!(
-                                "  {unit:?}: sealing skipped ({})",
-                                err.message.escape_debug()
-                            );
-                        }
-                    }
-                }
-            }
-            if !json {
-                if let Some(first) = response.pending.first() {
-                    println!(
-                        "Next: ata show proposal {} && ata decide {} --approve",
-                        first.proposal, first.proposal
-                    );
-                } else {
-                    println!("Next: connect your agent via ata-mcp");
-                }
-            }
+        }
+        Command::RemoveInputs {
+            unit,
+            scenario_ids,
+            reason,
+        } => {
+            let response =
+                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
+                    .propose_removal(ProposeRemovalRequest {
+                        unit,
+                        scenario_ids,
+                        reason,
+                    })?;
+            output.emit(
+                || response::propose(&response),
+                || {
+                    let _ = write_removal(&mut io::stdout().lock(), &response.proposal);
+                },
+            );
         }
         Command::Seal { units, count, seed } => {
             let explicit_single = units.len() == 1;
@@ -505,14 +524,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     let decision = if approve { "Approved" } else { "Rejected" };
                     println!("{decision} {}", response.decision.proposal);
                     if approve {
-                        match reviewed_proposal.action {
-                            Action::ReRecord => {
-                                println!("Next: ata record {}", reviewed_proposal.unit)
-                            }
-                            Action::SetContract | Action::SetPolicy => {
-                                println!("Next: ata gate {}", reviewed_proposal.unit)
-                            }
-                        }
+                        println!("Next: {}", approved_next_hint(&reviewed_proposal));
                     } else {
                         println!("Next: ata status");
                     }

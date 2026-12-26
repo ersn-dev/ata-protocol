@@ -18,13 +18,140 @@ pub(super) struct ProposalState {
     unauthenticated: bool,
 }
 
+/// A unit's active trusted baseline as the signed log describes it, without reading a set.
+#[derive(Default)]
+pub(super) struct Lineage {
+    /// Sequence and digest of the active publication.
+    pub(super) seq: u64,
+    pub(super) digest: String,
+    /// The publication that additions and removals started from; the active one without any.
+    pub(super) root: u64,
+    pub(super) root_digest: String,
+    /// The inputs of a root that itself added a unit's first inputs.
+    first_inputs: Option<Vec<String>>,
+    /// Inputs at the root that a removal took out since.
+    dropped: BTreeSet<String>,
+    /// Inputs added since the root and still there, in recording order.
+    appended: Vec<String>,
+    /// Every scenario that a trusted addition to the unit recorded as new, under any root.
+    pub(super) added: BTreeSet<String>,
+    /// Every scenario an approved removal took out and nobody added again, under any root.
+    pub(super) removed: BTreeSet<String>,
+}
+
+/// What one publication does to the unit's baseline.
+enum Change {
+    /// First recording from the pool.
+    Record,
+    /// An approved replacement, with the inputs whose approved removal it overtook.
+    Replace(Vec<String>),
+    /// The first inputs of a unit, added by request.
+    FirstInputs(Vec<String>),
+    /// New inputs after the active ones.
+    Add(Vec<String>),
+    /// The active inputs without these.
+    Remove(Vec<String>),
+}
+
+impl Lineage {
+    fn publish(&mut self, seq: u64, digest: &str, change: Change) {
+        self.seq = seq;
+        digest.clone_into(&mut self.digest);
+        if matches!(
+            change,
+            Change::Record | Change::Replace(_) | Change::FirstInputs(_)
+        ) {
+            self.root = seq;
+            digest.clone_into(&mut self.root_digest);
+            self.first_inputs = None;
+            self.dropped.clear();
+            self.appended.clear();
+        }
+        match change {
+            Change::Record => {}
+            Change::Replace(overtaken) => self.removed.extend(overtaken),
+            Change::FirstInputs(ids) => {
+                self.added.extend(ids.iter().cloned());
+                self.first_inputs = Some(ids);
+            }
+            Change::Add(ids) => {
+                for id in &ids {
+                    self.removed.remove(id);
+                }
+                self.added.extend(ids.iter().cloned());
+                self.appended.extend(ids);
+            }
+            Change::Remove(ids) => {
+                for id in &ids {
+                    match self.appended.iter().position(|appended| appended == id) {
+                        Some(index) => drop(self.appended.remove(index)),
+                        None => drop(self.dropped.insert(id.clone())),
+                    }
+                }
+                self.removed.extend(ids);
+            }
+        }
+    }
+
+    /// The active inputs in recording order, given those at the root; `None` when the log
+    /// does not fit that root.
+    pub(super) fn inputs<'a>(&'a self, root: &[&'a str]) -> Option<Vec<&'a str>> {
+        if self
+            .first_inputs
+            .as_ref()
+            .is_some_and(|ids| !ids.iter().map(String::as_str).eq(root.iter().copied()))
+        {
+            return None;
+        }
+        let mut inputs: Vec<&str> = root
+            .iter()
+            .copied()
+            .filter(|id| !self.dropped.contains(*id))
+            .collect();
+        if inputs.len() + self.dropped.len() != root.len() {
+            return None;
+        }
+        inputs.extend(self.appended());
+        Some(inputs)
+    }
+
+    /// The active inputs as far as the log alone names them, and whether these are all. The
+    /// log names those at the root only when they were added by request.
+    pub(super) fn logged_inputs(&self) -> (Vec<&str>, bool) {
+        let root = self.first_inputs.as_ref().and_then(|ids| {
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            self.inputs(&ids)
+        });
+        match root {
+            Some(inputs) => (inputs, true),
+            None => (self.appended().collect(), false),
+        }
+    }
+
+    /// Inputs added since the root and still there, in recording order.
+    fn appended(&self) -> impl Iterator<Item = &str> {
+        self.appended.iter().map(String::as_str)
+    }
+}
+
+/// A sealed batch that a trusted gate revealed.
+pub(super) struct Revealed {
+    seq: u64,
+    /// Root of the baseline active at that gate.
+    pub(super) root: u64,
+    /// The baseline active at that gate.
+    pub(super) baseline_digest: String,
+    /// Address of the revealed batch.
+    pub(super) digest: String,
+}
+
 /// Authority derived from the log: trusted records, approvals, active contracts, gates.
 pub(super) struct Ledger {
     proposals: Vec<ProposalState>,
-    /// Latest trusted record per unit: (seq, baseline digest).
-    records: BTreeMap<String, (u64, String)>,
-    /// Units with a record anywhere in the log, trusted or not.
-    any_record: BTreeSet<String>,
+    /// Active trusted baseline per unit.
+    baselines: BTreeMap<String, Lineage>,
+    /// Latest baseline digest per unit anywhere in the log, trusted or not; diagnostic only.
+    historical_records: BTreeMap<String, String>,
     /// Active approved contract per unit: (digest, approval seq).
     contracts: BTreeMap<String, (String, u64)>,
     /// Latest historical approval per unit; diagnostic only.
@@ -35,14 +162,16 @@ pub(super) struct Ledger {
     historical_policies: BTreeMap<String, String>,
     /// Latest trusted gate per unit.
     gates: BTreeMap<String, (u64, GateEvent)>,
+    /// Root of the baseline active at the latest trusted gate per unit.
+    gate_roots: BTreeMap<String, u64>,
     /// Initial trusted tool snapshot digest, if snapshotted.
     initial_snapshot: Option<String>,
     /// Active trusted tool snapshot digest, if snapshotted.
     current_snapshot: Option<String>,
     /// Total chained snapshot replacements since `init`.
     snapshot_replacements: u64,
-    /// Trusted revealed batch digests per unit: `(seq, baseline_digest, revealed_digest)` in log order.
-    revealed: BTreeMap<String, Vec<(u64, String, String)>>,
+    /// Trusted revealed batches per unit in log order.
+    revealed: BTreeMap<String, Vec<Revealed>>,
     /// Latest trusted reproduce event per unit.
     pub(super) reproduce: BTreeMap<String, ReproduceEvent>,
     /// Sequence number of the latest trusted reproduce event per unit.
@@ -54,13 +183,14 @@ impl Ledger {
         let recovered = history.recovery.is_some();
         let mut ledger = Self {
             proposals: Vec::new(),
-            records: BTreeMap::new(),
-            any_record: BTreeSet::new(),
+            baselines: BTreeMap::new(),
+            historical_records: BTreeMap::new(),
             contracts: BTreeMap::new(),
             historical_contracts: BTreeMap::new(),
             policies: BTreeMap::new(),
             historical_policies: BTreeMap::new(),
             gates: BTreeMap::new(),
+            gate_roots: BTreeMap::new(),
             initial_snapshot: None,
             current_snapshot: None,
             snapshot_replacements: 0,
@@ -111,7 +241,7 @@ impl Ledger {
                                     .as_ref()
                                     .and_then(Option::as_ref)
                         {
-                            let digest = proposal.artifact().to_owned();
+                            let digest = staged_object(proposal).to_owned();
                             historical_active.insert(proposal.unit.clone(), digest.clone());
                             ledger
                                 .historical_contracts
@@ -126,7 +256,7 @@ impl Ledger {
                                     .as_ref()
                                     .and_then(Option::as_ref)
                         {
-                            let digest = proposal.artifact().to_owned();
+                            let digest = staged_object(proposal).to_owned();
                             historical_active_policy.insert(proposal.unit.clone(), digest.clone());
                             ledger
                                 .historical_policies
@@ -151,7 +281,7 @@ impl Ledger {
                         if prior == entry.proposal.prior_contract_digest.clone().flatten() {
                             ledger.contracts.insert(
                                 unit.clone(),
-                                (entry.proposal.artifact().to_owned(), line.seq),
+                                (staged_object(&entry.proposal).to_owned(), line.seq),
                             );
                         }
                     } else if approve && entry.proposal.action == Action::SetPolicy {
@@ -161,55 +291,104 @@ impl Ledger {
                         if prior == entry.proposal.prior_policy_digest.clone().flatten() {
                             ledger.policies.insert(
                                 unit.clone(),
-                                (entry.proposal.artifact().to_owned(), line.seq),
+                                (staged_object(&entry.proposal).to_owned(), line.seq),
                             );
                         }
                     }
                 }
                 Event::Record(event) => {
                     for entry in &event.baselines {
-                        ledger.any_record.insert(entry.unit.clone());
+                        ledger
+                            .historical_records
+                            .insert(entry.unit.clone(), entry.baseline_digest.clone());
                         if !trusted {
                             continue;
                         }
-                        let previous = ledger.records.get(&entry.unit).map(|(seq, _)| *seq);
-                        match &entry.approval {
-                            Some(id) => {
-                                let proposal = index
+                        let active = ledger.baselines.get(&entry.unit);
+                        let new = || entry.added.clone().unwrap_or_default();
+                        let change = match (&entry.approval, &entry.extends) {
+                            (Some(id), _) => {
+                                let approved = index
                                     .get(id)
                                     .and_then(|&idx| ledger.proposals.get_mut(idx))
-                                    .filter(|p| {
-                                        p.allows_rerecord(&entry.unit, previous)
-                                            && p.proposal.candidate_digest.as_deref()
-                                                == Some(&entry.baseline_digest)
-                                    })
+                                    .filter(|p| p.awaits_publication(&entry.unit, active))
                                     .ok_or_else(|| {
-                                        invalid("invalid or reused re-record approval")
+                                        invalid("invalid or reused baseline approval")
                                     })?;
-                                proposal.consumed = true;
+                                approved.consumed = true;
+                                match &approved.proposal.scenario_ids {
+                                    Some(ids) => Change::Remove(ids.clone()),
+                                    None if approved.proposal.candidate_digest.as_ref()
+                                        == Some(&entry.baseline_digest) =>
+                                    {
+                                        // An approved removal that was interrupted, and then
+                                        // overtaken because the baseline was lost, still holds.
+                                        let overtaken = ledger
+                                            .proposals
+                                            .iter()
+                                            .filter(|p| {
+                                                p.proposal.action == Action::RemoveInputs
+                                                    && p.awaits_publication(&entry.unit, active)
+                                            })
+                                            .flat_map(|p| p.proposal.scenario_ids.iter().flatten())
+                                            .cloned()
+                                            .collect();
+                                        Change::Replace(overtaken)
+                                    }
+                                    None => {
+                                        return Err(invalid(
+                                            "baseline publication is not the approved candidate",
+                                        ));
+                                    }
+                                }
                             }
-                            None if previous.is_some() || recovered => {
+                            (None, Some(Some(extended))) => {
+                                if active.is_none_or(|active| active.digest != *extended) {
+                                    return Err(invalid(
+                                        "an addition must extend the active trusted baseline",
+                                    ));
+                                }
+                                Change::Add(new())
+                            }
+                            (None, _) if active.is_some() || recovered => {
                                 return Err(invalid(
                                     "baseline publication lacks the required approval",
                                 ));
                             }
-                            None => {}
-                        }
-                        ledger.records.insert(
-                            entry.unit.clone(),
-                            (line.seq, entry.baseline_digest.clone()),
-                        );
+                            (None, Some(None)) => Change::FirstInputs(new()),
+                            (None, None) => Change::Record,
+                        };
+                        ledger
+                            .baselines
+                            .entry(entry.unit.clone())
+                            .or_default()
+                            .publish(line.seq, &entry.baseline_digest, change);
                     }
                 }
                 Event::Gate(gate) if trusted => {
-                    if let (Some(baseline_digest), Some(revealed_digest)) =
-                        (&gate.baseline_digest, &gate.revealed_digest)
-                    {
-                        ledger.revealed.entry(gate.unit.clone()).or_default().push((
-                            line.seq,
-                            baseline_digest.clone(),
-                            revealed_digest.clone(),
-                        ));
+                    if let Some(digest) = &gate.revealed_digest {
+                        let active = ledger
+                            .active(&gate.unit)
+                            .filter(|active| gate.baseline_digest.as_ref() == Some(&active.digest))
+                            .ok_or_else(|| {
+                                invalid(
+                                    "a gate revealed a batch for a baseline that was not active",
+                                )
+                            })?;
+                        let revealed = Revealed {
+                            seq: line.seq,
+                            root: active.root,
+                            baseline_digest: active.digest.clone(),
+                            digest: digest.clone(),
+                        };
+                        ledger
+                            .revealed
+                            .entry(gate.unit.clone())
+                            .or_default()
+                            .push(revealed);
+                    }
+                    if let Some(root) = ledger.active(&gate.unit).map(|active| active.root) {
+                        ledger.gate_roots.insert(gate.unit.clone(), root);
                     }
                     ledger
                         .gates
@@ -251,14 +430,22 @@ impl Ledger {
         Ok(ledger)
     }
 
-    pub(super) fn record(&self, unit: &str) -> Option<(u64, &str)> {
-        self.records
-            .get(unit)
-            .map(|(seq, digest)| (*seq, digest.as_str()))
+    /// The unit's active trusted baseline.
+    pub(super) fn active(&self, unit: &str) -> Option<&Lineage> {
+        self.baselines.get(unit)
     }
 
-    pub(super) fn untrusted_record(&self, unit: &str) -> bool {
-        self.any_record.contains(unit) && !self.records.contains_key(unit)
+    /// Root of the baseline that was active at the unit's latest trusted gate.
+    pub(super) fn gate_root(&self, unit: &str) -> Option<u64> {
+        self.gate_roots.get(unit).copied()
+    }
+
+    /// The latest baseline digest of a unit whose only baselines are unauthenticated.
+    pub(super) fn untrusted_record(&self, unit: &str) -> Option<&str> {
+        self.historical_records
+            .get(unit)
+            .filter(|_| self.active(unit).is_none())
+            .map(String::as_str)
     }
 
     pub(super) fn contract(&self, unit: &str) -> Option<(&String, &u64)> {
@@ -320,15 +507,9 @@ impl Ledger {
         }
     }
 
-    /// Trusted revealed batch digests for `unit` matching `baseline_digest`, in log order.
-    pub(super) fn revealed_for(&self, unit: &str, baseline_digest: &str) -> Vec<&str> {
-        self.revealed
-            .get(unit)
-            .into_iter()
-            .flatten()
-            .filter(|(_, b0, _)| b0 == baseline_digest)
-            .map(|(_, _, batch)| batch.as_str())
-            .collect()
+    /// Trusted revealed batches of `unit` under every root, in log order.
+    pub(super) fn revealed(&self, unit: &str) -> &[Revealed] {
+        self.revealed.get(unit).map_or(&[], Vec::as_slice)
     }
 
     /// Latest trusted reproduce event and its log sequence for `unit`.
@@ -338,32 +519,32 @@ impl Ledger {
             .map(|event| (self.reproduce_seq[unit], event))
     }
 
-    /// Whether any trusted revealed batch for `(unit, baseline_digest)` was logged after `seq`.
-    pub(super) fn has_revealed_after(&self, unit: &str, baseline_digest: &str, seq: u64) -> bool {
-        self.revealed
-            .get(unit)
-            .into_iter()
-            .flatten()
-            .any(|(rseq, b0, _)| b0 == baseline_digest && *rseq > seq)
+    /// Whether a trusted gate after `seq` revealed a batch under `root`.
+    pub(super) fn has_revealed_after(&self, unit: &str, root: u64, seq: u64) -> bool {
+        self.revealed(unit)
+            .iter()
+            .any(|revealed| revealed.root == root && revealed.seq > seq)
     }
 
-    pub(super) fn pending_units(&self) -> impl Iterator<Item = &str> {
-        self.proposals.iter().filter_map(|entry| {
-            (entry.trusted && entry.decided.is_none() && self.proposal_is_current(&entry.proposal))
-                .then_some(entry.proposal.unit.as_str())
-        })
+    /// Undecided current contract and policy proposals. An agent's work waits for these; it
+    /// never waits for a `re-record` or `remove-inputs` proposal.
+    pub(super) fn review_proposals(&self) -> impl Iterator<Item = &Proposal> {
+        self.proposals
+            .iter()
+            .filter(|entry| {
+                entry.trusted
+                    && entry.decided.is_none()
+                    && matches!(
+                        entry.proposal.action,
+                        Action::SetContract | Action::SetPolicy
+                    )
+                    && self.proposal_is_current(&entry.proposal)
+            })
+            .map(|entry| &entry.proposal)
     }
 
-    pub(super) fn pending_proposal_for(&self, unit: &str) -> Option<&str> {
-        self.proposals.iter().find_map(|entry| {
-            (entry.trusted
-                && entry.decided.is_none()
-                && entry.proposal.unit == unit
-                && self.proposal_is_current(&entry.proposal))
-            .then_some(entry.proposal.id.as_str())
-        })
-    }
-
+    /// Whether the log still holds the state `proposal` was made for. For a removal,
+    /// `Context::proposal_is_current` also checks the active set.
     pub(super) fn proposal_is_current(&self, proposal: &Proposal) -> bool {
         match proposal.action {
             Action::SetContract => {
@@ -382,8 +563,8 @@ impl Ledger {
                         .as_ref()
                         .and_then(Option::as_deref)
             }
-            Action::ReRecord => {
-                self.record(&proposal.unit).map(|(seq, _)| seq) == proposal.replaces.flatten()
+            Action::ReRecord | Action::RemoveInputs => {
+                binds_publication(proposal, self.active(&proposal.unit))
             }
         }
     }
@@ -396,19 +577,18 @@ impl Ledger {
             .collect()
     }
 
-    pub(super) fn rerecord(&self, unit: &str, current: Option<u64>) -> Option<&Proposal> {
+    /// Approved proposals for the active baseline that no publication has consumed yet.
+    pub(super) fn approved(&self, unit: &str, action: Action) -> impl Iterator<Item = &Proposal> {
         self.proposals
             .iter()
-            .find(|p| p.allows_rerecord(unit, current))
+            .filter(move |p| {
+                p.proposal.action == action && p.awaits_publication(unit, self.active(unit))
+            })
             .map(|p| &p.proposal)
     }
 
-    pub(super) fn pending_rerecord(
-        &self,
-        unit: &str,
-        current: Option<u64>,
-        candidate: &str,
-    ) -> Option<&Proposal> {
+    /// The undecided proposal to replace the active baseline with `candidate`.
+    pub(super) fn pending_rerecord(&self, unit: &str, candidate: &str) -> Option<&Proposal> {
         self.proposals
             .iter()
             .find(|p| {
@@ -416,7 +596,7 @@ impl Ledger {
                     && p.decided.is_none()
                     && p.proposal.action == Action::ReRecord
                     && p.proposal.unit == unit
-                    && p.proposal.replaces == Some(current)
+                    && binds_publication(&p.proposal, self.active(unit))
                     && p.proposal.candidate_digest.as_deref() == Some(candidate)
             })
             .map(|p| &p.proposal)
@@ -460,13 +640,33 @@ impl ProposalState {
         self.decided.is_some()
     }
 
-    fn allows_rerecord(&self, unit: &str, current: Option<u64>) -> bool {
+    /// Whether an approval allows one more publication over `active`.
+    fn awaits_publication(&self, unit: &str, active: Option<&Lineage>) -> bool {
         self.trusted
             && matches!(self.decided, Some((true, _)))
             && !self.consumed
-            && self.proposal.action == Action::ReRecord
             && self.proposal.unit == unit
-            && self.proposal.replaces == Some(current)
-            && current.is_none_or(|seq| self.seq > seq)
+            && binds_publication(&self.proposal, active)
+            // A proposal can only name a publication that came before it.
+            && (self.proposal.replaces.flatten())
+                .or(self.proposal.root)
+                .is_none_or(|named| self.seq > named)
     }
+}
+
+/// Whether a baseline proposal was made for `active`: a replacement for exactly that
+/// publication, a removal for any publication with the same root.
+fn binds_publication(proposal: &Proposal, active: Option<&Lineage>) -> bool {
+    match proposal.action {
+        Action::ReRecord => proposal.replaces == Some(active.map(|active| active.seq)),
+        Action::RemoveInputs => active.is_some_and(|active| proposal.root == Some(active.root)),
+        Action::SetContract | Action::SetPolicy => false,
+    }
+}
+
+/// The object a contract, policy or replacement proposal stages.
+pub(super) fn staged_object(proposal: &Proposal) -> &str {
+    proposal
+        .artifact()
+        .expect("only a removal stages no object")
 }

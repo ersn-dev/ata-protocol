@@ -23,7 +23,7 @@ use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
 use ata_types::sealed::{BaselineKind, SealedEntry};
 use ata_types::sides::{
     CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, EvidenceStatus, OriginalSide,
-    Recording, SideError, SideIdentity, TargetSide,
+    SideError, SideIdentity, TargetSide,
 };
 use ata_types::state::*;
 
@@ -495,13 +495,19 @@ impl StoreTransaction for Tx {
         Ok(())
     }
 
-    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
-        let history = self.history()?;
+    fn store_objects(&mut self, objects: Vec<StagedObject>) -> Result<(), ApiError> {
         let mut data = self.0.0.borrow_mut();
         for obj in objects {
             let text = String::from_utf8(obj.bytes).expect("utf8 object");
             data.objects.insert(obj.digest, text);
         }
+        Ok(())
+    }
+
+    fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
+        self.store_objects(objects)?;
+        let history = self.history()?;
+        let mut data = self.0.0.borrow_mut();
         let line = LogEvent::new(event, history.head(), &SigningKey::new(KEY))?;
         data.pin = Some(line.head());
         data.log.push(line.clone());
@@ -599,23 +605,8 @@ impl OriginalSide for FakeOriginal {
         Ok(self.revision.borrow().clone())
     }
 
-    fn record(&mut self, _units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
-        let scenarios: Vec<Scenario> = self.scenarios.iter().map(|(s, _)| s.clone()).collect();
-        let observations: Vec<PointObservation> = self
-            .scenarios
-            .iter()
-            .map(|(s, v)| make_obs(s, *v))
-            .collect();
-        Ok(vec![Recording {
-            unit: UNIT.into(),
-            source: "python".into(),
-            revision: self.revision.borrow().clone(),
-            scenarios,
-            reply: ExecutionReply {
-                observations,
-                failures: Vec::new(),
-            },
-        }])
+    fn pool(&mut self, _unit: String) -> Result<Vec<Scenario>, SideError> {
+        Ok(self.scenarios.iter().map(|(s, _)| s.clone()).collect())
     }
 
     fn run_scenarios(
@@ -627,8 +618,14 @@ impl OriginalSide for FakeOriginal {
         let observations = scenarios
             .iter()
             .map(|s| {
-                let (_, x) = extract_tag_and_x(s);
-                make_obs(s, x * 2)
+                let recorded = self
+                    .scenarios
+                    .iter()
+                    .find(|(pooled, _)| pooled.scenario_id == s.scenario_id);
+                make_obs(
+                    s,
+                    recorded.map_or_else(|| extract_tag_and_x(s).1 * 2, |(_, v)| *v),
+                )
             })
             .collect();
         Ok((
@@ -661,8 +658,8 @@ impl OriginalSide for PanicOriginal {
         panic!("original.revision must not be called in --env separate");
     }
 
-    fn record(&mut self, _units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError> {
-        panic!("original.record must not be called in --env separate");
+    fn pool(&mut self, _unit: String) -> Result<Vec<Scenario>, SideError> {
+        panic!("original.pool must not be called in --env separate");
     }
 
     fn run_scenarios(

@@ -317,6 +317,9 @@ def inc(n):
     return _apply_increment_step(checked)
 ";
 
+const CHANGED_ORIGINAL_REASON: &str = "the original changed since it was recorded; restoring it settles this, \
+or, if the change is wanted, record the unit: the new baseline waits for the user while other work goes on";
+
 const CLEAN_TARGET_PROGRAM: &str = "\
 # Independent reimplementation with different structure and identifiers.
 def inc(x):
@@ -527,27 +530,27 @@ fn agent_runtime_exhausted_sealed_pool_and_stale_revision_return_human_handoffs(
         .agent_gate(UnitRequest { unit: "inc".into() })
         .unwrap();
     assert!(!gate.passed);
-    assert_eq!(gate.reasons, vec!["stale original revision"]);
-    assert!(gate.requires_human);
-    assert_eq!(gate.next_command.as_deref(), Some("ata record inc"));
+    assert_eq!(gate.reasons, vec![CHANGED_ORIGINAL_REASON]);
+    assert!(!gate.requires_human);
+    assert!(gate.next_command.is_none());
 
     let statuses = agent
         .agent_status(StatusRequest {
             unit: Some("inc".into()),
         })
         .unwrap();
-    assert!(statuses[0].requires_human);
-    assert_eq!(statuses[0].next_command.as_deref(), Some("ata record inc"));
+    assert!(!statuses[0].requires_human);
+    assert!(statuses[0].next_command.is_none());
     assert!(
         statuses[0]
             .reasons
             .iter()
-            .any(|r| r == "stale original revision")
+            .any(|r| r == CHANGED_ORIGINAL_REASON)
     );
 }
 
 #[test]
-fn agent_runtime_record_auto_discovers_and_enforces_review_required_on_staged_gate() {
+fn agent_runtime_blocks_on_a_pending_policy_but_not_on_a_pending_re_record() {
     let (project, _tools, _auth, config) = setup_project();
     let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config.clone()).unwrap();
 
@@ -562,6 +565,34 @@ fn agent_runtime_record_auto_discovers_and_enforces_review_required_on_staged_ga
         CLEAN_TARGET_PROGRAM,
     )
     .unwrap();
+
+    // A pending re-record blocks nothing: the agent goes on, and restoring settles it.
+    fs::write(
+        project.path().join("src/subject.py"),
+        format!("{LONG_ORIGINAL_PROGRAM}\n# changed\n"),
+    )
+    .unwrap();
+    let staged = agent.agent_record(RecordRequest { units: None }).unwrap();
+    assert_eq!(staged.pending.len(), 1, "{staged:?}");
+    agent
+        .agent_compare(UnitRequest { unit: "inc".into() })
+        .unwrap();
+    let gate = agent
+        .agent_gate(UnitRequest { unit: "inc".into() })
+        .unwrap();
+    assert!(!gate.passed);
+    assert!(!gate.requires_human, "{gate:?}");
+    fs::write(project.path().join("src/subject.py"), LONG_ORIGINAL_PROGRAM).unwrap();
+    let gate = agent
+        .agent_gate(UnitRequest { unit: "inc".into() })
+        .unwrap();
+    assert!(gate.passed, "{gate:?}");
+    let passed_at = agent
+        .agent_status(StatusRequest {
+            unit: Some("inc".into()),
+        })
+        .unwrap()[0]
+        .last_gate;
 
     // Create a pending proposal so the unit enters review.
     let mut user_rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
@@ -609,5 +640,5 @@ fn agent_runtime_record_auto_discovers_and_enforces_review_required_on_staged_ga
         })
         .unwrap();
     assert!(statuses[0].review);
-    assert!(statuses[0].last_gate.is_none());
+    assert_eq!(statuses[0].last_gate, passed_at);
 }

@@ -272,8 +272,8 @@ impl FromStr for RevealedBatch {
 pub struct SealedPool {
     /// The opaque unit id.
     pub unit: String,
-    /// Digest of the active `B0` baseline set this pool is bound to.
-    pub baseline_digest: String,
+    /// Sequence of the record event that set the root of the baseline this pool is bound to.
+    pub root: u64,
     /// Unspent sealed entries waiting to be drawn at future gates.
     pub unspent: Vec<SealedEntry>,
     /// Scenario ids already drawn and revealed (or permanently spent) for this pool.
@@ -281,11 +281,11 @@ pub struct SealedPool {
 }
 
 impl SealedPool {
-    /// Create an empty sealed pool for `(unit, baseline_digest)`.
-    pub fn empty(unit: String, baseline_digest: String) -> Self {
+    /// Create an empty sealed pool for `(unit, root)`.
+    pub fn empty(unit: String, root: u64) -> Self {
         Self {
             unit,
-            baseline_digest,
+            root,
             unspent: Vec::new(),
             spent_ids: BTreeSet::new(),
         }
@@ -296,7 +296,7 @@ impl SealedPool {
         let spent: Vec<&str> = self.spent_ids.iter().map(String::as_str).collect();
         let json = json!({
             "unit": self.unit,
-            "baseline_digest": self.baseline_digest,
+            "root": self.root,
             "unspent": self.unspent.iter().map(SealedEntry::to_json).collect::<Vec<_>>(),
             "spent_ids": spent,
         });
@@ -310,19 +310,16 @@ impl FromStr for SealedPool {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let json = json::parse_strict(text)?;
         let members = object(&json)?;
-        fields(
-            members,
-            &["unit", "baseline_digest", "unspent", "spent_ids"],
-            false,
-        )?;
+        fields(members, &["unit", "root", "unspent", "spent_ids"], false)?;
         let unit = string(members, "unit")?;
         if unit.is_empty() {
             return Err(error("$.unit", "unit must not be empty"));
         }
-        let baseline_digest = string(members, "baseline_digest")?;
-        if !is_digest(baseline_digest) {
-            return Err(error("$.baseline_digest", "invalid baseline digest"));
-        }
+        let root = members
+            .get("root")
+            .and_then(Json::as_u64)
+            .filter(|seq| (1..=MAX_SAFE_INT).contains(seq))
+            .ok_or_else(|| error("$.root", "invalid root sequence"))?;
         let raw_unspent = array(
             members
                 .get("unspent")
@@ -368,7 +365,7 @@ impl FromStr for SealedPool {
         }
         Ok(Self {
             unit: unit.to_owned(),
-            baseline_digest: baseline_digest.to_owned(),
+            root,
             unspent,
             spent_ids,
         })
@@ -438,12 +435,13 @@ mod tests {
 
         let pool = SealedPool {
             unit: "calc".into(),
-            baseline_digest: b0,
+            root: 3,
             unspent: vec![entry],
             spent_ids: BTreeSet::from([format!("sha256:{}", "c".repeat(64))]),
         };
         let pool_text = pool.to_canonical();
         let parsed_pool: SealedPool = pool_text.parse().unwrap();
+        assert_eq!(parsed_pool.root, 3);
         assert_eq!(parsed_pool.unspent.len(), 1);
         assert_eq!(parsed_pool.spent_ids.len(), 1);
     }

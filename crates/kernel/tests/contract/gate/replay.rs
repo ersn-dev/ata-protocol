@@ -13,18 +13,20 @@ fn replay_uses_canonical_scenario_bodies_and_checks_their_ids() {
 }
 
 #[test]
-fn reproduction_refuses_a_changed_scenario_body_with_the_old_id() {
+fn recording_refuses_a_changed_scenario_body_with_the_old_id() {
     let mut h = Harness::new();
+    h.scenario_change.set(ScenarioChange::InputWithoutNewId);
+    let err = h.kernel.record(RecordRequest { units: None }).unwrap_err();
+    assert!(
+        err.message.contains("does not match its body digest"),
+        "{err}"
+    );
+    // Once recorded, the baseline's own body runs, whatever the pool file says.
+    h.scenario_change.set(ScenarioChange::None);
     h.record();
     h.scenario_change.set(ScenarioChange::InputWithoutNewId);
     let gate = h.gate();
-    assert!(!gate.event.passed);
-    assert!(
-        gate.event
-            .reasons
-            .iter()
-            .any(|reason| reason.contains("does not match its body digest"))
-    );
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
 }
 
 #[test]

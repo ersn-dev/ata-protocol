@@ -19,14 +19,13 @@ fn agent_projection_only_marks_current_authenticated_proposals_for_review() {
     h.approve(&accepted);
     assert!(!h.agent_status().review, "sibling contract is stale");
 
-    let replacement = h.record().pending.remove(0);
+    // A staged replacement waits for the user, but the agent does not wait for it.
     h.original_revision.set(2);
-    h.record();
-    assert!(h.agent_status().review);
-    h.approve(&replacement.proposal);
-    assert!(h.agent_status().review, "other replacement still pending");
-    h.record();
-    assert!(!h.agent_status().review, "other replacement is stale");
+    assert_eq!(h.record().pending.len(), 1);
+    let status = h.agent_status();
+    assert!(!status.review && !status.requires_human, "{status:?}");
+    assert_eq!(status.pending_proposal, None);
+    h.original_revision.set(1);
 
     h.propose_contract(&contract(2, status_rules(424))).unwrap();
     assert!(h.agent_status().review);
@@ -53,9 +52,16 @@ fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
     let status = h.agent_status();
     assert_eq!(status.status, UnitStatus::Recorded);
     assert_eq!(status.last_gate, Some(false));
-    assert_eq!(status.reasons, ["stale original revision"]);
-    assert!(status.requires_human);
-    assert_eq!(status.next_command, Some(format!("ata record {UNIT}")));
+    // The reason itself carries the way out, so the agent neither waits nor gates in a loop.
+    let [reason] = status.reasons.as_slice() else {
+        panic!("{:?}", status.reasons);
+    };
+    assert!(
+        reason.contains("restoring it settles this") && reason.contains("other work goes on"),
+        "{reason}"
+    );
+    assert!(!status.requires_human);
+    assert_eq!(status.next_command, None);
     let payload = format!("{status:?}");
     assert!(!payload.contains(&gate.report_digest.unwrap()));
 

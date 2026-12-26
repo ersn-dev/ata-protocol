@@ -195,22 +195,6 @@ pub fn prerequisite_drift(
     (!reasons.is_empty()).then(|| reasons.join("; "))
 }
 
-/// One original-side recording of a unit: the scenarios executed and the raw reply.
-/// The kernel, not the side, checks completeness and builds the baseline set.
-#[derive(Debug, Clone)]
-pub struct Recording {
-    /// The unit recorded.
-    pub unit: String,
-    /// The source name used to record the unit.
-    pub source: String,
-    /// The original side's revision of everything the recording depends on.
-    pub revision: String,
-    /// The scenarios executed, in pool order.
-    pub scenarios: Vec<Scenario>,
-    /// The runner reply.
-    pub reply: ExecutionReply,
-}
-
 /// The original side bound to a project.
 pub trait OriginalSide {
     /// The original side's identity for a specific declared source.
@@ -218,21 +202,19 @@ pub trait OriginalSide {
 
     /// Distinct opaque unit ids and their sources for the pinned session; no interface description.
     fn discover(&mut self) -> Result<Vec<DiscoveredUnit>, SideError>;
-    /// The original revision of one unit on its source.
+    /// The original revision of one unit on its source: everything a recording depends on
+    /// except the scenario pool.
     fn revision(&mut self, unit: String, source: String) -> Result<String, SideError>;
-    /// Execute each unit's scenario pool on its source's original driver, in request order.
-    fn record(&mut self, units: Vec<DiscoveredUnit>) -> Result<Vec<Recording>, SideError>;
-    /// Execute explicit scenarios on the original side for `source`, returning `(revision, reply)`.
+    /// The unit's scenario pool, in pool order; empty for a pool without records.
+    fn pool(&mut self, unit: String) -> Result<Vec<Scenario>, SideError>;
+    /// Execute scenarios on the original side for `source`, returning `(revision, reply)`.
+    /// The kernel, not the side, checks completeness and builds the baseline set.
     fn run_scenarios(
         &mut self,
-        _unit: String,
-        _source: String,
-        _scenarios: Vec<Scenario>,
-    ) -> Result<(String, ExecutionReply), SideError> {
-        Err(SideError {
-            message: "original side does not support executing explicit scenarios".into(),
-        })
-    }
+        unit: String,
+        source: String,
+        scenarios: Vec<Scenario>,
+    ) -> Result<(String, ExecutionReply), SideError>;
     /// The results of `source`'s `required_commands` checks (tool protocol §2.1), by
     /// prerequisite name. The side runs the checks before its first launch for `source` and
     /// returns the same results for the rest of its collection; a failed check is an error

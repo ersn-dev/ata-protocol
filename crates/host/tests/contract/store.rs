@@ -73,6 +73,8 @@ fn publish(text: &str) -> Event {
             source: None,
             baseline_digest: digest(text),
             approval: None,
+            extends: None,
+            added: None,
         }],
     })
 }

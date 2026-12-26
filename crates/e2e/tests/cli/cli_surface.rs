@@ -204,8 +204,8 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
         "{rec_text}"
     );
 
-    // Re-running `record` when units already exist does NOT re-discover; it stages a
-    // `re-record` proposal and emits the review `Next:` hint.
+    // Re-running `record` when units already exist does NOT re-discover, and an unchanged
+    // recording stages nothing.
     let rerecord_out = run_human(
         project.path(),
         tools.path(),
@@ -219,8 +219,35 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
         "should not re-discover when units already exist:\n{rerecord_text}"
     );
     assert!(
-        rerecord_text.contains("Next: ata show proposal p-1 && ata decide p-1 --approve"),
+        rerecord_text.contains("\"inc\": unchanged"),
         "{rerecord_text}"
+    );
+    assert!(!rerecord_text.contains("ata decide"), "{rerecord_text}");
+    assert!(
+        rerecord_text.contains("Next: connect your agent via ata-mcp"),
+        "{rerecord_text}"
+    );
+
+    // A changed original stages a proposal; the hint offers restoring before deciding.
+    fs::write(
+        project.path().join("src/subject.py"),
+        "def inc(n):\n    return 8\n",
+    )
+    .unwrap();
+    let changed_out = run_human(
+        project.path(),
+        tools.path(),
+        auth.path(),
+        &["record", "--no-seal"],
+        0,
+    );
+    let changed_text = String::from_utf8(changed_out.stdout).unwrap();
+    assert!(
+        changed_text.contains(
+            "Next: restore the original, then run ata record inc again; if the change is wanted, \
+             run ata show proposal p-1 && ata decide p-1 --approve"
+        ),
+        "{changed_text}"
     );
 
     // JSON mode must remain valid canonical JSON with no `Next:` contamination.

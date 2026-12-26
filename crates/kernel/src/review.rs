@@ -1,16 +1,18 @@
-//! Proposal review: builds the contract, policy and re-record reviews a user decides on.
+//! Proposal review: builds the contract, policy, replacement and removal reviews a user
+//! decides on.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::ApiError;
 use ata_types::baseline::BaselineSet;
 use ata_types::contract::{Category, Rule, Segment};
-use ata_types::json::canonical_json;
+use ata_types::json::{canonical_json, serde_json::Value as Json};
 use ata_types::policy::{CheckPolicy, CheckScenarios, GateEnvironment};
 use ata_types::state::Proposal;
 
+use crate::Kernel;
 use crate::context::Context;
-use crate::{Kernel, invalid};
+use crate::ledger::staged_object;
 
 impl Kernel {
     pub(super) fn contract_review(
@@ -18,7 +20,7 @@ impl Kernel {
         ctx: &Context,
         proposal: &Proposal,
     ) -> Result<Vec<String>, ApiError> {
-        let candidate = ctx.contract_object(proposal.artifact())?;
+        let candidate = ctx.contract_object(staged_object(proposal))?;
         let prior = match proposal.prior_contract_digest.clone().flatten() {
             Some(digest) => Some(ctx.contract_object(&digest)?),
             None => None,
@@ -33,7 +35,7 @@ impl Kernel {
                     .flatten()
                     .unwrap_or_else(|| "none (initial adoption)".into())
             ),
-            format!("new contract: {}", proposal.artifact()),
+            format!("new contract: {}", staged_object(proposal)),
             format!("proposal: {}", proposal.digest()),
         ];
         let settings = candidate.compare;
@@ -212,7 +214,7 @@ impl Kernel {
         ctx: &Context,
         proposal: &Proposal,
     ) -> Result<Vec<String>, ApiError> {
-        let candidate = ctx.policy_object(proposal.artifact())?;
+        let candidate = ctx.policy_object(staged_object(proposal))?;
         let prior = match proposal.prior_policy_digest.clone().flatten() {
             Some(digest) => Some(ctx.policy_object(&digest)?),
             None => None,
@@ -227,7 +229,7 @@ impl Kernel {
                     .flatten()
                     .unwrap_or_else(|| "none (initial adoption)".into())
             ),
-            format!("new policy: {}", proposal.artifact()),
+            format!("new policy: {}", staged_object(proposal)),
             format!("proposal: {}", proposal.digest()),
         ];
         let old_hidden = prior.as_ref().map_or(0, |p| p.hidden_count);
@@ -384,50 +386,169 @@ impl Kernel {
         ctx: &Context,
         proposal: &Proposal,
     ) -> Result<Vec<String>, ApiError> {
-        let mut review = Vec::new();
-        let candidate: BaselineSet = ctx
-            .object(proposal.artifact())?
-            .parse()
-            .map_err(|err| invalid(format!("staged candidate: {err}")))?;
-        review.push(format!(
-            "candidate {}: {} scenarios, {} points, original revision {}",
-            proposal.artifact(),
-            candidate.scenarios.len(),
-            candidate.observations.len(),
-            candidate.revision
-        ));
-        match ctx.ledger.record(&proposal.unit) {
-            Some((_, former)) => {
-                let former = ctx.baseline_set(former)?;
-                let old: BTreeMap<_, _> = former
-                    .observations
-                    .iter()
-                    .map(|o| {
-                        (
-                            (o.scenario_id.clone(), o.point.clone()),
-                            o.observation.to_json(),
-                        )
-                    })
-                    .collect();
-                let changed = candidate
-                    .observations
-                    .iter()
-                    .filter(|o| {
-                        old.get(&(o.scenario_id.clone(), o.point.clone()))
-                            != Some(&o.observation.to_json())
-                    })
-                    .count();
+        let candidate = ctx.baseline_set(staged_object(proposal))?;
+        let mut review = vec![
+            format!("reason: {}", proposal.reason),
+            format!(
+                "candidate {}: {} scenarios, {} points, original revision {}",
+                staged_object(proposal),
+                candidate.scenarios.len(),
+                candidate.observations.len(),
+                candidate.revision
+            ),
+        ];
+        let damaged = ctx.damaged_baseline(&proposal.unit)?;
+        let (former, inputs, revealed) = if let Some(remains) = damaged {
+            review.push(format!(
+                "former baseline {}: unavailable, because part of it is missing or damaged",
+                remains.digest
+            ));
+            if !remains.inputs_complete {
+                review.push(
+                    "lost: recorded inputs that cannot be listed; any that this candidate lacks would no longer be compared. Restore `.ata/objects/` from a backup, or check the candidate's inputs, before approving"
+                        .into(),
+                );
+            }
+            if ctx
+                .ledger
+                .gate(&proposal.unit)
+                .is_some_and(|(_, gate)| !gate.passed)
+            {
+                review.push("the unit's last gate failed".into());
+            }
+            if let Some(former) = remains.set.as_ref().or(remains.root_set.as_ref()) {
+                review.push(format!("former original revision: {}", former.revision));
+            }
+            if remains.lost_batches > 0 {
                 review.push(format!(
-                    "former baseline {}: {} points; {changed} candidate points differ or are new",
-                    former.digest(),
-                    former.observations.len()
+                    "lost: the inputs of {} batches revealed by a gate, which cannot be read",
+                    remains.lost_batches
                 ));
             }
-            None if ctx.ledger.untrusted_record(&proposal.unit) => review.push(
-                "former baseline: present only in unauthenticated history (not trusted)".into(),
-            ),
-            None => review.push("former baseline: unavailable".into()),
+            (remains.set, remains.inputs, remains.revealed)
+        } else if let Some(active) = ctx.active_baseline(&proposal.unit)? {
+            review.push(format!(
+                "former baseline {}: {} scenarios, {} points, original revision {}",
+                active.digest,
+                active.set.scenarios.len(),
+                active.set.observations.len(),
+                active.set.revision
+            ));
+            let inputs = scenario_ids(&active.set);
+            (Some(active.set), inputs, active.revealed)
+        } else {
+            let Some(address) = ctx.ledger.untrusted_record(&proposal.unit) else {
+                review.push("former baseline: unavailable".into());
+                return Ok(review);
+            };
+            let Ok(former) = ctx.baseline_set(address) else {
+                review.push(
+                    "former baseline: present only in unauthenticated history, and unavailable"
+                        .into(),
+                );
+                return Ok(review);
+            };
+            review.push(format!(
+                "former baseline {address}: present only in unauthenticated history (not trusted); {} scenarios, {} points, original revision {}",
+                former.scenarios.len(),
+                former.observations.len(),
+                former.revision
+            ));
+            let inputs = scenario_ids(&former);
+            (Some(former), inputs, Vec::new())
+        };
+        let new = results(&candidate);
+        let old = former.as_ref().map(results);
+        for (key @ (scenario_id, point), result) in &new {
+            match old.as_ref().map(|old| old.get(key)) {
+                Some(Some(former)) if former == result => {}
+                Some(Some(former)) => review.push(format!(
+                    "changed result {scenario_id} at {point}: {former} -> {result}"
+                )),
+                Some(None) => {
+                    review.push(format!("new input {scenario_id} at {point}: {result}"));
+                }
+                None => review.push(format!("result {scenario_id} at {point}: {result}")),
+            }
+        }
+        let kept: BTreeSet<&str> = new.keys().map(|(id, _)| *id).collect();
+        for id in &inputs {
+            if !kept.contains(id.as_str()) {
+                review.push(format!("lost: input {id} would no longer be compared"));
+            }
+        }
+        for entry in &revealed {
+            if !kept.contains(entry.scenario.scenario_id.as_str()) {
+                review.push(format!(
+                    "lost: input {}, revealed by a gate, would no longer be compared",
+                    entry.scenario.scenario_id
+                ));
+            }
         }
         Ok(review)
     }
+
+    pub(super) fn removal_review(
+        &self,
+        ctx: &Context,
+        proposal: &Proposal,
+    ) -> Result<Vec<String>, ApiError> {
+        let mut review = vec![
+            format!("unit: {}", proposal.unit),
+            format!("proposal: {}", proposal.digest()),
+            format!("reason: {}", proposal.reason),
+        ];
+        let active = ctx.active_baseline(&proposal.unit)?;
+        let recorded = active.as_ref().map(|active| results(&active.set));
+        let (contract, _, _) = ctx.active_contract(&proposal.unit, None, Vec::new())?;
+        for id in proposal.scenario_ids.iter().flatten() {
+            let scenario = active
+                .iter()
+                .flat_map(|active| &active.set.scenarios)
+                .find(|scenario| scenario.scenario_id == *id);
+            let Some(scenario) = scenario else {
+                review.push(format!("input {id}: not in the active baseline"));
+                continue;
+            };
+            review.push(format!("removed input {id}: {}", canonical(&scenario.body)));
+            for ((scenario_id, point), result) in recorded.iter().flatten() {
+                if scenario_id == id {
+                    review.push(format!("  recorded result at {point}: {result}"));
+                }
+            }
+            for rule in &contract.rules {
+                if rule.scenario.as_ref() == Some(id) {
+                    review.push(format!(
+                        "  rule {:?} names this input and would no longer apply",
+                        rule.id
+                    ));
+                }
+            }
+        }
+        Ok(review)
+    }
+}
+
+fn scenario_ids(set: &BaselineSet) -> Vec<String> {
+    set.scenarios
+        .iter()
+        .map(|scenario| scenario.scenario_id.clone())
+        .collect()
+}
+
+/// Canonical recorded results by `(scenario_id, point)`.
+fn results(set: &BaselineSet) -> BTreeMap<(&str, &str), String> {
+    set.observations
+        .iter()
+        .map(|record| {
+            (
+                (record.scenario_id.as_str(), record.point.as_str()),
+                canonical(&record.observation.to_json()),
+            )
+        })
+        .collect()
+}
+
+fn canonical(json: &Json) -> String {
+    canonical_json(json).expect("stored evidence is canonicalizable")
 }

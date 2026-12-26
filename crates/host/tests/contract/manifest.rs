@@ -259,6 +259,50 @@ fn side_identities_name_the_source_and_the_target() {
 }
 
 #[test]
+fn the_pool_binds_the_original_revision_only_when_the_source_driver_declares_it() {
+    use ata_types::sides::OriginalSide as _;
+
+    for declared in [false, true] {
+        let (temp, tool) = inc_fixture(|manifest| {
+            if declared {
+                manifest["sources"]["original"]["driver"]["inputs"] = json!({"files": ["pool"]});
+            }
+        });
+        let session = ata_host::ToolSession {
+            root: temp.path().canonicalize().unwrap(),
+            workspace: temp.path().join("migrated"),
+            target: "target".into(),
+        };
+        let mut original = tool.unwrap().original(session);
+        let mut revision = || original.revision("inc".into(), "original".into()).unwrap();
+        let before = revision();
+        std::fs::write(temp.path().join("pool.jsonl"), "changed").unwrap();
+        assert_eq!(revision() != before, declared);
+    }
+}
+
+#[test]
+fn an_empty_pool_has_no_scenarios_and_an_empty_selection_launches_no_driver() {
+    use ata_types::sides::OriginalSide as _;
+
+    let (temp, tool) = inc_fixture(|_| ());
+    let session = ata_host::ToolSession {
+        root: temp.path().canonicalize().unwrap(),
+        workspace: temp.path().join("migrated"),
+        target: "target".into(),
+    };
+    let mut original = tool.unwrap().original(session);
+    std::fs::write(temp.path().join("pool.jsonl"), "").unwrap();
+    let scenarios = original.pool("inc".into()).unwrap();
+    assert!(scenarios.is_empty());
+    // The fixture's driver is a stub that cannot answer a launch.
+    let (_, reply) = original
+        .run_scenarios("inc".into(), "original".into(), scenarios)
+        .unwrap();
+    assert!(reply.observations.is_empty() && reply.failures.is_empty());
+}
+
+#[test]
 fn only_declared_operations_are_accepted() {
     for operation in ["diagnose", "switch", "x-analyze"] {
         let (_temp, tool) = inc_fixture(|manifest| {

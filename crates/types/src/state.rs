@@ -198,6 +198,8 @@ impl FromStr for Session {
 pub enum Action {
     /// Publish a staged candidate baseline set, replacing the cited record (or none).
     ReRecord,
+    /// Take recorded inputs out of the active baseline.
+    RemoveInputs,
     /// Activate a candidate migration contract.
     SetContract,
     /// Activate a candidate gate policy.
@@ -230,6 +232,20 @@ pub struct Proposal {
         deserialize_with = "present"
     )]
     pub replaces: Option<Option<u64>>,
+    /// `remove-inputs`: the sorted, distinct scenario ids to remove.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub scenario_ids: Option<Vec<String>>,
+    /// `remove-inputs`: sequence of the record event that set the active baseline's root.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub root: Option<u64>,
     /// `set-contract`: digest of the candidate contract.
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -272,7 +288,27 @@ impl Proposal {
         require(proposal_id(&self.id), "invalid proposal id")?;
         require(utc(&self.at), "invalid UTC time")?;
         require(
+            self.action == Action::RemoveInputs
+                || (self.scenario_ids.is_none() && self.root.is_none()),
+            "invalid fields for proposal action",
+        )?;
+        require(
             match self.action {
+                Action::RemoveInputs => {
+                    self.scenario_ids.as_ref().is_some_and(|ids| {
+                        !ids.is_empty()
+                            && ids.iter().all(|id| is_digest(id))
+                            && ids.is_sorted_by(|a, b| a < b)
+                    }) && self
+                        .root
+                        .is_some_and(|seq| (1..=MAX_SAFE_INT).contains(&seq))
+                        && self.candidate_digest.is_none()
+                        && self.replaces.is_none()
+                        && self.contract_digest.is_none()
+                        && self.prior_contract_digest.is_none()
+                        && self.policy_digest.is_none()
+                        && self.prior_policy_digest.is_none()
+                }
                 Action::ReRecord => {
                     self.candidate_digest.as_deref().is_some_and(is_digest)
                         && self
@@ -311,12 +347,12 @@ impl Proposal {
     }
 
     /// The object the proposal stages: the candidate baseline set, contract, or gate policy.
-    pub fn artifact(&self) -> &str {
+    /// `None` for `remove-inputs`, which stages no object.
+    pub fn artifact(&self) -> Option<&str> {
         self.candidate_digest
             .as_deref()
             .or(self.contract_digest.as_deref())
             .or(self.policy_digest.as_deref())
-            .expect("validated proposal stages an artifact")
     }
 }
 
@@ -347,13 +383,30 @@ pub struct RecordEntry {
     pub source: Option<String>,
     /// Digest of the canonical baseline set.
     pub baseline_digest: String,
-    /// The approved `re-record` proposal consumed by this publication, when required.
+    /// The approved `re-record` or `remove-inputs` proposal consumed by this publication, when
+    /// required.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
         deserialize_with = "present"
     )]
     pub approval: Option<String>,
+    /// For an addition, the digest of the baseline it extends, or null when `add_inputs`
+    /// records a unit's first inputs. Never together with `approval`.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub extends: Option<Option<String>>,
+    /// The distinct scenario ids an addition recorded as new, in recording order; present
+    /// exactly when `extends` is.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub added: Option<Vec<String>>,
 }
 
 /// One atomic batch of baseline publications with distinct units.
@@ -613,6 +666,9 @@ pub trait StoreTransaction {
     fn history(&mut self) -> Result<History, ApiError>;
     /// Begin a locally authenticated suffix if authentication was lost.
     fn recover(&mut self, at: String) -> Result<(), ApiError>;
+    /// Install immutable objects durably, replacing damaged ones. Without an event that names
+    /// it, an object has no authority.
+    fn store_objects(&mut self, objects: Vec<StagedObject>) -> Result<(), ApiError>;
     /// Install objects durably, append the signed event, then advance the local pin.
     fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError>;
     /// Generate `len` cryptographically secure random bytes.

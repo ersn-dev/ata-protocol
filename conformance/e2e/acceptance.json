@@ -64,7 +64,9 @@
             "baseline_digest": "$digest",
             "unit": "inc"
           }
-        ]
+        ],
+        "unchanged": [],
+        "without_inputs": []
       }
     },
     {

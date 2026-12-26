@@ -212,7 +212,7 @@ mod unix {
     use ata_types::{
         json::serde_json::{Value, json},
         scenario::Scenario,
-        sides::{DiscoveredUnit, OriginalSide as _, PrerequisiteResult, TargetSide as _},
+        sides::{OriginalSide as _, PrerequisiteResult, TargetSide as _},
     };
 
     use super::{driver_path, fixture, session};
@@ -478,14 +478,12 @@ mod unix {
             unruled("python", "py 3")
         );
         script(&root.join("late"), "py", "exit 1");
-        let recordings = original
-            .record(vec![DiscoveredUnit {
-                id: "inc".into(),
-                source: "original".into(),
-            }])
+        let scenarios = original.pool("inc".into()).unwrap();
+        let (_, reply) = original
+            .run_scenarios("inc".into(), "original".into(), scenarios)
             .unwrap();
         assert_eq!(
-            recordings[0].reply.observations[0].observation.to_json(),
+            reply.observations[0].observation.to_json(),
             json!({"result": {"ok": 2}})
         );
     }

@@ -1,25 +1,20 @@
 //! `KernelApi` and `UserDecisionApi` implementations: the request/response surface of the
-//! kernel, delegating to the gate, reproduce, plan, review and ledger modules.
+//! kernel, delegating to the record, gate, plan, review and ledger modules.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
 use ata_types::confidence::{ConfidenceRequest, ConfidenceResponse};
 use ata_types::contract::Contract;
-use ata_types::json::digest;
 use ata_types::policy::GatePolicy;
 use ata_types::scenario::is_name;
-use ata_types::sides::DiscoveredUnit;
 use ata_types::state::{
-    Action, Decision, DiscoverEvent, Event, Proposal, RecordEntry, RecordEvent, SessionConfig,
-    SnapshotEvent, StagedObject,
+    Action, Decision, DiscoverEvent, Event, Proposal, SessionConfig, SnapshotEvent, StagedObject,
 };
 
-use crate::context::sealed_pool_key;
-use crate::ledger::Ledger;
-use crate::plan::validate_contract_for_unit;
-use crate::{Kernel, error, invalid, side_failure, unauthenticated_history, unknown};
+use crate::plan::{validate_contract_for_unit, validate_selectors};
+use crate::{Kernel, error, invalid, side_failure, unauthenticated_history};
 
 impl KernelApi for Kernel {
     fn init(&mut self, request: InitRequest) -> Result<InitResponse, ApiError> {
@@ -85,153 +80,25 @@ impl KernelApi for Kernel {
     }
 
     fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
-        let mut ctx = self.open()?;
-        ctx.require_trusted()?;
-        let known = ctx.units(true);
-        let units: Vec<DiscoveredUnit> = match request.units {
-            None => known
-                .into_iter()
-                .filter(|unit| self.unsupported_reason(&ctx.session, unit).is_none())
-                .collect(),
-            Some(requested) => {
-                let mut distinct = BTreeSet::new();
-                if let Some(duplicate) = requested.iter().find(|unit| !distinct.insert(*unit)) {
-                    return Err(error(
-                        ErrorCode::InvalidRequest,
-                        format!("duplicate requested unit {duplicate:?}"),
-                    ));
-                }
-                let mut selected = Vec::with_capacity(requested.len());
-                for id in requested {
-                    let Some(unit) = known.iter().find(|u| u.id == id) else {
-                        return Err(unknown(&id));
-                    };
-                    self.require_supported(&ctx.session, unit)?;
-                    selected.push(unit.clone());
-                }
-                selected
-            }
-        };
-        self.require_agent_work(&ctx, |pending| units.iter().any(|unit| unit.id == pending))?;
-        let recovered = ctx.history.recovery.is_some();
-        // Approved candidates are published as reviewed; others are recorded afresh.
-        let mut approved = BTreeMap::new();
-        let mut run = Vec::new();
-        for unit in &units {
-            let current = ctx.ledger.record(&unit.id).map(|(seq, _)| seq);
-            if (current.is_some() || recovered)
-                && let Some(proposal) = ctx.ledger.rerecord(&unit.id, current)
-            {
-                approved.insert(unit.id.clone(), proposal.clone());
-                continue;
-            }
-            run.push(unit.clone());
-        }
-        let candidates = if run.is_empty() {
-            Vec::new()
-        } else {
-            self.record_original(run.clone(), None)?.0
-        };
-        let mut fresh: BTreeMap<String, BaselineSet> =
-            run.into_iter().map(|u| u.id).zip(candidates).collect();
-        let mut entries = Vec::new();
-        let mut contents = Vec::new();
-        let mut recorded = Vec::new();
-        let mut pending = Vec::new();
-        for discovered in units {
-            let unit = discovered.id;
-            let source = discovered.source;
-            if let Some(proposal) = approved.remove(&unit) {
-                let candidate = proposal
-                    .candidate_digest
-                    .clone()
-                    .expect("re-record has a candidate");
-                let text = ctx.object(&candidate)?;
-                text.parse::<BaselineSet>()
-                    .map_err(|err| invalid(format!("staged candidate: {err}")))?;
-                contents.push(StagedObject::text(candidate.clone(), text));
-                entries.push(RecordEntry {
-                    unit: unit.clone(),
-                    source: Some(source),
-                    baseline_digest: candidate.clone(),
-                    approval: Some(proposal.id.clone()),
-                });
-                recorded.push(RecordedUnit {
-                    unit,
-                    baseline_digest: candidate,
-                });
-                continue;
-            }
-            let set = fresh.remove(&unit).expect("recorded unit");
-            let text = set.to_canonical();
-            let baseline = digest(&text);
-            let current = ctx.ledger.record(&unit).map(|(seq, _)| seq);
-            if current.is_none() && !recovered {
-                contents.push(StagedObject::text(baseline.clone(), text));
-                entries.push(RecordEntry {
-                    unit: unit.clone(),
-                    source: Some(source),
-                    baseline_digest: baseline.clone(),
-                    approval: None,
-                });
-                recorded.push(RecordedUnit {
-                    unit,
-                    baseline_digest: baseline,
-                });
-                continue;
-            }
-            // Replacement, or first publication after recovery: stage for approval.
-            let proposal = match ctx.ledger.pending_rerecord(&unit, current, &baseline) {
-                Some(existing) => existing.id.clone(),
-                None => {
-                    let proposal = Proposal {
-                        id: ctx.ledger.next_id(),
-                        at: self.clock.now(),
-                        unit: unit.clone(),
-                        action: Action::ReRecord,
-                        candidate_digest: Some(baseline.clone()),
-                        replaces: Some(current),
-                        contract_digest: None,
-                        prior_contract_digest: None,
-                        policy_digest: None,
-                        prior_policy_digest: None,
-                        reason: if current.is_some() {
-                            "replace the trusted baseline".into()
-                        } else {
-                            "first baseline publication in this unit after recovery".into()
-                        },
-                    };
-                    let id = proposal.id.clone();
-                    ctx.tx.commit(
-                        Event::Propose(proposal),
-                        vec![StagedObject::text(baseline.clone(), text)],
-                    )?;
-                    ctx.history = ctx.tx.history()?;
-                    ctx.ledger = Ledger::read(&ctx.history)?;
-                    id
-                }
-            };
-            pending.push(PendingUnit {
-                unit,
-                proposal,
-                candidate_digest: baseline,
-            });
-        }
-        if !entries.is_empty() {
-            let event = RecordEvent {
-                at: self.clock.now(),
-                baselines: entries,
-            };
-            ctx.tx.commit(Event::Record(event), contents)?;
-        }
-        Ok(RecordResponse { recorded, pending })
+        self.record_in(request)
+    }
+
+    fn add_inputs(&mut self, request: AddInputsRequest) -> Result<AddInputsResponse, ApiError> {
+        self.add_inputs_in(request)
+    }
+
+    fn propose_removal(
+        &mut self,
+        request: ProposeRemovalRequest,
+    ) -> Result<ProposeResponse, ApiError> {
+        self.propose_removal_in(request)
     }
 
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError> {
         let ctx = self.open()?;
         let discovered = ctx.unit(&request.unit)?;
         self.require_supported(&ctx.session, &discovered)?;
-        ctx.trusted_baseline(&request.unit)
+        Ok(ctx.baseline(&request.unit)?.set)
     }
 
     fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
@@ -299,11 +166,12 @@ impl KernelApi for Kernel {
                 "contract unit must equal the proposal unit",
             ));
         }
-        let effective = match ctx.ledger.record(&request.unit) {
-            Some(_) => Some(ctx.effective_baseline(&request.unit)?.3),
-            None => None,
-        };
+        self.complete_removal(&mut ctx, &request.unit)?;
+        let effective = ctx
+            .active_baseline(&request.unit)?
+            .map(|baseline| baseline.effective());
         validate_contract_for_unit(&candidate, effective.as_ref())?;
+        validate_selectors(&candidate, effective.as_ref())?;
         let prior = ctx
             .ledger
             .contract(&request.unit)
@@ -327,6 +195,8 @@ impl KernelApi for Kernel {
             action: Action::SetContract,
             candidate_digest: None,
             replaces: None,
+            scenario_ids: None,
+            root: None,
             contract_digest: Some(contract_digest.clone()),
             prior_contract_digest: Some(prior),
             policy_digest: None,
@@ -363,6 +233,7 @@ impl KernelApi for Kernel {
                 "gate policy unit must equal the proposal unit",
             ));
         }
+        self.complete_removal(&mut ctx, &request.unit)?;
         let active = ctx.active_policy(&request.unit)?;
         let prior = active.digest();
         if prior.is_some() && candidate.revision != active.revision + 1 {
@@ -381,6 +252,8 @@ impl KernelApi for Kernel {
             action: Action::SetPolicy,
             candidate_digest: None,
             replaces: None,
+            scenario_ids: None,
+            root: None,
             contract_digest: None,
             prior_contract_digest: None,
             policy_digest: Some(policy_digest.clone()),
@@ -409,6 +282,7 @@ impl KernelApi for Kernel {
             Action::SetContract => review.extend(self.contract_review(&ctx, &proposal)?),
             Action::SetPolicy => review.extend(self.policy_review(&ctx, &proposal)?),
             Action::ReRecord => review.extend(self.rerecord_review(&ctx, &proposal)?),
+            Action::RemoveInputs => review.extend(self.removal_review(&ctx, &proposal)?),
         }
         Ok(ProposalResponse {
             proposal_digest: proposal.digest(),
@@ -470,7 +344,8 @@ impl UserDecisionApi for Kernel {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
         let state = ctx.ledger.proposal(&request.proposal)?;
-        let proposal_digest = state.proposal().digest();
+        let proposal = state.proposal().clone();
+        let proposal_digest = proposal.digest();
         if request.proposal_digest != proposal_digest {
             return Err(error(
                 ErrorCode::ProposalChanged,
@@ -486,8 +361,8 @@ impl UserDecisionApi for Kernel {
                 format!("proposal {:?} already decided", request.proposal),
             ));
         }
-        let proposal = state.proposal();
-        if request.approve && !ctx.ledger.proposal_is_current(proposal) {
+        self.complete_removal(&mut ctx, &proposal.unit)?;
+        if request.approve && !ctx.proposal_is_current(&proposal)? {
             return Err(error(
                 ErrorCode::ProposalChanged,
                 format!(
@@ -507,6 +382,10 @@ impl UserDecisionApi for Kernel {
             Event::Reject(decision.clone())
         };
         ctx.tx.commit(event, Vec::new())?;
+        if request.approve && proposal.action == Action::RemoveInputs {
+            ctx.refresh()?;
+            self.complete_removal(&mut ctx, &proposal.unit)?;
+        }
         Ok(DecideResponse { decision })
     }
 
@@ -562,29 +441,24 @@ impl UserDecisionApi for Kernel {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
         let discovered = ctx.unit(&request.unit)?;
-        let (b0, b0_digest, revealed, _) = ctx.effective_baseline(&request.unit)?;
+        self.complete_removal(&mut ctx, &request.unit)?;
+        let baseline = ctx.baseline(&request.unit)?;
+        baseline.require_sealable()?;
         let current_revision = self
             .original
             .revision(request.unit.clone(), discovered.source.clone())
             .map_err(|err| side_failure("original.revision", err))?;
-        if current_revision != b0.revision {
+        if current_revision != baseline.set.revision {
             return Err(error(
                 ErrorCode::InvalidRequest,
                 format!(
                     "original revision {current_revision:?} does not match active baseline revision {:?}",
-                    b0.revision
+                    baseline.set.revision
                 ),
             ));
         }
-        let mut pool = ctx.sealed_pool(&request.unit, &b0_digest)?;
-        let mut known_ids: BTreeSet<String> = b0
-            .scenarios
-            .iter()
-            .map(|s| s.scenario_id.clone())
-            .chain(revealed.iter().map(|e| e.scenario.scenario_id.clone()))
-            .chain(pool.unspent.iter().map(|e| e.scenario.scenario_id.clone()))
-            .chain(pool.spent_ids.iter().cloned())
-            .collect();
+        let mut pool = ctx.sealed_pool(&baseline)?;
+        let mut known_ids = baseline.sealed_known_ids(&pool);
         let mut added = 0u64;
         let mut skipped_duplicates = 0u64;
         for entry in request.entries {
@@ -603,14 +477,11 @@ impl UserDecisionApi for Kernel {
             }
         }
         if added > 0 {
-            ctx.tx.put_private(
-                sealed_pool_key(&request.unit, &b0_digest),
-                pool.to_canonical(),
-            )?;
+            ctx.put_sealed_pool(&baseline, &pool)?;
         }
         Ok(SealResponse {
             unit: request.unit,
-            baseline_digest: b0_digest,
+            baseline_digest: baseline.digest,
             added,
             skipped_duplicates,
             remaining: pool.unspent.len() as u64,
@@ -622,20 +493,15 @@ impl UserDecisionApi for Kernel {
         let ctx = self.open()?;
         ctx.require_trusted()?;
         let discovered = ctx.unit(&request.unit)?;
-        let (b0, b0_digest, revealed, _) = ctx.effective_baseline(&request.unit)?;
-        let pool = ctx.sealed_pool(&request.unit, &b0_digest)?;
-        let known_ids: BTreeSet<String> = b0
-            .scenarios
-            .iter()
-            .map(|s| s.scenario_id.clone())
-            .chain(revealed.iter().map(|e| e.scenario.scenario_id.clone()))
-            .chain(pool.unspent.iter().map(|e| e.scenario.scenario_id.clone()))
-            .chain(pool.spent_ids.iter().cloned())
-            .collect();
+        let baseline = ctx.baseline(&request.unit)?;
+        baseline.require_sealable()?;
+        let pool = ctx.sealed_pool(&baseline)?;
+        let known_ids = baseline.sealed_known_ids(&pool);
+        let b0 = baseline.set;
         Ok(SealedPoolInfo {
             unit: request.unit,
             source: discovered.source,
-            baseline_digest: b0_digest,
+            baseline_digest: baseline.digest,
             revision: b0.revision,
             required_commands: b0.required_commands,
             scenarios: b0.scenarios,
