@@ -1085,6 +1085,9 @@
         "units"
       ],
       "properties": {
+        "tool": {
+          "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/toolProvenance"
+        },
         "units": {
           "type": "array",
           "items": {
