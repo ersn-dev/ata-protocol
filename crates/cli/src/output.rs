@@ -1,16 +1,20 @@
 //! Human-readable and canonical-JSON rendering of kernel responses for the CLI.
 
-use std::io::{self, Write};
+use std::{
+    borrow::Cow,
+    io::{self, Write},
+};
 
-use ata_runtime::SourceDefaults;
+use ata_runtime::{SourceDefaults, response};
 use ata_types::{
     api::{
-        AddInputsResponse, CompareResponse, RecordResponse, StatusEntry, ToolOrigin,
-        ToolProvenance, UnitStatus,
+        AddInputsResponse, CompareResponse, ProposalResponse, ProposeResponse, RecordResponse,
+        StatusEntry, ToolOrigin, ToolProvenance, UnitStatus,
     },
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
     confidence::{ConfidenceResponse, IndependenceSummary},
     contract::CompareSettings,
+    decisions::{AcceptedProposal, DecisionMode, Decisions},
     json::{canonical_json, serde_json::Value},
     policy::{DefaultsProvenance, ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     state::{Action, GateEvent, Proposal},
@@ -19,6 +23,9 @@ use ata_types::{
 pub(crate) fn gate_next_hint(event: &GateEvent) -> String {
     if event.passed {
         return "ata confidence".into();
+    }
+    if event.reasons == ["the report evaluates no behavioral assertion"] {
+        return "the approved contract leaves nothing to check for this unit".into();
     }
     let has = |needle: &str| event.reasons.iter().any(|r| r.contains(needle));
     if has("insufficient unspent sealed") {
@@ -97,17 +104,209 @@ pub(crate) fn approved_next_hint(proposal: &Proposal) -> String {
     }
 }
 
+/// `text` with control and text-direction characters escaped, so that text from a proposal
+/// cannot hide or imitate a line.
+pub(crate) fn printable(text: &str) -> Cow<'_, str> {
+    let hides = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+    };
+    if !text.contains(hides) {
+        return Cow::Borrowed(text);
+    }
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        if hides(c) {
+            escaped.extend(c.escape_default());
+        } else {
+            escaped.push(c);
+        }
+    }
+    Cow::Owned(escaped)
+}
+
+pub(crate) const fn mode_name(mode: DecisionMode) -> &'static str {
+    match mode {
+        DecisionMode::Ask => "ask",
+        DecisionMode::Auto => "auto",
+        DecisionMode::Skip => "skip",
+    }
+}
+
+/// What a mode covers, in one sentence.
+pub(crate) const fn mode_meaning(mode: DecisionMode) -> &'static str {
+    match mode {
+        DecisionMode::Ask => "Every proposal waits for you.",
+        DecisionMode::Auto => {
+            "Contract proposals take effect without you; removed inputs, gate policies and new recordings still wait."
+        }
+        DecisionMode::Skip => {
+            "Every proposal takes effect without you, also removed inputs, gate policies and new recordings."
+        }
+    }
+}
+
+const fn action_name(action: Action) -> &'static str {
+    match action {
+        Action::ReRecord => "re-record",
+        Action::RemoveInputs => "remove-inputs",
+        Action::SetContract => "set-contract",
+        Action::SetPolicy => "set-policy",
+    }
+}
+
+fn write_listed(
+    out: &mut impl Write,
+    head: std::fmt::Arguments<'_>,
+    reason: &str,
+    changes: Option<&[String]>,
+) -> io::Result<()> {
+    writeln!(out, "    {head}: {}", printable(reason))?;
+    for change in changes.into_iter().flatten() {
+        writeln!(out, "      {}", printable(change))?;
+    }
+    Ok(())
+}
+
+/// An RFC 3339 UTC time without its fraction of a second.
+fn write_to_the_second(out: &mut impl Write, at: &str) -> io::Result<()> {
+    match at.split_once('.') {
+        Some((seconds, _)) => write!(out, "{seconds}Z"),
+        None => write!(out, "{at}"),
+    }
+}
+
+/// What a report says before its verdict: the decision mode, what was accepted without the
+/// user, and what waits. Writes nothing when there is nothing to say.
+pub(crate) fn write_decisions(
+    out: &mut impl Write,
+    unit: &str,
+    decisions: &Decisions,
+) -> io::Result<()> {
+    let mode = decisions.mode != DecisionMode::Ask || !decisions.mode_changes.is_empty();
+    let unseen = || {
+        decisions
+            .accepted
+            .iter()
+            .filter_map(|entry| Some((entry, entry.accepted_by.mode()?)))
+    };
+    let accepted = unseen().next().is_some();
+    if !mode && !accepted && decisions.undecided.is_empty() && decisions.recovered.is_none() {
+        return Ok(());
+    }
+    writeln!(out, "Decisions for {unit:?}:")?;
+    if let Some(reason) = decisions.recovered {
+        writeln!(
+            out,
+            "  the trusted history starts with a recovery: {}",
+            reason.description()
+        )?;
+    }
+    if mode {
+        write!(out, "  decision mode: {}", mode_name(decisions.mode))?;
+        for (index, change) in decisions.mode_changes.iter().enumerate() {
+            let lead = if index == 0 { " (set:" } else { "," };
+            write!(out, "{lead} {} at ", mode_name(change.mode))?;
+            write_to_the_second(out, &change.at)?;
+        }
+        if !decisions.mode_changes.is_empty() {
+            write!(out, ")")?;
+        }
+        writeln!(out)?;
+    }
+    if accepted {
+        writeln!(out, "  accepted without the user:")?;
+        for (entry, mode) in unseen() {
+            write_listed(
+                out,
+                format_args!(
+                    "{} {} under {}",
+                    entry.proposal,
+                    action_name(entry.action),
+                    mode_name(mode)
+                ),
+                &entry.reason,
+                entry.changes.as_deref(),
+            )?;
+        }
+    }
+    if !decisions.undecided.is_empty() {
+        writeln!(
+            out,
+            "  waiting, without effect; the user can decide at the end with `ata decide`:"
+        )?;
+        for entry in &decisions.undecided {
+            let action = action_name(entry.action);
+            let again = entry
+                .rejected_before
+                .as_ref()
+                .map(|rejected| format!(", asked again after you rejected {rejected}"))
+                .unwrap_or_default();
+            write_listed(
+                out,
+                format_args!("{} {action}{again}", entry.proposal),
+                &entry.reason,
+                entry.changes.as_deref(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The status line of a unit, after its decisions. A verdict never hides that a proposal took
+/// effect without the user.
+pub(crate) fn write_status_line(out: &mut impl Write, entry: &StatusEntry) -> io::Result<()> {
+    write_decisions(out, &entry.unit, &entry.decisions)?;
+    write!(
+        out,
+        "{:?} ({}): {}",
+        entry.unit,
+        entry.source,
+        response::unit_status(entry.status)
+    )?;
+    let unseen = entry.decisions.accepted.iter();
+    if entry.status == UnitStatus::Verified
+        && unseen
+            .into_iter()
+            .any(|accepted| accepted.accepted_by.mode().is_some())
+    {
+        write!(
+            out,
+            ". {}",
+            response::verdict(true, &entry.decisions, false)
+        )?;
+    }
+    writeln!(out)
+}
+
 fn add_inputs_command(unit: &str) -> String {
     format!("ata add-inputs {unit} --inputs <FILE>")
 }
 
-pub(crate) fn write_record(out: &mut impl Write, response: &RecordResponse) -> io::Result<()> {
+/// `accepted`: the accepted proposals of the units whose recording consumed one.
+pub(crate) fn write_record(
+    out: &mut impl Write,
+    response: &RecordResponse,
+    accepted: &[AcceptedProposal],
+) -> io::Result<()> {
     writeln!(out, "Recorded {} baselines", response.recorded.len())?;
     for entry in &response.recorded {
         write!(out, "  {:?}: {}", entry.unit, entry.baseline_digest)?;
         match entry.added {
             Some(added) => writeln!(out, " ({added} inputs added)")?,
             None => writeln!(out)?,
+        }
+        if let Some(proposal) = &entry.proposal
+            && let Some(mode) = accepted
+                .iter()
+                .find(|entry| entry.proposal == *proposal)
+                .and_then(|entry| entry.accepted_by.mode())
+        {
+            writeln!(
+                out,
+                "    proposal {proposal} took effect under decision mode {}, without the user",
+                mode_name(mode)
+            )?;
         }
     }
     for unit in &response.unchanged {
@@ -132,6 +331,12 @@ pub(crate) fn write_record(out: &mut impl Write, response: &RecordResponse) -> i
             "    candidate {} waits as proposal {}",
             entry.candidate_digest, entry.proposal
         )?;
+        if let Some(rejected) = &entry.rejected_before {
+            writeln!(
+                out,
+                "    it asks again for what the rejected {rejected} asked for"
+            )?;
+        }
     }
     Ok(())
 }
@@ -142,13 +347,13 @@ pub(crate) fn record_next_hint(response: &RecordResponse, after_recovery: bool) 
     if let Some(first) = response.pending.first() {
         if after_recovery {
             return format!(
-                "ata show proposal {} && ata decide {} --approve",
-                first.proposal, first.proposal
+                "go on with other work; at the end the user can decide proposal {} with ata decide",
+                first.proposal
             );
         }
         format!(
-            "restore the original, then run ata record {} again; if the change is wanted, run ata show proposal {} && ata decide {} --approve",
-            first.unit, first.proposal, first.proposal
+            "restore the original, then run ata record {} again; if the change is wanted, go on with other work: at the end the user can decide proposal {} with ata decide",
+            first.unit, first.proposal
         )
     } else if response.recorded.is_empty()
         && response.unchanged.is_empty()
@@ -175,17 +380,45 @@ pub(crate) fn write_added_inputs(
     Ok(())
 }
 
-pub(crate) fn write_removal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
+/// A new proposal, and whether a decision mode already put it into effect.
+pub(crate) fn write_proposed(out: &mut impl Write, response: &ProposeResponse) -> io::Result<()> {
+    let proposal = &response.proposal;
     show_proposal(out, proposal)?;
+    if let Some(mode) = response
+        .decision
+        .as_ref()
+        .and_then(|decision| decision.mode)
+    {
+        writeln!(
+            out,
+            "It took effect at once under decision mode {}, without the user.",
+            mode_name(mode)
+        )?;
+        return writeln!(out, "Next: ata gate {}", proposal.unit);
+    }
+    if let Some(rejected) = &response.rejected_before {
+        writeln!(
+            out,
+            "It asks again for what the rejected {rejected} asked for, so it waits in every mode."
+        )?;
+    }
     writeln!(
         out,
-        "The inputs count until you approve; no other command waits for the decision."
+        "It waits and changes nothing until it is approved. No work stops for it."
     )?;
     writeln!(
         out,
-        "Next: ata show proposal {} && ata decide {} --approve",
-        proposal.id, proposal.id
+        "Next: go on with your work; at the end the user can decide it with ata decide"
     )
+}
+
+/// A proposal with its review, as the user reads it before deciding.
+pub(crate) fn write_review(out: &mut impl Write, reviewed: &ProposalResponse) -> io::Result<()> {
+    show_proposal(out, &reviewed.proposal)?;
+    for line in &reviewed.review {
+        writeln!(out, "  {}", printable(line))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn show_seal_summary(report: &ata_runtime::SealUnitReport, target_count: usize) {
@@ -408,6 +641,7 @@ pub(crate) fn format_outputs_match(matched: u64, evaluated: u64, not_run: u64) -
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn show_gate(
     gate: &GateEvent,
+    decisions: &Decisions,
     source: Option<&str>,
     tool: Option<&ToolProvenance>,
     comparison: Option<&CompareReport>,
@@ -423,6 +657,7 @@ pub(crate) fn show_gate(
     let _ = write_gate(
         &mut out,
         gate,
+        decisions,
         source,
         tool,
         comparison,
@@ -440,6 +675,7 @@ pub(crate) fn show_gate(
 pub(crate) fn write_gate(
     out: &mut impl Write,
     gate: &GateEvent,
+    decisions: &Decisions,
     source: Option<&str>,
     tool: Option<&ToolProvenance>,
     comparison: Option<&CompareReport>,
@@ -451,7 +687,6 @@ pub(crate) fn write_gate(
     defaults: Option<DefaultsProvenance>,
     show_breakdown: bool,
 ) -> io::Result<()> {
-    let result = if gate.passed { "passed" } else { "failed" };
     let counts: Vec<_> = gate
         .counts
         .iter()
@@ -459,12 +694,13 @@ pub(crate) fn write_gate(
         .collect();
     writeln!(
         out,
-        "Gate {result} for {:?}: {}",
+        "Gate for {:?}: {}",
         gate.unit,
-        counts.join(", ")
+        response::verdict(gate.passed, decisions, false)
     )?;
+    writeln!(out, "  points: {}", counts.join(", "))?;
     if let Some(mode) = mode {
-        writeln!(out, "  mode: {}", mode.as_str())?;
+        writeln!(out, "  check: {}", mode.as_str())?;
     }
     if let Some((matched, evaluated, not_run)) = outputs {
         writeln!(
@@ -725,7 +961,7 @@ pub(crate) fn show_comparison(report: &CompareReport) {
             let rule = outcome
                 .rule_id
                 .as_deref()
-                .map_or_else(String::new, |id| format!(" [{id}]"));
+                .map_or_else(String::new, |id| format!(" [{}]", printable(id)));
             println!(
                 "  {} {}: {} {}{rule}",
                 point.scenario_id,
@@ -762,16 +998,12 @@ pub(crate) fn show_comparison(report: &CompareReport) {
 }
 
 pub(crate) fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
-    let action = match proposal.action {
-        Action::ReRecord => "re-record",
-        Action::RemoveInputs => "remove-inputs",
-        Action::SetContract => "set-contract",
-        Action::SetPolicy => "set-policy",
-    };
     writeln!(
         out,
-        "Proposal {}: {action} for {:?}",
-        proposal.id, proposal.unit
+        "Proposal {}: {} for {:?}",
+        proposal.id,
+        action_name(proposal.action),
+        proposal.unit
     )?;
     writeln!(out, "  proposed: {}", proposal.at)?;
     if let Some(candidate) = &proposal.candidate_digest {
@@ -784,7 +1016,7 @@ pub(crate) fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Re
         }
     }
     for id in proposal.scenario_ids.iter().flatten() {
-        writeln!(out, "  removes input: {id}")?;
+        writeln!(out, "  removes input: {}", printable(id))?;
     }
     if let Some(root) = proposal.root {
         writeln!(out, "  baseline root: record event {root}")?;
@@ -860,7 +1092,7 @@ mod tests {
             PointReport, Status,
         },
         contract::{Category, CompareSettings},
-        state::GateEvent,
+        state::{Decision, GateEvent},
     };
 
     use super::*;
@@ -990,6 +1222,7 @@ mod tests {
         write_gate(
             &mut buf,
             &sample_gate(false, None),
+            &Decisions::default(),
             None,
             None,
             Some(&only_msg_report),
@@ -1003,7 +1236,7 @@ mod tests {
         )
         .unwrap();
         let text = String::from_utf8(buf).unwrap();
-        assert!(text.contains("mode: default"), "{text}");
+        assert!(text.contains("check: default"), "{text}");
         assert!(text.contains("comparison: default exact"), "{text}");
         assert!(text.contains("failing points: 1 message"), "{text}");
         assert!(text.contains("failed only on error messages"), "{text}");
@@ -1035,6 +1268,7 @@ mod tests {
         write_gate(
             &mut buf,
             &sample_gate(false, Some(digest)),
+            &Decisions::default(),
             None,
             None,
             Some(&mixed_report),
@@ -1055,7 +1289,7 @@ mod tests {
         )
         .unwrap();
         let text = String::from_utf8(buf).unwrap();
-        assert!(text.contains("mode: strict"), "{text}");
+        assert!(text.contains("check: strict"), "{text}");
         assert!(
             text.contains(&format!(
                 "comparison: unit contract {digest}: key_order=true, messages=false, error_native=false, 2 errors checked by kind only"
@@ -1074,6 +1308,7 @@ mod tests {
         write_gate(
             &mut gate_buf,
             &sample_gate(false, None),
+            &Decisions::default(),
             None,
             None,
             None,
@@ -1216,7 +1451,7 @@ mod tests {
             unchanged: vec!["same".into()],
             without_inputs: vec!["empty".into()],
         };
-        let shown = text(|out| write_record(out, &response));
+        let shown = text(|out| write_record(out, &response, &[]));
         for line in [
             "Recorded 1 baselines\n",
             "  \"grown\": sha256:new (2 inputs added)\n",
@@ -1227,13 +1462,15 @@ mod tests {
             assert!(shown.contains(line), "{shown}");
         }
 
-        let next = record_next_hint(&response, false);
-        assert!(next.starts_with("restore the original"), "{next}");
-        assert!(next.contains("ata decide p-1 --approve"), "{next}");
-        assert_eq!(
-            record_next_hint(&response, true),
-            "ata show proposal p-1 && ata decide p-1 --approve"
-        );
+        // Neither hint tells the reader to stop for the decision.
+        for after_recovery in [false, true] {
+            let next = record_next_hint(&response, after_recovery);
+            assert_eq!(next.starts_with("restore the original"), !after_recovery);
+            assert!(
+                next.contains("at the end the user can decide proposal p-1"),
+                "{next}"
+            );
+        }
 
         response.pending.clear();
         assert_eq!(
@@ -1278,16 +1515,45 @@ mod tests {
             prior_policy_digest: None,
             reason: "wrong inputs".into(),
         };
-        let shown = text(|out| write_removal(out, &removal));
+        let mut response = ProposeResponse {
+            rejected_before: None,
+            proposal: removal,
+            decision: None,
+        };
+        let shown = text(|out| write_proposed(out, &response));
         for part in [
             "Proposal p-4: remove-inputs for \"calc\"\n",
             "  removes input: sha256:a\n  removes input: sha256:b\n",
             "  reason: \"wrong inputs\"\n",
-            "ata decide p-4 --approve\n",
+            "at the end the user can decide it with ata decide\n",
         ] {
             assert!(shown.contains(part), "{shown}");
         }
-        assert_eq!(approved_next_hint(&removal), "ata gate calc");
+        assert_eq!(approved_next_hint(&response.proposal), "ata gate calc");
+
+        response.decision = Some(Decision {
+            proposal: "p-4".into(),
+            proposal_digest: response.proposal.digest(),
+            at: "2026-12-25T00:00:00Z".into(),
+            mode: Some(DecisionMode::Skip),
+        });
+        let shown = text(|out| write_proposed(out, &response));
+        assert!(
+            shown.contains("took effect at once under decision mode skip"),
+            "{shown}"
+        );
+        assert!(!shown.contains("ata decide"), "{shown}");
+    }
+
+    #[test]
+    fn a_contract_that_leaves_nothing_to_check_does_not_blame_the_target() {
+        let mut gate = sample_gate(false, None);
+        gate.reasons = vec!["the report evaluates no behavioral assertion".into()];
+        let hint = gate_next_hint(&gate);
+        assert!(hint.contains("leaves nothing to check"), "{hint}");
+        gate.reasons
+            .push("mismatches outside the approved contract".into());
+        assert!(gate_next_hint(&gate).starts_with("fix the target"));
     }
 
     #[test]

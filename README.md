@@ -196,8 +196,8 @@ Keep the project tool out of the writing agent's reach whenever possible. By def
    ata record
    ```
    `--manifest <path>` uses a project-relative manifest path without `ATA_TOOL_PATH` (and is mutually exclusive with `--tool <name>`). Add `--source <S>` to pin one source, or `--no-snapshot` to run live files on disk. `ata record` auto-discovers units when none are discovered yet (run `ata discover` first if you only want to inspect discovered units).
-3. **Hand the migration to an agent**, by giving it `ata-mcp`, which resolves the tool directly from the session (no `ATA_TOOL_PATH` required). The agent reads findings and each unit's source with `ata_context` (or `ata_discover` / `ata_record` if not yet recorded), writes the target, and calls `ata_compare` and `ata_gate` until the gate passes. `ata-mcp` (`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs.
-4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`. If you edit the tool after `init`, run `ata snapshot` yourself to update the pinned snapshot.
+3. **Hand the migration to an agent**, by giving it `ata-mcp`, which resolves the tool directly from the session (no `ATA_TOOL_PATH` required). The agent reads findings and each unit's source with `ata_context` (or `ata_discover` / `ata_record` if not yet recorded), writes the target, and calls `ata_compare` and `ata_gate` until the gate passes, or until only a waiting proposal keeps it from passing. `ata-mcp` (`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs.
+4. **Review and decide.** Intentional differences become migration contract proposals. No work stops for one: at the end, `ata decide` shows each waiting proposal to approve, reject or leave (or decide in advance with a [decision mode](#decision-modes)). If you edit the tool after `init`, run `ata snapshot` yourself to update the pinned snapshot.
 
 For common cases step 1 is configuration, not code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `crates/e2e/tests/cli/command_driver.rs` gates such a manifest end to end. Still open: a runtime without a built-in or language driver needs one written. The host sends a batch driver one scenario per call and bounds each call to 30 seconds; a timed-out scenario fails on its own and the driver restarts for the next one, and after three timeouts in a row the rest do not run. A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
 
@@ -275,7 +275,7 @@ ata init --tool go-anything --target go --workspace migrated
 # ata init --manifest tool/ata-tool.json --target go --source python [--no-snapshot] --workspace migrated
 ata record                    # baseline from the original (auto-discovers units if needed)
 # at any time, without approval:  ata add-inputs <UNIT> --inputs bodies.jsonl
-# to stop counting an input:      ata remove-inputs <UNIT> <SCENARIO_ID> --reason "…", then ata decide
+# to stop counting an input:      ata remove-inputs <UNIT> <SCENARIO_ID> --reason "…" (waits for ata decide)
 # connect your agent through ata-mcp: it writes each unit's target and runs the gate
 ata status
 ```
@@ -307,6 +307,16 @@ The second row is an intentional improvement; the third is a regression. A migra
 | `new-requirement` | Satisfy a requirement without an original baseline. |
 
 Contracts are approved by the user. Agents and tools may propose changes; they cannot authorize them. All five categories work today.
+
+### Decision modes
+
+A waiting proposal changes nothing and stops nothing. To decide in advance, set a mode once per project with `ata decide --mode ask|auto|skip`:
+
+- `ask` (default): every proposal waits for you.
+- `auto`: contract proposals take effect at once.
+- `skip`: every proposal does, also removed inputs, gate policies and new recordings. It is weaker: recorded results and the gate policy can change without you.
+
+Every report names the mode and lists what was accepted without you before the verdict. Asking again for something you rejected still waits for you. Only you can set a mode, in an interactive terminal; a shell of the same user can imitate that, so each change of mode is listed in the reports.
 
 ## Architecture
 
@@ -365,8 +375,8 @@ These results establish parts of the verification infrastructure. They do not ye
 - A finite set of scenarios cannot establish equivalence over every input; verification is only as good as its scenarios, observations, and comparison rules.
 - The runtime is not a sandbox. Tools, drivers, checkers and the agent run as your OS user. The gate evidence records how the target ran (`execution_isolation`): `ata gate --env local`, the default, builds and runs it in a temporary copy of the target workspace without `.ata/` and the tool's declared original files; `--env separate` runs it in the checkout itself and records whether those original files are absent. Neither stops a process from reading files by their full path. A target-side driver or runner that reads recorded baselines from `.ata/objects` can return them as the target's observations and pass a wrong target; a runtime test demonstrates this with a dishonest driver on a gate without the temporary copy ([STATUS.md](docs/STATUS.md)).
 - By default (`ata init` without `--no-snapshot`), ATA snapshots the manifest and every bound file into `.ata/objects` and pins its digest in the signed log, so operations, drivers, and checkers run from the snapshot and edits to live tool files on disk do not affect the session unless the user runs `ata snapshot`. Under `--no-snapshot`, ATA runs live files directly: each unit's baseline binds its original side and a gate policy pins required checkers, while `prepare`, the target driver, and the rest of the target side are only recorded in the gate evidence (changing them does not fail the gate).
-- The agent cannot approve anything or update a snapshot through `ata-mcp`, but an agent with a shell as the same OS user is not stopped by ATA. It can edit `.ata/` or read the local HMAC key and pinned head in the local authority directory (`~/.local/share/ata` by default), and it can run the `ata` CLI, which is the user's interface: `ata compare` there shows results for hidden scenarios that `ata-mcp` withholds, and `ata snapshot` updates the tool snapshot. `ata decide` and `ata recover` require an interactive terminal; that prevents accidental approval, not a determined one.
-- The first baseline of a unit is published without an approval step, and an agent can record it through `ata_record`. Adding inputs needs no approval either. Only replacing recorded results, removing an input, or a first record after `ata recover` needs `ata decide`. Record the original yourself before an agent starts.
+- The agent cannot approve anything, set a decision mode or update a snapshot through `ata-mcp`, but an agent with a shell as the same OS user is not stopped by ATA. It can edit `.ata/` or read the local HMAC key and pinned head in the local authority directory (`~/.local/share/ata` by default), and it can run the `ata` CLI, which is the user's interface: `ata compare` there shows results for hidden scenarios that `ata-mcp` withholds, and `ata snapshot` updates the tool snapshot. `ata decide` and `ata recover` require an interactive terminal; that prevents accidental approval, not a determined one: a shell of the same user can imitate the person.
+- The first baseline of a unit is published without an approval step, and an agent can record it through `ata_record`. Adding inputs needs no approval either. Only replacing recorded results, removing an input, or a first record after `ata recover` needs `ata decide`, unless you set the mode `skip`. Record the original yourself before an agent starts.
 - Hidden scenarios hide the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in `.ata/` to anything that runs as your OS user.
 - Several parts of the accepted standard are not implemented yet (see the tables above and [STATUS.md](docs/STATUS.md)).
 
@@ -393,7 +403,7 @@ To let an MCP-capable agent drive a migration, register `ata-mcp` in its configu
 {"mcpServers": {"ata": {"command": "ata-mcp", "args": ["--project", "/path/to/project"]}}}
 ```
 
-The MCP server exposes discovery, recording, adding inputs (`ata_add_inputs`), removal proposals (`ata_propose_removal`), target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, confidence, and status. It runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
+The MCP server exposes discovery, recording, adding inputs (`ata_add_inputs`), removal proposals (`ata_propose_removal`), target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, confidence, and status. It runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs. It deliberately exposes no way to approve proposals or to set a decision mode: that stays with the user (`ata decide`).
 
 The full development checks also need Python, Go and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 
