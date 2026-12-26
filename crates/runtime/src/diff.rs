@@ -40,7 +40,7 @@ use ata_host::{ProgramRun, exit_code, run_program};
 use ata_types::api::{ApiError, ErrorCode};
 
 use copies::{Copies, ProjectCopy};
-use group::{Groups, differing};
+use group::{Groups, Names, differing};
 use input::Program;
 use multiply::Maker;
 use reader::{Reader, database_of};
@@ -331,6 +331,11 @@ impl DiffReport {
                 "{unstable} of the groups may not be real: the old program gave another output when it ran again on the same input."
             ));
         }
+        if self.groups.iter().any(|group| group.only_names) {
+            note(
+                "In one of the groups only the names of the two program files differ in stderr. If that does not matter: --ignore-stderr",
+            );
+        }
         if let Some(hint) = self.groups.iter().find_map(file_hint) {
             note(&hint);
         }
@@ -470,6 +475,7 @@ struct Programs {
     new: Program,
     copies: Copies,
     ignore_stderr: bool,
+    names: Names,
 }
 
 impl Programs {
@@ -555,7 +561,7 @@ impl Programs {
             let Ok(run) = run else {
                 return Some(false);
             };
-            let same = group.holds(groups, &run.differs, &run.old, &run.new);
+            let same = group.holds(groups, &self.names, input, &run.differs, &run.old, &run.new);
             if same {
                 found = Some((run.old, run.new));
             }
@@ -701,7 +707,7 @@ impl Collector {
                 if differs.is_empty() {
                     report.same += 1;
                 } else {
-                    self.groups.add(index, input.size(), differs, old, new);
+                    self.groups.add(index, input, differs, old, new);
                 }
             }
             // Nobody asked for this input, and there is nothing to compare the new program to.
@@ -732,11 +738,18 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     let readers = request.readers.iter();
     let readers = readers.map(|reader| Reader::resolve(reader, &directory, request.timeout));
     let readers = readers.collect::<Result<_, _>>()?;
+    let old = Program::resolve("old", &request.old, &directory)?;
+    let new = Program::resolve("new", &request.new, &directory)?;
+    let names = Names {
+        old: old.names(&directory),
+        new: new.names(&directory),
+    };
     let mut programs = Programs {
-        old: Program::resolve("old", &request.old, &directory)?,
-        new: Program::resolve("new", &request.new, &directory)?,
+        old,
+        new,
         copies: Copies::new(&directory, &request.ignore_files, readers)?,
         ignore_stderr: request.ignore_stderr,
+        names,
     };
     let options = programs.old.arguments.iter();
     let options = options.filter_map(|argument| input::option_name(argument));
@@ -769,7 +782,7 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
             },
         },
         count: 0,
-        groups: Groups::default(),
+        groups: Groups::new(programs.names.clone()),
         old_worked: 0,
         old_failed: 0,
         new_worked: 0,
@@ -1048,7 +1061,13 @@ mod tests {
             end: End::Code(0),
         };
         let mut groups = Groups::default();
-        groups.add(1, 1, vec![Stream::Stdout], output("a"), output("b"));
+        groups.add(
+            1,
+            &ProgramInput::default(),
+            vec![Stream::Stdout],
+            output("a"),
+            output("b"),
+        );
         assert_eq!(
             report(groups.finish(2), unchecked()).verdict(),
             Verdict::Difference
