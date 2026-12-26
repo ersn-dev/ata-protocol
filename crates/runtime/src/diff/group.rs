@@ -288,6 +288,8 @@ pub struct FileDifference {
     pub path: String,
     /// Where the contents first differ, when both programs wrote it and both are known.
     pub content: Option<LineDifference>,
+    /// Whether a `--read-with` command shows it.
+    pub by_command: bool,
     /// What the old program did with it.
     pub old: String,
     /// What the new program did with it.
@@ -332,6 +334,10 @@ pub fn first_file_difference(old: &ProgramOutput, new: &ProgramOutput) -> Option
     };
     Some(FileDifference {
         path: shown(path),
+        by_command: [old, new]
+            .into_iter()
+            .flatten()
+            .any(|change| change.content().is_some_and(|content| content.by_command)),
         content,
         old: describe(old),
         new: describe(new),
