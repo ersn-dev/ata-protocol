@@ -102,7 +102,7 @@ impl ProcessTree {
             return Ok(self.status);
         }
         #[cfg(unix)]
-        let exited = exited_unreaped(&self.child)?;
+        let exited = exited_unreaped(&self.child, rustix::process::WaitIdOptions::NOHANG)?;
         #[cfg(windows)]
         let exited = self.child.inner_mut().try_wait()?.is_some();
         if exited {
@@ -119,16 +119,29 @@ impl ProcessTree {
         }
         #[cfg(unix)]
         let (killed, status) = {
-            use rustix::process::{Pid, Signal, kill_process_group};
-            let killed = match kill_process_group(Pid::from_child(&self.child), Signal::KILL) {
-                Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-                // Darwin refuses to signal a group whose only member is the exited, unreaped
-                // direct child; nothing is left to kill.
-                Err(rustix::io::Errno::PERM) if exited_unreaped(&self.child)? => Ok(()),
-                Err(error) => Err(io::Error::from(error)),
+            use rustix::{
+                io::Errno,
+                process::{Pid, Signal, WaitIdOptions, kill_process_group},
             };
+            let group = Pid::from_child(&self.child);
+            let mut killed = kill_process_group(group, Signal::KILL);
             // The direct child may have left the group; it is still unreaped, so its PID is ours.
             let _ = self.child.kill();
+            if killed == Err(Errno::PERM) {
+                // Darwin skips members that are exiting or have exited and refuses the signal
+                // when no other is left. An exiting child cannot be waited for yet, so wait
+                // until it has exited, then signal whatever the group still holds. If that is
+                // refused too, no member is left that this process may signal.
+                exited_unreaped(&self.child, WaitIdOptions::empty())?;
+                killed = match kill_process_group(group, Signal::KILL) {
+                    Err(Errno::PERM) => Ok(()),
+                    again => again,
+                };
+            }
+            let killed = match killed {
+                Ok(()) | Err(Errno::SRCH) => Ok(()),
+                Err(error) => Err(io::Error::from(error)),
+            };
             (killed, self.child.wait()?)
         };
         #[cfg(windows)]
@@ -144,16 +157,20 @@ impl ProcessTree {
     }
 }
 
-/// Whether the direct child has exited. `NOWAIT` leaves it unreaped, so its PID still names the
-/// group.
+/// Whether the direct child has exited; waits for its exit unless `options` holds `NOHANG`.
+/// `NOWAIT` leaves it unreaped, so its PID still names the group.
 #[cfg(unix)]
-fn exited_unreaped(child: &std::process::Child) -> io::Result<bool> {
-    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-    Ok(waitid(
-        WaitId::Pid(Pid::from_child(child)),
-        WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-    )?
-    .is_some())
+fn exited_unreaped(
+    child: &std::process::Child,
+    options: rustix::process::WaitIdOptions,
+) -> io::Result<bool> {
+    use rustix::{
+        io::retry_on_intr,
+        process::{Pid, WaitId, WaitIdOptions, waitid},
+    };
+    let options = options | WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+    let exited = retry_on_intr(|| waitid(WaitId::Pid(Pid::from_child(child)), options))?;
+    Ok(exited.is_some())
 }
 
 impl Drop for ProcessTree {
@@ -499,6 +516,52 @@ mod tests {
         );
         assert!(matches!(run, ProgramRun::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_is_just_exiting_is_terminated_without_an_error() {
+        for run in 0..300 {
+            let mut command = Command::new("true");
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            let mut tree = ProcessTree::spawn(&mut command).unwrap();
+            // The pipe closes while the child is exiting, before it can be waited for.
+            let mut output = Vec::new();
+            tree.stdout
+                .take()
+                .unwrap()
+                .read_to_end(&mut output)
+                .unwrap();
+            if let Err(err) = tree.terminate() {
+                panic!("run {run}: {err}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_descendant_of_a_child_that_is_just_exiting_is_killed() {
+        for run in 0..20 {
+            let mut command = shell("sleep 30 >/dev/null & echo $!", "");
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            let mut tree = ProcessTree::spawn(&mut command).unwrap();
+            // Only the direct child holds the pipe, so it closes while that child is exiting.
+            let mut pid = String::new();
+            tree.stdout
+                .take()
+                .unwrap()
+                .read_to_string(&mut pid)
+                .unwrap();
+            tree.terminate().unwrap();
+            let pid = pid.trim();
+            assert!(dead_soon(pid), "run {run}: descendant {pid} survived");
+        }
     }
 
     #[test]

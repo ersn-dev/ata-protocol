@@ -35,3 +35,9 @@ there, which runs the host's contract tests filtered by `CORE_FILTERED` in `scri
 A `ProcessTree` bug (Darwin's `killpg` returns `EPERM` for a group holding only the exited
 direct child) surfaced only once the `prerequisite::` tests joined that filter. Add every test
 module that spawns processes or resolves executables to `CORE_FILTERED`.
+
+**A closed pipe was taken for an exited child.** While a process exits, Darwin closes its
+descriptors and refuses to signal its group (`EPERM`) before `waitid` reports the exit, so
+`ProcessTree::terminate` failed at random right after reading a child's output to its end. A
+closed pipe or a refused signal does not prove an exit: wait for the exit without reaping
+(`NOWAIT`), and only then decide what the refusal means.
