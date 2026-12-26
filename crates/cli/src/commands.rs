@@ -6,6 +6,7 @@
 //! - `fuzzer`: `ata fuzzer default`, the built-in language-neutral fuzzer.
 //! - `operation`: `ata operation <name>`, the default tool operations.
 //! - `scenarios`: `ata scenarios encode`, canonical scenario pools from scenario bodies.
+//! - `start`: `ata start`, connecting two programs and recording the old one.
 
 pub(crate) mod decide;
 pub(crate) mod diff;
@@ -13,3 +14,4 @@ pub(crate) mod driver;
 pub(crate) mod fuzzer;
 pub(crate) mod operation;
 pub(crate) mod scenarios;
+pub(crate) mod start;

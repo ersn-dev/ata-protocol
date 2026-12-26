@@ -16,12 +16,15 @@ mod reader;
 mod shrink;
 
 pub use copies::{Content, FileChange, FileChanges};
+pub(crate) use copies::{inside, leaves};
 pub use group::{
     FileDifference, Group, LineDifference, Stream, file_status, first_difference,
     first_file_difference, is_hidden,
 };
-pub(crate) use input::text_or_bytes;
 pub use input::{ProgramInput, read_inputs, read_samples};
+pub(crate) use input::{split, text_or_bytes, value_start};
+pub(crate) use kept::describe;
+pub(crate) use reader::{check_reader, matches};
 
 use std::{
     collections::BTreeSet,
@@ -915,7 +918,7 @@ impl Program {
     }
 }
 
-fn invalid(message: impl Into<String>) -> ApiError {
+pub(crate) fn invalid(message: impl Into<String>) -> ApiError {
     ApiError {
         code: ErrorCode::InvalidRequest,
         message: message.into(),

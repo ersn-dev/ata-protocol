@@ -9,8 +9,8 @@ Without setup:
   ata diff \"python3 old.py\" \"node new.js\" --samples DIR
 
 Workflow:
-  ata init --tool TOOL [--target TARGET] --workspace DIR
-  ata record            discover units (if needed) and record baselines
+  ata start --old \"python3 src/old.py\" --new \"port/app\" --inputs FILE
+                        record the old program and show how to go on
   # Connect your agent via ata-mcp; it writes the target and runs the gate
   ata gate              reproduce baselines and attest verification checks
   ata confidence        inspect the deterministic confidence summary
@@ -23,6 +23,7 @@ const ATA_HELP_TEMPLATE: &str = "\
 {usage-heading} {usage}
 
 Setup & Recording:
+  start          Connect an old and a new program and record the old one
   init           Set up a migration session
   discover       Discover and commit the unit ids
   record         Record baselines (auto-discovers if needed)
@@ -116,6 +117,51 @@ stdout, stderr and the exit code are compared exactly, up to 4 MiB each. Error
 texts often differ between languages: with --ignore-stderr they do not count,
 and the answer says on how many inputs they differed.
 Exit codes: 0 no difference found, 1 difference found, 2 could not check.";
+
+pub(crate) const START_HELP: &str = "\
+Example:
+  ata start --old \"python3 src/old.py\" --new \"port/target/release/app\" \\
+    --build \"cargo build --release\" --shared data --inputs inputs.jsonl
+
+Runs the old program on the inputs and records what it does: stdout, stderr,
+the exit code and every file it changes. The final check, ata gate, runs the new
+program on the same inputs. Run ata start again at any time: it goes on from
+where it stopped, and inputs that are known change nothing.
+
+COMMAND runs directly from the project folder, without a shell; quotes keep a
+word together. --build runs in the folder of the new program.
+
+The folders come from the commands: src is the old program and port the new one
+here. When a command does not show it, as with npm start, ata start stops and
+asks for --old-dir or --new-dir. The two must not overlap, because the new
+program never gets the old one. Neither gets any other file of the project:
+name what both read with --shared, and variables besides PATH with --pass-env.
+When the old program fails on every input because of a file or variable that is
+missing, the answer names it, and nothing is set up.
+
+--inputs reads one JSON object per line; - reads the lines from stdin.
+--samples gives every file in the folder and its subfolders on stdin.
+  {\"args\": [\"--sum\", \"1\", \"2\"]}
+  {\"args\": [], \"stdin\": \"text\\n\", \"env\": {\"LANG\": \"C\"}}
+  {\"args\": [\"round\", {\"vary\": \"2.5\"}]}
+vary marks a value that ata diff --extra may change; ata diff --help explains it.
+
+--ignore-file, --read-with and --ignore-stderr are kept for ata diff and mean the
+same as there. The final check still counts these differences.
+
+One folder holds one migration. When the old program or a shared file changes,
+restore it, or run ata start --again: it records the old program again and asks
+for a decision before the new results count.
+
+Writes ata/ata-tool.json and ata/inputs.jsonl for the two commands, its records
+in .ata, and one line in AGENTS.md. When the commands, the inputs or the old
+program do not work, it writes none of them.
+
+--json prints the same answer as one JSON object: session, created, folders (old,
+new, shared), variables, recording, units, diff (what is kept for ata diff),
+warnings, guide, next and more. An error is {\"code\", \"message\"} on stderr. The
+form may still change.
+Exit codes: 0 everything is recorded, 2 something is not.";
 
 pub(crate) const DISCOVER_HELP: &str = "\
 Manifest usage:
@@ -276,6 +322,9 @@ pub(crate) enum ShowCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Connect an old and a new program, record what the old one does, and show how to go on.
+    #[command(after_long_help = START_HELP)]
+    Start(Box<crate::commands::start::Start>),
     /// Set up a migration session.
     #[command(group(ArgGroup::new("tool_source").required(true).args(["tool", "manifest"])))]
     Init {
