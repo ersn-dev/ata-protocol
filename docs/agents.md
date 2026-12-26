@@ -150,7 +150,7 @@ Pick the shipped driver whose observations cover the behavior that must be prese
 
 | Driver | Runs | Observations | Execution |
 | --- | --- | --- | --- |
-| `["ata", "driver", "command"]` | A program per step, any language, no shell, cleared environment | `stdout`, `stderr`, `exit_code`, `files` | `batch` or `sequence` |
+| `["ata", "driver", "command"]` | A program per step, any language, no shell, cleared environment | `stdout`, `stderr`, `exit_code`, `files`, `changed_files` | `batch` or `sequence` |
 | `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body) | `sequence` |
 | [`python-function`](../drivers/python-function/) *(language driver)* | Python function calls | `result`, `args_after`, `x-kwargs-after`, `stdout` | `batch` |
 
@@ -159,7 +159,7 @@ file; run `ata driver command --help` for `command` slots. For programs that rea
 or need specific environment variables, `command` accepts `run_files` (copies of bound
 `original_file`, `shared_file`, `artifact`, or `file` entries—including folders—made once and put
 back between scenarios, with `{"run_file": "<path>"}` in first `program` position and
-`/run-directory` path replacement in `stdout`, `stderr`, and `files`) and `pass_env` (forwarding
+`/run-directory` path replacement in `stdout`, `stderr`, `files`, and `changed_files`) and `pass_env` (forwarding
 named variables from the driver's environment without recording their values;
 [ADR-033](decisions.md#adr-033)). `drivers/python-function` is a
 language driver, not compiled into `ata`; when vendored under the tool directory, every file it reads is

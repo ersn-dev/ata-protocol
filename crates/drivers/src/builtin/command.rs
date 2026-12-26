@@ -5,7 +5,8 @@
 //! `args` appended, its `stdin` written and closed, and an environment that holds only the
 //! configured and the step's variables. A scenario's steps share one run directory, which is empty
 //! or holds copies of `run_files`; no scenario sees what another one did there. Points capture the
-//! most recent step's `stdout`, `stderr`, `exit_code` and the declared `files`.
+//! most recent step's `stdout`, `stderr` and `exit_code`, the declared `files`, and with
+//! `changed_files` everything that differs from the start of the scenario.
 //!
 //! Sections, in order:
 //! - the JSON-RPC session (`initialize`, `execute`, `begin`, `step`, `shutdown`).
@@ -28,7 +29,7 @@ use ata_types::{
 
 use super::{
     command_config::{Bindings, COMPONENTS, Config, variable},
-    command_folder::{RunCopy, RunDirectory},
+    command_folder::{Change, RunCopy, RunDirectory},
 };
 use crate::rpc::{
     self, Handler, INFRASTRUCTURE, MAX_SAFE_INT, METHOD_NOT_FOUND, Rpc, SESSION_STATE,
@@ -39,8 +40,8 @@ const NAME: &str = "command";
 const VERSION: &str = "0.1.0";
 const BATCH: &str = "ata-driver-batch/0";
 const SEQUENCE: &str = "ata-driver-sequence/0";
-/// Bound on each captured stream and each captured file; a larger capture fails the scenario.
-/// Non-normative.
+/// Bound on each captured stream, each declared output file and all changed files together; a
+/// larger capture fails the scenario. Non-normative.
 const MAX_CAPTURE: usize = 4 << 20;
 
 /// Serve one driver session: one request per line in, one reply per line out. Returns whether
@@ -270,7 +271,11 @@ impl Session {
         for (index, run) in runs.iter().enumerate() {
             let captured = self.config.run(&directory, run, index as u64)?;
             let points = anchored.remove(&(index as u64)).unwrap_or_default();
-            records.extend(self.config.records(id, &directory, &captured, &points)?);
+            let copy = self.copy.as_ref();
+            let seen = self
+                .config
+                .records(id, &directory, copy, &captured, &points)?;
+            records.extend(seen);
         }
         Ok(records)
     }
@@ -330,8 +335,9 @@ impl Session {
             .and_then(|()| read_step(step).map_err(Fault::Scenario))
             .and_then(|run| self.config.run(&active.directory, &run, active.next))
             .and_then(|captured| {
+                let (id, copy) = (&active.scenario_id, self.copy.as_ref());
                 self.config
-                    .records(&active.scenario_id, &active.directory, &captured, &points)
+                    .records(id, &active.directory, copy, &captured, &points)
             });
         active.next += 1;
         let last = active.next == active.step_count;
@@ -422,10 +428,11 @@ impl Config {
         &self,
         id: &str,
         directory: &RunDirectory,
+        copy: Option<&RunCopy>,
         captured: &Captured,
         points: &[(String, Vec<String>)],
     ) -> Result<Vec<Json>, Fault> {
-        let mut files = None;
+        let (mut files, mut changed_files) = (None, None);
         let mut records = Vec::with_capacity(points.len());
         for (point, components) in points {
             let mut observation = Map::new();
@@ -439,6 +446,12 @@ impl Config {
                             files = Some(self.files(directory)?);
                         }
                         files.clone().expect("captured files")
+                    }
+                    "changed_files" => {
+                        if changed_files.is_none() {
+                            changed_files = Some(self.changed_files(directory, copy)?);
+                        }
+                        changed_files.clone().expect("captured changes")
                     }
                     other => {
                         return Err(Fault::Scenario(format!("unsupported component {other:?}")));
@@ -486,6 +499,28 @@ impl Config {
             ));
         }
         Ok(value(Data::Map(entries)).to_json())
+    }
+
+    /// Everything that the scenario changed in `directory` so far, in order of the paths.
+    fn changed_files(
+        &self,
+        directory: &RunDirectory,
+        copy: Option<&RunCopy>,
+    ) -> Result<Json, Fault> {
+        let changes = directory
+            .changes(copy, &self.ignored_names, MAX_CAPTURE as u64)
+            .map_err(|err| Fault::Scenario(format!("changed files: {err}")))?;
+        let text = |text: &str| value(Data::String(text.to_owned()));
+        let entries = changes.into_iter().map(|(path, change)| {
+            let change = match change {
+                Change::File(content) => Data::Bytes(content),
+                Change::Link(target) => Data::Map(vec![(text("link"), text(&target))]),
+                Change::EmptyFolder => Data::Map(vec![(text("folder"), value(Data::Bool(true)))]),
+                Change::Gone => Data::Null,
+            };
+            (text(&path), value(change))
+        });
+        Ok(value(Data::Map(entries.collect())).to_json())
     }
 }
 
@@ -664,7 +699,7 @@ sys.exit(len(args))
             assert_eq!(result["version"], VERSION);
             assert_eq!(
                 result["observations"],
-                json!(["stdout", "stderr", "exit_code", "files"])
+                json!(["stdout", "stderr", "exit_code", "files", "changed_files"])
             );
             session
         }

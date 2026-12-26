@@ -4264,6 +4264,133 @@
    }
   },
   {
+   "name": "an excluded changed file is covered when both sides or only one of them changed it",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:00a3970636b5e69cb19625c3e3470c297aee78e14b5796fc165dcc3c880d214f",
+     "body": {
+      "steps": [{"action": "run", "input": {"$map": [["args", ["one"]]]}}],
+      "points": {"done": {"after_step": 0, "components": ["changed_files"]}}
+     }
+    },
+    {
+     "scenario_id": "sha256:6c3a2adc9aceee4d4e9989a81d5eb4309b1f77708102a53f4087456123f08151",
+     "body": {
+      "steps": [{"action": "run", "input": {"$map": [["args", ["two"]]]}}],
+      "points": {"done": {"after_step": 0, "components": ["changed_files"]}}
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:00a3970636b5e69cb19625c3e3470c297aee78e14b5796fc165dcc3c880d214f",
+     "point": "done",
+     "observation": {
+      "changed_files": {"$map": [["both.log", {"$bytes": "MQ=="}], ["old.log", {"$bytes": "MQ=="}], ["out.txt", {"$bytes": "eA=="}]]}
+     }
+    },
+    {
+     "scenario_id": "sha256:6c3a2adc9aceee4d4e9989a81d5eb4309b1f77708102a53f4087456123f08151",
+     "point": "done",
+     "observation": {"changed_files": {"$map": [["gone.txt", null], ["old.log", {"$bytes": "MQ=="}]]}}
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
+    "revision": 1,
+    "compare": {"key_order": true, "messages": true},
+    "rules": {
+     "both": {"category": "excluded", "selector": {"path": "done:$.changed_files{\"both.log\"}"}},
+     "new": {"category": "excluded", "selector": {"path": "done:$.changed_files{\"new.log\"}"}},
+     "old": {"category": "excluded", "selector": {"path": "done:$.changed_files{\"old.log\"}"}}
+    }
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:00a3970636b5e69cb19625c3e3470c297aee78e14b5796fc165dcc3c880d214f",
+      "point": "done",
+      "observation": {
+       "changed_files": {"$map": [["both.log", null], ["new.log", {"$bytes": "Mg=="}], ["out.txt", {"$bytes": "eA=="}]]}
+      }
+     },
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:6c3a2adc9aceee4d4e9989a81d5eb4309b1f77708102a53f4087456123f08151",
+      "point": "done",
+      "observation": {"changed_files": {"$map": [["extra.txt", {"$bytes": "Mg=="}]]}}
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:00a3970636b5e69cb19625c3e3470c297aee78e14b5796fc165dcc3c880d214f",
+      "point": "done",
+      "outcomes": [
+       {
+        "category": "excluded",
+        "status": "excluded",
+        "rule_id": "both",
+        "path": "done:$.changed_files{\"both.log\"}",
+        "differences": [
+         {"path": "done:$.changed_files{\"both.log\"}", "kind": "type", "expected": "{\"$bytes\":\"MQ==\"}", "actual": "null"}
+        ]
+       },
+       {
+        "category": "excluded",
+        "status": "excluded",
+        "rule_id": "new",
+        "path": "done:$.changed_files{\"new.log\"}",
+        "differences": [
+         {"path": "done:$.changed_files{\"new.log\"}", "kind": "extra", "actual": "{\"$bytes\":\"Mg==\"}"}
+        ]
+       },
+       {
+        "category": "excluded",
+        "status": "excluded",
+        "rule_id": "old",
+        "path": "done:$.changed_files{\"old.log\"}",
+        "differences": [
+         {"path": "done:$.changed_files{\"old.log\"}", "kind": "missing", "expected": "{\"$bytes\":\"MQ==\"}"}
+        ]
+       },
+       {"category": "preserve", "status": "match"}
+      ]
+     },
+     {
+      "scenario_id": "sha256:6c3a2adc9aceee4d4e9989a81d5eb4309b1f77708102a53f4087456123f08151",
+      "point": "done",
+      "outcomes": [
+       {
+        "category": "excluded",
+        "status": "excluded",
+        "rule_id": "old",
+        "path": "done:$.changed_files{\"old.log\"}",
+        "differences": [
+         {"path": "done:$.changed_files{\"old.log\"}", "kind": "missing", "expected": "{\"$bytes\":\"MQ==\"}"}
+        ]
+       },
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {"path": "done:$.changed_files{\"gone.txt\"}", "kind": "missing", "expected": "null"},
+         {"path": "done:$.changed_files{\"extra.txt\"}", "kind": "extra", "actual": "{\"$bytes\":\"Mg==\"}"}
+        ]
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 0
+   }
+  },
+  {
    "name": "a timed-out scenario is missing while passing scenarios still match",
    "scenarios": [
     {

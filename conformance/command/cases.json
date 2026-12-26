@@ -1,5 +1,5 @@
 {
-  "$comment": "Command observation profile (ADR-016, ADR-018, data-model.md §2.7). `runs` lists scenario bodies that are valid `scenario:0` records (`valid`: whether the profile accepts them; a rejected body must become a per-scenario `failures` entry, never an RPC error or observations). `observations` lists stand-alone point observation records (`valid`: boolean) enforcing the profile's component types: `stdout` and `stderr` are bytes, `exit_code` is an int, `files` is a map from string paths to bytes, and no other component is captured.",
+  "$comment": "Command observation profile (ADR-016, ADR-018, data-model.md §2.7). `runs` lists scenario bodies that are valid `scenario:0` records (`valid`: whether the profile accepts them; a rejected body must become a per-scenario `failures` entry, never an RPC error or observations). `observations` lists stand-alone point observation records (`valid`: boolean) enforcing the profile's component types: `stdout` and `stderr` are bytes, `exit_code` is an int, `files` is a map from string paths to bytes, `changed_files` is a map from relative paths, in the order of their UTF-8 bytes, to bytes, null, `[[\"link\", text]]` or `[[\"folder\", true]]`, and no other component is captured. `changes` says what `changed_files` reports: `start` is what the run directory holds at first, by path (`text`, a `link` with its text, or a `folder` that holds nothing; the folders on the way to a path exist as well); each step is a list of actions in order (`write` a file, making the folders on the way; `remove` a file, a link or a folder with everything in it; make a `link` that leads `to` a text; make a `folder`); `changed_files` lists the value seen after each step; `ignored_names` is the manifest member.",
   "runs": [
     {
       "name": "one run with args only",
@@ -42,6 +42,14 @@
           "after-first": {"after_step": 0, "components": ["files"]},
           "after-second": {"after_step": 1, "components": ["stdout", "files"]}
         }
+      }
+    },
+    {
+      "name": "changed files next to declared files",
+      "valid": true,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["args", ["hello"]]]}}],
+        "points": {"done": {"after_step": 0, "components": ["files", "changed_files"]}}
       }
     },
     {
@@ -125,7 +133,240 @@
       }
     }
   ],
+  "changes": [
+    {
+      "name": "a new file is reported with its content and an untouched one is not",
+      "ignored_names": [],
+      "start": {"data/a.txt": {"text": "a"}, "b.txt": {"text": "b"}},
+      "steps": [[{"write": "data/new/c.txt", "text": "c"}]],
+      "changed_files": [{"$map": [["data/new/c.txt", {"$bytes": "Yw=="}]]}]
+    },
+    {
+      "name": "a changed file is reported with its whole new content",
+      "ignored_names": [],
+      "start": {"log.txt": {"text": "one\n"}},
+      "steps": [[{"write": "log.txt", "text": "one\ntwo\n"}]],
+      "changed_files": [{"$map": [["log.txt", {"$bytes": "b25lCnR3bwo="}]]}]
+    },
+    {
+      "name": "a file that is gone is null, and a folder is gone with its files",
+      "ignored_names": [],
+      "start": {"a.txt": {"text": "a"}, "data/b.txt": {"text": "b"}, "data/deep/c.txt": {"text": "c"}},
+      "steps": [[{"remove": "a.txt"}, {"remove": "data"}]],
+      "changed_files": [{"$map": [["a.txt", null], ["data/b.txt", null], ["data/deep/c.txt", null]]}]
+    },
+    {
+      "name": "a file written again with the same content is no change",
+      "ignored_names": [],
+      "start": {"a.txt": {"text": "same"}, "b.txt": {"text": "same"}},
+      "steps": [[{"write": "a.txt", "text": "same"}, {"remove": "b.txt"}, {"write": "b.txt", "text": "same"}]],
+      "changed_files": [{"$map": []}]
+    },
+    {
+      "name": "what is left out of a folder does not count, and a folder with nothing else is empty",
+      "ignored_names": ["cache"],
+      "start": {"data/a.txt": {"text": "a"}},
+      "steps": [
+        [
+          {"write": "cache/x", "text": "x"},
+          {"write": "data/deep/cache/y", "text": "y"},
+          {"write": "data/.git/z", "text": "z"},
+          {"write": ".ata", "text": "z"},
+          {"write": "data/cache.txt", "text": "c"}
+        ]
+      ],
+      "changed_files": [{"$map": [["data/cache.txt", {"$bytes": "Yw=="}], ["data/deep", {"$map": [["folder", true]]}]]}]
+    },
+    {
+      "name": "each step is compared with the start of the scenario and not with the step before",
+      "ignored_names": [],
+      "start": {"a.txt": {"text": "a"}, "b.txt": {"text": "b"}},
+      "steps": [
+        [{"write": "a.txt", "text": "A"}, {"write": "new.txt", "text": "n"}],
+        [{"remove": "b.txt"}],
+        [{"write": "a.txt", "text": "a"}, {"remove": "new.txt"}, {"write": "b.txt", "text": "B"}]
+      ],
+      "changed_files": [
+        {"$map": [["a.txt", {"$bytes": "QQ=="}], ["new.txt", {"$bytes": "bg=="}]]},
+        {"$map": [["a.txt", {"$bytes": "QQ=="}], ["b.txt", null], ["new.txt", {"$bytes": "bg=="}]]},
+        {"$map": [["b.txt", {"$bytes": "Qg=="}]]}
+      ]
+    },
+    {
+      "name": "empty folders that are new, emptied, filled or gone",
+      "ignored_names": [],
+      "start": {
+        "emptied/a.txt": {"text": "a"},
+        "filled": {"folder": true},
+        "gone": {"folder": true},
+        "kept": {"folder": true}
+      },
+      "steps": [
+        [
+          {"folder": "new/deep"},
+          {"remove": "emptied/a.txt"},
+          {"write": "filled/b.txt", "text": "b"},
+          {"remove": "gone"},
+          {"remove": "kept"},
+          {"folder": "kept"}
+        ]
+      ],
+      "changed_files": [
+        {
+          "$map": [
+            ["emptied", {"$map": [["folder", true]]}],
+            ["emptied/a.txt", null],
+            ["filled/b.txt", {"$bytes": "Yg=="}],
+            ["gone", null],
+            ["new/deep", {"$map": [["folder", true]]}]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a file in place of a folder and a folder in place of a file",
+      "ignored_names": [],
+      "start": {"file": {"text": "f"}, "folder/a.txt": {"text": "a"}},
+      "steps": [
+        [{"remove": "file"}, {"write": "file/b.txt", "text": "b"}, {"remove": "folder"}, {"write": "folder", "text": "c"}]
+      ],
+      "changed_files": [
+        {"$map": [["file/b.txt", {"$bytes": "Yg=="}], ["folder", {"$bytes": "Yw=="}], ["folder/a.txt", null]]}
+      ]
+    },
+    {
+      "name": "links are reported by their text and not followed",
+      "ignored_names": [],
+      "start": {
+        "data/a.txt": {"text": "a"},
+        "data/again": {"link": "a.txt"},
+        "data/gone": {"link": "a.txt"},
+        "data/other": {"link": "a.txt"},
+        "data/file": {"text": "f"}
+      },
+      "steps": [
+        [
+          {"remove": "data/again"},
+          {"link": "data/again", "to": "a.txt"},
+          {"remove": "data/gone"},
+          {"remove": "data/other"},
+          {"link": "data/other", "to": "file"},
+          {"remove": "data/file"},
+          {"link": "data/file", "to": "a.txt"},
+          {"link": "all", "to": "data"},
+          {"link": "nowhere", "to": "no/such.txt"}
+        ]
+      ],
+      "changed_files": [
+        {
+          "$map": [
+            ["all", {"$map": [["link", "data"]]}],
+            ["data/file", {"$map": [["link", "a.txt"]]}],
+            ["data/gone", null],
+            ["data/other", {"$map": [["link", "file"]]}],
+            ["nowhere", {"$map": [["link", "no/such.txt"]]}]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "paths are in the order of their UTF-8 bytes",
+      "ignored_names": [],
+      "start": {},
+      "steps": [
+        [
+          {"write": "a/b", "text": ""},
+          {"write": "a.b", "text": ""},
+          {"write": "a-b", "text": ""},
+          {"write": "Z", "text": ""},
+          {"write": "\ud83d\ude00", "text": ""},
+          {"write": "\uff5e", "text": ""}
+        ]
+      ],
+      "changed_files": [
+        {
+          "$map": [
+            ["Z", {"$bytes": ""}],
+            ["a-b", {"$bytes": ""}],
+            ["a.b", {"$bytes": ""}],
+            ["a/b", {"$bytes": ""}],
+            ["\uff5e", {"$bytes": ""}],
+            ["\ud83d\ude00", {"$bytes": ""}]
+          ]
+        }
+      ]
+    }
+  ],
   "observations": [
+    {
+      "name": "every form of a changed path",
+      "valid": true,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {
+          "changed_files": {
+            "$map": [
+              ["a.txt", {"$bytes": "aGkK"}],
+              ["b.txt", null],
+              ["empty", {"$map": [["folder", true]]}],
+              ["link", {"$map": [["link", "a.txt"]]}]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "nothing changed",
+      "valid": true,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"changed_files": {"$map": []}}
+      }
+    },
+    {
+      "name": "changed files out of order",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"changed_files": {"$map": [["b.txt", null], ["a.txt", null]]}}
+      }
+    },
+    {
+      "name": "changed file outside the run directory",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"changed_files": {"$map": [["../a.txt", null]]}}
+      }
+    },
+    {
+      "name": "changed file with its content as a string",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"changed_files": {"$map": [["a.txt", "hi"]]}}
+      }
+    },
+    {
+      "name": "changed path of an unknown kind",
+      "valid": false,
+      "record": {
+        "schema": "urn:ata-protocol:schema:scenario:0",
+        "scenario_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "point": "done",
+        "observation": {"changed_files": {"$map": [["a.sock", {"$map": [["socket", true]]}]]}}
+      }
+    },
     {
       "name": "every component",
       "valid": true,
@@ -137,7 +378,8 @@
           "stdout": {"$bytes": "aGkK"},
           "stderr": {"$bytes": ""},
           "exit_code": 0,
-          "files": {"$map": [["out/report.txt", {"$bytes": "eA=="}]]}
+          "files": {"$map": [["out/report.txt", {"$bytes": "eA=="}]]},
+          "changed_files": {"$map": [["out/report.txt", {"$bytes": "eA=="}]]}
         }
       }
     },

@@ -18,7 +18,8 @@ use ata_types::{
 use crate::rpc::{MAX_SAFE_INT, plain_extension};
 
 /// The components that the driver can observe.
-pub(super) const COMPONENTS: [&str; 4] = ["stdout", "stderr", "exit_code", "files"];
+pub(super) const COMPONENTS: [&str; 5] =
+    ["stdout", "stderr", "exit_code", "files", "changed_files"];
 const SLOTS: [&str; 7] = [
     "program",
     "run_files",

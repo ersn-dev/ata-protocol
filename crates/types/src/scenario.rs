@@ -52,7 +52,7 @@ pub(crate) fn fields(
 pub fn is_component_name(name: &str) -> bool {
     matches!(
         name,
-        "result" | "args_after" | "stdout" | "stderr" | "exit_code" | "files"
+        "result" | "args_after" | "stdout" | "stderr" | "exit_code" | "files" | "changed_files"
     ) || is_extension_member(name)
 }
 

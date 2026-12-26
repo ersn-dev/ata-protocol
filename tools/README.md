@@ -213,7 +213,7 @@ directly, without a shell, once per scenario step, and implements the
 | `run_files` | Optional object mapping paths in the run directory to bindings (`{"original_file": "<key>"}`, `{"shared_file": "<key>"}`, `{"artifact": "<key>"}`, or `{"file": "<key>"}`) copied there before each scenario. Folders are copied without `.git`, `.ata`, or `ignored_names`. No two paths may equal, contain, or lie inside each other. |
 | `pass_env` | Optional array of distinct variable names forwarded from the driver's environment (left unset if absent). `ATA_AUTHORITY_DIR`, `XDG_DATA_HOME`, and names also set in `env` are refused. Only the names—not their values—enter evidence. |
 | `env` | Variables set for every step. The program starts with an empty environment, then `pass_env`, then `env`, then the step's `env` (later replaces earlier); nothing else is inherited, so `PATH` or `HOME` are unset unless declared. |
-| `output_files` | Paths relative to the run directory whose contents `files` reports after each step. A path that does not exist is left out. |
+| `output_files` | Paths relative to the run directory whose contents `files` reports after each step. A path that does not exist is left out. The observation `changed_files` needs no such list: it reports every file, link and empty folder that differs from the start of the scenario ([data-model §2.7](../docs/spec/data-model.md#27-command-observation-profile)). |
 | `timeout_seconds` | Per-step limit, 10 by default. A step that exceeds it fails its scenario. |
 
 Each step is `{"action": "run", "input": {"$map": [["args", […]], ["stdin", {"$bytes": "…"}], ["env", {"$map": [["NAME", "value"]]}]]}}`;
@@ -222,7 +222,7 @@ what `run_files` names (or empty when omitted), so one step can read what an ear
 the driver makes the copy once and puts back everything a scenario changed (including times and
 permissions) before the next scenario runs, so nothing carries over. When `run_files` is set, the
 driver replaces the run directory's absolute path (including its resolved form) with
-`/run-directory` in `stdout`, `stderr`, and `files`. A `command` driver's `inputs` may bind
+`/run-directory` in `stdout`, `stderr`, `files`, and `changed_files`. A `command` driver's `inputs` may bind
 `shared_files` and, on the source side only, `original_files`; drivers that receive project files
 or folder artifacts also receive `ignored_names` in `bindings`. The target's
 program is whatever `prepare` builds or names in the workspace. Each driver call (`execute`,

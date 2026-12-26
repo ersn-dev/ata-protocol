@@ -307,6 +307,26 @@ pub fn link_target(folder: &Path, sources: &[Source], path: &Path) -> io::Result
     Ok(inside.unwrap_or(target))
 }
 
+/// Whether the file or link at `path` of the copy in `folder`, of which only the [`Stamp`]
+/// differs, is still what its source has: a file with the same content, or a link that leads to
+/// the same place. What no source has never is.
+pub fn is_unchanged(folder: &Path, sources: &[Source], path: &Path) -> io::Result<bool> {
+    let Some((source, inner)) = source_of(sources, path) else {
+        return Ok(false);
+    };
+    let (there, from) = (folder.join(path), join(&source.from, inner));
+    if fs::symlink_metadata(&there)?.is_symlink() {
+        let target = fs::read_link(&there)?;
+        return Ok(fs::read_link(&from)? == target || link_target(folder, sources, path)? == target);
+    }
+    // The source is in the project folder, where it may be gone by now.
+    let Ok(metadata) = fs::metadata(&from) else {
+        return Ok(false);
+    };
+    Ok(fs::metadata(&there)?.len() == metadata.len()
+        && reader_digest(File::open(there)?)? == reader_digest(File::open(from)?)?)
+}
+
 /// Make the copy in `folder` what it was `before` a run that left it `differing`. Returns false
 /// when only a new copy is.
 pub fn put_back(

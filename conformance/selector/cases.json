@@ -91,6 +91,18 @@
       ]
     },
     {
+      "name": "one changed file by its path",
+      "input": "done:$.changed_files{\"logs/app.log\"}",
+      "segments": [
+        {
+          "component": "changed_files"
+        },
+        {
+          "key": "\"logs/app.log\""
+        }
+      ]
+    },
+    {
       "name": "index above safe bound",
       "input": "done:$.stdout[9007199254740992]",
       "valid": false

@@ -17,7 +17,7 @@ use ata_host::{
     free_space,
     working_copy::{
         self, COARSE_TICK, Difference, Kind, Root, Source, Stamp, Stamps, differing, holds_copies,
-        link_target, remove_all, replace_paths,
+        is_unchanged, remove_all, replace_paths,
     },
 };
 use ata_types::{api::ApiError, json::reader_digest};
@@ -355,9 +355,9 @@ impl ProjectCopy {
         let mut room = MAX_CAPTURE;
         let mut by_command = BTreeMap::new();
         for (path, before, after) in &differing {
-            let (shown, original) = match path.strip_prefix(&copies.name) {
-                Ok(path) => (path.to_owned(), copies.original.join(path)),
-                Err(_) => (Path::new("..").join(path), copies.around().join(path)),
+            let shown = match path.strip_prefix(&copies.name) {
+                Ok(path) => path.to_owned(),
+                Err(_) => Path::new("..").join(path),
             };
             if copies.ignores(&shown) {
                 continue;
@@ -376,27 +376,24 @@ impl ProjectCopy {
             let reader = copies.reader_for(&shown);
             let was = before.as_ref().map(|stamp| stamp.kind);
             let there = self.around.join(path);
+            let same = || is_unchanged(&self.around, slice::from_ref(&copies.project), path);
             let change = match after.as_ref().map(|stamp| stamp.kind) {
                 None => FileChange::Removed,
                 Some(Kind::Folder) if was == Some(Kind::Folder) => continue,
                 Some(Kind::Folder) => FileChange::Folder,
                 Some(Kind::Other) => FileChange::Other,
                 Some(Kind::Link) => {
-                    let target = fs::read_link(&there)?;
-                    if was == Some(Kind::Link)
-                        && (fs::read_link(&original)? == target
-                            || link_target(&self.around, slice::from_ref(&copies.project), path)?
-                                == target)
-                    {
+                    if was == Some(Kind::Link) && same()? {
                         continue;
                     }
+                    let target = fs::read_link(&there)?;
                     FileChange::Link(match target.strip_prefix(&self.around) {
                         Ok(rest) => copies.around().join(rest),
                         Err(_) => target,
                     })
                 }
                 Some(Kind::File) if was == Some(Kind::File) => {
-                    if same_content(&there, &original)? {
+                    if same()? {
                         continue;
                     }
                     if let Some(reader) = reader {
@@ -549,15 +546,6 @@ fn is_database(path: &Path) -> io::Result<bool> {
     let mut start = Vec::new();
     File::open(path)?.take(16).read_to_end(&mut start)?;
     Ok(start == b"SQLite format 3\0")
-}
-
-fn same_content(one: &Path, other: &Path) -> io::Result<bool> {
-    // The other one is in the project folder, where it may be gone by now.
-    let Ok(metadata) = fs::metadata(other) else {
-        return Ok(false);
-    };
-    Ok(fs::metadata(one)?.len() == metadata.len()
-        && reader_digest(File::open(one)?)? == reader_digest(File::open(other)?)?)
 }
 
 /// Where programs of this user keep what they can make again.
