@@ -286,9 +286,6 @@ pub(crate) enum Command {
         /// Target number of fuzzed scenarios to add to the sealed pool (default 80).
         #[arg(long, default_value_t = ata_runtime::DEFAULT_SEAL_COUNT)]
         count: usize,
-        /// Optional deterministic PRNG seed.
-        #[arg(long, help_heading = "Advanced")]
-        seed: Option<u64>,
     },
     /// Inspect recorded state, files, checkers, context, or proposals.
     Show {

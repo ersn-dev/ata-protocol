@@ -2,9 +2,12 @@
 
 use std::collections::BTreeSet;
 
+use ata_types::api::ApiError;
 use ata_types::json::serde_json::Value as Json;
 use ata_types::scenario::{ProducerIdentity, ProvenanceRecord, Scenario};
 use ata_types::value::{Data, Int, Value};
+
+use crate::store::entropy;
 
 /// Built-in fuzzer producer name stamped in scenario provenance.
 pub const DEFAULT_FUZZER_NAME: &str = "default";
@@ -44,6 +47,32 @@ impl Rng {
     fn bool(&mut self) -> bool {
         (self.next_u64() & 1) == 1
     }
+}
+
+/// Generate as [`generate`] does, from a fresh secret seed. No scenario carries one, so those
+/// that a gate reveals say nothing about the others.
+pub fn generate_secret(
+    seeds: &[Scenario],
+    count: usize,
+    producer: ProducerIdentity,
+    exclude_ids: &BTreeSet<String>,
+) -> Result<Vec<Scenario>, ApiError> {
+    let mut seed = [0; 8];
+    entropy(&mut seed)?;
+    let mut generated = generate(
+        seeds,
+        count,
+        u64::from_le_bytes(seed),
+        producer,
+        exclude_ids,
+    );
+    for record in generated
+        .iter_mut()
+        .flat_map(|scenario| scenario.provenance.iter_mut().flatten())
+    {
+        record.seed = None;
+    }
+    Ok(generated)
 }
 
 /// Generate up to `count` unique valid scenarios by mutating `seeds` deterministically from `seed`.

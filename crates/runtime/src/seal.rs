@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
     path::Path,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use ata_host::{
@@ -109,7 +109,6 @@ impl Runtime {
                     &self.workspace,
                     &entry.unit,
                     options.seal_count,
-                    None,
                     options.seal_budget,
                 );
                 seals.push((entry.unit.clone(), result));
@@ -127,7 +126,6 @@ impl Runtime {
         &mut self,
         unit: &str,
         count: usize,
-        seed: Option<u64>,
         budget: Duration,
     ) -> Result<SealUnitReport, ApiError> {
         Self::seal_unit_with_kernel(
@@ -138,7 +136,6 @@ impl Runtime {
             &self.workspace,
             unit,
             count,
-            seed,
             budget,
         )
     }
@@ -152,7 +149,6 @@ impl Runtime {
         workspace: &Path,
         unit: &str,
         count: usize,
-        seed: Option<u64>,
         budget: Duration,
     ) -> Result<SealUnitReport, ApiError> {
         let info = kernel.seal_info(UnitRequest {
@@ -207,11 +203,6 @@ impl Runtime {
             version: DEFAULT_FUZZER_VERSION.to_owned(),
             digest: host_digest,
         };
-        let base_seed = seed.unwrap_or_else(|| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(1, |d| d.as_nanos() as u64)
-        });
         let started = Instant::now();
         let mut exclude_ids: BTreeSet<String> = info.known_ids;
         let mut collected: Vec<SealedEntry> = Vec::new();
@@ -229,16 +220,14 @@ impl Runtime {
             }
             let remaining_needed = count - collected.len();
             let batch_target = remaining_needed.min(BATCH_SIZE);
-            let round_seed = base_seed.wrapping_add(round.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             round += 1;
 
-            let candidates = fuzzer::generate(
+            let candidates = fuzzer::generate_secret(
                 &info.scenarios,
                 batch_target,
-                round_seed,
                 producer.clone(),
                 &exclude_ids,
-            );
+            )?;
             if candidates.is_empty() {
                 break;
             }

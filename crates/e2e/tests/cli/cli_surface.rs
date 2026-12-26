@@ -125,7 +125,7 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
     for (subcmd, expected_flags) in [
         ("init", &["--no-snapshot", "--authority"][..]),
         ("record", &["--seal-count", "--no-seal", "--authority"][..]),
-        ("seal", &["--seed", "--authority"][..]),
+        ("seal", &["--authority"][..]),
     ] {
         let sub = Command::new(ata_testkit::ata_bin())
             .args([subcmd, "--help"])
@@ -437,7 +437,7 @@ fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce_seal() 
         project.path(),
         project.path(),
         auth.path(),
-        &["seal", "--count", "2", "--seed", "7"],
+        &["seal", "--count", "2"],
         0,
     );
     assert_eq!(seal_all["units"].as_array().unwrap().len(), 2);

@@ -180,20 +180,8 @@ fn ata_seal_refills_with_authority_flag() {
     fixture.json(&["--authority", auth, "discover"], 0);
     fixture.json(&["--authority", auth, "record", "inc", "--no-seal"], 0);
 
-    // Refill via `ata seal` with explicit count & deterministic seed.
-    let sealed = fixture.json(
-        &[
-            "--authority",
-            auth,
-            "seal",
-            "inc",
-            "--count",
-            "15",
-            "--seed",
-            "42",
-        ],
-        0,
-    );
+    // Refill via `ata seal` with explicit count.
+    let sealed = fixture.json(&["--authority", auth, "seal", "inc", "--count", "15"], 0);
     assert_eq!(sealed["unit"], "inc");
     assert_eq!(sealed["added"], 15, "full seal response: {sealed}");
     assert_eq!(sealed["remaining"], 15);
@@ -201,7 +189,17 @@ fn ata_seal_refills_with_authority_flag() {
     fixture.write_target(INC_PROGRAM);
     let gate = fixture.json(&["--authority", auth, "gate", "inc"], 0);
     assert_eq!(gate["event"]["passed"], true);
-    assert!(gate["event"]["revealed_digest"].is_string());
+    // A revealed scenario must not carry the seed: the unspent ones could be computed from it.
+    let revealed = gate["event"]["revealed_digest"].as_str().unwrap();
+    let object = fixture.root().join(".ata/objects").join(&revealed[7..]);
+    let batch = parse_strict(&fs::read_to_string(object).unwrap()).unwrap();
+    let entries = batch["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 10);
+    for entry in entries {
+        let provenance = &entry["scenario"]["provenance"][0];
+        assert_eq!(provenance["producer"]["name"], "default");
+        assert!(provenance["seed"].is_null(), "{provenance}");
+    }
 
     // After the passing gate (which spent 10 of 15), `ata compare` sees 3 static + 10 revealed
     // = 13 points (never the 5 remaining unspent sealed scenarios).
@@ -261,16 +259,7 @@ fn ata_seal_refuses_when_a_source_prerequisite_drifts_from_the_baseline() {
     fixture.json(&["--authority", auth, "discover"], 0);
     fixture.json(&["--authority", auth, "record", "inc", "--no-seal"], 0);
 
-    let seal_args = [
-        "--authority",
-        auth,
-        "seal",
-        "inc",
-        "--count",
-        "15",
-        "--seed",
-        "42",
-    ];
+    let seal_args = ["--authority", auth, "seal", "inc", "--count", "15"];
     write_tool_script(&bin, "v2");
     let refused = fixture.json(&seal_args, 2);
     let message = refused["message"].as_str().unwrap();

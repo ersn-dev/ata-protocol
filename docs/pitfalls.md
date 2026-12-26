@@ -3,6 +3,13 @@
 Mistakes already made in this repository, each with the rule that prevents it. Add one in the
 same change whenever a mistake is worth not repeating.
 
+## Secrets
+
+**Published seeds gave away the hidden inputs.** Sealed scenarios carried their producer seed as
+provenance, and all of them came from one number stream started from the clock. Two revealed
+ones were enough to compute the rest. Take anything an agent must not know from operating-system
+randomness, and never publish a value from which it can be computed.
+
 ## Workspace
 
 **Declaring the planned crate graph up front broke `-D warnings`-clean builds.** Cargo warns on
