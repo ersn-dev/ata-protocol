@@ -23,6 +23,7 @@
         "propose_policy",
         "proposal",
         "decide",
+        "set_mode",
         "recover",
         "snapshot",
         "gate",
@@ -82,6 +83,9 @@
     },
     {
       "$ref": "#/$defs/decideExchange"
+    },
+    {
+      "$ref": "#/$defs/setModeExchange"
     },
     {
       "$ref": "#/$defs/recoverExchange"
@@ -325,6 +329,25 @@
         }
       }
     },
+    "setModeExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "set_mode"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/setModeRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/setModeResponse"
+          }
+        }
+      }
+    },
     "gateExchange": {
       "if": {
         "properties": {
@@ -403,7 +426,6 @@
             "unauthenticated_history",
             "locked",
             "invalid_request",
-            "review_required",
             "unknown_proposal",
             "proposal_changed",
             "already_decided",
@@ -560,6 +582,10 @@
               "added": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "proposal": {
+                "type": "string",
+                "$comment": "The approved replacement that this publication consumed."
               }
             },
             "additionalProperties": false
@@ -587,6 +613,10 @@
               },
               "reason": {
                 "type": "string"
+              },
+              "rejected_before": {
+                "$comment": "The proposal that the user rejected and that this one asks for again; it waits for the user in every mode.",
+                "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/proposalId"
               }
             },
             "additionalProperties": false
@@ -834,7 +864,23 @@
       "properties": {
         "proposal": {
           "$ref": "#/$defs/proposalBody"
+        },
+        "decision": {
+          "$comment": "The approval appended at once under a decision mode; omitted while the proposal waits.",
+          "type": "object",
+          "$ref": "urn:ata-protocol:schema:log:0#/$defs/decision",
+          "unevaluatedProperties": false
+        },
+        "rejected_before": {
+          "$comment": "The proposal that the user rejected and that this one asks for again; it waits for the user in every mode.",
+          "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/proposalId"
         }
+      },
+      "not": {
+        "required": [
+          "decision",
+          "rejected_before"
+        ]
       },
       "additionalProperties": false
     },
@@ -907,11 +953,54 @@
       },
       "additionalProperties": false
     },
+    "setModeRequest": {
+      "type": "object",
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "ask",
+            "auto",
+            "skip"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "setModeResponse": {
+      "type": "object",
+      "required": [
+        "mode",
+        "accepted"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "ask",
+            "auto",
+            "skip"
+          ]
+        },
+        "accepted": {
+          "$comment": "The approvals of waiting proposals that the new mode covers, in log order.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "urn:ata-protocol:schema:log:0#/$defs/decision",
+            "unevaluatedProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "gateResponse": {
       "type": "object",
       "required": [
         "event",
-        "comparison"
+        "comparison",
+        "decisions"
       ],
       "properties": {
         "event": {
@@ -934,6 +1023,9 @@
               "$ref": "#/$defs/comparison"
             }
           ]
+        },
+        "decisions": {
+          "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/decisions"
         }
       },
       "additionalProperties": false
@@ -962,7 +1054,8 @@
               "status",
               "reasons",
               "unauthenticated_decisions",
-              "contract_digest"
+              "contract_digest",
+              "decisions"
             ],
             "properties": {
               "unit": {
@@ -1010,6 +1103,9 @@
                     "$ref": "#/$defs/digest"
                   }
                 ]
+              },
+              "decisions": {
+                "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/decisions"
               }
             },
             "additionalProperties": false

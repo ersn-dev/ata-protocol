@@ -817,13 +817,11 @@ pub(crate) fn write_context(out: &mut impl Write, envelope: &Value) -> io::Resul
     let source = envelope["source"].as_str().unwrap_or("?");
     let tool = envelope["tool"].as_str().unwrap_or("?");
     let target = envelope["target"].as_str().unwrap_or("?");
-    let phase = envelope["phase"].as_str().unwrap_or("?");
     let status = envelope["status"].as_str().unwrap_or("?");
     writeln!(
         out,
         "Context for {unit:?} ({source} -> {target}, tool {tool:?})"
     )?;
-    writeln!(out, "  phase: {phase}")?;
     writeln!(out, "  status: {status}")?;
     if let Some(items) = envelope["items"].as_array() {
         writeln!(out, "  items: {}", items.len())?;
@@ -910,6 +908,7 @@ mod tests {
                         },
                         expectation: None,
                         differences,
+                        accepted_by: None,
                     }],
                     baseline_kind: None,
                     baseline: None,
@@ -1205,8 +1204,10 @@ mod tests {
                 unit: "grown".into(),
                 baseline_digest: "sha256:new".into(),
                 added: Some(2),
+                proposal: None,
             }],
             pending: vec![PendingUnit {
+                rejected_before: None,
                 unit: "changed".into(),
                 proposal: "p-1".into(),
                 candidate_digest: "sha256:candidate".into(),
@@ -1301,6 +1302,7 @@ mod tests {
             unauthenticated_decisions: Vec::new(),
             contract_digest: None,
             policy_digest: None,
+            decisions: Default::default(),
         };
         assert_eq!(status_next_hint(&[entry(UnitStatus::NotSupported)]), None);
         assert_eq!(

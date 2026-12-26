@@ -9,6 +9,7 @@
     "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*(?![\\s\\S])" },
     "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])" },
     "note": { "type": "string", "minLength": 1 },
+    "time": { "type": "string", "format": "date-time", "pattern": "(?:[Zz]|[+]00:00)(?![\\s\\S])" },
     "path": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*:\\$" },
     "identity": {
       "type": "object",
@@ -165,9 +166,18 @@
         "rule_id": { "$ref": "#/$defs/name" },
         "path": { "$ref": "#/$defs/path" },
         "expectation": { "$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation" },
-        "differences": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/difference" } }
+        "differences": {
+          "$comment": "With `mismatch`, what fails. With any other status, how the target differs from the baseline although a rule or a comparison setting accepts it.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/difference" }
+        },
+        "accepted_by": {
+          "$comment": "Whose decision accepted `differences`.",
+          "enum": ["user", "auto", "skip", "tool"]
+        }
       },
-      "dependentRequired": { "rule_id": ["path"], "path": ["rule_id"] },
+      "dependentRequired": { "rule_id": ["path"], "path": ["rule_id"], "accepted_by": ["differences"] },
       "allOf": [
         { "if": { "properties": { "category": { "not": { "const": "preserve" } } } }, "then": { "required": ["rule_id", "path"] } },
         { "if": { "properties": { "category": { "const": "preserve" } } }, "then": { "properties": { "status": { "enum": ["match", "mismatch", "missing", "not-run"] } } } },
@@ -175,7 +185,9 @@
         { "if": { "properties": { "category": { "const": "excluded" } } }, "then": { "properties": { "status": { "enum": ["excluded", "missing", "not-run"] } } } },
         { "if": { "properties": { "category": { "const": "must-change" } } }, "then": { "properties": { "status": { "enum": ["meets-new-expectation", "mismatch", "missing", "not-run"] } } } },
         { "if": { "properties": { "category": { "const": "new-requirement" } } }, "then": { "properties": { "status": { "enum": ["meets-requirement", "mismatch", "missing", "not-run"] } } } },
-        { "if": { "properties": { "status": { "enum": ["mismatch", "differs-as-allowed"] } } }, "then": { "required": ["differences"] }, "else": { "properties": { "differences": false } } },
+        { "if": { "properties": { "status": { "enum": ["mismatch", "differs-as-allowed"] } } }, "then": { "required": ["differences"] } },
+        { "if": { "properties": { "status": { "enum": ["meets-requirement", "missing", "not-run"] } } }, "then": { "properties": { "differences": false } } },
+        { "if": { "properties": { "status": { "const": "mismatch" } } }, "then": { "properties": { "accepted_by": false } } },
         { "if": { "required": ["expectation"] }, "then": { "properties": { "category": { "enum": ["must-change", "new-requirement"] } } } }
       ],
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
@@ -262,10 +274,88 @@
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
       "additionalProperties": false
     },
+    "action": { "enum": ["re-record", "remove-inputs", "set-contract", "set-policy"] },
+    "proposalId": { "type": "string", "pattern": "^p-[1-9][0-9]*(?![\\s\\S])" },
+    "changes": {
+      "$comment": "What a proposal changes, one line each. A re-record proposal has none: the kernel wrote its reason, which says it.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/note" }
+    },
+    "changesByAction": {
+      "if": { "properties": { "action": { "const": "re-record" } } },
+      "then": { "properties": { "changes": false } },
+      "else": { "required": ["changes"] }
+    },
+    "acceptedProposal": {
+      "type": "object",
+      "required": ["proposal", "action", "accepted_by", "at", "reason"],
+      "properties": {
+        "proposal": { "$ref": "#/$defs/proposalId" },
+        "action": { "$ref": "#/$defs/action" },
+        "accepted_by": { "enum": ["user", "auto", "skip"] },
+        "at": { "$ref": "#/$defs/time" },
+        "reason": { "type": "string" },
+        "changes": { "$ref": "#/$defs/changes" }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        { "$ref": "#/$defs/changesByAction" },
+        {
+          "if": { "properties": { "accepted_by": { "const": "auto" } } },
+          "then": { "properties": { "action": { "const": "set-contract" } } }
+        }
+      ]
+    },
+    "undecidedProposal": {
+      "type": "object",
+      "required": ["proposal", "action", "reason"],
+      "properties": {
+        "proposal": { "$ref": "#/$defs/proposalId" },
+        "action": { "$ref": "#/$defs/action" },
+        "reason": { "type": "string" },
+        "changes": { "$ref": "#/$defs/changes" },
+        "rejected_before": {
+          "$comment": "The proposal that the user rejected and that this one asks for again; no decision mode accepts it.",
+          "$ref": "#/$defs/proposalId"
+        }
+      },
+      "additionalProperties": false,
+      "$ref": "#/$defs/changesByAction"
+    },
+    "decisions": {
+      "$comment": "Who accepted what for the unit, and what waits. JSON Schema cannot check that `mode` is the last mode set, that a mode that accepted was ever set, that no proposal appears twice, or that a rejected proposal is not listed as another kind, so a conforming reader checks them.",
+      "type": "object",
+      "required": ["mode", "mode_changes", "accepted", "undecided"],
+      "properties": {
+        "mode": { "enum": ["ask", "auto", "skip"] },
+        "mode_changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["at", "mode"],
+            "properties": {
+              "at": { "$ref": "#/$defs/time" },
+              "mode": { "enum": ["ask", "auto", "skip"] }
+            },
+            "additionalProperties": false
+          }
+        },
+        "recovered": { "enum": ["unknown-key", "rollback", "fork"] },
+        "accepted": { "type": "array", "items": { "$ref": "#/$defs/acceptedProposal" } },
+        "undecided": { "type": "array", "items": { "$ref": "#/$defs/undecidedProposal" } },
+        "differences": {
+          "$comment": "Gate only: how many outcomes over all arms list accepted differences, by who accepted them.",
+          "type": "object",
+          "propertyNames": { "enum": ["user", "auto", "skip", "tool"] },
+          "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+        }
+      },
+      "additionalProperties": false
+    },
     "report": {
       "type": "object",
       "$comment": "A failed attempt binds only what it resolved: no plan digest if the plan was not built, no target records if replay was not reached, no baseline set if none was trusted.",
-      "required": ["inputs_digest", "passed", "bound", "contract", "kernel_checks", "independence", "items", "arms"],
+      "required": ["decisions", "inputs_digest", "passed", "bound", "contract", "kernel_checks", "independence", "items", "arms"],
       "properties": {
         "schema": { "$ref": "#/$defs/schemaId" },
         "source": { "$ref": "#/$defs/name" },
@@ -273,6 +363,7 @@
         "tool": { "$ref": "#/$defs/toolProvenance" },
         "mode": { "enum": ["default", "strict"] },
         "defaults": { "$ref": "#/$defs/defaultsProvenance" },
+        "decisions": { "$ref": "#/$defs/decisions" },
         "inputs_digest": { "$ref": "#/$defs/digest" },
         "passed": { "type": "boolean" },
         "bound": { "$ref": "#/$defs/bound" },

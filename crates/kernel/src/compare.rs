@@ -12,7 +12,7 @@ use ata_types::compare::{
     Status, Unexpected, UnexpectedKind,
 };
 use ata_types::contract::{
-    Category, CompareSettings, Contract, Segment, Selected, push_segment, select,
+    Category, CompareSettings, Contract, Rule, Segment, Selected, push_segment, select,
 };
 use ata_types::scenario::{Observation, Outcome as Result_, PointObservation};
 use ata_types::value::{Data, Value};
@@ -175,6 +175,7 @@ fn point_report(
             status: absent,
             expectation: rule.expected_json.clone(),
             differences: Vec::new(),
+            accepted_by: None,
         };
         if rule.category == Category::NewRequirement {
             applied[index] = true;
@@ -308,6 +309,12 @@ fn point_report(
         }
         applied[index] = true;
         if let Some(Ok(actual)) = &in_target {
+            // What the rule accepts stays listed, however loose the comparison is (§3.7).
+            let from_baseline = || {
+                let base = in_baseline.as_ref().expect("resolved baseline");
+                let exact = CompareSettings::default();
+                subtree_diffs(exact, base.as_ref(), actual.as_ref(), &rule_path)
+            };
             match rule.category {
                 Category::MustChange => {
                     let expected = in_expected
@@ -317,6 +324,7 @@ fn point_report(
                     outcome.differences =
                         subtree_diffs(settings, expected.as_ref(), actual.as_ref(), &rule_path);
                     outcome.status = if outcome.differences.is_empty() {
+                        outcome.differences = from_baseline();
                         Status::MeetsNewExpectation
                     } else {
                         Status::Mismatch
@@ -331,9 +339,15 @@ fn point_report(
                     } else {
                         Status::DiffersAsAllowed
                     };
+                    if !settings.is_exact() {
+                        outcome.differences = from_baseline();
+                    }
                 }
                 Category::Excluded => {
                     outcome.status = Status::Excluded;
+                    if !reproduction {
+                        outcome.differences = from_baseline();
+                    }
                 }
                 Category::Preserve | Category::NewRequirement => {
                     unreachable!("preserve is implicit and new-requirement is handled above")
@@ -358,6 +372,7 @@ fn point_report(
             status: absent,
             expectation: None,
             differences: Vec::new(),
+            accepted_by: None,
         };
         if let Some(baseline) = &planned.baseline {
             if let Some(target) = &target {
@@ -370,6 +385,11 @@ fn point_report(
                 } else {
                     Status::Mismatch
                 };
+                if outcome.status == Status::Match && !settings.is_exact() {
+                    let mut comparison = Comparison::new(CompareSettings::default(), &covered);
+                    comparison.observation(&prefix, &planned.components, baseline, target);
+                    outcome.differences = comparison.diffs;
+                }
             }
         } else {
             warnings.push(format!(
@@ -389,7 +409,7 @@ fn point_report(
     }
     let show = outcomes
         .iter()
-        .any(|o| o.rule_id.is_some() || o.status != Status::Match);
+        .any(|o| o.rule_id.is_some() || o.status != Status::Match || !o.differences.is_empty());
     let shown_baseline = if show { planned.baseline } else { None };
     PointReport {
         scenario_id: planned.scenario_id,
@@ -398,6 +418,21 @@ fn point_report(
         baseline_kind: shown_baseline.as_ref().map(|_| "reproduced".into()),
         baseline: shown_baseline,
         target: if show { target } else { None },
+    }
+}
+
+/// How `target` differs from the expectation of `rule` under exact settings.
+pub(crate) fn expectation_diffs(rule: &Rule, target: &Observation) -> Vec<Diff> {
+    let segments = &rule.path.segments;
+    let expected = rule.expected.as_ref().map(|e| select(e, segments));
+    match (expected, select(target, segments)) {
+        (Some(Ok(expected)), Ok(actual)) => subtree_diffs(
+            CompareSettings::default(),
+            expected.as_ref(),
+            actual.as_ref(),
+            &rule.path.render(),
+        ),
+        _ => Vec::new(),
     }
 }
 

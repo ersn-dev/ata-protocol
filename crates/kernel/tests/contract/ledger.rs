@@ -130,6 +130,7 @@ fn forged_decisions_in_trusted_history_are_invalid_state() {
         proposal: "p-9".into(),
         proposal_digest: digest("x"),
         at: AT.into(),
+        mode: None,
     });
     h.store.lock().unwrap().commit(forged, Vec::new()).unwrap();
     assert_eq!(

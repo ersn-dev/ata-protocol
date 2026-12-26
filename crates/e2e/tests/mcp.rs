@@ -270,7 +270,6 @@ fn migrates_through_proposal_but_never_approves_it() {
     let text = result["content"][0]["text"].as_str().unwrap();
     assert_eq!(text, canonical_json(context).unwrap());
     assert_eq!(context["schema"], "urn:ata-protocol:schema:agent-context:0");
-    assert_eq!(context["phase"], "work");
     assert_eq!(
         context["text"],
         json!([{"source":"tool:inc-fixture","body":"ata-context-fixture"}])
@@ -290,19 +289,17 @@ fn migrates_through_proposal_but_never_approves_it() {
         })
     );
     let gate = client.tool("ata_gate", json!({"unit":"inc"}), false);
+    assert_eq!(gate["passed"], false, "{gate}");
+    assert_eq!(gate["summary"], "Failed.", "{gate}");
     assert_eq!(
-        gate,
-        json!({
-            "passed": false,
-            "reasons": ["visible comparison has mismatches outside the approved contract"],
-        })
+        gate["reasons"],
+        json!(["visible comparison has mismatches outside the approved contract"])
     );
     assert_eq!(mismatch["outcomes"][0]["status"], "mismatch");
     fs::write(&target, INC_PROGRAM).unwrap();
-    assert_eq!(
-        client.tool("ata_gate", json!({"unit":"inc"}), false),
-        json!({"passed":true})
-    );
+    let gate = client.tool("ata_gate", json!({"unit":"inc"}), false);
+    assert_eq!(gate["passed"], true, "{gate}");
+    assert_eq!(gate["summary"], "Passed.", "{gate}");
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:1", "unit": "inc", "revision": 1,
         "compare": {"key_order": true, "messages": false},
@@ -338,41 +335,22 @@ fn migrates_through_proposal_but_never_approves_it() {
         );
     }
 
-    // A review refusal must not call target prepare, even to check a prior passing gate.
-    fs::remove_file(&target).unwrap();
-    for (tool, args) in [
-        ("ata_gate", json!({"unit":"inc"})),
-        ("ata_compare", json!({"unit":"inc"})),
-        ("ata_files", json!({"unit":"inc"})),
-        ("ata_record", json!({"units":["inc"]})),
-        ("ata_discover", json!({})),
-    ] {
-        let blocked = client.tool(tool, args, true);
-        assert_eq!(blocked["code"], "review_required");
-        assert!(
-            !target.exists(),
-            "{tool} recreated the target during review"
-        );
-    }
-    let review = client.tool("ata_context", json!({"unit":"inc"}), false);
-    assert_eq!(review["phase"], "review");
-    let status = client.tool("ata_status", json!({"unit":"inc"}), false);
-    assert_eq!(status["units"][0]["status"], "recorded");
-    assert_eq!(status["units"][0]["phase"], "review");
-    assert_eq!(status["units"][0]["last_gate"], true);
-    assert_eq!(status["units"][0]["pending_proposal"], proposal_id);
-    assert_eq!(status["units"][0]["requires_human"], true);
+    // A waiting proposal stops no tool and changes nothing.
+    assert_eq!(proposal["in_effect"], false, "{proposal}");
+    let gate = client.tool("ata_gate", json!({"unit":"inc"}), false);
+    assert_eq!(gate["passed"], true, "{gate}");
     assert_eq!(
-        status["units"][0]["next_command"],
-        format!("ata decide {proposal_id} --approve")
+        gate["decisions"]["undecided"][0]["proposal"], proposal_id,
+        "{gate}"
     );
-    assert!(
-        status["units"][0]["reasons"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r.as_str().unwrap().contains(proposal_id))
+    let status = client.tool("ata_status", json!({"unit":"inc"}), false);
+    let unit = &status["units"][0];
+    assert_eq!(unit["status"], "verified", "{status}");
+    assert_eq!(
+        unit["decisions"]["undecided"][0]["proposal"], proposal_id,
+        "{status}"
     );
+    assert!(unit.get("requires_human").is_none(), "{status}");
 }
 
 #[test]
@@ -734,9 +712,11 @@ fn an_agent_adds_inputs_repeatedly_without_any_user_step() {
     assert_eq!(recorded_ids(), expected);
     fs::create_dir_all(project.path().join("migrated")).unwrap();
     fs::write(project.path().join("migrated/subject.py"), INC_PROGRAM).unwrap();
+    let gate = client.tool("ata_gate", json!({"unit": "inc"}), false);
+    assert_eq!(gate["passed"], true, "{gate}");
     assert_eq!(
-        client.tool("ata_gate", json!({"unit": "inc"}), false),
-        json!({"passed": true})
+        gate["decisions"]["undecided"][0]["action"], "remove-inputs",
+        "{gate}"
     );
 }
 
@@ -930,7 +910,7 @@ def inc(x):
     fs::write(project.path().join("migrated/subject.py"), clean_target).unwrap();
 
     let gate = client.tool("ata_gate", json!({"unit": "inc"}), false);
-    assert_eq!(gate, json!({"passed": true}));
+    assert_eq!(gate["passed"], true, "{gate}");
 
     let conf = client.tool("ata_confidence", json!({"unit": "inc"}), false);
     assert_eq!(conf["units"][0]["ran_independently"], "yes");
@@ -995,7 +975,7 @@ def inc(x):
         "{hidden_rendered}"
     );
 
-    // 4. Proposing a contract returns requires_human + ata decide, and review_required includes handoff.
+    // 4. A contract proposal hands nothing to the user: the agent goes on working.
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": "inc",
@@ -1012,16 +992,9 @@ def inc(x):
         }),
         false,
     );
-    let prop_id = proposed["proposal"]["id"].as_str().unwrap();
-    assert_eq!(proposed["requires_human"], true);
-    assert_eq!(
-        proposed["next_command"],
-        format!("ata decide {prop_id} --approve")
-    );
-    let blocked = client.tool("ata_gate", json!({"unit": "inc"}), true);
-    assert_eq!(blocked["code"], "review_required");
-    assert_eq!(blocked["requires_human"], true);
-    assert_eq!(blocked["next_command"], "ata decide <PROPOSAL> --approve");
+    assert_eq!(proposed["in_effect"], false, "{proposed}");
+    assert!(proposed.get("requires_human").is_none(), "{proposed}");
+    assert!(proposed.get("next_command").is_none(), "{proposed}");
 
     // 5. Removing local authority triggers unauthenticated_history with ata recover handoff.
     let empty_authority = tempfile::tempdir().unwrap();

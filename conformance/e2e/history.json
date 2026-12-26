@@ -148,6 +148,13 @@
           "unexpected": [],
           "unapplied": [],
           "warnings": []
+        },
+        "decisions": {
+          "accepted": [],
+          "differences": {},
+          "mode": "ask",
+          "mode_changes": [],
+          "undecided": []
         }
       }
     },
@@ -178,7 +185,13 @@
             "source": "original",
             "status": "verified",
             "unit": "inc",
-            "unauthenticated_decisions": []
+            "unauthenticated_decisions": [],
+            "decisions": {
+              "accepted": [],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            }
           }
         ]
       }
@@ -213,7 +226,13 @@
             "source": "original",
             "status": "discovered",
             "unit": "inc",
-            "unauthenticated_decisions": []
+            "unauthenticated_decisions": [],
+            "decisions": {
+              "accepted": [],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            }
           }
         ]
       }
@@ -326,7 +345,8 @@
         "recorded": [
           {
             "baseline_digest": "${baseline}",
-            "unit": "inc"
+            "unit": "inc",
+            "proposal": "p-1"
           }
         ],
         "unchanged": [],
@@ -386,6 +406,22 @@
           "unexpected": [],
           "unapplied": [],
           "warnings": []
+        },
+        "decisions": {
+          "accepted": [
+            {
+              "accepted_by": "user",
+              "action": "re-record",
+              "at": "$timestamp",
+              "proposal": "p-1",
+              "reason": "first baseline publication in this unit after recovery"
+            }
+          ],
+          "differences": {},
+          "mode": "ask",
+          "mode_changes": [],
+          "recovered": "rollback",
+          "undecided": []
         }
       }
     },
@@ -404,7 +440,22 @@
             "source": "original",
             "status": "verified",
             "unit": "inc",
-            "unauthenticated_decisions": []
+            "unauthenticated_decisions": [],
+            "decisions": {
+              "accepted": [
+                {
+                  "accepted_by": "user",
+                  "action": "re-record",
+                  "at": "$timestamp",
+                  "proposal": "p-1",
+                  "reason": "first baseline publication in this unit after recovery"
+                }
+              ],
+              "mode": "ask",
+              "mode_changes": [],
+              "recovered": "rollback",
+              "undecided": []
+            }
           }
         ]
       }

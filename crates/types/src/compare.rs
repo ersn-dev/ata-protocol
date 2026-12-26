@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 
 use crate::contract::{Category, CompareSettings, Contract};
+use crate::decisions::AcceptedBy;
 use crate::scenario::{ExecutionReply, Observation, Outcome as ResultOutcome};
 
 /// Where the comparison settings in force came from.
@@ -172,8 +173,18 @@ pub struct Outcome {
     pub status: Status,
     /// The approved expectation, for `must-change` or `new-requirement`.
     pub expectation: Option<Json>,
-    /// Differences on `mismatch` or `differs-as-allowed`.
+    /// With `mismatch`, what fails; with any other status, how the target differs from the
+    /// baseline although a rule or a comparison setting accepts it.
     pub differences: Vec<Diff>,
+    /// Whose decision accepted `differences`; the kernel sets it, not the comparator.
+    pub accepted_by: Option<AcceptedBy>,
+}
+
+impl Outcome {
+    /// Whether the target differs from the baseline here and that was accepted.
+    pub fn accepts_difference(&self) -> bool {
+        self.status != Status::Mismatch && !self.differences.is_empty()
+    }
 }
 
 /// All outcomes at one planned point, in plan order.
@@ -293,6 +304,15 @@ impl CompareReport {
             *counts.entry(outcome.status.as_str()).or_default() += 1;
         }
         counts
+    }
+
+    /// Add to `counts` how many outcomes list an accepted difference, by who accepted it.
+    pub fn count_accepted(&self, counts: &mut BTreeMap<AcceptedBy, u64>) {
+        for outcome in self.points.iter().flat_map(|p| &p.outcomes) {
+            if let Some(by) = outcome.accepted_by.filter(|_| outcome.accepts_difference()) {
+                *counts.entry(by).or_default() += 1;
+            }
+        }
     }
 
     /// Whether every planned point has a usable observation and nothing unexpected arrived.
@@ -481,6 +501,9 @@ fn point_json(point: &PointReport) -> Json {
                     Json::Array(o.differences.iter().map(diff_json).collect()),
                 );
             }
+            if let Some(by) = o.accepted_by {
+                entry.insert("accepted_by".into(), json!(by));
+            }
             Json::Object(entry)
         })
         .collect();
@@ -566,6 +589,7 @@ mod tests {
                 status,
                 expectation: None,
                 differences,
+                accepted_by: None,
             }],
             baseline_kind: None,
             baseline,

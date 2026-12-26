@@ -5,6 +5,7 @@
 //! - `scenario`, `value`, `idl`: scenarios and observations, core values, interface descriptions.
 //! - `contract`, `compare`, `policy`: migration contracts, comparison reports, gate policies.
 //! - `baseline`, `sealed`, `confidence`: baseline sets, sealed scenario pools, confidence summaries.
+//! - `decisions`: decision modes and the report of who accepted what.
 //! - `sides`: the interfaces the host implements. `json`: strict JSON, canonical form, digests.
 
 pub mod api;
@@ -12,6 +13,7 @@ pub mod baseline;
 pub mod compare;
 pub mod confidence;
 pub mod contract;
+pub mod decisions;
 pub mod idl;
 pub mod json;
 mod log;

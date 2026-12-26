@@ -534,7 +534,6 @@ fn baseline_proposal_and_context_commands_emit_json_and_human_output() {
     assert_eq!(context_json["source"], "original");
     assert_eq!(context_json["tool"], "inc-fixture");
     assert_eq!(context_json["target"], "target");
-    assert_eq!(context_json["phase"], "review");
     assert_eq!(context_json["status"], "recorded");
     assert!(context_json["items"].is_array());
     assert!(context_json["text"].is_array());
@@ -550,7 +549,6 @@ fn baseline_proposal_and_context_commands_emit_json_and_human_output() {
         context_text.contains("Context for \"inc\" (original -> target, tool \"inc-fixture\")"),
         "{context_text}"
     );
-    assert!(context_text.contains("phase: review"), "{context_text}");
     assert!(context_text.contains("status: recorded"), "{context_text}");
     assert!(context_text.contains("items:"), "{context_text}");
 }

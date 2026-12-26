@@ -48,7 +48,6 @@ print(json.dumps({'ok': {
     let mut runtime = fixture.runtime();
     let discovered = runtime.context(unit("textkit")).unwrap();
     assert_eq!(discovered["status"], "discovered");
-    assert_eq!(discovered["phase"], "work");
     assert_eq!(discovered["data"]["ata"], json!({"workspace":"migrated"}));
     assert_eq!(
         runtime.context(unit("unknown")).unwrap_err().code,
@@ -86,7 +85,7 @@ print(json.dumps({'ok': {
                 "revision":1, "compare":{"key_order":true, "messages":true}, "rules":{},
             })
             .to_string(),
-            reason: "exercise pending review".into(),
+            reason: "wait for a decision".into(),
         })
         .unwrap();
     let changed = runtime.context(unit("textkit")).unwrap();
@@ -96,7 +95,6 @@ print(json.dumps({'ok': {
         canonical
     );
     assert!(!canonical.contains(fixture.root.to_str().unwrap()));
-    assert_eq!(changed["phase"], "review");
     assert_eq!(changed["status"], "recorded");
     assert_eq!(
         changed["data"]["ata"],
@@ -140,8 +138,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
         source: "python".into(),
         status: UnitStatus::Recorded,
         reasons: Vec::new(),
-        review: false,
-        pending_proposal: None,
+        decisions: Default::default(),
         requires_human: false,
         next_command: None,
         last_gate: Some(false),
@@ -154,6 +151,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                 point: "after-call".into(),
                 outcomes: vec![
                     CompareOutcome {
+                        accepted_by: None,
                         category: Category::MayDiffer,
                         rule_id: Some("note".into()),
                         path: Some("after-call:$.result.ok{\"note\"}".into()),
@@ -173,6 +171,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                         status: Status::Match,
                         expectation: None,
                         differences: Vec::new(),
+                        accepted_by: None,
                     },
                 ],
                 baseline_kind: None,
@@ -189,6 +188,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                     status: Status::Match,
                     expectation: None,
                     differences: Vec::new(),
+                    accepted_by: None,
                 }],
                 baseline_kind: None,
                 baseline: None,
@@ -204,6 +204,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                     status: Status::MeetsRequirement,
                     expectation: Some(json!({"result": {"ok": 42}})),
                     differences: Vec::new(),
+                    accepted_by: None,
                 }],
                 baseline_kind: None,
                 baseline: None,
@@ -213,6 +214,7 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
                 scenario_id: format!("sha256:{}", "4".repeat(64)),
                 point: "after-call".into(),
                 outcomes: vec![CompareOutcome {
+                    accepted_by: None,
                     category: Category::NewRequirement,
                     rule_id: Some("req-fail".into()),
                     path: Some("after-call:$".into()),
@@ -609,8 +611,7 @@ fn public_context_envelope_and_merge_combine_ata_and_tool_contributions() {
         source: "python".into(),
         status: UnitStatus::Recorded,
         reasons: Vec::new(),
-        review: false,
-        pending_proposal: None,
+        decisions: Default::default(),
         requires_human: false,
         next_command: None,
         last_gate: Some(true),

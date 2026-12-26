@@ -106,7 +106,7 @@ impl Runtime {
         env: GateEnvironment,
         mode: VerificationMode,
     ) -> Result<GateResponse, ApiError> {
-        self.kernel.preflight_gate(&unit, self.agent_channel)?;
+        self.kernel.preflight_gate(&unit)?;
         let original_files = self.tool.original_file_paths();
         match env {
             GateEnvironment::Local => {

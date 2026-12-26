@@ -294,13 +294,12 @@ fn failed_init_does_not_create_state_directory() {
 }
 
 #[test]
-fn open_agent_binds_agent_channel_and_enforces_review_guards() {
+fn open_agent_works_while_a_proposal_waits_and_refuses_decisions() {
     let fixture = Fixture::new();
     fixture.install_tool(false);
     let mut runtime = fixture.runtime();
     runtime.api().record(RecordRequest { units: None }).unwrap();
 
-    // Propose a contract so the unit enters review.
     let baseline = runtime.api().baseline(unit("textkit")).unwrap();
     let sid = baseline.scenarios[0].scenario_id.clone();
     let contract = json!({
@@ -320,31 +319,22 @@ fn open_agent_binds_agent_channel_and_enforces_review_guards() {
         .propose_contract(ProposeContractRequest {
             unit: "textkit".into(),
             contract: contract.to_string(),
-            reason: "trigger review phase".into(),
+            reason: "allow a difference".into(),
         })
         .unwrap();
 
     drop(runtime);
 
-    // `open_agent` must return an agent-restricted handle that enforces review guards.
     let mut agent = open_agent(fixture.root.clone(), fixture.config()).unwrap();
-    assert_eq!(
-        agent.agent_discover().unwrap_err().code,
-        ErrorCode::ReviewRequired
-    );
-    assert_eq!(
-        agent
-            .agent_record(RecordRequest {
-                units: Some(vec!["textkit".into()])
-            })
-            .unwrap_err()
-            .code,
-        ErrorCode::ReviewRequired
-    );
-    assert_eq!(
-        agent.agent_gate(unit("textkit")).unwrap_err().code,
-        ErrorCode::ReviewRequired
-    );
+    agent.agent_discover().unwrap();
+    agent
+        .agent_record(RecordRequest {
+            units: Some(vec!["textkit".into()]),
+        })
+        .unwrap();
+    let gate = agent.agent_gate(unit("textkit")).unwrap();
+    // The gate ran under the rules in force and lists what waits.
+    assert_eq!(gate.decisions.undecided.len(), 1);
 }
 
 fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {

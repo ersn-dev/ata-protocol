@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Sha256;
 
 use crate::api::{ApiError, ErrorCode};
+use crate::decisions::DecisionMode;
 use crate::json::{canonical_json, digest, is_digest, parse_strict, prefixed_hex};
 use crate::scenario::is_name;
 use crate::sides::DiscoveredUnit;
@@ -366,6 +367,14 @@ pub struct Decision {
     pub proposal_digest: String,
     /// RFC 3339 UTC time.
     pub at: String,
+    /// The decision mode an approval was made under, `auto` or `skip`; absent when the user
+    /// decided. A rejection never has it.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        default,
+        deserialize_with = "present"
+    )]
+    pub mode: Option<DecisionMode>,
 }
 
 /// One baseline publication.

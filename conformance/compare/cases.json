@@ -1,5 +1,5 @@
 {
- "$comment": "Point-keyed comparison fixtures for ADR-020. Each case gives scenarios, baseline point observations, an approved contract, the target reply ({observations, failures} or null for a failed invocation), and the expected result. The gated unit is the contract's `unit`; the plan is every declared (scenario_id, point) in scenario order, then point name. Revisions are not comparison inputs. `expected` holds `points` (outcomes in plan order), `unexpected` (invalid failures and extra, conflicting, duplicate or unusable observation records in their respective input orders), `unapplied` (rule ids not applied), and `warnings` (the reference projection's count for baseline-equal expectations and ambiguous selectors). Difference details are canonical JSON texts.",
+ "$comment": "Point-keyed comparison fixtures for ADR-020. Each case gives scenarios, baseline point observations, an approved contract, the target reply ({observations, failures} or null for a failed invocation), and the expected result. The gated unit is the contract's `unit`; the plan is every declared (scenario_id, point) in scenario order, then point name. Revisions are not comparison inputs. `expected` holds `points` (outcomes in plan order), `unexpected` (invalid failures and extra, conflicting, duplicate or unusable observation records in their respective input orders), `unapplied` (rule ids not applied), and `warnings` (the reference projection's count for baseline-equal expectations and ambiguous selectors). A status other than `mismatch` with `differences` accepts them (ADR-034). Difference details are canonical JSON texts.",
  "cases": [
   {
    "name": "strict values and opaque payloads",
@@ -341,7 +341,21 @@
       "outcomes": [
        {
         "category": "preserve",
-        "status": "match"
+        "status": "match",
+        "differences": [
+         {
+          "path": "after-call:$.result.error.native",
+          "kind": "error-kind",
+          "expected": "\"X\"",
+          "actual": "\"Y\""
+         },
+         {
+          "path": "after-call:$.result.error.message",
+          "kind": "message",
+          "expected": "\"before\"",
+          "actual": "\"after\""
+         }
+        ]
        }
       ]
      }
@@ -616,7 +630,15 @@
       "outcomes": [
        {
         "category": "preserve",
-        "status": "match"
+        "status": "match",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok",
+          "kind": "value",
+          "expected": "{\"$map\":[[\"a\",1],[\"b\",2]]}",
+          "actual": "{\"$map\":[[\"b\",2],[\"a\",1]]}"
+         }
+        ]
        }
       ]
      },
@@ -1190,7 +1212,15 @@
       "outcomes": [
        {
         "category": "preserve",
-        "status": "match"
+        "status": "match",
+        "differences": [
+         {
+          "path": "after-call:$.result.error.native",
+          "kind": "error-kind",
+          "expected": "\"Old\"",
+          "actual": "\"New\""
+         }
+        ]
        }
       ]
      },
@@ -2198,7 +2228,15 @@
         "category": "excluded",
         "rule_id": "id-created",
         "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "excluded"
+        "status": "excluded",
+        "differences": [
+         {
+          "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
+          "kind": "value",
+          "expected": "\"req-1\"",
+          "actual": "\"p-1\""
+         }
+        ]
        },
        {
         "category": "preserve",
@@ -2214,13 +2252,29 @@
         "category": "excluded",
         "rule_id": "id-rejected",
         "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "excluded"
+        "status": "excluded",
+        "differences": [
+         {
+          "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
+          "kind": "value",
+          "expected": "\"req-2\"",
+          "actual": "\"p-2\""
+         }
+        ]
        },
        {
         "category": "must-change",
         "rule_id": "status",
         "path": "rejected:$.result.ok{\"status\"}",
-        "status": "meets-new-expectation"
+        "status": "meets-new-expectation",
+        "differences": [
+         {
+          "path": "rejected:$.result.ok{\"status\"}",
+          "kind": "value",
+          "expected": "500",
+          "actual": "422"
+         }
+        ]
        },
        {
         "category": "preserve",
@@ -2236,7 +2290,15 @@
         "category": "excluded",
         "rule_id": "id-still",
         "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "excluded"
+        "status": "excluded",
+        "differences": [
+         {
+          "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
+          "kind": "value",
+          "expected": "\"req-3\"",
+          "actual": "\"p-3\""
+         }
+        ]
        },
        {
         "category": "preserve",
@@ -2944,7 +3006,15 @@
         "category": "excluded",
         "rule_id": "id-created",
         "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "excluded"
+        "status": "excluded",
+        "differences": [
+         {
+          "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}",
+          "kind": "value",
+          "expected": "\"req-1\"",
+          "actual": "\"p-1\""
+         }
+        ]
        },
        {
         "category": "preserve",
@@ -2960,7 +3030,15 @@
         "category": "excluded",
         "rule_id": "id-rejected",
         "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "excluded"
+        "status": "excluded",
+        "differences": [
+         {
+          "path": "rejected:$.result.ok{\"headers\"}{\"x-request-id\"}",
+          "kind": "value",
+          "expected": "\"req-2\"",
+          "actual": "\"p-2\""
+         }
+        ]
        },
        {
         "category": "must-change",
@@ -2982,7 +3060,15 @@
         "category": "excluded",
         "rule_id": "id-still",
         "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
-        "status": "excluded"
+        "status": "excluded",
+        "differences": [
+         {
+          "path": "still:$.result.ok{\"headers\"}{\"x-request-id\"}",
+          "kind": "value",
+          "expected": "\"req-3\"",
+          "actual": "\"p-3\""
+         }
+        ]
        },
        {
         "category": "preserve",
@@ -4135,7 +4221,21 @@
       "outcomes": [
        {
         "category": "preserve",
-        "status": "match"
+        "status": "match",
+        "differences": [
+         {
+          "path": "after-call:$.result.error.native",
+          "kind": "error-kind",
+          "expected": "\"ValueError\"",
+          "actual": "\"*textkit.pyErr\""
+         },
+         {
+          "path": "after-call:$.result.error.message",
+          "kind": "message",
+          "expected": "\"size must be positive\"",
+          "actual": "\"invalid size\""
+         }
+        ]
        }
       ]
      },
@@ -4278,6 +4378,223 @@
        {
         "category": "preserve",
         "status": "missing"
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [],
+    "warnings": 0
+   }
+  },
+  {
+   "name": "an accepted difference is listed whatever accepts it; an equal excluded location lists none",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "gone",
+          7
+         ],
+         [
+          "same",
+          1
+         ],
+         [
+          "order",
+          {
+           "$map": [
+            [
+             "a",
+             1
+            ],
+            [
+             "b",
+             2
+            ]
+           ]
+          }
+         ],
+         [
+          "rest",
+          {
+           "$map": [
+            [
+             "a",
+             1
+            ],
+            [
+             "b",
+             2
+            ]
+           ]
+          }
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
+    "revision": 1,
+    "compare": {
+     "key_order": false,
+     "messages": true
+    },
+    "rules": {
+     "gone": {
+      "category": "excluded",
+      "selector": {
+       "path": "after-call:$.result.ok{\"gone\"}"
+      }
+     },
+     "order": {
+      "category": "may-differ",
+      "selector": {
+       "path": "after-call:$.result.ok{\"order\"}"
+      }
+     },
+     "same": {
+      "category": "excluded",
+      "selector": {
+       "path": "after-call:$.result.ok{\"same\"}"
+      }
+     }
+    }
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "same",
+           1
+          ],
+          [
+           "order",
+           {
+            "$map": [
+             [
+              "b",
+              2
+             ],
+             [
+              "a",
+              1
+             ]
+            ]
+           }
+          ],
+          [
+           "rest",
+           {
+            "$map": [
+             [
+              "b",
+              2
+             ],
+             [
+              "a",
+              1
+             ]
+            ]
+           }
+          ]
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "excluded",
+        "rule_id": "gone",
+        "path": "after-call:$.result.ok{\"gone\"}",
+        "status": "excluded",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"gone\"}",
+          "kind": "missing",
+          "expected": "7"
+         }
+        ]
+       },
+       {
+        "category": "may-differ",
+        "rule_id": "order",
+        "path": "after-call:$.result.ok{\"order\"}",
+        "status": "match",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"order\"}",
+          "kind": "value",
+          "expected": "{\"$map\":[[\"a\",1],[\"b\",2]]}",
+          "actual": "{\"$map\":[[\"b\",2],[\"a\",1]]}"
+         }
+        ]
+       },
+       {
+        "category": "excluded",
+        "rule_id": "same",
+        "path": "after-call:$.result.ok{\"same\"}",
+        "status": "excluded"
+       },
+       {
+        "category": "preserve",
+        "status": "match",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"rest\"}",
+          "kind": "value",
+          "expected": "{\"$map\":[[\"a\",1],[\"b\",2]]}",
+          "actual": "{\"$map\":[[\"b\",2],[\"a\",1]]}"
+         }
+        ]
        }
       ]
      }

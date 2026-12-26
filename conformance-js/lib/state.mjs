@@ -9,6 +9,16 @@ const seqNumber = (value) => Number.isSafeInteger(value) && value >= 1;
 const proposal = (value) => isString(value) && /^p-[1-9][0-9]*(?![\s\S])/u.test(value);
 const signature = (value) => isString(value) && /^hmac-sha256:[0-9a-f]{64}(?![\s\S])/u.test(value);
 const isPathPart = (part) => part !== '' && part !== '..' && !/[\\:\u0000/]/u.test(part);
+const recoveryReasons = ['unknown-key', 'rollback', 'fork'];
+
+// The proposal actions that take effect under each decision mode without the user.
+const coveredActions = {
+  ask: [],
+  auto: ['set-contract'],
+  skip: ['re-record', 'remove-inputs', 'set-contract', 'set-policy'],
+};
+const isMode = (value) => isString(value) && own(coveredActions, value);
+const covers = (mode, action) => isMode(mode) && coveredActions[mode].includes(action);
 
 function session(record) {
   fields(record, ['schema', 'project_id', 'target', 'workspace'],
@@ -114,8 +124,13 @@ function log(record) {
       break;
     }
     case 'approve': case 'reject':
-      members(['proposal', 'proposal_digest']);
-      requireThat(proposal(record.proposal) && isDigest(record.proposal_digest), 'invalid decision');
+      members(['proposal', 'proposal_digest'], record.event === 'approve' ? ['mode'] : []);
+      requireThat(proposal(record.proposal) && isDigest(record.proposal_digest)
+        && (!own(record, 'mode') || (isMode(record.mode) && record.mode !== 'ask')), 'invalid decision');
+      break;
+    case 'mode':
+      members(['mode']);
+      requireThat(isMode(record.mode), 'invalid decision mode');
       break;
     case 'gate': {
       const commonProof = ['target_revision', 'plan_digest', 'observations_digest', 'report_digest'];
@@ -147,7 +162,7 @@ function log(record) {
     }
     case 'recover':
       members(['reason', 'replaces']);
-      requireThat(['unknown-key', 'rollback', 'fork'].includes(record.reason), 'invalid recovery reason');
+      requireThat(recoveryReasons.includes(record.reason), 'invalid recovery reason');
       if (record.replaces !== null) head(record.replaces);
       break;
     case 'snapshot':
@@ -168,12 +183,49 @@ function log(record) {
   }
 }
 
+// The `decisions` member of a gate report, a gate response or a unit's status.
+export function decisions(record) {
+  fields(record, ['mode', 'mode_changes', 'accepted', 'undecided'],
+    ['mode', 'mode_changes', 'recovered', 'accepted', 'undecided', 'differences']);
+  requireThat(Array.isArray(record.mode_changes), 'invalid mode changes');
+  for (const change of record.mode_changes) {
+    fields(change, ['at', 'mode']);
+    requireThat(timestamp(change.at) && isMode(change.mode), 'invalid mode change');
+  }
+  requireThat(record.mode === (record.mode_changes.at(-1)?.mode ?? 'ask'), 'the mode is not the one set last');
+  requireThat(!own(record, 'recovered') || recoveryReasons.includes(record.recovered), 'invalid recovery reason');
+  const entry = (item, required, optional = []) => {
+    const all = item.action === 're-record' ? required : [...required, 'changes'];
+    fields(item, all, [...all, ...optional]);
+    requireThat(proposal(item.proposal) && coveredActions.skip.includes(item.action) && isString(item.reason)
+      && (!own(item, 'changes') || (Array.isArray(item.changes)
+        && item.changes.every((line) => isString(line) && line.length > 0))), 'invalid listed proposal');
+  };
+  requireThat(Array.isArray(record.accepted) && Array.isArray(record.undecided), 'invalid proposal lists');
+  for (const item of record.accepted) {
+    entry(item, ['proposal', 'action', 'accepted_by', 'at', 'reason']);
+    requireThat(timestamp(item.at) && (item.accepted_by === 'user' || (covers(item.accepted_by, item.action)
+      && record.mode_changes.some(({ mode }) => mode === item.accepted_by))), 'invalid acceptance');
+  }
+  for (const item of record.undecided) entry(item, ['proposal', 'action', 'reason'], ['rejected_before']);
+  const listed = [...record.accepted, ...record.undecided].map((item) => item.proposal);
+  unique(listed, 'proposal listed twice');
+  for (const item of record.undecided.filter((undecided) => own(undecided, 'rejected_before'))) {
+    requireThat(proposal(item.rejected_before) && !listed.includes(item.rejected_before), 'invalid rejected proposal');
+  }
+  if (own(record, 'differences')) {
+    fields(record.differences, [], ['user', 'auto', 'skip', 'tool']);
+    requireThat(Object.values(record.differences).every(seqNumber), 'invalid difference count');
+  }
+}
+
 export function readState(format, text) {
   const record = plain(parse(text));
   switch (format) {
     case 'session': session(record); break;
     case 'head': head(record); break;
     case 'log': log(record); break;
+    case 'decisions': decisions(record); break;
     default: throw new TypeError('unknown state format');
   }
   return record;
@@ -197,6 +249,24 @@ function verifies(record, key) {
 function samePin(a, b) {
   if (a === null || b === null) return a === b;
   return a.seq === b.seq && a.digest === b.digest;
+}
+
+// The decision mode in force after these authenticated events, or null when an approval names a
+// mode that was not in force or does not cover its proposal.
+function modeAfter(events) {
+  let mode = 'ask';
+  const actions = new Map();
+  for (const event of events) {
+    if (event.event === 'mode') {
+      mode = event.mode;
+    } else if (event.event === 'propose') {
+      actions.set(event.id, event.action);
+    } else if (event.event === 'approve' && own(event, 'mode')
+      && (event.mode !== mode || !covers(mode, actions.get(event.proposal)))) {
+      return null;
+    }
+  }
+  return mode;
 }
 
 // The chain consists only of complete LF-terminated records. A partial tail is not committed.
@@ -224,7 +294,7 @@ export function readChain(text, key, pin) {
     digests.push(previous);
     cursor = end + 1;
   }
-  const untrusted = (recovery) => ({ trusted_from: null, recovery });
+  const untrusted = (recovery) => ({ trusted_from: null, recovery, mode: 'ask' });
   if (key === null) return untrusted('unknown-key');
 
   // A valid recover already covered by the pin can start an authenticated suffix.
@@ -251,5 +321,7 @@ export function readChain(text, key, pin) {
     if (pin.seq > events.length) return untrusted('rollback');
     if (digests[pin.seq - 1] !== pin.digest) return untrusted('fork');
   }
-  return { trusted_from: start + 1, recovery: recover?.reason ?? null };
+  const mode = modeAfter(events.slice(start));
+  if (mode === null) return { error: 'invalid_state_file' };
+  return { trusted_from: start + 1, recovery: recover?.reason ?? null, mode };
 }

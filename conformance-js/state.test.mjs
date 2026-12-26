@@ -43,6 +43,6 @@ test('complete noncanonical lines authenticate, but an unterminated tail does no
   const line = readState('log', vector.lines[0]);
   const pin = { seq: line.seq, digest: digestText(writeState(line)) };
   assert.deepEqual(readChain(`  ${vector.lines[0]}  \n${vector.lines[1]}`, key, pin),
-    { trusted_from: 1, recovery: null });
+    { trusted_from: 1, recovery: null, mode: 'ask' });
   assert.deepEqual(readChain(`${vector.lines[0]}\ninvalid\n`, key, pin), { error: 'invalid_state_file' });
 });

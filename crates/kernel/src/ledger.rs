@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{ApiError, ErrorCode, ToolOrigin, ToolProvenance};
+use ata_types::decisions::AcceptedBy;
 use ata_types::json::{serde_json::Value as Json, serde_json::json};
 use ata_types::state::{Action, Event, GateEvent, History, Proposal, ReproduceEvent, Session};
 
@@ -14,8 +15,17 @@ pub(super) struct ProposalState {
     seq: u64,
     trusted: bool,
     decided: Option<(bool, u64)>,
+    /// Who approved it, and when.
+    approval: Option<(AcceptedBy, String)>,
     consumed: bool,
     unauthenticated: bool,
+}
+
+/// An approved proposal of the trusted history.
+pub(super) struct Accepted<'a> {
+    pub(super) proposal: &'a Proposal,
+    pub(super) by: AcceptedBy,
+    pub(super) at: &'a str,
 }
 
 /// A unit's active trusted baseline as the signed log describes it, without reading a set.
@@ -216,6 +226,7 @@ impl Ledger {
                         seq: line.seq,
                         trusted,
                         decided: None,
+                        approval: None,
                         consumed: false,
                         unauthenticated: false,
                     });
@@ -274,6 +285,9 @@ impl Ledger {
                         ));
                     }
                     entry.decided = Some((approve, line.seq));
+                    if approve {
+                        entry.approval = Some((decision.mode.into(), decision.at.clone()));
+                    }
                     if approve && entry.proposal.action == Action::SetContract {
                         let unit = &entry.proposal.unit;
                         let prior = ledger.contracts.get(unit).map(|(d, _)| d.clone());
@@ -526,21 +540,97 @@ impl Ledger {
             .any(|revealed| revealed.root == root && revealed.seq > seq)
     }
 
-    /// Undecided current contract and policy proposals. An agent's work waits for these; it
-    /// never waits for a `re-record` or `remove-inputs` proposal.
-    pub(super) fn review_proposals(&self) -> impl Iterator<Item = &Proposal> {
+    /// Undecided current proposals, in log order. No work waits for one.
+    pub(super) fn undecided(&self) -> impl Iterator<Item = &Proposal> {
         self.proposals
             .iter()
             .filter(|entry| {
                 entry.trusted
                     && entry.decided.is_none()
-                    && matches!(
-                        entry.proposal.action,
-                        Action::SetContract | Action::SetPolicy
-                    )
                     && self.proposal_is_current(&entry.proposal)
             })
             .map(|entry| &entry.proposal)
+    }
+
+    /// Every approved proposal of `unit`, in the order of the approvals.
+    pub(super) fn accepted(&self, unit: &str) -> Vec<Accepted<'_>> {
+        let mut approved: Vec<_> = self
+            .proposals
+            .iter()
+            .filter(|entry| entry.proposal.unit == unit)
+            .filter_map(|entry| Some((entry.decided?.1, entry, entry.approval.as_ref()?)))
+            .collect();
+        approved.sort_unstable_by_key(|(seq, ..)| *seq);
+        approved
+            .into_iter()
+            .map(|(_, entry, (by, at))| Accepted {
+                proposal: &entry.proposal,
+                by: *by,
+                at,
+            })
+            .collect()
+    }
+
+    /// The proposals for `action` on `unit` that the user rejected, the last rejection first,
+    /// each with the sequence of the rejection.
+    pub(super) fn rejected(&self, unit: &str, action: Action) -> Vec<(u64, &Proposal)> {
+        let mut rejected: Vec<_> = self
+            .proposals
+            .iter()
+            .filter(|entry| entry.proposal.unit == unit && entry.proposal.action == action)
+            .filter_map(|entry| match entry.decided {
+                Some((false, seq)) => Some((seq, &entry.proposal)),
+                _ => None,
+            })
+            .collect();
+        rejected.sort_unstable_by_key(|(seq, _)| std::cmp::Reverse(*seq));
+        rejected
+    }
+
+    /// The proposals for `action` on `unit` that the user approved after the log line `since`.
+    pub(super) fn approved_by_user_since(
+        &self,
+        unit: &str,
+        action: Action,
+        since: u64,
+    ) -> impl Iterator<Item = &Proposal> {
+        self.proposals
+            .iter()
+            .filter(move |entry| {
+                entry.proposal.unit == unit
+                    && entry.proposal.action == action
+                    && entry.decided.is_some_and(|(_, seq)| seq > since)
+                    && matches!(entry.approval, Some((AcceptedBy::User, _)))
+            })
+            .map(|entry| &entry.proposal)
+    }
+
+    /// Whether a later proposal, neither rejected nor among `not_competing`, asks for the same
+    /// kind of change of the same state. Removals never compete.
+    pub(super) fn is_superseded(
+        &self,
+        proposal: &Proposal,
+        not_competing: &BTreeSet<String>,
+    ) -> bool {
+        let same_state = |other: &Proposal| {
+            other.unit == proposal.unit
+                && other.action == proposal.action
+                && other.prior_contract_digest == proposal.prior_contract_digest
+                && other.prior_policy_digest == proposal.prior_policy_digest
+                && other.replaces == proposal.replaces
+        };
+        proposal.action != Action::RemoveInputs
+            && self
+                .proposals
+                .iter()
+                .skip_while(|entry| entry.proposal.id != proposal.id)
+                .skip(1)
+                .any(|entry| {
+                    entry.trusted
+                        && !matches!(entry.decided, Some((false, _)))
+                        && !not_competing.contains(&entry.proposal.id)
+                        && same_state(&entry.proposal)
+                })
     }
 
     /// Whether the log still holds the state `proposal` was made for. For a removal,
@@ -636,8 +726,9 @@ impl ProposalState {
         self.seq
     }
 
-    pub(super) fn is_decided(&self) -> bool {
-        self.decided.is_some()
+    /// Sequence of the decision, if there is one.
+    pub(super) fn decided_at(&self) -> Option<u64> {
+        self.decided.map(|(_, seq)| seq)
     }
 
     /// Whether an approval allows one more publication over `active`.

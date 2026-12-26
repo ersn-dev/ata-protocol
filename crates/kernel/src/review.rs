@@ -206,6 +206,7 @@ impl Kernel {
         if prior.is_none() {
             review.push(format!("full document: {}", candidate.to_canonical()));
         }
+        review.extend(self.accepted_without_user(ctx, proposal)?);
         Ok(review)
     }
 
@@ -232,7 +233,13 @@ impl Kernel {
             format!("new policy: {}", staged_object(proposal)),
             format!("proposal: {}", proposal.digest()),
         ];
-        let old_hidden = prior.as_ref().map_or(0, |p| p.hidden_count);
+        let tool_hidden = ctx
+            .unit(&proposal.unit)
+            .ok()
+            .and_then(|unit| self.target.default_policy(&unit.source)?.hidden_count);
+        let old_hidden = prior
+            .as_ref()
+            .map_or(tool_hidden.unwrap_or(0), |p| p.hidden_count);
         review.push(format!(
             "hidden_count: {} -> {}",
             old_hidden, candidate.hidden_count
@@ -378,6 +385,7 @@ impl Kernel {
         if prior.is_none() {
             review.push(format!("full document: {}", candidate.to_canonical()));
         }
+        review.extend(self.accepted_without_user(ctx, proposal)?);
         Ok(review)
     }
 
@@ -437,6 +445,13 @@ impl Kernel {
             let inputs = scenario_ids(&active.set);
             (Some(active.set), inputs, active.revealed)
         } else {
+            for id in ctx.untrusted_removals(&proposal.unit) {
+                if !candidate.scenarios.iter().any(|s| s.scenario_id == *id) {
+                    review.push(format!(
+                        "lost: input {id}, removed in unauthenticated history (not trusted), would not be compared"
+                    ));
+                }
+            }
             let Some(address) = ctx.ledger.untrusted_record(&proposal.unit) else {
                 review.push("former baseline: unavailable".into());
                 return Ok(review);

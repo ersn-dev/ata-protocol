@@ -1,37 +1,40 @@
-//! Agent channel: projections of proposals, gates and comparisons, review guards, and
-//! sanitized errors.
+//! Agent channel: projections of proposals, gates and comparisons, and sanitized
+//! errors.
 
 use crate::*;
 
 #[test]
-fn agent_projection_only_marks_current_authenticated_proposals_for_review() {
+fn agent_projection_lists_only_current_authenticated_proposals_as_undecided() {
     let mut h = Harness::new();
     h.record();
-    assert!(!h.agent_status().review);
+    let waiting = |h: &mut Harness| -> Vec<Action> {
+        let undecided = h.agent_status().decisions.undecided;
+        undecided.iter().map(|entry| entry.action).collect()
+    };
+    assert_eq!(waiting(&mut h), []);
 
     let rejected = h.propose_contract(&contract(1, status_rules(421))).unwrap();
-    assert!(h.agent_status().review);
+    assert_eq!(waiting(&mut h), [Action::SetContract]);
     h.decide(&rejected, false);
-    assert!(!h.agent_status().review);
+    assert_eq!(waiting(&mut h), []);
 
     let accepted = h.propose_contract(&contract(1, status_rules(422))).unwrap();
     h.propose_contract(&contract(1, status_rules(423))).unwrap();
     h.approve(&accepted);
-    assert!(!h.agent_status().review, "sibling contract is stale");
+    assert_eq!(waiting(&mut h), [], "sibling contract is stale");
 
-    // A staged replacement waits for the user, but the agent does not wait for it.
+    // A staged replacement waits for the user, but the agent waits for no proposal.
     h.original_revision.set(2);
     assert_eq!(h.record().pending.len(), 1);
-    let status = h.agent_status();
-    assert!(!status.review && !status.requires_human, "{status:?}");
-    assert_eq!(status.pending_proposal, None);
+    assert_eq!(waiting(&mut h), [Action::ReRecord]);
+    assert!(!h.agent_status().requires_human);
     h.original_revision.set(1);
 
     h.propose_contract(&contract(2, status_rules(424))).unwrap();
-    assert!(h.agent_status().review);
-    // Losing local enrollment leaves the same undecided proposal unauthenticated.
+    assert_eq!(waiting(&mut h), [Action::ReRecord, Action::SetContract]);
+    // Losing local enrollment leaves the same undecided proposals unauthenticated.
     h.store.0.borrow_mut().key_unavailable = true;
-    assert!(!h.agent_status().review);
+    assert_eq!(waiting(&mut h), []);
 }
 
 #[test]
@@ -151,7 +154,7 @@ fn agent_projection_preserves_error_codes_without_disclosing_side_or_object_deta
 }
 
 #[test]
-fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_decisions() {
+fn agent_kernel_api_works_with_waiting_proposals_sanitizes_errors_and_refuses_decisions() {
     let mut h = Harness::new();
     let baseline = h.record().recorded.remove(0).baseline_digest;
     let id = h.propose_contract(&contract(1, json!({}))).unwrap();
@@ -204,38 +207,31 @@ fn agent_kernel_api_enforces_review_guards_and_sanitizes_errors_while_refusing_d
     );
     assert_eq!(agent.recover().unwrap_err().code, ErrorCode::InvalidRequest);
 
-    // During pending review, AgentKernelApi work methods enforce ReviewRequired.
-    assert_eq!(
-        agent.agent_discover().unwrap_err().code,
-        ErrorCode::ReviewRequired
-    );
     assert_eq!(
         agent
-            .agent_record(RecordRequest { units: None })
+            .set_mode(SetModeRequest {
+                mode: ata_types::decisions::DecisionMode::Skip
+            })
             .unwrap_err()
             .code,
-        ErrorCode::ReviewRequired
-    );
-    assert_eq!(
-        agent.agent_files(request()).unwrap_err().code,
-        ErrorCode::ReviewRequired
-    );
-    assert_eq!(
-        agent.agent_gate(request()).unwrap_err().code,
-        ErrorCode::ReviewRequired
+        ErrorCode::InvalidRequest
     );
 
-    // AgentKernelApi::agent_propose_contract and agent_status remain available in review without leaking digests.
+    // A waiting proposal stops no work.
+    agent.agent_discover().unwrap();
+    agent.agent_record(RecordRequest { units: None }).unwrap();
+    agent.agent_files(request()).unwrap();
+    assert!(agent.agent_gate(request()).unwrap().passed);
     let summary = agent
         .agent_propose_contract(ProposeContractRequest {
             unit: UNIT.into(),
             contract: contract(1, json!({})),
-            reason: "agent proposal in review".into(),
+            reason: "a second proposal".into(),
         })
         .unwrap();
-    assert_eq!(summary.action, Action::SetContract);
+    assert_eq!((summary.action, summary.mode), (Action::SetContract, None));
     let statuses = agent.agent_status(StatusRequest { unit: None }).unwrap();
-    assert!(statuses[0].review);
+    assert_eq!(statuses[0].decisions.undecided.len(), 2);
 
     // Approve via the user channel, then verify sanitized errors and redacted gate responses.
     h.approve(&id);

@@ -80,7 +80,7 @@ impl Tool {
                 object(json!({}), &[], dynamic_project),
             ),
             Self::Record => (
-                "Record the named units, or all discovered units if omitted. Units in `without_inputs` need `ata_add_inputs`, or after a recovery inputs in their pool file.",
+                "Record the named units, or all discovered units if omitted. Units in `without_inputs` need `ata_add_inputs`, or after a recovery inputs in their pool file. A changed original becomes a proposal (`pending`) for the user to decide at the end; keep working.",
                 object(
                     json!({"units":{"type":"array", "items":string()}}),
                     &[],
@@ -104,7 +104,7 @@ impl Tool {
                 ),
             ),
             Self::ProposeRemoval => (
-                "Ask the user to remove recorded inputs. They count until the user approves; keep working.",
+                "Propose to remove recorded inputs. They count until the proposal is approved, at once (`in_effect`) only under a decision mode that covers it. Never wait for the user; keep working.",
                 object(
                     json!({
                         "unit":string(),
@@ -128,7 +128,7 @@ impl Tool {
                 unit(),
             ),
             Self::ProposeContract => (
-                "Submit a candidate migration contract for user review (set-contract).",
+                "Propose a migration contract (set-contract). It has an effect only when approved, at once (`in_effect`) under a decision mode that covers it. Never wait: keep working; the user decides at the end.",
                 object(
                     json!({
                         "unit":string(),
@@ -139,9 +139,12 @@ impl Tool {
                     dynamic_project,
                 ),
             ),
-            Self::Gate => ("Run the verification gate and record its outcome.", unit()),
+            Self::Gate => (
+                "Run the verification gate and record its outcome. A waiting proposal does not stop it; `summary` and `decisions` say what was accepted and what waits.",
+                unit(),
+            ),
             Self::Status => (
-                "Show the migration status and its reasons for one or all units.",
+                "Show the migration status, its reasons, and who accepted what (`decisions`) for one or all units.",
                 object(json!({"unit":string()}), &[], dynamic_project),
             ),
             Self::Confidence => (
@@ -243,7 +246,7 @@ fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<
         Request::Record(request) => response::agent_record(&api.agent_record(request)?),
         Request::AddInputs(request) => response::agent_add_inputs(&api.agent_add_inputs(request)?),
         Request::ProposeRemoval(request) => {
-            response::agent_propose_removal(&api.agent_propose_removal(request)?)
+            response::agent_propose(&api.agent_propose_removal(request)?)
         }
         Request::Files(request) => response::files(&api.agent_files(request)?),
         Request::Compare(request) => {
@@ -251,7 +254,7 @@ fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<
         }
         Request::Context(_) => unreachable!("context requires runtime envelope composition"),
         Request::ProposeContract(request) => {
-            response::agent_propose_contract(&api.agent_propose_contract(request)?)
+            response::agent_propose(&api.agent_propose_contract(request)?)
         }
         Request::Gate(request) => response::agent_gate(&api.agent_gate(request)?),
         Request::Status(request) => response::agent_status(&api.agent_status(request)?),
@@ -405,8 +408,12 @@ mod tests {
 
         fn agent_record(&mut self, _: RecordRequest) -> Result<AgentRecordResponse, ApiError> {
             Ok(AgentRecordResponse {
-                recorded: vec!["u".into()],
+                recorded: vec![ata_types::api::AgentRecordedUnit {
+                    unit: "u".into(),
+                    proposal: None,
+                }],
                 pending: vec![AgentPendingUnit {
+                    rejected_before: None,
                     unit: "u".into(),
                     proposal: "p-1".into(),
                     reason: "the original changed; restore it".into(),
@@ -437,8 +444,10 @@ mod tests {
         ) -> Result<AgentProposalSummary, ApiError> {
             assert_eq!(request.scenario_ids, ["sha256:a"]);
             Ok(AgentProposalSummary {
+                rejected_before: None,
                 id: "p-3".into(),
                 action: Action::RemoveInputs,
+                mode: None,
             })
         }
 
@@ -464,8 +473,10 @@ mod tests {
             _: ProposeContractRequest,
         ) -> Result<AgentProposalSummary, ApiError> {
             Ok(AgentProposalSummary {
+                rejected_before: None,
                 id: "p-2".into(),
                 action: Action::SetContract,
+                mode: None,
             })
         }
 
@@ -475,6 +486,8 @@ mod tests {
                 reasons: Vec::new(),
                 requires_human: false,
                 next_command: None,
+                decisions: Default::default(),
+                hidden_not_counted: true,
             })
         }
 
@@ -483,11 +496,10 @@ mod tests {
                 unit: "u".into(),
                 source: "src".into(),
                 status: UnitStatus::Recorded,
-                reasons: vec!["pending proposal p-1 awaits user decision".into()],
-                review: true,
-                pending_proposal: Some("p-1".into()),
+                reasons: vec!["insufficient unspent sealed scenarios".into()],
+                decisions: Default::default(),
                 requires_human: true,
-                next_command: Some("ata decide p-1 --approve".into()),
+                next_command: Some("ata seal u".into()),
                 last_gate: Some(false),
             }])
         }
@@ -553,6 +565,7 @@ mod tests {
     #[test]
     fn execute_dispatches_redacted_responses_and_pre_sanitized_errors() {
         let mut api = FakeAgentKernel;
+        let ask = json!({"mode": "ask", "mode_changes": [], "accepted": [], "undecided": []});
         assert_eq!(
             execute(&mut api, Request::Record(RecordRequest { units: None })).unwrap(),
             json!({
@@ -568,7 +581,11 @@ mod tests {
         );
         assert_eq!(
             execute(&mut api, Request::Gate(UnitRequest { unit: "u".into() })).unwrap(),
-            json!({"passed": true})
+            json!({
+                "passed": true,
+                "summary": "Passed. Hidden results are not counted here.",
+                "decisions": ask,
+            })
         );
         assert_eq!(
             execute(&mut api, Request::Status(StatusRequest { unit: None })).unwrap(),
@@ -577,11 +594,10 @@ mod tests {
                     "unit": "u",
                     "source": "src",
                     "status": "recorded",
-                    "phase": "review",
-                    "reasons": ["pending proposal p-1 awaits user decision"],
-                    "pending_proposal": "p-1",
+                    "decisions": ask,
+                    "reasons": ["insufficient unspent sealed scenarios"],
                     "requires_human": true,
-                    "next_command": "ata decide p-1 --approve",
+                    "next_command": "ata seal u",
                     "last_gate": false,
                 }]
             })
@@ -626,7 +642,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             execute(&mut api, removal).unwrap(),
-            json!({"proposal": {"id": "p-3", "action": "remove-inputs"}})
+            json!({"proposal": {"id": "p-3", "action": "remove-inputs"}, "in_effect": false})
         );
 
         let Err(err) = request(

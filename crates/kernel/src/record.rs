@@ -57,9 +57,8 @@ impl Kernel {
                 .collect(),
             Some(requested) => self.select_units(&ctx, requested)?,
         };
-        self.require_agent_work(&ctx, |pending| units.iter().any(|unit| unit.id == pending))?;
         for unit in &units {
-            self.complete_removal(&mut ctx, &unit.id)?;
+            self.finish_interrupted(&mut ctx, &unit.id)?;
         }
         let recordings = units
             .iter()
@@ -86,13 +85,28 @@ impl Kernel {
                         unit: unit.id,
                         baseline_digest: entry.baseline_digest.clone(),
                         added,
+                        proposal: entry.approval.clone(),
                     });
                     entries.push(entry);
                     objects.extend(object);
                 }
                 Recorded::Stage(replacement) => {
-                    let pending = self.stage_replacement(&mut ctx, unit.id, replacement)?;
-                    response.pending.push(pending);
+                    let mut pending = self.stage_replacement(&mut ctx, unit.id, replacement)?;
+                    let staged = ctx.ledger.proposal(&pending.proposal)?.proposal().clone();
+                    let answer = self.accept_new(&mut ctx, staged)?;
+                    if answer.decision.is_none() {
+                        pending.rejected_before = answer.rejected_before;
+                        response.pending.push(pending);
+                        continue;
+                    }
+                    let staged = answer.proposal;
+                    response.recorded.push(RecordedUnit {
+                        unit: pending.unit.clone(),
+                        baseline_digest: pending.candidate_digest.clone(),
+                        added: None,
+                        proposal: Some(staged.id.clone()),
+                    });
+                    entries.push(approved_entry(pending.unit, unit.source, &staged));
                 }
             }
         }
@@ -113,7 +127,7 @@ impl Kernel {
             .unzip();
         let units = self.select_units(&ctx, ids)?;
         for unit in &units {
-            self.complete_removal(&mut ctx, &unit.id)?;
+            self.finish_interrupted(&mut ctx, &unit.id)?;
         }
         let mut response = AddInputsResponse { units: Vec::new() };
         let mut entries = Vec::new();
@@ -138,7 +152,7 @@ impl Kernel {
         ctx.require_trusted()?;
         let discovered = ctx.unit(&request.unit)?;
         self.require_supported(&ctx.session, &discovered)?;
-        self.complete_removal(&mut ctx, &request.unit)?;
+        self.finish_interrupted(&mut ctx, &request.unit)?;
         let baseline = ctx.baseline(&request.unit)?;
         let ids: BTreeSet<String> = request.scenario_ids.into_iter().collect();
         if ids.is_empty() {
@@ -182,7 +196,7 @@ impl Kernel {
         };
         ctx.tx
             .commit(Event::Propose(proposal.clone()), Vec::new())?;
-        Ok(ProposeResponse { proposal })
+        self.accept_new(&mut ctx, proposal)
     }
 
     /// Publish the unit's approved removal that has no `record` event yet. `decide` appends
@@ -228,17 +242,43 @@ impl Kernel {
         Ok(inputs)
     }
 
-    /// Whether the unit's pool holds inputs that make its active baseline stale.
-    pub(super) fn has_unrecorded_inputs(
+    /// Why inputs of the unit's pool make its active baseline stale; `None` when none do.
+    pub(super) fn unrecorded_inputs(
         &mut self,
         ctx: &Context,
         baseline: &Baseline,
-    ) -> Result<bool, ApiError> {
+    ) -> Result<Option<String>, ApiError> {
         let unit = &baseline.set.unit;
         let (contract, _, _) = ctx.active_contract(unit, None, Vec::new())?;
-        Ok(!self
-            .new_pool_inputs(unit, &contract, Some(baseline))?
-            .is_empty())
+        let inputs = self.new_pool_inputs(unit, &contract, Some(baseline))?;
+        if inputs.is_empty() {
+            return Ok(None);
+        }
+        let undecided = ctx.undecided_requirements(unit)?;
+        let waits_for = inputs
+            .iter()
+            .map(|input| undecided.get(&input.scenario_id).copied())
+            .collect::<Option<Vec<_>>>();
+        Ok(Some(match waits_for.as_deref() {
+            Some([proposal, ..]) => format!(
+                "stale baseline: contract proposal {proposal}, which nobody has decided, declares an input of the scenario pool a new requirement"
+            ),
+            _ => UNRECORDED_INPUTS.into(),
+        }))
+    }
+
+    /// `new_pool_inputs` without those that an undecided contract declares new requirements.
+    fn recordable_pool_inputs(
+        &mut self,
+        ctx: &Context,
+        unit: &str,
+        contract: &Contract,
+        baseline: Option<&Baseline>,
+    ) -> Result<Vec<Scenario>, ApiError> {
+        let mut inputs = self.new_pool_inputs(unit, contract, baseline)?;
+        let undecided = ctx.undecided_requirements(unit)?;
+        inputs.retain(|input| !undecided.contains_key(&input.scenario_id));
+        Ok(inputs)
     }
 
     /// The supported units with these distinct ids, in request order.
@@ -322,6 +362,7 @@ impl Kernel {
             proposal,
             candidate_digest,
             reason: format!("{}; {}", replacement.reason, replacement.advice),
+            rejected_before: None,
         })
     }
 
@@ -332,14 +373,7 @@ impl Kernel {
     ) -> Result<Recorded, ApiError> {
         if let Some(approved) = self.approved_candidate(ctx, unit)? {
             return Ok(Recorded::Publish {
-                entry: RecordEntry {
-                    unit: unit.id.clone(),
-                    source: Some(unit.source.clone()),
-                    baseline_digest: staged_object(approved).to_owned(),
-                    approval: Some(approved.id.clone()),
-                    extends: None,
-                    added: None,
-                },
+                entry: approved_entry(unit.id.clone(), unit.source.clone(), approved),
                 object: None,
                 added: None,
             });
@@ -357,19 +391,32 @@ impl Kernel {
             return Ok(Recorded::Stage(replacement));
         }
         let active = ctx.active_baseline(&unit.id)?;
-        let new = self.new_pool_inputs(&unit.id, &contract, active.as_ref())?;
+        let new = self.recordable_pool_inputs(ctx, &unit.id, &contract, active.as_ref())?;
         let new = canonical_pool(unit, new)?;
-        refuse_requirements(ctx, unit, &new, &contract)?;
         let Some(active) = active else {
             if new.is_empty() {
                 return Ok(Recorded::WithoutInputs);
             }
             let set = self.record_new(unit, new, &contract)?.set;
             return Ok(if ctx.history.recovery.is_some() {
+                let mut known: BTreeSet<String> = ctx
+                    .untrusted_removals(&unit.id)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                if let Some(address) = ctx.ledger.untrusted_record(&unit.id)
+                    && let Some(former) = readable(ctx.baseline_set(address))?
+                {
+                    known.extend(scenario_ids(&former.scenarios));
+                }
                 Recorded::Stage(Replacement {
+                    reason: with_dropped(
+                        "first baseline publication in this unit after recovery".into(),
+                        &known,
+                        &set,
+                    ),
                     candidate: set,
                     replaces: None,
-                    reason: "first baseline publication in this unit after recovery".into(),
                     advice: "it needs the user's approval",
                 })
             } else {
@@ -391,9 +438,13 @@ impl Kernel {
             let second = self.run_unchanged(unit, scenarios, &named)?;
             self.require_stable(unit, &first.set, &second.set, &contract, &named)?;
             return Ok(Recorded::Stage(Replacement {
+                reason: with_dropped(
+                    changes.join("; "),
+                    &scenario_ids(&active.effective().scenarios),
+                    &first.set,
+                ),
                 candidate: first.set,
                 replaces: Some(active.seq),
-                reason: changes.join("; "),
                 advice: "restoring the original settles this without a decision, and until the user approves the change the recorded baseline stays in force",
             }));
         }
@@ -428,10 +479,18 @@ impl Kernel {
             .flat_map(|approved| approved.scenario_ids.iter().flatten())
             .collect();
         let set_known = remains.set.is_some();
+        let revealed = remains.revealed.iter().map(|e| &e.scenario.scenario_id);
+        let known: BTreeSet<String> = remains
+            .inputs
+            .iter()
+            .chain(revealed)
+            .filter(|id| !removing.contains(id))
+            .cloned()
+            .collect();
         let former = remains.set.clone().or(remains.root_set);
         let mut scenarios = remains.set.map_or_else(Vec::new, |set| set.scenarios);
         scenarios.retain(|scenario| !removing.contains(&&scenario.scenario_id));
-        let mut new = self.new_pool_inputs(&unit.id, contract, None)?;
+        let mut new = self.recordable_pool_inputs(ctx, &unit.id, contract, None)?;
         new.retain(|input| {
             let id = &input.scenario_id;
             !removing.contains(&id)
@@ -443,7 +502,6 @@ impl Kernel {
                     .any(|entry| entry.scenario.scenario_id == *id)
         });
         let mut new = canonical_pool(unit, new)?;
-        refuse_requirements(ctx, unit, &new, contract)?;
         // Without the set, any pool input can be a recorded one, and so a hidden one.
         let named = if set_known {
             scenario_ids(&new)
@@ -477,9 +535,9 @@ impl Kernel {
             reason.push_str(change);
         }
         Ok(Replacement {
+            reason: with_dropped(reason, &known, &first.set),
             candidate: first.set,
             replaces: Some(remains.seq),
-            reason,
             advice: if changes.is_empty() {
                 "restoring the lost files settles this without a decision, and until then or until the user approves the replacement no gate can pass"
             } else {
@@ -529,7 +587,9 @@ impl Kernel {
             )));
         }
         if active.is_none() {
-            let pool_is_empty = self.new_pool_inputs(&unit.id, &contract, None)?.is_empty();
+            let pool_is_empty = self
+                .recordable_pool_inputs(ctx, &unit.id, &contract, None)?
+                .is_empty();
             if ctx.history.recovery.is_some() {
                 return Err(refuse(if pool_is_empty {
                     "the first baseline after a recovery is recorded from the scenario pool, which has no inputs; put them in the pool file, then run `record`, which asks the user for approval"
@@ -772,6 +832,32 @@ impl Kernel {
     }
 }
 
+/// `reason` with the number of `known` inputs that `candidate` lacks, if any. It names none,
+/// since an agent reads it.
+fn with_dropped(mut reason: String, known: &BTreeSet<String>, candidate: &BaselineSet) -> String {
+    match known
+        .difference(&scenario_ids(&candidate.scenarios))
+        .count()
+    {
+        0 => {}
+        1 => reason.push_str("; 1 known input would no longer be compared"),
+        n => reason.push_str(&format!("; {n} known inputs would no longer be compared")),
+    }
+    reason
+}
+
+/// Publish the candidate of an approved replacement.
+fn approved_entry(unit: String, source: String, approved: &Proposal) -> RecordEntry {
+    RecordEntry {
+        unit,
+        source: Some(source),
+        baseline_digest: staged_object(approved).to_owned(),
+        approval: Some(approved.id.clone()),
+        extends: None,
+        added: None,
+    }
+}
+
 fn publication(set: &BaselineSet, approval: Option<String>) -> (RecordEntry, StagedObject) {
     let object = staged(set);
     let entry = RecordEntry {
@@ -877,7 +963,7 @@ fn refuse_requirements(
             return Err(refusal(
                 &unit.id,
                 format!(
-                    "input {id} is a new requirement in contract proposal {proposal}, which the user has not decided"
+                    "input {id} is a new requirement in contract proposal {proposal}, which nobody has decided"
                 ),
             ));
         }

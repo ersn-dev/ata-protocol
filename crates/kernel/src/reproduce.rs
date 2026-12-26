@@ -20,7 +20,6 @@ use crate::plan::{
     baseline_plan, build_baseline, combined_plan, combined_scenarios, sealed_entries_plan,
     stamp_baseline_kinds, validate_contract_for_unit,
 };
-use crate::record::UNRECORDED_INPUTS;
 use crate::{
     Kernel, count_errors_checked_by_kind_only, error, side_failure, unauthenticated_history,
     unknown,
@@ -82,7 +81,7 @@ impl Kernel {
                 "fingerprints object digest does not match fingerprints_digest",
             ));
         }
-        self.complete_removal(&mut ctx, &unit)?;
+        self.finish_interrupted(&mut ctx, &unit)?;
         let baseline = ctx.baseline(&unit)?;
         let b0 = &baseline.set;
         if let Some(baseline_source) = &b0.source
@@ -111,11 +110,8 @@ impl Kernel {
             ));
         }
         // A separate gate cannot read the pool; it relies on this event.
-        if !self
-            .new_pool_inputs(&unit, &contract, Some(&baseline))?
-            .is_empty()
-        {
-            return Err(error(ErrorCode::InvalidRequest, UNRECORDED_INPUTS));
+        if let Some(reason) = self.unrecorded_inputs(&ctx, &baseline)? {
+            return Err(error(ErrorCode::InvalidRequest, reason));
         }
         let mut records = None;
         self.reproduce_baseline(&discovered, &baseline, &contract, &mut records)
@@ -305,6 +301,8 @@ impl Kernel {
         if let Some(baseline) = &baseline {
             stamp_baseline_kinds(&mut report, &baseline.revealed);
         }
+        self.contract_acceptance(ctx, discovered)?
+            .stamp(&mut report);
         let errors_checked_by_kind_only = count_errors_checked_by_kind_only(
             &report,
             effective.as_ref(),

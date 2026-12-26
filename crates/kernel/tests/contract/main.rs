@@ -7,6 +7,7 @@
 //! behavior it exercises.
 
 mod agent;
+mod decisions;
 mod gate;
 mod ledger;
 mod plan;

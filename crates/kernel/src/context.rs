@@ -126,6 +126,38 @@ impl Context {
         Ok(())
     }
 
+    /// Show the state as it was before the log line `seq`, for the review of a decided proposal.
+    pub(super) fn rewind(&mut self, seq: u64) -> Result<(), ApiError> {
+        self.history.events.retain(|line| line.seq < seq);
+        self.ledger = Ledger::read(&self.history)?;
+        Ok(())
+    }
+
+    /// Inputs that the unauthenticated history removed from `unit`; diagnostic only.
+    pub(super) fn untrusted_removals(&self, unit: &str) -> BTreeSet<&String> {
+        let untrusted = || {
+            let events = self.history.events.iter();
+            events
+                .filter(|line| !self.history.trusts(line.seq))
+                .map(|line| &line.event)
+        };
+        let approved: BTreeSet<&str> = untrusted()
+            .filter_map(|event| match event {
+                Event::Approve(decision) => Some(decision.proposal.as_str()),
+                _ => None,
+            })
+            .collect();
+        untrusted()
+            .filter_map(|event| match event {
+                Event::Propose(p) if p.unit == unit && approved.contains(p.id.as_str()) => {
+                    p.scenario_ids.as_ref()
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
     pub(super) fn require_trusted(&self) -> Result<(), ApiError> {
         self.history
             .trusted_from
@@ -409,7 +441,7 @@ impl Context {
         unit: &str,
     ) -> Result<BTreeMap<String, &str>, ApiError> {
         let mut requirements = BTreeMap::new();
-        for proposal in self.ledger.review_proposals() {
+        for proposal in self.ledger.undecided() {
             if proposal.unit == unit && proposal.action == Action::SetContract {
                 let contract = self.contract_object(staged_object(proposal))?;
                 for scenario in contract.scenarios {

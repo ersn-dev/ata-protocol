@@ -25,7 +25,6 @@ use crate::plan::{
     combined_plan, combined_scenarios, sealed_entries_plan, stamp_baseline_kinds,
     validate_contract_for_unit,
 };
-use crate::record::UNRECORDED_INPUTS;
 use crate::{EVIDENCE_SCHEMA, Kernel, side_failure};
 
 use attempt::build_arm_plans;
@@ -208,11 +207,11 @@ impl Kernel {
                     attempt.checks.bindings = "fail";
                     return attempt.reason("stale original revision");
                 }
-                match self.new_pool_inputs(unit, &contract, Some(baseline)) {
-                    Ok(new) if new.is_empty() => attempt.checks.bindings = "pass",
-                    Ok(_) => {
+                match self.unrecorded_inputs(ctx, baseline) {
+                    Ok(None) => attempt.checks.bindings = "pass",
+                    Ok(Some(reason)) => {
                         attempt.checks.bindings = "fail";
-                        return attempt.reason(UNRECORDED_INPUTS);
+                        return attempt.reason(reason);
                     }
                     Err(err) => {
                         attempt.checks.bindings = "fail";

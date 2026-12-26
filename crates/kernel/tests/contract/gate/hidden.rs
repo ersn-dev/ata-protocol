@@ -10,6 +10,14 @@ fn approve_policy(h: &mut Harness, revision: u64, hidden: u64) {
     h.approve(&proposal);
 }
 
+/// A recorded unit whose random draws differ from those of any other `seed`.
+fn recorded(seed: u64) -> Harness {
+    let mut h = Harness::new();
+    h.store.0.borrow_mut().rng_counter = seed * 1000;
+    h.record();
+    h
+}
+
 fn hidden_ids(bundle: &serde_json::Value) -> Vec<String> {
     bundle["hidden_ids"]
         .as_array()
@@ -90,12 +98,10 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
 
     // 3. hidden = 1 of 2: single target.run with all scenarios in original order,
     //    multi-point scenario kept in one arm, commitment computed before prepare, random sampling.
-    //    Each approved policy revision draws a fresh partition.
-    let mut revision = 3;
     let mut seen_hidden = std::collections::BTreeSet::new();
-    for _ in 0..8 {
-        approve_policy(&mut h, revision, 1);
-        revision += 1;
+    for seed in 0..8 {
+        let mut h = recorded(seed);
+        approve_policy(&mut h, 1, 1);
         h.run_calls.borrow_mut().clear();
         let gate = h.gate();
         assert!(gate.event.passed, "{:?}", gate.event.reasons);
@@ -142,11 +148,11 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     assert_eq!(
         seen_hidden.len(),
         2,
-        "random_bytes should sample both scenarios over policy revisions"
+        "either scenario can be the hidden one"
     );
 
     // 4. hidden == n (2 of 2): passes with empty visible points and empty public observations.
-    approve_policy(&mut h, revision, 2);
+    approve_policy(&mut h, 3, 2);
     let gate_all = h.gate();
     assert!(gate_all.event.passed, "{:?}", gate_all.event.reasons);
     assert!(gate_all.comparison.as_ref().unwrap().points.is_empty());
@@ -162,10 +168,11 @@ fn hidden_partitioning_uniformity_multipoint_all_and_unsatisfiable() {
     assert_eq!(all_report["arms"][1]["counts"]["match"], 4);
 
     // 5. Uniform sampling k=2 from n=4 recorded inputs.
-    let calc = crate::support::Calc::new(&[1, 2, 3, 4]);
     let mut subsets = std::collections::BTreeSet::new();
-    for revision in 1..=8 {
-        calc.policy(revision, json!({"hidden_count": 2}));
+    for seed in 0..8 {
+        let calc = crate::support::Calc::new(&[1, 2, 3, 4]);
+        calc.store.0.borrow_mut().rng_counter = seed * 1000;
+        calc.policy(1, json!({"hidden_count": 2}));
         let gate = calc.gate();
         assert!(gate.passed, "{:?}", gate.reasons);
         let visible = calc.agent_sees();
@@ -363,13 +370,11 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
             bundle["full_report"]["arms"][1]["unapplied"],
             json!([rule_id])
         );
-        assert_zero_hidden_leak(
-            &mut h,
-            &baseline_digest,
-            Some(&contract_digest),
-            &gate,
-            &[rule_id],
-        );
+        // The public report names the rule as part of the contract, not as unapplied.
+        let mut undisclosed = report_json.clone();
+        undisclosed.as_object_mut().unwrap().remove("decisions");
+        assert!(!undisclosed.to_string().contains(rule_id), "{undisclosed}");
+        assert_zero_hidden_leak(&mut h, &baseline_digest, Some(&contract_digest), &gate, &[]);
     }
 }
 
@@ -403,11 +408,10 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
 
     // 2. Wildcard rule (scenario omitted) targeting pong:$.result.ok{"status"} must NOT leak
     //    into visible warnings or unapplied when single_id() is hidden.
-    {
-        let mut h = Harness::new();
-        h.record();
-        let p = h.propose_policy(&policy_doc(1, 1, json!({}))).unwrap();
-        h.approve(&p);
+    let mut saw_single_hidden = false;
+    for seed in 0..8 {
+        let mut h = recorded(seed);
+        approve_policy(&mut h, 1, 1);
         let c_id = h
             .propose_contract(&contract(
                 1,
@@ -433,43 +437,38 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
         .unwrap();
         *h.target_reply.borrow_mut() = TargetReply::Observation("pong", dup_obs);
 
-        // Re-draw through policy revisions until single_id() is selected as the hidden arm.
-        let mut saw_single_hidden = false;
-        for revision in 2..10 {
-            approve_policy(&mut h, revision, 1);
-            let gate = h.gate();
-            let bundle = h.private_bundle(&gate.event);
-            let held_id = bundle["hidden_ids"][0].as_str().unwrap();
-            if held_id == single_id() {
-                saw_single_hidden = true;
-                assert!(!gate.event.passed);
-                let report_json = public_report_json(&h, &gate.event);
-                assert!(validator.is_valid(&report_json));
-                assert!(
-                    report_json["warnings"].as_array().unwrap().is_empty(),
-                    "wildcard warning on hidden arm must not leak into public warnings: {report_json}"
-                );
-                assert_eq!(
-                    report_json["arms"][0]["unapplied"],
-                    json!(["pong-wild"]),
-                    "visible arm did not see pong, so pong-wild must stay unapplied on visible arm"
-                );
-                assert!(
-                    bundle["full_report"]["arms"][1]["warnings"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|w| w.as_str().unwrap().contains("pong-wild"))
-                );
-                // agent_compare also reports pong-wild in unapplied (matching visible arm only) and no warnings.
-                let agent_ver = h.kernel.agent_compare(request()).unwrap();
-                assert_eq!(agent_ver.unapplied, vec!["pong-wild"]);
-                assert!(agent_ver.warnings.is_empty());
-                break;
-            }
+        let gate = h.gate();
+        let bundle = h.private_bundle(&gate.event);
+        if hidden_ids(&bundle) != [single_id()] {
+            continue;
         }
-        assert!(saw_single_hidden);
+        saw_single_hidden = true;
+        assert!(!gate.event.passed);
+        let report_json = public_report_json(&h, &gate.event);
+        assert!(validator.is_valid(&report_json));
+        assert!(
+            report_json["warnings"].as_array().unwrap().is_empty(),
+            "wildcard warning on hidden arm must not leak into public warnings: {report_json}"
+        );
+        assert_eq!(
+            report_json["arms"][0]["unapplied"],
+            json!(["pong-wild"]),
+            "visible arm did not see pong, so pong-wild must stay unapplied on visible arm"
+        );
+        assert!(
+            bundle["full_report"]["arms"][1]["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_str().unwrap().contains("pong-wild"))
+        );
+        // agent_compare also reports pong-wild in unapplied (matching visible arm only) and no warnings.
+        let agent_ver = h.kernel.agent_compare(request()).unwrap();
+        assert_eq!(agent_ver.unapplied, vec!["pong-wild"]);
+        assert!(agent_ver.warnings.is_empty());
+        break;
     }
+    assert!(saw_single_hidden);
 
     // 3. A corrupted partition record fails closed in agent_compare, agent_snapshot, and gate,
     //    and is never replaced by a new draw.
@@ -581,8 +580,9 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
     );
     assert_eq!(partition_keys(&h).len(), 1);
 
-    // A user-approved policy revision binds new inputs and draws its own partition.
+    // A new policy revision binds new inputs, but what was hidden stays hidden.
     approve_policy(&mut h, 2, 1);
-    h.gate();
-    assert_eq!(partition_keys(&h).len(), 2);
+    let gate = h.gate();
+    assert_eq!(hidden_ids(&h.private_bundle(&gate.event)), [held]);
+    assert_eq!(partition_keys(&h).len(), 1);
 }

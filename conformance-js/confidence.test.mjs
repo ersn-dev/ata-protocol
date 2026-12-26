@@ -73,6 +73,7 @@ function evaluateConfidenceV1(input) {
     if (
       input.execution_isolation.method === 'separate' &&
       allExact &&
+      input.accepted_under_mode !== true &&
       allCheckersPassed
     ) {
       return { ran_independently: ranIndependently, level: 'high' };

@@ -258,6 +258,32 @@
       }
     },
     {
+      "name": "medium-separate-all-exact-accepted-under-mode",
+      "input": {
+        "gate_passed": true,
+        "stale": false,
+        "sealed_status": "pass",
+        "execution_isolation": {
+          "method": "separate",
+          "original_absent_checked": true
+        },
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers": [],
+        "comparison": {
+          "key_order": true,
+          "messages": true,
+          "error_native": true,
+          "has_contract_relaxations": false
+        },
+        "accepted_under_mode": true
+      },
+      "expected": {
+        "ran_independently": "yes",
+        "level": "medium"
+      }
+    },
+    {
       "name": "high-separate-all-exact-with-passing-checkers",
       "input": {
         "gate_passed": true,

@@ -233,6 +233,13 @@
           "unexpected": [],
           "unapplied": [],
           "warnings": []
+        },
+        "decisions": {
+          "accepted": [],
+          "differences": {},
+          "mode": "ask",
+          "mode_changes": [],
+          "undecided": []
         }
       }
     },
@@ -250,7 +257,13 @@
             "source": "original",
             "status": "verified",
             "unit": "inc",
-            "unauthenticated_decisions": []
+            "unauthenticated_decisions": [],
+            "decisions": {
+              "accepted": [],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            }
           }
         ]
       }
@@ -278,7 +291,13 @@
             "source": "original",
             "status": "recorded",
             "unit": "inc",
-            "unauthenticated_decisions": []
+            "unauthenticated_decisions": [],
+            "decisions": {
+              "accepted": [],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            }
           }
         ]
       }
@@ -321,7 +340,13 @@
           "snapshot_replaced": false,
           "replacement_count": 0
         },
-        "comparison": null
+        "comparison": null,
+        "decisions": {
+          "accepted": [],
+          "mode": "ask",
+          "mode_changes": [],
+          "undecided": []
+        }
       }
     }
   ]

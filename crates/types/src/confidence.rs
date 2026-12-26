@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{ExecutionIsolation, ToolProvenance};
 use crate::compare::ComparisonSource;
+use crate::decisions::Decisions;
 use crate::policy::{DefaultsProvenance, VerificationMode};
 
 /// Version identifier of the deterministic ordinal confidence summary rules.
@@ -180,6 +181,9 @@ pub struct ConfidenceComponents {
     /// Tool provenance recorded by the latest gate, if present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<ToolProvenance>,
+    /// Who accepted what the latest gate shows, as its report names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<Decisions>,
 }
 
 fn is_zero(n: &u64) -> bool {
