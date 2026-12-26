@@ -135,9 +135,11 @@ Slots, all optional (others are refused except `x-` extensions):
                    a bare executable name found on PATH; nonzero exit refuses
                    the operation with `build_failed`
   env              string map of extra environment variables for `build`
-  artifacts        binding name -> target-workspace-relative path; list the files
-                   the target driver runs so evidence binds them
+  artifacts        binding name -> target-workspace-relative path (file, folder,
+                   or \".\" for the whole workspace); list what the target driver
+                   runs so evidence binds it
   target_artifact  the key in `artifacts` of the built executable or library
+                   (must designate a file, not a folder)
 Reads the request (with the unit) on stdin and replies on stdout.";
 
 pub(crate) const DRIVER_COMMAND_HELP: &str = "\
@@ -147,16 +149,31 @@ Manifest usage: \"command\": [\"ata\", \"driver\", \"command\"], \"execution\" i
                    first string is a bare name looked up on PATH);
                    {\"file\": \"<key>\"} or {\"artifact\": \"<key>\"} names a
                    file in `bindings.files` or a prepared artifact in
-                   `bindings.artifacts`
-  env              variables set for every step; nothing else is inherited
+                   `bindings.artifacts`; a first element may also be
+                   {\"run_file\": \"<path>\"} for a file in the run directory
+                   (later elements use a plain relative path)
+  run_files        optional map of run-directory paths to bindings
+                   ({\"original_file\"}, {\"shared_file\"}, {\"artifact\"}, or
+                   {\"file\"}) copied there before each scenario (folders leave
+                   out `.git`, `.ata`, and `ignored_names`; paths must not
+                   overlap)
+  pass_env         optional distinct variable names forwarded from the driver's
+                   environment (refuses `ATA_AUTHORITY_DIR`, `XDG_DATA_HOME`,
+                   and names also set in `env`; only names enter evidence)
+  env              variables set for every step (starts empty, then `pass_env`,
+                   then `env`, then step `env`; nothing else is inherited)
   output_files     paths in the run directory that `files` reports
   timeout_seconds  per-step limit, 10 by default
 Step: {\"action\": \"run\", \"input\": {\"$map\": [[\"args\", [\"-v\"]],
   [\"stdin\", {\"$bytes\": \"...\"}], [\"env\", {\"$map\": [[\"K\", \"v\"]]}]]}}
-`stdin` and `env` are optional. Steps of a scenario share a fresh, empty working
-directory. Observations: `stdout`, `stderr` ($bytes), `exit_code` (int) and
-`files` (output path -> $bytes). Each scenario of a
-batch, or each step of a sequence, must finish within 30 seconds.";
+`stdin` and `env` are optional. Steps of a scenario share a working directory
+holding copies of `run_files` (or empty when omitted); the driver makes the copy
+once and puts back everything a scenario changed before the next scenario runs.
+When `run_files` is set, the run directory's absolute path (including its
+resolved form) is replaced with `/run-directory` in `stdout`, `stderr`, and
+`files`. Observations: `stdout`, `stderr` ($bytes), `exit_code` (int) and
+`files` (output path -> $bytes). Each scenario of a batch, or each step of a
+sequence, must finish within 30 seconds.";
 
 pub(crate) const DRIVER_HTTP_SEQUENCE_HELP: &str = "\
 Manifest usage: \"command\": [\"ata\", \"driver\", \"http-sequence\"], \"execution\"
