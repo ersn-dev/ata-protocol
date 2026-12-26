@@ -134,8 +134,13 @@ impl Reader {
     }
 }
 
+/// Refuse a `--read-with` that could not be used in `directory`.
+pub(crate) fn check_reader(text: &str, directory: &Path) -> Result<(), ApiError> {
+    Reader::resolve(text, directory, Duration::ZERO).map(drop)
+}
+
 /// Whether `text` is `pattern`, in which `*` stands for anything but `/`.
-fn matches(pattern: &str, text: &str) -> bool {
+pub(crate) fn matches(pattern: &str, text: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == text,
         Some((start, rest)) => text.strip_prefix(start).is_some_and(|text| {

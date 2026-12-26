@@ -264,7 +264,7 @@ fn is_ignored(path: &Path) -> bool {
 }
 
 /// `path` from the project folder, without `.`; `None` when it is not inside.
-fn inside(original: &Path, path: &Path) -> Option<PathBuf> {
+pub(crate) fn inside(original: &Path, path: &Path) -> Option<PathBuf> {
     let path = path.strip_prefix(original).unwrap_or(path);
     let parts = path.components().filter(|part| *part != Component::CurDir);
     let path: PathBuf = parts.collect();
@@ -275,7 +275,7 @@ fn inside(original: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 /// Whether a relative path leads out of the folder it starts from.
-pub(super) fn leaves(path: &Path) -> bool {
+pub(crate) fn leaves(path: &Path) -> bool {
     let mut depth = 0;
     path.components().any(|part| {
         match part {

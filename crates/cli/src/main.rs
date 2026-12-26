@@ -84,6 +84,20 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
     } = args;
     let output = Output { json };
     match command {
+        Command::Start(options) => {
+            let request = options.request()?;
+            let seal_count = request.record.seal_count;
+            let config = RuntimeConfig::from_env().with_authority(authority);
+            let report = ata_runtime::start::start(project, request, config)?;
+            output.emit(
+                || response::start(&report),
+                |out| commands::start::show(out, &report, seal_count),
+            )?;
+            return Ok(match report.is_complete() {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::from(2),
+            });
+        }
         Command::Init {
             tool,
             manifest,

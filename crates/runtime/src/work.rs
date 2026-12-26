@@ -18,12 +18,11 @@ const LAST: &str = "last-diff.json";
 /// What `ata diff` runs when it is given no commands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SavedDiff {
-    /// Command line of the program that defines the behavior.
+    /// Command line of the program that defines the behavior. Empty for a migration set up with a
+    /// manifest that ATA did not write.
     pub old: String,
     /// Command line of the program that must behave the same.
     pub new: String,
-    /// Command that builds the new program, run in its folder.
-    pub build: Option<String>,
     /// Time limit for each run, in seconds.
     pub timeout_seconds: u64,
     /// Files and folders whose changes do not count.
@@ -78,7 +77,6 @@ impl SavedDiff {
         json!({
             "old": self.old,
             "new": self.new,
-            "build": self.build,
             "timeout_seconds": self.timeout_seconds,
             "ignore_files": self.ignore_files,
             "readers": self.readers,
@@ -108,7 +106,6 @@ impl SavedDiff {
         Some(Self {
             old: json["old"].as_str()?.to_owned(),
             new: json["new"].as_str()?.to_owned(),
-            build: optional(&json["build"])?,
             timeout_seconds: json["timeout_seconds"].as_u64()?,
             ignore_files: strings(&json["ignore_files"])?,
             readers: strings(&json["readers"])?,
@@ -153,7 +150,6 @@ mod tests {
         for _ in 0..2 {
             saved.write(&store).unwrap();
             assert_eq!(SavedDiff::read(&store).unwrap().as_ref(), Some(&saved));
-            saved.build = Some("npm run build".into());
             saved.ignore_files = vec!["log".into()];
             saved.readers = vec!["a.db=sqlite3 {} .dump".into()];
             saved.ignore_stderr = true;

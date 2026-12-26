@@ -318,7 +318,10 @@ fn load_live_tool(
     }
 }
 
-fn resolve_manifest_path(root: &Path, input: &Path) -> Result<(PathBuf, String), ApiError> {
+pub(crate) fn resolve_manifest_path(
+    root: &Path,
+    input: &Path,
+) -> Result<(PathBuf, String), ApiError> {
     let joined = if input.is_absolute() {
         input.to_path_buf()
     } else {
@@ -450,7 +453,7 @@ impl OriginalSide for NoOriginalSide {
     }
 }
 
-fn project_root(project: PathBuf) -> Result<PathBuf, ApiError> {
+pub(crate) fn project_root(project: PathBuf) -> Result<PathBuf, ApiError> {
     fs::canonicalize(&project).map_err(|err| ApiError {
         code: ErrorCode::StorageFailure,
         message: format!("{}: {err}", project.display()),

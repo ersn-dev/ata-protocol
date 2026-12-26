@@ -18,7 +18,10 @@ use ata_types::{
 };
 use serde_json::{Value, json};
 
-use crate::diff::{Content, DiffReport, End, FileChange, ProgramOutput, text_or_bytes};
+use crate::{
+    diff::{Content, DiffReport, End, FileChange, ProgramOutput, text_or_bytes},
+    start::{AgentsLine, StartReport},
+};
 
 /// Encode the comparison of two programs. Not part of `api.schema.json`: the form may change
 /// until `ata start` uses it.
@@ -126,6 +129,40 @@ pub fn diff(report: &DiffReport) -> Value {
         value["stderr_ignored"] = json!(count);
     }
     value
+}
+
+/// Encode what `ata start` did. Not part of `api.schema.json` either.
+pub fn start(report: &StartReport) -> Value {
+    let folders = report.folders.as_ref();
+    json!({
+        "session": report.session,
+        "created": report.created,
+        "folders": folders.map(|folders| json!({
+            "old": folders.old,
+            "new": folders.new,
+            "shared": folders.shared,
+        })),
+        "variables": report.variables,
+        "recording": record(&report.run.response),
+        "repeated_inputs": report.repeated,
+        "units": status(&report.status)["units"],
+        "diff": report.saved.as_ref().map(|saved| json!({
+            "old": saved.old,
+            "new": saved.new,
+            "timeout_seconds": saved.timeout_seconds,
+            "ignore_files": saved.ignore_files,
+            "read_with": saved.readers,
+            "ignore_stderr": saved.ignore_stderr,
+        })),
+        "agents_line": match &report.agents_line {
+            AgentsLine::Added => json!("added"),
+            AgentsLine::Present => json!("present"),
+            AgentsLine::NotWritten(reason) => json!({ "not_written": reason }),
+        },
+        "warnings": report.warnings,
+        "guide": report.guide(),
+        "next": report.next,
+    })
 }
 
 /// Encode the new persistent configuration.

@@ -11,6 +11,7 @@
 //! - `run_folder`: programs that run in copies of the project files a manifest names.
 //! - `sealed`: sealed scenarios, confidentiality, and `ata seal`.
 //! - `sources_and_snapshot`: multi-source manifests and tool snapshots.
+//! - `start`: `ata start` with two commands or a manifest, and starting again.
 //! - `tool_defaults_and_modes`: manifest defaults and verification modes.
 //! - `transcripts`: replay of the end-to-end conformance transcripts.
 
@@ -26,5 +27,6 @@ mod reproduce_and_env;
 mod run_folder;
 mod sealed;
 mod sources_and_snapshot;
+mod start;
 mod tool_defaults_and_modes;
 mod transcripts;

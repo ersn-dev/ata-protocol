@@ -95,7 +95,7 @@ pub(super) fn option_name(argument: &str) -> Option<&str> {
 
 /// Where the value in an argument starts: at 0, or after the `=` of `--name=value`. `None` for
 /// an option without a value.
-pub(super) fn value_start(argument: &str) -> Option<usize> {
+pub(crate) fn value_start(argument: &str) -> Option<usize> {
     match option_name(argument) {
         Some(name) => (name.len() < argument.len()).then_some(name.len() + 1),
         None => Some(0),
@@ -361,7 +361,7 @@ const SHELL: [char; 7] = ['|', '&', ';', '<', '>', '$', '`'];
 
 /// Split a command line at spaces. Single or double quotes keep a word together and pass on
 /// the characters of [`SHELL`]; a backslash in a Windows path stays as it is.
-fn split(line: &str) -> Result<Vec<String>, String> {
+pub(crate) fn split(line: &str) -> Result<Vec<String>, String> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut quote = None;

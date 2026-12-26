@@ -7,6 +7,7 @@
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
 //! - `context`: agent context envelope construction and tool-contribution merging.
 //! - `diff`: `ata diff OLD NEW`, comparing two programs on given inputs without a session.
+//! - `start`: `ata start`, which connects two programs or a manifest and records the original.
 //! - `work`: working files in `.ata/work`, which are notes and no evidence.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
 
@@ -63,6 +64,7 @@ mod open;
 pub mod response;
 mod seal;
 mod snapshot;
+pub mod start;
 pub mod work;
 mod workspace;
 

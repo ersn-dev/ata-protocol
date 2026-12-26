@@ -84,7 +84,7 @@ pub(super) fn never_changed(inputs: &[ProgramInput]) -> Vec<usize> {
 }
 
 /// An input on one line, with `…` for what ATA may change.
-pub(super) fn describe(input: &ProgramInput) -> String {
+pub(crate) fn describe(input: &ProgramInput) -> String {
     let arguments = input.args.iter().enumerate();
     let mut words: Vec<_> = arguments
         .map(|(index, argument)| match input.vary.contains(&index) {
