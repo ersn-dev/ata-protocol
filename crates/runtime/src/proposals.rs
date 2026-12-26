@@ -12,6 +12,7 @@ use ata_types::{
         UnitRequest,
     },
     contract::{Category, Contract, Path as SelectorPath, Segment},
+    decisions::DecisionMode,
     json::{
         digest, parse_strict,
         serde_json::{Map, json},
@@ -40,6 +41,10 @@ pub struct OptionProposal {
     pub paths: Vec<String>,
     /// Whether this call opened the proposal (`false` if an undecided one already covered it).
     pub opened: bool,
+    /// Decision mode that accepted the proposal at once, without the user (`None` if waiting).
+    pub accepted_by: Option<DecisionMode>,
+    /// Proposal of the unit that the user rejected last, so no decision mode accepted this one.
+    pub rejected_before: Option<String>,
 }
 
 /// Options from `ata start` that translate to `excluded` rules.
@@ -488,11 +493,14 @@ impl Runtime {
                 .all(|(selector, _)| covers_exclusion(contract, selector))
         }) {
             let paths = needed.iter().map(|(s, _)| s.render()).collect();
+            let rejected_before = self.kernel.last_rejected_proposal(unit)?;
             return Ok(Some(OptionProposal {
                 unit: unit.to_owned(),
                 proposal: existing.id.clone(),
                 paths,
                 opened: false,
+                accepted_by: None,
+                rejected_before,
             }));
         }
 
@@ -524,11 +532,14 @@ impl Runtime {
             .find(|(_, contract)| contract.digest() == candidate.digest())
         {
             let paths = exclusions.iter().map(|(s, _)| s.render()).collect();
+            let rejected_before = self.kernel.last_rejected_proposal(unit)?;
             return Ok(Some(OptionProposal {
                 unit: unit.to_owned(),
                 proposal: existing.id.clone(),
                 paths,
                 opened: false,
+                accepted_by: None,
+                rejected_before,
             }));
         }
 
@@ -540,20 +551,20 @@ impl Runtime {
             "Exclude {} from the final check (from ata start options)",
             describe_items(&items)
         );
-        let proposal = self
-            .kernel
-            .propose_contract(ProposeContractRequest {
-                unit: unit.to_owned(),
-                contract: candidate.to_canonical().to_owned(),
-                reason,
-            })?
-            .proposal;
+        let proposed = self.kernel.propose_contract(ProposeContractRequest {
+            unit: unit.to_owned(),
+            contract: candidate.to_canonical().to_owned(),
+            reason,
+        })?;
+        let accepted_by = proposed.decision.and_then(|decision| decision.mode);
         let paths = exclusions.iter().map(|(s, _)| s.render()).collect();
         Ok(Some(OptionProposal {
             unit: unit.to_owned(),
-            proposal: proposal.id,
+            proposal: proposed.proposal.id,
             paths,
             opened: true,
+            accepted_by,
+            rejected_before: proposed.rejected_before,
         }))
     }
 
@@ -621,21 +632,21 @@ impl Runtime {
             "Exclude {} seen during ata diff (matched saved options)",
             describe_items(&new_files)
         );
-        let proposal = self
-            .kernel
-            .propose_contract(ProposeContractRequest {
-                unit: unit.to_owned(),
-                contract: candidate.to_canonical().to_owned(),
-                reason,
-            })?
-            .proposal;
+        let proposed = self.kernel.propose_contract(ProposeContractRequest {
+            unit: unit.to_owned(),
+            contract: candidate.to_canonical().to_owned(),
+            reason,
+        })?;
+        let accepted_by = proposed.decision.and_then(|decision| decision.mode);
         let paths = exclusions.iter().map(|(s, _)| s.render()).collect();
         Ok(Some((
             OptionProposal {
                 unit: unit.to_owned(),
-                proposal: proposal.id,
+                proposal: proposed.proposal.id,
                 paths,
                 opened: true,
+                accepted_by,
+                rejected_before: proposed.rejected_before,
             },
             new_files,
         )))

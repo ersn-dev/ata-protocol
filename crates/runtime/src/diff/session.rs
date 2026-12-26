@@ -6,6 +6,7 @@ use std::{path::PathBuf, time::Duration};
 use ata_host::store::FsStore;
 use ata_types::{
     api::{AgentKernelApi, AgentUnitState, ApiError, StatusRequest, UnitRequest},
+    decisions::DecisionMode,
     json::serde_json::json,
     state::Store as _,
 };
@@ -165,10 +166,24 @@ impl Runtime {
             } else {
                 "New paths"
             };
-            report.remarks.push(format!(
-                "{noun} matching saved options: {}. Opened proposal {id}; the final check still counts those bytes until you accept it (ata show proposal {id} && ata decide {id} --approve).",
-                new_files.join(", ")
-            ));
+            let remark = if let Some(mode) = proposal.accepted_by {
+                format!(
+                    "{noun} matching saved options: {}. Proposal {id} took effect at once under decision mode {}, without the user.",
+                    new_files.join(", "),
+                    mode_name(mode),
+                )
+            } else if let Some(rejected) = &proposal.rejected_before {
+                format!(
+                    "{noun} matching saved options: {}. Opened proposal {id}; it waits because you rejected {rejected} in this unit, and the final check still counts those bytes until you decide it with ata decide.",
+                    new_files.join(", "),
+                )
+            } else {
+                format!(
+                    "{noun} matching saved options: {}. Opened proposal {id}; the final check still counts those bytes until you decide it with ata decide.",
+                    new_files.join(", "),
+                )
+            };
+            report.remarks.push(remark);
             report.proposals.push(proposal);
         }
         if is_rebuilt {
@@ -183,5 +198,13 @@ impl Runtime {
             }
         }
         Ok(report)
+    }
+}
+
+const fn mode_name(mode: DecisionMode) -> &'static str {
+    match mode {
+        DecisionMode::Ask => "ask",
+        DecisionMode::Auto => "auto",
+        DecisionMode::Skip => "skip",
     }
 }
