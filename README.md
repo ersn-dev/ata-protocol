@@ -1,7 +1,7 @@
 <h1 align="center">ATA — Anything To Anything</h1>
 
 <p align="center">
-  <b>Shared infrastructure for verified software migrations: record what the original does, check what the target does, and let only evidence decide.</b>
+  <b>The agent's toolbox for code migrations, and an independent judge of the result.</b>
 </p>
 
 <p align="center">
@@ -15,14 +15,19 @@
 </p>
 
 > [!IMPORTANT]
-> ATA is changing direction, see [#158](https://github.com/ersn-dev/ata-protocol/issues/158). The commands below still work today.
+> ATA changed direction on 2026-12-23 ([ADR-032](docs/decisions.md#adr-032), [#158](https://github.com/ersn-dev/ata-protocol/issues/158)). Of the new daily commands only [`ata diff`](#comparing-two-programs) exists. The other commands below work today and are replaced step by step ([#160](https://github.com/ersn-dev/ata-protocol/issues/160)).
 
-ATA is the middle layer of a code migration. **Tools** plug in on one side and supply migration knowledge: which units exist, how to build and run each side, and what to suggest for equivalence. **Agents** connect on the other side, through `ata-mcp`, and write the target. ATA owns what neither side may decide: the scenarios and the hidden ones among them, comparison, approval, the gate, and the evidence.
+In a migration, a coding agent writes the new code and decides how to work. ATA does the work every agent would otherwise do itself: run both programs, make more inputs, compare, group the differences and shrink them. ATA runs both sides itself, so the evidence never depends on what an agent says. Only the gate can call a unit verified, and only the user approves looser rules.
+
+Today there are two ways to use it:
+
+- **`ata diff OLD NEW`** compares two command-line programs on the same inputs, without any setup. It helps while writing the new program; it is not evidence for the gate.
+- **A session** (`ata init`, `ata record`, `ata gate`) records the original once, checks the target against it, also on inputs the agent has not seen, and keeps the evidence. The agent connects through `ata-mcp`. A session needs a **tool**: a manifest that says which units exist and how to build and run each side.
 
 A tool turns one or more source runtimes into one or more target runtimes: rust-anything turns 11 languages into Rust, and X→Y is the narrowest case. An *X Anything* tool is a published tool; a project tool is the same thing for one project. A manifest declares one or more sources (each an environment—runtime plus driver—never interpreted by ATA) and one or more targets; a session migrates to one target and can pin one source with `--source`.
 
 - **For coding agents:** a migration loop with recorded baselines, precise mismatch evidence, and a gate whose verdict the agent cannot set or override through ATA's interfaces ([Limitations](#limitations) lists what that does not cover).
-- **For tool authors:** build your own *Go Anything* or *Java Anything* on top of ATA instead of rebuilding recording, replay, comparison, and state.
+- **For tool authors:** bring your own drivers, checkers and operations instead of rebuilding recording, replay, comparison, and state.
 - **For everyone:** language-neutral formats and protocols. ATA is written in Rust; the tools built on it do not have to be.
 
 > [!NOTE]
@@ -119,13 +124,13 @@ With a correct target, the same command reports `Gate passed for "inc": 12 match
 
 ## Who ATA is for
 
-ATA serves three kinds of users. For each, the table shows the goal, what works today, and the open work that closes the gap.
+First of all, ATA is for someone who gives a migration to a coding agent and wants to trust the result. Its parts can also be used to build tools and drivers. The table shows the goal, what works today, and the open work.
 
 | You want to… | Goal | Today | Open work |
 |---|---|---|---|
-| **Migrate one project** | Point an agent at a project; it configures ATA's existing operations and drivers without writing integration code. | Works without code for anything run from a command line: a project tool is a manifest bound directly with `ata init --manifest`, using the default operations, the `command` driver and a pool from `ata scenarios encode`; see [Migrating one project today](#migrating-one-project-today); agents read [`docs/agents.md`](docs/agents.md). A runtime the shipped drivers do not cover still needs a driver. | [#158](https://github.com/ersn-dev/ata-protocol/issues/158) |
-| **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent connection. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, language drivers are vendored into the tool, and one manifest can declare one or more sources and targets. | [#97](https://github.com/ersn-dev/ata-protocol/issues/97) |
-| **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers and checkers work; tools vendor them and reference them by binding key. A language driver is written once per language or runtime and serves either side of every tool. Scenario generators are not supported; static scenario pools cover the current cases. | [#74](https://github.com/ersn-dev/ata-protocol/issues/74) (closed until a pool falls short) |
+| **Migrate one project** | Tell an agent to migrate the project with ATA. It needs no other setup from you, and you read one report. | `ata diff` compares two command-line programs without setup. A session works without code for anything run from a command line: a project tool is a manifest bound directly with `ata init --manifest`, using the default operations, the `command` driver and a pool from `ata scenarios encode`; see [Migrating one project today](#migrating-one-project-today); agents read [`docs/agents.md`](docs/agents.md). A runtime the shipped drivers do not cover still needs a driver. | [#160](https://github.com/ersn-dev/ata-protocol/issues/160), [#127](https://github.com/ersn-dev/ata-protocol/issues/127), [#161](https://github.com/ersn-dev/ata-protocol/issues/161) |
+| **Build an *X Anything* tool** | Ship your own migration tool in its own repository with its own user experience; ATA provides recording, execution, comparison, state, the gate, and the agent connection. | Works: see [Building an *X Anything* tool today](#building-an-x-anything-tool-today). Interfaces are drafts, language drivers are vendored into the tool, and one manifest can declare one or more sources and targets. | None planned now |
+| **Write a reusable component** | Write a driver, scenario generator, or checker once and have unrelated tools reuse it. | Drivers and checkers work; tools vendor them and reference them by binding key. A language driver is written once per language or runtime and serves either side of every tool. A session has no scenario generators of your own yet; `ata diff --inputs -` reads inputs from any generator. | [#127](https://github.com/ersn-dev/ata-protocol/issues/127), [#160](https://github.com/ersn-dev/ata-protocol/issues/160) |
 
 Whatever you build, some things are not yours to change: comparison, migration contract and policy approval, state, and the verification gate belong to ATA's kernel. A tool can contribute observations, evidence, and hints; it cannot mark a migration verified, approve a contract, or override a mismatch.
 
@@ -164,7 +169,7 @@ Next: fix the new program, then run the same command again
 - The files a program changed are compared byte by byte, not by time or permissions, and shown as in `git status`: `M stock.db, D old.txt, A out/new.txt`. For a log, a cache or a database that says little: leave it out with `--ignore-file PATH`. Changes in `.git`, `.venv`, `node_modules`, `__pycache__`, `.cache`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache` never count.
 - This is no sandbox. A program still reaches everything by its full path, also your project folder, and what a link leads to outside of it. So use paths from the project folder, and full ones only for what is outside of it. When files in the project folder itself changed during the runs, by a program or by you, the answer names them and does not say that there is no difference (exit code `2`), and ATA makes no more inputs.
 - The copies are in the temporary folder (`TMPDIR`), or in your cache folder when there is no room, and are removed at the end; what a killed `ata diff` leaves, the next one removes. Too little room in both is an error.
-- Up to 8 inputs run at once (`--jobs N`), fewer when more copies would take longer or have no room.
+- By default up to 8 inputs run at once (`--jobs N` sets the number), fewer when more copies would take longer or have no room.
 - With `--extra`, ATA runs the old program again for the first 10 groups. If it gives another output for the same input, the answer says that the difference may not be real.
 - stdout, stderr, the exit code and the changed files are compared exactly. With `--ignore-stderr`, stderr does not count, and the answer says on how many inputs it differed. This helps between languages, where error texts are rarely the same.
 - Differences that look alike are one group. With `--extra`, ATA looks for a smaller input that shows the same for the first 5 groups. Made inputs with characters that people rarely type come last.
@@ -193,7 +198,7 @@ Keep the project tool out of the writing agent's reach whenever possible. By def
 3. **Hand the migration to an agent**, by giving it `ata-mcp`, which resolves the tool directly from the session (no `ATA_TOOL_PATH` required). The agent reads findings and each unit's source with `ata_context` (or `ata_discover` / `ata_record` if not yet recorded), writes the target, and calls `ata_compare` and `ata_gate` until the gate passes. `ata-mcp` (`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs.
 4. **Review and decide.** Intentional differences become migration contract proposals that only you approve, with `ata decide`. If you edit the tool after `init`, run `ata snapshot` yourself to update the pinned snapshot.
 
-For common cases step 1 is configuration, not code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `crates/e2e/tests/cli/command_driver.rs` gates such a manifest end to end. Still open: a runtime without a built-in or language driver needs one written. The host sends one scenario per driver call and bounds each call to 30 seconds; a timed-out scenario fails on its own and the driver restarts for the next one. A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
+For common cases step 1 is configuration, not code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `crates/e2e/tests/cli/command_driver.rs` gates such a manifest end to end. Still open: a runtime without a built-in or language driver needs one written. The host sends a batch driver one scenario per call and bounds each call to 30 seconds; a timed-out scenario fails on its own and the driver restarts for the next one, and after three timeouts in a row the rest do not run. A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
 
 ## Building an *X Anything* tool today
 
@@ -210,7 +215,7 @@ Every step of a migration has a built-in default in ATA. Your tool keeps it, con
 | run the original or the target | `ata driver command` (a program per scenario step) and `ata driver http-sequence` (stateful HTTP services) | a language driver from [`drivers/`](drivers/) or elsewhere, or a driver you write in any language |
 | write scenarios | `ata scenarios encode` | any program that writes a scenario pool |
 | compare results | exact equality; the user approves differences per unit in a contract | drivers that report errors as shared `x-` kinds |
-| add checks to the gate | — | a checker that the user's gate policy requires |
+| add checks to the gate | — | a checker; it runs at every gate, or only when asked for if it is `optional` |
 | tell the agent about a unit | ATA's findings, read through `ata_context` | a `context` command that adds your hints |
 | connect an agent | `ata-mcp` | a custom workflow over the CLI, MCP or the kernel API |
 
@@ -259,7 +264,7 @@ Everything specific to your tool stays inside these commands and your own code: 
 
 A driver is written per language or runtime, not per target language or language pair, and is bidirectional: the same driver runs the `original` or the `target` side in every tool. Pair-specific or domain type and error mapping stays out of the driver, in a value codec the tool selects through `slots.value_codec`, a slot with the same meaning in every driver. A protocol or runtime that neither layer covers plugs in a custom driver through the same JSON-RPC protocol. Once a language driver exists, every migration tool for that language can reuse it: contribute it to `drivers/` here or publish it independently. (`operation`, `driver`, and `fuzzer` are internal host commands hidden from top-level `ata --help`, though still invoked by tool manifests.)
 
-**4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context` (which also names each unit's source). `targets.<R>.checkers` adds extra checks, such as a type checker, that run at the gate when the user's gate policy requires them. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata show checkers` (or `ata show checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`. Other read-only inspection commands likewise live under `ata show <...>` (`ata show baseline`, `ata show files`, `ata show context`, `ata show proposal`).
+**4. Optionally guide the agent and add checks.** An `operations.context` command adds your tool's hints to the context the agent receives through `ata_context` (which also names each unit's source). `targets.<R>.checkers` adds extra checks, such as a type checker, that run at every gate; one marked `optional: true` runs only under `ata gate --strict` or when the user's gate policy requires it. A policy requires a checker by name and identity digest (`{"name": …, "digest": "sha256:…"}`); run `ata show checkers` (or `ata show checkers --json`) to list each target checker's `{name, version, digest}`, or read `data.ata.checkers` in `ata_context`. Other read-only inspection commands likewise live under `ata show <...>` (`ata show baseline`, `ata show files`, `ata show context`, `ata show proposal`).
 
 **5. Install and run.** Put the tool directory under `~/.config/ata/tools/<name>/` (`$XDG_CONFIG_HOME/ata/tools/<name>/` when that is set), list it in `ATA_TOOL_PATH` (when set, ATA searches only those directories), or point `ata init --manifest <path>` directly at a project-relative `ata-tool.json` without `ATA_TOOL_PATH` (mutually exclusive with `--tool`). Then, in the project to migrate:
 
@@ -276,7 +281,7 @@ ata status
 
 `ata init` refuses a target that accepts none of the declared sources. With `--source <S>` (or when a unit's source is not accepted by the target), units from other sources appear as `"not-supported"` (`not supported in this session` / `not supported by this target`) and are never recorded or gated. `ata record` auto-discovers units when none are discovered yet, and `ata gate`, `ata compare`, `ata reproduce`, and `ata seal` accept `[units...]` (defaulting to all supported discovered units). By default, `ata init` snapshots the manifest and every bound file into `.ata/objects` (replaced only by the user via `ata snapshot`); pass `--no-snapshot` to run live files on disk (`"snapshot": false`). The gate verdict names each unit's source, the tool's origin (`installed` or `--manifest`), snapshot status, and any snapshot replacement since `init`. The agent drives the steps itself through `ata-mcp`, which resolves the tool from the session.
 
-**Current limits for tool authors:** a tool vendors any language driver it uses and binds its files (built-in drivers need no files), with no packaging yet. A second target or source pin runs as a separate session and reuses a unit's baseline when its original side and source are identical, as [`tools/textkit-go`](tools/textkit-go/) does for the `textkit-pyo3` baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
+**Current limits for tool authors:** a tool vendors any language driver it uses and binds its files (built-in drivers need no files), with no packaging yet. A second target or source pin runs as a separate session, which records its own baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
 ## Migration contracts
 
@@ -357,11 +362,11 @@ These results establish parts of the verification infrastructure. They do not ye
 ## Limitations
 
 - A finite set of scenarios cannot establish equivalence over every input; verification is only as good as its scenarios, observations, and comparison rules.
-- The runtime is not a sandbox, and the gate evidence says so (`execution_isolation: false`). Tools, drivers, checkers and the agent run as your OS user. A target-side driver or runner that reads recorded baselines from `.ata/objects` can return them as the target's observations and pass a wrong target; a runtime test demonstrates this with a dishonest driver ([STATUS.md](docs/STATUS.md)). Execution isolation is open work ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)).
+- The runtime is not a sandbox. Tools, drivers, checkers and the agent run as your OS user. The gate evidence records how the target ran (`execution_isolation`): `ata gate --env local`, the default, builds and runs it in a temporary copy of the target workspace without `.ata/` and the tool's declared original files; `--env separate` runs it in the checkout itself and records whether those original files are absent. Neither stops a process from reading files by their full path. A target-side driver or runner that reads recorded baselines from `.ata/objects` can return them as the target's observations and pass a wrong target; a runtime test demonstrates this with a dishonest driver on a gate without the temporary copy ([STATUS.md](docs/STATUS.md)).
 - By default (`ata init` without `--no-snapshot`), ATA snapshots the manifest and every bound file into `.ata/objects` and pins its digest in the signed log, so operations, drivers, and checkers run from the snapshot and edits to live tool files on disk do not affect the session unless the user runs `ata snapshot`. Under `--no-snapshot`, ATA runs live files directly: each unit's baseline binds its original side and a gate policy pins required checkers, while `prepare`, the target driver, and the rest of the target side are only recorded in the gate evidence (changing them does not fail the gate).
-- The agent cannot approve anything or update a snapshot through `ata-mcp`, but an agent with a shell as the same OS user is not stopped by ATA (`execution_isolation: false`, [#80](https://github.com/ersn-dev/ata-protocol/issues/80)). It can edit `.ata/` or read the local HMAC key and pinned head in the local authority directory (`~/.local/share/ata` by default), and it can run the `ata` CLI, which is the user's interface: `ata compare` there shows results for hidden scenarios that `ata-mcp` withholds, and `ata snapshot` updates the tool snapshot. `ata decide` and `ata recover` require an interactive terminal; that prevents accidental approval, not a determined one.
+- The agent cannot approve anything or update a snapshot through `ata-mcp`, but an agent with a shell as the same OS user is not stopped by ATA. It can edit `.ata/` or read the local HMAC key and pinned head in the local authority directory (`~/.local/share/ata` by default), and it can run the `ata` CLI, which is the user's interface: `ata compare` there shows results for hidden scenarios that `ata-mcp` withholds, and `ata snapshot` updates the tool snapshot. `ata decide` and `ata recover` require an interactive terminal; that prevents accidental approval, not a determined one.
 - The first baseline of a unit is published without an approval step, and an agent can record it through `ata_record`. Adding inputs needs no approval either. Only replacing recorded results, removing an input, or a first record after `ata recover` needs `ata decide`. Record the original yourself before an agent starts.
-- Hidden scenarios hide the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)) is in place.
+- Hidden scenarios hide the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in `.ata/` to anything that runs as your OS user.
 - Several parts of the accepted standard are not implemented yet (see the tables above and [STATUS.md](docs/STATUS.md)).
 
 ATA's goal is to make the basis and boundaries of verification explicit, not to make unconditional correctness guarantees.
@@ -416,17 +421,17 @@ Each crate is a shallow tree: at most one folder level below `src/`, `tests/cont
 crates/
   types/    src/{lib,value,json,idl,sides,scenario,baseline,contract,policy,compare,
                  confidence,sealed,state,log,api}.rs
-  kernel/   src/{lib,api,reproduce,compare,plan,gate,ledger,confidence,context,review,agent}.rs
+  kernel/   src/{lib,api,record,reproduce,compare,plan,gate,ledger,confidence,context,review,agent}.rs
             src/gate/{attempt,sealed,replay}.rs
   host/     src/{lib,store,manifest,snapshot,checker,process,operation,driver,json,copy_scan,
-                 fuzzer}.rs
+                 fuzzer,prerequisite}.rs
   drivers/  src/{lib,rpc,builtin}.rs, src/builtin/{command,http_sequence}.rs
-  runtime/  src/{lib,open,seal,workspace,snapshot,context,response,diff}.rs, src/diff/{input,group,kept,multiply,shrink}.rs
+  runtime/  src/{lib,open,seal,workspace,snapshot,context,response,diff}.rs, src/diff/{copies,input,group,kept,multiply,shrink}.rs
   cli/      src/{main,args,output,commands}.rs
             src/commands/{diff,driver,fuzzer,operation,scenarios}.rs
   mcp/      src/{main,tools}.rs
   testkit/  src/lib.rs, src/bin/ata-inc-fixture.rs
-  e2e/      tests/{manual_loop,mcp,parity}.rs, tests/cli/ (one file per CLI flow)
+  e2e/      src/lib.rs, tests/{manual_loop,mcp,parity}.rs, tests/cli/ (one file per CLI flow)
 ```
 
 Beyond the crates:
@@ -446,7 +451,7 @@ Module and test layout rules: [Rust module and test standard](CONTRIBUTING.md#at
 
 ## Contributing
 
-The most valuable contributions often live outside this repository: a driver for a language, a scenario generator, a checker, or an *X Anything* tool built on ATA. They test whether the infrastructure really is general, which the project's own examples cannot.
+The most valuable contribution is often a real migration done with ATA and a report of what was missing. Drivers, checkers and tools that live outside this repository help in the same way: they test whether ATA really is general, which the project's own examples cannot.
 
 A language driver is the most reusable of these: once written, every migration tool for that language can use it, on either side. Contribute it to [`drivers/`](drivers/) here or publish it independently; the [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) is the only contract.
 
@@ -454,11 +459,11 @@ Inside this repository, see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow 
 
 ## Direction
 
-ATA should eventually serve two very different developers with the same system: one who wants to perform a single migration without building migration tools, and one who wants to build an entirely new kind of migration tool without reinventing the infrastructure underneath it.
+The goal is that you only need your agent, and ATA is its toolbox. In every migration, agents write the same scripts again: collect inputs, make more of them, compare, find the smallest example. These scripts cost time, have their own bugs, and are thrown away. ATA keeps them ready and tested, so the agent writes only what is special to the project.
 
-The model is how ecosystems such as Linux grow: a small core whose maintainers do not own every driver and use case. A Java driver written for a Java-to-Go tool should serve Java-to-Rust and Java-to-Kotlin as well; an OpenAPI scenario generator should serve any HTTP framework migration without knowing how those migrations are performed.
+Planned, and not available yet: setting up a migration with one command, one final check with one report, a short view of where the migration stands ([#160](https://github.com/ersn-dev/ata-protocol/issues/160)), and collecting inputs from a project's own tests ([#127](https://github.com/ersn-dev/ata-protocol/issues/127)). The whole plan is in [#158](https://github.com/ersn-dev/ata-protocol/issues/158).
 
-For many small migrations, a script and some tests are enough. ATA becomes worthwhile when the same problems recur: whether a comparison observes all relevant behavior, handles errors correctly, or silently ignores a discrepancy. Shared infrastructure turns a bug found in one integration into a regression test for all of them.
+It is not shown yet that ATA saves an agent work or gives better results than the agent alone. [#163](https://github.com/ersn-dev/ata-protocol/issues/163) measures this.
 
 The transformations that motivate the design range from Python to Rust and Java to Go, through framework, database, and dependency upgrades, to refactors within one language. There is no predefined list of migration pairs; the project succeeds if developers use it for transformations nobody anticipated, without waiting for the core to implement them.
 

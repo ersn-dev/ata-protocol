@@ -31,7 +31,8 @@ When bisecting commits that predate that script, use their historical checks wit
 `--locked`; do not rewrite the commits or move the evidence tags to repair their lockfiles.
 
 **Platform-specific process code went untested on macOS and Windows.** CI runs only `core`
-there, which runs the host's contract tests filtered by `CORE_FILTERED` in `scripts/check.py`.
+there, which runs host and runtime tests only as filtered by `CORE_FILTERED` in
+`scripts/check.py`.
 A `ProcessTree` bug (Darwin's `killpg` returns `EPERM` for a group holding only the exited
 direct child) surfaced only once the `prerequisite::` tests joined that filter. Add every test
 module that spawns processes or resolves executables to `CORE_FILTERED`.

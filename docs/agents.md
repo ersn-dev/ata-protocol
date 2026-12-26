@@ -129,7 +129,7 @@ source; units with another source or a source not accepted by the target appear 
 recorded or gated.
 
 `ata operation discover` returns the units of `scenario_pools` as `{"id": "<unit>", "source": "<source>"}`
-(bare IDs stay valid only when one source is declared). `ata operation prepare` runs the optional
+(as bare IDs when every entry is a bare binding name). `ata operation prepare` runs the optional
 `slots.build` argument vector in the target workspace (its executable is a bare name on `PATH`),
 then binds the `slots.artifacts` paths, relative to the workspace; `slots.target_artifact` names
 the built executable. List every file the target driver runs, so the snapshot and gate bind it.
@@ -236,8 +236,8 @@ input counts until then ([state-and-trust §5.4](spec/state-and-trust.md#54-remo
 ### Self-check
 
 Before handing over, confirm the harness works: once the session exists, `ata discover` must
-list every unit with its source (units outside `--source` or not accepted by the target appear as
-`"not-supported"`), and `ata record` must record every supported unit's scenarios without a
+list every unit with its source (`ata status` shows units outside `--source` or not accepted by the
+target as `not-supported`), and `ata record` must record every supported unit's scenarios without a
 failure (`ata record` also auto-discovers units when none are discovered yet). Run `ata record`
 only when the user asked you to record; otherwise hand the command to the user. Then the writing
 agent takes over through `ata-mcp`, which resolves the tool from the session.
@@ -264,7 +264,8 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
   then `shutdown`. ATA's built-in runner sends each scenario once
   ([tool-protocol §4](spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018)).
   A driver for a new runtime serves every tool for that runtime.
-- **Checkers**: extra gate checks that a user-approved gate policy pins by `{name, digest}`;
+- **Checkers**: extra gate checks. A target's checkers run at every gate; `optional: true` ones
+  run only under `--strict` or when a user-approved gate policy pins them by `{name, digest}`.
   `ata show checkers` lists them ([verification §6](spec/verification.md#6-gate-policy-evidence-items-independence-and-confidence-adr-029-adr-030-adr-031)).
 - **Internal host commands**: `operation`, `driver`, and `fuzzer` are internal host commands hidden
   from top-level `ata --help` (still invoked by tool manifests).
@@ -282,9 +283,9 @@ A tool cannot approve a contract, mark a unit verified, or override a mismatch.
 - A **baseline** binds the unit's source section (`sources.<S>`): its driver entry, its
   `required_commands` and the stdout their checks printed, its files and inputs, `original_files`,
   and the host identity when the original driver is a host command, but not the scenario pool. A change
-  there—or changing the unit's source—makes the baseline stale, and a source check printing other
+  to what it binds—or changing the unit's source—makes the baseline stale, and a source check printing other
   stdout fails baseline reproduction unless its entry declares a `version` or `pattern` rule.
-- **Target evidence** binds the canonical manifest, every `files` and `lock_files` entry, the
+- **Target evidence** binds the canonical manifest (without the other targets), every `files` and `lock_files` entry, the
   prepared artifacts, `target-artifact`, and `host` when any command is an `ata` host command; the
   gate report records the stdout of the target's `required_commands` checks.
 - A **checker identity** covers its manifest entry and files, not the inputs it examines.
@@ -308,5 +309,5 @@ identical bytes keeps baselines and checker approvals valid
   baseline, and a retry inside a driver goes undetected.
 - A finite pool does not prove equivalence over every input.
 
-Reference tools: [`tools/calendar`](../tools/calendar/) (default operations, no scripts) and
+Reference tools: [`tools/calendar`](../tools/calendar/) (default operations, no operation scripts) and
 [`tools/textkit-pyo3`](../tools/textkit-pyo3/) (complete integration).

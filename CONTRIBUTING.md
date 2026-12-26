@@ -90,7 +90,7 @@ Signed-off-by: Full Name <email>
 | Trailer | When | Enforced |
 | --- | --- | --- |
 | `Signed-off-by: Full Name <email>` | Every commit, matching the author. Certifies the [Developer Certificate of Origin](https://developercertificate.org/) | Yes |
-| `Refs: #N` | Every commit that touches `schemas/`, `conformance/`, or `docs/spec/` (linking the GitHub Issue/PR; historical commits use `Refs: ADR-NNN`). The referenced issue/PR or historical ADR must exist | Yes |
+| `Refs: #N` | Every commit that touches `schemas/`, `conformance/`, or `docs/spec/` (linking the GitHub Issue/PR; historical commits use `Refs: ADR-NNN`). The referenced issue/PR or historical ADR must exist (the script checks only that the ADR exists) | Yes |
 
 The sign-off is the contributor's statement; only a person gives it. Enable it once per clone
 with `git config core.hooksPath .githooks`: the `commit-msg` hook then adds your sign-off to

@@ -20,7 +20,8 @@ minimum Python version for programs migrated with this driver.
 PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 python3 drivers/python-function/driver.py
 ```
 
-The launcher sets both environment variables. One process serves one side of one session:
+A tool manifest's driver entry sets both environment variables. One process serves one side of
+one session:
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocols":["ata-driver-batch/0"],"side":"original","root":"/abs/project","slots":{"module":"textkit.words","import_root":"src","value_codec":"rust-anything-codec"},"bindings":{"files":{"python-function":"/abs/drivers/python-function/driver.py","default-codec":"/abs/drivers/python-function/codecs/default.py","rust-anything-codec":"/abs/drivers/python-function/codecs/rust_anything.py"},"lock_files":{},"artifacts":{}}}}

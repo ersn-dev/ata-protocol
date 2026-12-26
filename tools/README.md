@@ -23,14 +23,14 @@ scenario pool and a value codec, with no operation scripts. The
 | Runner | Built-in | — | — | Replace it |
 | Agent context | ATA envelope | — | `context` contribution | Alter ATA fields |
 | Comparison | Exact equality by default (`key_order`, `messages`, `error_native`); tool combination defaults and per-unit contracts override | — | Set `targets.<R>.sources.<S>.compare`, or propose a contract (the user approves it) | Tolerances or custom relations |
-| Gate policy | Without an approved policy: `hidden: 0`, no checks | — | Propose a policy (the user approves it) | Approve it |
+| Gate policy | Without an approved policy: the tool's `policy` defaults (else `hidden: 0`) and its non-optional checkers | — | Propose a policy (the user approves it) | Approve it |
 | Checkers | None | — | Lint, types, performance | Clear a kernel mismatch |
 | Workflow | The steps, in `ata-mcp` and the `ata` CLI; the agent runs the loop | — | A custom workflow over the CLI, MCP or the kernel API | Mark a unit `verified` outside the gate |
 | Agent connection | `ata-mcp` | — | Any agent or harness | — |
 | Cutover | None, by design | The tool's own step | — | — |
 
 The minimum for a migration: a manifest, the scenario bodies, and a driver unless the target is a
-Python function or an HTTP service.
+Python function, a command-line program or an HTTP service.
 
 ### 1. Layout
 
@@ -42,7 +42,7 @@ my-tool/
 ```
 
 Commands run with the manifest directory as their working directory, without a shell. Write your
-own in any language; each reads one JSON request on stdin and writes one JSON reply on stdout.
+own in any language; each operation reads one JSON request on stdin and writes one JSON reply on stdout.
 
 ### 2. The manifest
 
@@ -55,9 +55,9 @@ own in any language; each reads one JSON request on stdin and writes one JSON re
 | `sources.<S>.required_commands`, `targets.<R>.required_commands` | Optional: that side's prerequisites, each `{"check": [...]}` plus an optional rule on its stdout: an exact `identity`, or a `version` range (`">=3.11"`, `">=20 <23"`) and/or a regex `pattern` whose `(?<version>…)` group can supply the version. A check runs before the side's first launch, its bare executable resolved on the side driver's `PATH` and reused by that side's commands; its stdout is recorded in the baseline (source) or the gate report (target). Prefer a range to `identity`: interpreter patch versions differ between machines, and only entries with a rule accept another stdout at reproduction |
 | `targets.<R>.prepare` | Required per target: the `prepare` operation, same shape as `discover` (`"prepare"` in the default command) |
 | `targets.<R>.driver` | Required per target: the driver that executes the target's scenarios |
-| `targets.<R>.checkers` | Optional: extra checks a gate policy can require |
+| `targets.<R>.checkers` | Optional: extra gate checks; `optional: true` ones run only under `--strict` or when a gate policy requires them |
 | `targets.<R>.files`, `targets.<R>.lock_files` | Optional: bindings only this target uses; a key must not repeat a top-level key |
-| `targets.<R>.sources` | Optional: accepted source names, each `{}` or `{"compare": …}`; omitted, every declared source (`ata init` refuses a target that accepts none of the declared sources) |
+| `targets.<R>.sources` | Optional: accepted source names, each `{}` or with `compare`, `may_differ` and `policy` defaults; omitted, every declared source (`ata init` refuses a target that accepts none of the declared sources) |
 | `targets.<R>.sources.<S>.compare` | Optional: comparison flags (`key_order`, `messages`, `error_native`) for that source × target combination, applied per unit through `(unit.source, session.target)`; exact (`true`) when omitted, overridden per unit by a contract |
 | `files`, `lock_files` | Every shared file that affects execution or evidence, by binding name |
 | `scenario_pools` | Unit → `{"pool": "<files-key>", "source": "<source>"}` (a bare binding name stays valid only when one source is declared) |
@@ -75,11 +75,14 @@ top-level bindings and its own; a top-level entry, including a source's driver, 
 bindings only. The sections of targets that a session does not select take no part in it.
 
 A unit's baseline binds its source's section (`sources.<S>` driver entry, `required_commands`, and
-the `files` and `lock_files` it uses), `original_files`, the scenario pool, and the stdout of the
-source's `required_commands` checks; changing a unit's source or editing one of those inputs makes
-the baseline stale and fails the gate until a new baseline is approved. A source check without a
-`version` or `pattern` rule that prints other stdout at reproduction (say, a newer interpreter's
-`--version`) fails baseline reproduction.
+the `files` and `lock_files` it uses), `original_files`, the host identity when the source driver
+is a host command, and the stdout of the source's `required_commands` checks, but not the scenario
+pool; changing a unit's source or editing one of those inputs makes the baseline stale and fails
+the gate until a new baseline is approved. New inputs in the pool also make it stale, until
+`ata record` adds them without an approval (a snapshotted tool reads an edited pool only after
+`ata snapshot`). Deleting a recorded input from the pool has no effect; `ata remove-inputs` asks
+the user to remove it. A source check without a `version` or `pattern` rule that prints other
+stdout at reproduction (say, a newer interpreter's `--version`) fails baseline reproduction.
 By default (unless `--no-snapshot` is passed), `ata init` snapshots the manifest and every file it
 binds into `.ata/objects` and pins its digest in the signed log; operations, drivers, and checkers
 run from the snapshot until the user replaces it with `ata snapshot`. Under `--no-snapshot`, live
@@ -113,8 +116,8 @@ wrong error categories fail the gate without per-unit contract approvals.
 ### 3. `discover` and `prepare`
 
 The default `discover` replies with the units of `scenario_pools`, returning
-`{"id": "<unit>", "source": "<source>"}` objects (a bare unit ID stays valid only when one source
-is declared). The default `prepare` binds
+`{"id": "<unit>", "source": "<source>"}` objects (bare unit IDs when every entry is a bare binding
+name). The default `prepare` binds
 the target files you list in its `slots.artifacts`, paths relative to the target workspace; list
 the files the target driver runs, so the gate binds them. For a compiled target, add a
 `slots.build` argument vector: it runs in the workspace before the artifacts are bound, and
@@ -251,9 +254,8 @@ relying on where it was developed; a `..` path works only where the files it rea
   link as a small text file: the tool then fails with a missing or changed file. Enable
   symbolic links (Developer Mode and `git config core.symlinks true`) or vendor a copy.
 
-This repository's [`calc`](calc/) links `vendor/python-function` to
-[`drivers/python-function`](../drivers/python-function/); install it with `cp -RL` to copy the
-linked files.
+This repository's [`calc`](calc/) vendors a copy of
+[`drivers/python-function`](../drivers/python-function/) under `vendor/python-function`.
 
 A compiled driver can be built by `prepare` and launched directly: list its key in the target
 driver's `inputs.artifacts` and use `{"artifact": "<key>"}` as the executable. `prepare` returns
@@ -295,9 +297,10 @@ scenario, naming the line.
 
 - `operations.context`: add hints to the context the agent reads through `ata_context`. Your
   contribution is stamped with your tool's name and cannot change ATA's own findings.
-- `targets.<R>.checkers`: an extra check, such as a type checker, that runs at the gate when the
-  user's gate policy requires it. The policy pins the checker's identity digest, which covers
-  its manifest entry and files, so changing either needs a new policy revision.
+- `targets.<R>.checkers`: an extra check, such as a type checker, that runs at every gate; an
+  `optional: true` one runs only under `--strict` or when the user's gate policy requires it. A
+  policy pins the checker's identity digest, which covers its manifest entry and files, so
+  changing either needs a new policy revision.
 
 None of these can approve a migration contract, mark a unit verified, or override a mismatch.
 
@@ -338,9 +341,9 @@ the history column maps them to the directories.
 | Directory | Kind | Purpose | History |
 | --- | --- | --- | --- |
 | [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 target implementation of five `textkit` functions, verified through the language driver `drivers/python-function`. | P1a |
-| [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, verified against the baseline `textkit-pyo3` records (same original side and original revision) through a tool-local Go driver that `prepare` links with the target into one executable. | P3 |
+| [`textkit-go`](textkit-go/) | Prototype integration | A Go target implementation of the same five functions, with the same original files and scenario pools as `textkit-pyo3` (its own codec, so its own baseline), verified through a tool-local Go driver that `prepare` links with the target into one executable. | P3 |
 | [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `excluded` migration contracts and frozen targets `k`, `p1`–`p6`. | P4 |
-| [`calc`](calc/) | Prototype fixture | The smallest complete tool, with dishonest target driver controls (`drivers/dishonest.py`). | P2a/H11 |
+| [`calc`](calc/) | Prototype fixture | A small tool with its own `discover` and `prepare` scripts and dishonest target driver controls (`drivers/dishonest.py`). | P2a/H11 |
 | [`behaviors`](behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and zero-baseline `new-requirement`. | P1b |
 | [`calendar`](calendar/) | Prototype fixture | Two tools sharing the language driver `drivers/python-function` with a calendar codec, both on the default `discover` and `prepare`. | P2a/H12 |
 | [`ledger`](ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding-boundary scope. | P2a/H12 |
