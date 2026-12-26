@@ -26,7 +26,7 @@ pub use group::{
 pub use input::{ProgramInput, read_inputs, read_samples};
 pub(crate) use input::{join, read_input, split, text_or_bytes, value_start};
 pub(crate) use kept::describe;
-pub(crate) use reader::{check_reader, matches};
+pub(crate) use reader::{check_reader, database_of, matches};
 pub use session::{SessionDiffRequest, diff_session};
 
 use std::{
@@ -45,11 +45,12 @@ use std::{
 use ata_host::{ProgramRun, exit_code, run_program};
 use ata_types::api::{ApiError, ErrorCode};
 
+use crate::proposals::OptionProposal;
 use copies::{Copies, ProjectCopy};
 use group::{Groups, Names, differing};
 use input::Program;
 use multiply::Maker;
-use reader::{Reader, database_of};
+use reader::Reader;
 
 /// Bound on each captured stream; an input whose output exceeds it is not compared. Also how
 /// much of the files that a run writes is kept to show it; larger ones are compared by digest.
@@ -186,6 +187,10 @@ pub struct DiffReport {
     pub outside: Vec<String>,
     /// What the compared inputs used.
     pub tried: Tried,
+    /// Project-relative file paths changed by runs, including ignored and `--read-with` files.
+    pub(crate) observed_files: BTreeSet<String>,
+    /// Contract proposals opened for newly seen paths matching saved options.
+    pub proposals: Vec<OptionProposal>,
 }
 
 /// What the compared inputs used, so that what is missing can be seen.
@@ -862,6 +867,8 @@ pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
                 options: options.map(str::to_owned).collect(),
                 ..Tried::default()
             },
+            observed_files: BTreeSet::new(),
+            proposals: Vec::new(),
         },
         count: 0,
         groups: Groups::new(programs.names.clone()),
@@ -927,6 +934,7 @@ pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
     }
     (report.changed_in_project, report.ignored_in_project) = programs.copies.changed_in_project();
     report.unused_readers = programs.copies.unused_readers();
+    report.observed_files = programs.copies.observed_files();
     // A smaller example may have lost its rare characters.
     rare_last(&mut report);
     Ok(report)
@@ -1011,7 +1019,7 @@ impl Program {
             .current_dir(&copy.folder);
         let side = self.side;
         let run = run_program(&mut command, input.stdin.clone(), timeout, MAX_CAPTURE);
-        let files = copy.changes(copies);
+        let files = copy.changes_with(copies, side != "generator");
         let run = run.map_err(|err| format!("the {side} program could not run: {err}"))?;
         let ProgramRun::Finished {
             status,
@@ -1195,6 +1203,8 @@ mod tests {
             marked: false,
             outside: Vec::new(),
             tried: Tried::default(),
+            observed_files: BTreeSet::new(),
+            proposals: Vec::new(),
         };
         let unchecked = || vec![(0, "slow".to_owned())];
         assert_eq!(

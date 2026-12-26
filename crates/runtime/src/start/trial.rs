@@ -14,7 +14,7 @@ use super::{
     Inputs,
     manifest::{MANIFEST, Plan, SOURCE, UNIT, is_reserved, one_holds_the_other, project_path},
 };
-use crate::{diff::invalid, side_error, tool_session};
+use crate::{diff::invalid, proposals::changed_files_in, side_error, tool_session};
 
 /// How the command driver shows the folder that a program runs in.
 const RUN_DIRECTORY: &str = "/run-directory/";
@@ -24,14 +24,15 @@ const LINES: usize = 50;
 const WIDTH: usize = 200;
 
 /// Run the old program of `plan` on `inputs` from the manifest at `path`. Returns what the user
-/// should know; an error when these results could not be used.
+/// should know and the project-relative paths seen in `changed_files`; an error when these results
+/// could not be used.
 pub(super) fn run(
     root: &Path,
     workspace: &Path,
     path: PathBuf,
     plan: &Plan,
     inputs: &Inputs,
-) -> Result<Vec<String>, ApiError> {
+) -> Result<(Vec<String>, BTreeSet<String>), ApiError> {
     let tool = Tool::load_manifest(path, None).map_err(|err| side_error(MANIFEST, None, err))?;
     tool.check_project_files(root, workspace)
         .map_err(|err| invalid(err.message))?;
@@ -50,6 +51,7 @@ pub(super) fn run(
             failure.reason
         )));
     }
+    let observed_files = changed_files_in(&reply.observations);
     let mut failed = 0;
     let mut first_error = String::new();
     let (mut files, mut variables) = (BTreeSet::new(), BTreeSet::new());
@@ -77,7 +79,7 @@ pub(super) fn run(
         }
     }
     if failed == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), observed_files));
     }
     let error = match first_error.is_empty() {
         true => String::new(),
@@ -86,12 +88,13 @@ pub(super) fn run(
     let every = failed == inputs.scenarios.len();
     let named: Vec<_> = files.into_iter().chain(variables.iter().cloned()).collect();
     if named.is_empty() {
-        return Ok(match every {
+        let warnings = match every {
             true => vec![format!(
                 "The old program failed on every input, so failing is all that the new one has to do. Check the command and the inputs.{error}"
             )],
             false => Vec::new(),
-        });
+        };
+        return Ok((warnings, observed_files));
     }
     let options = named.iter().map(|name| match variables.contains(name) {
         true => format!("--pass-env {name}"),
@@ -104,10 +107,13 @@ pub(super) fn run(
             "the old program failed on every input, and its error names {named}, which exists here but which the program does not get.{error} Nothing was set up. Run the same command again with {options}"
         )));
     }
-    Ok(vec![format!(
-        "The old program failed on {failed} of {} inputs, and its error names {named}, which exists here but which the program does not get.{error} If that is why it failed, set the migration up in a fresh copy of the project folder with {options}; it cannot be added here without a decision.",
-        inputs.scenarios.len()
-    )])
+    Ok((
+        vec![format!(
+            "The old program failed on {failed} of {} inputs, and its error names {named}, which exists here but which the program does not get.{error} If that is why it failed, set the migration up in a fresh copy of the project folder with {options}; it cannot be added here without a decision.",
+            inputs.scenarios.len()
+        )],
+        observed_files,
+    ))
 }
 
 /// The error text of a run that did not end with 0.
