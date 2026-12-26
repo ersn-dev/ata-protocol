@@ -88,7 +88,7 @@ fn initialization_keeps_checkouts_from_converting_state_line_endings() {
 }
 
 #[test]
-fn a_modified_digest_named_object_is_not_read_or_overwritten() {
+fn publishing_repairs_a_damaged_object() {
     let ws = Workspace::new();
     ws.init();
     let mut tx = ws.store().lock().unwrap();
@@ -98,16 +98,12 @@ fn a_modified_digest_named_object_is_not_read_or_overwritten() {
     let path = ws.path(&format!("objects/{}", &expected[7..]));
     fs::write(&path, "tampered").unwrap();
     assert_eq!(
-        tx.object(expected).unwrap_err().code,
+        tx.object(expected.clone()).unwrap_err().code,
         ErrorCode::InvalidStateFile
     );
-    assert_eq!(
-        tx.commit(publish(text), vec![staged(text)])
-            .unwrap_err()
-            .code,
-        ErrorCode::InvalidStateFile
-    );
-    assert_eq!(fs::read_to_string(path).unwrap(), "tampered");
+    tx.commit(publish(text), vec![staged(text)]).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+    assert_eq!(tx.object(expected).unwrap().as_deref(), Some(text));
 
     // A staged object whose digest disagrees with its contents is rejected as an invalid request.
     let mismatched = StagedObject::text(digest("other"), "actual".into());
@@ -117,6 +113,43 @@ fn a_modified_digest_named_object_is_not_read_or_overwritten() {
             .code,
         ErrorCode::InvalidRequest
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn publishing_leaves_a_correct_object_untouched() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let ws = Workspace::new();
+    ws.init();
+    let mut tx = ws.store().lock().unwrap();
+    tx.commit(publish("idl"), vec![staged("idl")]).unwrap();
+    let path = ws.path(&format!("objects/{}", &digest("idl")[7..]));
+    // A replacement is a rename of a new file, so it cannot keep the inode.
+    let inode = fs::metadata(&path).unwrap().ino();
+    tx.commit(publish("idl"), vec![staged("idl")]).unwrap();
+    assert_eq!(fs::metadata(path).unwrap().ino(), inode);
+}
+
+#[cfg(unix)]
+#[test]
+fn publishing_refuses_a_symlink_at_the_object_address() {
+    let ws = Workspace::new();
+    ws.init();
+    let mut tx = ws.store().lock().unwrap();
+    tx.commit(publish("first"), vec![staged("first")]).unwrap();
+    let outside = ws.temp.join("outside");
+    fs::write(&outside, "untouched").unwrap();
+    let path = ws.path(&format!("objects/{}", &digest("idl")[7..]));
+    std::os::unix::fs::symlink(&outside, &path).unwrap();
+    assert_eq!(
+        tx.commit(publish("idl"), vec![staged("idl")])
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidStateFile
+    );
+    assert!(fs::symlink_metadata(path).unwrap().is_symlink());
+    assert_eq!(fs::read_to_string(outside).unwrap(), "untouched");
 }
 
 #[test]
