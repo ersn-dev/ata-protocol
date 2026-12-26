@@ -1,5 +1,6 @@
 //! Behavior contract of `ata-host`, one module per `src/` module.
 //!
+//! - `copy_scan`: precomputed copy-scan fingerprinting and target scanning.
 //! - `manifest`: manifest loading, references, and checkers.
 //! - `prerequisite`: side prerequisites (`required_commands`) and their checks.
 //! - `store`: `FsStore` through the `Store` traits.
@@ -7,6 +8,7 @@
 //! Shared helpers: strict JSON parsing and digests for building manifests, and the wire
 //! limits the host enforces.
 
+mod copy_scan;
 mod manifest;
 mod prerequisite;
 mod store;
