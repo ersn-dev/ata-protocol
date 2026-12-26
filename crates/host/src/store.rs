@@ -894,7 +894,7 @@ fn read_string(path: &Path) -> Result<Option<String>, ApiError> {
         .transpose()
 }
 
-fn entropy(bytes: &mut [u8]) -> Result<(), ApiError> {
+pub(crate) fn entropy(bytes: &mut [u8]) -> Result<(), ApiError> {
     getrandom::fill(bytes)
         .map_err(|err| error(ErrorCode::StorageFailure, format!("OS randomness: {err}")))
 }

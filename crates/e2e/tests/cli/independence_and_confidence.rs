@@ -240,19 +240,7 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
     );
 
     // Re-seal fresh scenarios for --env separate test, then stage without original sources.
-    harness.json(
-        &[
-            "--authority",
-            auth,
-            "seal",
-            "inc",
-            "--count",
-            "20",
-            "--seed",
-            "99",
-        ],
-        0,
-    );
+    harness.json(&["--authority", auth, "seal", "inc", "--count", "20"], 0);
     let separate_dir = stage_separate(harness.root());
     // Wait: the previously revealed sealed scenarios are now in visible baseline, so LOOKUP_CHEAT
     // fails Phase 1 unless we reset to a clean separate project. Verify a fresh separate run directly:
@@ -520,19 +508,7 @@ sys.stdout.write(json.dumps(out) + '\\n')
     assert_eq!(conf_local["units"][0]["ran_independently"], "yes");
 
     // Re-seal fresh scenarios before separate stage (local gates consumed batches above).
-    harness.json(
-        &[
-            "--authority",
-            auth,
-            "seal",
-            "inc",
-            "--count",
-            "20",
-            "--seed",
-            "77",
-        ],
-        0,
-    );
+    harness.json(&["--authority", auth, "seal", "inc", "--count", "20"], 0);
     let separate_dir = stage_separate(harness.root());
     let clean_sep = harness.run_human_in(
         separate_dir.path(),

@@ -239,15 +239,14 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 },
             );
         }
-        Command::Seal { units, count, seed } => {
+        Command::Seal { units, count } => {
             let explicit_single = units.len() == 1;
             let mut runtime =
                 ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
             let resolved = resolve_units(&mut runtime, units)?;
             let mut reports = Vec::with_capacity(resolved.len());
             for unit in resolved {
-                let report =
-                    runtime.seal_unit(&unit, count, seed, ata_runtime::DEFAULT_SEAL_BUDGET)?;
+                let report = runtime.seal_unit(&unit, count, ata_runtime::DEFAULT_SEAL_BUDGET)?;
                 reports.push(report);
             }
             output.emit(
