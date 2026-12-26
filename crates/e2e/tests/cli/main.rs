@@ -6,6 +6,7 @@
 //! - `default_operations`: default discover/prepare operations run by the binary itself.
 //! - `http_sequence_driver`: the shipped `http-sequence` driver over NDJSON.
 //! - `independence_and_confidence`: cheat checks, honest gate reports, and `ata confidence`.
+//! - `inputs`: adding and removing inputs, changed originals, and unstable results.
 //! - `reproduce_and_env`: `ata reproduce`, environments, and the copy scan.
 //! - `sealed`: sealed scenarios, confidentiality, and `ata seal`.
 //! - `sources_and_snapshot`: multi-source manifests and tool snapshots.
@@ -18,6 +19,7 @@ mod default_operations;
 mod diff;
 mod http_sequence_driver;
 mod independence_and_confidence;
+mod inputs;
 mod reproduce_and_env;
 mod sealed;
 mod sources_and_snapshot;
