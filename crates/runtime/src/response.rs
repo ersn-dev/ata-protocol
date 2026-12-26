@@ -19,12 +19,12 @@ use ata_types::{
 use serde_json::{Value, json};
 
 use crate::{
+    add::AddReport,
     diff::{Content, DiffReport, End, FileChange, ProgramOutput, text_or_bytes},
     start::{AgentsLine, StartReport},
 };
 
-/// Encode the comparison of two programs. Not part of `api.schema.json`: the form may change
-/// until `ata start` uses it.
+/// Encode the comparison of two programs. Not part of `api.schema.json`: the form may change.
 pub fn diff(report: &DiffReport) -> Value {
     let input = |index: usize| {
         let input = &report.inputs[index];
@@ -32,7 +32,9 @@ pub fn diff(report: &DiffReport) -> Value {
         if let Some(sample) = &input.sample {
             value["sample"] = json!(sample);
         }
-        if index >= report.given {
+        if report.is_generated(index) {
+            value["generated"] = json!(true);
+        } else if index >= report.given {
             value["made"] = json!(true);
         }
         value
@@ -107,9 +109,12 @@ pub fn diff(report: &DiffReport) -> Value {
         })
         .collect();
     let mut value = json!({
+        "part": report.part,
         "inputs": report.inputs.len(),
         "given": report.given,
-        "made": report.inputs.len() - report.given,
+        "generated": report.generated,
+        "made": report.inputs.len() - report.given - report.generated,
+        "skipped": report.skipped,
         "same": report.same,
         "different": report.different(),
         "tried": {
@@ -127,6 +132,22 @@ pub fn diff(report: &DiffReport) -> Value {
     });
     if let Some(count) = report.stderr_ignored {
         value["stderr_ignored"] = json!(count);
+    }
+    value
+}
+
+/// Encode what `ata add` did. Not part of `api.schema.json` either.
+pub fn add(report: &AddReport) -> Value {
+    let mut value = json!({
+        "part": report.part,
+        "as": if report.inputs.is_some() { "inputs" } else { "generator" },
+        "notes": report.notes,
+        "next": report.next,
+    });
+    if let Some(inputs) = &report.inputs {
+        value["added"] = json!(inputs.added);
+        value["known"] = json!(inputs.known);
+        value["repeated"] = json!(report.repeated);
     }
     value
 }

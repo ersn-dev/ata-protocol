@@ -1,6 +1,6 @@
 //! Clap definitions of every `ata` subcommand, flag and long-help text.
 
-use std::{num::NonZeroU32, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 
@@ -11,7 +11,8 @@ Without setup:
 Workflow:
   ata start --old \"python3 src/old.py\" --new \"port/app\" --inputs FILE
                         record the old program and show how to go on
-  # Connect your agent via ata-mcp; it writes the target and runs the gate
+  ata diff              compare the new program with it, after each part
+  # An agent can do the same through ata-mcp
   ata gate              reproduce baselines and attest verification checks
   ata confidence        inspect the deterministic confidence summary
 
@@ -27,6 +28,7 @@ Setup & Recording:
   init           Set up a migration session
   discover       Discover and commit the unit ids
   record         Record baselines (auto-discovers if needed)
+  add            Record more inputs, or save a generator of inputs for ata diff
   add-inputs     Add inputs to a unit; needs no approval
   seal           Generate and seal additional fuzzed scenarios
 
@@ -62,8 +64,15 @@ Advanced:
 {after-help}";
 
 pub(crate) const DIFF_HELP: &str = "\
-Example:
+Examples:
+  ata diff
   ata diff \"python3 old.py\" \"node new.js\" --samples tests/fixtures/
+
+After ata start, ata diff alone is enough. It builds the new program and runs
+both on the recorded inputs, with the commands and options that ata start was
+given. Options given here count for this run only. Inputs that are kept secret
+for the final check are never run or shown. To add inputs: ata add FILE. The
+answer is kept in .ata/work/last-diff.json.
 
 OLD and NEW are commands. They run directly, without a shell. Quotes keep a
 word together. They get your environment, except XDG_DATA_HOME and
@@ -90,8 +99,9 @@ found from the current folder, also with --project:
   {\"args\": [], \"stdin\": \"text\\n\", \"env\": {\"LANG\": \"C\"}}
 Write a stdin that is not UTF-8 as {\"$bytes\": \"<base64>\"}.
 
-Only the given inputs run, once per program. With --extra 300 ATA also makes
-300 inputs from them: a given one with a change in what you mark, such as
+Without a mark (see below) only the given inputs run, once per program. When you
+mark something, ATA also makes 100 inputs from them; --extra 300 makes 300, and
+--extra 0 none. Each is a given one with a change in what you mark, such as
 another number, an empty word or a missing line. This finds many mistakes that
 the given inputs do not show. The same inputs always give the same new ones.
 For the first groups of differences ATA then looks for a smaller input. No
@@ -111,7 +121,7 @@ subcommands, switches, names of files, record numbers and limits such as
 names what was never changed.
 
 With --samples, --extra is the mark: ATA then changes the content of every
-sample.
+sample. Without --extra it changes none.
 
 stdout, stderr and the exit code are compared exactly, up to 4 MiB each. Error
 texts often differ between languages: with --ignore-stderr they do not count,
@@ -144,7 +154,7 @@ missing, the answer names it, and nothing is set up.
   {\"args\": [\"--sum\", \"1\", \"2\"]}
   {\"args\": [], \"stdin\": \"text\\n\", \"env\": {\"LANG\": \"C\"}}
   {\"args\": [\"round\", {\"vary\": \"2.5\"}]}
-vary marks a value that ata diff --extra may change; ata diff --help explains it.
+vary marks a value that ata diff may change; ata diff --help explains it.
 
 --ignore-file, --read-with and --ignore-stderr are kept for ata diff and mean the
 same as there. The final check still counts these differences.
@@ -162,6 +172,29 @@ new, shared), variables, recording, units, diff (what is kept for ata diff),
 warnings, guide, next and more. An error is {\"code\", \"message\"} on stderr. The
 form may still change.
 Exit codes: 0 everything is recorded, 2 something is not.";
+
+pub(crate) const ADD_HELP: &str = "\
+Examples:
+  ata add more.jsonl
+  ata add \"python3 more.py\" --as generator
+
+FILE holds one JSON object per line; - reads the lines from stdin:
+  {\"args\": [\"--sum\", \"1\", \"2\"]}
+  {\"args\": [\"round\", {\"vary\": \"2.5\"}], \"stdin\": \"text\\n\"}
+ata diff --help explains vary. A line can also be a scenario body, as in
+ata scenarios encode --help; a migration set up with --manifest or --tool takes
+only these. The old program runs on every new input, and ata diff and the final
+check use them from then on. An input that is known is not recorded again, but
+its marks are kept.
+
+With --as generator, FILE is a command that prints such args lines. ata diff
+runs it in a copy of the project folder, with the number of inputs wanted as its
+last argument: 100, or what --extra says. It must print no more than that. Its
+inputs are not recorded, and the final check does not use them.
+
+--json prints part, as, notes and next, and for inputs added, known and
+repeated.
+Exit codes: 0 done, 2 nothing was added.";
 
 pub(crate) const DISCOVER_HELP: &str = "\
 Manifest usage:
@@ -364,6 +397,9 @@ pub(crate) enum Command {
         #[arg(long, help_heading = "Advanced")]
         no_seal: bool,
     },
+    /// Record more inputs, or save a program that prints inputs for `ata diff`.
+    #[command(after_long_help = ADD_HELP)]
+    Add(crate::commands::add::Add),
     /// Add inputs to a unit and record their results on the original. Needs no approval.
     #[command(after_long_help = ADD_INPUTS_HELP)]
     AddInputs {
@@ -393,39 +429,10 @@ pub(crate) enum Command {
         #[command(subcommand)]
         target: ShowCommand,
     },
-    /// Run two programs on the same inputs and show where they differ. Needs no setup.
+    /// Run two programs on the same inputs and show where they differ: those of the migration in
+    /// this folder, or any two without setup.
     #[command(after_long_help = DIFF_HELP)]
-    #[command(group(ArgGroup::new("given").required(true).multiple(true).args(["samples", "inputs"])))]
-    Diff {
-        /// Command of the program that defines the behavior.
-        old: String,
-        /// Command of the program that must behave the same.
-        new: String,
-        /// Folder whose files are given on stdin, one input each.
-        #[arg(long, value_name = "DIR")]
-        samples: Option<PathBuf>,
-        /// File with one JSON input per line, or `-` for stdin.
-        #[arg(long, value_name = "FILE")]
-        inputs: Option<PathBuf>,
-        /// Time limit for each run, in seconds.
-        #[arg(long, value_name = "N", default_value = "10")]
-        timeout_seconds: NonZeroU32,
-        /// Also run N inputs made from the given ones, and make the examples smaller.
-        #[arg(long, value_name = "N", default_value = "0")]
-        extra: usize,
-        /// Do not count differences in stderr; the answer says how many there were.
-        #[arg(long)]
-        ignore_stderr: bool,
-        /// Do not count changes of this file or folder in the project folder. Can be repeated.
-        #[arg(long, value_name = "PATH")]
-        ignore_file: Vec<PathBuf>,
-        /// Compare what a command shows of a file instead of its bytes. Can be repeated.
-        #[arg(long, value_name = "FILE=COMMAND")]
-        read_with: Vec<String>,
-        /// How many inputs run at once [default: the number of cores, at most 8]
-        #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=64))]
-        jobs: Option<u8>,
-    },
+    Diff(crate::commands::diff::Diff),
     /// Build the target and compare it with the recorded baseline; the result is not authoritative.
     Compare { units: Vec<String> },
     /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.

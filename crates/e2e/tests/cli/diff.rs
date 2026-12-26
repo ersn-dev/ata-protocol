@@ -751,6 +751,29 @@ fn arguments_change_only_when_one_is_marked() {
 }
 
 #[test]
+fn a_mark_asks_for_more_inputs_and_a_sample_does_not() {
+    let fixture = Fixture::new(RIGHT).sample("a.txt", "4 5");
+    let marked = "{\"args\":[{\"vary\":\"7\"}]}\n";
+    let made = |args: &[&str], stdin| {
+        let report = fixture.json(&[args, &["--ignore-stderr"]].concat(), stdin, 0);
+        report["made"].as_u64().unwrap()
+    };
+    let inputs = ["--inputs", "-"];
+    let samples = ["--samples", "samples"];
+    assert_eq!(made(&inputs, marked), 100);
+    assert_eq!(made(&[&inputs[..], &["--extra", "0"]].concat(), marked), 0);
+    assert_eq!(made(&inputs, "{\"args\":[\"7\"]}\n"), 0);
+    assert_eq!(made(&samples, ""), 0);
+    assert_eq!(made(&[&samples[..], &["--extra", "3"]].concat(), ""), 3);
+
+    // The mark of another input does not let ATA change a sample.
+    let both = [&inputs[..], &samples].concat();
+    let report = fixture.json(&[&both[..], &["--ignore-stderr"]].concat(), marked, 0);
+    assert_eq!(report["made"], 100);
+    assert_eq!(report["never_changed"][0]["sample"], "a.txt", "{report}");
+}
+
+#[test]
 fn several_inputs_run_at_once_and_keep_their_order() {
     let fixture = Fixture::new("");
     // Later inputs finish first.

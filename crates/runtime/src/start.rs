@@ -17,9 +17,9 @@ use std::{
 use ata_host::folder::slash_path;
 use ata_types::{
     api::{
-        AddInputsRequest, ApiError, ErrorCode, KernelApi, ProposalRequest, RecordRequest,
-        RecordResponse, RecordedUnit, StatusEntry, StatusRequest, StatusResponse, UnitInputs,
-        UnitRequest, UnitStatus,
+        AddInputsRequest, AgentKernelApi, ApiError, ErrorCode, KernelApi, ProposalRequest,
+        RecordRequest, RecordResponse, RecordedUnit, StatusEntry, StatusRequest, StatusResponse,
+        UnitInputs, UnitRequest, UnitStatus,
     },
     json::{
         parse_strict,
@@ -40,7 +40,8 @@ use crate::{
     work::{Marks, SavedDiff},
     workspace::{private_directory, resolve},
 };
-use manifest::{FOLDER, MANIFEST, NAME, OBSERVED, POOL, Plan, UNIT};
+use manifest::{FOLDER, NAME, OBSERVED, POOL, Plan};
+pub(crate) use manifest::{MANIFEST, UNIT};
 
 /// The line that `ata start` adds to `AGENTS.md`.
 pub const AGENTS_LINE: &str = "This migration uses ATA. Run `ata` first.";
@@ -182,39 +183,18 @@ impl StartReport {
         let mut guide = vec![format!(
             "Write the new program in {folder}. Do not change the old program or anything in .ata."
         )];
-        if let Some(diff) = self.diff_command() {
+        if self.folders.is_some() {
             guide.extend([
-                format!("After each part, compare both programs: {diff} --inputs FILE"),
-                "Each line of FILE is one input: {\"args\": [\"round\", \"2.5\"], \"stdin\": \"text\"}. Give inputs at every limit in the old program.".into(),
-                "Write {\"vary\": \"2.5\"} instead of \"2.5\" and add --extra 100, and ATA tries other values there as well.".into(),
+                "After each part, compare both programs on the recorded inputs: ata diff".into(),
+                "Add more inputs at any time: ata add FILE. Each line of FILE is one input: {\"args\": [\"round\", \"2.5\"], \"stdin\": \"text\"}. Give inputs at every limit in the old program.".into(),
+                "Write {\"vary\": \"2.5\"} instead of \"2.5\", and ata diff tries other values there as well.".into(),
                 "Mark only what can do no harm whatever stands there: no file name, no record number, no limit for deleting.".into(),
-                "To record more inputs, run ata start --inputs FILE. Inputs that are known change nothing.".into(),
             ]);
         } else {
             guide.push("After each part, compare it with what was recorded: ata compare".into());
         }
         guide.push("When nothing differs any more, run the final check: ata gate".into());
         guide
-    }
-
-    /// `ata diff` with both programs and the options kept for it, if they are known here.
-    fn diff_command(&self) -> Option<String> {
-        let saved = self.saved.as_ref().filter(|saved| !saved.old.is_empty())?;
-        let quoted = |line: &str| match line.contains(['"', '\\', '$', '`']) {
-            true => format!("'{}'", line.replace('\'', r"'\''")),
-            false => format!("\"{line}\""),
-        };
-        let mut command = format!("ata diff {} {}", quoted(&saved.old), quoted(&saved.new));
-        for file in &saved.ignore_files {
-            command.push_str(&format!(" --ignore-file {}", quoted(file)));
-        }
-        for reader in &saved.readers {
-            command.push_str(&format!(" --read-with {}", quoted(reader)));
-        }
-        if saved.ignore_stderr {
-            command.push_str(" --ignore-stderr");
-        }
-        Some(command)
     }
 }
 
@@ -240,10 +220,7 @@ pub fn start(
     };
     let mut runtime = match (session, request.from) {
         (None, StartFrom::Saved) => {
-            return Err(ApiError {
-                code: ErrorCode::NoSession,
-                message: "nothing is set up in this folder; name both programs and some inputs: ata start --old COMMAND --new COMMAND --inputs FILE".into(),
-            });
+            return Err(nothing_set_up());
         }
         (None, StartFrom::Commands(given)) => {
             let (runtime, found) = set_up(&root, &given, &inputs, config)?;
@@ -269,12 +246,11 @@ pub fn start(
             open(root.clone(), config)?
         }
     };
-    let is_generated =
-        runtime.session.manifest.as_deref() == Some(MANIFEST) && runtime.tool.name() == NAME;
+    let is_generated = runtime.is_generated();
     if !inputs.scenarios.is_empty() && !is_generated {
         return Err(plain_inputs_refused());
     }
-    let saved = options.added_to(saved, commands.as_ref(), &inputs, is_generated)?;
+    let mut saved = options.added_to(saved, commands.as_ref(), &inputs, is_generated)?;
 
     let run = if request.again {
         runtime.discover()?;
@@ -283,6 +259,13 @@ pub fn start(
     } else {
         runtime.go_on(&inputs, request.record)?
     };
+    if let Some(saved) = saved.as_mut().filter(|saved| !saved.marks.is_empty()) {
+        let unit = UNIT.to_owned();
+        let shown = runtime.kernel.agent_inputs(UnitRequest { unit })?;
+        if saved.keep_shown(&shown) && shown.undrawn {
+            warnings.push(MARKS_DROPPED.into());
+        }
+    }
     if let Some(saved) = &saved
         && SavedDiff::read(&store)?.as_ref() != Some(saved)
     {
@@ -331,6 +314,16 @@ pub fn start(
         agents_line: add_agents_line(&root),
         next,
     })
+}
+
+/// Said when marks are not kept because nobody knows yet which inputs are hidden.
+pub(crate) const MARKS_DROPPED: &str = "The policy hides some of the recorded inputs, and the first final check chooses which. The marks (vary) were not kept for ata diff; run ata gate, then add the marked inputs again.";
+
+pub(crate) fn nothing_set_up() -> ApiError {
+    ApiError {
+        code: ErrorCode::NoSession,
+        message: "nothing is set up in this folder; name both programs and some inputs: ata start --old COMMAND --new COMMAND --inputs FILE".into(),
+    }
 }
 
 /// Write the manifest for two command lines, once the old program has shown that it runs with
@@ -640,56 +633,50 @@ impl Options {
 }
 
 /// The given inputs as scenarios, each once.
-struct Inputs {
-    scenarios: Vec<Scenario>,
-    /// In the same order.
-    plain: Vec<ProgramInput>,
-    marks: BTreeMap<String, Marks>,
+#[derive(Default)]
+pub(crate) struct Inputs {
+    pub(crate) scenarios: Vec<Scenario>,
+    known: BTreeSet<String>,
+    /// Those that were not given as a scenario, by scenario id.
+    pub(crate) plain: BTreeMap<String, ProgramInput>,
+    pub(crate) marks: BTreeMap<String, Marks>,
     /// How many were left out because they are the same as another one.
-    repeated: usize,
+    pub(crate) repeated: usize,
 }
 
 impl Inputs {
     fn new(given: Vec<ProgramInput>) -> Result<Self, ApiError> {
-        let mut inputs = Self {
-            scenarios: Vec::new(),
-            plain: Vec::new(),
-            marks: BTreeMap::new(),
-            repeated: 0,
-        };
-        let mut known = BTreeSet::new();
+        let mut inputs = Self::default();
         for input in given {
-            let scenario = scenario(&input)?;
-            let id = &scenario.scenario_id;
-            if input.vary_stdin || !input.vary.is_empty() {
-                let marks = inputs.marks.entry(id.clone()).or_default();
-                marks.args.extend(&input.vary);
-                marks.args.sort_unstable();
-                marks.args.dedup();
-                marks.stdin |= input.vary_stdin;
-                if marks.sample.is_none() {
-                    marks.sample.clone_from(&input.sample);
-                }
-            }
-            if known.insert(id.clone()) {
-                inputs.scenarios.push(scenario);
-                inputs.plain.push(input);
-            } else {
-                inputs.repeated += 1;
-            }
+            inputs.add(input)?;
         }
         Ok(inputs)
     }
 
-    fn plain(&self, scenario_id: &str) -> Option<&ProgramInput> {
-        let mut scenarios = self.scenarios.iter();
-        let index = scenarios.position(|scenario| scenario.scenario_id == scenario_id)?;
-        Some(&self.plain[index])
+    /// Add one run of a program.
+    pub(crate) fn add(&mut self, input: ProgramInput) -> Result<(), ApiError> {
+        let scenario = scenario(&input)?;
+        let id = scenario.scenario_id.clone();
+        if input.vary_stdin || !input.vary.is_empty() {
+            self.marks.entry(id.clone()).or_default().add(&input);
+        }
+        self.add_scenario(scenario);
+        self.plain.entry(id).or_insert(input);
+        Ok(())
+    }
+
+    /// Add an input as it is recorded.
+    pub(crate) fn add_scenario(&mut self, scenario: Scenario) {
+        if self.known.insert(scenario.scenario_id.clone()) {
+            self.scenarios.push(scenario);
+        } else {
+            self.repeated += 1;
+        }
     }
 
     /// The input as a person knows it.
     fn shown(&self, scenario_id: &str) -> String {
-        let Some(input) = self.plain(scenario_id) else {
+        let Some(input) = self.plain.get(scenario_id) else {
             return scenario_id.to_owned();
         };
         if let Some(sample) = &input.sample {
@@ -708,9 +695,20 @@ impl Inputs {
 
     /// The variables that the input sets itself.
     fn variables(&self, scenario_id: &str) -> Vec<&str> {
-        let input = self.plain(scenario_id);
+        let input = self.plain.get(scenario_id);
         let names = input.into_iter().flat_map(|input| input.env.keys());
         names.map(String::as_str).collect()
+    }
+
+    /// The error of a recording as [`Inputs::named_in`] says it, and what helps.
+    pub(crate) fn explained(&self, error: ApiError) -> ApiError {
+        let mut error = self.named_in(error);
+        if error.message.contains("gave different results") {
+            error.message.push_str(
+                ". Make the old program give the same output every time, for example with a fixed date or seed, or leave these inputs out; then run the same command again",
+            );
+        }
+        error
     }
 
     /// The same error with the first input it names as a person knows it, and the number of the
@@ -760,6 +758,11 @@ fn scenario(input: &ProgramInput) -> Result<Scenario, ApiError> {
 }
 
 impl Runtime {
+    /// Whether ATA wrote the manifest, for two commands.
+    pub(crate) fn is_generated(&self) -> bool {
+        self.session.manifest.as_deref() == Some(MANIFEST) && self.tool.name() == NAME
+    }
+
     /// Record what is not recorded yet: the given inputs, or units that an interrupted start
     /// left. Runs nothing when there is nothing to record.
     fn go_on(&mut self, inputs: &Inputs, options: RecordOptions) -> Result<RecordRun, ApiError> {
@@ -804,15 +807,8 @@ impl Runtime {
                 scenarios: inputs.scenarios.clone(),
             }],
         };
-        let response = self.kernel.add_inputs(request).map_err(|err| {
-            let mut err = inputs.named_in(err);
-            if err.message.contains("gave different results") {
-                err.message.push_str(
-                    ". Make the old program give the same output every time, for example with a fixed date or seed, or leave these inputs out; then run the same command again",
-                );
-            }
-            err
-        })?;
+        let response = self.kernel.add_inputs(request);
+        let response = response.map_err(|err| inputs.explained(err))?;
         for entry in response.units {
             if entry.added == 0 {
                 run.response.unchanged.push(entry.unit);
@@ -833,7 +829,7 @@ impl Runtime {
         Ok(run)
     }
 
-    fn require_same_original(&mut self, entry: &StatusEntry) -> Result<(), ApiError> {
+    pub(crate) fn require_same_original(&mut self, entry: &StatusEntry) -> Result<(), ApiError> {
         let unit = entry.unit.clone();
         let recorded = self.kernel.baseline(UnitRequest { unit })?.revision;
         let session = tool_session(&self.root, &self.workspace, &self.session.target);

@@ -1,13 +1,15 @@
 //! The `ata` subcommands with their own module: interactive prompts, host commands and helpers.
 //!
+//! - `add`: `ata add`, recording more inputs or saving a generator of inputs.
 //! - `decide`: the prompts of `ata decide` without a proposal id.
-//! - `diff`: `ata diff OLD NEW`, comparing two programs without a session.
+//! - `diff`: `ata diff`, comparing two programs with or without a session.
 //! - `driver`: `ata driver <name>`, serving a shipped driver from `ata_drivers` on stdin and stdout.
 //! - `fuzzer`: `ata fuzzer default`, the built-in language-neutral fuzzer.
 //! - `operation`: `ata operation <name>`, the default tool operations.
 //! - `scenarios`: `ata scenarios encode`, canonical scenario pools from scenario bodies.
 //! - `start`: `ata start`, connecting two programs and recording the old one.
 
+pub(crate) mod add;
 pub(crate) mod decide;
 pub(crate) mod diff;
 pub(crate) mod driver;

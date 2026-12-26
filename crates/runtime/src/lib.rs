@@ -6,7 +6,8 @@
 //! - `workspace`: target workspace resolution, gate isolation (`--env local|separate`), copy scan.
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
 //! - `context`: agent context envelope construction and tool-contribution merging.
-//! - `diff`: `ata diff OLD NEW`, comparing two programs on given inputs without a session.
+//! - `add`: `ata add`, which records more inputs or saves a generator of inputs for `ata diff`.
+//! - `diff`: `ata diff`, comparing two programs on given or on recorded inputs.
 //! - `start`: `ata start`, which connects two programs or a manifest and records the original.
 //! - `work`: working files in `.ata/work`, which are notes and no evidence.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
@@ -58,6 +59,7 @@ fn storage_failure(message: String) -> ApiError {
     }
 }
 
+pub mod add;
 pub mod context;
 pub mod diff;
 mod open;

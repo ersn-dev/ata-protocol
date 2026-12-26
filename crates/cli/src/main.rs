@@ -19,14 +19,9 @@ use std::{
     collections::BTreeSet,
     io::{self, IsTerminal, Write},
     process::ExitCode,
-    time::Duration,
 };
 
-use ata_runtime::{
-    InitOptions, Runtime, RuntimeConfig, ToolSource,
-    diff::{DiffRequest, Verdict},
-    response,
-};
+use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, diff::Verdict, response};
 use ata_types::{
     api::{
         AddInputsRequest, ApiError, BaselineResponse, ErrorCode, GateEnvironment, ProposalRequest,
@@ -245,6 +240,14 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 },
             )?;
         }
+        Command::Add(options) => {
+            let config = RuntimeConfig::from_env().with_authority(authority);
+            let report = ata_runtime::add::add(project, options.request()?, config)?;
+            output.emit(
+                || response::add(&report),
+                |out| commands::add::show(out, &report),
+            )?;
+        }
         Command::AddInputs { unit, inputs } => {
             let scenarios = commands::scenarios::read(&inputs)?;
             let response =
@@ -423,31 +426,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 )?;
             }
         },
-        Command::Diff {
-            old,
-            new,
-            samples,
-            inputs,
-            timeout_seconds,
-            extra,
-            ignore_stderr,
-            ignore_file,
-            read_with,
-            jobs,
-        } => {
-            let inputs = commands::diff::read(samples, inputs)?;
-            let report = ata_runtime::diff::diff(DiffRequest {
-                old,
-                new,
-                directory: project,
-                inputs,
-                timeout: Duration::from_secs(timeout_seconds.get().into()),
-                extra,
-                ignore_stderr,
-                jobs: jobs.map(usize::from),
-                ignore_files: ignore_file,
-                readers: read_with,
-            })?;
+        Command::Diff(options) => {
+            let config = RuntimeConfig::from_env().with_authority(authority);
+            let report = options.run(project, config)?;
             output.emit(
                 || response::diff(&report),
                 |out| commands::diff::show(out, &report),
