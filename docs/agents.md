@@ -69,12 +69,13 @@ the snapshot (`ata snapshot`) is a local user-channel command only and is never 
 `ata-mcp`.
 
 With `--no-snapshot`, ATA runs live files on disk: each unit's recorded baseline binds its
-original side (`sources.<S>` driver entry and the files it uses, `original_files`), so later edits
+original side (`sources.<S>` driver entry and the files it uses, `original_files`, `shared_files`,
+and `ignored_names`), so later edits
 there—or changing the unit's source—make the baseline stale and the gate fails, while the target
 side (`prepare`, target driver, and other target entries) is only recorded in the gate evidence, so
 editing live target-side files can change how the target is measured and still pass. Under
 [ADR-031](decisions.md#adr-031), `ata gate` runs under `--env local` (default, temp-dir staging
-without `original_files`, `.git`, or `.ata`) or `--env separate --authority <dir>`
+with `shared_files` and without `original_files`, `.git`, or `.ata`) or `--env separate --authority <dir>`
 (with `original_files` physically absent on disk, using precomputed fingerprints from
 `ata reproduce` for the copy scan and recording `execution_isolation: {method, original_absent_checked}`).
 Same-OS-user confinement against a shell-capable agent editing `.ata/` or running local CLI
@@ -131,8 +132,10 @@ recorded or gated.
 `ata operation discover` returns the units of `scenario_pools` as `{"id": "<unit>", "source": "<source>"}`
 (as bare IDs when every entry is a bare binding name). `ata operation prepare` runs the optional
 `slots.build` argument vector in the target workspace (its executable is a bare name on `PATH`),
-then binds the `slots.artifacts` paths, relative to the workspace; `slots.target_artifact` names
-the built executable. List every file the target driver runs, so the snapshot and gate bind it.
+then binds the `slots.artifacts` paths, relative to the workspace; an artifact may be a folder—or
+`"."` for the whole workspace—bound without `.git`, `.ata`, or `ignored_names`, while
+`slots.target_artifact` names the built executable and must designate a file. List every file or
+folder the target driver runs, so the snapshot and gate bind it.
 Write an `own` command only when the defaults do not fit
 ([tools/README §3](../tools/README.md#3-discover-and-prepare),
 [tool-protocol §3.3](spec/tool-protocol.md#33-operation-contracts)).
@@ -148,7 +151,13 @@ Pick the shipped driver whose observations cover the behavior that must be prese
 | [`python-function`](../drivers/python-function/) *(language driver)* | Python function calls | `result`, `args_after`, `x-kwargs-after`, `stdout` | `batch` |
 
 The `command` and `http-sequence` drivers ship inside `ata`, so the manifest binds no driver
-file; run `ata driver command --help` for `command` slots. `drivers/python-function` is a
+file; run `ata driver command --help` for `command` slots. For programs that read project files
+or need specific environment variables, `command` accepts `run_files` (copies of bound
+`original_file`, `shared_file`, `artifact`, or `file` entries—including folders—made once and put
+back between scenarios, with `{"run_file": "<path>"}` in first `program` position and
+`/run-directory` path replacement in `stdout`, `stderr`, and `files`) and `pass_env` (forwarding
+named variables from the driver's environment without recording their values;
+[ADR-033](decisions.md#adr-033)). `drivers/python-function` is a
 language driver, not compiled into `ata`; when vendored under the tool directory, every file it reads is
 listed in `files` ([tools/README §4](../tools/README.md#4-drivers)). Under `batch`, the host sends
 one scenario per `execute` call on a long-lived driver process (with a 30-second deadline per call).
@@ -253,7 +262,11 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
   `sources` entries (each an environment with its driver), `targets` (each with `prepare`, a
   driver, optional checkers, and optional `sources` listing accepted sources and per-combination
   `compare`), `files` and `lock_files` bindings, `scenario_pools` (unit → `{"pool": "<files-key>", "source": "<source>"}`,
-  or a bare binding name when one source is declared), `original_files`
+  or a bare binding name when one source is declared), `original_files`, `shared_files` (project
+  files and folders needed by both sides, non-overlapping with `original_files` and the target
+  workspace), and `ignored_names` (names left out of every bound folder alongside `.git` and
+  `.ata`). `original_files`, `shared_files`, and `prepare` artifacts may be folders (including
+  `"."` for the whole workspace, though `target_artifact` must be a file)
   ([tool-protocol §2](spec/tool-protocol.md#2-tool-manifest-adr-018-adr-025)).
 - **Operations** `discover`, `prepare` and optional `context`: one JSON request on stdin, one
   `{"ok": …}` or `{"error": …}` reply on stdout, in `default`, `refine` or `own` mode. `discover`
@@ -282,12 +295,15 @@ A tool cannot approve a contract, mark a unit verified, or override a mismatch.
   unit's source.
 - A **baseline** binds the unit's source section (`sources.<S>`): its driver entry, its
   `required_commands` and the stdout their checks printed, its files and inputs, `original_files`,
+  `shared_files`, `ignored_names` (when nonempty),
   and the host identity when the original driver is a host command, but not the scenario pool. A change
   to what it binds—or changing the unit's source—makes the baseline stale, and a source check printing other
   stdout fails baseline reproduction unless its entry declares a `version` or `pattern` rule.
-- **Target evidence** binds the canonical manifest (without the other targets), every `files` and `lock_files` entry, the
-  prepared artifacts, `target-artifact`, and `host` when any command is an `ata` host command; the
-  gate report records the stdout of the target's `required_commands` checks.
+- **Target evidence** binds the canonical manifest (without the other targets), every `files`, `lock_files`, and `shared_files` (`shared.<key>`) entry, the
+  prepared artifacts (files or folders, including `"."`), `target-artifact`, and `host` when any command is an `ata` host command; the
+  gate report records the stdout of the target's `required_commands` checks. Bound folders are
+  digested with `folder/0` (leaving out `.git`, `.ata`, and `ignored_names`); project files are
+  bound by digest without being stored in `.ata/objects`.
 - A **checker identity** covers its manifest entry and files, not the inputs it examines.
 
 Name bound files in commands by key (`{"file": …}`, `{"artifact": …}`), not by path, so moving
@@ -298,8 +314,11 @@ identical bytes keeps baselines and checker approvals valid
 
 - Under `--no-snapshot`, changes to live target-side files are recorded in the gate evidence but
   do not fail the gate, except for a pinned checker.
+- In the `command` driver, `pass_env` binds only variable names, not their runtime values
+  ([ADR-033](decisions.md#adr-033)).
 - Digests say what was declared, not what an unconfined driver actually ran. `evidence:1` records
-  `execution_isolation: {method, original_absent_checked}` (`--env local` temp-dir staging or
+  `execution_isolation: {method, original_absent_checked}` (`--env local` temp-dir staging with
+  `shared_files` and without `original_files`, `.git`, or `.ata`, or
   `--env separate --authority <dir>` with `original_files` physically absent on disk) alongside the
   precomputed fingerprint copy scan ([ADR-031](decisions.md#adr-031)). Same-OS-user confinement
   against a shell-capable agent is explicitly out of scope

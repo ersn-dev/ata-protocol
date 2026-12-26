@@ -8,6 +8,7 @@
 //! - `independence_and_confidence`: cheat checks, honest gate reports, and `ata confidence`.
 //! - `inputs`: adding and removing inputs, changed originals, and unstable results.
 //! - `reproduce_and_env`: `ata reproduce`, environments, and the copy scan.
+//! - `run_folder`: programs that run in copies of the project files a manifest names.
 //! - `sealed`: sealed scenarios, confidentiality, and `ata seal`.
 //! - `sources_and_snapshot`: multi-source manifests and tool snapshots.
 //! - `tool_defaults_and_modes`: manifest defaults and verification modes.
@@ -21,6 +22,8 @@ mod http_sequence_driver;
 mod independence_and_confidence;
 mod inputs;
 mod reproduce_and_env;
+#[cfg(unix)]
+mod run_folder;
 mod sealed;
 mod sources_and_snapshot;
 mod tool_defaults_and_modes;

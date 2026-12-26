@@ -61,7 +61,9 @@ own in any language; each operation reads one JSON request on stdin and writes o
 | `targets.<R>.sources.<S>.compare` | Optional: comparison flags (`key_order`, `messages`, `error_native`) for that source × target combination, applied per unit through `(unit.source, session.target)`; exact (`true`) when omitted, overridden per unit by a contract |
 | `files`, `lock_files` | Every shared file that affects execution or evidence, by binding name |
 | `scenario_pools` | Unit → `{"pool": "<files-key>", "source": "<source>"}` (a bare binding name stays valid only when one source is declared) |
-| `original_files` | original source files that make up the baseline revision |
+| `original_files` | Optional: project-relative paths of the original source files and folders that make up the baseline revision (the target never receives them) |
+| `shared_files` | Optional: project-relative paths of files and folders that both the original and the target need, such as data or installed packages (bound in both the baseline revision and target evidence) |
+| `ignored_names` | Optional: distinct file or folder names (such as `__pycache__`) left out of every bound folder alongside `.git` and `.ata` |
 
 A tool declares one or more sources (environments on the original side, not languages) and one or
 more targets (the migration targets it can build). `ata init` accepts either `--tool T` or
@@ -75,10 +77,14 @@ top-level bindings and its own; a top-level entry, including a source's driver, 
 bindings only. The sections of targets that a session does not select take no part in it.
 
 A unit's baseline binds its source's section (`sources.<S>` driver entry, `required_commands`, and
-the `files` and `lock_files` it uses), `original_files`, the host identity when the source driver
-is a host command, and the stdout of the source's `required_commands` checks, but not the scenario
-pool; changing a unit's source or editing one of those inputs makes the baseline stale and fails
-the gate until a new baseline is approved. New inputs in the pool also make it stale, until
+the `files` and `lock_files` it uses), `original_files`, `shared_files`, `ignored_names` (when
+nonempty), the host identity when the source driver is a host command, and the stdout of the
+source's `required_commands` checks, but not the scenario pool; changing a unit's source or editing
+one of those inputs makes the baseline stale and fails the gate until a new baseline is approved.
+Paths in `original_files` and `shared_files` resolve in the project checkout and must not overlap
+each other (equal, contain, or lie inside) or the target workspace; a tool snapshot does not store
+them (only their digests, using `folder/0` for folders, leaving out `.git`, `.ata`, and
+`ignored_names`). New inputs in the pool also make it stale, until
 `ata record` adds them without an approval (a snapshotted tool reads an edited pool only after
 `ata snapshot`). Deleting a recorded input from the pool has no effect; `ata remove-inputs` asks
 the user to remove it. A source check without a `version` or `pattern` rule that prints other
@@ -118,11 +124,13 @@ wrong error categories fail the gate without per-unit contract approvals.
 The default `discover` replies with the units of `scenario_pools`, returning
 `{"id": "<unit>", "source": "<source>"}` objects (bare unit IDs when every entry is a bare binding
 name). The default `prepare` binds
-the target files you list in its `slots.artifacts`, paths relative to the target workspace; list
-the files the target driver runs, so the gate binds them. For a compiled target, add a
+the target files and folders you list in its `slots.artifacts`, paths relative to the target
+workspace; list everything the target driver runs, so the gate binds it. An artifact may be a
+folder—or `"."` for the whole workspace—bound like a folder of `shared_files` (omitting `.git`,
+`.ata`, and `ignored_names`). For a compiled target, add a
 `slots.build` argument vector: it runs in the workspace before the artifacts are bound, and
-`slots.target_artifact` names the built executable or library. The build executable is a bare
-command name found on `PATH`.
+`slots.target_artifact` names the built executable or library (`target_artifact` must designate a
+file, never a folder). The build executable is a bare command name found on `PATH`.
 
 ```json
 "operations": {
@@ -201,14 +209,22 @@ directly, without a shell, once per scenario step, and implements the
 
 | Slot | Meaning |
 | --- | --- |
-| `program` | Required argument vector prefix. A string passes verbatim, and a first string is an executable name looked up on `PATH`. `{"file": "<key>"}` resolves a bound file from the driver's `files` or `inputs.files`, and `{"artifact": "<key>"}` (target driver only) resolves a prepared artifact from `inputs.artifacts`. |
-| `env` | Variables set for every step. The program sees only these and the step's `env`; nothing is inherited, so `PATH` or `HOME` are unset unless declared. |
+| `program` | Required argument vector prefix. A string passes verbatim, and a first string is an executable name looked up on `PATH`. `{"file": "<key>"}` resolves a bound file from the driver's `files` or `inputs.files`, and `{"artifact": "<key>"}` (target driver only) resolves a prepared artifact from `inputs.artifacts`. The first element may also be `{"run_file": "<path>"}` for a file in the run directory (later elements use a plain relative path, since the program starts there). |
+| `run_files` | Optional object mapping paths in the run directory to bindings (`{"original_file": "<key>"}`, `{"shared_file": "<key>"}`, `{"artifact": "<key>"}`, or `{"file": "<key>"}`) copied there before each scenario. Folders are copied without `.git`, `.ata`, or `ignored_names`. No two paths may equal, contain, or lie inside each other. |
+| `pass_env` | Optional array of distinct variable names forwarded from the driver's environment (left unset if absent). `ATA_AUTHORITY_DIR`, `XDG_DATA_HOME`, and names also set in `env` are refused. Only the names—not their values—enter evidence. |
+| `env` | Variables set for every step. The program starts with an empty environment, then `pass_env`, then `env`, then the step's `env` (later replaces earlier); nothing else is inherited, so `PATH` or `HOME` are unset unless declared. |
 | `output_files` | Paths relative to the run directory whose contents `files` reports after each step. A path that does not exist is left out. |
 | `timeout_seconds` | Per-step limit, 10 by default. A step that exceeds it fails its scenario. |
 
 Each step is `{"action": "run", "input": {"$map": [["args", […]], ["stdin", {"$bytes": "…"}], ["env", {"$map": [["NAME", "value"]]}]]}}`;
-`stdin` and `env` are optional. A scenario's steps share a fresh, empty working directory, so
-one step can read what an earlier step wrote; the next scenario starts empty. The target's
+`stdin` and `env` are optional. A scenario's steps share a working directory holding copies of
+what `run_files` names (or empty when omitted), so one step can read what an earlier step wrote;
+the driver makes the copy once and puts back everything a scenario changed (including times and
+permissions) before the next scenario runs, so nothing carries over. When `run_files` is set, the
+driver replaces the run directory's absolute path (including its resolved form) with
+`/run-directory` in `stdout`, `stderr`, and `files`. A `command` driver's `inputs` may bind
+`shared_files` and, on the source side only, `original_files`; drivers that receive project files
+or folder artifacts also receive `ignored_names` in `bindings`. The target's
 program is whatever `prepare` builds or names in the workspace. Each driver call (`execute`,
 `begin`, `step`) is bounded by the host's 30-second call limit.
 
