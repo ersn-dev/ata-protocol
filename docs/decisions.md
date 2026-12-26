@@ -44,6 +44,7 @@ Append-only decision log for ATA.
 | [ADR-032](#adr-032) | Direction: the agent's toolbox and an independent judge | Accepted | Each step updates the spec |
 | [ADR-033](#adr-033) | Programs run in copies of the files the manifest names | Accepted | [tool-protocol.md](spec/tool-protocol.md), [data-model.md](spec/data-model.md) |
 | [ADR-034](#adr-034) | Decision modes: no proposal stops the work | Accepted | [state-and-trust.md](spec/state-and-trust.md), [verification.md](spec/verification.md) |
+| [ADR-035](#adr-035) | `ata start` and every changed file | Accepted | [data-model.md](spec/data-model.md), [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md) |
 
 ## Decisions
 
@@ -384,7 +385,7 @@ Older decisions checked against this direction. Each one keeps its text until th
 | [ADR-021](#adr-021) | Partly: `ata gate` is to be replaced by `ata --final` (#160). Undecided: values that change on every run (#161) | Only the gate verifies |
 | [ADR-022](#adr-022) | Partly: sealing inside `ata --final` has to work for the agent. Undecided: how the CLI separates what the agent and the person see (#160) | One kernel API for every caller |
 | [ADR-023](#adr-023) | Partly: the agent's toolbox takes the place of ready-made *X Anything* packages (#158). Connecting agents through a launcher was resolved in #159 | ATA as judge plus shared infrastructure; authority never moves to a tool or an agent |
-| [ADR-025](#adr-025) | Partly: `ata init` and `ata gate` are to be replaced (#160). `ata migrate` and its launcher were resolved in #159 | The manifest, tool, driver and session rules, until a step changes them |
+| [ADR-025](#adr-025) | Partly: `ata gate` is to be replaced (#160). `ata init` was replaced by `ata start` in [ADR-035](#adr-035). `ata migrate` and its launcher were resolved in #159 | The manifest, tool, driver and session rules, until a step changes them |
 | [ADR-026](#adr-026) | Partly, decided: sealed inputs are made in the final check, not while recording (#127) | Inputs can come from any producer; ATA decides which count |
 | [ADR-028](#adr-028) | Partly: `ata_context`, `ata show context` and the `context` operation are to be replaced by `ata` and `ata diff` (#160) | Hidden and unused sealed inputs are never shown to the agent |
 | [ADR-029](#adr-029) | Partly, decided: `ata --final` has no option for the number of inputs (#127). Policy proposals accepted in advance: resolved in #182 ([ADR-034](#adr-034)) | The gate policy, evidence items and the hidden partition |
@@ -440,3 +441,22 @@ Rejected:
 - Marking only the contract as accepted by the agent: the report could not say which differences the user had accepted.
 - Listing only what is still in force: a policy that was weakened for one gate and then restored would disappear.
 - Reporting an excluded location as "not compared": true, but the user could not see what the agent had accepted there.
+
+### <a id="adr-035"></a>ADR-035: `ata start` and every changed file
+- **Status:** Accepted (2026-12-26, [#181](https://github.com/ersn-dev/ata-protocol/issues/181), [#160](https://github.com/ersn-dev/ata-protocol/issues/160))
+- **Spec:** [data-model.md](spec/data-model.md) §2.3, §2.7, [state-and-trust.md](spec/state-and-trust.md) §3.2, §5.1, [tool-protocol.md](spec/tool-protocol.md) §2
+
+`ata start` takes the place of `ata init`, `ata discover` and `ata record`. It knows two commands but not which files the programs write. The command driver reported only the files named in `output_files`, so a file that only the new program wrote passed unseen, although `ata diff` shows it.
+
+- **`changed_files` reports every change in the run directory.** It is opt-in: a manifest that does not declare it observes what it did before. `output_files` and `files` stay for tools that know their files.
+- **One entry per path, in a flat map.** A contract rule can then leave out one file, also when only one side has it. In a tree of folders, a folder that only one side changed would differ as a whole, and a rule for a file in it would not cover that. The price: a rule for a folder does not cover its files, so files with a new name in every run cannot be left out by a rule.
+- **Compared with the start of the scenario, not with the step before.** A file that one step writes and a later one removes leaves no trace at the end. Whoever wants to see it adds a point after the first step.
+- **What cannot be reported fails the scenario:** more content than the bound of the driver, a name that is not UTF-8, a socket or a pipe, a locked folder. It counts as "could not check", never as a match.
+- **Names left out of bound folders are left out here too.** Whoever writes the manifest decides them with `ignored_names`, so a name there also hides a change that matters. They are bound in the baseline and in target evidence.
+- **No confirmation.** Starting a session trusts and approves nothing, and the agent is meant to do it. An agent with a shell could answer the question itself.
+- **One migration per project folder.** Two at the same time use two folders.
+- **`ata start --again`** records the original again after it changed. Replacing recorded results still needs a decision, because the reference would change without anyone looking.
+
+This is no sandbox and no protection against a program that hides what it does: changes outside the run directory are not seen, and a program can put a file under a left-out name.
+
+Rejected: letting the agent name the files, because the file nobody expected is the one that matters; recording only digests, because a difference could not be shown; a digest for a large file only, because the form of the value would then depend on a bound of the driver; saying whether a file is new or changed, because the two sides can start with different files; reporting times and permissions, which differ between runs and systems; `$bytes` as a key for a name that is not UTF-8, because Windows has no bytes for its names and nothing needs it yet; several sessions in one folder, because every command would have to name one.
