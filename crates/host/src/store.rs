@@ -391,10 +391,11 @@ impl Transaction {
         Ok(self.dir.join("objects").join(name))
     }
 
-    /// Write an object under its digest name unless it exists; the caller syncs the directory.
+    /// Write an object under its digest name unless that file already holds these bytes, replacing
+    /// a damaged one; the caller has checked `bytes` against `expected` and syncs the directory.
     fn publish_object(&mut self, expected: String, bytes: &[u8]) -> Result<(), ApiError> {
         let path = self.object_path(&expected)?;
-        if self.object_bytes(expected)?.is_some() {
+        if read_bytes(&path)?.is_some_and(|existing| existing == bytes) {
             return Ok(());
         }
         let dir = path.parent().expect("object directory");
