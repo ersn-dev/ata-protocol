@@ -374,6 +374,13 @@ impl Kernel {
                 {
                     reason(format_args!("policy changed since gate"));
                 }
+                if ctx
+                    .ledger
+                    .current_snapshot_seq()
+                    .is_some_and(|snap_seq| snap_seq >= seq)
+                {
+                    reason(format_args!("tool snapshot changed since gate"));
+                }
                 if let Err(detail) = ctx.gate_evidence(gate) {
                     reason(format_args!("{detail}"));
                 }
@@ -459,6 +466,13 @@ impl Kernel {
                     || policy.map(|(digest, _)| digest) != gate.policy_digest.as_ref()
                 {
                     reason(format_args!("policy changed since gate"));
+                }
+                if ctx
+                    .ledger
+                    .current_snapshot_seq()
+                    .is_some_and(|snap_seq| snap_seq >= seq)
+                {
+                    reason(format_args!("tool snapshot changed since gate"));
                 }
                 if gate.original_revision.as_deref() != Some(&baseline.revision) {
                     reason(format_args!("original revision changed since gate"));

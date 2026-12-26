@@ -335,7 +335,8 @@ impl KernelApi for Kernel {
                 })
             })
             .collect::<Result<_, ApiError>>()?;
-        Ok(StatusResponse { units })
+        let tool = ctx.ledger.tool_provenance(&ctx.session);
+        Ok(StatusResponse { units, tool })
     }
 
     fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError> {

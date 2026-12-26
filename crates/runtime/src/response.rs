@@ -176,6 +176,8 @@ pub fn start(report: &StartReport) -> Value {
     json!({
         "session": report.session,
         "created": report.created,
+        "setup_changed": report.setup_changed,
+        "setup_changes": report.status.tool.replacement_count,
         "folders": folders.map(|folders| json!({
             "old": folders.old,
             "new": folders.new,
@@ -404,7 +406,11 @@ pub fn status(response: &StatusResponse) -> Value {
             obj
         })
         .collect();
-    json!({ "units": units })
+    let mut obj = json!({ "units": units });
+    if response.tool.snapshot_replaced {
+        obj["tool"] = json!(response.tool);
+    }
+    obj
 }
 
 /// Encode deterministic v1 confidence summaries.
@@ -940,8 +946,8 @@ mod tests {
                         reference: "calc".into(),
                         snapshotted: true,
                         snapshot_digest: Some(digest('9')),
-                        snapshot_replaced: false,
-                        replacement_count: 0,
+                        snapshot_replaced: true,
+                        replacement_count: 1,
                     },
                     comparison_in_force: ata_types::compare::ComparisonInForce::default(),
                     errors_checked_by_kind_only: 0,
@@ -985,6 +991,14 @@ mod tests {
                             decisions: Decisions::default(),
                         },
                     ],
+                    tool: ata_types::api::ToolProvenance {
+                        origin: ata_types::api::ToolOrigin::Installed,
+                        reference: "calc".into(),
+                        snapshotted: true,
+                        snapshot_digest: Some(digest('9')),
+                        snapshot_replaced: true,
+                        replacement_count: 1,
+                    },
                 }),
             ),
         ];

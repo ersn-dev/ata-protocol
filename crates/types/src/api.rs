@@ -666,6 +666,8 @@ pub struct StatusEntry {
 pub struct StatusResponse {
     /// Unit status in discovery order.
     pub units: Vec<StatusEntry>,
+    /// Provenance of the session's tool manifest and snapshot replacements.
+    pub tool: ToolProvenance,
 }
 
 /// Agent-facing progress with no gate diagnostics or evidence addresses.

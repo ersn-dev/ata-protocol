@@ -160,9 +160,13 @@ vary marks a value that ata diff may change; ata diff --help explains it.
 a contract proposal for the final check; the final check still counts those bytes
 until you accept the proposal.
 
-One folder holds one migration. When the old program or a shared file changes,
-restore it, or run ata start --again: it records the old program again and asks
-for a decision before the new results count.
+One folder holds one migration. To change the commands or options (--old, --new,
+--build, --shared, --pass-env, --timeout-seconds) while keeping the same old and
+new folders, run ata start --again with the updated setup: a change of the new
+side takes effect at once and makes earlier gates stale; a change of the old
+side or shared files records again and asks for a decision before new results
+count. When the old program or a shared file changes on disk, restore it, or run
+ata start --again to record it again.
 
 Writes ata/ata-tool.json and ata/inputs.jsonl for the two commands, its records
 in .ata, and one line in AGENTS.md. When the commands, the inputs or the old

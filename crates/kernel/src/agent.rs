@@ -469,6 +469,7 @@ fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) 
             | "original revision changed since gate"
             | "contract changed since gate"
             | "policy changed since gate"
+            | "tool snapshot changed since gate"
             | "target revision changed since gate"
             | "verification context changed since gate"
             | "no authenticated gate"

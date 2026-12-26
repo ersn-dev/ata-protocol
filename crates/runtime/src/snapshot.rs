@@ -12,6 +12,7 @@ use ata_host::MANIFEST_FILE;
 use ata_host::store::FsStore;
 use ata_types::{
     api::{ApiError, ErrorCode},
+    json::{parse_strict, serde_json::Value as Json},
     state::{Event, Store, StoreTransaction, ToolSnapshot},
 };
 
@@ -138,6 +139,51 @@ pub(crate) fn materialize_active_snapshot(
     let materialized = MaterializedTool::materialize(tx.as_ref(), &descriptor)?;
     let manifest_path = materialized.manifest_path();
     Ok((materialized, manifest_path))
+}
+
+/// Read and parse the manifest JSON pinned in the active tool snapshot, if any.
+pub(crate) fn active_snapshot_manifest(store: &FsStore) -> Result<Option<Json>, ApiError> {
+    let mut tx = store.lock()?;
+    let history = tx.history()?;
+    let Some(snapshot_digest) = history
+        .events
+        .iter()
+        .rev()
+        .find_map(|line| match &line.event {
+            Event::Snapshot(ev) if history.trusts(line.seq) => Some(ev.snapshot_digest.clone()),
+            _ => None,
+        })
+    else {
+        return Ok(None);
+    };
+    let descriptor_text = tx
+        .object(snapshot_digest.clone())?
+        .ok_or_else(|| ApiError {
+            code: ErrorCode::InvalidStateFile,
+            message: format!("tool snapshot descriptor {snapshot_digest} is missing"),
+        })?;
+    let descriptor: ToolSnapshot = descriptor_text.parse()?;
+    let manifest_bytes = tx
+        .object_bytes(descriptor.manifest.clone())?
+        .ok_or_else(|| {
+            invalid_state(format!(
+                "snapshotted manifest object {} is missing",
+                descriptor.manifest
+            ))
+        })?;
+    let manifest_text = String::from_utf8(manifest_bytes).map_err(|err| {
+        invalid_state(format!(
+            "snapshotted manifest object {} is not UTF-8: {err}",
+            descriptor.manifest
+        ))
+    })?;
+    let manifest = parse_strict(&manifest_text).map_err(|err| {
+        invalid_state(format!(
+            "snapshotted manifest object {} is invalid JSON: {err}",
+            descriptor.manifest
+        ))
+    })?;
+    Ok(Some(manifest))
 }
 
 fn max_parent_depth(snapshot: &ToolSnapshot) -> usize {

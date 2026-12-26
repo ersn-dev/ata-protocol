@@ -884,6 +884,13 @@ impl Kernel {
         {
             reasons.push("policy changed since gate".into());
         }
+        if ctx
+            .ledger
+            .current_snapshot_seq()
+            .is_some_and(|snap_seq| snap_seq >= seq)
+        {
+            reasons.push("tool snapshot changed since gate".into());
+        }
         if gate.passed
             && let Err(detail) = ctx.gate_evidence(gate)
         {
