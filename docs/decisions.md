@@ -324,7 +324,7 @@ Revised 2026-12-16 ([#126](https://github.com/ersn-dev/ata-protocol/issues/126))
 Revised 2026-12-25 ([#162](https://github.com/ersn-dev/ata-protocol/issues/162)): the hidden partition is drawn from the baseline that additions started from, never from added inputs, and is bound to that root instead of the latest baseline digest ([ADR-019](#adr-019)).
 
 ### <a id="adr-030"></a>ADR-030: Sealed fuzzed scenarios
-- **Status:** Accepted (2026-12-16, [#74](https://github.com/ersn-dev/ata-protocol/issues/74); revised 2026-12-25)
+- **Status:** Accepted (2026-12-16, [#74](https://github.com/ersn-dev/ata-protocol/issues/74); revised 2026-12-25, 2026-12-26)
 - **Spec:** [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md), [data-model.md](spec/data-model.md), [tool-protocol.md](spec/tool-protocol.md)
 
 Introduces record-time sealed fuzzed scenarios with reveal-on-use at the verification gate to catch agent reward hacking and overfitting without requiring gate-time fresh generation:
@@ -336,6 +336,8 @@ Introduces record-time sealed fuzzed scenarios with reveal-on-use at the verific
 - **Threat-model scope:** Consistent with [ADR-019](#adr-019), sealed storage protects against agent overfitting and honest mistakes through agent-facing surfaces, not against a hostile same-user OS process; accordingly, ATA intentionally omits HKDF/AES-GCM encryption at rest, salted leaf commitments, `Event::Seal` log chains, and SIGKILL locks.
 
 Revised 2026-12-25 ([#162](https://github.com/ersn-dev/ata-protocol/issues/162)): sealed storage and revealed batches are bound to the root of the active baseline instead of its digest, so both survive added inputs. A sealed scenario that someone also adds as an input is never drawn ([ADR-019](#adr-019)). Additions make no sealed scenarios, because 80 for every added input would make adding slow. A unit that started without inputs has none until `ata seal` runs, and its gate says so.
+
+Revised 2026-12-26 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127)): each round of sealed scenarios is made from fresh operating-system randomness, and none carries its seed. Before, all rounds shared one number stream that started from the clock, so two revealed seeds were enough to compute every unspent scenario. `ata seal --seed` is removed, because whoever knows the seed knows the scenarios. Predictable scenarios sealed before are dropped when their baseline is replaced, which [#162](https://github.com/ersn-dev/ata-protocol/issues/162) requires for every older baseline.
 
 ### <a id="adr-031"></a>ADR-031: Gate without the original, copy scan, independence verdict, and confidence summary
 - **Status:** Accepted (2026-12-16, [#80](https://github.com/ersn-dev/ata-protocol/issues/80))

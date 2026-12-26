@@ -20,7 +20,7 @@ This specification defines cooperative scenario management, authoritative kernel
 | Responsibility | Authority |
 | --- | --- |
 | Scenario production | Anyone: the tool, the user, existing tests, real usage capture, fuzzers, or checkers. |
-| Pool and provenance | ATA; every scenario carries its producer's identity, version, and seed. |
+| Pool and provenance | ATA; every scenario carries its producer's identity, version, and seed. A sealed scenario withholds its seed (`null`). |
 | Selection | A project or user policy; the tool proposes, the user pins. |
 | Partition into visible and hidden | The kernel only, from a kernel-private secret seed, committing a digest of the hidden set. |
 | Execution | The runner and drivers. |
@@ -310,6 +310,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 
 - Keep the full report, frozen plan, and any revealing artifacts kernel-private while hidden evidence stays unpublished by policy.
 - Persist hidden artifacts and unspent sealed scenarios only in plain kernel-private external storage outside `.ata/` (inside the local authority directory, portable via `--authority` / `ATA_AUTHORITY_DIR`), never under `.ata/objects/` or addressed from `.ata/log.jsonl`.
+- Sealed scenarios are made from secret operating-system randomness. A revealed one carries `seed: null`, since a published seed would let an agent compute the unspent ones.
 - Unspent sealed scenarios are keyed by `(enrollment, unit, root)`, where `root` is the root of the active baseline ([State and Trust](state-and-trust.md) §5.3), and never exposed to agent-facing views. The reply to an addition never says that an input equals a hidden or an unspent sealed scenario. When Phase 2 draws a batch, the kernel removes those entries from unspent storage and publishes them as an immutable `urn:ata-protocol:schema:revealed-batch:0` object under `.ata/objects/`, addressed by `revealed_digest` on the `gate` event.
 - The public report exposes only counts, the hidden commitment digest, and reached or `not-run` status for the hidden arm, with non-revealing reasons if needed.
 - Never expose hidden `scenario_id`s, point-level details, or object addresses that allow a caller to resolve hidden items through another view. An agent-facing view may omit even counts and show only a general hidden failure.
