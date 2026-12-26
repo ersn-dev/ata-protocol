@@ -23,6 +23,8 @@ COMPONENTS = ("result", "args_after", "x-kwargs-after", "stdout")
 SIDES = ("original", "target")
 SLOTS = ("module", "import_root", "value_codec", "observations")
 BINDING_MAPS = ("files", "lock_files", "artifacts")
+OPTIONAL_BINDING_MAPS = ("original_files", "shared_files")
+OPTIONAL_BINDINGS = OPTIONAL_BINDING_MAPS + ("ignored_names",)
 CODEC_FUNCTIONS = ("to_value", "from_value", "error_kind")
 
 PARSE_ERROR = -32700
@@ -356,15 +358,33 @@ class Driver:
 
 def _bindings(bindings):
     """Validate `bindings` and return its `files` map (key -> absolute path)."""
-    if not isinstance(bindings, dict) or set(bindings) != set(BINDING_MAPS):
-        raise _params_error("bindings must be exactly {files, lock_files, artifacts}")
-    for what in BINDING_MAPS:
+    if not isinstance(bindings, dict):
+        raise _params_error("bindings must be an object")
+    keys = set(bindings)
+    if not set(BINDING_MAPS) <= keys or not keys <= set(BINDING_MAPS) | set(OPTIONAL_BINDINGS):
+        raise _params_error(
+            "bindings must be {files, lock_files, artifacts}, "
+            "with original_files, shared_files and ignored_names where declared"
+        )
+    for what in BINDING_MAPS + OPTIONAL_BINDING_MAPS:
+        if what not in bindings:
+            continue
         entries = bindings[what]
         if not isinstance(entries, dict):
             raise _params_error(f"bindings.{what} must be an object")
         for key, path in entries.items():
-            if not _is_name(key) or not isinstance(path, str) or not os.path.isabs(path):
+            if (
+                not _is_name(key)
+                or not isinstance(path, str)
+                or not path
+                or "\x00" in path
+                or not os.path.isabs(path)
+            ):
                 raise _params_error(f"bindings.{what} maps binding names to absolute paths")
+    if "ignored_names" in bindings:
+        names = bindings["ignored_names"]
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise _params_error("bindings.ignored_names must hold strings")
     return bindings["files"]
 
 
