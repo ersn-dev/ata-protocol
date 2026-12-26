@@ -24,7 +24,9 @@ mod process;
 mod snapshot;
 pub mod store;
 
-pub use process::{Capture, ProcessTree, ProgramRun, STRIPPED_ENV, exit_code, run_program};
+pub use process::{
+    Capture, ProcessTree, ProgramRun, STRIPPED_ENV, copy_file, exit_code, free_space, run_program,
+};
 
 use std::{
     collections::BTreeMap,
