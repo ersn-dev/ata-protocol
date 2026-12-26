@@ -136,10 +136,9 @@ Each difference entry contains `path`, `kind` (`type`, `value`, `missing`, `extr
   | --- | --- |
   | `differs-as-allowed` | Every difference at the permitted path. |
   | `excluded` | Every difference at the excluded path. An excluded value may change on every run of the original itself, so a listed difference does not prove an error, and an empty list does not prove a match. |
-  | `meets-new-expectation` | How the target, and so the expectation, differs from the original. |
+  | `meets-new-expectation` | How the target, and so the expectation, differs from the original; or, when the target still matches the original under exact settings while a relaxed setting hides that it misses the expectation, how it differs from the expectation. |
+  | `meets-requirement` | What only a relaxed comparison setting hides between the target and the expectation (empty when the target meets the expectation under exact settings). |
   | `match` | What only a relaxed comparison setting hides, for example another error message. |
-
-  A baseline-free point has no original result to differ from, so `meets-requirement` never has `differences`.
 - **Who accepted it:** Such an outcome names in `accepted_by` whose decision accepted the differences: `user`, the decision mode `auto` or `skip` ([State and Trust](state-and-trust.md) §6.4), or `tool` for a default of the tool. A rule or a relaxed setting belongs to the approval that last added or changed it. A later approval by the user makes everything in that document the user's, since its review lists what a mode had accepted. When several decisions together accept the differences, a mode is named before `tool`, and `tool` before `user`. For example, when the target meets a `must-change` expectation only because a setting is relaxed, whoever relaxed that setting counts too.
 
 ---

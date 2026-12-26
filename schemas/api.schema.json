@@ -23,6 +23,7 @@
         "propose_policy",
         "proposal",
         "decide",
+        "would_accept",
         "set_mode",
         "recover",
         "snapshot",
@@ -83,6 +84,9 @@
     },
     {
       "$ref": "#/$defs/decideExchange"
+    },
+    {
+      "$ref": "#/$defs/wouldAcceptExchange"
     },
     {
       "$ref": "#/$defs/setModeExchange"
@@ -325,6 +329,25 @@
           },
           "response": {
             "$ref": "#/$defs/decideResponse"
+          }
+        }
+      }
+    },
+    "wouldAcceptExchange": {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "would_accept"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request": {
+            "$ref": "#/$defs/setModeRequest"
+          },
+          "response": {
+            "$ref": "#/$defs/wouldAcceptResponse"
           }
         }
       }
@@ -949,6 +972,23 @@
           "type": "object",
           "$ref": "urn:ata-protocol:schema:log:0#/$defs/decision",
           "unevaluatedProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "wouldAcceptResponse": {
+      "type": "object",
+      "required": [
+        "proposals"
+      ],
+      "properties": {
+        "proposals": {
+          "$comment": "Ids of the waiting proposals that the mode would accept, in the order in which it does.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/proposalId"
+          }
         }
       },
       "additionalProperties": false
