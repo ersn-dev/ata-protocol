@@ -2,18 +2,24 @@
 //! run changed is compared and put back, which costs less than a new copy.
 
 use std::{
-    cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     env,
     ffi::OsString,
-    fs::{self, File, Permissions},
+    fs::{self, File},
     io::{self, Read as _},
     path::{Component, Path, PathBuf},
+    slice,
     sync::Mutex,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use ata_host::{copy_file, free_space};
+use ata_host::{
+    free_space,
+    working_copy::{
+        self, COARSE_TICK, Difference, Kind, Root, Source, Stamp, Stamps, differing, holds_copies,
+        link_target, remove_all, replace_paths,
+    },
+};
 use ata_types::{api::ApiError, json::reader_digest};
 
 use super::{
@@ -26,8 +32,6 @@ use crate::workspace::private_directory;
 const SPARE: u64 = 32 << 20;
 /// How the folders that hold the copies are named in the temporary folder.
 const PREFIX: &str = "ata-diff-";
-/// A file in such a folder that stays locked as long as its ATA runs.
-const LOCK: &str = "ata-diff.lock";
 
 /// What a program did to a file or folder of its copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,8 +101,8 @@ pub(super) struct Copies {
     original: PathBuf,
     /// The name of the project folder, which every copy has as well.
     name: OsString,
-    /// What was in the project folder at the start.
-    project: Stamps,
+    /// The project folder as the copies have it, with what was in it at the start.
+    project: Source,
     /// How much one copy holds.
     size: u64,
     /// Paths from the project folder whose changes do not count.
@@ -112,6 +116,8 @@ pub(super) struct Copies {
     made: usize,
     /// How long it took to make the first copy.
     pub(super) effort: Duration,
+    /// Files modified since this time are hashed to catch same-tick, same-length edits.
+    started: SystemTime,
     root: Root,
 }
 
@@ -131,10 +137,13 @@ impl Copies {
             })
         });
         let ignored = ignored.collect::<Result<_, _>>()?;
-        let mut root = Root::new(&env::temp_dir())?;
+        let mut root = new_root(&env::temp_dir())?;
         // Before the project is read: they may be in it.
         root.remove_abandoned();
-        let project = stamps(original, &root.path)
+        let started = SystemTime::now()
+            .checked_sub(COARSE_TICK)
+            .unwrap_or(UNIX_EPOCH);
+        let project = stamps(original, &root.path, started)
             .map_err(|err| invalid(format!("the project folder could not be read: {err}")))?;
         let files = project.values().filter(|stamp| stamp.kind == Kind::File);
         let size = files.map(Stamp::size).sum::<u64>();
@@ -143,7 +152,7 @@ impl Copies {
             // The temporary folder is often in memory, and the cache of the user on the disk.
             let first = root.path.parent().unwrap_or(&root.path).to_owned();
             let cache = cache_folder().filter(|cache| !cache.starts_with(original));
-            let other = cache.and_then(|cache| Root::new(&cache).ok());
+            let other = cache.and_then(|cache| new_root(&cache).ok());
             root = other.filter(has_room).ok_or_else(|| {
                 invalid(format!(
                     "the programs run in a copy of the project folder, but its {} MB have no room in {}; set TMPDIR to a folder with more room, or name a smaller folder with --project",
@@ -153,13 +162,15 @@ impl Copies {
             })?;
             root.remove_abandoned();
         }
+        let name = original.file_name().unwrap_or("project".as_ref());
         let mut copies = Self {
             original: original.to_owned(),
-            name: original
-                .file_name()
-                .unwrap_or("project".as_ref())
-                .to_owned(),
-            project,
+            name: name.to_owned(),
+            project: Source {
+                from: original.to_owned(),
+                to: name.into(),
+                content: project,
+            },
             size,
             ignored,
             readers,
@@ -167,6 +178,7 @@ impl Copies {
             free: Mutex::default(),
             made: 1,
             effort: Duration::ZERO,
+            started,
             root,
         };
         let start = Instant::now();
@@ -207,11 +219,12 @@ impl Copies {
     /// What was changed in the project folder itself since the start: what counts, and what
     /// `--ignore-file` leaves out.
     pub(super) fn changed_in_project(&self) -> (Vec<String>, Vec<String>) {
-        let now = stamps(&self.original, &self.root.path).unwrap_or_default();
-        let paths: BTreeSet<_> = self.project.keys().chain(now.keys()).collect();
+        let now = stamps(&self.original, &self.root.path, self.started).unwrap_or_default();
+        let project = &self.project.content;
+        let paths: BTreeSet<_> = project.keys().chain(now.keys()).collect();
         let changed = paths
             .into_iter()
-            .filter(|path| self.project.get(*path) != now.get(*path) && !is_ignored(path));
+            .filter(|path| project.get(*path) != now.get(*path) && !is_ignored(path));
         let (ignored, counted): (Vec<_>, Vec<_>) = changed.partition(|path| self.ignores(path));
         let names = |paths: Vec<&PathBuf>| {
             let names = paths.into_iter().map(|path| path.to_string_lossy());
@@ -276,134 +289,9 @@ pub(super) fn leaves(path: &Path) -> bool {
     })
 }
 
-/// What tells whether something was changed, by path.
-type Stamps = BTreeMap<PathBuf, Stamp>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Stamp {
-    kind: Kind,
-    permissions: Permissions,
-    /// The number of the file, where the system has one.
-    file: u64,
-    /// Size and times. A folder has none: they change with what is in it, which has its own.
-    written: Option<(u64, Option<SystemTime>, (i64, i64))>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    File,
-    Folder,
-    Link,
-    Other,
-}
-
-impl Stamp {
-    fn of(metadata: &fs::Metadata) -> Self {
-        let kind = if metadata.is_symlink() {
-            Kind::Link
-        } else if metadata.is_dir() {
-            Kind::Folder
-        } else if metadata.is_file() {
-            Kind::File
-        } else {
-            Kind::Other
-        };
-        // A program can set the other times back, but not this one.
-        #[cfg(unix)]
-        let (file, changed) = {
-            use std::os::unix::fs::MetadataExt as _;
-            (metadata.ino(), (metadata.ctime(), metadata.ctime_nsec()))
-        };
-        #[cfg(not(unix))]
-        let (file, changed) = (0, (0, 0));
-        Self {
-            kind,
-            permissions: metadata.permissions(),
-            file,
-            written: (kind != Kind::Folder).then(|| {
-                let modified = metadata.modified().ok();
-                (metadata.len(), modified, changed)
-            }),
-        }
-    }
-
-    /// Note that nobody can read it, whoever it belongs to.
-    fn lock(&mut self) {
-        #[cfg(unix)]
-        {
-            self.permissions = std::os::unix::fs::PermissionsExt::from_mode(0o0);
-        }
-    }
-
-    fn size(&self) -> u64 {
-        self.written.map_or(0, |(size, ..)| size)
-    }
-}
-
 /// Everything in `folder`, except folders that hold copies like `root`.
-fn stamps(folder: &Path, root: &Path) -> io::Result<Stamps> {
-    let mut stamps = Stamps::new();
-    let mut folders = vec![PathBuf::new()];
-    while let Some(inner) = folders.pop() {
-        let there = folder.join(&inner);
-        let failed =
-            |err: io::Error| io::Error::new(err.kind(), format!("{}: {err}", there.display()));
-        let entries = match fs::read_dir(&there) {
-            // The programs cannot read it either.
-            Err(err)
-                if err.kind() == io::ErrorKind::PermissionDenied
-                    && !inner.as_os_str().is_empty() =>
-            {
-                let stamp: Option<&mut Stamp> = stamps.get_mut(&inner);
-                stamp.expect("found before").lock();
-                continue;
-            }
-            entries => entries.map_err(failed)?,
-        };
-        for entry in entries {
-            let entry = entry.map_err(failed)?;
-            if holds_copies(&entry.path(), root) {
-                continue;
-            }
-            let path = inner.join(entry.file_name());
-            let metadata = match entry.metadata() {
-                // Its folder can be listed and not entered.
-                Err(err) if err.kind() == io::ErrorKind::PermissionDenied => continue,
-                metadata => metadata.map_err(failed)?,
-            };
-            let stamp = Stamp::of(&metadata);
-            if stamp.kind == Kind::Folder {
-                folders.push(path.clone());
-            }
-            stamps.insert(path, stamp);
-        }
-    }
-    Ok(stamps)
-}
-
-/// A path, and what was and is there.
-type Difference = (PathBuf, Option<Stamp>, Option<Stamp>);
-
-/// Where two of them differ, in order of the paths. Goes through both only once: a project can
-/// have very many files, and a run changes few of them.
-fn differing(before: &Stamps, after: &Stamps) -> Vec<Difference> {
-    let (mut before, mut after) = (before.iter().peekable(), after.iter().peekable());
-    let mut differing = Vec::new();
-    loop {
-        let order = match (before.peek(), after.peek()) {
-            (None, None) => return differing,
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (Some((one, _)), Some((other, _))) => one.cmp(other),
-        };
-        let old = before.next_if(|_| order != Ordering::Greater);
-        let new = after.next_if(|_| order != Ordering::Less);
-        let stamp = |entry: Option<(&PathBuf, &Stamp)>| entry.map(|(_, stamp)| stamp.clone());
-        if old != new {
-            let path = old.or(new).expect("one of them was there").0;
-            differing.push((path.clone(), stamp(old), stamp(new)));
-        }
-    }
+fn stamps(folder: &Path, root: &Path, hash_since: SystemTime) -> io::Result<Stamps> {
+    working_copy::stamps_since(folder, |path| holds_copies(path, root, PREFIX), hash_since)
 }
 
 /// One copy of the project, in a folder of its own.
@@ -436,56 +324,13 @@ impl ProjectCopy {
     fn fill(&mut self, copies: &Copies) -> io::Result<()> {
         remove_all(&self.around)?;
         fs::create_dir_all(&self.folder)?;
-        for (path, stamp) in &copies.project {
-            self.place(copies, path, stamp)?;
-        }
-        // Last, because nothing can be put into some of them after that.
-        for (path, stamp) in copies.project.iter().rev() {
-            if stamp.kind == Kind::Folder {
-                fs::set_permissions(self.folder.join(path), stamp.permissions.clone())?;
-            }
-        }
-        self.before = stamps(&self.around, &copies.root.path)?;
+        self.before = working_copy::fill_since(
+            &self.around,
+            slice::from_ref(&copies.project),
+            copies.started,
+        )?;
         self.ready = true;
         Ok(())
-    }
-
-    /// Put what the project has at `path` into the copy.
-    fn place(&self, copies: &Copies, path: &Path, stamp: &Stamp) -> io::Result<()> {
-        let (from, to) = (copies.original.join(path), self.folder.join(path));
-        match stamp.kind {
-            Kind::Folder => fs::create_dir(to),
-            Kind::File => match copy_file(&from, &to) {
-                Err(err) if err.kind() == io::ErrorKind::PermissionDenied => locked_file(&to),
-                copied => copied,
-            },
-            Kind::Link => copy_link(&self.target(copies, &from)?, &to),
-            // A socket or a pipe is nothing without the process behind it.
-            Kind::Other => Ok(()),
-        }
-        .map_err(|err| io::Error::new(err.kind(), format!("{}: {err}", from.display())))
-    }
-
-    /// Where the copy of a link leads: into the copy when the link leads into the project.
-    fn target(&self, copies: &Copies, link: &Path) -> io::Result<PathBuf> {
-        let target = match link.canonicalize() {
-            Ok(target) => target,
-            // It leads nowhere yet, but a program may write there.
-            Err(_) => {
-                let target = link.parent().unwrap_or(link).join(fs::read_link(link)?);
-                let folder = target
-                    .parent()
-                    .and_then(|folder| folder.canonicalize().ok());
-                match folder.zip(target.file_name()) {
-                    Some((folder, name)) => folder.join(name),
-                    None => target,
-                }
-            }
-        };
-        Ok(match target.strip_prefix(&copies.original) {
-            Ok(rest) => self.folder.join(rest),
-            Err(_) => target,
-        })
     }
 
     /// Make sure that nothing of an earlier run is left.
@@ -500,7 +345,7 @@ impl ProjectCopy {
     /// What the last run changed. That is then put back, or the next run gets a new copy.
     pub(super) fn changes(&mut self, copies: &Copies) -> io::Result<FileChanges> {
         self.ready = false;
-        let after = stamps(&self.around, &copies.root.path)?;
+        let after = stamps(&self.around, &copies.root.path, copies.started)?;
         let differing = differing(&self.before, &after);
         if differing.is_empty() {
             self.ready = true;
@@ -540,7 +385,8 @@ impl ProjectCopy {
                     let target = fs::read_link(&there)?;
                     if was == Some(Kind::Link)
                         && (fs::read_link(&original)? == target
-                            || self.target(copies, &original)? == target)
+                            || link_target(&self.around, slice::from_ref(&copies.project), path)?
+                                == target)
                     {
                         continue;
                     }
@@ -610,7 +456,10 @@ impl ProjectCopy {
 
     fn scan_and_put_back(&mut self, copies: &Copies) -> io::Result<()> {
         self.ready = false;
-        let differing = differing(&self.before, &stamps(&self.around, &copies.root.path)?);
+        let differing = differing(
+            &self.before,
+            &stamps(&self.around, &copies.root.path, copies.started)?,
+        );
         self.ready = self.put_back(copies, &differing).unwrap_or(false);
         Ok(())
     }
@@ -638,85 +487,14 @@ impl ProjectCopy {
 
     /// Make the copy what it was before the run. Returns false when only a new one is.
     fn put_back(&mut self, copies: &Copies, differing: &[Difference]) -> io::Result<bool> {
-        let name = Path::new(&copies.name);
-        let kind = |stamp: &Option<Stamp>| stamp.as_ref().map(|stamp| stamp.kind);
-        // The whole copy is gone, or a folder was locked or unlocked.
-        if differing.iter().any(|(path, before, after)| {
-            path == name || kind(before) == Some(Kind::Folder) && kind(before) == kind(after)
-        }) {
-            return Ok(false);
-        }
-        let was_written = |before: &Option<Stamp>, after: &Option<Stamp>| {
-            let both = before.as_ref().zip(after.as_ref());
-            both.is_some_and(|(before, after)| {
-                (before.kind, before.file, &before.permissions)
-                    == (Kind::File, after.file, &after.permissions)
-                    && after.kind == Kind::File
-            })
-        };
-        // Backwards, so that a folder is empty before it goes.
-        for (path, before, after) in differing.iter().rev() {
-            let there = self.around.join(path);
-            match kind(after) {
-                None => {}
-                Some(Kind::Folder) => fs::remove_dir(there)?,
-                Some(_) if was_written(before, after) => {}
-                Some(_) => fs::remove_file(there)?,
-            }
-        }
-        let (mut again, mut touched) = (BTreeSet::new(), BTreeSet::new());
-        for (path, before, after) in differing {
-            let Some(stamp) = before else { continue };
-            touched.insert(path.clone());
-            let there = self.around.join(path);
-            if was_written(before, after) {
-                if has_one_name(&there)? {
-                    copy_file(&copies.around().join(path), &there)?;
-                    continue;
-                }
-                // The other name may be outside the copy, and would be written as well.
-                fs::remove_file(&there)?;
-            }
-            self.place(copies, path.strip_prefix(name).unwrap_or(path), stamp)?;
-            again.insert(path.parent().unwrap_or(path).to_owned());
-        }
-        for (path, before, _) in differing.iter().rev() {
-            if let Some(stamp) = before.as_ref().filter(|stamp| stamp.kind == Kind::Folder) {
-                fs::set_permissions(self.around.join(path), stamp.permissions.clone())?;
-            }
-        }
-        for folder in &again {
-            touched.extend(self.sort(folder)?);
-        }
-        for path in touched {
-            let stamp = Stamp::of(&fs::symlink_metadata(self.around.join(&path))?);
-            self.before.insert(path, stamp);
-        }
-        Ok(true)
-    }
-
-    /// Give what is in `folder` the order it had in a new copy. A file that was made again would
-    /// otherwise have another place in the list of its folder, and a program can see that. Returns
-    /// what was moved for it.
-    fn sort(&self, folder: &Path) -> io::Result<Vec<PathBuf>> {
-        let aside = self.around.join("ata-aside");
-        fs::create_dir(&aside)?;
-        let inner = self.before.range(folder.to_owned()..);
-        let inner = inner.take_while(|(path, _)| path.starts_with(folder));
-        let paths: Vec<_> = inner
-            .filter(|(path, stamp)| path.parent() == Some(folder) && stamp.kind != Kind::Other)
-            .map(|(path, _)| path.clone())
-            .collect();
-        let names: Vec<_> = paths.iter().filter_map(|path| path.file_name()).collect();
-        let folder = self.around.join(folder);
-        for name in &names {
-            fs::rename(folder.join(name), aside.join(name))?;
-        }
-        for name in &names {
-            fs::rename(aside.join(name), folder.join(name))?;
-        }
-        fs::remove_dir(aside)?;
-        Ok(paths)
+        let sources = slice::from_ref(&copies.project);
+        working_copy::put_back_since(
+            &self.around,
+            sources,
+            &mut self.before,
+            differing,
+            Some(copies.started),
+        )
     }
 
     /// What the file at `path` holds; kept only while there is `room`.
@@ -760,31 +538,10 @@ impl ProjectCopy {
         let real = copies.around().as_os_str().as_encoded_bytes();
         // `/` already ends with what comes next.
         let real = real.strip_suffix(b"/").unwrap_or(real);
-        let find = |bytes: &[u8]| {
-            // Few outputs hold a path, and most bytes do not start one.
-            let mut from = 0;
-            while let Some(start) = bytes[from..].iter().position(|byte| *byte == around[0]) {
-                let after = bytes[from + start..].strip_prefix(around);
-                // Copy 1 is not copy 10.
-                if after.is_some_and(|after| !after.first().is_some_and(u8::is_ascii_digit)) {
-                    return Some(from + start);
-                }
-                from += start + 1;
-            }
-            None
-        };
-        let mut rest = &bytes[..];
-        let mut result = Vec::new();
-        while let Some(start) = find(rest) {
-            result.extend_from_slice(&rest[..start]);
-            result.extend_from_slice(real);
-            rest = &rest[start + around.len()..];
-        }
-        if rest.len() == bytes.len() {
-            return bytes;
-        }
-        result.extend_from_slice(rest);
-        result
+        replace_paths(bytes, &[around], real, |after| {
+            // Copy 1 is not copy 10.
+            after.first().is_some_and(u8::is_ascii_digit)
+        })
     }
 }
 
@@ -803,35 +560,6 @@ fn same_content(one: &Path, other: &Path) -> io::Result<bool> {
         && reader_digest(File::open(one)?)? == reader_digest(File::open(other)?)?)
 }
 
-/// A file that the programs cannot read, like the one it stands for.
-fn locked_file(path: &Path) -> io::Result<()> {
-    let _file = File::create(path)?;
-    #[cfg(unix)]
-    _file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o0))?;
-    Ok(())
-}
-
-/// Whether the file at `path` has no other name, under which it could be outside the copy.
-fn has_one_name(path: &Path) -> io::Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt as _;
-        Ok(fs::symlink_metadata(path)?.nlink() == 1)
-    }
-    #[cfg(not(unix))]
-    {
-        // The system does not say.
-        let _ = path;
-        Ok(false)
-    }
-}
-
-/// Whether `path` is a folder like `root`, of this ATA or of another one.
-fn holds_copies(path: &Path, root: &Path) -> bool {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    name.starts_with(PREFIX) && path.parent() == root.parent()
-}
-
 /// Where programs of this user keep what they can make again.
 fn cache_folder() -> Option<PathBuf> {
     let named = env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
@@ -841,112 +569,18 @@ fn cache_folder() -> Option<PathBuf> {
     folder.canonicalize().ok()
 }
 
-/// The temporary folder that holds the copies; removed on drop.
-#[derive(Debug)]
-struct Root {
-    path: PathBuf,
-    lock: Option<File>,
-}
-
-impl Root {
-    fn new(folder: &Path) -> Result<Self, ApiError> {
-        let mut root = Self {
-            path: private_directory(folder, PREFIX)?,
-            lock: None,
-        };
-        let mut lock = || {
-            // It gets its name only once it is locked, so nobody takes this folder for abandoned.
-            let unnamed = root.path.join("unnamed");
-            let file = File::create(&unnamed)?;
-            file.lock()?;
-            root.lock = Some(file);
-            fs::rename(unnamed, root.path.join(LOCK))
-        };
-        match lock() {
-            Ok(()) => Ok(root),
-            Err(err) => Err(invalid(format!("{}: {err}", root.path.display()))),
-        }
-    }
-
-    /// Remove what an ATA that was killed left behind. What cannot be removed is not in the way.
-    fn remove_abandoned(&self) {
-        let around = self.path.parent().unwrap_or(&self.path);
-        for entry in fs::read_dir(around).into_iter().flatten().flatten() {
-            let path = entry.path();
-            let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-            if !is_folder || !holds_copies(&path, &self.path) {
-                continue;
-            }
-            let lock = path.join(LOCK);
-            // Opening a pipe would wait forever.
-            let is_file = fs::symlink_metadata(&lock).is_ok_and(|lock| lock.is_file());
-            if is_file && File::open(lock).is_ok_and(|lock| lock.try_lock().is_ok()) {
-                let _ = remove_root(&path);
-            }
-        }
-    }
-}
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        // Windows removes no open file.
-        self.lock = None;
-        let _ = remove_root(&self.path);
-    }
-}
-
-/// Remove a folder that holds copies. The lock goes last: without it, what is left when this is
-/// interrupted would never be found.
-fn remove_root(root: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            remove_all(&entry.path())?;
-        }
-    }
-    remove_all(root)
-}
-
-/// Remove a folder, also when a program locked a part of it. It may be gone already.
-fn remove_all(folder: &Path) -> io::Result<()> {
-    let removed = match fs::remove_dir_all(folder) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        removed => removed,
-    };
-    #[cfg(unix)]
-    if removed.is_err() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut folders = vec![folder.to_owned()];
-        while let Some(folder) = folders.pop() {
-            fs::set_permissions(&folder, Permissions::from_mode(0o700))?;
-            for entry in fs::read_dir(folder)? {
-                let entry = entry?;
-                if entry.file_type()?.is_dir() {
-                    folders.push(entry.path());
-                }
-            }
-        }
-        return fs::remove_dir_all(folder);
-    }
-    removed
-}
-
-#[cfg(unix)]
-fn copy_link(target: &Path, link: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-#[cfg(windows)]
-fn copy_link(target: &Path, link: &Path) -> io::Result<()> {
-    if target.is_dir() {
-        std::os::windows::fs::symlink_dir(target, link)
-    } else {
-        std::os::windows::fs::symlink_file(target, link)
-    }
+/// A new folder in `folder` that holds the copies.
+fn new_root(folder: &Path) -> Result<Root, ApiError> {
+    let path = private_directory(folder, PREFIX)?;
+    let shown = path.display().to_string();
+    Root::new(path, PREFIX).map_err(|err| invalid(format!("{shown}: {err}")))
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::fs::Permissions;
+
     use super::*;
 
     /// A project with a file in a folder.
@@ -1044,66 +678,23 @@ mod tests {
             assert_eq!(copy.changes(&copies).unwrap().len(), 4);
             assert!(copy.ready);
             assert_eq!(
-                stamps(&copy.around, &copies.root.path).unwrap(),
+                stamps(&copy.around, &copies.root.path, copies.started).unwrap(),
                 copy.before
             );
         });
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_written_file_is_put_back_but_not_under_another_name() {
+    fn a_copy_that_is_gone_is_made_anew() {
         let (_around, project) = project();
         let copies = Copies::new(&project, &[], Vec::new()).unwrap();
-        let second = copies.root.path.join("second");
         copies.lend(|copy| {
-            let file = copy.folder.join("data/a.txt");
-            fs::write(&file, "result").unwrap();
-            assert_eq!(copy.changes(&copies).unwrap().len(), 1);
-            assert!(copy.ready);
-            assert_eq!(fs::read(&file).unwrap(), b"a");
-            assert!(copy.changes(&copies).unwrap().is_empty());
-
-            fs::write(&file, "result").unwrap();
-            fs::hard_link(&file, &second).unwrap();
-            assert_eq!(copy.changes(&copies).unwrap().len(), 1);
-            assert_eq!(fs::read(&file).unwrap(), b"a");
-            assert_eq!(fs::read(&second).unwrap(), b"result");
-        });
-    }
-
-    #[test]
-    fn what_was_replaced_or_removed_is_put_back_in_its_place() {
-        let (_around, project) = project();
-        for name in ["c", "b", "d"] {
-            fs::write(project.join("data").join(name), name).unwrap();
-        }
-        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
-        copies.lend(|copy| {
-            let data = copy.folder.join("data");
-            let list = || -> Vec<_> {
-                let entries = fs::read_dir(&data).unwrap();
-                entries.map(|entry| entry.unwrap().file_name()).collect()
-            };
-            let before = list();
-            for _ in 0..2 {
-                fs::write(data.join("new"), "result").unwrap();
-                fs::rename(data.join("new"), data.join("b")).unwrap();
-                fs::remove_file(data.join("c")).unwrap();
-                fs::remove_dir_all(data.join("deep")).unwrap();
-                fs::write(data.join("deep"), "a file now").unwrap();
-                assert_eq!(copy.changes(&copies).unwrap().len(), 4);
-                assert!(copy.ready);
-                assert_eq!(list(), before);
-                assert_eq!(fs::read(data.join("b")).unwrap(), b"b");
-                assert_eq!(fs::read(data.join("deep/b.txt")).unwrap(), b"b");
-                assert!(copy.changes(&copies).unwrap().is_empty());
-            }
             fs::remove_dir_all(&copy.folder).unwrap();
             copy.changes(&copies).unwrap();
             assert!(!copy.ready);
             copy.prepare(&copies).unwrap();
-            assert_eq!(list(), before);
+            assert_eq!(fs::read(copy.folder.join("data/deep/b.txt")).unwrap(), b"b");
+            assert!(copy.changes(&copies).unwrap().is_empty());
         });
     }
 
@@ -1238,21 +829,6 @@ mod tests {
         let root = copies.root.path.clone();
         drop(copies);
         assert!(!root.exists());
-    }
-
-    #[test]
-    fn only_what_a_killed_ata_left_is_removed() {
-        let new = || Root::new(&env::temp_dir()).unwrap();
-        let (running, killed) = (new(), new());
-        let mut killed = std::mem::ManuallyDrop::new(killed);
-        killed.lock = None;
-        // Other tests clean up as well, or hold its lock for the moment in which they start a
-        // process.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while killed.path.exists() && std::time::Instant::now() < deadline {
-            running.remove_abandoned();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(running.path.exists() && !killed.path.exists());
+        fs::set_permissions(project.join("data/deep"), Permissions::from_mode(0o700)).unwrap();
     }
 }

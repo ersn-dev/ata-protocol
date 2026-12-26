@@ -3,12 +3,15 @@
 
 use std::{
     env, fs, io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use ata_host::copy_scan;
+use ata_host::{
+    Tool, copy_file, copy_scan,
+    folder::{Kind, ProjectFile, climbs_out, overlap, place, slash_path},
+};
 use ata_kernel::Kernel;
 use ata_kernel::compare::BuiltinComparator;
 use ata_types::{
@@ -17,11 +20,11 @@ use ata_types::{
         GateOptions, GateResponse, IsolationMethod,
     },
     policy::VerificationMode,
-    sides::TargetSide,
+    sides::{SideError, TargetSide},
     state::Store,
 };
 
-use crate::{Runtime, open::NoOriginalSide, storage_failure, store_for, tool_session};
+use crate::{Runtime, open::NoOriginalSide, side_error, storage_failure, store_for, tool_session};
 
 pub(super) fn resolve(root: &Path, workspace: &str, code: ErrorCode) -> Result<PathBuf, ApiError> {
     resolve_workspace(root, workspace).map_err(|message| ApiError { code, message })
@@ -111,8 +114,18 @@ impl Runtime {
                     &self.root,
                     &self.workspace,
                     &self.session.workspace,
-                    &original_files,
+                    &self.tool,
                 )?;
+                if !staged.sanitized_links.is_empty() {
+                    let mut unstaged = self.tool.target(tool_session(
+                        &self.root,
+                        &self.workspace,
+                        self.tool.target_name(),
+                    ));
+                    unstaged.revision(unit.clone()).map_err(|err| {
+                        side_error(self.tool.name(), Some(self.tool.target_name()), err)
+                    })?;
+                }
                 let original_absent_checked = !original_files.is_empty()
                     && original_files
                         .iter()
@@ -158,7 +171,7 @@ impl Runtime {
                 let mut original_present_paths = Vec::new();
                 for (_, rel) in &original_files {
                     if path_present(&self.root.join(rel)) {
-                        original_present_paths.push(portable_slash_path(rel));
+                        original_present_paths.push(slash_path(rel));
                     }
                 }
                 original_present_paths.sort();
@@ -367,10 +380,13 @@ pub(crate) fn private_directory(folder: &Path, prefix: &str) -> Result<PathBuf, 
     Ok(fs::canonicalize(&raw_root).unwrap_or(raw_root))
 }
 
-/// A private temporary directory holding only the staged target workspace, cleaned up on drop.
+/// A private temporary directory holding only the staged target workspace and the shared
+/// files, at their paths from the project. Cleaned up on drop.
 struct StagedWorkspace {
     root: PathBuf,
     workspace: PathBuf,
+    /// Workspace-relative paths of links that were dropped or materialized in the staged copy.
+    sanitized_links: Vec<PathBuf>,
 }
 
 impl StagedWorkspace {
@@ -378,110 +394,201 @@ impl StagedWorkspace {
         project_root: &Path,
         project_workspace: &Path,
         workspace_rel: &str,
-        original_files: &[(String, PathBuf)],
+        tool: &Tool,
     ) -> Result<Self, ApiError> {
-        let root = private_directory(&env::temp_dir(), "ata-stage-")?;
-        let workspace = if workspace_rel == "." {
-            root.clone()
-        } else {
-            root.join(workspace_rel)
+        let refused = |err| side_error(tool.name(), Some(tool.target_name()), err);
+        tool.check_project_files(project_root, project_workspace)
+            .map_err(refused)?;
+        let mut copies = Copies {
+            project: project_root.to_owned(),
+            workspace: project_workspace.to_owned(),
+            originals: tool.original_places(project_root),
+            items: Vec::new(),
+            sanitized_links: Vec::new(),
         };
-        let guard = Self {
-            root: root.clone(),
-            workspace: workspace.clone(),
-        };
-
         if project_workspace.exists() {
-            copy_workspace_tree(project_root, project_workspace, &workspace, original_files)?;
+            copies
+                .add_workspace(project_workspace, Path::new(workspace_rel))
+                .map_err(|message| refused(SideError { message }))?;
         }
-        Ok(guard)
+        let ignored_names = tool.ignored_names();
+        let mut shared_files = tool.shared_file_paths();
+        shared_files.sort_by(|(_, a), (_, b)| {
+            a.components()
+                .count()
+                .cmp(&b.components().count())
+                .then_with(|| a.cmp(b))
+        });
+        for (key, path) in shared_files {
+            copies
+                .add_shared(&path, &ignored_names)
+                .map_err(|message| {
+                    refused(SideError {
+                        message: format!("shared_files {key:?}: {message}"),
+                    })
+                })?;
+        }
+
+        let root = private_directory(&env::temp_dir(), "ata-stage-")?;
+        let staged = Self {
+            workspace: root.join(workspace_rel),
+            root,
+            sanitized_links: std::mem::take(&mut copies.sanitized_links),
+        };
+        copies.make(&staged.root).map_err(storage_failure)?;
+        Ok(staged)
     }
 }
 
 impl Drop for StagedWorkspace {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+        let _ = ata_host::working_copy::remove_all(&self.root);
     }
 }
 
-fn copy_workspace_tree(
-    project_root: &Path,
-    src_dir: &Path,
-    dst_dir: &Path,
-    original_files: &[(String, PathBuf)],
-) -> Result<(), ApiError> {
-    fs::create_dir_all(dst_dir).map_err(|err| ApiError {
-        code: ErrorCode::StorageFailure,
-        message: format!("{}: {err}", dst_dir.display()),
-    })?;
-    let entries = fs::read_dir(src_dir).map_err(|err| ApiError {
-        code: ErrorCode::StorageFailure,
-        message: format!("{}: {err}", src_dir.display()),
-    })?;
-    for entry in entries {
-        let entry = entry.map_err(|err| ApiError {
-            code: ErrorCode::StorageFailure,
-            message: format!("{}: {err}", src_dir.display()),
-        })?;
-        let name = entry.file_name();
-        if name == ".git" || name == ".ata" {
-            continue;
-        }
-        let src_path = entry.path();
-        if let Ok(rel_from_root) = src_path.strip_prefix(project_root)
-            && original_files
-                .iter()
-                .any(|(_, orig)| rel_from_root == orig || rel_from_root.starts_with(orig))
-        {
-            continue;
-        }
-        let dst_path = dst_dir.join(&name);
-        let meta = fs::symlink_metadata(&src_path).map_err(|err| ApiError {
-            code: ErrorCode::StorageFailure,
-            message: format!("{}: {err}", src_path.display()),
-        })?;
-        let file_type = meta.file_type();
-        if file_type.is_dir() {
-            copy_workspace_tree(project_root, &src_path, &dst_path, original_files)?;
-        } else if file_type.is_file() {
-            fs::copy(&src_path, &dst_path).map_err(|err| ApiError {
-                code: ErrorCode::StorageFailure,
-                message: format!("{} -> {}: {err}", src_path.display(), dst_path.display()),
-            })?;
-        } else if file_type.is_symlink() {
-            // Only copy symlinked files if the resolved target is a regular file inside the
-            // workspace and not one of the declared original files.
-            if let Ok(resolved) = fs::canonicalize(&src_path)
-                && resolved.starts_with(src_dir)
-                && resolved.is_file()
-            {
-                let is_orig = resolved.strip_prefix(project_root).is_ok_and(|rel| {
-                    original_files
-                        .iter()
-                        .any(|(_, orig)| rel == orig || rel.starts_with(orig))
-                });
-                if !is_orig {
-                    fs::copy(&resolved, &dst_path).map_err(|err| ApiError {
-                        code: ErrorCode::StorageFailure,
-                        message: format!("{} -> {}: {err}", resolved.display(), dst_path.display()),
-                    })?;
-                }
+/// What a staged directory gets.
+struct Copies {
+    project: PathBuf,
+    workspace: PathBuf,
+    /// Where the original files are; no link may lead there.
+    originals: Vec<PathBuf>,
+    items: Vec<Item>,
+    /// Workspace-relative paths of links that were dropped or materialized.
+    sanitized_links: Vec<PathBuf>,
+}
+
+struct Item {
+    from: PathBuf,
+    /// The path from the project folder.
+    to: PathBuf,
+    kind: Kind,
+}
+
+impl Copies {
+    fn add(&mut self, from: PathBuf, to: PathBuf, kind: Kind) {
+        self.items.push(Item { from, to, kind });
+    }
+
+    /// Everything in the target workspace, also what evidence leaves out: a build may use it.
+    fn add_workspace(&mut self, folder: &Path, to: &Path) -> Result<(), String> {
+        let failed = |err: io::Error| format!("{}: {err}", folder.display());
+        self.add(folder.to_owned(), to.to_owned(), Kind::EmptyFolder);
+        for entry in fs::read_dir(folder).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let name = entry.file_name();
+            if name == ".git" || name == ".ata" {
+                continue;
+            }
+            let (from, to) = (entry.path(), to.join(&name));
+            let kind = entry.file_type().map_err(failed)?;
+            if kind.is_dir() {
+                self.add_workspace(&from, &to)?;
+            } else if kind.is_file() {
+                self.add(from, to, Kind::File);
+            } else if kind.is_symlink() {
+                self.add_workspace_link(from, to)?;
             }
         }
+        Ok(())
     }
-    Ok(())
+
+    /// A link stays a link, or an artifact folder would have another digest than in the
+    /// project. One that leads to original files is refused; one that would lead elsewhere from
+    /// the staged directory, or back into the project, is materialized when it leads to a file
+    /// in the workspace or dropped otherwise, and recorded so the gate still checks the unstaged
+    /// workspace's prepared artifacts.
+    fn add_workspace_link(&mut self, from: PathBuf, to: PathBuf) -> Result<(), String> {
+        let failed = |err: io::Error| format!("{}: {err}", from.display());
+        let text = fs::read_link(&from).map_err(failed)?;
+        let place = place(&from);
+        if self
+            .originals
+            .iter()
+            .any(|original| overlap(original, &place))
+        {
+            return Err(format!(
+                "the link {} leads to original files, which the target must not receive",
+                slash_path(&to)
+            ));
+        }
+        let folder = from.parent().unwrap_or(&from);
+        let folder = folder.strip_prefix(&self.workspace).unwrap_or(folder);
+        let leaves =
+            climbs_out(folder, &text) || text.is_absolute() && overlap(&place, &self.project);
+        match text.into_os_string().into_string() {
+            Ok(text) if !leaves => self.add(from, to, Kind::Link { text, place }),
+            _ if place.is_file() && place.starts_with(&self.workspace) => {
+                self.sanitized_links.push(
+                    from.strip_prefix(&self.workspace)
+                        .unwrap_or(&from)
+                        .to_owned(),
+                );
+                self.add(place, to, Kind::File);
+            }
+            _ => {
+                self.sanitized_links.push(
+                    from.strip_prefix(&self.workspace)
+                        .unwrap_or(&from)
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn add_shared(&mut self, path: &Path, ignored_names: &[String]) -> Result<(), String> {
+        let shared = ProjectFile::find(&self.project, path)?;
+        if !shared.is_folder {
+            self.add(shared.path, path.to_owned(), Kind::File);
+            return Ok(());
+        }
+        let entries = shared.entries(ignored_names, &self.originals)?;
+        self.add(shared.path.clone(), path.to_owned(), Kind::EmptyFolder);
+        for entry in entries {
+            let (from, to) = (shared.path.join(&entry.path), path.join(&entry.path));
+            self.add(from, to, entry.kind);
+        }
+        Ok(())
+    }
+
+    fn make(&self, root: &Path) -> Result<(), String> {
+        for Item { from, to, kind } in &self.items {
+            let copy = root.join(to);
+            let made = match kind {
+                Kind::EmptyFolder => fs::create_dir_all(&copy),
+                // Two shared paths may name the same file.
+                _ if path_present(&copy) => Ok(()),
+                kind => {
+                    copy.parent()
+                        .map_or(Ok(()), fs::create_dir_all)
+                        .and_then(|()| match kind {
+                            Kind::Link { text, place } => link(Path::new(text), place, &copy),
+                            _ => copy_file(from, &copy),
+                        })
+                }
+            };
+            made.map_err(|err| format!("{} -> {}: {err}", from.display(), copy.display()))?;
+        }
+        Ok(())
+    }
+}
+
+/// Make a link at `at` that holds `text` and leads to `place`.
+#[cfg(unix)]
+fn link(text: &Path, _place: &Path, at: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(text, at)
+}
+
+/// Make a link at `at` that holds `text` and leads to `place`: Windows has two kinds.
+#[cfg(windows)]
+fn link(text: &Path, place: &Path, at: &Path) -> io::Result<()> {
+    if place.is_dir() {
+        std::os::windows::fs::symlink_dir(text, at)
+    } else {
+        std::os::windows::fs::symlink_file(text, at)
+    }
 }
 
 fn path_present(path: &Path) -> bool {
     path.exists() || fs::symlink_metadata(path).is_ok()
-}
-
-fn portable_slash_path(path: &Path) -> String {
-    path.components()
-        .filter_map(|c| match c {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
 }
