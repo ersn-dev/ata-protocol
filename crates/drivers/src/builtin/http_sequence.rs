@@ -451,33 +451,57 @@ impl Bindings {
     fn read(bindings: Option<&Json>) -> Result<Self, String> {
         let bindings = bindings
             .and_then(Json::as_object)
-            .ok_or("bindings must be exactly {files, lock_files, artifacts}")?;
-        if bindings.len() != 3
-            || !bindings.contains_key("files")
-            || !bindings.contains_key("lock_files")
-            || !bindings.contains_key("artifacts")
-        {
-            return Err("bindings must be exactly {files, lock_files, artifacts}".into());
+            .ok_or("bindings must be an object")?;
+        const REQUIRED: [&str; 3] = ["files", "lock_files", "artifacts"];
+        const OPTIONAL: [&str; 3] = ["original_files", "shared_files", "ignored_names"];
+        let known =
+            |key: &String| REQUIRED.contains(&key.as_str()) || OPTIONAL.contains(&key.as_str());
+        if !REQUIRED.iter().all(|key| bindings.contains_key(*key)) || !bindings.keys().all(known) {
+            return Err(
+                "bindings must be {files, lock_files, artifacts}, with original_files, shared_files and ignored_names where declared"
+                    .into(),
+            );
         }
         let read_map = |section: &str| -> Result<BTreeMap<String, PathBuf>, String> {
-            let entries = bindings[section]
+            let Some(entries) = bindings.get(section) else {
+                return Ok(BTreeMap::new());
+            };
+            let entries = entries
                 .as_object()
                 .ok_or_else(|| format!("bindings.{section} must be an object"))?;
             let mut out = BTreeMap::new();
             for (key, value) in entries {
+                if !is_name(key) {
+                    return Err(format!(
+                        "bindings.{section} key {key:?} is not a valid binding name"
+                    ));
+                }
                 let path = value
                     .as_str()
-                    .filter(|p| is_name(key) && !p.contains('\0') && Path::new(p).is_absolute())
+                    .filter(|path| !path.is_empty() && !path.contains('\0'))
                     .ok_or_else(|| {
-                        format!("bindings.{section} maps binding names to absolute paths")
+                        format!("bindings.{section}.{key} must be a nonempty UTF-8 path string")
                     })?;
+                if !Path::new(path).is_absolute() {
+                    return Err(format!("bindings.{section}.{key} must be an absolute path"));
+                }
                 out.insert(key.clone(), PathBuf::from(path));
             }
             Ok(out)
         };
+        if let Some(names) = bindings.get("ignored_names") {
+            let valid = names
+                .as_array()
+                .is_some_and(|items| items.iter().all(Json::is_string));
+            if !valid {
+                return Err("bindings.ignored_names must hold strings".into());
+            }
+        }
         let files = read_map("files")?;
-        let _lock_files = read_map("lock_files")?;
+        read_map("lock_files")?;
         let artifacts = read_map("artifacts")?;
+        read_map("original_files")?;
+        read_map("shared_files")?;
         Ok(Self { files, artifacts })
     }
 
@@ -1977,6 +2001,100 @@ server.serve_forever()
                 app_abs.into_os_string(),
             ]
         );
+    }
+
+    #[test]
+    fn bindings_accept_optional_project_files_and_refuse_invalid_shapes() {
+        let mut session = Session::new();
+        let root_str = session.root.path().to_str().unwrap().to_owned();
+        let app_abs = session.root.path().join("app.py");
+        let app_str = app_abs.to_str().unwrap().to_owned();
+        let nul_path = format!("{root_str}\0bad");
+
+        let invalid_bindings = [
+            // Missing required member.
+            json!({"files": {}, "lock_files": {}}),
+            // Unknown member.
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "extra": {}}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "x-extra": {}}),
+            // Non-object original_files / shared_files.
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "original_files": []}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "shared_files": "nope"}),
+            // Invalid binding names in original_files / shared_files.
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "original_files": {"Bad Name": app_str}}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "shared_files": {"Bad Name": app_str}}),
+            // Relative, empty, or NUL paths in original_files / shared_files.
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "original_files": {"src": "rel/path"}}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "shared_files": {"data": "rel/path"}}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "original_files": {"src": ""}}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "shared_files": {"data": ""}}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "original_files": {"src": nul_path}}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "shared_files": {"data": nul_path}}),
+            // Non-array or non-string ignored_names.
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "ignored_names": {}}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "ignored_names": "__pycache__"}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "ignored_names": ["__pycache__", 1]}),
+            json!({"files": {}, "lock_files": {}, "artifacts": {}, "ignored_names": [null]}),
+        ];
+
+        for bindings in invalid_bindings {
+            let reply = session.send(
+                "initialize",
+                json!({
+                    "protocols": ["ata-driver-sequence/0"],
+                    "side": "original",
+                    "root": root_str,
+                    "slots": {"app": "app.py"},
+                    "bindings": bindings,
+                }),
+            );
+            assert_eq!(
+                reply["error"]["code"], INVALID_PARAMS,
+                "{bindings}: {reply}"
+            );
+        }
+
+        // Valid: empty optional fields.
+        let mut empty_session = Session::new();
+        let empty_root = empty_session.root.path().to_str().unwrap().to_owned();
+        let reply = empty_session.send(
+            "initialize",
+            json!({
+                "protocols": ["ata-driver-sequence/0"],
+                "side": "original",
+                "root": empty_root,
+                "slots": {"app": "app.py"},
+                "bindings": {
+                    "files": {},
+                    "lock_files": {},
+                    "artifacts": {},
+                    "original_files": {},
+                    "shared_files": {},
+                    "ignored_names": [],
+                },
+            }),
+        );
+        assert!(reply.get("error").is_none(), "{reply}");
+
+        // Valid: populated optional fields.
+        let reply = session.send(
+            "initialize",
+            json!({
+                "protocols": ["ata-driver-sequence/0"],
+                "side": "original",
+                "root": root_str,
+                "slots": {"app": "app.py"},
+                "bindings": {
+                    "files": {},
+                    "lock_files": {},
+                    "artifacts": {},
+                    "original_files": {"src": root_str},
+                    "shared_files": {"data": app_str},
+                    "ignored_names": ["__pycache__", ".venv"],
+                },
+            }),
+        );
+        assert!(reply.get("error").is_none(), "{reply}");
     }
 
     #[test]

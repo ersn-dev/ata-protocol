@@ -3,34 +3,33 @@
 //!
 //! Each `run` step launches the configured program directly, without a shell, with the step's
 //! `args` appended, its `stdin` written and closed, and an environment that holds only the
-//! configured and the step's variables. A scenario's steps share one fresh, empty run
-//! directory that the driver removes when the scenario ends. Points capture the most recent
-//! step's `stdout`, `stderr`, `exit_code` and the declared `files`.
+//! configured and the step's variables. A scenario's steps share one run directory, which is empty
+//! or holds copies of `run_files`; no scenario sees what another one did there. Points capture the
+//! most recent step's `stdout`, `stderr`, `exit_code` and the declared `files`.
 //!
 //! Sections, in order:
 //! - the JSON-RPC session (`initialize`, `execute`, `begin`, `step`, `shutdown`).
-//! - the `initialize` bindings and command profile slots.
 //! - one `run` step: launch, output capture and point records.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    env,
-    ffi::OsString,
+    collections::BTreeMap,
     fs,
     io::{self, BufRead, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
-    time::Duration,
 };
 
 use ata_host::{ProgramRun, exit_code, run_program};
 use ata_types::{
     json::serde_json::{Map, Value as Json, json},
-    scenario::{SCHEMA, Scenario, is_name},
+    scenario::{SCHEMA, Scenario},
     value::{Data, Value},
 };
-use tempfile::TempDir;
 
+use super::{
+    command_config::{Bindings, COMPONENTS, Config, variable},
+    command_folder::{RunCopy, RunDirectory},
+};
 use crate::rpc::{
     self, Handler, INFRASTRUCTURE, MAX_SAFE_INT, METHOD_NOT_FOUND, Rpc, SESSION_STATE,
     check_members, is_digest, plain_extension, read_points,
@@ -40,15 +39,6 @@ const NAME: &str = "command";
 const VERSION: &str = "0.1.0";
 const BATCH: &str = "ata-driver-batch/0";
 const SEQUENCE: &str = "ata-driver-sequence/0";
-const COMPONENTS: [&str; 4] = ["stdout", "stderr", "exit_code", "files"];
-const SLOTS: [&str; 5] = [
-    "program",
-    "env",
-    "output_files",
-    "timeout_seconds",
-    "observations",
-];
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Bound on each captured stream and each captured file; a larger capture fails the scenario.
 /// Non-normative.
 const MAX_CAPTURE: usize = 4 << 20;
@@ -82,6 +72,8 @@ struct Driver {
 struct Session {
     config: Config,
     sequence: bool,
+    /// The copies of `run_files`, once a scenario needed them.
+    copy: Option<RunCopy>,
     active: Option<Active>,
 }
 
@@ -90,7 +82,7 @@ struct Active {
     scenario_id: String,
     step_count: u64,
     next: u64,
-    directory: TempDir,
+    directory: RunDirectory,
 }
 
 impl Handler for Driver {
@@ -175,11 +167,12 @@ impl Driver {
             .and_then(Json::as_object)
             .ok_or_else(|| Rpc::params("slots must be an object"))?;
         let bindings = Bindings::read(params.get("bindings")).map_err(Rpc::params)?;
-        let config = Config::read(slots, &bindings).map_err(Rpc::params)?;
+        let config = Config::read(slots, bindings).map_err(Rpc::params)?;
         let sequence = protocol == SEQUENCE;
         self.session = Some(Session {
             config,
             sequence,
+            copy: None,
             active: None,
         });
         Ok(json!({
@@ -193,7 +186,31 @@ impl Driver {
 }
 
 impl Session {
-    fn execute(&self, params: &Map<String, Json>) -> Result<Json, Rpc> {
+    /// The directory for the next scenario, which holds nothing of an earlier one.
+    fn run_directory(&mut self) -> Result<RunDirectory, Rpc> {
+        let mut directory = || {
+            let Some(run_files) = &self.config.run_files else {
+                return RunDirectory::empty();
+            };
+            // Taken out, so that a copy that could not be renewed is not used again.
+            let copy = match self.copy.take() {
+                None => RunCopy::new(run_files, &self.config.ignored_names)?,
+                Some(mut copy) => {
+                    copy.renew()?;
+                    copy
+                }
+            };
+            self.copy.insert(copy).directory()
+        };
+        directory().map_err(|err| {
+            Rpc::new(
+                INFRASTRUCTURE,
+                format!("cannot create a run directory: {err}"),
+            )
+        })
+    }
+
+    fn execute(&mut self, params: &Map<String, Json>) -> Result<Json, Rpc> {
         check_members(params, &["scenarios"], "execute").map_err(Rpc::params)?;
         let scenarios = params
             .get("scenarios")
@@ -223,8 +240,8 @@ impl Session {
         Ok(json!({"observations": observations, "failures": failures}))
     }
 
-    /// Run one whole scenario in a fresh run directory.
-    fn scenario(&self, id: &str, body: &Json) -> Result<Vec<Json>, Fault> {
+    /// Run one whole scenario in a run directory of its own.
+    fn scenario(&mut self, id: &str, body: &Json) -> Result<Vec<Json>, Fault> {
         let scenario = Scenario::from_body(body.clone())
             .map_err(|err| Fault::Scenario(format!("malformed scenario body: {err}")))?;
         if scenario.scenario_id != id {
@@ -248,15 +265,12 @@ impl Session {
             .iter()
             .map(|step| read_step(step).map_err(Fault::Scenario))
             .collect::<Result<Vec<_>, _>>()?;
-        let directory = run_directory()?;
+        let directory = self.run_directory()?;
         let mut records = Vec::new();
         for (index, run) in runs.iter().enumerate() {
-            let captured = self.config.run(directory.path(), run)?;
+            let captured = self.config.run(&directory, run, index as u64)?;
             let points = anchored.remove(&(index as u64)).unwrap_or_default();
-            records.extend(
-                self.config
-                    .records(id, directory.path(), &captured, &points)?,
-            );
+            records.extend(self.config.records(id, &directory, &captured, &points)?);
         }
         Ok(records)
     }
@@ -279,11 +293,12 @@ impl Session {
             .and_then(Json::as_u64)
             .filter(|count| (1..=MAX_SAFE_INT as u64).contains(count))
             .ok_or_else(|| Rpc::params("step_count must be a positive integer"))?;
+        let directory = self.run_directory()?;
         self.active = Some(Active {
             scenario_id: scenario_id.to_owned(),
             step_count,
             next: 0,
-            directory: run_directory()?,
+            directory,
         });
         Ok(Json::Null)
     }
@@ -313,14 +328,10 @@ impl Session {
             .ok_or_else(|| Rpc::params("step requires a step"))?;
         let outcome = supported_points(&points)
             .and_then(|()| read_step(step).map_err(Fault::Scenario))
-            .and_then(|run| self.config.run(active.directory.path(), &run))
+            .and_then(|run| self.config.run(&active.directory, &run, active.next))
             .and_then(|captured| {
-                self.config.records(
-                    &active.scenario_id,
-                    active.directory.path(),
-                    &captured,
-                    &points,
-                )
+                self.config
+                    .records(&active.scenario_id, &active.directory, &captured, &points)
             });
         active.next += 1;
         let last = active.next == active.step_count;
@@ -357,235 +368,26 @@ fn supported_points(points: &[(String, Vec<String>)]) -> Result<(), Fault> {
         .try_for_each(|(_, components)| supported(components))
 }
 
-/// The validated `bindings` object passed to `initialize`.
-#[derive(Debug)]
-struct Bindings {
-    files: BTreeMap<String, PathBuf>,
-    artifacts: BTreeMap<String, PathBuf>,
-}
-
-impl Bindings {
-    fn read(bindings: Option<&Json>) -> Result<Self, String> {
-        let bindings = bindings
-            .and_then(Json::as_object)
-            .ok_or("bindings must be an object")?;
-        if bindings.len() != 3
-            || !bindings.contains_key("files")
-            || !bindings.contains_key("lock_files")
-            || !bindings.contains_key("artifacts")
-        {
-            return Err("bindings must be exactly {files, lock_files, artifacts}".into());
-        }
-        let read_map = |section: &str| -> Result<BTreeMap<String, PathBuf>, String> {
-            let entries = bindings[section]
-                .as_object()
-                .ok_or_else(|| format!("bindings.{section} must be an object"))?;
-            let mut out = BTreeMap::new();
-            for (key, value) in entries {
-                if !is_name(key) {
-                    return Err(format!(
-                        "bindings.{section} key {key:?} is not a valid binding name"
-                    ));
-                }
-                let path = value
-                    .as_str()
-                    .filter(|path| !path.is_empty() && !path.contains('\0'))
-                    .ok_or_else(|| {
-                        format!("bindings.{section}.{key} must be a nonempty UTF-8 path string")
-                    })?;
-                if !Path::new(path).is_absolute() {
-                    return Err(format!("bindings.{section}.{key} must be an absolute path"));
-                }
-                out.insert(key.clone(), PathBuf::from(path));
-            }
-            Ok(out)
-        };
-        let files = read_map("files")?;
-        let _lock_files = read_map("lock_files")?;
-        let artifacts = read_map("artifacts")?;
-        Ok(Self { files, artifacts })
-    }
-}
-
-/// The driver's slots, read once at `initialize`.
-#[derive(Debug)]
-struct Config {
-    executable: PathBuf,
-    arguments: Vec<OsString>,
-    env: BTreeMap<String, String>,
-    output_files: Vec<(String, PathBuf)>,
-    timeout: Duration,
-}
-
 impl Config {
-    fn read(slots: &Map<String, Json>, bindings: &Bindings) -> Result<Self, String> {
-        for (key, value) in slots {
-            if !SLOTS.contains(&key.as_str()) && !plain_extension(key, value, "slot")? {
-                return Err(format!("unknown slot {key:?}"));
-            }
-        }
-        let program = slots
-            .get("program")
-            .and_then(Json::as_array)
-            .filter(|program| !program.is_empty())
-            .ok_or("slot program must be a nonempty array")?;
-        let executable = match &program[0] {
-            Json::String(name) if name.contains(['/', '\\']) => {
-                return Err(format!(
-                    "program executable {name:?} is a path: name it as {{\"file\": …}} or {{\"artifact\": …}}"
-                ));
-            }
-            Json::String(name) if name.is_empty() || name.contains('\0') => {
-                return Err("program executable must be a bare name or a binding reference".into());
-            }
-            Json::String(name) => {
-                ata_host::search_path(name, &env::var_os("PATH").unwrap_or_default())?
-            }
-            element => {
-                let path = program_binding(element, bindings)?;
-                #[cfg(windows)]
-                if !path.extension().is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("exe") || ext.eq_ignore_ascii_case("com")
-                }) {
-                    return Err("program executable on Windows must end in .exe or .com".into());
-                }
-                path
-            }
-        };
-        if executable
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"))
-        {
-            return Err("batch files cannot be launched".into());
-        }
-        let arguments = program[1..]
-            .iter()
-            .map(|element| match element {
-                Json::String(text) if text.contains('\0') => {
-                    Err("program arguments cannot contain NUL".to_owned())
-                }
-                Json::String(text) => Ok(OsString::from(text)),
-                element => program_binding(element, bindings).map(PathBuf::into_os_string),
-            })
-            .collect::<Result<_, _>>()?;
-        let env = match slots.get("env") {
-            None => BTreeMap::new(),
-            Some(env) => {
-                let mut vars = BTreeMap::new();
-                for (key, value) in env.as_object().ok_or("slot env must be an object")? {
-                    let value = value.as_str().ok_or("slot env values must be strings")?;
-                    variable(key, value)?;
-                    vars.insert(key.clone(), value.to_owned());
-                }
-                vars
-            }
-        };
-        let mut output_files = Vec::new();
-        if let Some(files) = slots.get("output_files") {
-            let mut seen = BTreeSet::new();
-            for file in files
-                .as_array()
-                .ok_or("slot output_files must be an array")?
-            {
-                let file = file
-                    .as_str()
-                    .filter(|file| seen.insert(*file))
-                    .ok_or("slot output_files must hold distinct strings")?;
-                let path = ata_host::portable_path(file)
-                    .map_err(|_| format!("output file {file:?} is not a portable relative path"))?;
-                output_files.push((file.to_owned(), path));
-            }
-        }
-        let timeout = match slots.get("timeout_seconds") {
-            None => DEFAULT_TIMEOUT,
-            Some(seconds) => seconds
-                .as_u64()
-                .filter(|seconds| (1..=MAX_SAFE_INT as u64).contains(seconds))
-                .map(Duration::from_secs)
-                .ok_or("slot timeout_seconds must be a positive integer")?,
-        };
-        if let Some(observations) = slots.get("observations") {
-            let observations = observations
-                .as_array()
-                .ok_or("slot observations must be an array")?;
-            let mut seen = BTreeSet::new();
-            for name in observations {
-                let name = name
-                    .as_str()
-                    .filter(|name| seen.insert(*name))
-                    .ok_or("slot observations must hold distinct names")?;
-                if !COMPONENTS.contains(&name) {
-                    return Err(format!("unsupported observation {name:?}"));
-                }
-            }
-        }
-        Ok(Self {
-            executable,
-            arguments,
-            env,
-            output_files,
-            timeout,
-        })
-    }
-}
-
-/// A `{"file": "<key>"}` or `{"artifact": "<key>"}` program element: an existing file in
-/// `bindings.files` or `bindings.artifacts`.
-fn program_binding(element: &Json, bindings: &Bindings) -> Result<PathBuf, String> {
-    let shape = || "program elements must be strings, {\"file\": …}, or {\"artifact\": …}".into();
-    let object = element
-        .as_object()
-        .filter(|object| object.len() == 1)
-        .ok_or_else(shape)?;
-    let (kind, value) = object.iter().next().ok_or_else(shape)?;
-    let key = value
-        .as_str()
-        .filter(|key| !key.is_empty())
-        .ok_or_else(shape)?;
-    let resolved = match kind.as_str() {
-        "file" => bindings
-            .files
-            .get(key)
-            .ok_or_else(|| format!("unknown file binding {key:?}"))?,
-        "artifact" => bindings
-            .artifacts
-            .get(key)
-            .ok_or_else(|| format!("unknown artifact binding {key:?}"))?,
-        _ => return Err(shape()),
-    };
-    if !resolved.is_file() {
-        return Err(format!(
-            "program {kind} binding {key:?} is not a file: {}",
-            resolved.display()
-        ));
-    }
-    Ok(resolved.clone())
-}
-
-fn variable(name: &str, value: &str) -> Result<(), String> {
-    if name.is_empty() || name.contains(['=', '\0']) || value.contains('\0') {
-        return Err(format!("invalid environment variable {name:?}"));
-    }
-    Ok(())
-}
-
-impl Config {
-    /// Launch the program for one step in `directory` and capture its output.
-    fn run(&self, directory: &Path, run: &Run) -> Result<Captured, Fault> {
-        let mut command = Command::new(&self.executable);
+    /// Launch the program for the step with this `index` in `directory` and capture its output.
+    fn run(&self, directory: &RunDirectory, run: &Run, index: u64) -> Result<Captured, Fault> {
+        // An absolute path stays what it is.
+        let mut command = Command::new(directory.path.join(&self.executable));
         command
             .args(&self.arguments)
             .args(&run.args)
-            .current_dir(directory)
+            .current_dir(&directory.path)
             .env_clear()
             .envs(&self.env)
             .envs(run.env.iter().map(|(key, value)| (key, value)));
         let ended = run_program(&mut command, run.stdin.clone(), self.timeout, MAX_CAPTURE)
             .map_err(|err| {
-                Rpc::new(
-                    INFRASTRUCTURE,
-                    format!("cannot run {}: {err}", self.executable.display()),
-                )
+                let reason = format!("cannot run {}: {err}", self.executable.display());
+                // It could start before, so this scenario itself broke its copy of the program.
+                if index > 0 && self.executable.is_relative() {
+                    return Fault::Scenario(reason);
+                }
+                Rpc::new(INFRASTRUCTURE, reason).into()
             })?;
         let ProgramRun::Finished {
             status,
@@ -609,8 +411,8 @@ impl Config {
             }
         }
         Ok(Captured {
-            stdout: stdout.bytes,
-            stderr: stderr.bytes,
+            stdout: directory.outward(stdout.bytes),
+            stderr: directory.outward(stderr.bytes),
             exit_code,
         })
     }
@@ -619,7 +421,7 @@ impl Config {
     fn records(
         &self,
         id: &str,
-        directory: &Path,
+        directory: &RunDirectory,
         captured: &Captured,
         points: &[(String, Vec<String>)],
     ) -> Result<Vec<Json>, Fault> {
@@ -655,10 +457,10 @@ impl Config {
     }
 
     /// The declared output files present in `directory`, in declaration order.
-    fn files(&self, directory: &Path) -> Result<Json, Fault> {
+    fn files(&self, directory: &RunDirectory) -> Result<Json, Fault> {
         let mut entries = Vec::new();
         for (name, path) in &self.output_files {
-            let path = directory.join(path);
+            let path = directory.path.join(path);
             let metadata = match fs::metadata(&path) {
                 Ok(metadata) => metadata,
                 Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
@@ -680,7 +482,7 @@ impl Config {
                 .map_err(|err| Fault::Scenario(format!("output file {name:?}: {err}")))?;
             entries.push((
                 value(Data::String(name.clone())),
-                value(Data::Bytes(content)),
+                value(Data::Bytes(directory.outward(content))),
             ));
         }
         Ok(value(Data::Map(entries)).to_json())
@@ -755,18 +557,6 @@ fn read_step(step: &Json) -> Result<Run, String> {
     Ok(run)
 }
 
-fn run_directory() -> Result<TempDir, Rpc> {
-    tempfile::Builder::new()
-        .prefix("ata-command-")
-        .tempdir()
-        .map_err(|err| {
-            Rpc::new(
-                INFRASTRUCTURE,
-                format!("cannot create a run directory: {err}"),
-            )
-        })
-}
-
 fn value(data: Data) -> Value {
     Value { data, native: None }
 }
@@ -778,6 +568,8 @@ fn bytes(content: Vec<u8>) -> Json {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
+
+    use tempfile::TempDir;
 
     use ata_types::{
         json::{parse_strict, serde_json::json},

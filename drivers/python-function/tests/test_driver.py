@@ -425,10 +425,41 @@ class ProtocolTest(DriverTest):
         params = self.init_params()
         params["slots"]["observations"] = ["result", "x-unknown"]
         cases.append(params)
+        for bad_bindings in (
+            {"extra": {}},
+            {"x-extra": {}},
+            {"original_files": []},
+            {"shared_files": "nope"},
+            {"original_files": {"Bad Name": DRIVER}},
+            {"shared_files": {"Bad Name": DRIVER}},
+            {"original_files": {"src": "relative/path"}},
+            {"shared_files": {"data": "relative/path"}},
+            {"original_files": {"src": ""}},
+            {"shared_files": {"data": ""}},
+            {"original_files": {"src": DRIVER + "\x00bad"}},
+            {"shared_files": {"data": DRIVER + "\x00bad"}},
+            {"ignored_names": {}},
+            {"ignored_names": "__pycache__"},
+            {"ignored_names": ["__pycache__", 1]},
+            {"ignored_names": [None]},
+        ):
+            params = self.init_params()
+            params["bindings"].update(bad_bindings)
+            cases.append(params)
         for params in cases:
             self.assertEqual(self.session.request("initialize", params)["error"]["code"], -32602, params)
         params = self.init_params()
         params["slots"]["observations"] = ["result", "stdout"]
+        params["bindings"]["original_files"] = {"src": DRIVER_DIR}
+        params["bindings"]["shared_files"] = {"data": DRIVER}
+        params["bindings"]["ignored_names"] = ["__pycache__", ".venv"]
+        self.assertIn("result", self.session.request("initialize", params))
+
+    def test_bindings_accept_empty_optional_members(self):
+        params = self.init_params()
+        params["bindings"]["original_files"] = {}
+        params["bindings"]["shared_files"] = {}
+        params["bindings"]["ignored_names"] = []
         self.assertIn("result", self.session.request("initialize", params))
 
     def test_noise_outside_calls_stays_off_the_channel(self):
