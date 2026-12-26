@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    env, fs, iter,
     path::{MAIN_SEPARATOR, Path, PathBuf},
 };
 
@@ -315,6 +315,28 @@ impl Program {
             arguments,
         })
     }
+
+    /// How the program can name its own files in the project in `directory`, longest first.
+    pub(super) fn names(&self, directory: &Path) -> Vec<String> {
+        let mut names = Vec::new();
+        let words = self.arguments.iter().map(Path::new);
+        for word in iter::once(self.executable.as_path()).chain(words) {
+            let path = directory.join(word);
+            let Ok(inner) = path.strip_prefix(directory) else {
+                continue;
+            };
+            if path.is_file()
+                && let Some(name) = path.file_name()
+            {
+                let full = directory.join(inner);
+                let forms = [&path, &full, word, inner, Path::new(name)];
+                names.extend(forms.map(|form| form.to_string_lossy().into_owned()));
+            }
+        }
+        names.sort_unstable_by(|one, other| other.len().cmp(&one.len()).then(one.cmp(other)));
+        names.dedup();
+        names
+    }
 }
 
 /// The path in an argument when it leads out of `directory` to something that exists.
@@ -526,6 +548,12 @@ mod tests {
         let program = resolve("./tool -x").unwrap();
         assert!(program.executable.is_file() && program.executable.is_absolute());
         assert_eq!(program.arguments, ["-x"]);
+        let names = program.names(root.path());
+        let full = root.path().join("tool").to_str().unwrap().to_owned();
+        assert!(
+            names.contains(&full) && names.last().unwrap() == "tool",
+            "{names:?}"
+        );
         assert!(
             resolve("tool")
                 .unwrap_err()

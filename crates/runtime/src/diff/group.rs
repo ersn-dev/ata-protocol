@@ -4,6 +4,9 @@
 //! Two differences look alike when the same streams differ, the programs end the same way, and
 //! the first differing text is the same. When more than [`VARIANTS`] texts have one shape (the
 //! same kinds of characters), the text depends on the input and they become one group.
+//!
+//! In stderr, what repeats the input and the names of the two program files do not count here:
+//! they tell which input or program it was and not which mistake.
 
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
@@ -17,6 +20,9 @@ use super::{End, FileChange, ProgramInput, ProgramOutput};
 const VARIANTS: usize = 3;
 /// How much of a differing text takes part in the grouping.
 const COMPARED: usize = 200;
+/// How much of the input is searched in an error text, and the shortest text that is.
+const REPEATED: usize = 64 << 10;
+const REPEATED_WORD: usize = 3;
 /// How much of a differing line is shown before and after the first difference.
 const BEFORE: usize = 40;
 const AFTER: usize = 120;
@@ -62,6 +68,9 @@ pub struct Group {
     /// Whether the old program did the same when it ran on the example again; `None` when it
     /// did not run again.
     pub stable: Option<bool>,
+    /// Whether stderr would be the same if both program files had the same name, and nothing else
+    /// differs.
+    pub only_names: bool,
     /// What the old program did with the example.
     pub old: ProgramOutput,
     /// What the new program did with the example.
@@ -89,9 +98,77 @@ pub(super) fn differing(
     .collect()
 }
 
+/// The names under which the two programs know their own files, longest first.
+#[derive(Debug, Default, Clone)]
+pub(super) struct Names {
+    pub(super) old: Vec<String>,
+    pub(super) new: Vec<String>,
+}
+
+impl Names {
+    /// What both programs wrote to stderr, with the same name for both program files.
+    fn stderr(&self, old: &ProgramOutput, new: &ProgramOutput) -> (Vec<u8>, Vec<u8>) {
+        (
+            marked(&old.stderr, &self.old, b"<program>"),
+            marked(&new.stderr, &self.new, b"<program>"),
+        )
+    }
+}
+
+/// What a program can repeat of an input in an error text, longest first.
+fn repeated(input: &ProgramInput) -> Vec<&[u8]> {
+    let mut texts: Vec<&[u8]> = input.args.iter().map(|arg| arg.as_bytes()).collect();
+    let values = input.args.iter().filter_map(|arg| arg.split_once('='));
+    texts.extend(values.map(|(_, value)| value.as_bytes()));
+    texts.extend(input.env.values().map(|value| value.as_bytes()));
+    let stdin = &input.stdin[..input.stdin.len().min(REPEATED)];
+    texts.extend(stdin.split(|&byte| byte == b'\n').map(<[u8]>::trim_ascii));
+    let is_part = |byte: &u8| byte.is_ascii_whitespace() || b",;:\"'()[]{}=".contains(byte);
+    texts.extend(stdin.split(is_part));
+    texts.retain(|text| text.len() >= REPEATED_WORD);
+    texts.sort_unstable_by(|one, other| other.len().cmp(&one.len()).then(one.cmp(other)));
+    texts.dedup();
+    texts
+}
+
+/// `text` with `mark` where one of the `words`, longest first, stands as a word of its own.
+fn marked(text: &[u8], words: &[impl AsRef<[u8]>], mark: &[u8]) -> Vec<u8> {
+    let in_word = |byte: Option<&u8>| {
+        byte.is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_' || !byte.is_ascii())
+    };
+    let mut result = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let inside = at > 0 && in_word(text.get(at - 1)) && in_word(text.get(at));
+        let word = words.iter().map(AsRef::as_ref).find(|word| {
+            let end = at + word.len();
+            !inside
+                && text[at..].starts_with(word)
+                && !(in_word(word.last()) && in_word(text.get(end)))
+        });
+        match word {
+            Some(word) => {
+                result.extend_from_slice(mark);
+                at += word.len();
+            }
+            None => {
+                result.push(text[at]);
+                at += 1;
+            }
+        }
+    }
+    result
+}
+
 /// Where a difference belongs: its shape and its texts.
-fn place(differs: &[Stream], old: &ProgramOutput, new: &ProgramOutput) -> (Shape, Texts) {
-    let texts = texts(differs, old, new);
+fn place(
+    differs: &[Stream],
+    old: &ProgramOutput,
+    new: &ProgramOutput,
+    stderr: &(Vec<u8>, Vec<u8>),
+    input: &ProgramInput,
+) -> (Shape, Texts) {
+    let texts = texts(differs, old, new, stderr, input);
     let shape = (
         differs.to_vec(),
         (old.end != new.end).then_some((old.end, new.end)),
@@ -108,11 +185,13 @@ impl Group {
     pub(super) fn holds(
         &self,
         others: &[Self],
+        names: &Names,
+        input: &ProgramInput,
         differs: &[Stream],
         old: &ProgramOutput,
         new: &ProgramOutput,
     ) -> bool {
-        let (shape, texts) = place(differs, old, new);
+        let (shape, texts) = place(differs, old, new, &names.stderr(old, new), input);
         shape == self.shape
             && (self.merged
                 || texts == self.texts
@@ -148,20 +227,32 @@ enum Family {
 
 /// Collects differences while the inputs run. Holds the outputs of one example per group only.
 #[derive(Debug, Default)]
-pub(super) struct Groups(BTreeMap<Shape, Family>);
+pub(super) struct Groups {
+    names: Names,
+    families: BTreeMap<Shape, Family>,
+}
 
 impl Groups {
-    /// Add an input of `size` whose outputs differ in `differs`.
+    pub(super) fn new(names: Names) -> Self {
+        Self {
+            names,
+            families: BTreeMap::new(),
+        }
+    }
+
+    /// Add an input whose outputs differ in `differs`.
     pub(super) fn add(
         &mut self,
         index: usize,
-        size: usize,
+        input: &ProgramInput,
         differs: Vec<Stream>,
         old: ProgramOutput,
         new: ProgramOutput,
     ) {
-        let (shape, texts) = place(&differs, &old, &new);
+        let stderr = self.names.stderr(&old, &new);
+        let (shape, texts) = place(&differs, &old, &new, &stderr, input);
         let group = Group {
+            only_names: differs == [Stream::Stderr] && stderr.0 == stderr.1,
             differs,
             inputs: vec![index],
             example: index,
@@ -169,13 +260,13 @@ impl Groups {
             stable: None,
             old,
             new,
-            example_size: size,
+            example_size: input.size(),
             shape: shape.clone(),
             texts: texts.clone(),
             merged: false,
         };
         let family = self
-            .0
+            .families
             .entry(shape)
             .or_insert_with(|| Family::Separate(BTreeMap::new()));
         match family {
@@ -202,7 +293,7 @@ impl Groups {
     /// first, then in the order their example ran.
     pub(super) fn finish(self, given: usize) -> Vec<Group> {
         let mut groups: Vec<_> = self
-            .0
+            .families
             .into_values()
             .flat_map(|family| match family {
                 Family::Merged(mut group) => {
@@ -222,14 +313,32 @@ impl Groups {
 
 /// The texts that tell this difference from others. When the programs end differently, what
 /// they printed and wrote until then follows from that, so it counts only if stderr says nothing.
-fn texts(differs: &[Stream], old: &ProgramOutput, new: &ProgramOutput) -> Texts {
+fn texts(
+    differs: &[Stream],
+    old: &ProgramOutput,
+    new: &ProgramOutput,
+    stderr: &(Vec<u8>, Vec<u8>),
+    input: &ProgramInput,
+) -> Texts {
     let differ = |stream| differs.contains(&stream);
     let mut texts = Vec::new();
     if differ(Stream::Stderr) {
-        texts.push(first_text(&old.stderr, &new.stderr));
+        let repeated = repeated(input);
+        // Only the start of a very long line.
+        let plain = |line: &[u8]| {
+            let line = &line[..line.len().min(COMPARED * 10)];
+            marked(line, &repeated, b"<input>")
+        };
+        texts.push(if stderr.0.is_empty() || stderr.1.is_empty() {
+            (presence(&stderr.0), presence(&stderr.1))
+        } else {
+            differing_line(&stderr.0, &stderr.1).map_or_else(Default::default, |line| {
+                core(&visible(&plain(line.2)), &visible(&plain(line.3)))
+            })
+        });
         // Many runtimes print the error itself last, below a trace.
-        let last = |output: &ProgramOutput| without_quoted(visible(last_line(&output.stderr)));
-        texts.push(core(&last(old), &last(new)));
+        let last = |stderr: &[u8]| without_quoted(visible(&plain(last_line(stderr))));
+        texts.push(core(&last(&stderr.0), &last(&stderr.1)));
     }
     if differ(Stream::Exit) && differ(Stream::Stderr) {
         return texts;
@@ -562,12 +671,20 @@ mod tests {
         }
     }
 
+    /// An input of this size.
+    fn input(size: usize) -> ProgramInput {
+        ProgramInput {
+            stdin: vec![b'~'; size],
+            ..ProgramInput::default()
+        }
+    }
+
     /// The input indexes and example of each group.
     fn grouped(cases: Vec<(ProgramOutput, ProgramOutput)>) -> Vec<(Vec<usize>, usize)> {
         let mut groups = Groups::default();
         for (index, (old, new)) in cases.into_iter().enumerate() {
-            let size = old.stdout.len();
-            groups.add(index, size, differing(&old, &new, false), old, new);
+            let input = input(old.stdout.len());
+            groups.add(index, &input, differing(&old, &new, false), old, new);
         }
         let groups = groups.finish(usize::MAX);
         groups
@@ -609,10 +726,74 @@ mod tests {
     }
 
     #[test]
+    fn error_texts_that_repeat_the_input_are_one_group() {
+        let mut groups = Groups::default();
+        let inputs = [
+            "apple pie",
+            "7 of 9",
+            "x-ray vision, 3 beams",
+            "a_b",
+            "zebra!?",
+            "Üben",
+        ];
+        for (index, text) in inputs.into_iter().enumerate() {
+            let input = ProgramInput {
+                args: vec!["--word".into(), format!("--at={text}")],
+                stdin: format!("{text}\n").into(),
+                ..ProgramInput::default()
+            };
+            let (old, new) = (
+                crash(&format!("cannot parse {text}\nhelp: see --help\n")),
+                crash(&format!("parse error at {text}\nhelp: see --help\n")),
+            );
+            groups.add(index, &input, vec![Stream::Stderr], old, new);
+        }
+        // Another mistake stays another group.
+        let (old, new) = (crash("no such file\n"), crash("file is missing\n"));
+        groups.add(6, &input(1), vec![Stream::Stderr], old, new);
+        let groups = groups.finish(9);
+        let members: Vec<_> = groups.iter().map(|group| group.inputs.len()).collect();
+        assert_eq!(members, [6, 1]);
+        assert!(!groups[0].only_names);
+    }
+
+    #[test]
+    fn the_names_of_the_program_files_do_not_split_groups() {
+        let names = |names: [&str; 3]| names.map(str::to_owned).to_vec();
+        let mut groups = Groups::new(Names {
+            old: names(["/p/src/old.py", "src/old.py", "old.py"]),
+            new: names(["/p/port/new.py", "port/new.py", "new.py"]),
+        });
+        let trace = |path: &str, name: &str, line: usize, error: &str| {
+            crash(&format!(
+                "  File \"{path}\", line {line}\n{name}: {error}\n"
+            ))
+        };
+        let (old, new) = (("/p/src/old.py", "old.py"), ("/p/port/new.py", "new.py"));
+        for (index, error) in ["bad date", "too old", "empty"].into_iter().enumerate() {
+            let (old, new) = (trace(old.0, old.1, 3, error), trace(new.0, new.1, 3, error));
+            groups.add(index, &input(1), vec![Stream::Stderr], old, new);
+        }
+        // `gold.py` is another file.
+        let (one, other) = (crash("gold.py: bad\n"), crash("silver.py: bad\n"));
+        groups.add(3, &input(1), vec![Stream::Stderr], one, other);
+        let groups = groups.finish(9);
+        assert_eq!(groups[0].inputs, [0, 1, 2]);
+        assert!(groups[0].only_names && !groups[1].only_names);
+        assert_eq!(groups[1].texts[0], ("gold".into(), "silver".into()));
+    }
+
+    #[test]
     fn a_group_names_everything_that_differs() {
         let mut groups = Groups::default();
         let (old, new) = (output("a"), crash("bad\n"));
-        groups.add(0, 1, differing(&old, &new, false), old.clone(), new.clone());
+        groups.add(
+            0,
+            &input(1),
+            differing(&old, &new, false),
+            old.clone(),
+            new.clone(),
+        );
         let groups = groups.finish(1);
         assert_eq!(
             groups[0].differs,
@@ -628,11 +809,24 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            groups.add(index, 1, vec![Stream::Stdout], output(old), output(new));
+            groups.add(
+                index,
+                &input(1),
+                vec![Stream::Stdout],
+                output(old),
+                output(new),
+            );
         }
         let groups = groups.finish(3);
         let holds = |group: usize, old, new| {
-            groups[group].holds(&groups, &[Stream::Stdout], &output(old), &output(new))
+            groups[group].holds(
+                &groups,
+                &Names::default(),
+                &input(1),
+                &[Stream::Stdout],
+                &output(old),
+                &output(new),
+            )
         };
         assert!(holds(0, "None", "null"));
         assert!(!holds(0, "True", "true"));
@@ -644,7 +838,13 @@ mod tests {
     fn groups_with_a_given_input_come_first() {
         let mut groups = Groups::default();
         for (index, text) in ["same", "x", "1", "1"].into_iter().enumerate().skip(1) {
-            groups.add(index, 1, vec![Stream::Stdout], output(text), output("?"));
+            groups.add(
+                index,
+                &input(1),
+                vec![Stream::Stdout],
+                output(text),
+                output("?"),
+            );
         }
         let order: Vec<_> = groups.finish(2).into_iter().map(|g| g.inputs).collect();
         assert_eq!(order, [vec![1], vec![2, 3]]);
