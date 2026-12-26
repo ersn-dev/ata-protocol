@@ -206,6 +206,14 @@ fn point_report(
                 outcome.differences =
                     subtree_diffs(settings, Some(&in_expected), Some(&in_target), &rule_path);
                 outcome.status = if outcome.differences.is_empty() {
+                    if !settings.is_exact() {
+                        outcome.differences = subtree_diffs(
+                            CompareSettings::default(),
+                            Some(&in_expected),
+                            Some(&in_target),
+                            &rule_path,
+                        );
+                    }
                     Status::MeetsRequirement
                 } else {
                     Status::Mismatch
@@ -325,6 +333,14 @@ fn point_report(
                         subtree_diffs(settings, expected.as_ref(), actual.as_ref(), &rule_path);
                     outcome.status = if outcome.differences.is_empty() {
                         outcome.differences = from_baseline();
+                        if outcome.differences.is_empty() && !settings.is_exact() {
+                            outcome.differences = subtree_diffs(
+                                CompareSettings::default(),
+                                expected.as_ref(),
+                                actual.as_ref(),
+                                &rule_path,
+                            );
+                        }
                         Status::MeetsNewExpectation
                     } else {
                         Status::Mismatch

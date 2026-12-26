@@ -64,6 +64,7 @@ impl Kernel {
         ];
         if prior.is_none() && prior_digest.is_some() {
             review.extend(unknown_prior("contract", candidate.to_canonical()));
+            review.extend(self.accepted_without_user(ctx, proposal)?);
             return Ok(review);
         }
         let settings = candidate.compare;
@@ -267,15 +268,17 @@ impl Kernel {
         ];
         if prior.is_none() && prior_digest.is_some() {
             review.extend(unknown_prior("policy", candidate.to_canonical()));
+            review.extend(self.accepted_without_user(ctx, proposal)?);
             return Ok(review);
         }
-        let tool_hidden = ctx
+        let tool = ctx
             .unit(&proposal.unit)
             .ok()
-            .and_then(|unit| self.target.default_policy(&unit.source)?.hidden_count);
+            .and_then(|unit| self.target.default_policy(&unit.source))
+            .unwrap_or_default();
         let old_hidden = prior
             .as_ref()
-            .map_or(tool_hidden.unwrap_or(0), |p| p.hidden_count);
+            .map_or(tool.hidden_count.unwrap_or(0), |p| p.hidden_count);
         review.push(format!(
             "hidden_count: {} -> {}",
             old_hidden, candidate.hidden_count
@@ -288,8 +291,12 @@ impl Kernel {
         }
         let old_sealed = prior.as_ref().and_then(|p| p.sealed);
         if old_sealed != candidate.sealed {
+            let default_drawn = tool
+                .sealed
+                .and_then(|sealed| sealed.batch_size)
+                .unwrap_or(10);
             let fmt_sealed = |s: Option<ata_types::policy::SealedPolicy>| match s {
-                None => "default (up to 10 when available)".to_owned(),
+                None => format!("default (up to {default_drawn} when available)"),
                 Some(p) => format!("batch_size {}", p.batch_size),
             };
             review.push(format!(
@@ -304,8 +311,20 @@ impl Kernel {
                         old.batch_size, new.batch_size
                     ));
                 }
+                (Some(old), None) if old.batch_size > 0 => {
+                    review.push(format!(
+                        "weakened: sealed batch_size requirement ({}) dropped to best-effort default (up to {default_drawn})",
+                        old.batch_size
+                    ));
+                }
                 (None, Some(new)) if new.batch_size == 0 => {
                     review.push("weakened: sealed scenario draw disabled (batch_size 0)".into());
+                }
+                (None, Some(new)) if new.batch_size < default_drawn => {
+                    review.push(format!(
+                        "weakened: sealed batch_size reduced from default (up to {default_drawn}) to {}",
+                        new.batch_size
+                    ));
                 }
                 _ => {}
             }
@@ -330,18 +349,14 @@ impl Kernel {
                 ));
             }
         }
-        let old_ignore: BTreeSet<&str> = prior
-            .as_ref()
-            .and_then(|p| p.copy_scan.as_ref())
-            .into_iter()
-            .flat_map(|c| c.ignore.iter().map(String::as_str))
-            .collect();
-        let new_ignore: BTreeSet<&str> = candidate
-            .copy_scan
-            .as_ref()
-            .into_iter()
-            .flat_map(|c| c.ignore.iter().map(String::as_str))
-            .collect();
+        let old_ignore: BTreeSet<&str> = match prior.as_ref().and_then(|p| p.copy_scan.as_ref()) {
+            Some(scan) => scan.ignore.iter().map(String::as_str).collect(),
+            None => tool.copy_scan_ignore().iter().map(String::as_str).collect(),
+        };
+        let new_ignore: BTreeSet<&str> = match candidate.copy_scan.as_ref() {
+            Some(scan) => scan.ignore.iter().map(String::as_str).collect(),
+            None => tool.copy_scan_ignore().iter().map(String::as_str).collect(),
+        };
         if old_ignore != new_ignore {
             let fmt_ignore = |set: &BTreeSet<&str>| {
                 if set.is_empty() {

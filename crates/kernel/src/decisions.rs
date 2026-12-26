@@ -11,6 +11,7 @@ use ata_types::contract::{CompareSettings, Contract, Rule};
 use ata_types::decisions::{
     AcceptedBy, AcceptedProposal, DecisionMode, Decisions, UndecidedProposal,
 };
+use ata_types::json::canonical_json;
 use ata_types::policy::{
     CheckPolicy, CheckScenarios, GateEnvironment, GatePolicy, ToolCheckerSpec, VerificationMode,
 };
@@ -85,6 +86,12 @@ impl Acceptance {
                         // A relaxed setting may hide that the target misses the expectation.
                         let missed = self.missed_expectation(id, point.target.as_ref());
                         named_first(self.rules.get(id).copied().into_iter().chain(missed))
+                    }
+                    Some(id) if outcome.status == Status::MeetsRequirement => {
+                        // A baseline-free requirement has differences only when a relaxed setting
+                        // hides that the target misses its expectation.
+                        self.missed_expectation(id, point.target.as_ref())
+                            .or_else(|| named_first(self.relaxed_for(&outcome.differences)))
                     }
                     Some(id) if outcome.status != Status::Match => self.rules.get(id).copied(),
                     // Equal under the contract's settings: a relaxed one hides the difference.
@@ -172,7 +179,9 @@ impl Kernel {
     ) -> Result<ProposeResponse, ApiError> {
         let mode = ctx.history.mode;
         let rejected_before = ctx.ledger.last_rejected(&proposal.unit).map(str::to_owned);
-        let decision = if ctx.ledger.accepts(mode, &proposal) {
+        let blocked_by_rerecord =
+            proposal.action == Action::RemoveInputs && has_approved_rerecord(ctx, &proposal.unit)?;
+        let decision = if !blocked_by_rerecord && ctx.ledger.accepts(mode, &proposal) {
             Some(self.approve(ctx, &proposal, Some(mode))?)
         } else {
             None
@@ -206,11 +215,16 @@ impl Kernel {
         for proposal in &candidates {
             let fits = match (proposal.action, &proposal.scenario_ids) {
                 (Action::RemoveInputs, Some(ids)) => {
-                    ActiveInputs::of(&mut inputs, ctx, &proposal.unit)?.remove(ids)
+                    let active = ActiveInputs::of(&mut inputs, ctx, &proposal.unit)?;
+                    !active.has_rerecord && active.remove(ids)
                 }
                 (Action::ReRecord, _) => {
-                    !ActiveInputs::of(&mut inputs, ctx, &proposal.unit)?.changed
-                        && !ctx.ledger.is_superseded(proposal, &candidates)
+                    let active = ActiveInputs::of(&mut inputs, ctx, &proposal.unit)?;
+                    let fits = !active.changed && !ctx.ledger.is_superseded(proposal, &candidates);
+                    if fits {
+                        active.has_rerecord = true;
+                    }
+                    fits
                 }
                 _ => !ctx.ledger.is_superseded(proposal, &candidates),
             };
@@ -245,12 +259,20 @@ impl Kernel {
 
     /// The contract that the tool's defaults stand for.
     fn tool_contract(&self, unit: &DiscoveredUnit) -> Contract {
+        self.tool_contract_for(&unit.id, Some(&unit.source))
+    }
+
+    /// The contract that the tool's defaults stand for, or the implicit exact contract when the
+    /// unit is no longer discovered.
+    fn tool_contract_for(&self, unit_id: &str, source: Option<&str>) -> Contract {
         Contract::implicit_with_rules(
-            &unit.id,
-            self.target
-                .default_compare(&unit.source)
+            unit_id,
+            source
+                .and_then(|s| self.target.default_compare(s))
                 .unwrap_or_default(),
-            self.target.default_may_differ(&unit.source),
+            source
+                .map(|s| self.target.default_may_differ(s))
+                .unwrap_or_default(),
         )
     }
 
@@ -420,36 +442,254 @@ impl Kernel {
         Ok((old, readable(ctx.policy_object(staged_object(proposal)))?))
     }
 
-    /// What was accepted under a mode since the user last approved the unit's contract or
-    /// policy; an approval of `proposal` makes it the user's, so the review shows it.
+    /// What is still in force in `proposal` that was accepted under a mode since the user last
+    /// approved the unit's contract or policy; an approval of `proposal` makes it the user's, so
+    /// the review shows it.
     pub(crate) fn accepted_without_user(
         &self,
         ctx: &Context,
         proposal: &Proposal,
     ) -> Result<Vec<String>, ApiError> {
-        let unit = ctx.unit(&proposal.unit)?;
-        let mut lines = Vec::new();
-        for entry in ctx.ledger.accepted(&unit.id) {
-            if entry.proposal.action != proposal.action {
+        let source = ctx.unit(&proposal.unit).ok().map(|unit| unit.source);
+        match proposal.action {
+            Action::SetContract => {
+                self.accepted_contract_without_user(ctx, proposal, source.as_deref())
+            }
+            Action::SetPolicy => {
+                self.accepted_policy_without_user(ctx, proposal, source.as_deref())
+            }
+            Action::ReRecord | Action::RemoveInputs => Ok(Vec::new()),
+        }
+    }
+
+    fn accepted_contract_without_user(
+        &self,
+        ctx: &Context,
+        proposal: &Proposal,
+        source: Option<&str>,
+    ) -> Result<Vec<String>, ApiError> {
+        let mut in_force = Some(self.tool_contract_for(&proposal.unit, source));
+        let mut rule_origin: BTreeMap<String, (AcceptedBy, String, &'static str)> = BTreeMap::new();
+        let mut setting_origin: [Option<(AcceptedBy, String)>; 3] = [None, None, None];
+        let mut req_origin: BTreeMap<String, (AcceptedBy, String)> = BTreeMap::new();
+        let mut lost_notes: Vec<String> = Vec::new();
+        for entry in ctx.ledger.accepted(&proposal.unit) {
+            if entry.proposal.id == proposal.id {
+                break;
+            }
+            if entry.proposal.action != Action::SetContract {
                 continue;
             }
-            let mode = match entry.by {
-                AcceptedBy::Auto => "auto",
-                AcceptedBy::Skip => "skip",
-                AcceptedBy::User | AcceptedBy::Tool => {
-                    lines.clear();
-                    continue;
-                }
+            let next = readable(ctx.contract_object(staged_object(entry.proposal)))?;
+            if entry.by == AcceptedBy::User {
+                rule_origin.clear();
+                setting_origin = [None, None, None];
+                req_origin.clear();
+                lost_notes.clear();
+                in_force = next;
+                continue;
+            }
+            let Some(mode) = mode_str(entry.by) else {
+                continue;
             };
-            for change in self
-                .proposed_changes(ctx, &unit, entry.proposal, true)?
-                .unwrap_or_default()
-            {
-                lines.push(format!(
-                    "accepted under {mode} in {}: {change}",
+            let Some(new) = next else {
+                rule_origin.clear();
+                setting_origin = [None, None, None];
+                req_origin.clear();
+                lost_notes.push(format!(
+                    "accepted under {mode} in {}: {UNREADABLE}",
                     entry.proposal.id
                 ));
+                in_force = None;
+                continue;
+            };
+            let mut next_rules = BTreeMap::new();
+            for rule in &new.rules {
+                let old_rule = in_force
+                    .as_ref()
+                    .and_then(|old| old.rules.iter().find(|r| r.id == rule.id));
+                match old_rule {
+                    Some(old) if same_rule(old, rule) => {
+                        if let Some(origin) = rule_origin.get(&rule.id) {
+                            next_rules.insert(rule.id.clone(), origin.clone());
+                        }
+                    }
+                    Some(_) => {
+                        next_rules.insert(
+                            rule.id.clone(),
+                            (entry.by, entry.proposal.id.clone(), "changed rule"),
+                        );
+                    }
+                    None => {
+                        next_rules.insert(
+                            rule.id.clone(),
+                            (entry.by, entry.proposal.id.clone(), "added rule"),
+                        );
+                    }
+                }
             }
+            rule_origin = next_rules;
+            let old_relaxed = in_force
+                .as_ref()
+                .map_or([false; 3], |old| relaxed(old.compare));
+            for (index, is_relaxed) in relaxed(new.compare).into_iter().enumerate() {
+                if is_relaxed {
+                    if setting_origin[index].is_none() && !old_relaxed[index] {
+                        setting_origin[index] = Some((entry.by, entry.proposal.id.clone()));
+                    }
+                } else {
+                    setting_origin[index] = None;
+                }
+            }
+            let mut next_reqs = BTreeMap::new();
+            for scenario in &new.scenarios {
+                let existed = in_force.as_ref().is_some_and(|old| {
+                    old.scenarios
+                        .iter()
+                        .any(|s| s.scenario_id == scenario.scenario_id)
+                });
+                if existed {
+                    if let Some(origin) = req_origin.get(&scenario.scenario_id) {
+                        next_reqs.insert(scenario.scenario_id.clone(), origin.clone());
+                    }
+                } else {
+                    next_reqs.insert(
+                        scenario.scenario_id.clone(),
+                        (entry.by, entry.proposal.id.clone()),
+                    );
+                }
+            }
+            req_origin = next_reqs;
+            in_force = Some(new);
+        }
+
+        let candidate = readable(ctx.contract_object(staged_object(proposal)))?;
+        let mut lines = lost_notes;
+        let Some(effective) = candidate.as_ref().or(in_force.as_ref()) else {
+            return Ok(lines);
+        };
+        let names = [
+            "map key order is",
+            "error messages are",
+            "native error names are",
+        ];
+        for (index, is_relaxed) in relaxed(effective.compare).into_iter().enumerate() {
+            if is_relaxed
+                && let Some((by, pid)) = &setting_origin[index]
+                && let Some(mode) = mode_str(*by)
+            {
+                lines.push(format!(
+                    "accepted under {mode} in {pid}: relaxed: {} no longer compared",
+                    names[index]
+                ));
+            }
+        }
+        for rule in &effective.rules {
+            // Skip rules being replaced/modified by this proposal itself; the diff already shows them.
+            if candidate.is_some()
+                && let Some(active) = &in_force
+                && !active
+                    .rules
+                    .iter()
+                    .any(|old| old.id == rule.id && same_rule(old, rule))
+            {
+                continue;
+            }
+            if let Some((by, pid, verb)) = rule_origin.get(&rule.id)
+                && let Some(mode) = mode_str(*by)
+            {
+                let scenario = match &rule.scenario {
+                    Some(id) => format!("input {id}"),
+                    None => "every input".into(),
+                };
+                let expecting = rule.expected_json.as_ref().map_or_else(String::new, |e| {
+                    format!(
+                        " expecting {}",
+                        canonical_json(e).expect("expectations are canonicalizable")
+                    )
+                });
+                lines.push(format!(
+                    "accepted under {mode} in {pid}: {verb} {:?}: {} {} in {scenario}{expecting}",
+                    rule.id,
+                    rule.category.as_str(),
+                    rule.path.render(),
+                ));
+            }
+        }
+        for scenario in &effective.scenarios {
+            if let Some((by, pid)) = req_origin.get(&scenario.scenario_id)
+                && let Some(mode) = mode_str(*by)
+            {
+                lines.push(format!(
+                    "accepted under {mode} in {pid}: new requirement: input {}, whose result on the original is not recorded",
+                    scenario.scenario_id
+                ));
+            }
+        }
+        Ok(lines)
+    }
+
+    fn accepted_policy_without_user(
+        &self,
+        ctx: &Context,
+        proposal: &Proposal,
+        source: Option<&str>,
+    ) -> Result<Vec<String>, ApiError> {
+        let mut last_user = Some(GatePolicy::implicit(&proposal.unit));
+        let mut in_force = last_user.clone();
+        let mut mode_proposals: Vec<(AcceptedBy, String)> = Vec::new();
+        let mut lost_notes: Vec<String> = Vec::new();
+        for entry in ctx.ledger.accepted(&proposal.unit) {
+            if entry.proposal.id == proposal.id {
+                break;
+            }
+            if entry.proposal.action != Action::SetPolicy {
+                continue;
+            }
+            let next = readable(ctx.policy_object(staged_object(entry.proposal)))?;
+            if entry.by == AcceptedBy::User {
+                last_user = next.clone();
+                in_force = next;
+                mode_proposals.clear();
+                lost_notes.clear();
+                continue;
+            }
+            if let Some(mode) = mode_str(entry.by) {
+                mode_proposals.push((entry.by, entry.proposal.id.clone()));
+                if next.is_none() {
+                    lost_notes.push(format!(
+                        "accepted under {mode} in {}: {UNREADABLE}",
+                        entry.proposal.id
+                    ));
+                }
+                in_force = next;
+            }
+        }
+        let Some((last_by, last_pid)) = mode_proposals.last() else {
+            return Ok(Vec::new());
+        };
+        let mode = mode_str(*last_by).expect("mode_proposals only holds mode acceptances");
+        let candidate = readable(ctx.policy_object(staged_object(proposal)))?;
+        let effective = candidate.as_ref().or(in_force.as_ref());
+        let mut lines = lost_notes;
+        match (&last_user, &in_force, effective) {
+            (Some(user), Some(active), Some(cand)) => {
+                let from_user_to_active = self.policy_changes_for(source, user, active);
+                let from_user_to_cand = self.policy_changes_for(source, user, cand);
+                let cand_keys: BTreeSet<String> = from_user_to_cand
+                    .iter()
+                    .map(|line| policy_change_key(line))
+                    .collect();
+                for change in from_user_to_active {
+                    if cand_keys.contains(&policy_change_key(&change)) {
+                        lines.push(format!("accepted under {mode} in {last_pid}: {change}"));
+                    }
+                }
+            }
+            _ if lines.is_empty() => {
+                lines.push(format!("accepted under {mode} in {last_pid}: {UNREADABLE}"));
+            }
+            _ => {}
         }
         Ok(lines)
     }
@@ -461,7 +701,18 @@ impl Kernel {
         old: &GatePolicy,
         new: &GatePolicy,
     ) -> Vec<String> {
-        let tool = self.target.default_policy(&unit.source).unwrap_or_default();
+        self.policy_changes_for(Some(&unit.source), old, new)
+    }
+
+    fn policy_changes_for(
+        &self,
+        source: Option<&str>,
+        old: &GatePolicy,
+        new: &GatePolicy,
+    ) -> Vec<String> {
+        let tool = source
+            .and_then(|s| self.target.default_policy(s))
+            .unwrap_or_default();
         let mut changes = Vec::new();
         let mut change = |weaker: bool, name: &str, old: String, new: String| {
             if old != new {
@@ -530,6 +781,8 @@ struct ActiveInputs {
     set: Option<BaselineSet>,
     /// Whether a removal has replaced the baseline that is active now.
     changed: bool,
+    /// Whether an approved or already-selected `re-record` awaits publication on this unit.
+    has_rerecord: bool,
 }
 
 impl ActiveInputs {
@@ -553,6 +806,7 @@ impl ActiveInputs {
         let mut inputs = Self {
             set,
             changed: false,
+            has_rerecord: has_approved_rerecord(ctx, unit)?,
         };
         let approved = ctx.ledger.approved(unit, Action::RemoveInputs).next();
         if let Some(ids) = approved.and_then(|approved| approved.scenario_ids.as_ref())
@@ -575,6 +829,43 @@ impl ActiveInputs {
         self.changed = true;
         true
     }
+}
+
+/// Whether the unit already has a current approved `re-record` whose candidate can be read.
+fn has_approved_rerecord(ctx: &Context, unit: &str) -> Result<bool, ApiError> {
+    for approved in ctx.ledger.approved(unit, Action::ReRecord) {
+        if readable(ctx.baseline_set(staged_object(approved)))?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn mode_str(by: AcceptedBy) -> Option<&'static str> {
+    match by {
+        AcceptedBy::Auto => Some("auto"),
+        AcceptedBy::Skip => Some("skip"),
+        AcceptedBy::User | AcceptedBy::Tool => None,
+    }
+}
+
+/// Identifies which policy field or check a `policy_changes` line describes.
+fn policy_change_key(line: &str) -> String {
+    let rest = line.strip_prefix("weakened: ").unwrap_or(line);
+    for field in [
+        "hidden_count",
+        "sealed.batch_size",
+        "environment",
+        "copy_scan.ignore",
+    ] {
+        if rest.starts_with(field) {
+            return field.to_owned();
+        }
+    }
+    if let Some((_, after)) = rest.split_once(" check ") {
+        return format!("check {after}");
+    }
+    rest.to_owned()
 }
 
 /// How a line about a policy starts.

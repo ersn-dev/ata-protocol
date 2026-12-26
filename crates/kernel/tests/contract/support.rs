@@ -9,7 +9,7 @@ use ata_kernel::Kernel;
 use ata_kernel::compare::BuiltinComparator;
 use ata_types::api::*;
 use ata_types::json::serde_json::{self, Value as Json, json};
-use ata_types::policy::{POLICY_SCHEMA, ToolCheckerSpec};
+use ata_types::policy::{POLICY_SCHEMA, ToolCheckerSpec, ToolPolicyDefaults};
 use ata_types::scenario::{
     ExecutionReply, Failure, Observation, PointObservation, ProducerIdentity, ProvenanceRecord,
     Scenario,
@@ -140,6 +140,7 @@ impl OriginalSide for Original {
 struct Target {
     revision: Rc<RefCell<String>>,
     checkers: Rc<RefCell<Vec<ToolCheckerSpec>>>,
+    default_policy: Rc<RefCell<Option<ToolPolicyDefaults>>>,
     observations: Rc<RefCell<Vec<String>>>,
     outputs: Outputs,
     runs: Runs,
@@ -172,6 +173,10 @@ impl TargetSide for Target {
 
     fn default_checkers(&self) -> Result<Vec<ToolCheckerSpec>, SideError> {
         Ok(self.checkers.borrow().clone())
+    }
+
+    fn default_policy(&self, _source: &str) -> Option<ToolPolicyDefaults> {
+        self.default_policy.borrow().clone()
     }
 
     fn prepare(&mut self, _unit: String) -> Result<String, SideError> {
@@ -249,6 +254,8 @@ pub(crate) struct Calc {
     pub(crate) prerequisites: Rc<RefCell<BTreeMap<String, PrerequisiteResult>>>,
     /// Checks that the tool runs by default.
     pub(crate) checkers: Rc<RefCell<Vec<ToolCheckerSpec>>>,
+    /// Policy defaults that the tool declares.
+    pub(crate) default_policy: Rc<RefCell<Option<ToolPolicyDefaults>>>,
     /// Units the next discovery returns.
     pub(crate) units: Rc<RefCell<Vec<String>>>,
     pub(crate) original_runs: Runs,
@@ -271,6 +278,7 @@ impl Calc {
             observations: Rc::new(RefCell::new(vec!["result".into()])),
             prerequisites: Rc::default(),
             checkers: Rc::default(),
+            default_policy: Rc::default(),
             units: Rc::new(RefCell::new(vec![UNIT.into()])),
             original_runs: Runs::default(),
             target_runs: Runs::default(),
@@ -334,6 +342,7 @@ impl Calc {
             Box::new(Target {
                 revision: Rc::clone(&self.target_rev),
                 checkers: Rc::clone(&self.checkers),
+                default_policy: Rc::clone(&self.default_policy),
                 observations: Rc::clone(&self.observations),
                 outputs: Rc::clone(&self.target_out),
                 runs: Rc::clone(&self.target_runs),
