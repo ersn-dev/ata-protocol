@@ -170,10 +170,14 @@ Step: {\"action\": \"run\", \"input\": {\"$map\": [[\"args\", [\"-v\"]],
 holding copies of `run_files` (or empty when omitted); the driver makes the copy
 once and puts back everything a scenario changed before the next scenario runs.
 When `run_files` is set, the run directory's absolute path (including its
-resolved form) is replaced with `/run-directory` in `stdout`, `stderr`, and
-`files`. Observations: `stdout`, `stderr` ($bytes), `exit_code` (int) and
-`files` (output path -> $bytes). Each scenario of a batch, or each step of a
-sequence, must finish within 30 seconds.";
+resolved form) is replaced with `/run-directory` in `stdout`, `stderr`,
+`files`, and `changed_files`. Observations: `stdout`, `stderr` ($bytes),
+`exit_code` (int), `files` (output path -> $bytes) and `changed_files`: every
+path that differs from the start of the scenario -> $bytes, null when it is gone,
+{\"$map\": [[\"link\", text]]} or {\"$map\": [[\"folder\", true]]} for an empty
+folder; without `.git`, `.ata`, and `ignored_names`, and at most 4 MiB in all.
+Each scenario of a batch, or each step of a sequence, must finish within 30
+seconds.";
 
 pub(crate) const DRIVER_HTTP_SEQUENCE_HELP: &str = "\
 Manifest usage: \"command\": [\"ata\", \"driver\", \"http-sequence\"], \"execution\"

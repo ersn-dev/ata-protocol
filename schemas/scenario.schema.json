@@ -69,7 +69,7 @@
           "uniqueItems": true,
           "items": {
             "anyOf": [
-              {"enum": ["result", "args_after", "stdout", "stderr", "exit_code", "files"]},
+              {"enum": ["result", "args_after", "stdout", "stderr", "exit_code", "files", "changed_files"]},
               {"$ref": "#/$defs/extensionName"}
             ]
           }
@@ -145,7 +145,8 @@
         "stdout": {"$ref": "#/$defs/value"},
         "stderr": {"$ref": "#/$defs/value"},
         "exit_code": {"$ref": "#/$defs/value"},
-        "files": {"$ref": "#/$defs/value"}
+        "files": {"$ref": "#/$defs/value"},
+        "changed_files": {"$ref": "#/$defs/value"}
       },
       "patternProperties": {"^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {"$ref": "#/$defs/value"}},
       "additionalProperties": false

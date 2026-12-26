@@ -14,19 +14,22 @@ use ata_drivers::builtin::command::serve;
 use ata_types::{
     json::{
         parse_strict,
-        serde_json::{Value as Json, json},
+        serde_json::{Map, Value as Json, json},
     },
     scenario::Scenario,
     value::{Data, Value},
 };
 use tempfile::TempDir;
 
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt as _;
+
 const BATCH: &str = "ata-driver-batch/0";
 const SEQUENCE: &str = "ata-driver-sequence/0";
 
 /// Does what its first argument says in the folder it runs in.
 const PROGRAM: &str = r#"#!/usr/bin/env python3
-import os, sys, time
+import json, os, shutil, sys, time
 action, *args = sys.argv[1:]
 if action == "tree":
     # Everything that a program can see, in the order in which the system lists it.
@@ -59,6 +62,26 @@ elif action == "break":
     elif args[0] == "text":
         # Nobody may run a new file.
         open("tool.py", "w").write("text")
+elif action == "act":
+    # The actions of the conformance vectors.
+    for act in json.loads(args[0]):
+        if "remove" in act:
+            path = act["remove"]
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            continue
+        path = act.get("write") or act.get("link") or act["folder"]
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        if "write" in act:
+            open(path, "wb").write(act["text"].encode())
+        elif "link" in act:
+            os.symlink(act["to"], path)
+        else:
+            os.mkdir(path)
+elif action == "python":
+    exec(args[0])
 elif action == "fail":
     sys.path.insert(0, os.path.join(os.getcwd(), "data"))
     import broken
@@ -595,6 +618,210 @@ fn a_program_that_breaks_itself_fails_only_its_scenario() {
     let initialize = project.initialize(BATCH, slots);
     let replies = talk(&[("initialize", initialize), ("execute", execute)]);
     assert_eq!(replies[1]["error"]["code"], -32001, "{}", replies[1]);
+}
+
+/// A scenario whose changed files are seen after every step.
+fn watched(steps: &[&[&str]]) -> Scenario {
+    let points: Map<String, Json> = (0..steps.len())
+        .map(|step| {
+            let point = json!({"after_step": step, "components": ["exit_code", "changed_files"]});
+            (format!("after-{step}"), point)
+        })
+        .collect();
+    let steps: Vec<_> = steps.iter().map(|args| run(args)).collect();
+    Scenario::from_body(json!({"steps": steps, "points": points})).unwrap()
+}
+
+/// The changed files after every step of a scenario whose programs did not fail.
+fn changes(reply: &Json, scenario: &Scenario) -> Vec<Json> {
+    let records = reply["observations"].as_array().unwrap().iter();
+    let records = records.filter(|record| record["scenario_id"] == scenario.scenario_id.as_str());
+    let seen: Vec<_> = records
+        .map(|record| {
+            assert_eq!(record["observation"]["exit_code"], 0, "{reply}");
+            record["observation"]["changed_files"].clone()
+        })
+        .collect();
+    assert!(!seen.is_empty(), "{reply}");
+    seen
+}
+
+#[test]
+fn changed_files_match_the_conformance_vectors() {
+    let vectors = include_str!("../../../../conformance/command/cases.json");
+    let vectors = parse_strict(vectors).unwrap();
+    for case in vectors["changes"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        // Only some Windows accounts may make links.
+        if cfg!(windows) && case.to_string().contains("\"link\"") {
+            continue;
+        }
+        let project = Project::new();
+        let (mut run_files, mut shared) = (Map::new(), Map::new());
+        for (path, node) in case["start"].as_object().unwrap() {
+            let bound = path.split('/').next().unwrap();
+            let there = project.path("start").join(path);
+            if node.get("folder").is_some() {
+                fs::create_dir_all(there).unwrap();
+            } else {
+                fs::create_dir_all(there.parent().unwrap()).unwrap();
+                match node["link"].as_str() {
+                    #[cfg(unix)]
+                    Some(link) => std::os::unix::fs::symlink(link, there).unwrap(),
+                    _ => fs::write(there, node["text"].as_str().unwrap()).unwrap(),
+                }
+            }
+            if !run_files.contains_key(bound) {
+                let key = format!("start-{}", shared.len());
+                shared.insert(key.clone(), json!(project.text(&format!("start/{bound}"))));
+                run_files.insert(bound.to_owned(), json!({"shared_file": key}));
+            }
+        }
+        let actions = case["steps"].as_array().unwrap().iter();
+        let actions: Vec<_> = actions.map(Json::to_string).collect();
+        let steps: Vec<_> = actions.iter().map(|step| ["act", step]).collect();
+        let steps: Vec<_> = steps.iter().map(|step| &step[..]).collect();
+        let scenario = watched(&steps);
+        // The last one starts with a copy that was put back.
+        let other = watched(&[&["act", "[]"]]);
+        let slots = json!({
+            "program": ["python3", "-c", PROGRAM],
+            "run_files": run_files,
+        });
+        let mut params = project.initialize(BATCH, slots);
+        params["bindings"]["shared_files"] = Json::Object(shared);
+        params["bindings"]["ignored_names"] = case["ignored_names"].clone();
+        let scenarios = json!({"scenarios": [scenario.to_json(), other.to_json()]});
+        let replies = talk(&[("initialize", params), ("execute", scenarios)]);
+        let reply = &replies[1]["result"];
+        let expected = case["changed_files"].as_array().unwrap();
+        assert_eq!(&changes(reply, &scenario), expected, "{name}");
+        assert_eq!(changes(reply, &other), [json!({"$map": []})], "{name}");
+    }
+}
+
+#[test]
+fn changed_files_are_seen_without_run_files_and_in_a_sequence() {
+    let project = Project::new();
+    let steps: &[&[&str]] = &[
+        &["act", r#"[{"write": "out/a.txt", "text": "a"}]"#],
+        &["act", r#"[{"remove": "out/a.txt"}]"#],
+    ];
+    let expected = [
+        json!({"$map": [["out/a.txt", {"$bytes": "YQ=="}]]}),
+        json!({"$map": [["out", {"$map": [["folder", true]]}]]}),
+    ];
+    let scenario = watched(steps);
+    let mut params = project.initialize(BATCH, json!({"program": ["python3", "-c", PROGRAM]}));
+    params["slots"].as_object_mut().unwrap().remove("run_files");
+    let execute = json!({"scenarios": [scenario.to_json()]});
+    let replies = talk(&[("initialize", params), ("execute", execute)]);
+    assert_eq!(changes(&replies[1]["result"], &scenario), expected);
+
+    let id = &scenario.scenario_id;
+    let step = |index: usize| {
+        let points = json!({"seen": ["changed_files"]});
+        let step = run(steps[index]);
+        let params = json!({"scenario_id": id, "index": index, "step": step, "points": points});
+        ("step", params)
+    };
+    let replies = talk(&[
+        ("initialize", project.initialize(SEQUENCE, json!({}))),
+        ("begin", json!({"scenario_id": id, "step_count": 2})),
+        step(0),
+        step(1),
+    ]);
+    let seen = |index: usize| {
+        let observations = &replies[index]["result"]["observations"];
+        observations[0]["observation"]["changed_files"].clone()
+    };
+    assert_eq!([seen(2), seen(3)], expected);
+}
+
+#[test]
+fn changes_of_time_or_beside_the_run_directory_do_not_count() {
+    let project = Project::new();
+    let before = project.state();
+    let touched = watched(&[&[
+        "python",
+        "os.utime('data/a.txt', (0, 0)); os.chmod('data/b.txt', 0o600); open('../beside', 'w')",
+    ]]);
+    let reply = project.execute(json!({}), std::slice::from_ref(&touched));
+    assert_eq!(changes(&reply, &touched), [json!({"$map": []})]);
+    assert_eq!(project.state(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_can_remove_the_directory_it_runs_in() {
+    let project = Project::new();
+    let remove = watched(&[&["python", "shutil.rmtree(os.getcwd())"]]);
+    let run_files = json!({"run_files": {"tool.py": {"original_file": "tool"}}});
+    let reply = project.execute(run_files, std::slice::from_ref(&remove));
+    let gone = json!({"$map": [["tool.py", null]]});
+    assert_eq!(changes(&reply, &remove), [gone]);
+
+    let mut params = project.initialize(BATCH, json!({"program": ["python3", "-c", PROGRAM]}));
+    params["slots"].as_object_mut().unwrap().remove("run_files");
+    let execute = json!({"scenarios": [remove.to_json()]});
+    let replies = talk(&[("initialize", params), ("execute", execute)]);
+    let seen = changes(&replies[1]["result"], &remove);
+    assert_eq!(seen, [json!({"$map": []})]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_path_of_the_run_directory_is_not_shown_in_changed_files() {
+    let project = Project::new();
+    let place = watched(&[&[
+        "python",
+        "here = os.getcwd(); open('where', 'w').write(here + '/x'); os.symlink(here + '/data', 'link')",
+    ]]);
+    let reply = project.execute(json!({}), std::slice::from_ref(&place));
+    let expected = json!({"$map": [
+        ["link", {"$map": [["link", "/run-directory/data"]]}],
+        ["where", {"$bytes": "L3J1bi1kaXJlY3RvcnkveA=="}],
+    ]});
+    assert_eq!(changes(&reply, &place), [expected]);
+}
+
+#[test]
+fn changes_that_cannot_be_reported_fail_only_their_scenario() {
+    let project = Project::new();
+    let mut cases = vec![(
+        "[open(name, 'wb').write(b'x' * (5 << 19)) for name in 'ab']",
+        "too large",
+    )];
+    if cfg!(unix) {
+        cases.push(("os.mkfifo('pipe')", "neither a file, a folder nor a link"));
+        cases.push(("os.symlink(b'\\xff', 'link')", "is not UTF-8"));
+    }
+    // Other systems refuse such a name.
+    if cfg!(target_os = "linux") {
+        cases.push(("open(b'\\xff', 'w')", "is not UTF-8"));
+    }
+    // Nothing is locked for the superuser.
+    #[cfg(unix)]
+    if fs::metadata(project.path("tool.py")).unwrap().uid() != 0 {
+        cases.push(("os.chmod('data', 0)", "data: "));
+        cases.push(("os.chmod('data', 0o400)", "data: "));
+        cases.push(("os.mkdir('new'); os.chmod('new', 0)", "new: "));
+        cases.push(("open('new', 'w'); os.chmod('new', 0)", "new: "));
+        cases.push(("os.chmod('.', 0o400)", ".: "));
+    }
+    let after = watched(&[&["act", "[]"]]);
+    let failing = cases.iter().map(|(code, _)| watched(&[&["python", code]]));
+    let mut scenarios: Vec<_> = failing.collect();
+    scenarios.push(after.clone());
+    let reply = project.execute(json!({}), &scenarios);
+    assert_eq!(changes(&reply, &after), [json!({"$map": []})]);
+    let failures = reply["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), cases.len(), "{reply}");
+    for (failure, (code, detail)) in failures.iter().zip(&cases) {
+        let reason = failure["reason"].as_str().unwrap();
+        assert!(reason.starts_with("changed files: "), "{code}: {reason}");
+        assert!(reason.contains(detail), "{code}: {reason}");
+    }
 }
 
 /// The driver as a process of its own: this test binary, which runs only the test below. Its
