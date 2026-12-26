@@ -88,12 +88,12 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 
 ### 2.3 Observation Components & `result`
 
-- **Standard component names:** `result`, `args_after`, `stdout`, `stderr`, `exit_code`, `files`. Additional components use `x-<name>` (`^x-[a-z0-9][a-z0-9._-]*$`).
+- **Standard component names:** `result`, `args_after`, `stdout`, `stderr`, `exit_code`, `files`, `changed_files`. Additional components use `x-<name>` (`^x-[a-z0-9][a-z0-9._-]*$`).
 - All components hold canonical values **except** `result`, which is an object holding **exactly one** of:
   - `ok`: a canonical value, or
   - `error`: an object with required `kind` (`"error"` by default, or `x-<name>` when configured by a tool or profile for semantic/trap distinctions) and optional string `message` and `native` fields (`absent` is distinct from empty `""`). `native` holds the readable runtime error type or class name; whether `native` and `message` are compared is controlled by the migration contract (§4.1).
 - `args_after` records post-step argument state; `stdout` records program output (never driver transport output).
-- `stderr` records the program's diagnostic output as `$bytes`, `exit_code` its process exit status as an `int`, and `files` the declared output files it left as a `$map` from each declared relative path (a string) to the file's `$bytes`. Their capture rules are defined by the command observation profile (§2.7).
+- `stderr` records the program's diagnostic output as `$bytes`, `exit_code` its process exit status as an `int`, and `files` the declared output files it left as a `$map` from each declared relative path (a string) to the file's `$bytes`. `changed_files` holds everything the program added, changed or deleted in its run directory. Their capture rules are defined by the command observation profile (§2.7).
 - An empty capture (such as `""` or `[]`) is a valid value; a missing capture is not. A program error can be observed as `result.error`, whereas a capture or execution infrastructure failure is not a program result.
 
 ### 2.4 Scenario Identity & Producer Provenance
@@ -142,7 +142,7 @@ A command driver runs a program once per step and observes it from outside the p
 - **Scenario body:** One or more steps, each with `action: "run"` and a required `input` holding an ADR-015 `$map` with string keys: required `"args"` (a list of strings), optional `"stdin"` (`$bytes`, empty when omitted), optional `"env"` (a `$map` from variable names to string values), and no other keys. Points may follow any step. The program and run directory are driver configuration, so scenario inputs carry no host paths.
 - **Program:** The driver launches the configured program directly, without a shell, with the step's `args` appended to the configured argument vector. It writes `stdin` to the program and closes it.
 - **Run directory:** Each scenario starts in a working directory that holds exactly what `run_files` names, and nothing when it is omitted. The programs work on copies: the driver never hands them, or links to, the bound files themselves. The scenario's steps share the directory, so a file one step writes is visible to later steps; nothing carries over between scenarios. A driver may use one copy for several scenarios when it first puts back everything a scenario changed, times and permissions of files included.
-- **Path of the run directory:** It differs from run to run, and programs print it, for example in error traces. When `run_files` is set, the driver therefore replaces its absolute path in `stdout`, `stderr` and the content of `files` with `/run-directory`, also where the path is written as the system resolves it. Apart from that, the bytes stay as the program wrote them.
+- **Path of the run directory:** It differs from run to run, and programs print it, for example in error traces. When `run_files` is set, the driver therefore replaces its absolute path in `stdout`, `stderr`, the content of `files` and `changed_files`, and the text of links in `changed_files` with `/run-directory`, also where the path is written as the system resolves it. Apart from that, the bytes stay as the program wrote them.
 - **Environment:** The program starts with an empty environment, then the variables named in `pass_env`, then the configured variables, then the step's `env`; a later one replaces an earlier one of the same name. Nothing else is inherited from the driver or host. The value of a variable in `pass_env` is not part of the evidence, only its name is. A variable name is nonempty and contains no `=` or NUL; no name or value contains NUL.
 - **Configuration:** Driver `slots` ([tool-protocol.md](tool-protocol.md) §5.1) hold the profile's settings. Relative paths in them (such as `output_files`) follow the portable path rules of [tool-protocol.md](tool-protocol.md) §2.4 without `..` segments:
   - `program` (required): the nonempty argument vector prefix. Each element is a string passed verbatim, or a binding reference `{"file": "<key>"}` or `{"artifact": "<key>"}` (the same reference form as manifest `command` argv in [tool-protocol.md](tool-protocol.md) §2.4) naming an existing file in `bindings.files` or a prepared artifact in `bindings.artifacts` passed to `initialize`, passed as its absolute path. The first element may instead be `{"run_file": "<path>"}`, a file in the run directory given by its path there; other elements name such files by a plain relative path, since the program starts in the run directory. A string first element is a bare executable name resolved on `PATH` as in tool-protocol §2.4 and must not contain `/`; a binding reference in first position names the executable directly without `PATH` search (batch files are refused; on Windows it must end in `.exe` or `.com`).
@@ -156,8 +156,23 @@ A command driver runs a program once per step and observes it from outside the p
   - `stdout`, `stderr`: `$bytes` of the bytes the program wrote to that stream (`{"$bytes": ""}` when empty), unnormalized except for the path of the run directory.
   - `exit_code`: the exit status as an `int`: the POSIX exit status, or the Windows exit code as an unsigned 32-bit integer.
   - `files`: a `$map` from each declared output path that is a regular file after the step, in declaration order, to its `$bytes`. A declared path that does not exist is omitted, so `{"$map": []}` records that the program wrote none.
+  - `changed_files`: everything in the run directory that differs from the start of the scenario, whichever step changed it. It needs no declared paths, so a file that only one of the two programs writes is a difference. It is captured only at points that declare it. The value is a `$map` from paths to what is there after the step, and `{"$map": []}` when nothing differs. A path is relative to the run directory with `/` between its names, and the entries are in the order of the UTF-8 bytes of their paths:
+
+    | At the path after the step | Value |
+    | --- | --- |
+    | A file that is new or holds other bytes than at the start | Its whole content as `$bytes` |
+    | A symbolic link that is new or leads elsewhere | `{"$map": [["link", "<text of the link>"]]}`; it is not followed |
+    | A folder without entries, where no such folder was at the start | `{"$map": [["folder", true]]}` |
+    | Nothing, where a file, a link or a folder without entries was at the start | `null` |
+
+    - A folder with entries has no entry of its own. When it is deleted, each file, link and empty folder in it is `null`.
+    - A file written again with the same bytes is no change, and neither is a link made again that leads to the same place. Times and permissions are not reported.
+    - Each side is compared with its own start. The value does not say whether a file is new or changed: the two sides may start with different files.
+    - Entries at any depth named `.git`, `.ata` or as in the `ignored_names` of `bindings` are left out, also when `run_files` puts them there, and do not count when deciding whether a folder is empty.
+    - What a program changes outside the run directory is not seen.
+    - A contract rule selects one path, for example `done:$.changed_files{"logs/app.log"}` (§4.3). It applies when at least one side has the entry, and an exclusion then covers both sides. A rule for a folder does not cover the files in it.
 - **Scenario failure vs. RPC error:**
-  - **Per-scenario `failures` entry** (`failure` under `ata-driver-sequence/0`): a step or input outside this profile, a component outside this profile, a step that exceeds its timeout, a program that ends without an exit status (for example, terminated by a POSIX signal), a declared output path that exists but is not a regular file, a capture exceeding a documented driver bound, or a program named by `run_file` that an earlier step of the scenario removed or broke.
+  - **Per-scenario `failures` entry** (`failure` under `ata-driver-sequence/0`): a step or input outside this profile, a component outside this profile, a step that exceeds its timeout, a program that ends without an exit status (for example, terminated by a POSIX signal), a declared output path that exists but is not a regular file, a capture exceeding a documented driver bound (for `changed_files`, the bound is on the content of all changed files together), or a program named by `run_file` that an earlier step of the scenario removed or broke. With `changed_files`, also a change that cannot be reported: a path or the text of a link that is not UTF-8, something new that is neither a file, a folder nor a link, or a file or folder that the driver cannot read.
   - **Call-wide JSON-RPC `error`:** invalid `initialize` parameters or slots (including a program that cannot be resolved), a run directory that cannot be created, or a program that cannot be started.
 
 ## 3. Optional Neutral Interface Description (IDL) (ADR-005, ADR-017)
@@ -250,7 +265,7 @@ Contract selectors and kernel comparison diagnostics share one whole-string path
 Grammar and segment rules:
 
 1. **Point root:** Every selector starts with `<point>:$`, where `<point>` matches `[a-z0-9][a-z0-9._-]*`.
-2. **Component segment:** Optional `.<component>` selects a declared component (`result`, `args_after`, `stdout`, `stderr`, `exit_code`, `files`, or an `x-...` component name). An `x-` component name is read whole, including dots, up to `[`, `{`, or end-of-string.
+2. **Component segment:** Optional `.<component>` selects a declared component (`result`, `args_after`, `stdout`, `stderr`, `exit_code`, `files`, `changed_files`, or an `x-...` component name). An `x-` component name is read whole, including dots, up to `[`, `{`, or end-of-string.
 3. **Result branch segments:** Under `.result`, `.ok` or `.error` selects the branch; `.kind`, `.native`, or `.message` may follow `.error`.
 4. **Value traversal segments:** Within a canonical value, only two segment forms are allowed:
    - `[n]` — zero-based list index in canonical decimal (`0` or `[1-9][0-9]*`, no leading zeros, no exponent) with `0 <= n <= 2^53 - 1`. Larger indices are malformed selectors.
