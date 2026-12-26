@@ -67,6 +67,17 @@ impl FsStore {
         }
     }
 
+    /// Read the working file `name`: a note of the runtime that is neither state nor evidence.
+    pub fn read_work(&self, name: &str) -> Result<Option<String>, ApiError> {
+        read_string(&self.root.join(".ata/work").join(name))
+    }
+
+    /// Replace the working file `name`. Another process sees the old or the new text.
+    pub fn write_work(&self, name: &str, text: &str) -> Result<(), ApiError> {
+        let path = self.root.join(".ata/work").join(name);
+        atomic_write(&path, text.as_bytes(), false)
+    }
+
     fn transaction(&self) -> Result<Transaction, ApiError> {
         Transaction::open(&self.root, self.authority.clone())
     }
@@ -154,7 +165,7 @@ impl StoreTransaction for Transaction {
         pin_session(&local.session, &digest(&text))?;
         atomic_write(
             &self.dir.join(".gitignore"),
-            b"/lock\n/.write-*\n/objects/.write-*\n",
+            b"/lock\n/work/\n/.write-*\n/objects/.write-*\n",
             false,
         )?;
         // Stored text is hashed as bytes: a checkout must never convert its line endings.

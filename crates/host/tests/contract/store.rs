@@ -90,6 +90,22 @@ fn initialization_keeps_checkouts_from_converting_state_line_endings() {
 }
 
 #[test]
+fn working_files_are_replaced_and_ignored_by_git() {
+    let ws = Workspace::new();
+    ws.init();
+    let store = ws.store();
+    assert_eq!(store.read_work("a.json").unwrap(), None);
+    store.write_work("a.json", "one").unwrap();
+    store.write_work("a.json", "two").unwrap();
+    assert_eq!(store.read_work("a.json").unwrap().as_deref(), Some("two"));
+    assert_eq!(fs::read_dir(ws.path("work")).unwrap().count(), 1);
+    let ignored = fs::read_to_string(ws.path(".gitignore")).unwrap();
+    assert!(ignored.lines().any(|line| line == "/work/"), "{ignored}");
+    // They are no part of the history.
+    assert!(store.lock().unwrap().history().unwrap().events.is_empty());
+}
+
+#[test]
 fn publishing_repairs_a_damaged_object() {
     let ws = Workspace::new();
     ws.init();
