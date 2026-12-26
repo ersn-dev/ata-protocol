@@ -318,7 +318,9 @@ impl Argv {
                 .ok_or_else(|| format!("command artifact {key:?} is not resolved"))
         };
         let launch = |path: PathBuf| {
-            if executable(&path) && !extension(&path, &["bat", "cmd"]) {
+            if path.is_dir() {
+                Err(format!("command executable {} is a folder", path.display()))
+            } else if executable(&path) && !extension(&path, &["bat", "cmd"]) {
                 Ok(Command::new(path))
             } else {
                 Err(format!(
@@ -351,6 +353,9 @@ impl Argv {
                 Argument::File(path) => path.clone(),
                 Argument::Artifact(key) => artifact(key)?,
             };
+            if path.is_dir() {
+                return Err(format!("command file {} is a folder", path.display()));
+            }
             if !path.is_file() {
                 return Err(format!("command file {} is missing", path.display()));
             }

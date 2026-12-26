@@ -18,10 +18,11 @@ use ata_types::{
 };
 
 use crate::{
+    ToolSession,
     json::{self, Argv, Scope},
     manifest::{
-        Bindings, Inputs, Manifest, PreparedOutput, canonical_scenario_ids, canonicalize,
-        component_files, read_inputs, resolve_prepared_artifact, utf8_path,
+        Bindings, Inputs, Manifest, PreparedOutput, Visible, canonical_scenario_ids,
+        component_files, prepared_artifact, read_inputs, utf8_path,
     },
     operation,
     operation::{OPERATION_TIMEOUT, reply},
@@ -113,7 +114,15 @@ impl Checker {
         let (bound, _) = component_files(&fields["files"], files, "checker", &fields["command"])?;
         let inputs = match fields.get("inputs") {
             None => Inputs::default(),
-            Some(inputs) => read_inputs(inputs, files, locks, "checker")?,
+            Some(inputs) => {
+                let visible = Visible {
+                    files,
+                    locks,
+                    originals: None,
+                    shared: None,
+                };
+                read_inputs(inputs, &visible, "checker")?
+            }
         };
         let bound_explicit = fields.get("bound").is_some();
         let bound_keys = match fields.get("bound") {
@@ -271,7 +280,7 @@ impl Manifest {
     pub(crate) fn run_checker(
         &self,
         unit: &str,
-        workspace: &Path,
+        session: &ToolSession,
         prepared: &PreparedOutput,
         request: &CheckerRequest,
         pins: &Pins,
@@ -288,7 +297,6 @@ impl Manifest {
             .get(&request.checker)
             .ok_or_else(|| format!("unknown checker {:?}", request.checker))?;
         let checker_id = checker.identity(&self.files, self.host.as_deref())?;
-        let base = canonicalize(workspace)?;
 
         let mut bound_files = Map::new();
         for key in checker.files.iter().chain(&checker.input_files) {
@@ -314,14 +322,14 @@ impl Manifest {
         }
         let mut bound_artifacts = Map::new();
         for key in &checker.input_artifacts {
-            let path = resolve_prepared_artifact(&base, prepared, key)?;
-            if !path.is_file() {
+            let artifact = prepared_artifact(&session.root, &session.workspace, prepared, key)?;
+            if artifact.is_folder {
+                // The request has no place for the names that are left out of a bound folder.
                 return Err(format!(
-                    "prepared artifact {} is missing or not a regular file",
-                    path.display()
+                    "prepared artifact {key:?} is a folder; a checker can receive files only"
                 ));
             }
-            bound_artifacts.insert(key.clone(), json!(utf8_path(&path, key)?));
+            bound_artifacts.insert(key.clone(), json!(utf8_path(&artifact.path, key)?));
         }
         let bindings = json!({
             "files": bound_files,
@@ -329,7 +337,7 @@ impl Manifest {
             "artifacts": bound_artifacts,
         });
 
-        let bound = self.resolve_checker_bound(unit, &base, prepared, request)?;
+        let bound = self.resolve_checker_bound(unit, session, prepared, request)?;
         let sorted_ids = canonical_scenario_ids(&request.scenario_ids)?;
         let scenarios_digest = json::json_digest(&json!(sorted_ids))?;
 
@@ -381,10 +389,12 @@ impl Manifest {
     fn resolve_checker_bound(
         &self,
         unit: &str,
-        base: &Path,
+        session: &ToolSession,
         prepared: &PreparedOutput,
         request: &CheckerRequest,
     ) -> Result<BTreeMap<String, String>, String> {
+        let artifact_digest =
+            |key: &str| self.artifact_digest(&session.root, &session.workspace, prepared, key);
         let mut bound = BTreeMap::new();
         for key in request.bound_keys.iter().collect::<BTreeSet<_>>() {
             let digest = match key.as_str() {
@@ -394,8 +404,7 @@ impl Manifest {
                     let artifact = prepared.target_artifact.as_deref().ok_or(
                         "missing prepared target_artifact for binding \"target-artifact\"",
                     )?;
-                    let path = resolve_prepared_artifact(base, prepared, artifact)?;
-                    byte_digest(&path)?
+                    artifact_digest(artifact)?
                 }
                 "baseline-set" | "contract" | "policy" => {
                     let value = request
@@ -424,9 +433,10 @@ impl Manifest {
                     byte_digest(path)?
                 }
                 _ if key.strip_prefix("prepared.").is_some_and(is_name) => {
-                    let k = &key["prepared.".len()..];
-                    let path = resolve_prepared_artifact(base, prepared, k)?;
-                    byte_digest(&path)?
+                    artifact_digest(&key["prepared.".len()..])?
+                }
+                _ if key.strip_prefix("shared.").is_some_and(is_name) => {
+                    self.shared_digest(&session.root, &key["shared.".len()..])?
                 }
                 _ => return Err(format!("unsupported checker binding key {key:?}")),
             };

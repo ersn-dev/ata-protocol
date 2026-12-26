@@ -8,6 +8,7 @@ use crate::json;
 
 mod checkers;
 mod context;
+mod project_files;
 #[cfg(unix)]
 mod references;
 

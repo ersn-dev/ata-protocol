@@ -23,6 +23,7 @@ use ata_types::{
 
 use crate::{
     checker::{Checker, read_checkers},
+    folder::{ProjectFile, overlap, slash_path},
     json::{self, Argv, Scope},
     operation::{Operation, operation_entry},
     prerequisite::{Checked, Pins, Prerequisites},
@@ -74,7 +75,12 @@ pub(crate) struct Manifest {
     pub(crate) locks: Bindings,
     /// Manifest-relative portable paths of all files bound by this manifest view (for snapshotting).
     pub(crate) bound_rel_paths: BTreeSet<String>,
+    /// Project-relative paths of the original files and folders.
     pub(crate) originals: Bindings,
+    /// Project-relative paths of the files and folders that both sides receive.
+    pub(crate) shared: Bindings,
+    /// Names left out of every bound folder, sorted.
+    pub(crate) ignored_names: Vec<String>,
     pub(crate) pools: BTreeMap<String, PoolEntry>,
     /// The host executable, resolved only when some command names the host (`ata`).
     pub(crate) host: Option<PathBuf>,
@@ -94,8 +100,13 @@ pub(crate) struct Driver {
     pub(crate) locks: BTreeSet<String>,
     /// Input prepared `artifacts` keys, resolved after `prepare` (target side only).
     pub(crate) artifacts: BTreeSet<String>,
+    /// Input `original_files` keys (source drivers only).
+    pub(crate) originals: BTreeSet<String>,
+    /// Input `shared_files` keys.
+    pub(crate) shared: BTreeSet<String>,
     pub(crate) slots: Json,
-    /// `initialize` bindings: resolved `files` and `lock_files`; `artifacts` are added at launch.
+    /// `initialize` bindings: resolved `files` and `lock_files`. What lies in the project or
+    /// the workspace is added at launch.
     pub(crate) bindings: Json,
     pub(crate) env: BTreeMap<String, String>,
     pub(crate) config_digest: String,
@@ -129,7 +140,12 @@ impl Manifest {
                 "files",
                 "scenario_pools",
             ],
-            &["lock_files", "original_files"],
+            &[
+                "lock_files",
+                "original_files",
+                "shared_files",
+                "ignored_names",
+            ],
             true,
         )?;
         if fields["schema"] != SCHEMA {
@@ -150,14 +166,35 @@ impl Manifest {
             .ok_or("manifest needs a parent directory")?
             .to_owned();
         let mut bound_rel_paths = BTreeSet::new();
-        let files = bindings(
-            &fields["files"],
-            Some(&directory),
-            Some(&mut bound_rel_paths),
-        )?;
+        let mut tool_file = |path: &str| {
+            let resolved = json::manifest_path(&directory, path)?;
+            bound_rel_paths.insert(path.to_owned());
+            Ok(resolved)
+        };
+        let files = bindings(&fields["files"], &mut tool_file)?;
+        let project_files = |member: &str| {
+            fields
+                .get(member)
+                .map_or_else(
+                    || Ok(Bindings::new()),
+                    |value| bindings(value, json::reply_path),
+                )
+                .map_err(|err| format!("{member}: {err}"))
+        };
+        let originals = project_files("original_files")?;
+        let shared = project_files("shared_files")?;
+        for ((key, path), (other, original)) in pairs(&shared, &originals) {
+            if overlap(path, original) {
+                return Err(overlapping(key, path, other, original));
+            }
+        }
+        let ignored_names = match fields.get("ignored_names") {
+            None => Vec::new(),
+            Some(names) => read_ignored_names(names)?,
+        };
         let locks = fields
             .get("lock_files")
-            .map(|value| bindings(value, Some(&directory), Some(&mut bound_rel_paths)))
+            .map(|value| bindings(value, &mut tool_file))
             .transpose()?
             .unwrap_or_default();
         let operations = json::fields(&fields["operations"], &["discover"], &["context"], false)?;
@@ -189,7 +226,13 @@ impl Manifest {
             let prerequisites = Prerequisites::read(source_fields.get("required_commands"))
                 .map_err(|err| format!("source {source_name:?}: {err}"))?;
             source_prerequisites.insert(source_name.clone(), prerequisites);
-            let driver = Driver::read(&source_fields["driver"], &directory, &files, &locks)
+            let visible = Visible {
+                files: &files,
+                locks: &locks,
+                originals: Some(&originals),
+                shared: Some(&shared),
+            };
+            let driver = Driver::read(&source_fields["driver"], &directory, &visible)
                 .map_err(|err| format!("source {source_name:?} driver: {err}"))?;
             if !driver.artifacts.is_empty() {
                 return Err(format!(
@@ -299,9 +342,7 @@ impl Manifest {
             let Some(value) = section.get(member) else {
                 return Ok(merged);
             };
-            for (key, path) in
-                bindings(value, Some(&directory), Some(&mut bound_rel_paths)).map_err(in_target)?
-            {
+            for (key, path) in bindings(value, &mut tool_file).map_err(in_target)? {
                 if merged.insert(key.clone(), path).is_some() {
                     return Err(in_target(format!(
                         "{member} key {key:?} repeats a top-level key"
@@ -323,8 +364,12 @@ impl Manifest {
         let target = Driver::read(
             &section["driver"],
             &directory,
-            &visible_files,
-            &visible_locks,
+            &Visible {
+                files: &visible_files,
+                locks: &visible_locks,
+                originals: None,
+                shared: Some(&shared),
+            },
         )
         .map_err(|err| in_target(format!("driver: {err}")))?;
         let checkers = section
@@ -332,11 +377,6 @@ impl Manifest {
             .map(|entries| read_checkers(entries, &directory, &visible_files, &visible_locks))
             .transpose()
             .map_err(in_target)?
-            .unwrap_or_default();
-        let originals = fields
-            .get("original_files")
-            .map(|value| bindings(value, None, None))
-            .transpose()?
             .unwrap_or_default();
         let single_source =
             (sources.len() == 1).then(|| sources.keys().next().expect("nonempty sources").clone());
@@ -419,16 +459,11 @@ impl Manifest {
             locks: visible_locks,
             bound_rel_paths,
             originals,
+            shared,
+            ignored_names,
             pools,
             host,
         })
-    }
-
-    pub(crate) fn original_file_paths(&self) -> Vec<(String, PathBuf)> {
-        self.originals
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect()
     }
 
     /// The host identity `{version, digest}`; only a manifest naming the host has one.
@@ -496,29 +531,39 @@ impl Manifest {
         Ok(command)
     }
 
-    /// The driver's `initialize` bindings, with its input artifacts resolved in the workspace.
-    /// Only the target side has prepared artifacts; the original driver cannot declare any.
+    /// The driver's `initialize` bindings, with its project files resolved in `root` and its
+    /// input artifacts in the workspace. Only the target side has prepared artifacts; the
+    /// original driver cannot declare any.
     pub(crate) fn driver_bindings(
         &self,
         driver: &Driver,
+        root: &Path,
         prepared: Option<(&Path, &PreparedOutput)>,
     ) -> Result<Json, String> {
         let mut bindings = driver.bindings.clone();
-        if driver.artifacts.is_empty() {
-            return Ok(bindings);
-        }
-        let (workspace, prepared) =
-            prepared.ok_or("driver input artifacts need a prepared target")?;
-        let base = canonicalize(workspace)?;
-        for key in &driver.artifacts {
-            let path = resolve_prepared_artifact(&base, prepared, key)?;
-            if !path.is_file() {
-                return Err(format!(
-                    "prepared artifact {} is missing or not a regular file",
-                    path.display()
-                ));
+        let mut folders = false;
+        for (member, keys, paths) in [
+            ("original_files", &driver.originals, &self.originals),
+            ("shared_files", &driver.shared, &self.shared),
+        ] {
+            for key in keys {
+                let file = ProjectFile::find(root, &paths[key])
+                    .map_err(|err| format!("{member} {key:?}: {err}"))?;
+                bindings[member][key] = json!(utf8_path(&file.path, key)?);
+                folders = true;
             }
-            bindings["artifacts"][key] = json!(utf8_path(&path, key)?);
+        }
+        if !driver.artifacts.is_empty() {
+            let (workspace, prepared) =
+                prepared.ok_or("driver input artifacts need a prepared target")?;
+            for key in &driver.artifacts {
+                let artifact = prepared_artifact(root, workspace, prepared, key)?;
+                bindings["artifacts"][key] = json!(utf8_path(&artifact.path, key)?);
+                folders |= artifact.is_folder;
+            }
+        }
+        if folders {
+            bindings["ignored_names"] = json!(self.ignored_names);
         }
         Ok(bindings)
     }
@@ -559,13 +604,18 @@ pub(crate) fn view_digest(mut json: Json, target: &str) -> Result<String, String
     json::json_digest(&json)
 }
 
+/// The bindings that a component entry may name. A side that must not receive some project
+/// files has `None` for them.
+pub(crate) struct Visible<'a> {
+    pub(crate) files: &'a Bindings,
+    pub(crate) locks: &'a Bindings,
+    pub(crate) originals: Option<&'a Bindings>,
+    pub(crate) shared: Option<&'a Bindings>,
+}
+
 impl Driver {
-    fn read(
-        json: &Json,
-        directory: &Path,
-        files: &Bindings,
-        locks: &Bindings,
-    ) -> Result<Self, String> {
+    fn read(json: &Json, directory: &Path, visible: &Visible<'_>) -> Result<Self, String> {
+        let (files, locks) = (visible.files, visible.locks);
         let fields = json::fields(
             json,
             &["name", "version", "execution", "command", "files"],
@@ -582,7 +632,7 @@ impl Driver {
             component_files(&fields["files"], files, "driver", &fields["command"])?;
         let inputs = match fields.get("inputs") {
             None => Inputs::default(),
-            Some(inputs) => read_inputs(inputs, files, locks, "driver")?,
+            Some(inputs) => read_inputs(inputs, visible, "driver")?,
         };
         for key in inputs.files {
             resolved.insert(key.clone(), json!(utf8_path(&files[&key], &key)?));
@@ -668,6 +718,8 @@ impl Driver {
             files: bound,
             locks: inputs.lock_files,
             artifacts: inputs.artifacts,
+            originals: inputs.originals,
+            shared: inputs.shared,
             slots,
             bindings: json!({"files": resolved, "lock_files": resolved_locks, "artifacts": {}}),
             env,
@@ -689,6 +741,8 @@ pub(crate) struct Inputs {
     pub(crate) files: BTreeSet<String>,
     pub(crate) lock_files: BTreeSet<String>,
     pub(crate) artifacts: BTreeSet<String>,
+    pub(crate) originals: BTreeSet<String>,
+    pub(crate) shared: BTreeSet<String>,
 }
 
 fn read_policy_defaults(value: &Json) -> Result<ToolPolicyDefaults, String> {
@@ -791,19 +845,35 @@ fn read_may_differ(value: &Json) -> Result<Vec<Rule>, String> {
 
 pub(crate) fn read_inputs(
     inputs: &Json,
-    files: &Bindings,
-    locks: &Bindings,
+    visible: &Visible<'_>,
     component: &str,
 ) -> Result<Inputs, String> {
-    let fields = json::fields(inputs, &[], &["files", "lock_files", "artifacts"], true)?;
+    let optional = [
+        "files",
+        "lock_files",
+        "artifacts",
+        "original_files",
+        "shared_files",
+    ];
+    let fields = json::fields(inputs, &[], &optional, true)?;
+    for (member, visible, receivers) in [
+        ("original_files", visible.originals, "a source driver"),
+        ("shared_files", visible.shared, "a driver"),
+    ] {
+        if visible.is_none() && fields.contains_key(member) {
+            return Err(format!("only {receivers} can have {member} as inputs"));
+        }
+    }
     let names = |member: &str, what: &str, known: Option<&Bindings>| match fields.get(member) {
         None => Ok(BTreeSet::new()),
         Some(list) => input_names(list, &format!("{component} input {what} binding"), known),
     };
     Ok(Inputs {
-        files: names("files", "file", Some(files))?,
-        lock_files: names("lock_files", "lock_file", Some(locks))?,
+        files: names("files", "file", Some(visible.files))?,
+        lock_files: names("lock_files", "lock_file", Some(visible.locks))?,
         artifacts: names("artifacts", "artifact", None)?,
+        originals: names("original_files", "original_file", visible.originals)?,
+        shared: names("shared_files", "shared_file", visible.shared)?,
     })
 }
 
@@ -830,23 +900,61 @@ fn input_names(
     Ok(names)
 }
 
-pub(crate) fn resolve_prepared_artifact(
-    base: &Path,
+/// `ignored_names`: distinct names of files or folders, not paths.
+fn read_ignored_names(names: &Json) -> Result<Vec<String>, String> {
+    let mut read = BTreeSet::new();
+    for name in json::list(names, "ignored_names")? {
+        let name = json::text(name, "ignored_names entry")?;
+        if name.contains(['/', '\\', ':', '\0']) || matches!(name, "." | "..") {
+            return Err(format!(
+                "ignored_names entry {name:?} must be the name of a file or folder, not a path"
+            ));
+        }
+        if !read.insert(name.to_owned()) {
+            return Err(format!("duplicate ignored_names entry {name:?}"));
+        }
+    }
+    Ok(read.into_iter().collect())
+}
+
+/// Every pair of an entry of `one` and an entry of `other`.
+pub(crate) fn pairs<'a, P>(
+    one: &'a BTreeMap<String, P>,
+    other: &'a BTreeMap<String, P>,
+) -> impl Iterator<Item = ((&'a String, &'a P), (&'a String, &'a P))> {
+    one.iter()
+        .flat_map(move |entry| other.iter().map(move |other| (entry, other)))
+}
+
+pub(crate) fn overlapping(key: &str, path: &Path, other: &str, original: &Path) -> String {
+    format!(
+        "shared_files {key:?} ({}) overlaps original_files {other:?} ({}): the target would receive original files",
+        slash_path(path),
+        slash_path(original),
+    )
+}
+
+/// The artifact `key` in the workspace of the project at `root`.
+pub(crate) fn prepared_artifact(
+    root: &Path,
+    workspace: &Path,
     prepared: &PreparedOutput,
     key: &str,
-) -> Result<PathBuf, String> {
+) -> Result<ProjectFile, String> {
     let relative = prepared
         .artifacts
         .get(key)
         .ok_or_else(|| format!("missing prepared artifact {key:?}"))?;
-    let path = canonicalize(&base.join(relative))?;
-    if !path.starts_with(base) {
+    let workspace = canonicalize(workspace)?;
+    let artifact = ProjectFile::find(root, &workspace.join(relative))
+        .map_err(|err| format!("prepared artifact {key:?}: {err}"))?;
+    if !artifact.path.starts_with(&workspace) {
         return Err(format!(
             "prepared artifact {key:?} escapes the workspace: {}",
             relative.display()
         ));
     }
-    Ok(path)
+    Ok(artifact)
 }
 
 pub(crate) fn canonical_scenario_ids(scenario_ids: &[String]) -> Result<Vec<String>, String> {
@@ -897,12 +1005,11 @@ pub(crate) fn component_files(
     Ok((bound, resolved))
 }
 
+/// A map from binding names to paths, each read by `resolve`.
 pub(crate) fn bindings(
     value: &Json,
-    directory: Option<&Path>,
-    rel_paths: Option<&mut BTreeSet<String>>,
+    mut resolve: impl FnMut(&str) -> Result<PathBuf, String>,
 ) -> Result<Bindings, String> {
-    let mut rel_paths = rel_paths;
     value
         .as_object()
         .ok_or("file bindings must be an object")?
@@ -911,15 +1018,7 @@ pub(crate) fn bindings(
             if !is_name(name) {
                 return Err(format!("invalid file binding name {name:?}"));
             }
-            let text = json::text(value, name)?;
-            let path = match directory {
-                Some(directory) => json::manifest_path(directory, text),
-                None => json::reply_path(text),
-            }?;
-            if let Some(set) = rel_paths.as_deref_mut() {
-                set.insert(text.to_owned());
-            }
-            Ok((name.clone(), path))
+            Ok((name.clone(), resolve(json::text(value, name)?)?))
         })
         .collect()
 }
@@ -1001,7 +1100,7 @@ pub(crate) mod tests {
                 &manifest.0.target,
                 manifest
                     .0
-                    .driver_bindings(&manifest.0.target, None)
+                    .driver_bindings(&manifest.0.target, root, None)
                     .unwrap(),
                 "target",
                 root,
@@ -1107,19 +1206,20 @@ pub(crate) mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let manifest = temp.path().join("tool");
+        let tool_file = |path: &str| json::manifest_path(&manifest, path);
         for path in [
             "", "/file", "./file", "a//file", "a/./file", "a/", r"a\file", "C:file", "a/\0",
         ] {
             let input = json!({"file": path});
-            assert!(bindings(&input, Some(&manifest), None).is_err(), "{path:?}");
-            assert!(bindings(&input, None, None).is_err(), "{path:?}");
+            assert!(bindings(&input, tool_file).is_err(), "{path:?}");
+            assert!(bindings(&input, json::reply_path).is_err(), "{path:?}");
         }
         let input = json!({"file": "unused/../../file"});
         assert_eq!(
-            bindings(&input, Some(&manifest), None).unwrap()["file"],
+            bindings(&input, tool_file).unwrap()["file"],
             temp.path().join("file")
         );
-        assert!(bindings(&input, None, None).is_err());
+        assert!(bindings(&input, json::reply_path).is_err());
     }
 
     #[test]
@@ -1137,7 +1237,7 @@ pub(crate) mod tests {
         let root = temp.path().canonicalize().unwrap();
         let original = tool.0.source_driver("original").unwrap();
         assert_eq!(original.slots, json!({}));
-        let bindings = tool.0.driver_bindings(original, None).unwrap();
+        let bindings = tool.0.driver_bindings(original, &root, None).unwrap();
         let files = bindings["files"].as_object().unwrap();
         assert_eq!(
             files.keys().collect::<Vec<_>>(),
@@ -1160,7 +1260,7 @@ pub(crate) mod tests {
         };
         let bindings = tool
             .0
-            .driver_bindings(&tool.0.target, Some((&workspace, &prepared)))
+            .driver_bindings(&tool.0.target, &root, Some((&workspace, &prepared)))
             .unwrap();
         assert_eq!(
             bindings["lock_files"],
@@ -1170,7 +1270,7 @@ pub(crate) mod tests {
             bindings["artifacts"],
             json!({"lib": workspace.join("lib.so")})
         );
-        assert!(tool.0.driver_bindings(&tool.0.target, None).is_err());
+        assert!(tool.0.driver_bindings(&tool.0.target, &root, None).is_err());
 
         let (_temp, tool) = inc_fixture(|manifest| {
             manifest["sources"]["original"]["driver"]["inputs"] = json!({"artifacts": ["lib"]});

@@ -3,6 +3,8 @@
 //! - `manifest`, `snapshot`: manifest validation and bindings; content-addressed snapshots.
 //! - `driver`: the runner-side driver session and its `batch` / `sequence` exchanges.
 //! - `process`: subprocess lifecycle and host commands.
+//! - `folder`, `working_copy`: folders bound as evidence, and the copies of files that programs
+//!   run in.
 //! - `operation`: manifest `discover`/`prepare`/`context` composition, the command runner, the
 //!   shipped `default` operations and context contributions.
 //! - `checker`: manifest checkers and their one-shot `run_check`.
@@ -15,6 +17,7 @@
 mod checker;
 pub mod copy_scan;
 mod driver;
+pub mod folder;
 pub mod fuzzer;
 mod json;
 mod manifest;
@@ -23,6 +26,7 @@ mod prerequisite;
 mod process;
 mod snapshot;
 pub mod store;
+pub mod working_copy;
 
 pub use process::{
     Capture, ProcessTree, ProgramRun, STRIPPED_ENV, copy_file, exit_code, free_space, run_program,
@@ -48,6 +52,7 @@ use ata_types::{
 
 use crate::{
     driver::Client,
+    folder::Kind,
     manifest::{Driver, Manifest},
     prerequisite::{Checked, Pins},
 };
@@ -94,12 +99,13 @@ pub fn host_identity_digest() -> Result<String, String> {
 /// target) and its visible files, so editing another target leaves it valid.
 ///
 /// Tool manifests use `scenario_pools` (unit to input JSONL file binding),
-/// `original_files` (file bindings relative to the session root) and `env`
-/// (driver environment additions). The host checks the common `observations`
+/// `original_files` and `shared_files` (files and folders relative to the session root) and
+/// `env` (driver environment additions). The host checks the common `observations`
 /// slot and that `value_codec` names one of the driver's file bindings, then
 /// passes the slots unchanged. Driver `initialize` carries `bindings`: the
 /// driver's `files` and declared `inputs` resolved to absolute paths; input `artifacts`
-/// (target driver only) are resolved in the workspace after `prepare`. Before launch the runner refuses a
+/// (target driver only) are resolved in the workspace after `prepare`. Only a source driver can
+/// receive original files. Before launch the runner refuses a
 /// scenario that declares a component the driver does not declare.
 /// The original driver resolves its paths against the project root; the
 /// target driver resolves them against the workspace. `prepare` builds or locates the
@@ -234,7 +240,28 @@ impl Tool {
 
     /// Project-relative paths declared under `original_files` in the manifest.
     pub fn original_file_paths(&self) -> Vec<(String, PathBuf)> {
-        self.0.original_file_paths()
+        self.0.originals.clone().into_iter().collect()
+    }
+
+    /// Project-relative paths declared under `shared_files` in the manifest.
+    pub fn shared_file_paths(&self) -> Vec<(String, PathBuf)> {
+        self.0.shared.clone().into_iter().collect()
+    }
+
+    /// The names that the manifest leaves out of every bound folder.
+    pub fn ignored_names(&self) -> Vec<String> {
+        self.0.ignored_names.clone()
+    }
+
+    /// Where the original files are in the project at `root`, with every link followed.
+    pub fn original_places(&self, root: &Path) -> Vec<PathBuf> {
+        self.0.original_places(root)
+    }
+
+    /// Refuse project files that would hand original files to the target, or that share a
+    /// place with its workspace (tool protocol §2.1).
+    pub fn check_project_files(&self, root: &Path, workspace: &Path) -> Result<(), SideError> {
+        self.0.check_project_files(root, workspace).map_err(failure)
     }
 
     /// Bind the manifest's source driver to the session as the original side.
@@ -272,6 +299,11 @@ impl Tool {
 }
 
 impl ToolSession {
+    /// Refuse the manifest's project files where they overlap in this project.
+    fn check(&self, manifest: &Manifest) -> Result<(), String> {
+        manifest.check_project_files(&self.root, &self.workspace)
+    }
+
     fn operation_input(&self) -> Result<Json, String> {
         Ok(
             serde_json::json!({"root":self.root.to_str().ok_or("session root must be UTF-8")?,
@@ -295,6 +327,7 @@ impl OriginalSide for ToolOriginal {
         self.manifest.ensure_current().map_err(failure)?;
         // A unit without a pool has no recording to revise.
         self.manifest.pool(&unit).map_err(failure)?;
+        self.session.check(&self.manifest).map_err(failure)?;
         self.manifest
             .original_revision(&self.session.root, &source)
             .map_err(failure)
@@ -356,6 +389,7 @@ impl ToolOriginal {
     ) -> Result<(String, ExecutionReply), String> {
         self.check(source)?;
         self.manifest.pool(unit)?;
+        self.session.check(&self.manifest)?;
         let revision = self
             .manifest
             .original_revision(&self.session.root, source)?;
@@ -363,7 +397,8 @@ impl ToolOriginal {
         let reply = execute(
             &self.manifest,
             original,
-            self.manifest.driver_bindings(original, None)?,
+            self.manifest
+                .driver_bindings(original, &self.session.root, None)?,
             "original",
             &self.session.root,
             scenarios,
@@ -489,22 +524,37 @@ impl TargetSide for ToolTarget {
 
 impl ToolTarget {
     /// Run `prepare` once before gating so callers (such as copy scan) can inspect the prepared
-    /// artifact paths while the subsequent kernel `TargetSide::prepare` call reuses the same
-    /// prepared output without re-running the build step.
+    /// artifacts while the subsequent kernel `TargetSide::prepare` call reuses the same
+    /// prepared output without re-running the build step. Returns the prepared files, for a
+    /// folder the files that it holds.
     pub fn prepare_once_for_gate(&mut self, unit: String) -> Result<Vec<PathBuf>, SideError> {
         self.reuse_prepared = false;
         self.prepared = None;
         self.checked().map_err(failure)?;
         let prepared = self.inspect(unit).map_err(failure)?;
-        let artifacts = prepared
-            .output
-            .artifacts
-            .values()
-            .map(|path| self.session.workspace.join(path))
-            .collect();
+        let artifacts = self.artifact_files(&prepared.output).map_err(failure)?;
         self.prepared = Some(prepared);
         self.reuse_prepared = true;
         Ok(artifacts)
+    }
+
+    fn artifact_files(&self, output: &manifest::PreparedOutput) -> Result<Vec<PathBuf>, String> {
+        let (root, workspace) = (&self.session.root, &self.session.workspace);
+        let mut files = Vec::new();
+        for key in output.artifacts.keys() {
+            let artifact = manifest::prepared_artifact(root, workspace, output, key)?;
+            if !artifact.is_folder {
+                files.push(artifact.path);
+                continue;
+            }
+            // The revision has just refused links that lead to a place they must not.
+            for entry in artifact.entries(&self.manifest.ignored_names, &[])? {
+                if matches!(entry.kind, Kind::File) {
+                    files.push(artifact.path.join(entry.path));
+                }
+            }
+        }
+        Ok(files)
     }
 
     /// The target's prerequisite checks, run on first use and kept for the collection.
@@ -525,12 +575,13 @@ impl ToolTarget {
     }
 
     fn inspect(&self, unit: String) -> Result<Prepared, String> {
+        self.session.check(&self.manifest)?;
         let output =
             self.manifest
                 .prepare(&self.session.operation_input()?, &unit, self.pins()?)?;
-        let revision = self
-            .manifest
-            .target_revision(&self.session.workspace, &output)?;
+        let revision =
+            self.manifest
+                .target_revision(&self.session.root, &self.session.workspace, &output)?;
         Ok(Prepared {
             unit,
             revision,
@@ -551,9 +602,11 @@ impl ToolTarget {
             .ok_or("target revision was not prepared for this unit")?;
         self.ensure_revision(prepared)?;
         let driver = &self.manifest.target;
-        let bindings = self
-            .manifest
-            .driver_bindings(driver, Some((&self.session.workspace, &prepared.output)))?;
+        let bindings = self.manifest.driver_bindings(
+            driver,
+            &self.session.root,
+            Some((&self.session.workspace, &prepared.output)),
+        )?;
         let reply = execute(
             &self.manifest,
             driver,
@@ -573,9 +626,12 @@ impl ToolTarget {
 
     fn ensure_revision(&self, prepared: &Prepared) -> Result<(), String> {
         self.manifest.ensure_current()?;
-        let actual = self
-            .manifest
-            .target_revision(&self.session.workspace, &prepared.output)?;
+        self.session.check(&self.manifest)?;
+        let actual = self.manifest.target_revision(
+            &self.session.root,
+            &self.session.workspace,
+            &prepared.output,
+        )?;
         if actual != prepared.revision {
             return Err("target revision changed after prepare".into());
         }
@@ -596,7 +652,7 @@ impl ToolTarget {
         self.ensure_revision(prepared)?;
         let item = self.manifest.run_checker(
             &unit,
-            &self.session.workspace,
+            &self.session,
             &prepared.output,
             request,
             self.pins()?,
