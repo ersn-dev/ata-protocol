@@ -7,6 +7,7 @@
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
 //! - `context`: agent context envelope construction and tool-contribution merging.
 //! - `diff`: `ata diff OLD NEW`, comparing two programs on given inputs without a session.
+//! - `work`: working files in `.ata/work`, which are notes and no evidence.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
 
 use std::path::{Path, PathBuf};
@@ -62,6 +63,7 @@ mod open;
 pub mod response;
 mod seal;
 mod snapshot;
+pub mod work;
 mod workspace;
 
 pub use open::{open, open_agent};
