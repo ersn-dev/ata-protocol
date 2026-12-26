@@ -13,6 +13,7 @@ use ata_types::{
         parse_strict,
         serde_json::{Map, Value as Json, json},
     },
+    scenario::Scenario,
     value::{Data, Value},
 };
 
@@ -37,6 +38,45 @@ pub struct ProgramInput {
 }
 
 impl ProgramInput {
+    /// The input of a recorded scenario that runs a program once, without marks; `None` for any
+    /// other scenario.
+    pub(crate) fn from_scenario(scenario: &Scenario) -> Option<Self> {
+        let [step] = &scenario.body["steps"].as_array()?[..] else {
+            return None;
+        };
+        if step["action"] != "run" {
+            return None;
+        }
+        let Data::Map(members) = Value::from_json(&step["input"]).ok()?.data else {
+            return None;
+        };
+        let text = |value: Value| match value.data {
+            Data::String(text) => Some(text),
+            _ => None,
+        };
+        let mut input = Self::default();
+        for (name, value) in members {
+            match (text(name)?.as_str(), value.data) {
+                ("args", Data::List(args)) => {
+                    input.args = args.into_iter().map(text).collect::<Option<_>>()?;
+                }
+                ("stdin", Data::Bytes(bytes)) => input.stdin = bytes,
+                ("env", Data::Map(env)) => {
+                    let env = env.into_iter();
+                    let env = env.map(|(name, value)| Some((text(name)?, text(value)?)));
+                    input.env = env.collect::<Option<_>>()?;
+                }
+                _ => return None,
+            }
+        }
+        Some(input)
+    }
+
+    /// Whether the author marked something that ATA may change. A sample is not marked by that.
+    pub(super) fn is_marked(&self) -> bool {
+        !self.vary.is_empty() || (self.vary_stdin && self.sample.is_none())
+    }
+
     /// How much there is to read in this input; the smallest one becomes the example.
     pub(super) fn size(&self) -> usize {
         let args = self.args.iter().map(|arg| arg.len() + 1).sum::<usize>();
@@ -172,7 +212,8 @@ pub fn read_inputs(text: &str) -> Result<Vec<ProgramInput>, ApiError> {
     Ok(inputs)
 }
 
-fn read_input(line: &str) -> Result<ProgramInput, String> {
+/// One line of [`read_inputs`].
+pub(crate) fn read_input(line: &str) -> Result<ProgramInput, String> {
     if line.trim().is_empty() {
         return Err("expected a JSON object".into());
     }
@@ -390,6 +431,21 @@ pub(crate) fn split(line: &str) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
+/// The command line that [`split`] reads as `words`.
+pub(crate) fn join(words: &[String]) -> String {
+    let quoted = words.iter().map(|word| {
+        let is_plain = |character: char| {
+            !character.is_whitespace() && !SHELL.contains(&character) && !"'\"".contains(character)
+        };
+        match !word.is_empty() && word.chars().all(is_plain) {
+            true => word.clone(),
+            // A double quote cannot stand in double quotes.
+            false => format!("\"{}\"", word.replace('"', r#""'"'""#)),
+        }
+    });
+    quoted.collect::<Vec<_>>().join(" ")
+}
+
 fn failed(path: &Path, error: &std::io::Error) -> ApiError {
     invalid(format!("{}: {error}", path.display()))
 }
@@ -409,8 +465,12 @@ mod tests {
                 vec![r"C:\bin\app.exe", "$HOME", "|", "x"],
             ),
         ] {
-            assert_eq!(split(line).unwrap(), expected, "{line}");
+            let words = split(line).unwrap();
+            assert_eq!(words, expected, "{line}");
+            assert_eq!(split(&join(&words)).unwrap(), words, "{line}");
         }
+        let both = ["it's \"quoted\"".to_owned(), "\"".to_owned()];
+        assert_eq!(split(&join(&both)).unwrap(), both);
         assert!(split("app 'open").unwrap_err().contains("not closed"));
         for shell in [
             "old | sort",

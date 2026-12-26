@@ -1,15 +1,22 @@
-//! `ata diff OLD NEW`: reads the inputs and prints the comparison for a person or an agent. The
-//! comparison itself is `ata_runtime::diff`.
+//! `ata diff`: reads the options and inputs and prints the comparison for a person or an agent.
+//! The comparison itself is `ata_runtime::diff`.
 
 use std::{
     fs,
     io::{self, Write},
-    path::PathBuf,
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+    time::Duration,
 };
 
-use ata_runtime::diff::{
-    DiffReport, End, Group, LineDifference, ProgramInput, Stream, file_status, first_difference,
-    first_file_difference, is_hidden, read_inputs, read_samples,
+use ata_runtime::{
+    RuntimeConfig,
+    diff::{
+        self, DiffReport, DiffRequest, End, Group, LineDifference, ProgramInput,
+        SessionDiffRequest, Stream, file_status, first_difference, first_file_difference,
+        is_hidden, read_inputs, read_samples,
+    },
+    start::DEFAULT_TIMEOUT_SECONDS,
 };
 use ata_types::api::ApiError;
 
@@ -22,6 +29,90 @@ const INPUT_WIDTH: usize = 200;
 /// How many changed files are named for each program.
 const FILES: usize = 6;
 
+#[derive(clap::Args)]
+pub(crate) struct Diff {
+    /// Part of the migration in this folder. With NEW, the command of the program that defines the
+    /// behavior.
+    #[arg(value_name = "PART|OLD")]
+    first: Option<String>,
+    /// Command of the program that must behave the same.
+    #[arg(value_name = "NEW")]
+    new: Option<String>,
+    /// Folder whose files are given on stdin, one input each. Only with OLD and NEW.
+    #[arg(long, value_name = "DIR")]
+    samples: Option<PathBuf>,
+    /// File with one JSON input per line, or `-` for stdin. Only with OLD and NEW.
+    #[arg(long, value_name = "FILE")]
+    inputs: Option<PathBuf>,
+    /// Time limit for each run, in seconds [default: 10, or what ata start was given]
+    #[arg(long, value_name = "N")]
+    timeout_seconds: Option<NonZeroU32>,
+    /// Also run N inputs made from the given ones, and make the examples smaller [default: 100 when
+    /// an input has a vary mark, otherwise 0]
+    #[arg(long, value_name = "N")]
+    extra: Option<usize>,
+    /// Do not count differences in stderr; the answer says how many there were.
+    #[arg(long)]
+    ignore_stderr: bool,
+    /// Do not count changes of this file or folder in the project folder. Can be repeated.
+    #[arg(long, value_name = "PATH")]
+    ignore_file: Vec<PathBuf>,
+    /// Compare what a command shows of a file instead of its bytes. Can be repeated.
+    #[arg(long, value_name = "FILE=COMMAND")]
+    read_with: Vec<String>,
+    /// How many inputs run at once [default: the number of cores, at most 8]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=64))]
+    jobs: Option<u8>,
+}
+
+impl Diff {
+    /// Compare the two given programs, or those of the migration in `project`.
+    pub(crate) fn run(
+        self,
+        project: PathBuf,
+        config: RuntimeConfig,
+    ) -> Result<DiffReport, ApiError> {
+        let has_inputs = self.samples.is_some() || self.inputs.is_some();
+        let timeout = self.timeout_seconds.map(NonZeroU32::get);
+        let seconds = |seconds: u32| Duration::from_secs(seconds.into());
+        let jobs = self.jobs.map(usize::from);
+        match (self.first, self.new) {
+            (Some(_), Some(_)) if !has_inputs => Err(invalid_request(
+                "say what to run the two programs on: --inputs FILE or --samples DIR",
+            )),
+            (Some(old), Some(new)) => diff::diff(DiffRequest {
+                old,
+                new,
+                directory: project,
+                inputs: read(self.samples, self.inputs)?,
+                timeout: seconds(timeout.unwrap_or(DEFAULT_TIMEOUT_SECONDS)),
+                generators: Vec::new(),
+                extra: self.extra,
+                ignore_stderr: self.ignore_stderr,
+                jobs,
+                ignore_files: self.ignore_file,
+                readers: self.read_with,
+            }),
+            _ if has_inputs => Err(invalid_request(
+                "--inputs and --samples need both programs: ata diff OLD NEW --inputs FILE. Without them ata diff uses the recorded inputs; to record more: ata add FILE",
+            )),
+            (part, _) => diff::diff_session(
+                project,
+                SessionDiffRequest {
+                    part,
+                    timeout: timeout.map(seconds),
+                    extra: self.extra,
+                    ignore_stderr: self.ignore_stderr,
+                    jobs,
+                    ignore_files: self.ignore_file,
+                    readers: self.read_with,
+                },
+                config,
+            ),
+        }
+    }
+}
+
 /// The inputs named on the command line: samples first, then the JSON lines.
 pub(crate) fn read(
     samples: Option<PathBuf>,
@@ -32,20 +123,24 @@ pub(crate) fn read(
         None => Vec::new(),
     };
     if let Some(path) = inputs {
-        let text = if path.as_os_str() == "-" {
-            io::read_to_string(io::stdin())
-        } else {
-            fs::read_to_string(&path)
-        }
-        .map_err(|err| invalid_request(&format!("inputs {}: {err}", path.display())))?;
-        all.extend(read_inputs(&text)?);
+        all.extend(read_inputs(&read_text(&path)?)?);
     }
     Ok(all)
 }
 
+/// The text of a file, or of stdin for `-`.
+pub(crate) fn read_text(path: &Path) -> Result<String, ApiError> {
+    if path.as_os_str() == "-" {
+        io::read_to_string(io::stdin())
+    } else {
+        fs::read_to_string(path)
+    }
+    .map_err(|err| invalid_request(&format!("inputs {}: {err}", path.display())))
+}
+
 /// Print what was compared, one example per group of differences, and the next step.
 pub(crate) fn show(out: &mut impl Write, report: &DiffReport) -> io::Result<()> {
-    let made = report.inputs.len() - report.given;
+    let made = report.inputs.len() - report.given - report.generated;
     let mut parts = vec![format!("{} the same", report.same)];
     if report.both_always_failed() {
         parts.push("but both programs failed every time".to_owned());
@@ -57,19 +152,25 @@ pub(crate) fn show(out: &mut impl Write, report: &DiffReport) -> io::Result<()> 
         parts.push(format!("{} not checked", report.not_checked.len()));
     }
     let noun = if report.given == 1 { "input" } else { "inputs" };
-    let made = match made {
-        0 => String::new(),
-        _ => format!(
-            " and {made} made from {}",
-            if report.given == 1 { "it" } else { "them" }
-        ),
+    let recorded = if report.part.is_some() {
+        "recorded "
+    } else {
+        ""
     };
-    writeln!(
-        out,
-        "Compared {} {noun}{made}: {}",
-        report.given,
-        parts.join(", ")
-    )?;
+    let mut ran = vec![format!("{} {recorded}{noun}", report.given)];
+    if made > 0 {
+        let from = if report.given == 1 { "it" } else { "them" };
+        ran.push(format!("{made} made from {from}"));
+    }
+    if report.generated > 0 {
+        ran.push(format!("{} from the generator", report.generated));
+    }
+    let last = ran.pop().unwrap_or_default();
+    let ran = match ran.is_empty() {
+        true => last,
+        false => format!("{} and {last}", ran.join(", ")),
+    };
+    writeln!(out, "Compared {ran}: {}", parts.join(", "))?;
     writeln!(out, "Tried: {}", report.tried)?;
     for (number, group) in report.groups.iter().take(SHOWN).enumerate() {
         writeln!(out)?;
@@ -116,7 +217,15 @@ fn show_group(
         "{number}. {count} {noun} {verb} in {}",
         differs.join(", ")
     )?;
-    writeln!(out, "  smallest input: {}", describe(report.example(group)))?;
+    let source = match group.smaller.is_none() && report.is_generated(group.example) {
+        true => " (from the generator)",
+        false => "",
+    };
+    writeln!(
+        out,
+        "  smallest input: {}{source}",
+        describe(report.example(group))
+    )?;
     if group.stable == Some(false) {
         writeln!(
             out,

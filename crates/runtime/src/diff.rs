@@ -1,6 +1,7 @@
-//! `ata diff OLD NEW`: run two programs on the same inputs and group where they differ. Needs no
-//! session and writes no state; the result helps while writing and is never gate evidence.
+//! `ata diff`: run two programs on the same inputs and group where they differ. The result helps
+//! while writing and is never gate evidence.
 //!
+//! - `session`: the same with the commands, options and inputs of the migration in a project.
 //! - `copies`: a copy of the project folder per run, and which files the run changed.
 //! - `input`: the two command lines and the inputs, from a folder of samples or JSON lines.
 //! - `group`: where two outputs first differ, and which differences look alike.
@@ -13,6 +14,7 @@ mod input;
 mod kept;
 mod multiply;
 mod reader;
+mod session;
 mod shrink;
 
 pub use copies::{Content, FileChange, FileChanges};
@@ -22,9 +24,10 @@ pub use group::{
     first_file_difference, is_hidden,
 };
 pub use input::{ProgramInput, read_inputs, read_samples};
-pub(crate) use input::{split, text_or_bytes, value_start};
+pub(crate) use input::{join, read_input, split, text_or_bytes, value_start};
 pub(crate) use kept::describe;
 pub(crate) use reader::{check_reader, matches};
+pub use session::{SessionDiffRequest, diff_session};
 
 use std::{
     collections::BTreeSet,
@@ -61,6 +64,9 @@ const SHRINK_TIME: Duration = Duration::from_secs(20);
 const JOBS: usize = 8;
 /// How many inputs per job are compared before the next ones are made.
 const PART: usize = 4;
+/// How many inputs are made when an input is marked and the request names no number, and how many
+/// a generator is asked for then.
+const EXTRA: usize = 100;
 /// Folders in which changes do not count: Git's, ATA's, installed packages and caches.
 const IGNORED: [&str; 9] = [
     ".git",
@@ -89,9 +95,13 @@ pub struct DiffRequest {
     pub inputs: Vec<ProgramInput>,
     /// Bound on each run.
     pub timeout: Duration,
-    /// How many inputs to make from the given ones. With 0 only the given inputs run, once per
-    /// program: nothing is repeated or made smaller.
-    pub extra: usize,
+    /// Command lines of programs that print more inputs, one per line. Each gets the number of
+    /// inputs wanted as its last argument.
+    pub generators: Vec<String>,
+    /// How many inputs to make from the given ones, and to ask each generator for. With 0 only the
+    /// given inputs run, once per program: nothing is repeated or made smaller. `None` for 100
+    /// where something is marked or generated; a sample is not marked by that.
+    pub extra: Option<usize>,
     /// Whether a difference in stderr alone counts as the same.
     pub ignore_stderr: bool,
     /// How many inputs run at once; `None` for as many as the machine has cores, at most 8.
@@ -129,10 +139,19 @@ pub struct ProgramOutput {
 /// The comparison of two programs. Every input is the same, different or not checked.
 #[derive(Debug)]
 pub struct DiffReport {
-    /// The inputs, in the order they ran: the given ones, then the ones made from them.
+    /// The inputs, in the order they ran: the given ones, those from generators, then the ones
+    /// made from the given ones.
     pub inputs: Vec<ProgramInput>,
     /// How many of the inputs were given.
     pub given: usize,
+    /// How many of the inputs came from generators.
+    pub generated: usize,
+    /// The part of the migration whose recorded inputs were given; `None` without a migration.
+    pub part: Option<String>,
+    /// How many recorded inputs did not run, because they are not one run of a program.
+    pub skipped: usize,
+    /// What to know about the migration, in whole sentences.
+    pub remarks: Vec<String>,
     /// How many inputs gave the same output and ending on both sides.
     pub same: usize,
     /// The differences that look alike, most frequent first.
@@ -242,6 +261,7 @@ impl DiffReport {
         } else if !self.not_checked.is_empty()
             || !self.changed_in_project.is_empty()
             || !self.outside.is_empty()
+            || self.skipped > 0
         {
             Verdict::NotChecked
         } else {
@@ -252,6 +272,11 @@ impl DiffReport {
     /// Whether nothing differs only because both programs failed on every input.
     pub fn both_always_failed(&self) -> bool {
         self.old_always_failed && self.verdict() == Verdict::NoDifference
+    }
+
+    /// Whether the input at `index` came from a generator.
+    pub fn is_generated(&self, index: usize) -> bool {
+        (self.given..self.given + self.generated).contains(&index)
     }
 
     /// The smallest input known to show the differences of `group`.
@@ -279,6 +304,17 @@ impl DiffReport {
                 "The programs could not see what these arguments name, because it is outside the project folder: {}. Write the full path.",
                 named.collect::<Vec<_>>().join(", ")
             ));
+        }
+        if self.skipped > 0 {
+            note(&format!(
+                "{} of the recorded inputs did not run, because they are more than one run of a program.",
+                self.skipped
+            ));
+        }
+        if self.generated > 0 {
+            note(
+                "The final check does not use the inputs from the generator. To keep one, write it to a file and run ata add FILE.",
+            );
         }
         if self.dropped > 0 {
             note(&format!(
@@ -360,24 +396,38 @@ impl DiffReport {
         } else if self.new_always_failed {
             note("The new program failed on every input. Check its command.");
         }
+        notes.extend(self.remarks.iter().cloned());
         notes
     }
 
     /// What to do next.
     pub fn next(&self) -> String {
+        let go_on = match &self.part {
+            Some(part) => format!("run the final check: ata gate {part}"),
+            None => "continue with the next part".to_owned(),
+        };
         match self.verdict() {
             Verdict::NoDifference if self.old_always_failed => {
                 "check the commands and the inputs, or add an input that works"
             }
             Verdict::NoDifference if !self.marked && !self.never_changed.is_empty() => {
+                let again = match self.part {
+                    Some(_) => "add it with ata add FILE and run ata diff again",
+                    None => "run it again with --extra 300",
+                };
                 return format!(
-                    "mark what can do no harm whatever stands there, as in {MARK}, and run it again with --extra 300 to try other values, or continue with the next part"
+                    "mark what can do no harm whatever stands there, as in {MARK}, and {again} to try other values, or {go_on}"
                 );
             }
             Verdict::NoDifference if !self.wanted_more => {
-                "run it again with --extra 300 to try more inputs made from these, or continue with the next part"
+                return format!(
+                    "run it again with --extra 300 to try more inputs made from these, or {go_on}"
+                );
             }
-            Verdict::NoDifference => "add other inputs, or continue with the next part",
+            Verdict::NoDifference => {
+                let how = self.part.as_ref().map_or("", |_| " with ata add FILE");
+                return format!("add other inputs{how}, or {go_on}");
+            }
             Verdict::Difference
                 if self.groups.iter().any(|group| group.stable == Some(false))
                     && self.groups.iter().all(|group| group.stable != Some(true)) =>
@@ -390,6 +440,10 @@ impl DiffReport {
             }
             Verdict::NotChecked if !self.outside.is_empty() => {
                 "write these paths in full, then run the same command again"
+            }
+            Verdict::NotChecked if self.not_checked.is_empty() => {
+                let part = self.part.as_deref().unwrap_or_default();
+                return format!("compare the inputs that did not run as well: ata compare {part}");
             }
             Verdict::NotChecked => {
                 "change what kept these inputs from being checked, then run the same command again"
@@ -730,7 +784,7 @@ impl Collector {
 /// Run both programs once per input, each run in its own copy of the project folder, and compare
 /// what they did. When more inputs are asked for, do the same with inputs made from the given
 /// ones, and look for a smaller input per group.
-pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
+pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
     if request.inputs.is_empty() {
         return Err(invalid("no inputs to compare"));
     }
@@ -754,6 +808,27 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
         ignore_stderr: request.ignore_stderr,
         names,
     };
+    // Before anything else runs: without its inputs the answer would say too much.
+    let asked = request.extra.unwrap_or(EXTRA);
+    let mut generated = Vec::new();
+    for line in request.generators.iter().filter(|_| asked > 0) {
+        let generator = Program::resolve("generator", line, &directory)?;
+        let inputs = generator.generate(line, &programs.copies, asked, request.timeout)?;
+        generated.extend(inputs);
+    }
+    let is_marked = request.inputs.iter().any(ProgramInput::is_marked);
+    let extra = request.extra.unwrap_or(if is_marked { EXTRA } else { 0 });
+    if request.extra.is_none() && is_marked {
+        // Nobody said that the samples may change as well.
+        for input in &mut request.inputs {
+            input.vary_stdin &= input.sample.is_none();
+        }
+    }
+    let wanted_more = extra > 0 || !generated.is_empty();
+    let mut outside = input::outside(&request.inputs, &directory);
+    outside.extend(input::outside(&generated, &directory));
+    outside.sort_unstable();
+    outside.dedup();
     let options = programs.old.arguments.iter();
     let options = options.filter_map(|argument| input::option_name(argument));
     let given = request.inputs.len();
@@ -761,6 +836,10 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
         report: DiffReport {
             inputs: Vec::new(),
             given,
+            generated: 0,
+            part: None,
+            skipped: 0,
+            remarks: Vec::new(),
             same: 0,
             groups: Vec::new(),
             not_checked: Vec::new(),
@@ -772,13 +851,13 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
             too_large: 0,
             stderr_ignored: request.ignore_stderr.then_some(0),
             dropped: 0,
-            wanted_more: request.extra > 0,
+            wanted_more,
             never_changed: kept::never_changed(&request.inputs),
             marked: request
                 .inputs
                 .iter()
                 .any(|input| input.vary_stdin || !input.vary.is_empty()),
-            outside: input::outside(&request.inputs, &directory),
+            outside,
             tried: Tried {
                 options: options.map(str::to_owned).collect(),
                 ..Tried::default()
@@ -801,9 +880,15 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
         collector.run(&programs, rest, request.timeout, jobs);
     }
     let mut made: Vec<ProgramInput> = Vec::new();
-    let mut left = request.extra;
+    if !generated.is_empty() {
+        jobs = programs.provide(request.jobs, generated.len(), run);
+        let kept = collector.run(&programs, &generated, request.timeout, jobs);
+        made.extend(kept.into_iter().cloned());
+        collector.report.generated = made.len();
+    }
+    let mut left = extra;
     // Without a single result the commands are wrong, not the inputs.
-    let mut unchanged = left == 0 || programs.copies.changed_in_project().0.is_empty();
+    let mut unchanged = !wanted_more || programs.copies.changed_in_project().0.is_empty();
     if left > 0 && unchanged && collector.report.not_checked.len() < given {
         let mut maker = Maker::new(&request.inputs);
         collector.report.too_large = maker.too_large();
@@ -835,7 +920,7 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     // Before the first groups run again and shrink, so that these are the ones shown first.
     rare_last(&mut report);
     // More runs only when they were asked for.
-    if request.extra > 0 && unchanged {
+    if wanted_more && unchanged {
         let (groups, inputs) = (&mut report.groups, &report.inputs);
         programs.repeat(groups, inputs, request.timeout);
         programs.shrink(groups, inputs, request.timeout, jobs);
@@ -857,6 +942,55 @@ fn rare_last(report: &mut DiffReport) {
 }
 
 impl Program {
+    /// The inputs that this program, given as `line`, prints when it is asked for `count`.
+    fn generate(
+        &self,
+        line: &str,
+        copies: &Copies,
+        count: usize,
+        timeout: Duration,
+    ) -> Result<Vec<ProgramInput>, ApiError> {
+        let failed = |reason: String| {
+            invalid(format!(
+                "the generator {line} {reason}. Nothing was compared. Fix it, or run ata diff --extra 0 to go without it"
+            ))
+        };
+        let asked = ProgramInput {
+            args: vec![count.to_string()],
+            ..ProgramInput::default()
+        };
+        let output = copies.lend(|copy| self.run(copies, copy, &asked, timeout));
+        let output = output.map_err(|err| failed(format!("gave no inputs: {err}")))?;
+        let end = match output.end {
+            End::Code(0) => None,
+            End::Code(code) => Some(format!("ended with exit code {code}")),
+            End::Signal(signal) => Some(format!("was ended by signal {signal}")),
+            End::TimedOut(seconds) => Some(format!("did not finish within {seconds} s")),
+        };
+        if let Some(end) = end {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let error = match stderr.trim_end().lines().last() {
+                Some(line) => format!(": {}", line.trim()),
+                None => String::new(),
+            };
+            return Err(failed(format!("{end}{error}")));
+        }
+        let text = String::from_utf8(output.stdout)
+            .map_err(|_| failed("printed something that is not UTF-8".into()))?;
+        let printed = text.lines().count();
+        if printed > count {
+            return Err(failed(format!(
+                "printed {printed} inputs, more than the {count} it was asked for with its last argument"
+            )));
+        }
+        read_inputs(&text).map_err(|err| {
+            failed(format!(
+                "printed something else than inputs: {}",
+                err.message
+            ))
+        })
+    }
+
     /// Run the program on one input in `copy`, and see what it changed there. The error says why the run
     /// gave no result.
     fn run(
@@ -918,6 +1052,11 @@ impl Program {
     }
 }
 
+/// Refuse a generator that could not start.
+pub(crate) fn check_generator(line: &str, directory: &Path) -> Result<(), ApiError> {
+    Program::resolve("generator", line, directory).map(drop)
+}
+
 pub(crate) fn invalid(message: impl Into<String>) -> ApiError {
     ApiError {
         code: ErrorCode::InvalidRequest,
@@ -940,7 +1079,8 @@ mod tests {
                 ..ProgramInput::default()
             }],
             timeout: Duration::from_secs(60),
-            extra: 0,
+            generators: Vec::new(),
+            extra: Some(0),
             ignore_stderr: false,
             jobs: None,
             ignore_files: Vec::new(),
@@ -1035,6 +1175,10 @@ mod tests {
         let report = |groups, not_checked| DiffReport {
             inputs: Vec::new(),
             given: 0,
+            generated: 0,
+            part: None,
+            skipped: 0,
+            remarks: Vec::new(),
             same: 5,
             groups,
             not_checked,
@@ -1057,6 +1201,10 @@ mod tests {
             report(Vec::new(), unchecked()).verdict(),
             Verdict::NotChecked
         );
+        let mut skipped = report(Vec::new(), Vec::new());
+        assert_eq!(skipped.verdict(), Verdict::NoDifference);
+        skipped.skipped = 1;
+        assert_eq!(skipped.verdict(), Verdict::NotChecked);
         let output = |stdout: &str| ProgramOutput {
             stdout: stdout.into(),
             stderr: Vec::new(),

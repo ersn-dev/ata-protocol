@@ -35,7 +35,7 @@ print(amount * rate())
 
 const HELPER: &str = "def rate():\n    return int(open(\"data/rate.txt\").read())\n";
 
-const RIGHT: &str = r#"import sys
+pub(super) const RIGHT: &str = r#"import sys
 try:
     value = int(sys.argv[1])
 except (IndexError, ValueError):
@@ -50,13 +50,13 @@ print(int(open("data/rate.txt").read()) * value)
 const INPUTS: &str = "{\"args\":[\"2\"]}\n{\"args\":[{\"vary\":\"5\"}]}\n{\"args\":[\"-1\"]}\n";
 const LINE: &str = "This migration uses ATA. Run `ata` first.";
 
-struct Project {
-    folder: TempDir,
-    config: TempDir,
+pub(super) struct Project {
+    pub(super) folder: TempDir,
+    pub(super) config: TempDir,
 }
 
 impl Project {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let project = Self {
             folder: tempfile::tempdir().unwrap(),
             config: tempfile::tempdir().unwrap(),
@@ -69,21 +69,21 @@ impl Project {
         project
     }
 
-    fn path(&self, path: &str) -> PathBuf {
+    pub(super) fn path(&self, path: &str) -> PathBuf {
         self.folder.path().join(path)
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn write(&self, path: &str, text: &str) {
         let path = self.path(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn read(&self, path: &str) -> String {
+    pub(super) fn read(&self, path: &str) -> String {
         fs::read_to_string(self.path(path)).unwrap()
     }
 
-    fn command(&self, args: &[&str]) -> Command {
+    pub(super) fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(ata_testkit::ata_bin());
         command
             .args(args)
@@ -93,12 +93,12 @@ impl Project {
     }
 
     /// Run `ata` and return its answer as JSON; the error when it has one.
-    fn ata(&self, args: &[&str], exit: i32) -> Value {
+    pub(super) fn ata(&self, args: &[&str], exit: i32) -> Value {
         json_of(self.command(args).arg("--json"), exit)
     }
 
     /// `ata start` for the two programs, with `more` options.
-    fn start(&self, more: &[&str], exit: i32) -> Value {
+    pub(super) fn start(&self, more: &[&str], exit: i32) -> Value {
         self.ata(&[&START[..], more].concat(), exit)
     }
 
@@ -122,7 +122,7 @@ impl Project {
     }
 }
 
-const START: [&str; 9] = [
+pub(super) const START: [&str; 9] = [
     "start",
     "--old",
     "python3 src/old.py",
@@ -643,7 +643,8 @@ fn the_answer_for_a_person_shows_the_way_on() {
         "  old program: src\n  new program: port\n  both get: data\n",
         "Recorded 3 inputs for main\n",
         "Kept for ata diff: --ignore-stderr. The final check",
-        "ata diff \"python3 src/old.py\" \"python3 port/new.py\" --ignore-stderr --inputs FILE\n",
+        "on the recorded inputs: ata diff\n",
+        "ata add FILE",
         "{\"vary\": \"2.5\"}",
         "\nNext: write the new program in port",
     ] {

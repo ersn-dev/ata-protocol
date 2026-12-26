@@ -1,0 +1,643 @@
+//! `ata diff` without commands and `ata add`, in a project that `ata start` has set up.
+
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use ata_runtime::RuntimeConfig;
+use ata_types::{
+    api::{AgentKernelApi as _, DecideRequest, ProposePolicyRequest, UnitRequest},
+    json::{
+        canonical_json, parse_strict,
+        serde_json::{Value, json},
+    },
+    scenario::Scenario,
+    value::{Data, Value as WireValue},
+};
+
+use super::start::{Project, RIGHT, START};
+
+const LAST: &str = ".ata/work/last-diff.json";
+
+impl Project {
+    fn last(&self) -> Value {
+        parse_strict(&self.read(LAST)).unwrap()
+    }
+
+    fn message(&self, args: &[&str]) -> String {
+        let error = self.ata(args, 2);
+        error["message"].as_str().unwrap().to_owned()
+    }
+
+    fn shown(&self, args: &[&str]) -> String {
+        let output = self.command(args).output().unwrap();
+        String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap()
+    }
+
+    fn add(&self, lines: &str) -> Value {
+        self.write("more.jsonl", lines);
+        self.ata(&["add", "more.jsonl"], 0)
+    }
+
+    fn config(&self) -> RuntimeConfig {
+        RuntimeConfig {
+            authority_dir: Some(self.config.path().join("authority")),
+            ..RuntimeConfig::default()
+        }
+    }
+}
+
+#[test]
+fn a_mistake_is_found_with_the_recorded_inputs_and_the_answer_is_kept() {
+    let project = Project::new();
+    project.start(&["--no-seal"], 0);
+    let right = project.ata(&["diff", "--extra", "0"], 0);
+    assert_eq!((&right["given"], &right["same"]), (&json!(3), &json!(3)));
+    assert_eq!(right["part"], "main");
+    let notes = right["notes"].to_string();
+    assert!(notes.contains("--pass-env"), "{notes}");
+    assert!(
+        right["next"].as_str().unwrap().ends_with("ata gate main"),
+        "{right}"
+    );
+    assert_eq!(project.last()["result"], right);
+
+    project.write("port/new.py", &RIGHT.replace("* value", "* value + 1"));
+    // One of the recorded inputs is marked.
+    let wrong = project.ata(&["diff"], 1);
+    assert_eq!(wrong["made"], 100, "{wrong}");
+    assert_eq!(wrong["groups"][0]["differs"], json!(["stdout"]));
+    let last = project.last();
+    assert_eq!((&last["part"], &last["result"]), (&json!("main"), &wrong));
+    assert!(last["at"].is_string());
+    let shown = project.shown(&["diff", "main", "--extra", "0"]);
+    assert!(
+        shown.starts_with("Compared 3 recorded inputs: 1 the same, 2 different\n"),
+        "{shown}"
+    );
+    assert_eq!(project.last()["result"]["made"], 0);
+
+    let other = project.message(&["diff", "python3 src/old.py"]);
+    assert!(
+        other.contains("only main") && other.contains("OLD NEW"),
+        "{other}"
+    );
+    let inputs = project.message(&["diff", "--inputs", "inputs.jsonl"]);
+    assert!(inputs.contains("ata add FILE"), "{inputs}");
+}
+
+#[test]
+fn the_saved_options_are_used() {
+    let project = Project::new();
+    let noisy = |text: &str| {
+        format!(
+            "{RIGHT}open('log', 'w').write('{text}')\nopen('data.json', 'w').write('{{ \"a\":1}}')\nprint('{text}', file=sys.stderr)\n"
+        )
+    };
+    project.write("src/old.py", &noisy("one").replace("{ \"a\"", "{\"a\""));
+    project.write("port/new.py", &noisy("two"));
+    let options = [
+        "--ignore-file",
+        "log",
+        "--ignore-stderr",
+        "--read-with",
+        "data.json=python3 -m json.tool {}",
+    ];
+    project.start(&["--no-seal"], 0);
+    let without = project.ata(&["diff", "--extra", "0"], 1);
+    assert_eq!(
+        without["groups"][0]["differs"],
+        json!(["stderr", "files"]),
+        "{without}"
+    );
+    // Options of one run are not kept.
+    project.ata(&[&["diff", "--extra", "0"], &options[..]].concat(), 0);
+    project.ata(&["diff", "--extra", "0"], 1);
+    project.ata(&[&["start"], &options[..]].concat(), 0);
+    let with = project.ata(&["diff", "--extra", "0"], 0);
+    assert_eq!(with["stderr_ignored"], 2, "{with}");
+}
+
+#[test]
+fn a_new_program_is_built_first() {
+    let project = Project::new();
+    fs::remove_dir_all(project.path("port")).unwrap();
+    let start = [
+        "start",
+        "--old",
+        "python3 src/old.py",
+        "--new",
+        "python3 port/out/new.py",
+        "--build",
+        "python3 build.py",
+        "--shared",
+        "data",
+        "--inputs",
+        "inputs.jsonl",
+        "--no-seal",
+    ];
+    project.ata(&start, 0);
+    let error = project.message(&["diff"]);
+    assert!(error.contains("could not be built"), "{error}");
+    assert!(error.contains("nothing was compared"), "{error}");
+    // An older answer must not stay.
+    assert_eq!(project.last()["error"]["message"], error);
+
+    project.write("port/new.txt", RIGHT);
+    project.write(
+        "port/build.py",
+        "import os, shutil\nos.makedirs('out', exist_ok=True)\nshutil.copy('new.txt', 'out/new.py')\n",
+    );
+    project.ata(&["diff", "--extra", "0"], 0);
+    project.write("port/new.txt", &RIGHT.replace("* value", "* 2"));
+    project.ata(&["diff", "--extra", "0"], 1);
+}
+
+#[test]
+fn a_missing_or_damaged_working_file_is_explained() {
+    let project = Project::new();
+    let nothing = project.message(&["diff"]);
+    assert!(nothing.contains("ata start --old"), "{nothing}");
+    assert!(nothing.contains("ata diff OLD NEW"), "{nothing}");
+
+    project.start(&["--no-seal", "--ignore-stderr"], 0);
+    fs::remove_dir_all(project.path(".ata/work")).unwrap();
+    let rebuilt = project.ata(&["diff"], 0);
+    // The mark is gone with the file.
+    assert_eq!(
+        (&rebuilt["given"], &rebuilt["made"]),
+        (&json!(3), &json!(0))
+    );
+    let notes = rebuilt["notes"].to_string();
+    assert!(notes.contains("first ata start command again"), "{notes}");
+
+    project.write("ata/ata-tool.json", "{}");
+    let neither = project.message(&["diff"]);
+    assert!(
+        neither.contains("ata/ata-tool.json cannot be read"),
+        "{neither}"
+    );
+
+    for damaged in ["{", "{\"old\": 1}"] {
+        project.write(".ata/work/diff.json", damaged);
+        for args in [&["diff"][..], &["add", "inputs.jsonl"]] {
+            let message = project.message(args);
+            assert!(message.contains(".ata/work/diff.json"), "{message}");
+            assert!(message.contains("delete it"), "{message}");
+        }
+    }
+}
+
+#[test]
+fn a_manifest_that_ata_did_not_write_is_sent_to_compare() {
+    let project = Project::new();
+    project.start(&["--no-seal"], 0);
+    let other = Project::new();
+    fs::create_dir(other.path("mine")).unwrap();
+    for file in ["ata-tool.json", "inputs.jsonl"] {
+        fs::copy(
+            project.path("ata").join(file),
+            other.path("mine").join(file),
+        )
+        .unwrap();
+    }
+    let manifest = ["--manifest", "mine/ata-tool.json", "--workspace", "port"];
+    other.ata(&[&["start", "--no-seal"], &manifest[..]].concat(), 2);
+    let message = other.message(&["diff", "main"]);
+    assert!(message.contains("ata compare main"), "{message}");
+    let plain = other.message(&["add", "inputs.jsonl"]);
+    assert!(plain.contains("scenario body"), "{plain}");
+    other.write("bodies.jsonl", &body("4", ""));
+    let added = other.ata(&["add", "bodies.jsonl"], 0);
+    assert_eq!(
+        (&added["added"], &added["next"]),
+        (&json!(1), &json!("ata compare main"))
+    );
+}
+
+/// A scenario body for one run of the program.
+fn body(argument: &str, stdin: &str) -> String {
+    let mut input = vec![json!(["args", [argument]])];
+    if !stdin.is_empty() {
+        let data = Data::Bytes(stdin.into());
+        input.push(json!(["stdin", WireValue { data, native: None }.to_json()]));
+    }
+    let body = json!({
+        "steps": [{"action": "run", "input": {"$map": input}}],
+        "points": {"end": {
+            "after_step": 0,
+            "components": ["stdout", "stderr", "exit_code", "changed_files"],
+        }},
+    });
+    format!("{body}\n")
+}
+
+#[test]
+fn added_inputs_and_marks_are_used_from_then_on() {
+    let project = Project::new();
+    project.write("inputs.jsonl", "{\"args\":[\"2\"]}\n");
+    project.start(&["--no-seal"], 0);
+    // Wrong only above every recorded input.
+    let wrong = RIGHT.replace("* value)", "* value + (value > 1000))");
+    project.write("port/new.py", &wrong);
+    assert_eq!(project.ata(&["diff"], 0)["made"], 0);
+
+    let lines = format!(
+        "{{\"args\":[\"8\"]}}\n{}{{\"args\":[\"8\"]}}\n{{\"args\":[\"2\"]}}\n",
+        body("9", "")
+    );
+    let added = project.add(&lines);
+    assert_eq!(
+        (
+            &added["added"],
+            &added["known"],
+            &added["repeated"],
+            &added["next"]
+        ),
+        (&json!(2), &json!(1), &json!(1), &json!("ata diff")),
+        "{added}"
+    );
+    assert_eq!(project.ata(&["diff"], 0)["given"], 3);
+
+    // A mark for a known input.
+    let marked = project.add("{\"args\":[{\"vary\":\"2\"}]}\n");
+    assert_eq!((&marked["added"], &marked["known"]), (&json!(0), &json!(1)));
+    let found = project.ata(&["diff"], 1);
+    assert_eq!((&found["given"], &found["made"]), (&json!(3), &json!(100)));
+    assert_eq!(project.ata(&["diff", "--extra", "0"], 0)["made"], 0);
+
+    // What is recorded counts in the final check.
+    project.add("{\"args\":[\"5000\"]}\n");
+    project.ata(&["diff", "main", "--extra", "0"], 1);
+    project.ata(&["gate"], 1);
+
+    let before = project.read(".ata/work/diff.json");
+    for (lines, expected) in [
+        ("{\"args\":[]}\nx\n", "inputs line 2: "),
+        ("", "the inputs are empty"),
+        ("{\"args\":[\"3\"],\"steps\":[]}\n", "inputs line 1: "),
+    ] {
+        project.write("more.jsonl", lines);
+        let message = project.message(&["add", "more.jsonl"]);
+        assert!(message.contains(expected), "{message}");
+    }
+    let part = project.message(&["add", "inputs.jsonl", "--part", "other"]);
+    assert!(part.contains("only main"), "{part}");
+    assert_eq!(project.read(".ata/work/diff.json"), before);
+}
+
+#[test]
+fn an_input_that_cannot_be_recorded_is_named() {
+    let project = Project::new();
+    project.write(
+        "src/old.py",
+        "import sys, time\nprint(time.time_ns() if sys.argv[1] == '77' else 1)\n",
+    );
+    project.start(&["--no-seal"], 0);
+    project.write("more.jsonl", "{\"args\":[\"77\"]}\n{\"args\":[\"78\"]}\n");
+    let message = project.message(&["add", "more.jsonl"]);
+    assert!(message.contains("the input 77;"), "{message}");
+    assert!(message.contains("fixed date or seed"), "{message}");
+    assert_eq!(project.ata(&["diff", "--extra", "0"], 1)["given"], 3);
+}
+
+#[test]
+fn samples_that_were_recorded_are_not_changed_without_being_asked() {
+    let project = Project::new();
+    let program = "import sys\nprint(sum(map(int, sys.stdin.read().split())))\n";
+    project.write("src/old.py", program);
+    project.write("port/new.py", program);
+    project.write("samples/a.txt", "4 5");
+    let start = [&START[..7], &["--samples", "samples", "--no-seal"]].concat();
+    project.ata(&start, 0);
+    let plain = project.ata(&["diff"], 0);
+    assert_eq!((&plain["given"], &plain["made"]), (&json!(1), &json!(0)));
+    assert_eq!(
+        project.ata(&["diff", "--extra", "5", "--ignore-stderr"], 0)["made"],
+        5
+    );
+}
+
+#[test]
+fn a_generator_gives_more_inputs_and_its_failures_are_errors() {
+    let project = Project::new();
+    project.write("inputs.jsonl", "{\"args\":[\"2\"]}\n");
+    project.start(&["--no-seal"], 0);
+    project.write(
+        "port/new.py",
+        &RIGHT.replace("* value)", "* value + (value > 1000))"),
+    );
+    let missing = project.message(&["add", "python3x gen.py", "--as", "generator"]);
+    assert!(missing.starts_with("generator program: "), "{missing}");
+
+    let good = "import json, sys\nfor n in range(int(sys.argv[-1])):\n    print(json.dumps({'args': [str(n * 1000)]}))\n";
+    project.write("gen.py", good);
+    let saved = project.ata(&["add", "python3 gen.py", "--as", "generator"], 0);
+    assert_eq!(
+        (&saved["as"], &saved["next"]),
+        (&json!("generator"), &json!("ata diff"))
+    );
+    let found = project.ata(&["diff", "--extra", "4"], 1);
+    assert_eq!(
+        (&found["given"], &found["generated"], &found["made"]),
+        (&json!(1), &json!(4), &json!(0)),
+        "{found}"
+    );
+    let group = &found["groups"][0];
+    assert_eq!(group["example"]["generated"], true, "{group}");
+    assert_eq!(group["example"]["input"], json!({"args": ["2000"]}));
+    assert!(found["notes"].to_string().contains("ata add FILE"));
+    let shown = project.shown(&["diff"]);
+    assert!(
+        shown.starts_with("Compared 1 recorded input and 100 from the generator: "),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("{\"args\":[\"2000\"]} (from the generator)\n"),
+        "{shown}"
+    );
+    assert_eq!(
+        project.ata(&["status"], 0)["units"][0]["status"],
+        "recorded"
+    );
+    project.ata(&["compare", "main"], 0);
+    // Nothing of it runs then.
+    assert_eq!(project.ata(&["diff", "--extra", "0"], 0)["generated"], 0);
+
+    project.write("port/new.py", RIGHT);
+    for (generator, expected) in [
+        (
+            "import sys\nprint('{\"args\":[]}')\nsys.exit('no data')\n",
+            "exit code 1: no data",
+        ),
+        ("print('{\"args\":[]}\\n{\"args\":[}')\n", "inputs line 2: "),
+        (
+            "print('{\"args\":[]}\\n' * 6, end='')\n",
+            "printed 6 inputs, more than the 5",
+        ),
+        ("print('x' * (5 << 20))\n", "wrote more than"),
+        ("", "the inputs are empty"),
+        ("import time\ntime.sleep(30)\n", "did not finish within 2 s"),
+    ] {
+        project.write("gen.py", generator);
+        let args = ["diff", "--extra", "5", "--timeout-seconds", "2"];
+        let message = project.message(&args);
+        assert!(message.contains(expected), "{message}");
+        assert!(
+            message.contains("the generator python3 gen.py"),
+            "{message}"
+        );
+        assert_eq!(project.last()["error"]["message"], message);
+    }
+}
+
+#[test]
+fn an_input_that_is_not_one_run_is_never_called_the_same() {
+    let project = Project::new();
+    project.start(&["--no-seal"], 0);
+    let mut two = parse_strict(body("6", "").trim()).unwrap();
+    let step = two["steps"][0].clone();
+    two["steps"].as_array_mut().unwrap().push(step);
+    project.add(&format!("{two}\n"));
+    let report = project.ata(&["diff", "--extra", "0"], 2);
+    assert_eq!(
+        (&report["same"], &report["skipped"]),
+        (&json!(3), &json!(1))
+    );
+    let next = report["next"].as_str().unwrap();
+    assert!(next.contains("ata compare main"), "{next}");
+}
+
+/// Every scenario in the files below `folder`.
+fn scenarios(folder: &Path, found: &mut Vec<Value>) {
+    fn collect(value: &Value, found: &mut Vec<Value>) {
+        match value {
+            Value::Object(_) if value["scenario_id"].is_string() && value["body"].is_object() => {
+                found.push(value.clone());
+            }
+            Value::Object(members) => members.values().for_each(|value| collect(value, found)),
+            Value::Array(items) => items.iter().for_each(|value| collect(value, found)),
+            _ => {}
+        }
+    }
+    for entry in fs::read_dir(folder).unwrap() {
+        let path: PathBuf = entry.unwrap().path();
+        if path.is_dir() {
+            scenarios(&path, found);
+        } else if let Ok(text) = fs::read_to_string(&path) {
+            for value in text.lines().filter_map(|line| parse_strict(line).ok()) {
+                collect(&value, found);
+            }
+        }
+    }
+}
+
+/// The arguments and the stdin of a scenario that are long enough to tell it from others.
+fn texts(scenario: &Value) -> Vec<String> {
+    let input = WireValue::from_json(&scenario["body"]["steps"][0]["input"]).unwrap();
+    let Data::Map(members) = input.data else {
+        panic!("{scenario}");
+    };
+    let mut found = Vec::new();
+    for (_, value) in members {
+        match value.data {
+            Data::List(args) => found.extend(args.into_iter().filter_map(|arg| match arg.data {
+                Data::String(text) => Some(text),
+                _ => None,
+            })),
+            Data::Bytes(bytes) => found.push(String::from_utf8_lossy(&bytes).into_owned()),
+            _ => {}
+        }
+    }
+    found.retain(|text| text.len() >= 6);
+    found
+}
+
+/// Whether `word` appears in `text` as a whole token (not immediately adjacent to an ASCII
+/// alphanumeric character), so an unspent fuzzed integer does not false-positive inside a
+/// revealed scenario's arithmetic stdout or a hex digest.
+fn contains_token(text: &str, word: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut offset = 0;
+    while let Some(pos) = text[offset..].find(word) {
+        let start = offset + pos;
+        let end = start + word.len();
+        let before_alnum = start > 0 && bytes[start - 1].is_ascii_alphanumeric();
+        let after_alnum = end < bytes.len() && bytes[end].is_ascii_alphanumeric();
+        if !before_alnum && !after_alnum {
+            return true;
+        }
+        offset = start + 1;
+    }
+    false
+}
+
+#[test]
+fn hidden_and_unused_sealed_inputs_are_never_shown() {
+    // A manifest as ATA writes it, with a pool from which inputs can be hidden.
+    let model = Project::new();
+    model.start(&["--no-seal"], 0);
+    let project = Project::new();
+    project.write("ata/ata-tool.json", &model.read("ata/ata-tool.json"));
+    let pool: Vec<_> = (0..4)
+        .map(|n| {
+            let body = body(&format!("70000{n}"), &format!("secret-{n}"));
+            Scenario::from_body(parse_strict(body.trim()).unwrap()).unwrap()
+        })
+        .collect();
+    let lines = pool
+        .iter()
+        .map(|scenario| canonical_json(&scenario.to_json()).unwrap() + "\n");
+    project.write("ata/inputs.jsonl", &lines.collect::<String>());
+    let start = [
+        "start",
+        "--manifest",
+        "ata/ata-tool.json",
+        "--workspace",
+        "port",
+    ];
+    project.ata(&[&start[..], &["--seal-count", "40"]].concat(), 0);
+    // Saves the commands, and marks an input that may be hidden later.
+    let marked = "{\"args\":[{\"vary\":\"700001\"}],\"stdin\":\"secret-1\"}\n";
+    project.write("inputs.jsonl", marked);
+    project.start(&[], 0);
+
+    let mut runtime = ata_runtime::open(project.folder.path().into(), project.config()).unwrap();
+    let policy = json!({
+        "schema": "urn:ata-protocol:schema:policy:1",
+        "unit": "main",
+        "revision": 1,
+        "hidden_count": 1,
+    });
+    let proposal = runtime
+        .api()
+        .propose_policy(ProposePolicyRequest {
+            unit: "main".into(),
+            policy: canonical_json(&policy).unwrap(),
+            reason: "hide one".into(),
+        })
+        .unwrap()
+        .proposal;
+    runtime
+        .api()
+        .decide(DecideRequest {
+            proposal: proposal.id.clone(),
+            proposal_digest: proposal.digest(),
+            approve: true,
+        })
+        .unwrap();
+    drop(runtime);
+
+    let work = || project.read(".ata/work/diff.json") + &project.read(LAST);
+    // What a shown input (or its computed output) holds as well is no secret.
+    let secret_in = |secret: &[Value], shown: &[String], answers: &[String]| {
+        assert!(!secret.is_empty());
+        for scenario in secret {
+            let id = scenario["scenario_id"].as_str().unwrap();
+            let mut words = texts(scenario);
+            words.retain(|word| !shown.iter().any(|shown| shown == word));
+            for answer in answers {
+                assert!(!answer.contains(id), "{id:?} in {answer}");
+                let found = words.iter().find(|word| contains_token(answer, word));
+                assert!(found.is_none(), "{found:?} in {answer}");
+            }
+        }
+    };
+    let pool: Vec<_> = pool.iter().map(Scenario::to_json).collect();
+
+    // Before the first gate nobody knows which one is hidden.
+    let undrawn = project.message(&["diff"]);
+    assert!(undrawn.contains("ata gate main"), "{undrawn}");
+    assert!(undrawn.contains("hides"), "{undrawn}");
+    secret_in(&pool, &[], &[undrawn, project.shown(&["diff"]), work()]);
+    let again = project.start(&[], 0);
+    assert!(
+        again["warnings"].to_string().contains("ata gate"),
+        "{again}"
+    );
+    secret_in(&pool, &[], &[work()]);
+
+    project.ata(&["gate"], 0);
+    let agent = ata_runtime::open_agent(project.folder.path().into(), project.config());
+    let unit = "main".to_owned();
+    let visible = agent.unwrap().agent_inputs(UnitRequest { unit }).unwrap();
+    let shown: Vec<_> = visible.scenarios.iter().map(Scenario::to_json).collect();
+    let mut shown: Vec<_> = shown.iter().flat_map(texts).collect();
+    // Revealed scenarios' computed outputs (`3 * v`, `3 * v + 1`) are legitimately shown by
+    // `ata diff`, so an unspent fuzzed integer that happens to equal one is not a leak.
+    let outputs: Vec<String> = shown
+        .iter()
+        .filter_map(|word| word.parse::<i128>().ok())
+        .flat_map(|v| {
+            [
+                v.checked_mul(3),
+                v.checked_mul(3).and_then(|n| n.checked_add(1)),
+            ]
+        })
+        .flatten()
+        .map(|n| n.to_string())
+        .collect();
+    shown.extend(outputs);
+    let visible: BTreeSet<_> = visible
+        .scenarios
+        .into_iter()
+        .map(|scenario| scenario.scenario_id)
+        .collect();
+    let is_secret = |one: &Value| !visible.contains(one["scenario_id"].as_str().unwrap());
+    let mut secret = pool;
+    secret.retain(is_secret);
+    assert_eq!(secret.len(), 1);
+    assert_eq!(texts(&secret[0]).len(), 2);
+    let mut unused = Vec::new();
+    scenarios(&project.config.path().join("authority"), &mut unused);
+    unused.retain(is_secret);
+    assert!(unused.len() > 10, "{}", unused.len());
+    secret.append(&mut unused);
+
+    let mark_all: String = (0..4)
+        .map(|n| {
+            marked
+                .replace("700001", &format!("70000{n}"))
+                .replace("secret-1", &format!("secret-{n}"))
+        })
+        .collect();
+    for wrong in [false, true] {
+        if wrong {
+            project.write("port/new.py", &RIGHT.replace("* value", "* value + 1"));
+        }
+        let exit = i32::from(wrong);
+        let report = project.ata(&["diff", "--extra", "0"], exit);
+        assert_eq!(report["given"], visible.len(), "{report}");
+        let text = project.shown(&["diff", "--extra", "0"]);
+        secret_in(&secret, &shown, &[report.to_string(), text, work()]);
+        // Neither do the marks of inputs that the author knows.
+        project.write("inputs.jsonl", &mark_all);
+        let added = project.ata(&["add", "inputs.jsonl"], 0);
+        assert_eq!((&added["added"], &added["known"]), (&json!(0), &json!(4)));
+        secret_in(&secret, &shown, &[added.to_string(), work()]);
+        project.start(&[], 0);
+        secret_in(&secret, &shown, &[work()]);
+        let marks = parse_strict(&project.read(".ata/work/diff.json")).unwrap();
+        assert_eq!(marks["marks"].as_object().unwrap().len(), 3);
+    }
+}
+
+#[test]
+fn inputs_can_come_from_stdin() {
+    use std::io::Write as _;
+
+    let project = Project::new();
+    project.start(&["--no-seal"], 0);
+    let mut command: Command = project.command(&["add", "-"]);
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let mut child = command.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"{\"args\":[\"8\"]}\n").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let shown = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(shown, "Recorded 1 new input for main\nNext: ata diff\n");
+}

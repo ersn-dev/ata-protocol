@@ -94,6 +94,7 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
         assert!(help.contains(heading), "missing heading {heading}:\n{help}");
     }
     assert!(help.contains("\n  start "), "{help}");
+    assert!(help.contains("\n  add "), "{help}");
     // Internal host subcommands hidden from top-level help.
     for hidden in ["\n  operation ", "\n  driver ", "\n  fuzzer "] {
         assert!(

@@ -10,6 +10,7 @@
 //! - `reproduce_and_env`: `ata reproduce`, environments, and the copy scan.
 //! - `run_folder`: programs that run in copies of the project files a manifest names.
 //! - `sealed`: sealed scenarios, confidentiality, and `ata seal`.
+//! - `session_diff`: `ata diff` alone and `ata add`, in a project set up with `ata start`.
 //! - `sources_and_snapshot`: multi-source manifests and tool snapshots.
 //! - `start`: `ata start` with two commands or a manifest, and starting again.
 //! - `tool_defaults_and_modes`: manifest defaults and verification modes.
@@ -26,6 +27,7 @@ mod reproduce_and_env;
 #[cfg(unix)]
 mod run_folder;
 mod sealed;
+mod session_diff;
 mod sources_and_snapshot;
 mod start;
 mod tool_defaults_and_modes;
