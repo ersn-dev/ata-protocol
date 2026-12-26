@@ -13,12 +13,12 @@
 
 use std::{
     env,
-    fs::{File, Metadata},
+    fs::{File, FileTimes, Metadata},
     io::{self, Read, Write as _},
     path::{Path, PathBuf},
     process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
-        Mutex,
+        Mutex, PoisonError, RwLock,
         mpsc::{self, Receiver, RecvTimeoutError},
     },
     thread,
@@ -53,6 +53,38 @@ pub struct ProcessTree {
 /// authority location (state and trust).
 pub const STRIPPED_ENV: [&str; 2] = ["ATA_AUTHORITY_DIR", "XDG_DATA_HOME"];
 
+/// Held for writing while a process starts and for reading while [`copy_file`] has its copy open.
+/// Until a new process has replaced itself with its program it holds every open file, and no
+/// system runs a program that is still open for writing.
+static STARTING: RwLock<()> = RwLock::new(());
+
+/// How many bytes can still be written in the file system of `path`; `None` where that is unknown.
+pub fn free_space(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let space = rustix::fs::statvfs(path).ok()?;
+        Some(space.f_bavail.saturating_mul(space.f_frsize))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Copy a file with its permissions and modification time, into the file at `to` if there is
+/// one. Unlike a copy made by other means,
+/// it can be run at once, also while other threads start processes.
+pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    let mut source = File::open(from)?;
+    let metadata = source.metadata()?;
+    let _open = STARTING.read().unwrap_or_else(PoisonError::into_inner);
+    let mut copy = File::create(to)?;
+    io::copy(&mut source, &mut copy)?;
+    copy.set_times(FileTimes::new().set_modified(metadata.modified()?))?;
+    copy.set_permissions(metadata.permissions())
+}
+
 impl ProcessTree {
     /// Spawn `command` as the root of a new process tree.
     ///
@@ -62,6 +94,7 @@ impl ProcessTree {
         for name in STRIPPED_ENV {
             command.env_remove(name);
         }
+        let _starting = STARTING.write().unwrap_or_else(PoisonError::into_inner);
         #[cfg(unix)]
         let (child, (stdin, stdout, stderr)) = {
             use std::os::unix::process::CommandExt as _;
@@ -221,8 +254,9 @@ pub fn run_program(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let deadline = Instant::now() + timeout;
     let mut tree = ProcessTree::spawn(command)?;
+    // Starting may have to wait for a copy; that is not the program's time.
+    let deadline = Instant::now() + timeout;
     if let Some(mut pipe) = tree.stdin.take() {
         thread::spawn(move || {
             // A program that exits without reading its input closes the pipe; that is its
