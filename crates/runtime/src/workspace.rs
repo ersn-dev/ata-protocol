@@ -332,6 +332,41 @@ impl Runtime {
     }
 }
 
+/// Create a new directory in the temporary directory that only this user can enter.
+pub(crate) fn private_directory(prefix: &str) -> Result<PathBuf, ApiError> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let raw_root = loop {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = env::temp_dir().join(format!("{prefix}{pid}-{nanos:x}-{seq}"));
+        match fs::create_dir(&candidate) {
+            Ok(()) => break candidate,
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => {
+                return Err(ApiError {
+                    code: ErrorCode::StorageFailure,
+                    message: format!("{}: {err}", candidate.display()),
+                });
+            }
+        }
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(err) = fs::set_permissions(&raw_root, fs::Permissions::from_mode(0o700)) {
+            let _ = fs::remove_dir_all(&raw_root);
+            return Err(ApiError {
+                code: ErrorCode::StorageFailure,
+                message: format!("{}: {err}", raw_root.display()),
+            });
+        }
+    }
+    Ok(fs::canonicalize(&raw_root).unwrap_or(raw_root))
+}
+
 /// A private temporary directory holding only the staged target workspace, cleaned up on drop.
 struct StagedWorkspace {
     root: PathBuf,
@@ -345,37 +380,7 @@ impl StagedWorkspace {
         workspace_rel: &str,
         original_files: &[(String, PathBuf)],
     ) -> Result<Self, ApiError> {
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let pid = std::process::id();
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let raw_root = loop {
-            let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let candidate = env::temp_dir().join(format!("ata-stage-{pid}-{nanos:x}-{seq}"));
-            match fs::create_dir(&candidate) {
-                Ok(()) => break candidate,
-                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(err) => {
-                    return Err(ApiError {
-                        code: ErrorCode::StorageFailure,
-                        message: format!("{}: {err}", candidate.display()),
-                    });
-                }
-            }
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if let Err(err) = fs::set_permissions(&raw_root, fs::Permissions::from_mode(0o700)) {
-                let _ = fs::remove_dir_all(&raw_root);
-                return Err(ApiError {
-                    code: ErrorCode::StorageFailure,
-                    message: format!("{}: {err}", raw_root.display()),
-                });
-            }
-        }
-        let root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
+        let root = private_directory("ata-stage-")?;
         let workspace = if workspace_rel == "." {
             root.clone()
         } else {
