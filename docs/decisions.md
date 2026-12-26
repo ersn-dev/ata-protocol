@@ -43,6 +43,7 @@ Append-only decision log for ATA.
 | [ADR-031](#adr-031) | Gate without the original, copy scan, independence verdict, and confidence summary | Accepted | [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md) |
 | [ADR-032](#adr-032) | Direction: the agent's toolbox and an independent judge | Accepted | Each step updates the spec |
 | [ADR-033](#adr-033) | Programs run in copies of the files the manifest names | Accepted | [tool-protocol.md](spec/tool-protocol.md), [data-model.md](spec/data-model.md) |
+| [ADR-034](#adr-034) | Decision modes: no proposal stops the work | Accepted | [state-and-trust.md](spec/state-and-trust.md), [verification.md](spec/verification.md) |
 
 ## Decisions
 
@@ -165,7 +166,7 @@ Standardizes `ata-tool.json` manifests, stdin/stdout operations (`discover`, `pr
 Revised 2026-12-13 ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)): the runner is the host's built-in loop and is not replaceable. The experimental runner replacement (`components.x-runners`/`components.x-runner`), its `urn:ata-protocol:schema:runner-request:0` request and the forwarded `x-driver-initialize` negotiation are removed, and a baseline no longer binds a runner identity. The built-in runner sends each scenario to the driver exactly once by construction; a retry inside a driver is a documented gap, and the trust limits name an unconfined runner or driver. A tool-supplied runner added no attack power beyond a driver (skipping, fabrication, hidden retries and copying the baseline are all available to a driver), while it made driver negotiation optional and bypassed the host's sequence checks, and no concrete use case needed it. Robustness needs (per-scenario deadlines, batch limits, parallel sessions) belong in the built-in runner. Rejects keeping runner replacement behind a mandatory attempt log or per-scenario receipts: both are self-report by the code they would check, and only confinement covers runners and drivers alike. The optional tool `plan` operation (`operations.plan`) is removed in the same change: `ata` and `ata-mcp` never called it, it had no kernel effect, and only a prototype fixture declared it. Scenario planning stays kernel-owned ([ADR-026](#adr-026)); a tool-supplied plan can return with a concrete use case, and `context` remains the way a tool adds hints for the agent.
 
 ### <a id="adr-019"></a>ADR-019: Repository state and decision trust
-- **Status:** Accepted (revised 2026-12-07, 2026-12-11, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-25)
+- **Status:** Accepted (revised 2026-12-07, 2026-12-11, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-25, 2026-12-26)
 - **Spec:** [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md)
 
 Stores immutable canonical objects in `.ata/objects/` and a single HMAC-chained `.ata/log.jsonl` bound to an external local key, session digest, and durable head, requiring explicit user authorization for recovery and fresh baseline approval afterward. Rejects separate logs, in-place baseline replacement, treating recovery as approval, and committed keys; assumes local key/pin isolation when threat guarantees matter.
@@ -194,8 +195,10 @@ Revised 2026-12-25 ([#162](https://github.com/ersn-dev/ata-protocol/issues/162))
 
 Rejects accepting removals or changed results on their own (an agent could delete the input it fails), a snapshot replacement that only grows pool files (a second way to store what the baseline holds, with its own rules), recording everything again on each addition (slow, and one unstable earlier result would block adding), copying revealed and sealed scenarios to each new digest (an interruption could lose them), dropping the approval when the original changed but every recorded result is the same (inputs nobody recorded may behave differently), and lowering `hidden_count` when too few inputs are eligible (only the user loosens a policy).
 
+Revised 2026-12-26 ([#182](https://github.com/ersn-dev/ata-protocol/issues/182)): an undecided proposal no longer stops the agent, whatever it asks for, and the user can decide in advance with a decision mode. The log gains the `mode` event, and an `approve` made under a mode names it ([ADR-034](#adr-034)). A recording passes over an input that an undecided contract declares a new requirement, instead of refusing the whole request. This narrows the rejection of accepting removals and changed results on their own: they are accepted only when the user has set `skip`, and every report lists them.
+
 ### <a id="adr-020"></a>ADR-020: Compare observations under a migration contract
-- **Status:** Accepted (revised 2026-12-07, 2026-12-11, 2026-12-15, 2026-12-16)
+- **Status:** Accepted (revised 2026-12-07, 2026-12-11, 2026-12-15, 2026-12-16, 2026-12-26)
 - **Spec:** [verification.md](spec/verification.md)
 
 Pairs observations by `(scenario_id, point)` and compares canonical values by type without coercion (ignoring `native` notes; honoring contract `key_order` and `messages`) under strict `preserve` default or approved `<point>:<path>` rules. Rejects comparing raw serialized JSON, letting codecs/verifiers self-grade, or replacing baselines with expectations; trade-off: extension values compare strictly by canonical payload without tolerant equivalence.
@@ -207,6 +210,8 @@ Revised 2026-12-15 ([#95](https://github.com/ersn-dev/ata-protocol/issues/95)): 
 Revised 2026-12-15 ([#120](https://github.com/ersn-dev/ata-protocol/issues/120)): with multiple sources per manifest ([ADR-025](#adr-025)), combination `compare` resolves per unit via `(unit.source, session.target)` rather than a single manifest-wide source.
 
 Revised 2026-12-16 ([#126](https://github.com/ersn-dev/ata-protocol/issues/126)): adds optional combination-level default `may_differ` rules under `targets.<R>.sources.<S>.may_differ`, mapping rule IDs to scenario-less non-root `<point>:<path>` selectors only (never `excluded`, `must-change`, or `new-requirement`). An approved per-unit `contract:1` overrides the combination's default `compare` and `may_differ` rules; active defaults are printed at `ata init` and reported in gate verdicts and `confidence` outputs.
+
+Revised 2026-12-26 ([#182](https://github.com/ersn-dev/ata-protocol/issues/182)): an outcome that accepts a difference lists it, whichever rule or comparison setting accepted it, and names who accepted it. Before, an `excluded` location, an expectation that replaced the original result and a relaxed setting showed no difference at all ([ADR-034](#adr-034)).
 
 ### <a id="adr-021"></a>ADR-021: Verification gate over bound evidence
 - **Status:** Accepted (revised 2026-12-07)
@@ -297,7 +302,7 @@ Revised 2026-12-16 ([#74](https://github.com/ersn-dev/ata-protocol/issues/74)): 
 Defines a signed, versioned per-unit contract with five distinct categories (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`) that keep original baselines, user expectations, and port observations separate. Rejects ad-hoc case-by-case waivers and a general contract DSL so intentional changes scale without inflating verified preservation claims.
 
 ### <a id="adr-028"></a>ADR-028: Agent context envelope
-- **Status:** Accepted (revised 2026-12-15, 2026-12-23)
+- **Status:** Accepted (revised 2026-12-15, 2026-12-23, 2026-12-26)
 - **Spec:** [tool-protocol.md](spec/tool-protocol.md)
 
 Standardizes a read-only, harness-independent `ata.agent-context/0` envelope built from visible kernel projections and target state, letting tool `context` commands append contributions without altering ATA fields or exposing held-out evidence. Rejects letting tools replace the envelope so all agent harnesses receive byte-identical logical context and cannot suppress kernel findings.
@@ -306,8 +311,10 @@ Revised 2026-12-15 ([#120](https://github.com/ersn-dev/ata-protocol/issues/120))
 
 Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159)): the `context` operation's request carries the envelope in `agent_context` instead of `context`, so the member no longer shares its name with the operation. The operation, the `agent-context` envelope and `ata_context` keep their names. Changed in place before the first release, with no alias.
 
+Revised 2026-12-26 ([#182](https://github.com/ersn-dev/ata-protocol/issues/182)): the envelope loses `phase`. Its value `review` told the agent to stop for an undecided proposal, and nothing stops for one any more ([ADR-034](#adr-034)). Changed in place before the first release, with no alias.
+
 ### <a id="adr-029"></a>ADR-029: Gate policy, evidence items and held-out partition
-- **Status:** Accepted (revised 2026-12-11, 2026-12-13, 2026-12-16, 2026-12-25)
+- **Status:** Accepted (revised 2026-12-11, 2026-12-13, 2026-12-16, 2026-12-25, 2026-12-26)
 - **Spec:** [verification.md](spec/verification.md), [tool-protocol.md](spec/tool-protocol.md)
 
 Specifies user-approved gate policies (`urn:ata-protocol:schema:policy:0` via `set-policy`), kernel-drawn held-out partitioning with pre-replay commitment, `urn:ata-protocol:schema:evidence:0` items, pinned `verifier-request:0` external checks, and non-revealing held-out publication rules with withheld artifacts stored in kernel-private external storage outside `.ata/`. Rejects modeling held-out as a second migration unit or publishing withheld point details.
@@ -323,6 +330,8 @@ Revised 2026-12-16 ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)): 
 Revised 2026-12-16 ([#126](https://github.com/ersn-dev/ata-protocol/issues/126)): revises the earlier #53 rejection of activating checkers at `ata init`. Now that default-on tool snapshots ([#120](https://github.com/ersn-dev/ata-protocol/issues/120)) bind the manifest and all checker files into `.ata/objects/` at `ata init`, `ata init` activates non-optional `targets.<R>.checkers` (`optional: false`, `kind` defaulting to `x-<name>`, `scenarios` defaulting to `"selection"`, `bound` defaulting to declared `inputs` plus `"target-artifact"`) and manifest-declarable policy defaults (`copy_scan.enabled`, `copy_scan.ignore`, `sealed.batch_size`, `sealed.strict_batch_size`, `hidden_count`), printed transparently with no interactive prompt and locked by the snapshot digest. Per-unit `propose` / `decide` (`set-policy`) remains the override path. Adds two verification modes on `ata gate` (`default` vs `--strict`, with `--verbose` display-only; `evidence:1` records optional `mode` and `defaults` provenance), where `--strict` additionally runs `optional: true` checkers and increases the sealed batch size (`strict_batch_size` or `max(2 * effective_batch_size, 20)`) without ever weakening an approved `policy:1`. Preserves honest independence reporting: `--no-snapshot` (`tool.snapshotted == false`), disabled or fully-ignored `copy_scan`, or `sealed.batch_size: 0` never produce `ran independently: yes` (they yield `unknown`, while failures still yield `no`).
 
 Revised 2026-12-25 ([#162](https://github.com/ersn-dev/ata-protocol/issues/162)): the hidden partition is drawn from the baseline that additions started from, never from added inputs, and is bound to that root instead of the latest baseline digest ([ADR-019](#adr-019)).
+
+Revised 2026-12-26 ([#182](https://github.com/ersn-dev/ata-protocol/issues/182)): under the decision mode `skip` a policy takes effect without the user, and every report lists what it weakened ([ADR-034](#adr-034)). A change of contract, policy or baseline no longer draws a new hidden partition: what was hidden stays hidden, and only missing scenarios are drawn. Otherwise an agent that may change the contract could see every hidden scenario by changing it a few times.
 
 ### <a id="adr-030"></a>ADR-030: Sealed fuzzed scenarios
 - **Status:** Accepted (2026-12-16, [#74](https://github.com/ersn-dev/ata-protocol/issues/74); revised 2026-12-25, 2026-12-26)
@@ -359,7 +368,7 @@ ATA is the agent's toolbox and an independent judge. ATA does the work every age
 
 The old commands are replaced step by step, as planned in #158. An old command is removed when its replacement works and its tests pass. `ata migrate` and the launcher protocol went first (#159) and get no replacement, because the agent runs the loop. Of the new commands named in #158, only `ata diff OLD NEW` exists: it compares two programs on given inputs and groups the differences. When asked, it also makes inputs from the given ones and shrinks what shows a difference (#160). Collecting inputs from a project's own tests is still to be built. [STATUS.md](STATUS.md) lists what works today.
 
-The verification rules do not change: only the kernel writes state, only the gate verifies, and only the user approves looser rules.
+The verification rules do not change: only the kernel writes state, only the gate verifies, and only the user approves looser rules, since [ADR-034](#adr-034) also in advance.
 
 Older decisions checked against this direction. Each one keeps its text until the pull request that changes the behavior updates it. Where they conflict, this decision wins. "Decided" means decided in the named issue and not built yet:
 
@@ -370,7 +379,7 @@ Older decisions checked against this direction. Each one keeps its text until th
 | [ADR-010](#adr-010) | Resolved in #159: ATA shipped an orchestrator | Workflows stay outside the kernel and use only its public API |
 | [ADR-017](#adr-017) | No conflict. Whether the optional IDL stays is undecided; [#127](https://github.com/ersn-dev/ata-protocol/issues/127) decides | All of it, until then |
 | [ADR-018](#adr-018) | Partly: the `context` operation is to be replaced (#160). Undecided: how the HTTP driver observes files ([#161](https://github.com/ersn-dev/ata-protocol/issues/161)) | The manifest, operations and driver protocol, until a step changes them |
-| [ADR-019](#adr-019) | Partly, decided: a person may accept proposals in advance, once per project (#160). Undecided: which kinds, and whether `snapshot` and `reproduce` stay | Only the kernel writes the signed history; an agent cannot approve or turn this on |
+| [ADR-019](#adr-019) | Resolved in #182 ([ADR-034](#adr-034)): a person may accept proposals in advance, once per project. Undecided: whether `snapshot` and `reproduce` stay (#160) | Only the kernel writes the signed history; an agent cannot approve or turn this on |
 | [ADR-020](#adr-020) | Partly: a manifest that loosens comparison is to need approval (#158). Undecided: comparing only the type of a value that changes on every run (#161) | Exact comparison by default, looser only by a rule |
 | [ADR-021](#adr-021) | Partly: `ata gate` is to be replaced by `ata --final` (#160). Undecided: values that change on every run (#161) | Only the gate verifies |
 | [ADR-022](#adr-022) | Partly: sealing inside `ata --final` has to work for the agent. Undecided: how the CLI separates what the agent and the person see (#160) | One kernel API for every caller |
@@ -378,7 +387,7 @@ Older decisions checked against this direction. Each one keeps its text until th
 | [ADR-025](#adr-025) | Partly: `ata init` and `ata gate` are to be replaced (#160). `ata migrate` and its launcher were resolved in #159 | The manifest, tool, driver and session rules, until a step changes them |
 | [ADR-026](#adr-026) | Partly, decided: sealed inputs are made in the final check, not while recording (#127) | Inputs can come from any producer; ATA decides which count |
 | [ADR-028](#adr-028) | Partly: `ata_context`, `ata show context` and the `context` operation are to be replaced by `ata` and `ata diff` (#160) | Hidden and unused sealed inputs are never shown to the agent |
-| [ADR-029](#adr-029) | Partly, decided: policy proposals can be accepted in advance (#160), and `ata --final` has no option for the number of inputs (#127) | The gate policy, evidence items and the hidden partition |
+| [ADR-029](#adr-029) | Partly, decided: `ata --final` has no option for the number of inputs (#127). Policy proposals accepted in advance: resolved in #182 ([ADR-034](#adr-034)) | The gate policy, evidence items and the hidden partition |
 | [ADR-030](#adr-030) | Partly, decided: sealing while recording, `ata seal`, `--seal-count` and `--no-seal` go; `ata --final` makes the inputs (#127) | Unused sealed inputs stay private, are shown once used, and are kept only when two runs of the original agree |
 | [ADR-031](#adr-031) | Partly: the confidence summary is to be removed and `ata gate` replaced (#160). `reproduce` and `--env separate` are undecided there | The independence check and the copy scan |
 
@@ -397,3 +406,36 @@ The command driver started every scenario in an empty directory with an empty en
 This is no sandbox. A program can still reach the real project by its full path, as [state-and-trust.md](spec/state-and-trust.md) §8 says for every program of the same user.
 
 Rejected: a copy of the whole project, because every edit would invalidate the baseline and the target could read the original; inheriting the whole environment, because secrets could end up in recorded output; storing the named files in `.ata/objects`, because of their size.
+
+### <a id="adr-034"></a>ADR-034: Decision modes: no proposal stops the work
+- **Status:** Accepted (2026-12-26, [#182](https://github.com/ersn-dev/ata-protocol/issues/182))
+- **Spec:** [state-and-trust.md](spec/state-and-trust.md) §3.3, §5, §6, §8, [verification.md](spec/verification.md) §3.7, §4.5, §5, §6.2, [tool-protocol.md](spec/tool-protocol.md) §6
+
+An agent had to stop when a contract or policy proposal waited for the user. Now none waits for a decision: proposals collect until the end, and the stricter rule counts meanwhile. A user who does not want to decide each one sets a mode, once per project. `ask` is the default. Under `auto` a contract proposal takes effect at once. Under `skip` every proposal does: a removed input, a changed policy and a replaced recording too.
+
+- **A mode changes who decides, not what is reported.** Reports have the same form in every mode. They name the mode, every change of it, every accepted proposal with who accepted it, and what waits.
+- **Accepted differences stay visible.** The kernel also compares what a rule excludes or a setting relaxes, for the report only. Otherwise an agent could choose the kind of rule that shows no difference.
+- **The log carries the proof.** The change of mode is a signed `mode` event. An approval made under a mode names it, and readers refuse it when that mode was not in force or does not cover the proposal. An approval without a mode is the user's.
+- **The kernel accepts, not the client.** It appends the approval itself, after the same checks as for the user's. So every client behaves the same, and none needs the right to decide.
+- **The list only grows.** Turning the mode back, restoring a policy or adding a removed input again removes no entry. A user who later approves a revision takes over its rules, because the review shows what a mode had accepted. The first acceptance stays listed.
+- **A mode never overrides the user's "no".** A proposal that asks again for what the user rejected waits for the user in every mode. The kernel judges it by what it would loosen, so another id, category, wider path or a split into narrow rules does not help. In doubt it waits. Only the kernel checks this, when it accepts; readers of the log do not, because the kernel is the only writer.
+- **Recovery ends the mode,** because nothing before it is trusted. The report says that the history starts with a recovery.
+- **Hidden scenarios stay hidden.** Each approved contract, policy or baseline used to draw a new hidden partition, which was safe while each one needed the user. Under a mode an agent could repeat that until it had seen every scenario. Now the kernel keeps what is hidden and draws only what is missing.
+- **`recover`, `snapshot` and the mode are no proposals.** They stay with the user in every mode.
+- **`review_required` and the context's `phase` are gone.** They only told an agent to stop.
+
+The planned commands: `ata decide --mode ask|auto|skip` needs an interactive terminal and a typed confirmation, and lists the waiting proposals it would accept. `ata decide` without an argument walks through all waiting proposals. `ata decide <id> --approve|--reject` stays.
+
+This is no protection from a process of the same user. An agent with a shell can imitate the terminal or read the local key. ATA cannot prevent that, so every change of mode is listed in the report.
+
+Rejected:
+
+- Setting the mode in the session, the manifest or an environment variable: an agent can write those, and no signed event would show the change.
+- An option on each command: the agent runs the commands.
+- A mode for each unit or each kind of proposal: more to understand, without a known need.
+- Letting the client send the approval after the proposal: the client would need the user's right to decide.
+- Stopping the gate while a proposal waits: a user who never decides would never get a report.
+- Letting a rejection bind only the proposal it names: an agent would propose the same again, and the mode would accept what the user had just refused.
+- Marking only the contract as accepted by the agent: the report could not say which differences the user had accepted.
+- Listing only what is still in force: a policy that was weakened for one gate and then restored would disappear.
+- Reporting an excluded location as "not compared": true, but the user could not see what the agent had accepted there.

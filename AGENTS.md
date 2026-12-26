@@ -38,7 +38,7 @@ On demand, only what the task touches:
 | Manifests, operations, drivers, the runner, checkers, agent context | [`docs/spec/tool-protocol.md`](docs/spec/tool-protocol.md) |
 | Store, sessions, approvals, recovery, trust | [`docs/spec/state-and-trust.md`](docs/spec/state-and-trust.md) |
 | Comparison, gate, gate policy, hidden, kernel API | [`docs/spec/verification.md`](docs/spec/verification.md) |
-| Why a rule exists, or changing one | [`docs/decisions.md`](docs/decisions.md) (`ADR-001`..`ADR-033`): do not contradict an accepted decision; propose a revision via a `type:arch` issue |
+| Why a rule exists, or changing one | [`docs/decisions.md`](docs/decisions.md) (`ADR-001`..`ADR-034`): do not contradict an accepted decision; propose a revision via a `type:arch` issue |
 | What works and how it was checked | [`docs/STATUS.md`](docs/STATUS.md) |
 
 ## Project Radar (GitHub Issues)
@@ -155,7 +155,9 @@ Rules at existing block boundaries:
 
 - Only the kernel writes migration state.
 - A unit becomes `verified` only through the gate event.
-- Agents and tools may propose decisions and migration contract changes; only the user approves them.
+- Agents and tools may propose decisions and migration contract changes; only the user approves
+  them, one by one or in advance by a decision mode that only the user can set (ADR-034). Every
+  report says what was accepted without the user.
 - The kernel knows no language, domain or execution shape; that knowledge lives in tools and
   their components.
 - Only the kernel partitions scenarios into visible and hidden; external checkers add

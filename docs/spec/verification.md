@@ -1,7 +1,7 @@
 # ATA Verification, Comparison, and Kernel API
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026, ADR-029, ADR-030, ADR-031
+- **Source ADRs:** ADR-006, ADR-008, ADR-020, ADR-021, ADR-022, ADR-026, ADR-029, ADR-030, ADR-031, ADR-034
 
 This specification defines cooperative scenario management, authoritative kernel comparison under a migration contract, the verification gate over bound evidence, and the core kernel API semantics.
 
@@ -106,7 +106,7 @@ Comparison operates by ADR-015 value type without implicit coercion:
 | --- | --- |
 | `preserve` | Default for any uncovered remainder: compare against baseline (`match` or `mismatch`). |
 | `may-differ` | Permit baseline differences at a selected subtree strictly below the point root (`differs-as-allowed`). If equal, report `match` under `may-differ`, never verified preservation. |
-| `excluded` | Exclude behavior at the selected path (`excluded`). Neither compared nor counted as verified; also exempts its locations from baseline reproduction at the gate. |
+| `excluded` | Exclude behavior at the selected path (`excluded`) from the verdict. Never counted as verified. What differs there is still listed (Section 3.7). Also exempts its locations from baseline reproduction at the gate. |
 | `must-change` | For an exact scenario and point with a baseline, compare the target at the selected path with `expected` (`meets-new-expectation` or `mismatch`). The baseline subtree may be absent. Warn if `expected` compares equal to the baseline; differing from the baseline alone does not pass. |
 | `new-requirement` | For an exact scenario without a baseline, assert the entire point observation against `expected` (`meets-requirement` or `mismatch`). Every point of a baseline-free scenario requires either a root `new-requirement` or a root `excluded` rule. |
 
@@ -130,6 +130,17 @@ Each difference entry contains `path`, `kind` (`type`, `value`, `missing`, `extr
 - Maps: report at most one `value` difference at the map node itself for either a required `key_order` difference or a difference beneath an entry lacking a unique canonical-key path (do not emit entry-level diagnostics for non-unique key entries; retain original records for review). Report other entry differences in `expected` order, followed by extra target entries in target order.
 - Return vs. error reports `error-kind` at `<point>:$.result` with `expected`/`actual` sides `"ok"` and `"error"` (as JSON text). Different error kinds and native error names report `error-kind` at `<point>:$.result.error.kind` and `<point>:$.result.error.native`, and different messages report `message` at `<point>:$.result.error.message` (in that order).
 - The gate report summarizes error mismatches by tier (`error-kind`, `native`, `message`) and notes message-only failures.
+- **Accepted differences stay differences (ADR-034):** An outcome with a status other than `mismatch` also lists `differences` when the target differs from the baseline there and a rule or a comparison setting accepts it. For this list, the kernel compares the location with the baseline under exact settings (`key_order`, `messages` and `error_native` all `true`). The list never changes a status or the verdict:
+
+  | Status | What `differences` lists |
+  | --- | --- |
+  | `differs-as-allowed` | Every difference at the permitted path. |
+  | `excluded` | Every difference at the excluded path. An excluded value may change on every run of the original itself, so a listed difference does not prove an error, and an empty list does not prove a match. |
+  | `meets-new-expectation` | How the target, and so the expectation, differs from the original. |
+  | `match` | What only a relaxed comparison setting hides, for example another error message. |
+
+  A baseline-free point has no original result to differ from, so `meets-requirement` never has `differences`.
+- **Who accepted it:** Such an outcome names in `accepted_by` whose decision accepted the differences: `user`, the decision mode `auto` or `skip` ([State and Trust](state-and-trust.md) §6.4), or `tool` for a default of the tool. A rule or a relaxed setting belongs to the approval that last added or changed it. A later approval by the user makes everything in that document the user's, since its review lists what a mode had accepted. When several decisions together accept the differences, a mode is named before `tool`, and `tool` before `user`. For example, when the target meets a `must-change` expectation only because a setting is relaxed, whoever relaxed that setting counts too.
 
 ---
 
@@ -190,12 +201,34 @@ External evidence items and policy checks add claims; they never replace or clea
 
 - **Report and log publication:** The signed `gate` log event addresses the canonical report by digest, and carries `revealed_digest` whenever Phase 2 drew and revealed a sealed batch. The report binds the gate inputs (`inputs_digest`), policy, and actual inputs, and addresses the frozen plan, full target observation records in receipt order, original replay records (when collected), baseline set, and approved contract (or records its absence).
 - **Whole-record preservation:** Keep both sides' observation records whole — preserving every envelope member including `schema` and `x-` metadata, serialized per ADR-015 item 9. Neither side is projected for storage. Keep diagnostic projections separate from evidence sources, and never fill a missing replay record from a baseline or expectation.
-- **Check statuses and counts:** Report each kernel check as `pass`, `fail`, `not-run`, or `not-applicable` (`not-applicable` means the check did not apply, never that it was skipped). For each arm, report point outcomes in plan order (including `missing` and `not-run`), with counts broken down by contract category and outcome status — never a single verified count. Name the unit's `source`, the target prerequisite results (`required_commands`: each name of the session target's `required_commands` to `{"stdout"}`, omitted when it declares none), the tool provenance (`origin`: `"installed"` or `"manifest"`, `reference`, `snapshotted`, optional `snapshot_digest`, `snapshot_replaced`, and `replacement_count` since `init`), the verification `mode` (`"default"` or `"strict"`), the `defaults` provenance (`contract`: `"approved" | "tool" | "default"`, `policy`: `"approved" | "tool" | "default"`, `checkers`: `"approved" | "tool" | "mixed" | "none"`), the comparison settings in force, their source, and how many errors were checked by kind only, and summarize error mismatches by tier (`error-kind`, `native`, `message`) noting message-only failures. Report unexpected and duplicate observation keys in receipt order. Failed attempts provide reasons; warnings do not alter the verdict.
+- **Check statuses and counts:** Report each kernel check as `pass`, `fail`, `not-run`, or `not-applicable` (`not-applicable` means the check did not apply, never that it was skipped). For each arm, report point outcomes in plan order (including `missing` and `not-run`), with counts broken down by contract category and outcome status — never a single verified count. Name the unit's `source`, the target prerequisite results (`required_commands`: each name of the session target's `required_commands` to `{"stdout"}`, omitted when it declares none), the tool provenance (`origin`: `"installed"` or `"manifest"`, `reference`, `snapshotted`, optional `snapshot_digest`, `snapshot_replaced`, and `replacement_count` since `init`), the verification `mode` (`"default"` or `"strict"`), the `defaults` provenance (`contract`: `"approved" | "tool" | "default"`, `policy`: `"approved" | "tool" | "default"`, `checkers`: `"approved" | "tool" | "mixed" | "none"`), the comparison settings in force, their source, and how many errors were checked by kind only, the `decisions` behind the evidence (Section 4.5), and summarize error mismatches by tier (`error-kind`, `native`, `message`) noting message-only failures. Report unexpected and duplicate observation keys in receipt order. Failed attempts provide reasons; warnings do not alter the verdict.
 - **Admission vs. preflight failures:**
   - Requests refused before admission (invalid request, unknown unit, unauthenticated history) write no `gate` event.
   - After admitting a valid request for a known unit in trusted history, publish all failures — including preflight failures such as an unsatisfiable partition, an unresolved required binding, or a failed target prerequisite check, whose reason names the prerequisite — as failed `gate` events. The report's `required_commands` member records only the checks that passed. If the plan could not be built, omit its digest and record that it was not built; report unreached checks as `not-run`, include only resolved bindings, omit an incomplete context digest, and leave target records empty if no replay was reached. Never invent a digest for an unresolved artifact or claim an unbuilt plan ran.
   - A committed failed `gate` event supersedes any earlier pass; failure to publish the event is an operation error, not a committed verdict. Publication of hidden evidence follows the hidden publication rules (Section 6.5).
 - **Gate freshness:** Derive unit status per [State and Trust](state-and-trust.md). A passing gate remains current only while its report and evidence resolve by digest, its `inputs_digest` matches current inputs, selection, and policy, and the baseline publications and contract approval it used remain current and trusted. Because `inputs_digest` binds the pre-Phase-2 effective baseline, a passing gate's own `revealed_digest` does not stale that gate; any subsequent baseline publication or later revealed batch invalidates it. Revalidate against the attempt's stored plan rather than resampling at status time. Any intervening baseline publication invalidates the gate, even if the bytes are identical. Diagnostic comparisons never publish a verdict.
+
+### 4.5 Reporting Decisions (ADR-034)
+
+Every gate report, of a failed or preflight-failed attempt too, has a `decisions` member. `status` returns the same member for each unit, without `differences`, as of now. Both have the same form in every decision mode ([State and Trust](state-and-trust.md) §6.4):
+
+| Member | Content |
+| --- | --- |
+| `mode` | The decision mode in force. |
+| `mode_changes` | Every trusted `mode` event in log order, as `{at, mode}`. |
+| `recovered` | The reason of the `recover` event that starts the trusted history. Omitted without one. |
+| `accepted` | Every accepted proposal of the unit in the trusted history, in log order: `{proposal, action, accepted_by, at, reason, changes}`, with `accepted_by` one of `user`, `auto` and `skip`. |
+| `undecided` | Every current undecided proposal of the unit, in log order: `{proposal, action, reason, changes, rejected_before}`. `rejected_before` is the id of the last proposal that the user rejected and that this one asks for again, which is why no mode accepts it ([State and Trust](state-and-trust.md) §6.4). Omitted when there is none. The replies to a proposal and to `record` have the same member. |
+| `differences` | Gate only: how many outcomes over all arms list accepted differences (Section 3.7), by `accepted_by`. Only counts above zero. Omitted when nothing was compared. |
+
+- **`changes`** says in one line each what a proposal changes in the state it replaces, defaults of the tool included:
+  - `set-contract`: every rule added, changed or removed, with its category and path, and whether it covers one input or every input; every relaxed or restored comparison setting; every new or dropped requirement, with its `scenario_id` as long as the active baseline does not hold that input.
+  - `set-policy`: every setting that changes, with its old and new value, and whether that weakens the policy.
+  - `remove-inputs`: every removed `scenario_id` once the removal is accepted. While it is undecided, only how many inputs it removes.
+  - `re-record`: no `changes`. The kernel wrote the `reason`, which says it ([State and Trust](state-and-trust.md) §5.1).
+- **Nothing drops out:** `accepted` only grows. Turning the mode back, a later revision, adding a removed input again, or restoring a policy removes no entry. When a stored document cannot be read, the entry stays and says that its changes are unknown.
+- **Before the verdict:** Every summary for people names the mode and lists what was accepted without the user before it gives the verdict, and then what waits for a decision. When differences were accepted, the verdict says how many and by whom, and never only that the gate passed. For example: "Passed. 2 differences were accepted by the agent's decision."
+- **Nothing hidden shows:** `decisions` never says whether an input is or was hidden, and quotes no recorded result. The public report and agent-facing views contain it, so a line names a `scenario_id` only when the input cannot be hidden: an input that is only a requirement is not recorded, and a removed input no longer counts. A former requirement that was recorded since may be hidden, so its line says `one input`. The line of a rule that selects one input says only `in one input`. An agent-facing view leaves the hidden arm out of `differences` (Section 6.5). The full detail is in the review of each proposal, for the user.
 
 ---
 
@@ -214,13 +247,15 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 | `reproduce` | Re-execute baseline reproduction on the original side, compute precomputed whitespace-normalized copy-scan fingerprints over `original_files` (stored under `.ata/objects/<fingerprints_digest>` without raw original source text), and append a signed `reproduce` event binding `(unit, baseline_digest, original_revision, fingerprints_digest?, original_observations_digest, at)`. |
 | `propose_contract`, `propose_policy` | Submit a candidate migration contract (`set-contract`) or gate policy (`set-policy`) and review reason for a unit. The kernel validates the candidate and binds the current `prior_contract_digest` or `prior_policy_digest` and exact candidate digest to the stored proposal. |
 | `proposal`, `decide` | Retrieve a proposal and its digest for review; `approve` or `reject` that exact proposal through the local user decision channel only. Only a trusted, current approval activates the candidate. MCP and custom workflows may propose, never decide. |
+| `set_mode` | Set the project's decision mode and accept the waiting proposals it covers, through the local user decision channel only ([State and Trust](state-and-trust.md) §6.4). Returns those approvals. MCP and custom workflows cannot set it. |
 | `compare`, `gate` | Return or address a point-keyed comparison (one evidence arm) broken down by contract category (`preserve`, `may-differ`, `excluded`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any evidence items the policy requires and is the sole path that publishes a trusted verdict; `compare` is diagnostic and never a gate. |
-| `status` | Return derived unit status (`discovered`, `recorded`, `verified`, `not-supported`), unit `source`, and reasons, never an independent client verdict. |
+| `status` | Return derived unit status (`discovered`, `recorded`, `verified`, `not-supported`), unit `source`, reasons, and `decisions` (Section 4.5), never an independent client verdict. |
 | `confidence` | Read-only deterministic ordinal confidence summary (`v1`) derived strictly from the unit's latest gate evidence, exposing all underlying components alongside the ordinal level and obeying hidden publication rules (Section 6.5). |
 | `recover` | Start a new trusted history suffix after lost authority, through the local user decision channel only. MCP and custom workflows cannot recover. |
 | `snapshot` | Replace the session's kernel-owned tool snapshot in `.ata/objects/` and append a signed `snapshot` event, through the local user decision channel only. MCP and custom workflows cannot replace snapshots. |
 
 **Shared API invariants:**
+- No operation waits for a decision, and an undecided proposal stops none, for any client. The one input that such a proposal keeps from being recorded is a new requirement that it declares ([State and Trust](state-and-trust.md) §5.3). When a decision mode accepts a proposal at once, the reply carries that `decision`; `record` names the replacement it published as `proposal`.
 - One-point and multi-point scenarios share the exact same observation keys and report structure.
 - Reports keep baseline, expectation, and target observations strictly separate.
 - Missing observations, unrun observation points, and execution failures are never reported as behavior mismatches; an `excluded` exclusion is never a verified match.
@@ -254,16 +289,17 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
   - Gate reports (`evidence:1`) record optional `mode` (`"default"` or `"strict"`) and `defaults` (`{contract, policy, checkers}`) provenance.
 - Gate policy adoption (`set-policy`) follows the same local decision authority and lifecycle rules as migration contracts ([State and Trust](state-and-trust.md)):
   - Any caller may submit `propose_policy`, which validates the candidate policy, binds `prior_policy_digest` (`null` on first adoption) and `policy_digest`, and stores the proposal. Every subsequent revision must increment the active policy `revision` by `1`.
-  - Only a trusted `approve` through the local user decision channel activates the candidate policy.
+  - Only a trusted `approve`, by the user or under the decision mode `skip`, activates the candidate policy.
   - Any change to the active policy invalidates prior gate verdicts. When no approved policy is active and the tool declares no policy defaults or checkers, the kernel evaluates with `hidden_count: 0`, default best-effort sealed batching (up to 10), and no configured checks.
 
 ### 6.2 Hidden Partition and Independence Reporting
 
 - If the gate policy requires a hidden subset, the kernel samples `hidden_count` scenarios uniformly without replacement strictly from the distinct eligible `scenario_id`s, using a kernel-private random seed. The remaining selected scenarios (plus any previously revealed sealed batches) constitute the Phase 1 visible arm.
 - **Eligible scenarios:** the scenarios of the root of `B0` ([State and Trust](state-and-trust.md) §5.3) that are still in `B0`, except any that a trusted addition to the unit recorded as a new input, a first one with `extends: null` included, or a trusted gate of the unit revealed. The exception matters after an approved replacement, whose new root can contain such scenarios. Added inputs and revealed batches are therefore always visible, even when they were added before the first draw. A unit without a baseline has no eligible scenario.
-- Draw the partition once per binding of unit, active policy digest, active contract digest (or its absence), root of `B0` (or its absence), and the set of eligible `scenario_id`s. Persist it in kernel-private storage (Section 6.5) and reuse it for every later gate and agent-facing view under the same binding.
-- Only a change to one of those bound inputs may draw a new partition, and each such change needs the user: an approved policy or contract, an approved removal of an eligible input, or an approved replacement of the baseline because a result or the original changed. An addition changes none of them. Neither does a repeated gate, a failed or aborted attempt, a hidden failure, or a revealed sealed batch, so neither repeated gating nor repeated adding can reveal a different visible complement each time. A persisted partition that cannot be read or validated is a state error, never a reason to draw again.
-- An unsatisfiable partition fails the gate, and the reason names the required and the eligible count. Added inputs do not count toward `hidden_count`, and the kernel never hides fewer scenarios than required. A unit whose first recording held fewer inputs than `hidden_count`, for example because it started without any, needs a user-approved policy with a lower count.
+- Fix the partition once per binding of unit, active policy digest, active contract digest (or its absence), root of `B0` (or its absence), and the set of eligible `scenario_id`s. Persist it in kernel-private storage (Section 6.5) and reuse it for every later gate and agent-facing view under the same binding.
+- **Hidden scenarios stay hidden:** Only a change to one of those bound inputs changes the partition, and each such change needs an approval: a policy or contract, a removal of an eligible input, or a replacement of the baseline. The kernel then keeps every scenario that the unit's last partition hid and that is still eligible. When `hidden_count` asks for more, it draws the missing ones at random; when it asks for fewer, it draws at random which ones to keep. So a hidden scenario becomes visible only through a policy with a lower `hidden_count`, or when it is removed and then added again; the report lists both (Section 4.5). A fresh draw for each change would be unsafe, because under a decision mode an agent can change the contract, and under `skip` the policy and the baseline, as often as it wants, and would see every scenario in turn.
+- An addition changes none of those inputs. Neither does a repeated gate, a failed or aborted attempt, a hidden failure, or a revealed sealed batch, so neither repeated gating nor repeated adding can reveal a different visible complement each time. A persisted partition that cannot be read or validated is a state error, never a reason to draw again.
+- An unsatisfiable partition fails the gate, and the reason names the required and the eligible count. Added inputs do not count toward `hidden_count`, and the kernel never hides fewer scenarios than required. A unit whose first recording held fewer inputs than `hidden_count`, for example because it started without any, needs an approved policy with a lower count.
 - The hidden share of the selection shrinks as inputs are added. An added input can also behave like a hidden one under another `scenario_id`, and its result is visible. The partition hides which recorded scenarios the gate withholds, not what the target does on similar inputs; sealed scenarios are the main protection against fitting to visible inputs.
 - All observation points of a scenario belong to the same arm.
 - Commit the digest of the canonical array of sorted distinct hidden `scenario_id`s before target replay begins. Producer seeds are provenance only, never partition seeds.
@@ -317,14 +353,14 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - Sealed scenarios are made from secret operating-system randomness. A revealed one carries `seed: null`, since a published seed would let an agent compute the unspent ones.
 - Unspent sealed scenarios are keyed by `(enrollment, unit, root)`, where `root` is the root of the active baseline ([State and Trust](state-and-trust.md) §5.3), and never exposed to agent-facing views. The reply to an addition never says that an input equals a hidden or an unspent sealed scenario. When Phase 2 draws a batch, the kernel removes those entries from unspent storage and publishes them as an immutable `urn:ata-protocol:schema:revealed-batch:0` object under `.ata/objects/`, addressed by `revealed_digest` on the `gate` event.
 - The public report exposes only counts, the hidden commitment digest, and reached or `not-run` status for the hidden arm, with non-revealing reasons if needed.
-- Never expose hidden `scenario_id`s, point-level details, or object addresses that allow a caller to resolve hidden items through another view. An agent-facing view may omit even counts and show only a general hidden failure.
+- Never expose hidden `scenario_id`s, point-level details, or object addresses that allow a caller to resolve hidden items through another view. An agent-facing view may omit even counts and show only a general hidden failure. When its `decisions` leave out the hidden arm, it says that hidden results are not counted.
 - An agent-facing diagnostic view hides the partition persisted for the current binding; while no partition has been drawn for that binding, it shows no point.
 - An early abort does not release the hidden set.
 - A public scenario body or baseline can be used to test hidden membership, not secret inputs. If policy requires secret inputs, select only eligible inputs that have not been disclosed, and withhold revealing baseline, contract, and proposal artifacts as well as gate and status details.
 
 ### 6.6 Independence Report and Confidence Summary (ADR-031)
 
-- **Two-line honest gate report:** Every gate summary prints two explicit lines:
+- **Two-line honest gate report:** After the decisions (Section 4.5), every gate summary prints two explicit lines:
   1. `outputs match: N/N` — exact behavioral match count over evaluated points across arms.
   2. `ran independently: yes | no | unknown` — an honest independence verdict derived from the gate's recorded evidence:
      - `yes`: the tool was snapshotted (`tool.snapshotted == true`, i.e., not initialized with `--no-snapshot`), all three ATA layers passed — sealed scenarios passed (`independence.sealed.status == "pass"`), absent-original execution passed (`execution_isolation.method` is `"temp-dir"` or `"separate"` and `execution_isolation.original_absent_checked == true`), and copy scan passed and was applicable (`independence.copy_scan.status == "pass"`) — **and** no pinned `no-original-invocation` or `x-no-original-invocation` checker failed.
@@ -337,11 +373,12 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
   - Copy-scan status (`pass`, `fail`, `not-run`, `not-applicable`, and `too_small_files`),
   - Configured checker results grouped by kind (including `no-original-invocation` / `x-no-original-invocation`),
   - Comparison settings in force (`key_order`, `messages`, `error_native`, their source, active contract exceptions, and how many errors were checked by kind only),
-  - Staleness (whether the latest gate still binds current inputs, baseline, contract, and policy).
+  - Staleness (whether the latest gate still binds current inputs, baseline, contract, and policy),
+  - The `decisions` of that gate (Section 4.5).
 
 | Level (`v1`) | Rule (evaluated top-down) |
 | --- | --- |
 | `none` | No trusted gate exists for the unit, the latest trusted gate failed, `ran independently` is `no`, or the latest passing gate is stale (staleness is always explicitly reported). |
-| `high` | Current passing gate with `ran independently: yes`, `execution_isolation.method == "separate"`, all-exact comparison settings (`key_order`, `messages`, `error_native` all `true`) with no active contract relaxations (`may-differ` / `excluded`), and all configured checkers passed. |
-| `medium` | Current passing gate with `ran independently: yes` under `execution_isolation.method == "temp-dir"` (or `"separate"` with relaxed comparison settings or active contract exceptions), and no failed checkers. |
+| `high` | Current passing gate with `ran independently: yes`, `execution_isolation.method == "separate"`, all-exact comparison settings (`key_order`, `messages`, `error_native` all `true`) with no active contract relaxations (`may-differ` / `excluded`), all configured checkers passed, and no proposal of the unit accepted under a decision mode. |
+| `medium` | Current passing gate with `ran independently: yes` under `execution_isolation.method == "temp-dir"` (or `"separate"` with relaxed comparison settings, active contract exceptions, or a proposal accepted under a decision mode), and no failed checkers. |
 | `low` | Current passing gate where `ran independently` is `unknown` (one or more ATA independence layers were `not-applicable`, `unavailable`, disabled, or `none`) and no layer or checker failed. |

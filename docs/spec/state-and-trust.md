@@ -1,7 +1,7 @@
 # ATA Project State and Decision Trust
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-011, ADR-019, ADR-030, ADR-031
+- **Source ADRs:** ADR-011, ADR-019, ADR-030, ADR-031, ADR-034
 
 This specification defines how ATA stores migration state in the migrated project, authenticates history with an external local pin, enforces decision authority, and separates evidence integrity from execution trust.
 
@@ -71,7 +71,8 @@ The kernel addresses scenario, baseline, migration contract, plan, target observ
 | `record` | Publishes original evidence for one unit or a batch of distinct units (`unit`, optional `source`, `baseline_digest`, and at most one of `approval`, the proposal ID when approval is required, and `extends`, the digest of the baseline that an addition extends, or `null` when `add_inputs` records a unit's first inputs (Section 5.3)). `added` accompanies `extends` and lists the new `scenario_id`s in recording order. |
 | `reproduce` | Records baseline reproduction on the original side (`unit`, `baseline_digest`, `original_revision`, optional `fingerprints_digest`, `original_observations_digest`, `at`), enabling `--env local` reuse at the same `original_revision` and `--env separate` gating and copy scan without original files on disk (ADR-031). |
 | `propose` | Records a `re-record`, `remove-inputs`, `set-contract`, or `set-policy` proposal. The kernel allocates unique proposal IDs (`p-<n>`) under the lock. |
-| `approve` / `reject` | Records a user decision naming the proposal ID (`p-<n>`) and the canonical proposal-body digest (excluding `seq`, `prev_digest`, and `sig`). |
+| `approve` / `reject` | Records a decision naming the proposal ID (`p-<n>`) and the canonical proposal-body digest (excluding `seq`, `prev_digest`, and `sig`). An `approve` made under a decision mode names it in `mode` (`auto` or `skip`, Section 6.4). Without `mode` the user decided. A `reject` never has it. |
+| `mode` | Records that the user set the project's decision mode (`mode`: `ask`, `auto`, or `skip`, Section 6.4). |
 | `gate` | Records a verification gate attempt, its canonical report digest, and optional `revealed_digest` addressing a `revealed-batch:0` object when Phase 2 reveals a sealed batch (ADR-030). |
 | `recover` | Authorizes a new trusted suffix after loss of history trust, naming the recovery reason and replaced pin (or `null`). |
 | `snapshot` | Records the active tool snapshot descriptor (`snapshot_digest`, `urn:ata-protocol:schema:tool-snapshot:0`) stored in `.ata/objects/` and the prior `snapshot_digest` it `replaces` (`null` on initial `init` snapshot; prior digest on local user `ata snapshot` replacement). |
@@ -102,7 +103,7 @@ History trust is lost when any of the following occurs:
 - Only the user may explicitly authorize recovery through the local decision channel.
 - The kernel appends a signed `recover` event naming the reason (`unknown-key`, `rollback`, or `fork`) and the replaced pin (or `null`), starting a new trusted suffix.
 - A `recover` event can finish an interrupted pin update only if it verifies for this enrollment and names the still-held pin.
-- Recovery neither activates any migration contract nor elects any baseline. After `recover`, only `revealed-batch:0` batches referenced by `gate` events in the new trusted suffix apply to a unit's effective visible baseline.
+- Recovery neither activates any migration contract nor elects any baseline, and it ends any decision mode: `ask` is in force again (Section 6.4). After `recover`, only `revealed-batch:0` batches referenced by `gate` events in the new trusted suffix apply to a unit's effective visible baseline.
 
 ---
 
@@ -112,7 +113,7 @@ History trust is lost when any of the following occurs:
 
 - In a fresh enrollment, a unit's first baseline may be recorded without a separate approval.
 - **Stable results only:** An input is recorded for the first time only when two runs on the original agree (Section 5.3). `record` refuses a unit with an unstable input: it would fail every later baseline reproduction. The reply names an input that is new in this request. For recorded inputs an agent-facing reply gives only their number, since some of them may be hidden.
-- After recovery, **the first baseline publication in each unit requires explicit user approval**, even if the damaged or truncated log shows no earlier baseline.
+- After recovery, **the first baseline publication in each unit requires approval** (Section 6.3), even if the damaged or truncated log shows no earlier baseline.
 - For any approval-required recording:
   1. The kernel stages the exact candidate baseline object without activating it.
   2. A `re-record` proposal binds the unit, candidate digest, and the trusted `record` event `seq` being replaced (or `null` if none exists in the trusted suffix after recovery).
@@ -126,15 +127,15 @@ History trust is lost when any of the following occurs:
   | --- | --- | --- |
   | Unchanged | Keeps `A` and has no new input (Section 5.3). | Publishes nothing and stages no proposal. `A` stays active with its own records, and a current gate stays current. |
   | Addition | Keeps `A`, has at least one new input, and meets every condition of Section 5.3. | Extends `A` without approval. |
-  | Replacement | Does not keep `A`. | Needs approval as above. The proposal's `reason` names the condition that failed. |
+  | Replacement | Does not keep `A`. | Needs approval as above. The kernel writes the proposal's `reason`: the condition that failed, how many recorded results change, and how many inputs, those revealed by a gate included, would no longer be compared. It names no scenario. |
 
-- **A replacement never interrupts the work:** Until the user approves it, `A` stays the active baseline with its own records. Editing the target, `compare`, and every other command go on; only the gate cannot pass while the original no longer reproduces `A`. The reply names what changed in the original and says that restoring it settles the matter without a decision. Before staging a replacement, the kernel runs the recording again and stages nothing when the two runs disagree, so that an unstable result is reported as such and is never put to the user as a change.
+- **A replacement never interrupts the work:** Until it is approved, `A` stays the active baseline with its own records. Editing the target, `compare`, and every other command go on; only the gate cannot pass while the original no longer reproduces `A`. The reply names what changed in the original and says that restoring it settles the matter without a decision. Before staging a replacement, the kernel runs the recording again and stages nothing when the two runs disagree, so that an unstable result is reported as such and is never put to the user as a change. Under the decision mode `skip`, `record` stages, approves and publishes the replacement in one call (Section 6.4).
 - **Review of a replacement:** It lists the recorded results that change and every revealed input ([Verification](verification.md) §4.1) that would leave the effective visible baseline, so that an input that failed at a gate is never dropped unnoticed.
 - A changed original `revision` is a replacement even when every recorded result is the same: the recording shows nothing about inputs that nobody has recorded yet, and later additions would take their expected results from the changed original.
 - No replay or passing comparison can substitute for the approval of a replacement.
 - **Pool and baseline:** The baseline holds its scenarios itself, so it decides which recorded inputs count, not the pool file:
   - Deleting a recorded input from the pool changes nothing. The input is still compared and gated, and nobody is asked. Only an approved removal (Section 5.4) takes it out.
-  - An input of the pool that is neither recorded, revealed, removed, nor listed in `new_requirement_scenarios` of the active contract makes the baseline stale: it cannot verify the unit until an addition records that input.
+  - An input of the pool that is neither recorded, revealed, removed, nor listed in `new_requirement_scenarios` of the active contract makes the baseline stale: it cannot verify the unit until an addition records that input. When an undecided `set-contract` proposal lists the input as a new requirement, the reason names that proposal.
   - Pool order does not matter.
 - **Per-unit source staleness:** A baseline records the unit's `source` runtime. If rediscovery changes a unit's `source` from the `source` recorded in its active baseline, that baseline is stale and cannot verify the unit until a replacement baseline is recorded and approved.
 - Reproduced baselines still require exact reproduction at gate time; passive observed baselines are identified as `observed` ([Verification](verification.md)).
@@ -153,7 +154,7 @@ History trust is lost when any of the following occurs:
 Any client, including an agent, may add inputs to a unit at any time without approval. An addition can only make verification stricter: it never removes an input and never changes a recorded result.
 
 - **Where added inputs live:** `add_inputs` ([Verification](verification.md) §5) takes the inputs in the request and publishes them, with their results, in the extended baseline under `.ata/objects/`. It writes no pool file and does not replace the tool snapshot, so an addition never touches a tool, and neither a later `ata snapshot` nor an edited pool file can lose an added input. In a session where the pool file itself gained inputs, `record` adds them under the same rules.
-- **New inputs:** An input is new when its `scenario_id` is neither in the active baseline nor in a trusted revealed batch that applies to it. `record` also passes over removed inputs of the pool (Section 5.4) and those listed in `new_requirement_scenarios` of the active contract. Only `scenario_id` ([Data Model](data-model.md) §2.4) decides this:
+- **New inputs:** An input is new when its `scenario_id` is neither in the active baseline nor in a trusted revealed batch that applies to it. `record` also passes over removed inputs of the pool (Section 5.4) and those listed in `new_requirement_scenarios` of the active contract or of an undecided `set-contract` proposal, so that such a proposal does not stop the recording of the others. Only `scenario_id` ([Data Model](data-model.md) §2.4) decides this:
   - An input whose `scenario_id` is already recorded or revealed is not recorded again, and its earlier result stays. The reply is the same whether or not that scenario is hidden.
   - A body that differs in any member, `x-` members included, is another input, even if it makes the program do the same thing.
 - **Recording only the new inputs:** The original runs the new inputs twice; `add_inputs` runs nothing else. The addition succeeds only when:
@@ -169,7 +170,7 @@ Any client, including an agent, may add inputs to a unit at any time without app
   - the unit has no baseline and its pool holds an input that `record` would record. The reply says to run `record` first, so that the requester cannot choose which inputs the first baseline starts from;
   - the unit has no active trusted baseline and its first one needs approval because of a recovery (Section 5.1).
 - **Pending proposals do not block:** Except for the scenarios that a `set-contract` proposal lists as new requirements, an undecided proposal never blocks an addition. An addition makes an undecided `re-record` proposal stale. It leaves `remove-inputs`, `set-contract` and `set-policy` proposals current.
-- **Requirements stay requirements:** No baseline, first ones included, may be published without approval if it contains a scenario listed in `new_requirement_scenarios` of the unit's active contract or of an undecided `set-contract` proposal. The user decides the expected result of that scenario; the original's result must not take its place.
+- **Requirements stay requirements:** No baseline, first ones included, may be published without approval if it contains a scenario listed in `new_requirement_scenarios` of the unit's active contract or of an undecided `set-contract` proposal. The contract decides the expected result of that scenario; the original's result must not take its place.
 - **Extended baseline:** The published set has the `unit`, `source`, `revision`, and `required_commands` of the active baseline. Its `scenarios` are those of the active baseline in their order, followed by the new ones in request order (pool order for `record`); the records of the active baseline are copied unchanged.
 - **Publication:** Under one hold of the lock, the kernel validates the whole request, then appends one `record` event whose entries carry `extends`. A request with nothing new appends no event.
 - **Reading an extension:** In the trusted suffix, a non-null `extends` must name the unit's active trusted baseline at that point of the log, and `null` is valid only when the unit has none. The kernel publishes an extension only after checking that the set is the one it extends, unchanged, followed by exactly the `added` scenarios and their records, with the same `unit`, `source`, `revision`, and `required_commands`. The signed entry and the content digests keep that result, so reading state needs only the active set and the set at its root, however many additions lie between them. The `scenario_id`s of the active set must be those at the root, plus the added and without the removed ones since then; anything else fails with `invalid_state_file`.
@@ -182,19 +183,19 @@ Any client, including an agent, may add inputs to a unit at any time without app
   - the approved migration contract and gate policy. A rule without `scenario` covers added inputs like all others.
 - **No sealed scenarios:** An addition makes none, so it stays quick; only a recording that sets a new root does, and `ata seal`. A unit that started without inputs therefore has none until the user runs `ata seal`, and its gate reports `independence.sealed` as `unavailable`, never as `pass`.
 - **What does not carry over:** An addition is a baseline publication, so an earlier passing gate of that unit is no longer current. Gates of other units are not affected. A `reproduce` event covers only the baseline it names; `--env separate` needs a new one after an addition.
-- **Starting without inputs:** A unit's pool may be empty or hold only scenarios listed in `new_requirement_scenarios` of the active contract. Recording such a unit publishes nothing, the unit stays `discovered`, and the reply says that it has no inputs and how to add one. Other units in the same request are recorded as usual. Adding the first inputs records the unit's first baseline under Section 5.1, without approval in a fresh enrollment. Its `record` entry has `extends: null`, and none of its scenarios is eligible for the hidden partition, because whoever added them knows them.
-- **After recovery:** Added inputs are part of the former baseline, which is no longer trusted. The review of the first baseline after recovery lists every input of an available former baseline that the candidate lacks.
+- **Starting without inputs:** A unit's pool may be empty or hold only scenarios listed in `new_requirement_scenarios` of the active contract or of an undecided `set-contract` proposal. Recording such a unit publishes nothing, the unit stays `discovered`, and the reply says that it has no inputs and how to add one. Other units in the same request are recorded as usual. Adding the first inputs records the unit's first baseline under Section 5.1, without approval in a fresh enrollment. Its `record` entry has `extends: null`, and none of its scenarios is eligible for the hidden partition, because whoever added them knows them.
+- **After recovery:** Added inputs are part of the former baseline, which is no longer trusted. The review of the first baseline after recovery lists every input that the candidate lacks and that an available former baseline held or a removal in the unauthenticated log took out, marked as untrusted.
 
 ### 5.4 Removing Inputs
 
-Only the user removes a recorded input, because a removal can hide a difference. Asking for one never interrupts the work.
+Only an approval removes a recorded input, because a removal can hide a difference. Asking for one never interrupts the work, and a removed input stays listed in every later report ([Verification](verification.md) §4.5).
 
 - **Proposal:** Any client may submit a `remove-inputs` proposal with the `unit`, a `reason` and a nonempty list `scenario_ids`. The kernel sorts the list and records it with `root`, the `seq` that identifies the active baseline's root (Section 5.3). Every listed scenario must be in the active baseline, and at least one other must remain. The reply never says whether a listed scenario is hidden. A revealed scenario cannot be removed; an approved contract rule covers it instead.
-- **While it is undecided:** The inputs keep counting everywhere, the gate included. The proposal waits with the others until the user decides; it blocks no command.
+- **While it is undecided:** The inputs keep counting everywhere, the gate included.
 - **Review:** It shows the reason, each input with its recorded result, and every rule of the active contract that names one of them and would no longer apply.
 - **Approval:** Under one hold of the lock, the kernel appends the `approve` event and then a `record` event whose entry cites it. The published set is the active baseline without the listed scenarios and their records; the rest is copied unchanged, and nothing runs. If the kernel stops between the two events, the next command that writes to the unit completes the removal first. The kernel checks before publishing that the set is exactly that; readers check its `scenario_id`s as in Section 5.3.
 - **Staleness:** The proposal is stale when the unit's root is no longer `root`, when a listed scenario is no longer in the active baseline, or when no scenario would remain. Additions and other removals do not make it stale otherwise.
-- **Effect:** The root stays, so revealed batches and unspent sealed scenarios stay in force. Removing a scenario that was eligible for the hidden partition changes the eligible set and draws the partition again ([Verification](verification.md) §6.2). An earlier passing gate is no longer current.
+- **Effect:** The root stays, so revealed batches and unspent sealed scenarios stay in force. Removing a scenario that was eligible for the hidden partition changes the eligible set, so the partition is fixed again; what was hidden stays hidden ([Verification](verification.md) §6.2). An earlier passing gate is no longer current.
 - **A removed input stays removed:** The kernel ignores it in the pool until an `add_inputs` request names it again; it is then a new input.
 
 ---
@@ -216,17 +217,57 @@ The local review presentation must show:
 - Warnings for: selectors covering every scenario at a point (omitting `scenario`), whole-point exclusions, permissions or exclusions covering a whole component or whole `result` branch, and selectors widened to an ancestor path.
 - Explicit notice that an `excluded` exclusion also exempts its locations from baseline reproduction at the gate.
 - For initial adoption: the full contract document, all exceptions, and any disabled comparisons.
+- For every contract or policy proposal: the rules, relaxed settings and weakened policy that are still in force and were accepted under a decision mode. The user's approval covers the whole document, so the user has to see them.
 - Public projections must never reveal hidden scenario IDs or grant access to private artifacts.
+
+The review of a decided proposal compares with the state the proposal replaced, not with today's, so it still shows what was decided. Text that comes from a proposal is shown with control characters escaped, so that it cannot hide or imitate a line of the review.
 
 ### 6.3 Decision Authority and Lifecycle
 
-- **User-only decisions:** Only the user can `approve` or `reject` through the local decision channel; tools, custom workflows, MCP servers, and other clients cannot decide.
+- **User-only decisions:** Only the user can `approve` or `reject` through the local decision channel; tools, custom workflows, MCP servers, and other clients cannot decide. The user can decide in advance by setting a decision mode (Section 6.4). An **approval** in this specification is a trusted `approve` event of either kind, and "user-approved" includes both.
+- **An undecided proposal changes nothing and stops nothing.** Every client goes on working, in every mode. The contract, policy and baseline in force stay in force, so the stricter rule still counts; the gate runs under them, and its report lists what waits ([Verification](verification.md) §4.5). Only an input that an undecided contract declares a new requirement is not recorded meanwhile (Section 5.3). The local decision channel can show all waiting proposals one after another, so that the user decides once, at the end.
 - Under `.ata/lock`, the kernel rechecks that the reviewed proposal digest matches and that the prior state (`prior_contract_digest`) is still current.
 - The first trusted decision on a proposal is final; if a proposal becomes stale, a new proposal must be submitted.
 - A decision must name the exact trusted proposal (`id` and `proposal_digest`), and only a trusted `approve` activates that candidate contract.
 - The authenticated log approval binding the contract digest serves as the signature on the contract document; there is no stored trusted flag, detached signature, or portable approval.
-- After a move, clone, or recovery, the same contract bytes may be proposed for initial adoption; the user must approve them locally and run the gate again.
+- After a move, clone, or recovery, the same contract bytes may be proposed for initial adoption; they need a new local approval and a new gate.
 - Any contract change invalidates prior verdicts — even for metadata-only (`x-`) edits — without changing any baseline.
+
+### 6.4 Decision Modes (ADR-034)
+
+The user sets one mode per project. It says which proposals take effect without waiting for the user:
+
+| Mode | `set-contract` | `remove-inputs`, `set-policy`, `re-record` |
+| --- | --- | --- |
+| `ask` (default) | waits for the user | waits for the user |
+| `auto` | takes effect at once | waits for the user |
+| `skip` | takes effect at once | takes effect at once |
+
+In every mode, a proposal that asks again for something the user rejected waits for the user (see below).
+
+A mode changes who decides, never what is measured or reported.
+
+- **Mode in force:** The one that the latest trusted `mode` event names, or `ask` without one. Only the trusted suffix counts, so `recover` returns to `ask`.
+- **Who sets it:** Only the user, through the local decision channel. That channel must be interactive. It shows the mode in force, the new mode and what it covers, and every waiting proposal that would be accepted at once, and then asks for a typed confirmation. MCP and custom workflows cannot set it.
+- **Never covered:** `recover`, `snapshot` and the mode itself are no proposals and always stay with the user. A mode does not give the confirmation that Section 5.2 asks for either.
+- **Acceptance:** When any client makes a proposal that the mode covers, the kernel makes the same checks as for the user's approval (Section 6.3). Under the same hold of the lock it appends the `propose` event, an `approve` event with `mode`, and what follows an approval: the `record` event of a removal, or of a replacement that `record` has just staged. The reply says that the proposal took effect.
+- **Waiting proposals:** Setting a mode also accepts the current undecided proposals it covers, in log order, each after the same checks. Of several contracts, policies or replacements that were proposed for the same state, only the latest is accepted; one that asks again for a rejected change does not count here. A replacement that already waited is published by the next `record`, as after the user's approval.
+- **Interruption:** If the kernel stops before it has appended the `approve` event, the proposal is undecided. The next command that writes to the unit accepts it first, if the mode then in force still covers it.
+- **Reading:** An `approve` event with `mode` is valid only when that mode was in force at that point of the trusted suffix, the proposal was made in the trusted suffix, and the mode covers its action. Anything else is a forged approval and fails with `invalid_state_file`. An `approve` event without `mode` is the user's own, whatever mode is in force.
+- **Turning it back** undoes and hides nothing. What was accepted stays in force and stays listed. It is undone like any other decision: by the next contract or policy revision, by adding the input again (Section 5.3), or by recording the former original again.
+- **A rejection stays the user's "no":** Anyone may propose a rejected change again, but no mode accepts it, neither at once, nor when the mode is set later, nor after an interruption. It waits for the user, and the reply and the report name the rejected proposal in `rejected_before` ([Verification](verification.md) §4.5). Only rejections in the trusted suffix count. What the proposal changes decides, not its digest, id, `revision`, `reason` or `x-` members. It asks again when, compared with the state it replaces:
+
+  | Action | It asks again when it |
+  | --- | --- |
+  | `set-contract` | adds or changes a rule, of any category, whose location overlaps that of a rule which the rejected proposal added or changed. Two locations overlap when the paths are equal or one is an ancestor of the other, and both rules select the same scenario or one of them selects every scenario. It also asks again when it relaxes a comparison setting that the rejected one relaxed, or drops an assertion (`must-change`, `new-requirement`) at a location where the rejected one dropped one. |
+  | `set-policy` | weakens a setting or a check that the rejected one weakened. |
+  | `remove-inputs` | names an input that the rejected one named. |
+  | `re-record` | has the candidate digest or the original `revision` of the rejected one. |
+
+  - A contract also asks again when it adds or changes a `may-differ`, `excluded` or `must-change` rule that names an input whose removal the user rejected, and a removal when it names an input that such a rule of a rejected contract named; a rule for every scenario is not affected.
+  - What is already in force is not asked for again, not even a rule under a new id.
+  - A later approval by the user lifts the rejection for what that approval contains: a rule of the same category and expectation that covers the rejected location, the relaxed setting, a policy setting at least as weak, the removed input, the candidate, or the original `revision`.
+  - When a document needed for this cannot be read, the proposal waits for the user.
 
 ---
 
@@ -243,6 +284,7 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 
 - **Non-vacuity:** A gate whose report evaluates no behavioral assertion (a `preserve` comparison against a baseline, a `must-change` expectation, or a `new-requirement` on a selected observation point) cannot pass.
 - An eligible baseline-free unit can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` permissions and `excluded` exclusions alone do not qualify.
+- An approval under a decision mode counts like the user's own, so a unit can become `verified` under a contract that the user has never seen. Status therefore names the mode and lists every accepted and every undecided proposal of the unit ([Verification](verification.md) §4.5). Setting a mode makes no gate stale; an approval under it does, like every approval.
 - Unauthenticated history, loss of trust in the contract a gate bound, a later failed gate, a replaced or extended baseline, or any changed input binding prevents a unit from remaining `verified`.
 - Status outputs must report reasons, including when historical baselines or contracts exist on disk but are untrusted.
 
@@ -269,12 +311,29 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 | Fitting visible results / overfitting | Caught by Phase 2 sealed batches (never exposed before draw) and static hidden partition. |
 | Calling the original implementation | `--env local` stages a temp directory without `original_files`, `.git`, or `.ata` (`method: "temp-dir"`). `--env separate --authority <dir>` never invokes the original and verifies every `original_files` path is physically absent on disk (`method: "separate"`). Optional pinned `no-original-invocation` / `x-no-original-invocation` checkers add tool-specific checks. |
 | Embedding or copying original source | Precomputed whitespace-normalized fingerprint copy scan over target workspace text and `prepared.*` / `target-artifact` binary byte runs (ADR-031). |
-| Loosening contracts or gate policy | Local-only `decide` channel with relaxation diffs/warnings and HMAC-chained log; agents and MCP can only propose. |
+| Loosening contracts or gate policy | Local-only `decide` channel with relaxation diffs/warnings and HMAC-chained log; agents and MCP can only propose. Under a decision mode that the user set, their proposals take effect, and every report says so (table below). |
 | **Out of scope:** Obfuscated or paraphrased copy | Not caught by whitespace-normalized fingerprinting. |
 | **Out of scope:** Hostile same-OS-user attacks / OS confinement | Same-user processes can read the local HMAC key, sealed storage, `.ata/objects/`, or absolute paths outside a temp directory. ATA intentionally omits OS-level sandboxing and SIGKILL locks. |
 | **Out of scope:** Cryptographic authority hardening | Unspent sealed storage stays plain in the local authority directory; ATA intentionally omits HKDF/AES-GCM encryption at rest, salted leaf commitments, and `Event::Seal` log chains. |
 | **Out of scope:** OS-user principal separation (Option C) | Out-of-band privilege separation between OS users is left to the host environment (for example, CI jobs running `--env separate`). |
 
+- **What a report still shows (ADR-034):** Under a decision mode an agent can accept differences that it should have fixed. ATA does not prevent that; it keeps it visible. `decisions` and `accepted_by` are defined in [Verification](verification.md) §3.7 and §4.5.
+
+| Attempt | What the reader of the report still sees |
+| --- | --- |
+| Accept a difference with a `may-differ`, `excluded` or `must-change` rule, or by relaxing a comparison setting | The difference itself, with `accepted_by`, and the number of such differences before the verdict. The change of the contract says that a rule covers one input, not which, since that input may be hidden; the review for the user names it. |
+| Declare an input a new requirement, so that the original's result for it is never recorded | The new requirement, with its `scenario_id`, among the changes of the contract. Its outcome is `meets-requirement`, never `match`. |
+| Weaken the policy, pass the gate, and restore the policy | Both approvals, with what each changed. The report of each gate also binds the policy it ran under. |
+| Remove a failing input | The removal with the `scenario_id`, even if the input is added again later. A removal that waits says only how many inputs. |
+| Edit the original and record it again | The replacement, how many recorded results it changed, and how many inputs it dropped. Its review shows every old and new result. |
+| Propose a rejected change again, also in another form | Nothing took effect: the proposal waits for the user, and names the rejected one in `rejected_before`. |
+| Replace a proposal by another one | Every proposal that took effect. One that became stale never had an effect and is not listed. A user's approval binds the digest of the proposal that was shown, so it cannot move to another one. |
+| Turn the mode back | Every change of mode with its time, and the mode under which each proposal was accepted. |
+| Cause a recovery | That the history starts with a recovery, and why. Nothing accepted before is in force, and the report cannot list it, because that history is no longer trusted. The review of the first baseline lists the inputs that the old log still names (Section 5.3). |
+| Delete a stored contract or policy | The approval, with a note that what it changed cannot be read. |
+
+This holds as long as the local key and enrollment are out of the agent's reach. A process with the user's rights can set the mode in the user's name, sign a false log, or delete the enrollment together with `.ata/` and start a new history that shows nothing of the old one. ATA cannot prevent or always reveal that. Only a copy that the agent cannot change does, for example an earlier commit on a server.
+
 - **CI spent-pool persistence (`--env separate`):** CI setups running `--env separate --authority <dir>` **must** persist the updated authority directory (including spent sealed-scenario state and pinned head) across runs so revealed sealed batches are not replayed as fresh.
-- **Local key protection and isolation:** An agent running with unrestricted access as the same OS user can read the local HMAC key, read kernel-private sealed storage, edit the external pin, or impersonate the user; keep agents away from those capabilities when the guarantee matters. Session scope ([Tool Protocol](tool-protocol.md)) separates configuration, not privilege — it is not security isolation.
+- **Local key protection and isolation:** An agent running with unrestricted access as the same OS user can read the local HMAC key, read kernel-private sealed storage, edit the external pin, or impersonate the user, for example to set a decision mode; keep agents away from those capabilities when the guarantee matters. Session scope ([Tool Protocol](tool-protocol.md)) separates configuration, not privilege — it is not security isolation.
 - **Sensitive data:** Captured observations can contain sensitive values; review recorded objects before committing them to version control.
