@@ -170,6 +170,7 @@ Any client, including an agent, may add inputs to a unit at any time without app
   - the unit has no baseline and its pool holds an input that `record` would record. The reply says to run `record` first, so that the requester cannot choose which inputs the first baseline starts from;
   - the unit has no active trusted baseline and its first one needs approval because of a recovery (Section 5.1).
 - **Pending proposals do not block:** Except for the scenarios that a `set-contract` proposal lists as new requirements, an undecided proposal never blocks an addition. An addition makes an undecided `re-record` proposal stale. It leaves `remove-inputs`, `set-contract` and `set-policy` proposals current.
+- **Lost contract proposals:** When the document of an undecided `set-contract` proposal cannot be read, any new input may be one of its new requirements. `record` and `add_inputs` then refuse to record a new input of that unit. The reply names the proposal and says to restore the document or to let the user reject the proposal. A recording without new inputs goes on.
 - **Requirements stay requirements:** No baseline, first ones included, may be published without approval if it contains a scenario listed in `new_requirement_scenarios` of the unit's active contract or of an undecided `set-contract` proposal. The contract decides the expected result of that scenario; the original's result must not take its place.
 - **Extended baseline:** The published set has the `unit`, `source`, `revision`, and `required_commands` of the active baseline. Its `scenarios` are those of the active baseline in their order, followed by the new ones in request order (pool order for `record`); the records of the active baseline are copied unchanged.
 - **Publication:** Under one hold of the lock, the kernel validates the whole request, then appends one `record` event whose entries carry `extends`. A request with nothing new appends no event.
@@ -184,6 +185,7 @@ Any client, including an agent, may add inputs to a unit at any time without app
 - **No sealed scenarios:** An addition makes none, so it stays quick; only a recording that sets a new root does, and `ata seal`. A unit that started without inputs therefore has none until the user runs `ata seal`, and its gate reports `independence.sealed` as `unavailable`, never as `pass`.
 - **What does not carry over:** An addition is a baseline publication, so an earlier passing gate of that unit is no longer current. Gates of other units are not affected. A `reproduce` event covers only the baseline it names; `--env separate` needs a new one after an addition.
 - **Starting without inputs:** A unit's pool may be empty or hold only scenarios listed in `new_requirement_scenarios` of the active contract or of an undecided `set-contract` proposal. Recording such a unit publishes nothing, the unit stays `discovered`, and the reply says that it has no inputs and how to add one. Other units in the same request are recorded as usual. Adding the first inputs records the unit's first baseline under Section 5.1, without approval in a fresh enrollment. Its `record` entry has `extends: null`, and none of its scenarios is eligible for the hidden partition, because whoever added them knows them.
+- **Inputs left out of a first recording:** When the first recording of a unit passes over inputs of the pool because an undecided `set-contract` proposal declares them new requirements, its `record` entry has `extends: null` and `added` too. So none of its scenarios is eligible for the hidden partition. Otherwise whoever made the proposal could choose what is hidden.
 - **After recovery:** Added inputs are part of the former baseline, which is no longer trusted. The review of the first baseline after recovery lists every input that the candidate lacks and that an available former baseline held or a removal in the unauthenticated log took out, marked as untrusted.
 
 ### 5.4 Removing Inputs
@@ -243,7 +245,7 @@ The user sets one mode per project. It says which proposals take effect without 
 | `auto` | takes effect at once | waits for the user |
 | `skip` | takes effect at once | takes effect at once |
 
-In every mode, a proposal that asks again for something the user rejected waits for the user (see below).
+Once the user has rejected a proposal of a unit, every other proposal of that unit waits for the user in every mode (see below).
 
 A mode changes who decides, never what is measured or reported.
 
@@ -251,23 +253,12 @@ A mode changes who decides, never what is measured or reported.
 - **Who sets it:** Only the user, through the local decision channel. That channel must be interactive. It shows the mode in force, the new mode and what it covers, and every waiting proposal that would be accepted at once, and then asks for a typed confirmation. MCP and custom workflows cannot set it.
 - **Never covered:** `recover`, `snapshot` and the mode itself are no proposals and always stay with the user. A mode does not give the confirmation that Section 5.2 asks for either.
 - **Acceptance:** When any client makes a proposal that the mode covers, the kernel makes the same checks as for the user's approval (Section 6.3). Under the same hold of the lock it appends the `propose` event, an `approve` event with `mode`, and what follows an approval: the `record` event of a removal, or of a replacement that `record` has just staged. The reply says that the proposal took effect.
-- **Waiting proposals:** Setting a mode also accepts the current undecided proposals it covers, in log order, each after the same checks. Of several contracts, policies or replacements that were proposed for the same state, only the latest is accepted; one that asks again for a rejected change does not count here. A replacement that already waited is published by the next `record`, as after the user's approval.
+- **Waiting proposals:** Setting a mode also accepts the current undecided proposals it covers, in log order, each after the same checks. Of several contracts, policies or replacements that were proposed for the same state, only the latest one that can be read is accepted. `would_accept` ([Verification](verification.md) §5) lists exactly these proposals beforehand. A proposal for a unit that the latest discovery no longer reports is neither listed as waiting nor accepted, until the unit is discovered again. A replacement that already waited is published by the next `record`, as after the user's approval.
 - **Interruption:** If the kernel stops before it has appended the `approve` event, the proposal is undecided. The next command that writes to the unit accepts it first, if the mode then in force still covers it.
 - **Reading:** An `approve` event with `mode` is valid only when that mode was in force at that point of the trusted suffix, the proposal was made in the trusted suffix, and the mode covers its action. Anything else is a forged approval and fails with `invalid_state_file`. An `approve` event without `mode` is the user's own, whatever mode is in force.
 - **Turning it back** undoes and hides nothing. What was accepted stays in force and stays listed. It is undone like any other decision: by the next contract or policy revision, by adding the input again (Section 5.3), or by recording the former original again.
-- **A rejection stays the user's "no":** Anyone may propose a rejected change again, but no mode accepts it, neither at once, nor when the mode is set later, nor after an interruption. It waits for the user, and the reply and the report name the rejected proposal in `rejected_before` ([Verification](verification.md) §4.5). Only rejections in the trusted suffix count. What the proposal changes decides, not its digest, id, `revision`, `reason` or `x-` members. It asks again when, compared with the state it replaces:
-
-  | Action | It asks again when it |
-  | --- | --- |
-  | `set-contract` | adds or changes a rule, of any category, whose location overlaps that of a rule which the rejected proposal added or changed. Two locations overlap when the paths are equal or one is an ancestor of the other, and both rules select the same scenario or one of them selects every scenario. It also asks again when it relaxes a comparison setting that the rejected one relaxed, or drops an assertion (`must-change`, `new-requirement`) at a location where the rejected one dropped one. |
-  | `set-policy` | weakens a setting or a check that the rejected one weakened. |
-  | `remove-inputs` | names an input that the rejected one named. |
-  | `re-record` | has the candidate digest or the original `revision` of the rejected one. |
-
-  - A contract also asks again when it adds or changes a `may-differ`, `excluded` or `must-change` rule that names an input whose removal the user rejected, and a removal when it names an input that such a rule of a rejected contract named; a rule for every scenario is not affected.
-  - What is already in force is not asked for again, not even a rule under a new id.
-  - A later approval by the user lifts the rejection for what that approval contains: a rule of the same category and expectation that covers the rejected location, the relaxed setting, a policy setting at least as weak, the removed input, the candidate, or the original `revision`.
-  - When a document needed for this cannot be read, the proposal waits for the user.
+- **A rejection stays the user's "no":** Once the user has rejected a proposal of a unit in the trusted suffix, no mode accepts anything more for that unit. Every later or already waiting proposal of the unit waits for the user, whatever it asks for, also when the mode is set or set again afterwards, or after an interruption. The reply and the report name the proposal of the unit that was rejected last in `rejected_before` ([Verification](verification.md) §4.5). Other units are not affected, and nothing stops the work. An approval by the user does not end this; `recover` does, because only the trusted suffix counts.
+- **Lost documents:** When the stored document of an undecided proposal, or the contract or policy that it replaces, is missing or damaged, the proposal stays listed and says that its changes are unknown. No mode accepts it. The user can reject it, but cannot approve it while its own document is lost. It blocks no other proposal, no change of mode, and no recording except of inputs that it may declare new requirements (Section 5.3).
 
 ---
 
@@ -326,7 +317,8 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 | Weaken the policy, pass the gate, and restore the policy | Both approvals, with what each changed. The report of each gate also binds the policy it ran under. |
 | Remove a failing input | The removal with the `scenario_id`, even if the input is added again later. A removal that waits says only how many inputs. |
 | Edit the original and record it again | The replacement, how many recorded results it changed, and how many inputs it dropped. Its review shows every old and new result. |
-| Propose a rejected change again, also in another form | Nothing took effect: the proposal waits for the user, and names the rejected one in `rejected_before`. |
+| Propose a rejected change again, also in another form | Nothing took effect: every proposal of the unit waits for the user since the rejection, and names the rejected one in `rejected_before`. |
+| Find out which hidden input fails, by excluding one input after another and running the gate each time | Every contract revision, with what it added. ATA does not prevent this: when the hidden failure disappears, the agent knows which input it was. A long list of such revisions is the sign of it. |
 | Replace a proposal by another one | Every proposal that took effect. One that became stale never had an effect and is not listed. A user's approval binds the digest of the proposal that was shown, so it cannot move to another one. |
 | Turn the mode back | Every change of mode with its time, and the mode under which each proposal was accepted. |
 | Cause a recovery | That the history starts with a recovery, and why. Nothing accepted before is in force, and the report cannot list it, because that history is no longer trusted. The review of the first baseline lists the inputs that the old log still names (Section 5.3). |
