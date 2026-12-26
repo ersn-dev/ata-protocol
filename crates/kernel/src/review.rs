@@ -7,12 +7,32 @@ use ata_types::api::ApiError;
 use ata_types::baseline::BaselineSet;
 use ata_types::contract::{Category, Rule, Segment};
 use ata_types::json::{canonical_json, serde_json::Value as Json};
-use ata_types::policy::{CheckPolicy, CheckScenarios, GateEnvironment};
+use ata_types::policy::{CheckPolicy, CheckScenarios, GateEnvironment, GatePolicy};
 use ata_types::state::Proposal;
 
 use crate::Kernel;
-use crate::context::Context;
+use crate::context::{Context, readable};
+use crate::decisions::{UNKNOWN_DEFAULT_CHECKS, check_changes};
 use crate::ledger::staged_object;
+
+/// The review of a proposal whose stored document is missing or damaged.
+pub(super) fn lost_review(proposal: &Proposal) -> Vec<String> {
+    vec![
+        format!("unit: {}", proposal.unit),
+        format!("proposal: {}", proposal.digest()),
+        "warning: the stored document of this proposal is missing or damaged, so what it changes is unknown; until it is restored in `.ata/objects/`, the proposal can only be rejected".into(),
+    ]
+}
+
+/// The end of a review when the document that the proposal replaces cannot be read.
+fn unknown_prior(kind: &str, candidate: &str) -> [String; 2] {
+    [
+        format!(
+            "warning: the {kind} that this one replaces cannot be read, so what changes is unknown"
+        ),
+        format!("full document: {candidate}"),
+    ]
+}
 
 impl Kernel {
     pub(super) fn contract_review(
@@ -21,8 +41,12 @@ impl Kernel {
         proposal: &Proposal,
     ) -> Result<Vec<String>, ApiError> {
         let candidate = ctx.contract_object(staged_object(proposal))?;
-        let prior = match proposal.prior_contract_digest.clone().flatten() {
-            Some(digest) => Some(ctx.contract_object(&digest)?),
+        let prior_digest = proposal
+            .prior_contract_digest
+            .as_ref()
+            .and_then(Option::as_ref);
+        let prior = match prior_digest {
+            Some(digest) => readable(ctx.contract_object(digest))?,
             None => None,
         };
         let mut review = vec![
@@ -38,6 +62,10 @@ impl Kernel {
             format!("new contract: {}", staged_object(proposal)),
             format!("proposal: {}", proposal.digest()),
         ];
+        if prior.is_none() && prior_digest.is_some() {
+            review.extend(unknown_prior("contract", candidate.to_canonical()));
+            return Ok(review);
+        }
         let settings = candidate.compare;
         let old = prior.as_ref().map_or_else(
             || {
@@ -216,8 +244,12 @@ impl Kernel {
         proposal: &Proposal,
     ) -> Result<Vec<String>, ApiError> {
         let candidate = ctx.policy_object(staged_object(proposal))?;
-        let prior = match proposal.prior_policy_digest.clone().flatten() {
-            Some(digest) => Some(ctx.policy_object(&digest)?),
+        let prior_digest = proposal
+            .prior_policy_digest
+            .as_ref()
+            .and_then(Option::as_ref);
+        let prior = match prior_digest {
+            Some(digest) => readable(ctx.policy_object(digest))?,
             None => None,
         };
         let mut review = vec![
@@ -233,6 +265,10 @@ impl Kernel {
             format!("new policy: {}", staged_object(proposal)),
             format!("proposal: {}", proposal.digest()),
         ];
+        if prior.is_none() && prior_digest.is_some() {
+            review.extend(unknown_prior("policy", candidate.to_canonical()));
+            return Ok(review);
+        }
         let tool_hidden = ctx
             .unit(&proposal.unit)
             .ok()
@@ -338,18 +374,42 @@ impl Kernel {
                 check.kind, check.checker.name, check.checker.digest, scenarios, bound
             )
         };
-        let before: BTreeMap<&str, &CheckPolicy> = prior
-            .iter()
-            .flat_map(|p| p.checks.iter().map(|(k, v)| (k.as_str(), v)))
-            .collect();
-        for (name, check) in &candidate.checks {
-            match before.get(name.as_str()) {
-                None => review.push(format!("added check {name:?}: {}", describe(check))),
-                Some(old) if *old == check => continue,
-                Some(old) => {
+        let implicit = GatePolicy::implicit(&proposal.unit);
+        let tool_checkers = self.target.default_checkers();
+        let changes = check_changes(
+            tool_checkers.as_deref().unwrap_or_default(),
+            prior.as_ref().unwrap_or(&implicit),
+            &candidate,
+        );
+        if tool_checkers.is_err() && !changes.is_empty() {
+            review.push(format!("warning: {UNKNOWN_DEFAULT_CHECKS}"));
+        }
+        for change in &changes {
+            let name = &change.name;
+            if change.strict_only {
+                review.push(change.line());
+                continue;
+            }
+            match (&change.old, &change.new) {
+                (None, None) => {}
+                (None, Some(check)) => {
+                    review.push(format!("added check {name:?}: {}", describe(check)));
+                }
+                (Some(old), None) => {
+                    review.push(format!("removed check {name:?}: {}", describe(old)));
+                    if change.weaker {
+                        review.push(format!("weakened: required check {name:?} removed"));
+                    }
+                }
+                (Some(old), Some(check)) => {
                     review.push(format!("changed check {name:?}:"));
                     review.push(format!("  old: {}", describe(old)));
                     review.push(format!("  new: {}", describe(check)));
+                    if old.kind != check.kind || old.checker != check.checker {
+                        review.push(format!(
+                            "weakened: check {name:?} now has another kind or checker"
+                        ));
+                    }
                     for key in &old.bound {
                         if !check.bound.contains(key) {
                             review.push(format!(
@@ -374,13 +434,6 @@ impl Kernel {
                     }
                 }
             }
-        }
-        for (name, old) in before
-            .iter()
-            .filter(|(name, _)| !candidate.checks.contains_key(**name))
-        {
-            review.push(format!("removed check {name:?}: {}", describe(old)));
-            review.push(format!("weakened: required check {name:?} removed"));
         }
         if prior.is_none() {
             review.push(format!("full document: {}", candidate.to_canonical()));
@@ -513,7 +566,15 @@ impl Kernel {
             format!("proposal: {}", proposal.digest()),
             format!("reason: {}", proposal.reason),
         ];
-        let active = ctx.active_baseline(&proposal.unit)?;
+        let Some(active) = readable(ctx.active_baseline(&proposal.unit))? else {
+            review.push(
+                "warning: the recorded baseline cannot be read, because part of it is missing or damaged, so the inputs cannot be shown"
+                    .into(),
+            );
+            let ids = proposal.scenario_ids.iter().flatten();
+            review.extend(ids.map(|id| format!("removes input {id}")));
+            return Ok(review);
+        };
         let recorded = active.as_ref().map(|active| results(&active.set));
         let (contract, _, _) = ctx.active_contract(&proposal.unit, None, Vec::new())?;
         for id in proposal.scenario_ids.iter().flatten() {

@@ -43,8 +43,8 @@ and path, the migration contract, and the tool's hints
 `requires_human` / `next_command` handoffs. Read-only
 `ata_confidence` reports the deterministic `v1` confidence summary for the unit or session, and
 `ata_propose_contract` submits a contract proposal. Its answer, like that of
-`ata_propose_removal`, says whether it is `in_effect`, and names `rejected_before` when it asks
-again for something the user rejected. `ata_gate` and `ata_status` answer with `decisions`: the
+`ata_propose_removal`, says whether it is `in_effect`, and names in `rejected_before` the proposal
+of the unit that the user rejected last, since then every one waits for the user. `ata_gate` and `ata_status` answer with `decisions`: the
 mode, what was accepted and by whom, and what waits. Approving, setting a decision mode and history
 recovery are not available through MCP.
 

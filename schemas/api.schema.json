@@ -615,7 +615,7 @@
                 "type": "string"
               },
               "rejected_before": {
-                "$comment": "The proposal that the user rejected and that this one asks for again; it waits for the user in every mode.",
+                "$comment": "The proposal of the unit that the user rejected last; since then every proposal of the unit waits for the user in every mode.",
                 "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/proposalId"
               }
             },
@@ -872,7 +872,7 @@
           "unevaluatedProperties": false
         },
         "rejected_before": {
-          "$comment": "The proposal that the user rejected and that this one asks for again; it waits for the user in every mode.",
+          "$comment": "The proposal of the unit that the user rejected last; since then every proposal of the unit waits for the user in every mode.",
           "$ref": "urn:ata-protocol:schema:evidence:1#/$defs/proposalId"
         }
       },

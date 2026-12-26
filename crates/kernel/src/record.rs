@@ -1,7 +1,7 @@
 //! Recording flow: first baselines, added inputs, staged replacements and approved removals
 //! (state-and-trust §5).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
@@ -257,28 +257,17 @@ impl Kernel {
         let undecided = ctx.undecided_requirements(unit)?;
         let waits_for = inputs
             .iter()
-            .map(|input| undecided.get(&input.scenario_id).copied())
+            .map(|input| undecided.proposals.get(&input.scenario_id))
             .collect::<Option<Vec<_>>>();
-        Ok(Some(match waits_for.as_deref() {
-            Some([proposal, ..]) => format!(
+        Ok(Some(match (waits_for.as_deref(), undecided.unknown()) {
+            (Some([proposal, ..]), _) => format!(
                 "stale baseline: contract proposal {proposal}, which nobody has decided, declares an input of the scenario pool a new requirement"
+            ),
+            (_, Some(unknown)) => format!(
+                "stale baseline: the scenario pool has inputs that are not recorded; {unknown}"
             ),
             _ => UNRECORDED_INPUTS.into(),
         }))
-    }
-
-    /// `new_pool_inputs` without those that an undecided contract declares new requirements.
-    fn recordable_pool_inputs(
-        &mut self,
-        ctx: &Context,
-        unit: &str,
-        contract: &Contract,
-        baseline: Option<&Baseline>,
-    ) -> Result<Vec<Scenario>, ApiError> {
-        let mut inputs = self.new_pool_inputs(unit, contract, baseline)?;
-        let undecided = ctx.undecided_requirements(unit)?;
-        inputs.retain(|input| !undecided.contains_key(&input.scenario_id));
-        Ok(inputs)
     }
 
     /// The supported units with these distinct ids, in request order.
@@ -391,7 +380,10 @@ impl Kernel {
             return Ok(Recorded::Stage(replacement));
         }
         let active = ctx.active_baseline(&unit.id)?;
-        let new = self.recordable_pool_inputs(ctx, &unit.id, &contract, active.as_ref())?;
+        let mut new = self.new_pool_inputs(&unit.id, &contract, active.as_ref())?;
+        let unrecorded = new.len();
+        leave_out_requirements(ctx, unit, &mut new, &BTreeSet::new())?;
+        let left_out = unrecorded - new.len();
         let new = canonical_pool(unit, new)?;
         let Some(active) = active else {
             if new.is_empty() {
@@ -409,18 +401,27 @@ impl Kernel {
                 {
                     known.extend(scenario_ids(&former.scenarios));
                 }
+                let mut reason =
+                    "first baseline publication in this unit after recovery".to_owned();
+                if left_out > 0 {
+                    reason.push_str(&format!(
+                        "; {left_out} of {unrecorded} inputs of the scenario pool are left out, because a contract that nobody has decided declares them new requirements"
+                    ));
+                }
                 Recorded::Stage(Replacement {
-                    reason: with_dropped(
-                        "first baseline publication in this unit after recovery".into(),
-                        &known,
-                        &set,
-                    ),
+                    reason: with_dropped(reason, &known, &set),
                     candidate: set,
                     replaces: None,
                     advice: "it needs the user's approval",
                 })
             } else {
-                let (entry, object) = publication(&set, None);
+                // Whoever proposed the contract chose which inputs are left, so none of them
+                // may count as one that the kernel can hide.
+                let (entry, object) = if left_out > 0 {
+                    first_inputs(&set)
+                } else {
+                    publication(&set, None)
+                };
                 Recorded::Publish {
                     entry,
                     object: Some(object),
@@ -490,7 +491,7 @@ impl Kernel {
         let former = remains.set.clone().or(remains.root_set);
         let mut scenarios = remains.set.map_or_else(Vec::new, |set| set.scenarios);
         scenarios.retain(|scenario| !removing.contains(&&scenario.scenario_id));
-        let mut new = self.recordable_pool_inputs(ctx, &unit.id, contract, None)?;
+        let mut new = self.new_pool_inputs(&unit.id, contract, None)?;
         new.retain(|input| {
             let id = &input.scenario_id;
             !removing.contains(&id)
@@ -501,6 +502,7 @@ impl Kernel {
                     .iter()
                     .any(|entry| entry.scenario.scenario_id == *id)
         });
+        leave_out_requirements(ctx, unit, &mut new, &known)?;
         let mut new = canonical_pool(unit, new)?;
         // Without the set, any pool input can be a recorded one, and so a hidden one.
         let named = if set_known {
@@ -587,9 +589,9 @@ impl Kernel {
             )));
         }
         if active.is_none() {
-            let pool_is_empty = self
-                .recordable_pool_inputs(ctx, &unit.id, &contract, None)?
-                .is_empty();
+            let mut pool = self.new_pool_inputs(&unit.id, &contract, None)?;
+            leave_out_requirements(ctx, unit, &mut pool, &BTreeSet::new())?;
+            let pool_is_empty = pool.is_empty();
             if ctx.history.recovery.is_some() {
                 return Err(refuse(if pool_is_empty {
                     "the first baseline after a recovery is recorded from the scenario pool, which has no inputs; put them in the pool file, then run `record`, which asks the user for approval"
@@ -619,12 +621,7 @@ impl Kernel {
                 }
                 extension(active, run.set)?
             }
-            None => {
-                let (mut entry, object) = publication(&run.set, None);
-                entry.extends = Some(None);
-                entry.added = Some(recording_order(&run.set.scenarios));
-                (entry, object)
-            }
+            None => first_inputs(&run.set),
         };
         Ok((
             response(entry.baseline_digest.clone()),
@@ -871,6 +868,14 @@ fn publication(set: &BaselineSet, approval: Option<String>) -> (RecordEntry, Sta
     (entry, object)
 }
 
+/// The first baseline of a unit whose inputs somebody chose, so that none can be hidden.
+fn first_inputs(set: &BaselineSet) -> (RecordEntry, StagedObject) {
+    let (mut entry, object) = publication(set, None);
+    entry.extends = Some(None);
+    entry.added = Some(recording_order(&set.scenarios));
+    (entry, object)
+}
+
 /// Extend the active baseline with the records of new inputs. Readers rely on the signed
 /// entry, so the set is checked here in full: it must begin with the active set, unchanged.
 fn extension(active: Baseline, new: BaselineSet) -> Result<(RecordEntry, StagedObject), ApiError> {
@@ -942,6 +947,24 @@ fn canonical(scenarios: Vec<Scenario>) -> Result<Vec<Scenario>, String> {
         .collect()
 }
 
+/// Leave out the pool inputs that an undecided contract declares new requirements. Refuses
+/// when that cannot be told of an input that is not among the `recorded` ones.
+fn leave_out_requirements(
+    ctx: &Context,
+    unit: &DiscoveredUnit,
+    inputs: &mut Vec<Scenario>,
+    recorded: &BTreeSet<String>,
+) -> Result<(), ApiError> {
+    let undecided = ctx.undecided_requirements(&unit.id)?;
+    inputs.retain(|input| !undecided.proposals.contains_key(&input.scenario_id));
+    match undecided.unknown() {
+        Some(unknown) if inputs.iter().any(|i| !recorded.contains(&i.scenario_id)) => {
+            Err(refusal(&unit.id, unknown))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The user decides the expected result of a new requirement; a recording must not take its
 /// place without approval.
 fn refuse_requirements(
@@ -950,7 +973,7 @@ fn refuse_requirements(
     inputs: &[Scenario],
     contract: &Contract,
 ) -> Result<(), ApiError> {
-    let undecided: BTreeMap<String, &str> = ctx.undecided_requirements(&unit.id)?;
+    let undecided = ctx.undecided_requirements(&unit.id)?;
     for input in inputs {
         let id = &input.scenario_id;
         if contract.scenarios.iter().any(|s| s.scenario_id == *id) {
@@ -959,7 +982,7 @@ fn refuse_requirements(
                 format!("input {id} is a new requirement of the active contract"),
             ));
         }
-        if let Some(proposal) = undecided.get(id) {
+        if let Some(proposal) = undecided.proposals.get(id) {
             return Err(refusal(
                 &unit.id,
                 format!(
@@ -968,7 +991,10 @@ fn refuse_requirements(
             ));
         }
     }
-    Ok(())
+    match undecided.unknown() {
+        Some(unknown) if !inputs.is_empty() => Err(refusal(&unit.id, unknown)),
+        _ => Ok(()),
+    }
 }
 
 /// A new input must take its expected result from the original that the recorded ones did.

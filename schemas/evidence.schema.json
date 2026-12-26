@@ -315,7 +315,7 @@
         "reason": { "type": "string" },
         "changes": { "$ref": "#/$defs/changes" },
         "rejected_before": {
-          "$comment": "The proposal that the user rejected and that this one asks for again; no decision mode accepts it.",
+          "$comment": "The proposal of the unit that the user rejected last; since then no decision mode accepts a proposal of the unit.",
           "$ref": "#/$defs/proposalId"
         }
       },

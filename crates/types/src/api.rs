@@ -213,8 +213,8 @@ pub struct PendingUnit {
     pub candidate_digest: String,
     /// What no longer matches the active baseline, and how to settle it without a decision.
     pub reason: String,
-    /// The proposal that the user rejected and that this one asks for again. A decision mode does
-    /// not accept it, so it waits for the user.
+    /// The proposal of the unit that the user rejected last. Since then no decision mode accepts
+    /// anything for the unit, so this one waits for the user.
     pub rejected_before: Option<String>,
 }
 
@@ -358,8 +358,8 @@ pub struct ProposeResponse {
     pub proposal: Proposal,
     /// The approval, when a decision mode accepted the proposal at once.
     pub decision: Option<Decision>,
-    /// The proposal that the user rejected and that this one asks for again. A decision mode does
-    /// not accept it, so it waits for the user.
+    /// The proposal of the unit that the user rejected last. Since then no decision mode accepts
+    /// anything for the unit, so this one waits for the user.
     pub rejected_before: Option<String>,
 }
 
@@ -413,6 +413,13 @@ pub struct SetModeResponse {
     pub mode: DecisionMode,
     /// Approvals of the waiting proposals that the mode covers, in log order.
     pub accepted: Vec<Decision>,
+}
+
+/// What setting a decision mode would accept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WouldAcceptResponse {
+    /// Ids of the waiting proposals, in the order in which the mode accepts them.
+    pub proposals: Vec<String>,
 }
 
 /// How target execution was isolated from the original sources.
@@ -701,8 +708,8 @@ pub struct AgentPendingUnit {
     pub proposal: String,
     /// What no longer matches the active baseline, and how to settle it without a decision.
     pub reason: String,
-    /// The proposal that the user rejected and that this one asks for again. A decision mode does
-    /// not accept it, so it waits for the user.
+    /// The proposal of the unit that the user rejected last. Since then no decision mode accepts
+    /// anything for the unit, so this one waits for the user.
     pub rejected_before: Option<String>,
 }
 
@@ -773,8 +780,8 @@ pub struct AgentProposalSummary {
     pub action: Action,
     /// The decision mode under which it took effect at once; `None` while it waits.
     pub mode: Option<DecisionMode>,
-    /// The proposal that the user rejected and that this one asks for again. A decision mode does
-    /// not accept it, so it waits for the user.
+    /// The proposal of the unit that the user rejected last. Since then no decision mode accepts
+    /// anything for the unit, so this one waits for the user.
     pub rejected_before: Option<String>,
 }
 
@@ -896,11 +903,14 @@ pub struct SealedPoolInfo {
     pub remaining: u64,
 }
 
-/// Local user decision channel extending [`KernelApi`] with `decide`, `set_mode`, `recover`,
-/// `replace_snapshot`, `seal`, and `seal_info`.
+/// Local user decision channel extending [`KernelApi`] with `decide`, `would_accept`, `set_mode`,
+/// `recover`, `replace_snapshot`, `seal`, and `seal_info`.
 pub trait UserDecisionApi: KernelApi {
     /// Append a signed decision after interactive user confirmation.
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError>;
+    /// List exactly the waiting proposals that `set_mode` accepts for the same request, without
+    /// changing anything.
+    fn would_accept(&mut self, request: SetModeRequest) -> Result<WouldAcceptResponse, ApiError>;
     /// Set who decides proposals, and accept the waiting ones the mode covers, after
     /// interactive user confirmation.
     fn set_mode(&mut self, request: SetModeRequest) -> Result<SetModeResponse, ApiError>;

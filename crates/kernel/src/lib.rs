@@ -9,7 +9,6 @@
 //! - `plan`, `review`: comparison plans/contract checks; proposal reviews.
 //! - `ledger`, `context`: session-log fold; per-call store view.
 //! - `decisions`: decision modes, what proposals change, and who accepted it.
-//! - `rejections`: whether a proposal asks again for what the user rejected.
 //! - `agent`, `confidence`: agent-channel projection; confidence summary.
 //! - `compare`: the built-in point-keyed comparator (`BuiltinComparator`).
 
@@ -23,7 +22,6 @@ mod gate;
 mod ledger;
 mod plan;
 mod record;
-mod rejections;
 mod reproduce;
 mod review;
 

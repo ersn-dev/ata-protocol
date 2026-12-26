@@ -15,6 +15,7 @@ use ata_types::state::{
 };
 
 use crate::plan::{validate_contract_for_unit, validate_selectors};
+use crate::review::lost_review;
 use crate::{Kernel, error, invalid, side_failure, unauthenticated_history};
 
 impl KernelApi for Kernel {
@@ -280,6 +281,7 @@ impl KernelApi for Kernel {
             ctx.rewind(seq)?;
         }
         match proposal.action {
+            _ if !ctx.document_is_readable(&proposal)? => review.extend(lost_review(&proposal)),
             Action::SetContract => review.extend(self.contract_review(&ctx, &proposal)?),
             Action::SetPolicy => review.extend(self.policy_review(&ctx, &proposal)?),
             Action::ReRecord => review.extend(self.rerecord_review(&ctx, &proposal)?),
@@ -375,6 +377,12 @@ impl UserDecisionApi for Kernel {
             ));
         }
         if request.approve {
+            if !ctx.document_is_readable(&proposal)? {
+                return Err(invalid(format!(
+                    "the stored document of proposal {:?} is missing or damaged; restore it in `.ata/objects/`, or reject the proposal",
+                    request.proposal
+                )));
+            }
             let decision = self.approve(&mut ctx, &proposal, None)?;
             return Ok(DecideResponse { decision });
         }
@@ -386,6 +394,16 @@ impl UserDecisionApi for Kernel {
         };
         ctx.tx.commit(Event::Reject(decision.clone()), Vec::new())?;
         Ok(DecideResponse { decision })
+    }
+
+    fn would_accept(&mut self, request: SetModeRequest) -> Result<WouldAcceptResponse, ApiError> {
+        self.require_user()?;
+        let ctx = self.open()?;
+        ctx.require_trusted()?;
+        let accepted = self.acceptable(&ctx, request.mode, None)?;
+        Ok(WouldAcceptResponse {
+            proposals: accepted.into_iter().map(|proposal| proposal.id).collect(),
+        })
     }
 
     fn set_mode(&mut self, request: SetModeRequest) -> Result<SetModeResponse, ApiError> {

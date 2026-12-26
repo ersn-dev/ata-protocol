@@ -9,7 +9,7 @@ use ata_kernel::Kernel;
 use ata_kernel::compare::BuiltinComparator;
 use ata_types::api::*;
 use ata_types::json::serde_json::{self, Value as Json, json};
-use ata_types::policy::POLICY_SCHEMA;
+use ata_types::policy::{POLICY_SCHEMA, ToolCheckerSpec};
 use ata_types::scenario::{
     ExecutionReply, Failure, Observation, PointObservation, ProducerIdentity, ProvenanceRecord,
     Scenario,
@@ -139,6 +139,7 @@ impl OriginalSide for Original {
 
 struct Target {
     revision: Rc<RefCell<String>>,
+    checkers: Rc<RefCell<Vec<ToolCheckerSpec>>>,
     observations: Rc<RefCell<Vec<String>>>,
     outputs: Outputs,
     runs: Runs,
@@ -167,6 +168,10 @@ impl TargetSide for Target {
 
     fn revision(&mut self, _unit: String) -> Result<String, SideError> {
         Ok(self.revision.borrow().clone())
+    }
+
+    fn default_checkers(&self) -> Result<Vec<ToolCheckerSpec>, SideError> {
+        Ok(self.checkers.borrow().clone())
     }
 
     fn prepare(&mut self, _unit: String) -> Result<String, SideError> {
@@ -242,6 +247,8 @@ pub(crate) struct Calc {
     /// Components the target supports.
     pub(crate) observations: Rc<RefCell<Vec<String>>>,
     pub(crate) prerequisites: Rc<RefCell<BTreeMap<String, PrerequisiteResult>>>,
+    /// Checks that the tool runs by default.
+    pub(crate) checkers: Rc<RefCell<Vec<ToolCheckerSpec>>>,
     /// Units the next discovery returns.
     pub(crate) units: Rc<RefCell<Vec<String>>>,
     pub(crate) original_runs: Runs,
@@ -263,6 +270,7 @@ impl Calc {
             silent: Rc::default(),
             observations: Rc::new(RefCell::new(vec!["result".into()])),
             prerequisites: Rc::default(),
+            checkers: Rc::default(),
             units: Rc::new(RefCell::new(vec![UNIT.into()])),
             original_runs: Runs::default(),
             target_runs: Runs::default(),
@@ -325,6 +333,7 @@ impl Calc {
             }),
             Box::new(Target {
                 revision: Rc::clone(&self.target_rev),
+                checkers: Rc::clone(&self.checkers),
                 observations: Rc::clone(&self.observations),
                 outputs: Rc::clone(&self.target_out),
                 runs: Rc::clone(&self.target_runs),
