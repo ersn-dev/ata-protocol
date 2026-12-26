@@ -8,6 +8,9 @@
 //!   such as the `ata driver <name>` dispatch to the shipped drivers in `ata_drivers`.
 //! - `output`: human-readable and canonical-JSON rendering of responses.
 
+// They panic when the reader has gone; `Output::emit` does not.
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 mod args;
 mod commands;
 mod output;
@@ -40,9 +43,9 @@ use clap::Parser as _;
 use args::{Args, Command, GateEnvArg, ModeArg, ShowCommand};
 use output::{
     Output, approved_next_hint, canonical, gate_next_hint, mode_name, printable, record_next_hint,
-    show_comparison, show_confidence, show_gate, show_proposal, show_seal_summary,
-    status_next_hint, write_added_inputs, write_compare_header, write_context, write_decisions,
-    write_init, write_proposed, write_record, write_status_line,
+    show_proposal, status_next_hint, write_added_inputs, write_compare_header, write_comparison,
+    write_confidence, write_context, write_decisions, write_gate, write_init, write_proposed,
+    write_record, write_seal_summary, write_status_line,
 };
 
 fn main() -> ExitCode {
@@ -51,11 +54,13 @@ fn main() -> ExitCode {
     match execute(args) {
         Ok(code) => code,
         Err(error) => {
-            if json {
-                eprintln!("{}", canonical(response::error(&error)));
+            let text = if json {
+                canonical(response::error(&error))
             } else {
-                eprintln!("{}: {}", error.code.as_str(), error.message.escape_debug());
-            }
+                format!("{}: {}", error.code.as_str(), error.message.escape_debug())
+            };
+            // Nobody may be left to read it.
+            let _ = writeln!(io::stderr(), "{text}");
             ExitCode::from(2)
         }
     }
@@ -116,18 +121,18 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             };
             output.emit(
                 || response::init(runtime.session()),
-                || {
-                    let mut out = io::stdout().lock();
-                    let _ = write_init(
-                        &mut out,
+                |out| {
+                    write_init(
+                        out,
                         &runtime.session().workspace,
                         &accepted,
                         &checkers,
                         snapshot_digest.as_deref(),
                         &runtime.session().target,
-                    );
+                    )?;
+                    Ok(())
                 },
-            );
+            )?;
         }
         Command::Snapshot => {
             let response = Runtime::replace_snapshot(
@@ -136,13 +141,15 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             )?;
             output.emit(
                 || response::snapshot(&response),
-                || {
-                    println!(
+                |out| {
+                    writeln!(
+                        out,
                         "Replaced tool snapshot: {} (replaces {}, replacement #{})",
                         response.snapshot_digest, response.replaces, response.replacement_count
-                    );
+                    )?;
+                    Ok(())
                 },
-            );
+            )?;
         }
         Command::Discover => {
             let response =
@@ -151,14 +158,15 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     .discover()?;
             output.emit(
                 || response::discover(&response),
-                || {
-                    println!("Discovered {} units", response.units.len());
+                |out| {
+                    writeln!(out, "Discovered {} units", response.units.len())?;
                     for unit in &response.units {
-                        println!("  {:?} ({})", unit.id, unit.source);
+                        writeln!(out, "  {:?} ({})", unit.id, unit.source)?;
                     }
-                    println!("Next: ata record");
+                    writeln!(out, "Next: ata record")?;
+                    Ok(())
                 },
-            );
+            )?;
         }
         Command::Record {
             units,
@@ -176,9 +184,6 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     seal_budget: ata_runtime::DEFAULT_SEAL_BUDGET,
                 },
             )?;
-            if !json && let Some(count) = run.auto_discovered {
-                println!("Discovered {count} units");
-            }
             let response = run.response;
             // Who accepted the replacements that this recording published.
             let mut accepted = Vec::new();
@@ -199,15 +204,19 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             }
             output.emit(
                 || response::record(&response),
-                || {
-                    let _ = write_record(&mut io::stdout().lock(), &response, &accepted);
+                |out| {
+                    if let Some(count) = run.auto_discovered {
+                        writeln!(out, "Discovered {count} units")?;
+                    }
+                    write_record(out, &response, &accepted)?;
                     for (unit, result) in &run.seals {
                         match result {
-                            Ok(report) => show_seal_summary(report, effective_seal_count),
-                            Err(err) => eprintln!(
+                            Ok(report) => write_seal_summary(out, report, effective_seal_count)?,
+                            Err(err) => writeln!(
+                                out,
                                 "  {unit:?}: sealing skipped ({})",
                                 err.message.escape_debug()
-                            ),
+                            )?,
                         }
                     }
                     let after_recovery = response.pending.first().is_some_and(|first| {
@@ -217,9 +226,10 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             .proposal(ProposalRequest { proposal })
                             .is_ok_and(|reviewed| reviewed.proposal.replaces == Some(None))
                     });
-                    println!("Next: {}", record_next_hint(&response, after_recovery));
+                    writeln!(out, "Next: {}", record_next_hint(&response, after_recovery))?;
+                    Ok(())
                 },
-            );
+            )?;
         }
         Command::AddInputs { unit, inputs } => {
             let scenarios = commands::scenarios::read(&inputs)?;
@@ -230,13 +240,14 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     })?;
             output.emit(
                 || response::add_inputs(&response),
-                || {
-                    let _ = write_added_inputs(&mut io::stdout().lock(), &response);
+                |out| {
+                    write_added_inputs(out, &response)?;
                     for entry in &response.units {
-                        println!("Next: ata compare {}", entry.unit);
+                        writeln!(out, "Next: ata compare {}", entry.unit)?;
                     }
+                    Ok(())
                 },
-            );
+            )?;
         }
         Command::RemoveInputs {
             unit,
@@ -252,10 +263,8 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     })?;
             output.emit(
                 || response::propose(&response),
-                || {
-                    let _ = write_proposed(&mut io::stdout().lock(), &response);
-                },
-            );
+                |out| write_proposed(out, &response),
+            )?;
         }
         Command::Seal { units, count } => {
             let explicit_single = units.len() == 1;
@@ -292,12 +301,13 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         json!({ "units": items })
                     }
                 },
-                || {
+                |out| {
                     for report in &reports {
-                        show_seal_summary(report, count);
+                        write_seal_summary(out, report, count)?;
                     }
+                    Ok(())
                 },
-            );
+            )?;
         }
         Command::Show { target } => match target {
             ShowCommand::Baseline { unit } => {
@@ -310,20 +320,24 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 let baseline_response = BaselineResponse::from(&set);
                 output.emit(
                     || response::baseline(&baseline_response),
-                    || {
+                    |out| {
                         match &set.source {
-                            Some(source) => println!("Baseline for {:?} ({source})", set.unit),
-                            None => println!("Baseline for {:?}", set.unit),
+                            Some(source) => {
+                                writeln!(out, "Baseline for {:?} ({source})", set.unit)?
+                            }
+                            None => writeln!(out, "Baseline for {:?}", set.unit)?,
                         }
-                        println!("  digest: {}", baseline_response.baseline_digest);
-                        println!("  revision: {:?}", set.revision);
-                        println!(
+                        writeln!(out, "  digest: {}", baseline_response.baseline_digest)?;
+                        writeln!(out, "  revision: {:?}", set.revision)?;
+                        writeln!(
+                            out,
                             "  scenarios: {} ({} observations)",
                             set.scenarios.len(),
                             set.observations.len()
-                        );
+                        )?;
+                        Ok(())
                     },
-                );
+                )?;
             }
             ShowCommand::Files { unit } => {
                 let response = ata_runtime::open(
@@ -334,13 +348,14 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 .files(UnitRequest { unit })?;
                 output.emit(
                     || response::files(&response),
-                    || {
-                        println!("Listed {} files", response.files.len());
+                    |out| {
+                        writeln!(out, "Listed {} files", response.files.len())?;
                         for path in &response.files {
-                            println!("  {path:?}");
+                            writeln!(out, "  {path:?}")?;
                         }
+                        Ok(())
                     },
-                );
+                )?;
             }
             ShowCommand::Checkers => {
                 let checkers = ata_runtime::open(
@@ -350,19 +365,21 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 .checkers()?;
                 output.emit(
                     || response::checkers(&checkers),
-                    || {
+                    |out| {
                         if checkers.is_empty() {
-                            println!("(no checkers)");
+                            writeln!(out, "(no checkers)")?;
                         } else {
                             for checker in &checkers {
-                                println!(
+                                writeln!(
+                                    out,
                                     "{}  v{}  {}",
                                     checker.name, checker.version, checker.digest
-                                );
+                                )?;
                             }
                         }
+                        Ok(())
                     },
-                );
+                )?;
             }
             ShowCommand::Context { unit } => {
                 let envelope = ata_runtime::open(
@@ -370,11 +387,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     RuntimeConfig::from_env().with_authority(authority),
                 )?
                 .context(UnitRequest { unit })?;
-                if json {
-                    println!("{}", canonical(envelope));
-                } else {
-                    write_context(&mut io::stdout().lock(), &envelope).map_err(io_failure)?;
-                }
+                output.emit(|| envelope.clone(), |out| write_context(out, &envelope))?;
             }
             ShowCommand::Proposal { proposal } => {
                 let response = ata_runtime::open(
@@ -385,15 +398,15 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 .proposal(ProposalRequest { proposal })?;
                 output.emit(
                     || response::proposal(&response),
-                    || {
-                        let mut out = io::stdout().lock();
-                        let _ = show_proposal(&mut out, &response.proposal);
-                        let _ = writeln!(out, "  digest: {}", response.proposal_digest);
+                    |out| {
+                        show_proposal(out, &response.proposal)?;
+                        writeln!(out, "  digest: {}", response.proposal_digest)?;
                         for line in &response.review {
-                            let _ = writeln!(out, "  {}", printable(line));
+                            writeln!(out, "  {}", printable(line))?;
                         }
+                        Ok(())
                     },
-                );
+                )?;
             }
         },
         Command::Diff {
@@ -421,7 +434,10 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 ignore_files: ignore_file,
                 readers: read_with,
             })?;
-            output.emit(|| response::diff(&report), || commands::diff::show(&report));
+            output.emit(
+                || response::diff(&report),
+                |out| commands::diff::show(out, &report),
+            )?;
             return Ok(match report.verdict() {
                 Verdict::NoDifference => ExitCode::SUCCESS,
                 Verdict::Difference => ExitCode::FAILURE,
@@ -456,19 +472,18 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         json!({ "units": items })
                     }
                 },
-                || {
+                |out| {
                     let multi = results.len() > 1;
                     for (unit, response) in &results {
                         if multi {
-                            println!("Unit {unit:?}");
+                            writeln!(out, "Unit {unit:?}")?;
                         }
-                        let mut out = io::stdout().lock();
-                        let _ = write_compare_header(&mut out, response);
-                        drop(out);
-                        show_comparison(&response.comparison);
+                        write_compare_header(out, response)?;
+                        write_comparison(out, &response.comparison)?;
                     }
+                    Ok(())
                 },
-            );
+            )?;
             return Ok(passed(results.iter().all(|(_, response)| {
                 response.comparison.complete() && response.comparison.no_mismatch()
             })));
@@ -512,11 +527,10 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     ));
                 }
             };
-            if json {
-                println!("{}", canonical(response::propose(&response)));
-            } else {
-                write_proposed(&mut io::stdout().lock(), &response).map_err(io_failure)?;
-            }
+            output.emit(
+                || response::propose(&response),
+                |out| write_proposed(out, &response),
+            )?;
         }
         Command::Decide {
             proposal,
@@ -543,16 +557,17 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 )?;
                 output.emit(
                     || response::decide(&response),
-                    || {
+                    |out| {
                         let decision = if approve { "Approved" } else { "Rejected" };
-                        println!("{decision} {}", response.decision.proposal);
+                        writeln!(out, "{decision} {}", response.decision.proposal)?;
                         if approve {
-                            println!("Next: {}", approved_next_hint(&reviewed_proposal));
+                            writeln!(out, "Next: {}", approved_next_hint(&reviewed_proposal))?;
                         } else {
-                            println!("Next: ata status");
+                            writeln!(out, "Next: ata status")?;
                         }
+                        Ok(())
                     },
-                );
+                )?;
             } else if let Some(mode) = mode {
                 let mode = match mode {
                     ModeArg::Ask => DecisionMode::Ask,
@@ -567,11 +582,11 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 )?;
                 output.emit(
                     || response::set_mode(&response),
-                    || {
-                        println!("Decision mode: {}", mode_name(response.mode));
+                    |out| {
+                        writeln!(out, "Decision mode: {}", mode_name(response.mode))?;
                         let mut next = BTreeSet::new();
                         for decision in &response.accepted {
-                            println!("Accepted {}", decision.proposal);
+                            writeln!(out, "Accepted {}", decision.proposal)?;
                             next.extend(
                                 listed
                                     .iter()
@@ -580,10 +595,11 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             );
                         }
                         for hint in next {
-                            println!("Next: {hint}");
+                            writeln!(out, "Next: {hint}")?;
                         }
+                        Ok(())
                     },
-                );
+                )?;
             } else {
                 let decided =
                     commands::decide::walk(&mut runtime, &mut input.lock(), &mut prompt.lock())?;
@@ -599,7 +615,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             .collect();
                         json!({ "decisions": items })
                     },
-                    || {
+                    |out| {
                         let mut next = BTreeSet::new();
                         for walked in &decided {
                             let decision = if walked.approved {
@@ -608,13 +624,14 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             } else {
                                 "Rejected"
                             };
-                            println!("{decision} {}", walked.proposal.id);
+                            writeln!(out, "{decision} {}", walked.proposal.id)?;
                         }
                         for hint in next {
-                            println!("Next: {hint}");
+                            writeln!(out, "Next: {hint}")?;
                         }
+                        Ok(())
                     },
-                );
+                )?;
             }
         }
         Command::Recover => {
@@ -644,11 +661,12 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     .recover()?;
             output.emit(
                 || response::recover(&response),
-                || {
-                    println!("Recovered: {}", response.recovered.description());
-                    println!("Next: ata record");
+                |out| {
+                    writeln!(out, "Recovered: {}", response.recovered.description())?;
+                    writeln!(out, "Next: ata record")?;
+                    Ok(())
                 },
-            );
+            )?;
         }
         Command::Reproduce { units } => {
             let explicit_single = units.len() == 1;
@@ -668,20 +686,22 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         json!({ "units": items })
                     }
                 },
-                || {
+                |out| {
                     for response in &responses {
-                        println!(
+                        writeln!(
+                            out,
                             "Reproduced {:?} (baseline {}, original revision {:?})",
                             response.unit, response.baseline_digest, response.original_revision
-                        );
+                        )?;
                     }
                     if responses.len() == 1 {
-                        println!("Next: ata gate {} --env separate", responses[0].unit);
+                        writeln!(out, "Next: ata gate {} --env separate", responses[0].unit)?;
                     } else {
-                        println!("Next: ata gate --env separate");
+                        writeln!(out, "Next: ata gate --env separate")?;
                     }
+                    Ok(())
                 },
-            );
+            )?;
         }
         Command::Gate {
             units,
@@ -728,15 +748,12 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         json!({ "units": items })
                     }
                 },
-                || {
+                |out| {
                     let all_passed = responses.iter().all(|response| response.event.passed);
                     for response in &responses {
-                        let _ = write_decisions(
-                            &mut io::stdout().lock(),
-                            &response.event.unit,
-                            &response.decisions,
-                        );
-                        show_gate(
+                        write_decisions(out, &response.event.unit, &response.decisions)?;
+                        write_gate(
+                            out,
                             &response.event,
                             &response.decisions,
                             Some(&response.source),
@@ -753,19 +770,20 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             Some(response.mode),
                             Some(response.defaults),
                             verbose || strict,
-                        );
+                        )?;
                         if let Some(report) = &response.comparison {
-                            show_comparison(report);
+                            write_comparison(out, report)?;
                         }
                         if !response.event.passed {
-                            println!("Next: {}", gate_next_hint(&response.event));
+                            writeln!(out, "Next: {}", gate_next_hint(&response.event))?;
                         }
                     }
                     if all_passed {
-                        println!("Next: ata confidence");
+                        writeln!(out, "Next: ata confidence")?;
                     }
+                    Ok(())
                 },
-            );
+            )?;
             return Ok(passed(
                 responses.iter().all(|response| response.event.passed),
             ));
@@ -777,32 +795,31 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     .status(StatusRequest { unit })?;
             output.emit(
                 || response::status(&response),
-                || {
+                |out| {
                     if response.units.is_empty() {
-                        println!("No discovered units");
+                        writeln!(out, "No discovered units")?;
                     }
                     for entry in &response.units {
-                        let mut out = io::stdout().lock();
-                        let _ = write_status_line(&mut out, entry);
-                        drop(out);
+                        write_status_line(out, entry)?;
                         for reason in &entry.reasons {
-                            println!("  {}", reason.escape_debug());
+                            writeln!(out, "  {}", reason.escape_debug())?;
                         }
                         if let Some(contract) = &entry.contract_digest {
-                            println!("  contract {contract}");
+                            writeln!(out, "  contract {contract}")?;
                         }
                         if let Some(policy) = &entry.policy_digest {
-                            println!("  policy {policy}");
+                            writeln!(out, "  policy {policy}")?;
                         }
                         for proposal in &entry.unauthenticated_decisions {
-                            println!("  Unauthenticated decision for {proposal:?}");
+                            writeln!(out, "  Unauthenticated decision for {proposal:?}")?;
                         }
                     }
                     if let Some(hint) = status_next_hint(&response.units) {
-                        println!("Next: {hint}");
+                        writeln!(out, "Next: {hint}")?;
                     }
+                    Ok(())
                 },
-            );
+            )?;
         }
         Command::Confidence { unit } => {
             let response =
@@ -811,8 +828,8 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     .confidence(ConfidenceRequest { unit })?;
             output.emit(
                 || response::confidence(&response),
-                || show_confidence(&response),
-            );
+                |out| write_confidence(out, &response),
+            )?;
         }
         Command::Operation(operation) => return commands::operation::run(operation).map(passed),
         Command::Scenarios(command) => return commands::scenarios::run(command).map(passed),

@@ -1,7 +1,11 @@
 //! `ata diff OLD NEW`: reads the inputs and prints the comparison for a person or an agent. The
 //! comparison itself is `ata_runtime::diff`.
 
-use std::{fs, io, path::PathBuf};
+use std::{
+    fs,
+    io::{self, Write},
+    path::PathBuf,
+};
 
 use ata_runtime::diff::{
     DiffReport, End, Group, LineDifference, ProgramInput, Stream, file_status, first_difference,
@@ -40,7 +44,7 @@ pub(crate) fn read(
 }
 
 /// Print what was compared, one example per group of differences, and the next step.
-pub(crate) fn show(report: &DiffReport) {
+pub(crate) fn show(out: &mut impl Write, report: &DiffReport) -> io::Result<()> {
     let made = report.inputs.len() - report.given;
     let mut parts = vec![format!("{} the same", report.same)];
     if report.both_always_failed() {
@@ -60,38 +64,46 @@ pub(crate) fn show(report: &DiffReport) {
             if report.given == 1 { "it" } else { "them" }
         ),
     };
-    println!(
+    writeln!(
+        out,
         "Compared {} {noun}{made}: {}",
         report.given,
         parts.join(", ")
-    );
-    println!("Tried: {}", report.tried);
+    )?;
+    writeln!(out, "Tried: {}", report.tried)?;
     for (number, group) in report.groups.iter().take(SHOWN).enumerate() {
-        println!();
-        show_group(number + 1, group, report);
+        writeln!(out)?;
+        show_group(out, number + 1, group, report)?;
     }
-    more(report.groups.len(), "groups of differences");
+    more(out, report.groups.len(), "groups of differences")?;
     if !report.not_checked.is_empty() {
-        println!("\nNot checked:");
+        writeln!(out, "\nNot checked:")?;
         for (index, reason) in report.not_checked.iter().take(SHOWN) {
-            println!("  {reason}: {}", describe(&report.inputs[*index]));
+            writeln!(out, "  {reason}: {}", describe(&report.inputs[*index]))?;
         }
-        more(report.not_checked.len(), "inputs");
+        more(out, report.not_checked.len(), "inputs")?;
     }
-    println!();
+    writeln!(out)?;
     for note in report.notes() {
-        println!("Note: {note}");
+        writeln!(out, "Note: {note}")?;
     }
-    println!("Next: {}", report.next());
+    writeln!(out, "Next: {}", report.next())?;
+    Ok(())
 }
 
-fn more(count: usize, what: &str) {
+fn more(out: &mut impl Write, count: usize, what: &str) -> io::Result<()> {
     if count > SHOWN {
-        println!("\n{} more {what}; see --json", count - SHOWN);
+        writeln!(out, "\n{} more {what}; see --json", count - SHOWN)?;
     }
+    Ok(())
 }
 
-fn show_group(number: usize, group: &Group, report: &DiffReport) {
+fn show_group(
+    out: &mut impl Write,
+    number: usize,
+    group: &Group,
+    report: &DiffReport,
+) -> io::Result<()> {
     let differs: Vec<_> = group.differs.iter().map(|stream| stream.as_str()).collect();
     let count = group.inputs.len();
     let (noun, verb) = if count == 1 {
@@ -99,14 +111,21 @@ fn show_group(number: usize, group: &Group, report: &DiffReport) {
     } else {
         ("inputs", "differ")
     };
-    println!("{number}. {count} {noun} {verb} in {}", differs.join(", "));
-    println!("  smallest input: {}", describe(report.example(group)));
+    writeln!(
+        out,
+        "{number}. {count} {noun} {verb} in {}",
+        differs.join(", ")
+    )?;
+    writeln!(out, "  smallest input: {}", describe(report.example(group)))?;
     if group.stable == Some(false) {
-        println!("  not stable: the old program gave another output for it the second time");
+        writeln!(
+            out,
+            "  not stable: the old program gave another output for it the second time"
+        )?;
     }
     let given = group.inputs[0];
     if given < report.given && (group.smaller.is_some() || group.example >= report.given) {
-        println!("  seen with: {}", describe(&report.inputs[given]));
+        writeln!(out, "  seen with: {}", describe(&report.inputs[given]))?;
     }
     // How a program explains its failure helps even when stderr is not counted.
     let explains = report.stderr_ignored.is_some() && group.differs.contains(&Stream::Exit);
@@ -114,57 +133,61 @@ fn show_group(number: usize, group: &Group, report: &DiffReport) {
     for (stream, mark) in shown.chain(explains.then_some((&Stream::Stderr, " (not counted)"))) {
         let (old, new) = match stream {
             Stream::Exit => {
-                println!(
+                writeln!(
+                    out,
                     "  exit code: old {}, new {}",
                     end(group.old.end),
                     end(group.new.end)
-                );
+                )?;
                 continue;
             }
             Stream::Stdout => (&group.old.stdout, &group.new.stdout),
             Stream::Stderr => (&group.old.stderr, &group.new.stderr),
             Stream::Files => {
-                show_files(group);
+                show_files(out, group)?;
                 continue;
             }
         };
         let Some(found) = first_difference(old, new) else {
             continue;
         };
-        println!("  {}{mark}, line {}:", stream.as_str(), found.line);
-        show_lines(found);
+        writeln!(out, "  {}{mark}, line {}:", stream.as_str(), found.line)?;
+        show_lines(out, found)?;
     }
+    Ok(())
 }
 
-fn show_files(group: &Group) {
+fn show_files(out: &mut impl Write, group: &Group) -> io::Result<()> {
     let Some(found) = first_file_difference(&group.old, &group.new) else {
-        return;
+        return Ok(());
     };
-    println!("  files changed:");
-    println!("    old: {}", file_status(&group.old, FILES));
-    println!("    new: {}", file_status(&group.new, FILES));
+    writeln!(out, "  files changed:")?;
+    writeln!(out, "    old: {}", file_status(&group.old, FILES))?;
+    writeln!(out, "    new: {}", file_status(&group.new, FILES))?;
     match found.content {
         Some(content) => {
-            println!("  file {}, line {}:", found.path, content.line);
-            show_lines(content);
+            writeln!(out, "  file {}, line {}:", found.path, content.line)?;
+            show_lines(out, content)?;
         }
         None => {
-            println!("  file {}:", found.path);
-            println!("    old: {}", found.old);
-            println!("    new: {}", found.new);
+            writeln!(out, "  file {}:", found.path)?;
+            writeln!(out, "    old: {}", found.old)?;
+            writeln!(out, "    new: {}", found.new)?;
         }
     }
+    Ok(())
 }
 
-fn show_lines(found: LineDifference) {
+fn show_lines(out: &mut impl Write, found: LineDifference) -> io::Result<()> {
     for (side, lines) in [("old", found.old), ("new", found.new)] {
         let lines = if lines.is_empty() {
             "(no more output)".to_owned()
         } else {
             lines.join("\n         ")
         };
-        println!("    {side}: {lines}");
+        writeln!(out, "    {side}: {lines}")?;
     }
+    Ok(())
 }
 
 fn end(end: End) -> String {

@@ -121,6 +121,21 @@ fn a_correct_copy_shows_no_difference_and_says_what_was_compared() {
 }
 
 #[test]
+fn a_reader_that_stops_early_changes_nothing() {
+    let fixture = Fixture::new(OLD).sample("a.txt", "1");
+    let args = ["--samples", "samples", "--json"];
+    for args in [&args[..2], &args] {
+        let mut command = fixture.command(args);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        drop(child.stdout.take());
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stderr), "");
+    }
+}
+
+#[test]
 fn a_wrong_copy_is_reported_once_per_mistake_with_the_smallest_input() {
     // Drops ".0" from whole numbers and fails differently without input.
     let wrong = RIGHT

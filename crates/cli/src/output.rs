@@ -8,8 +8,8 @@ use std::{
 use ata_runtime::{SourceDefaults, response};
 use ata_types::{
     api::{
-        AddInputsResponse, CompareResponse, ProposalResponse, ProposeResponse, RecordResponse,
-        StatusEntry, ToolOrigin, ToolProvenance, UnitStatus,
+        AddInputsResponse, ApiError, CompareResponse, ProposalResponse, ProposeResponse,
+        RecordResponse, StatusEntry, ToolOrigin, ToolProvenance, UnitStatus,
     },
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
     confidence::{ConfidenceResponse, IndependenceSummary},
@@ -19,6 +19,8 @@ use ata_types::{
     policy::{DefaultsProvenance, ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     state::{Action, GateEvent, Proposal},
 };
+
+use crate::io_failure;
 
 pub(crate) fn gate_next_hint(event: &GateEvent) -> String {
     if event.passed {
@@ -460,7 +462,11 @@ pub(crate) fn write_review(out: &mut impl Write, reviewed: &ProposalResponse) ->
     Ok(())
 }
 
-pub(crate) fn show_seal_summary(report: &ata_runtime::SealUnitReport, target_count: usize) {
+pub(crate) fn write_seal_summary(
+    out: &mut impl Write,
+    report: &ata_runtime::SealUnitReport,
+    target_count: usize,
+) -> io::Result<()> {
     let mut note = String::new();
     if report.budget_reached {
         note.push_str(&format!(
@@ -468,10 +474,11 @@ pub(crate) fn show_seal_summary(report: &ata_runtime::SealUnitReport, target_cou
             report.response.unit
         ));
     }
-    println!(
+    writeln!(
+        out,
         "  {:?}: sealed {} fuzzed scenarios (target {}, {} unspent in pool){note}",
         report.response.unit, report.response.added, target_count, report.response.remaining
-    );
+    )
 }
 
 pub(crate) fn describe_settings(settings: CompareSettings) -> String {
@@ -678,39 +685,6 @@ pub(crate) fn format_outputs_match(matched: u64, evaluated: u64, not_run: u64) -
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn show_gate(
-    gate: &GateEvent,
-    decisions: &Decisions,
-    source: Option<&str>,
-    tool: Option<&ToolProvenance>,
-    comparison: Option<&CompareReport>,
-    comparison_in_force: Option<ComparisonInForce>,
-    errors_checked_by_kind_only: u64,
-    outputs: Option<(u64, u64, u64)>,
-    independence: Option<&IndependenceSummary>,
-    mode: Option<VerificationMode>,
-    defaults: Option<DefaultsProvenance>,
-    show_breakdown: bool,
-) {
-    let mut out = io::stdout().lock();
-    let _ = write_gate(
-        &mut out,
-        gate,
-        decisions,
-        source,
-        tool,
-        comparison,
-        comparison_in_force,
-        errors_checked_by_kind_only,
-        outputs,
-        independence,
-        mode,
-        defaults,
-        show_breakdown,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_gate(
     out: &mut impl Write,
     gate: &GateEvent,
@@ -840,11 +814,6 @@ pub(crate) fn write_gate(
     }
     write_undecided(out, decisions)?;
     Ok(())
-}
-
-pub(crate) fn show_confidence(response: &ConfidenceResponse) {
-    let mut out = io::stdout().lock();
-    let _ = write_confidence(&mut out, response);
 }
 
 pub(crate) fn write_confidence(
@@ -999,12 +968,29 @@ pub(crate) struct Output {
 }
 
 impl Output {
-    pub(crate) fn emit(&self, wire: impl FnOnce() -> Value, human: impl FnOnce()) {
+    /// Print one answer, as canonical JSON or as text for a person.
+    pub(crate) fn emit(
+        &self,
+        wire: impl FnOnce() -> Value,
+        human: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
+    ) -> Result<(), ApiError> {
+        let mut answer = Vec::new();
         if self.json {
-            println!("{}", canonical(wire()));
+            writeln!(answer, "{}", canonical(wire()))
         } else {
-            human();
+            human(&mut answer)
         }
+        .map_err(io_failure)?;
+        print(&answer)
+    }
+}
+
+/// Write a whole answer to stdout. A reader such as `head` that has seen enough is no failure.
+pub(crate) fn print(answer: &[u8]) -> Result<(), ApiError> {
+    let mut out = io::stdout().lock();
+    match out.write_all(answer).and_then(|()| out.flush()) {
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        written => written.map_err(io_failure),
     }
 }
 
@@ -1012,46 +998,58 @@ pub(crate) fn canonical(value: Value) -> String {
     canonical_json(&value).expect("kernel responses contain valid JSON numbers")
 }
 
-pub(crate) fn show_comparison(report: &CompareReport) {
+pub(crate) fn write_comparison(out: &mut impl Write, report: &CompareReport) -> io::Result<()> {
     for point in &report.points {
         for outcome in &point.outcomes {
             let rule = outcome
                 .rule_id
                 .as_deref()
                 .map_or_else(String::new, |id| format!(" [{}]", printable(id)));
-            println!(
+            writeln!(
+                out,
                 "  {} {}: {} {}{rule}",
                 point.scenario_id,
                 point.point,
                 outcome.category.as_str(),
                 outcome.status.as_str()
-            );
+            )?;
             for diff in &outcome.differences {
-                println!("    {}: {}", diff.path.escape_debug(), diff.kind.as_str());
+                writeln!(
+                    out,
+                    "    {}: {}",
+                    diff.path.escape_debug(),
+                    diff.kind.as_str()
+                )?;
                 for (label, detail) in [("expected", &diff.expected), ("actual", &diff.actual)] {
                     if let Some(detail) = detail {
-                        println!("      {label}: {}", detail.escape_debug());
+                        writeln!(out, "      {label}: {}", detail.escape_debug())?;
                     }
                 }
             }
         }
     }
     for record in &report.unexpected {
-        println!(
+        writeln!(
+            out,
             "  Unexpected record for {} ({})",
             record.scenario_id.escape_debug(),
             record.kind.as_str()
-        );
+        )?;
     }
     for (scenario, reason) in &report.failures {
-        println!("  Scenario failed: {scenario}: {}", reason.escape_debug());
+        writeln!(
+            out,
+            "  Scenario failed: {scenario}: {}",
+            reason.escape_debug()
+        )?;
     }
     for rule in &report.unapplied {
-        println!("  Unapplied rule: {rule}");
+        writeln!(out, "  Unapplied rule: {rule}")?;
     }
     for warning in &report.warnings {
-        println!("  Warning: {}", warning.escape_debug());
+        writeln!(out, "  Warning: {}", warning.escape_debug())?;
     }
+    Ok(())
 }
 
 pub(crate) fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {

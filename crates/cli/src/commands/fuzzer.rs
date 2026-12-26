@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeSet,
-    io::{self, BufRead, Write},
+    io::{self, BufRead},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -16,6 +16,8 @@ use ata_types::{
     scenario::{ProducerIdentity, Scenario},
 };
 use clap::Subcommand;
+
+use crate::output::print;
 
 #[derive(Subcommand)]
 pub(crate) enum Name {
@@ -75,16 +77,15 @@ fn run_default(count: usize, seed: Option<u64>) -> Result<bool, ApiError> {
             .map_or(1, |d| d.as_nanos() as u64)
     });
     let generated = fuzzer::generate(&seeds, count, seed, producer, &exclude);
-    let mut stdout = io::stdout().lock();
+    let mut lines = String::new();
     for scenario in generated {
         let text = canonical_json(&scenario.to_json()).map_err(|err| ApiError {
             code: ErrorCode::StorageFailure,
             message: format!("cannot serialize fuzzed scenario: {err}"),
         })?;
-        writeln!(stdout, "{text}").map_err(|err| ApiError {
-            code: ErrorCode::StorageFailure,
-            message: format!("stdout write failed: {err}"),
-        })?;
+        lines.push_str(&text);
+        lines.push('\n');
     }
+    print(lines.as_bytes())?;
     Ok(true)
 }

@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{self, Read, Write},
+    io::{self, Read},
     path::Path,
 };
 
@@ -15,7 +15,7 @@ use ata_types::{
 };
 use clap::Subcommand;
 
-use crate::{invalid_request, io_failure};
+use crate::{invalid_request, output::print};
 
 #[derive(Subcommand)]
 pub(crate) enum Scenarios {
@@ -33,9 +33,7 @@ pub(crate) fn run(command: Scenarios) -> Result<bool, ApiError> {
                 .read_to_string(&mut input)
                 .map_err(|err| invalid_request(&format!("stdin: {err}")))?;
             let pool = encode(&input).map_err(|err| invalid_request(&err))?;
-            io::stdout()
-                .write_all(pool.as_bytes())
-                .map_err(io_failure)?;
+            print(pool.as_bytes())?;
         }
     }
     Ok(true)
