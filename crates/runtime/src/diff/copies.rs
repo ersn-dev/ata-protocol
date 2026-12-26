@@ -143,7 +143,7 @@ impl Copies {
         let started = SystemTime::now()
             .checked_sub(COARSE_TICK)
             .unwrap_or(UNIX_EPOCH);
-        let project = stamps(original, &root.path, started)
+        let project = project_stamps(original, &root.path, started)
             .map_err(|err| invalid(format!("the project folder could not be read: {err}")))?;
         let files = project.values().filter(|stamp| stamp.kind == Kind::File);
         let size = files.map(Stamp::size).sum::<u64>();
@@ -219,7 +219,7 @@ impl Copies {
     /// What was changed in the project folder itself since the start: what counts, and what
     /// `--ignore-file` leaves out.
     pub(super) fn changed_in_project(&self) -> (Vec<String>, Vec<String>) {
-        let now = stamps(&self.original, &self.root.path, self.started).unwrap_or_default();
+        let now = project_stamps(&self.original, &self.root.path, self.started).unwrap_or_default();
         let project = &self.project.content;
         let paths: BTreeSet<_> = project.keys().chain(now.keys()).collect();
         let changed = paths
@@ -287,6 +287,14 @@ pub(super) fn leaves(path: &Path) -> bool {
         }
         depth < 0
     })
+}
+
+/// What a copy of the project has. ATA's own folder is not part of it: a program could read the
+/// recorded results there.
+fn project_stamps(project: &Path, root: &Path, hash_since: SystemTime) -> io::Result<Stamps> {
+    let state = project.join(".ata");
+    let leave_out = |path: &Path| path == state || holds_copies(path, root, PREFIX);
+    working_copy::stamps_since(project, leave_out, hash_since)
 }
 
 /// Everything in `folder`, except folders that hold copies like `root`.
@@ -719,6 +727,26 @@ mod tests {
         assert_eq!(ignored, ["log"]);
         let named: Vec<_> = named.iter().map(PathBuf::from).collect();
         assert_eq!(named, expected);
+    }
+
+    #[test]
+    fn the_state_of_ata_is_not_copied_and_its_changes_do_not_count() {
+        let (_around, project) = project();
+        fs::create_dir(project.join(".ata")).unwrap();
+        fs::write(project.join(".ata/log.jsonl"), "").unwrap();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
+        copies.lend(|copy| {
+            let state = copy.folder.join(".ata");
+            assert!(!state.exists());
+            fs::create_dir(&state).unwrap();
+            fs::write(state.join("x"), "x").unwrap();
+            assert!(copy.changes(&copies).unwrap().is_empty());
+            copy.prepare(&copies).unwrap();
+            assert!(!state.exists());
+        });
+        fs::write(project.join(".ata/log.jsonl"), "changed").unwrap();
+        let (named, ignored) = copies.changed_in_project();
+        assert!(named.is_empty() && ignored.is_empty());
     }
 
     #[test]

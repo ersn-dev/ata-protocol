@@ -58,9 +58,10 @@ const SHRINK_TIME: Duration = Duration::from_secs(20);
 const JOBS: usize = 8;
 /// How many inputs per job are compared before the next ones are made.
 const PART: usize = 4;
-/// Folders in which changes do not count: Git's, installed packages and caches.
-const IGNORED: [&str; 8] = [
+/// Folders in which changes do not count: Git's, ATA's, installed packages and caches.
+const IGNORED: [&str; 9] = [
     ".git",
+    ".ata",
     ".venv",
     "node_modules",
     "__pycache__",
