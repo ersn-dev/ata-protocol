@@ -5,13 +5,14 @@
 //! - `input`: the two command lines and the inputs, from a folder of samples or JSON lines.
 //! - `group`: where two outputs first differ, and which differences look alike.
 //! - `multiply`: new inputs made from the given ones. `shrink`: a smaller input per group.
-//! - `kept`: what in the given inputs never changed.
+//! - `kept`: what in the given inputs never changed. `reader`: files shown by a command.
 
 mod copies;
 mod group;
 mod input;
 mod kept;
 mod multiply;
+mod reader;
 mod shrink;
 
 pub use copies::{Content, FileChange, FileChanges};
@@ -25,7 +26,7 @@ pub use input::{ProgramInput, read_inputs, read_samples};
 use std::{
     collections::BTreeSet,
     fmt, mem,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         Mutex,
@@ -42,6 +43,7 @@ use copies::{Copies, ProjectCopy};
 use group::{Groups, differing};
 use input::Program;
 use multiply::Maker;
+use reader::{Reader, database_of};
 
 /// Bound on each captured stream; an input whose output exceeds it is not compared. Also how
 /// much of the files that a run writes is kept to show it; larger ones are compared by digest.
@@ -92,6 +94,8 @@ pub struct DiffRequest {
     pub jobs: Option<usize>,
     /// Files and folders in the project folder whose changes do not count.
     pub ignore_files: Vec<PathBuf>,
+    /// `PATTERN=COMMAND`: files of which not the bytes are compared but what a command shows.
+    pub readers: Vec<String>,
 }
 
 /// How a program ended.
@@ -139,6 +143,8 @@ pub struct DiffReport {
     pub changed_in_project: Vec<String>,
     /// The same for what `--ignore-file` leaves out.
     pub ignored_in_project: Vec<String>,
+    /// Patterns of `--read-with` for which no program changed a file.
+    pub unused_readers: Vec<String>,
     /// How many given inputs were too large to make others from.
     pub too_large: usize,
     /// On how many inputs stderr differed, when that was not counted.
@@ -272,7 +278,7 @@ impl DiffReport {
         }
         if self.dropped > 0 {
             note(&format!(
-                "{} made inputs were dropped, because the old program gave no result for them.",
+                "{} made inputs were dropped, because the old program gave no result for them or its files could not be read.",
                 self.dropped
             ));
         }
@@ -324,13 +330,13 @@ impl DiffReport {
                 "{unstable} of the groups may not be real: the old program gave another output when it ran again on the same input."
             ));
         }
-        if let Some(path) = self.groups.iter().find_map(|group| {
-            let found = first_file_difference(&group.old, &group.new)?;
-            // Beside the project nothing can be left out.
-            (!found.path.starts_with("..")).then_some(found.path)
-        }) {
+        if let Some(hint) = self.groups.iter().find_map(file_hint) {
+            note(&hint);
+        }
+        if !self.unused_readers.is_empty() {
             note(&format!(
-                "Files are compared byte by byte. Where that says nothing, as for a log, a cache or a database, leave the file or its folder out: --ignore-file {path}"
+                "--read-with {} was not used: no program wrote such a file.",
+                self.unused_readers.join(", ")
             ));
         }
         if self.groups.iter().any(|group| group.inputs.len() > 1) {
@@ -382,6 +388,64 @@ impl DiffReport {
         }
         .to_owned()
     }
+}
+
+/// The option that helps when the first differing file of `group` need not be the same in every
+/// byte.
+fn file_hint(group: &Group) -> Option<String> {
+    let found = first_file_difference(&group.old, &group.new)?;
+    let path = Path::new(&found.path);
+    // Beside the project nothing can be left out.
+    if found.path.starts_with("..") {
+        return None;
+    }
+    let (old, new) = (group.old.files.get(path), group.new.files.get(path));
+    let both = old
+        .and_then(FileChange::content)
+        .zip(new.and_then(FileChange::content));
+    if found.by_command {
+        // Both were read, and there was too much to keep.
+        return (both.is_some() && found.content.is_none()).then(|| {
+            format!(
+                "The command of --read-with shows too much of {} to say where it differs. Let it show less, such as one table.",
+                found.path
+            )
+        });
+    }
+    let database = match database_of(path) {
+        Some(database) => Some(database.to_string_lossy().into_owned()),
+        None => both
+            .is_some_and(|(old, new)| old.is_database || new.is_database)
+            .then(|| found.path.clone()),
+    };
+    // The first `=` ends the name.
+    let pattern = |path: &str| path.replace('=', "*");
+    if let Some(database) = database {
+        return Some(format!(
+            "{database} is a SQLite database, and the same rows can be stored in other bytes. Compare what it holds: --read-with \"{}=sqlite3 {{}} .dump\"",
+            pattern(&database)
+        ));
+    }
+    if found.path.ends_with(".json") {
+        return both.map(|_| {
+            format!(
+                "Files are compared byte by byte. If spaces and the order of names do not matter in {}: --read-with \"{}=jq -S . {{}}\"",
+                found.path,
+                pattern(&found.path)
+            )
+        });
+    }
+    // A database that only one of them wrote, or a file that one of them removed, is no log.
+    let matters = [old, new].into_iter().flatten().any(|change| {
+        *change == FileChange::Removed
+            || change.content().is_some_and(|content| content.is_database)
+    });
+    (!matters).then(|| {
+        format!(
+            "Files are compared byte by byte. If {0} is a log or a cache, leave it out: --ignore-file {0}",
+            found.path
+        )
+    })
 }
 
 /// The outputs of one input that both programs finished.
@@ -664,10 +728,13 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
         .directory
         .canonicalize()
         .map_err(|err| invalid(format!("{}: {err}", request.directory.display())))?;
+    let readers = request.readers.iter();
+    let readers = readers.map(|reader| Reader::resolve(reader, &directory, request.timeout));
+    let readers = readers.collect::<Result<_, _>>()?;
     let mut programs = Programs {
         old: Program::resolve("old", &request.old, &directory)?,
         new: Program::resolve("new", &request.new, &directory)?,
-        copies: Copies::new(&directory, &request.ignore_files)?,
+        copies: Copies::new(&directory, &request.ignore_files, readers)?,
         ignore_stderr: request.ignore_stderr,
     };
     let options = programs.old.arguments.iter();
@@ -684,6 +751,7 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
             new_always_failed: false,
             changed_in_project: Vec::new(),
             ignored_in_project: Vec::new(),
+            unused_readers: Vec::new(),
             too_large: 0,
             stderr_ignored: request.ignore_stderr.then_some(0),
             dropped: 0,
@@ -756,6 +824,7 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
         programs.shrink(groups, inputs, request.timeout, jobs);
     }
     (report.changed_in_project, report.ignored_in_project) = programs.copies.changed_in_project();
+    report.unused_readers = programs.copies.unused_readers();
     // A smaller example may have lost its rare characters.
     rare_last(&mut report);
     Ok(report)
@@ -858,6 +927,7 @@ mod tests {
             ignore_stderr: false,
             jobs: None,
             ignore_files: Vec::new(),
+            readers: Vec::new(),
         }
     }
 
@@ -955,6 +1025,7 @@ mod tests {
             new_always_failed: false,
             changed_in_project: Vec::new(),
             ignored_in_project: Vec::new(),
+            unused_readers: Vec::new(),
             too_large: 0,
             stderr_ignored: None,
             dropped: 0,

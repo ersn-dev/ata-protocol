@@ -7,7 +7,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File, Permissions},
-    io,
+    io::{self, Read as _},
     path::{Component, Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant, SystemTime},
@@ -16,7 +16,10 @@ use std::{
 use ata_host::{copy_file, free_space};
 use ata_types::{api::ApiError, json::reader_digest};
 
-use super::{IGNORED, MAX_CAPTURE, invalid};
+use super::{
+    IGNORED, MAX_CAPTURE, invalid,
+    reader::{Reader, database_of},
+};
 use crate::workspace::private_directory;
 
 /// How much stays free for what the programs write.
@@ -71,6 +74,10 @@ pub struct Content {
     pub size: u64,
     /// The content itself, unless there is too much of it to keep.
     pub bytes: Option<Vec<u8>>,
+    /// Whether this is what a `--read-with` command shows of the file and not the file itself.
+    pub by_command: bool,
+    /// Whether the file is a SQLite database.
+    pub is_database: bool,
 }
 
 impl PartialEq for Content {
@@ -96,6 +103,11 @@ pub(super) struct Copies {
     size: u64,
     /// Paths from the project folder whose changes do not count.
     ignored: Vec<PathBuf>,
+    /// How some files are shown for the comparison.
+    readers: Vec<Reader>,
+    /// What the readers show of files as they are in the project, as a digest. `None` when the
+    /// command failed.
+    seen: Mutex<BTreeMap<PathBuf, Option<String>>>,
     free: Mutex<Vec<ProjectCopy>>,
     made: usize,
     /// How long it took to make the first copy.
@@ -105,7 +117,11 @@ pub(super) struct Copies {
 
 impl Copies {
     /// Read the project at `original` and make the first copy.
-    pub(super) fn new(original: &Path, ignored: &[PathBuf]) -> Result<Self, ApiError> {
+    pub(super) fn new(
+        original: &Path,
+        ignored: &[PathBuf],
+        readers: Vec<Reader>,
+    ) -> Result<Self, ApiError> {
         let ignored = ignored.iter().map(|path| {
             inside(original, path).ok_or_else(|| {
                 invalid(format!(
@@ -146,6 +162,8 @@ impl Copies {
             project,
             size,
             ignored,
+            readers,
+            seen: Mutex::default(),
             free: Mutex::default(),
             made: 1,
             effort: Duration::ZERO,
@@ -200,6 +218,19 @@ impl Copies {
             names.map(|name| name.into_owned()).collect()
         };
         (names(counted), names(ignored))
+    }
+
+    /// The first reader for the file at `path`. All that are for it count as used.
+    fn reader_for(&self, path: &Path) -> Option<&Reader> {
+        let mut readers = self.readers.iter().filter(|reader| reader.is_for(path));
+        let first = readers.next();
+        readers.for_each(drop);
+        first
+    }
+
+    /// The patterns of readers for which no file was changed.
+    pub(super) fn unused_readers(&self) -> Vec<String> {
+        self.readers.iter().filter_map(Reader::unused).collect()
     }
 
     /// The folder around the project.
@@ -477,6 +508,7 @@ impl ProjectCopy {
         }
         let mut changes = FileChanges::new();
         let mut room = MAX_CAPTURE;
+        let mut by_command = BTreeMap::new();
         for (path, before, after) in &differing {
             let (shown, original) = match path.strip_prefix(&copies.name) {
                 Ok(path) => (path.to_owned(), copies.original.join(path)),
@@ -485,6 +517,18 @@ impl ProjectCopy {
             if copies.ignores(&shown) {
                 continue;
             }
+            // What is in the files beside a database belongs to it, also when one of them is gone.
+            if let Some(database) = database_of(&shown)
+                && let inner = Path::new(&copies.name).join(&database)
+                && self.around.join(&inner).is_file()
+                && let Some(reader) = copies.reader_for(&database)
+            {
+                if !copies.ignores(&database) {
+                    by_command.insert(database, (reader, self.before.contains_key(&inner)));
+                }
+                continue;
+            }
+            let reader = copies.reader_for(&shown);
             let was = before.as_ref().map(|stamp| stamp.kind);
             let there = self.around.join(path);
             let change = match after.as_ref().map(|stamp| stamp.kind) {
@@ -509,14 +553,87 @@ impl ProjectCopy {
                     if same_content(&there, &original)? {
                         continue;
                     }
+                    if let Some(reader) = reader {
+                        by_command.insert(shown, (reader, true));
+                        continue;
+                    }
                     FileChange::Modified(self.content(copies, &there, &mut room)?)
                 }
-                Some(Kind::File) => FileChange::Added(self.content(copies, &there, &mut room)?),
+                Some(Kind::File) => {
+                    if let Some(reader) = reader {
+                        by_command.insert(shown, (reader, false));
+                        continue;
+                    }
+                    FileChange::Added(self.content(copies, &there, &mut room)?)
+                }
             };
             changes.insert(shown, change);
         }
-        self.ready = self.put_back(copies, &differing).unwrap_or(false);
+        if by_command.is_empty() {
+            self.ready = self.put_back(copies, &differing).unwrap_or(false);
+            return Ok(changes);
+        }
+        // Last, because a command may change files as well: one for a database can leave others.
+        for (path, (reader, was_there)) in &by_command {
+            let shown = reader.read(copies, self, path).map_err(io::Error::other)?;
+            let fits = shown.len() <= room;
+            if fits {
+                room -= shown.len();
+            }
+            let content = Content {
+                digest: reader_digest(&shown[..])?,
+                size: shown.len() as u64,
+                bytes: fits.then_some(shown),
+                by_command: true,
+                is_database: false,
+            };
+            let change = match was_there {
+                true => FileChange::Modified(content),
+                false => FileChange::Added(content),
+            };
+            changes.insert(path.clone(), change);
+        }
+        self.scan_and_put_back(copies)?;
+        by_command.retain(|_, (_, was_there)| *was_there);
+        self.read_in_project(copies, &by_command)?;
+        // Other bytes that show the same are no change.
+        let seen = copies.seen.lock().expect("no run panics");
+        for path in by_command.keys() {
+            let content = changes.get(path).and_then(FileChange::content);
+            let digest = content.map(|content| &content.digest);
+            if digest.is_some() && digest == seen.get(path).and_then(Option::as_ref) {
+                changes.remove(path);
+            }
+        }
         Ok(changes)
+    }
+
+    fn scan_and_put_back(&mut self, copies: &Copies) -> io::Result<()> {
+        self.ready = false;
+        let differing = differing(&self.before, &stamps(&self.around, &copies.root.path)?);
+        self.ready = self.put_back(copies, &differing).unwrap_or(false);
+        Ok(())
+    }
+
+    /// See to it that `copies` knows what the commands show of `files` as they are in the project.
+    fn read_in_project(
+        &mut self,
+        copies: &Copies,
+        files: &BTreeMap<PathBuf, (&Reader, bool)>,
+    ) -> io::Result<()> {
+        let seen = || copies.seen.lock().expect("no run panics");
+        let mut unseen: Vec<_> = files.iter().collect();
+        unseen.retain(|(path, _)| !seen().contains_key(*path));
+        if unseen.is_empty() {
+            return Ok(());
+        }
+        self.prepare(copies).map_err(io::Error::other)?;
+        for (path, (reader, _)) in unseen {
+            let shown = reader.read(copies, self, path).ok();
+            let digest = shown.map(|shown| reader_digest(&shown[..])).transpose()?;
+            seen().insert(path.clone(), digest);
+        }
+        self.scan_and_put_back(copies)
     }
 
     /// Make the copy what it was before the run. Returns false when only a new one is.
@@ -610,6 +727,8 @@ impl ProjectCopy {
                 digest: reader_digest(File::open(path)?)?,
                 size,
                 bytes: None,
+                by_command: false,
+                is_database: is_database(path)?,
             });
         }
         let bytes = self.outward(copies, fs::read(path)?);
@@ -621,6 +740,8 @@ impl ProjectCopy {
             digest: reader_digest(&bytes[..])?,
             size: bytes.len() as u64,
             bytes: fits.then_some(bytes),
+            by_command: false,
+            is_database: is_database(path)?,
         })
     }
 
@@ -665,6 +786,12 @@ impl ProjectCopy {
         result.extend_from_slice(rest);
         result
     }
+}
+
+fn is_database(path: &Path) -> io::Result<bool> {
+    let mut start = Vec::new();
+    File::open(path)?.take(16).read_to_end(&mut start)?;
+    Ok(start == b"SQLite format 3\0")
 }
 
 fn same_content(one: &Path, other: &Path) -> io::Result<bool> {
@@ -837,13 +964,15 @@ mod tests {
             digest: reader_digest(text.as_bytes()).unwrap(),
             size: text.len() as u64,
             bytes: None,
+            by_command: false,
+            is_database: false,
         }
     }
 
     #[test]
     fn a_run_shows_what_it_changed_and_the_next_one_starts_anew() {
         let (_around, project) = project();
-        let copies = Copies::new(&project, &["./log".into()]).unwrap();
+        let copies = Copies::new(&project, &["./log".into()], Vec::new()).unwrap();
         copies.lend(|copy| {
             let folder = copy.folder.clone();
             let at = |path: &str| folder.join(path);
@@ -886,7 +1015,7 @@ mod tests {
     #[test]
     fn a_copy_is_used_again_until_something_changes() {
         let (_around, project) = project();
-        let copies = Copies::new(&project, &[]).unwrap();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
         copies.lend(|copy| {
             let file = copy.folder.join("data/a.txt");
             let modified = |path: &Path| fs::metadata(path).unwrap().modified().unwrap();
@@ -905,7 +1034,7 @@ mod tests {
     #[test]
     fn what_was_only_added_is_removed_from_the_copy() {
         let (_around, project) = project();
-        let copies = Copies::new(&project, &["log".into()]).unwrap();
+        let copies = Copies::new(&project, &["log".into()], Vec::new()).unwrap();
         copies.lend(|copy| {
             fs::create_dir_all(copy.folder.join("data/out/deep")).unwrap();
             fs::write(copy.folder.join("data/out/deep/x"), "x").unwrap();
@@ -925,7 +1054,7 @@ mod tests {
     #[test]
     fn a_written_file_is_put_back_but_not_under_another_name() {
         let (_around, project) = project();
-        let copies = Copies::new(&project, &[]).unwrap();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
         let second = copies.root.path.join("second");
         copies.lend(|copy| {
             let file = copy.folder.join("data/a.txt");
@@ -949,7 +1078,7 @@ mod tests {
         for name in ["c", "b", "d"] {
             fs::write(project.join("data").join(name), name).unwrap();
         }
-        let copies = Copies::new(&project, &[]).unwrap();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
         copies.lend(|copy| {
             let data = copy.folder.join("data");
             let list = || -> Vec<_> {
@@ -986,7 +1115,7 @@ mod tests {
         for path in ["data/a.txt", "data/deep"] {
             fs::set_permissions(project.join(path), Permissions::from_mode(0o0)).unwrap();
         }
-        let copies = Copies::new(&project, &[]).unwrap();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
         copies.lend(|copy| {
             assert!(copy.changes(&copies).unwrap().is_empty());
             let read = fs::read(copy.folder.join("data/a.txt"));
@@ -1000,7 +1129,7 @@ mod tests {
     #[test]
     fn a_change_of_the_project_itself_is_named() {
         let (_around, project) = project();
-        let copies = Copies::new(&project, &["log".into()]).unwrap();
+        let copies = Copies::new(&project, &["log".into()], Vec::new()).unwrap();
         fs::write(project.join("data/a.txt"), "changed").unwrap();
         fs::write(project.join("log"), "x").unwrap();
         fs::remove_file(project.join("data/deep/b.txt")).unwrap();
@@ -1016,7 +1145,7 @@ mod tests {
     #[test]
     fn a_path_of_the_copy_is_shown_as_that_of_the_project() {
         let (_around, project) = project();
-        let copies = Copies::new(&project, &[]).unwrap();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
         copies.lend(|copy| {
             let shown = |path: &Path| {
                 let (path, around) = (path.to_str().unwrap(), path.parent().unwrap());
@@ -1033,9 +1162,19 @@ mod tests {
     fn only_paths_inside_can_be_ignored() {
         let (_around, project) = project();
         for path in ["..", ".", "../x", "/"] {
-            assert!(Copies::new(&project, &[path.into()]).is_err(), "{path}");
+            assert!(
+                Copies::new(&project, &[path.into()], Vec::new()).is_err(),
+                "{path}"
+            );
         }
-        assert!(Copies::new(&project, &[project.join("data"), "later".into()]).is_ok());
+        assert!(
+            Copies::new(
+                &project,
+                &[project.join("data"), "later".into()],
+                Vec::new()
+            )
+            .is_ok()
+        );
         for (path, expected) in [
             ("a/../..", true),
             ("../a", true),
@@ -1056,7 +1195,7 @@ mod tests {
         symlink("../outside.txt", project.join("out")).unwrap();
         symlink(project.join("data"), project.join("in")).unwrap();
         symlink(project.join("later"), project.join("dangling")).unwrap();
-        let copies = Copies::new(&project, &[]).unwrap();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
         copies.lend(|copy| {
             let at = |path: &str| copy.folder.join(path);
             assert_eq!(fs::read_to_string(at("out")).unwrap(), "outside");
@@ -1087,7 +1226,7 @@ mod tests {
             fs::set_permissions(deep, Permissions::from_mode(0o500)).unwrap();
         };
         locked(&project);
-        let copies = Copies::new(&project, &[]).unwrap();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
         copies.lend(|copy| {
             let deep = fs::metadata(copy.folder.join("data/deep")).unwrap();
             assert_eq!(deep.permissions().mode() & 0o777, 0o500);

@@ -313,6 +313,163 @@ open(os.path.join(os.getcwd(), 'log'), 'w').write(str(os.getpid()))
 }
 
 #[test]
+fn a_file_can_be_read_with_a_command() {
+    let fixture = Fixture::new("");
+    let folder = fixture.0.path();
+    let write = |name: &str, text: &str| fs::write(folder.join(name), text).unwrap();
+    // The same rows; the new one leaves other bytes, and writes a wrong row for 7.
+    let program = r#"import json, sqlite3, sys
+db = sqlite3.connect('stock.db')
+db.execute('insert into item values (?)', (sys.argv[1],))
+db.commit()
+"#;
+    write(
+        "old.py",
+        &format!("{program}json.dump({{'a': 1, 'b': 2}}, open('out.json', 'w'))\n"),
+    );
+    let new = program.replace("(sys.argv[1],)", "(sys.argv[1].replace('7', '8'),)");
+    write(
+        "new.py",
+        &format!(
+            "{new}db.execute('pragma user_version = 5')\njson.dump({{'b': 2, 'a': 1}}, open('out.json', 'w'), indent=1)\n"
+        ),
+    );
+    // Leaves a file, as some of these commands do.
+    write(
+        "show.py",
+        "import sqlite3, sys\nopen('left', 'w')\nprint(*sqlite3.connect(sys.argv[1]).iterdump(), sep='\\n')\n",
+    );
+    let made = Command::new("python3")
+        .current_dir(folder)
+        .args([
+            "-c",
+            "import sqlite3; sqlite3.connect('stock.db').execute('create table item (name)')",
+        ])
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let before = fs::read(folder.join("stock.db")).unwrap();
+
+    let input = "{\"args\":[\"1\"]}\n{\"args\":[\"2\"]}\n";
+    let report = fixture.json(&["--inputs", "-"], input, 1);
+    let notes = report["notes"].to_string();
+    assert!(notes.contains("=jq -S . {}"), "{notes}");
+    let args = [
+        "--inputs",
+        "-",
+        "--read-with",
+        "*.json=python3 -m json.tool --sort-keys",
+    ];
+    let notes = fixture.json(&args, input, 1)["notes"].to_string();
+    assert!(
+        notes.contains("--read-with \\\"stock.db=sqlite3 {} .dump"),
+        "{notes}"
+    );
+
+    let args = [&args[..], &["--read-with", "stock.db=python3 show.py {}"]].concat();
+    let report = fixture.json(&args, input, 0);
+    assert_eq!(report["same"], 2, "{report}");
+    let shown = text(&fixture.run(&args, "{\"args\":[\"7\"]}\n").stdout);
+    for expected in [
+        "file stock.db, line 3:\n",
+        "old: INSERT INTO \"item\" VALUES('7');\n",
+        "new: INSERT INTO \"item\" VALUES('8');\n",
+    ] {
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+    assert!(!shown.contains("A left"), "{shown}");
+    assert_eq!(fs::read(folder.join("stock.db")).unwrap(), before);
+    assert!(!folder.join("left").exists());
+
+    // Other bytes that show the same as before are no change, and a failure is no match.
+    write("old.py", "pass\n");
+    write(
+        "new.py",
+        "import sqlite3\nsqlite3.connect('stock.db').execute('pragma user_version = 5')\n",
+    );
+    fixture.json(&args, input, 0);
+    write("new.py", "open('stock.db', 'w').write('broken')\n");
+    let report = fixture.json(&args, input, 2);
+    let reason = report["not_checked"][0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("--read-with of stock.db: the command failed"),
+        "{reason}"
+    );
+    let args = ["--inputs", "-", "--read-with", "stok.db=python3 show.py"];
+    write("new.py", "pass\n");
+    let notes = fixture.json(&args, input, 0)["notes"].to_string();
+    assert!(
+        notes.contains("--read-with stok.db was not used"),
+        "{notes}"
+    );
+}
+
+#[test]
+fn a_database_that_was_not_closed_is_read_as_well() {
+    let fixture = Fixture::new("");
+    let folder = fixture.0.path();
+    let write = |name: &str, text: &str| fs::write(folder.join(name), text).unwrap();
+    write(
+        "show.py",
+        "import sqlite3, sys\nprint(*sqlite3.connect(sys.argv[1]).iterdump(), sep='\\n')\n",
+    );
+    let made = Command::new("python3")
+        .current_dir(folder)
+        .args(["-c", "import sqlite3; db = sqlite3.connect('stock.db'); db.execute('pragma journal_mode = wal'); db.execute('create table item (name)')"])
+        .status()
+        .unwrap();
+    assert!(made.success());
+    // The rows stay in stock.db-wal.
+    let program = "import os, sqlite3, sys\ndb = sqlite3.connect('stock.db')\ndb.execute('insert into item values (?)', (sys.argv[1],))\ndb.commit()\nos._exit(0)\n";
+    write("old.py", program);
+    write(
+        "new.py",
+        &program.replace("(sys.argv[1],)", "(sys.argv[1].replace('7', '8'),)"),
+    );
+    let args = ["--inputs", "-", "--read-with", "stock.db=python3 show.py"];
+    let report = fixture.json(&args, "{\"args\":[\"1\"]}\n{\"args\":[\"7\"]}\n", 1);
+    assert_eq!(report["same"], 1, "{report}");
+    let example = &report["groups"][0]["example"];
+    assert_eq!(example["input"], json!({"args": ["7"]}));
+    let files = example["old"]["files"].as_object().unwrap();
+    assert_eq!(files.keys().collect::<Vec<_>>(), ["stock.db"]);
+    assert!(!folder.join("stock.db-wal").exists());
+    // More than is kept, and the answer says what helps.
+    write(
+        "much.py",
+        "import sys\nprint('x' * (5 << 20), len(open(sys.argv[1] + '-wal', 'rb').read()), sys.argv[1])\nprint(open(sys.argv[1] + '-wal', 'rb').read())\n",
+    );
+    let much = ["--inputs", "-", "--read-with", "stock.db=python3 much.py"];
+    let notes = fixture.json(&much, "{\"args\":[\"7\"]}\n", 1)["notes"].to_string();
+    assert!(notes.contains("Let it show less"), "{notes}");
+    // One that is left out stays so.
+    let ignored = [&args[..], &["--ignore-file", "stock.db"]].concat();
+    fixture.json(&ignored, "{\"args\":[\"7\"]}\n", 0);
+    // Who removes the files beside it loses rows, although stock.db stays as it is.
+    let done = Command::new("python3")
+        .current_dir(folder)
+        .args(["old.py", "77"])
+        .status();
+    assert!(done.unwrap().success() && folder.join("stock.db-wal").exists());
+    let removes = "import os\nos.remove('stock.db-wal')\nos.remove('stock.db-shm')\n";
+    let old = fs::read_to_string(folder.join("old.py")).unwrap();
+    let new = fs::read_to_string(folder.join("new.py")).unwrap();
+    write("old.py", "pass\n");
+    write("new.py", removes);
+    fixture.json(&args, "{\"args\":[]}\n", 1);
+    write("old.py", &old);
+    write("new.py", &new);
+    // The files beside the database are never suggested to be left out.
+    let report = fixture.json(&["--inputs", "-"], "{\"args\":[\"7\"]}\n", 1);
+    let notes = report["notes"].to_string();
+    assert!(
+        notes.contains("--read-with \\\"stock.db=sqlite3 {} .dump"),
+        "{notes}"
+    );
+    assert!(!notes.contains("--ignore-file"), "{notes}");
+}
+
+#[test]
 fn what_is_outside_the_project_is_named() {
     let fixture = Fixture::new(RIGHT);
     let inside = fixture.0.path().join("samples");

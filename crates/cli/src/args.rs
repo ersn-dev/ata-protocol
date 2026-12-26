@@ -71,8 +71,10 @@ ATA_AUTHORITY_DIR, which ATA removes.
 The programs run in copies of the project folder, so no run sees what another
 one left, and nothing is left in the project. The files they change are compared
 byte by byte and shown as in git status: M stock.db, D old.txt, A out/new.txt.
-A log, cache or database differs although it does not matter? Leave it out with
---ignore-file PATH. Changes in .git, .venv, node_modules, __pycache__ and the
+Where other bytes can mean the same, compare what a command shows of the file;
+{} stands for it, and * in its name for anything:
+  --read-with \"stock.db=sqlite3 {} .dump\" --read-with \"*.json=jq -S . {}\"
+Leave a log or cache out with --ignore-file PATH. Changes in .git, .venv, node_modules, __pycache__ and the
 caches of common tools never count.
 
 This is no sandbox: a program still reaches everything by its full path. So use
@@ -325,6 +327,9 @@ pub(crate) enum Command {
         /// Do not count changes of this file or folder in the project folder. Can be repeated.
         #[arg(long, value_name = "PATH")]
         ignore_file: Vec<PathBuf>,
+        /// Compare what a command shows of a file instead of its bytes. Can be repeated.
+        #[arg(long, value_name = "FILE=COMMAND")]
+        read_with: Vec<String>,
         /// How many inputs run at once [default: the number of cores, at most 8]
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=64))]
         jobs: Option<u8>,
