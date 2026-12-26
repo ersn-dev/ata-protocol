@@ -622,10 +622,14 @@ pub(crate) fn operation_request(operation: &str, session: &Json, unit: Option<&s
 }
 
 /// Validate a `prepare` payload: workspace-relative artifacts, possibly none (an interpreted
-/// target executed in place), and an optional `target_artifact`.
+/// target executed in place), and an optional `target_artifact`. The artifact `.` is the whole
+/// workspace.
 pub(crate) fn prepared_output(reply: &Json) -> Result<PreparedOutput, String> {
     let result = json::fields(reply, &["artifacts"], &["target_artifact"], true)?;
-    let artifacts = bindings(&result["artifacts"], None, None)?;
+    let artifacts = bindings(&result["artifacts"], |path| match path {
+        "." => Ok(PathBuf::from(path)),
+        _ => json::reply_path(path),
+    })?;
     let target_artifact = match result.get("target_artifact") {
         None => None,
         Some(value) => {

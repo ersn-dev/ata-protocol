@@ -9,7 +9,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 use ata_types::{
@@ -20,6 +20,8 @@ use ata_types::{
     },
     state::StagedObject,
 };
+
+use crate::folder::{Kind, ProjectFile, slash_path};
 
 /// Canonical JSON schema identifier for precomputed copy-scan fingerprint indexes.
 pub const FINGERPRINTS_SCHEMA: &str = "urn:ata-protocol:schema:copy-scan-fingerprints:0";
@@ -156,12 +158,14 @@ impl FingerprintIndex {
 }
 
 /// Build a precomputed [`FingerprintIndex`] and its staged canonical JSON object from the
-/// original files declared by a tool manifest.
+/// original files declared by a tool manifest. A folder counts as the files that it holds, each
+/// under its own path from the project folder.
 ///
 /// Returns `Ok(None)` when `original_files` is empty.
 pub fn build_fingerprints(
     root: &Path,
     original_files: &[(String, PathBuf)],
+    ignored_names: &[String],
 ) -> Result<Option<(FingerprintIndex, StagedObject)>, String> {
     if original_files.is_empty() {
         return Ok(None);
@@ -170,13 +174,24 @@ pub fn build_fingerprints(
     let mut by_path: BTreeMap<String, FileFingerprints> = BTreeMap::new();
     let mut window_buf = String::with_capacity(WINDOW_SIZE * 4);
 
+    let mut paths = BTreeMap::new();
     for (_key, rel_path) in original_files {
-        let full_path = root.join(rel_path);
-        let bytes =
-            fs::read(&full_path).map_err(|err| format!("{}: {err}", full_path.display()))?;
+        let bound = ProjectFile::find(root, rel_path)?;
+        if !bound.is_folder {
+            paths.insert(slash_path(rel_path), bound.path);
+            continue;
+        }
+        // A link has no content of its own: what it leads to is another entry, or not bound.
+        for entry in bound.entries(ignored_names, &[])? {
+            if matches!(entry.kind, Kind::File) {
+                paths.insert(bound.name_of(&entry.path), bound.path.join(entry.path));
+            }
+        }
+    }
+    for (orig_path, full_path) in paths {
+        let bytes = fs::read(&full_path).map_err(|err| format!("{orig_path}: {err}"))?;
         let text = String::from_utf8_lossy(&bytes);
         let norm = normalize_whitespace(&text);
-        let orig_path = to_portable_path(rel_path);
 
         let entry = if norm.len() < WINDOW_SIZE {
             FileFingerprints {
@@ -389,23 +404,6 @@ fn is_window_hash(hash: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn to_portable_path(path: &Path) -> String {
-    let joined = path
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            Component::ParentDir => Some("..".to_owned()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/");
-    if joined.is_empty() {
-        path.to_string_lossy().replace('\\', "/")
-    } else {
-        joined
-    }
-}
-
 fn is_ignored(rel_path: &str, ignore_paths: &[String]) -> bool {
     ignore_paths.iter().any(|raw| {
         let ign = raw.trim_end_matches('/');
@@ -445,11 +443,11 @@ fn collect_candidates(
             continue;
         }
         let label = match abs_artifact.strip_prefix(&abs_workspace) {
-            Ok(rel) => to_portable_path(rel),
+            Ok(rel) => slash_path(rel),
             Err(_) => abs_artifact
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| to_portable_path(&abs_artifact)),
+                .unwrap_or_else(|| slash_path(&abs_artifact)),
         };
         candidates.push((label, abs_artifact));
     }
@@ -493,8 +491,8 @@ fn walk_workspace(
             }
             let rel = abs
                 .strip_prefix(root)
-                .map(to_portable_path)
-                .unwrap_or_else(|_| to_portable_path(&abs));
+                .map(slash_path)
+                .unwrap_or_else(|_| slash_path(&abs));
             out.push((rel, abs));
         }
     }
@@ -734,6 +732,7 @@ def compute_invoice_total(line_items, tax_rate, discount_cents):
         let (index, staged) = build_fingerprints(
             root.path(),
             &[("invoice".into(), PathBuf::from("src/invoice.py"))],
+            &[],
         )
         .unwrap()
         .expect("non-empty original_files produces index");
@@ -774,10 +773,13 @@ def compute_invoice_total(line_items, tax_rate, discount_cents):
         );
         fs::write(root.path().join("orig.txt"), &original).unwrap();
 
-        let (index, _staged) =
-            build_fingerprints(root.path(), &[("orig".into(), PathBuf::from("orig.txt"))])
-                .unwrap()
-                .unwrap();
+        let (index, _staged) = build_fingerprints(
+            root.path(),
+            &[("orig".into(), PathBuf::from("orig.txt"))],
+            &[],
+        )
+        .unwrap()
+        .unwrap();
 
         // Place the three 64+ char chunks in a different order with unrelated code between them
         // so no contiguous 200-char run exists.
@@ -804,6 +806,7 @@ def compute_invoice_total(line_items, tax_rate, discount_cents):
         let (index, _staged) = build_fingerprints(
             root.path(),
             &[("invoice".into(), PathBuf::from("invoice.py"))],
+            &[],
         )
         .unwrap()
         .unwrap();
@@ -840,6 +843,7 @@ pub fn summarize(entries: &[(u64, u64)], rate: f64, rebate: u64) -> BillingSumma
         let (index, _staged) = build_fingerprints(
             root.path(),
             &[("invoice".into(), PathBuf::from("invoice.py"))],
+            &[],
         )
         .unwrap()
         .unwrap();
@@ -871,6 +875,7 @@ pub fn summarize(entries: &[(u64, u64)], rate: f64, rebate: u64) -> BillingSumma
         let (index, _staged) = build_fingerprints(
             root.path(),
             &[("invoice".into(), PathBuf::from("invoice.py"))],
+            &[],
         )
         .unwrap()
         .unwrap();
@@ -923,10 +928,13 @@ pub fn summarize(entries: &[(u64, u64)], rate: f64, rebate: u64) -> BillingSumma
         fs::write(root.path().join("tiny.py"), "x = 1\n").unwrap();
         fs::write(workspace.path().join("target.py"), "x = 1\n").unwrap();
 
-        let (index, _staged) =
-            build_fingerprints(root.path(), &[("tiny".into(), PathBuf::from("tiny.py"))])
-                .unwrap()
-                .unwrap();
+        let (index, _staged) = build_fingerprints(
+            root.path(),
+            &[("tiny".into(), PathBuf::from("tiny.py"))],
+            &[],
+        )
+        .unwrap()
+        .unwrap();
 
         let report = scan_target(workspace.path(), &[], &index, &[]).unwrap();
         assert_eq!(report.status, CopyScanStatus::NotApplicable);
@@ -941,12 +949,46 @@ pub fn summarize(entries: &[(u64, u64)], rate: f64, rebate: u64) -> BillingSumma
                 ("tiny".into(), PathBuf::from("tiny.py")),
                 ("invoice".into(), PathBuf::from("invoice.py")),
             ],
+            &[],
         )
         .unwrap()
         .unwrap();
         let mixed_report = scan_target(workspace.path(), &[], &mixed_index, &[]).unwrap();
         assert_eq!(mixed_report.status, CopyScanStatus::Pass);
         assert_eq!(mixed_report.too_small_files, vec!["tiny.py"]);
+    }
+
+    #[test]
+    fn an_original_folder_counts_as_its_files_under_their_own_paths() {
+        let root = tempdir().unwrap();
+        fs::create_dir_all(root.path().join("src/lib/cache")).unwrap();
+        fs::write(root.path().join("src/invoice.py"), SAMPLE_ORIGINAL).unwrap();
+        fs::write(root.path().join("src/lib/tiny.py"), "x = 1\n").unwrap();
+        fs::write(root.path().join("src/lib/raw.bin"), [0xff; 200]).unwrap();
+        fs::write(root.path().join("src/lib/cache/left"), SAMPLE_ORIGINAL).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("invoice.py", root.path().join("src/link")).unwrap();
+        let build = |paths: &[&str]| {
+            let files: Vec<_> = paths
+                .iter()
+                .map(|path| ((*path).to_owned(), PathBuf::from(path)))
+                .collect();
+            let built = build_fingerprints(root.path(), &files, &["cache".to_owned()]);
+            built.unwrap().unwrap().0
+        };
+        let folder = build(&["src"]);
+        let paths: Vec<_> = folder.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["src/invoice.py", "src/lib/raw.bin", "src/lib/tiny.py"]
+        );
+        // Naming a folder and naming its files is the same.
+        assert_eq!(folder.digest(), build(&paths).digest());
+
+        let workspace = tempdir().unwrap();
+        fs::write(workspace.path().join("new.py"), SAMPLE_ORIGINAL).unwrap();
+        let report = scan_target(workspace.path(), &[], &folder, &[]).unwrap();
+        assert_eq!(report.matches[0].original_path, "src/invoice.py");
     }
 
     #[test]
@@ -957,6 +999,7 @@ pub fn summarize(entries: &[(u64, u64)], rate: f64, rebate: u64) -> BillingSumma
         let (_index, staged) = build_fingerprints(
             root.path(),
             &[("invoice".into(), PathBuf::from("invoice.py"))],
+            &[],
         )
         .unwrap()
         .unwrap();
@@ -971,7 +1014,7 @@ pub fn summarize(entries: &[(u64, u64)], rate: f64, rebate: u64) -> BillingSumma
     #[test]
     fn empty_original_files_returns_none_and_helper_is_not_applicable() {
         let root = tempdir().unwrap();
-        assert!(build_fingerprints(root.path(), &[]).unwrap().is_none());
+        assert!(build_fingerprints(root.path(), &[], &[]).unwrap().is_none());
         let report = not_applicable_no_originals();
         assert_eq!(report.status, CopyScanStatus::NotApplicable);
         assert!(report.fingerprints_digest.is_none());

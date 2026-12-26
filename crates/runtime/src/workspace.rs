@@ -238,9 +238,9 @@ impl Runtime {
                 too_small_files: Vec::new(),
             });
         }
-        let Some((index, _object)) =
-            copy_scan::build_fingerprints(&self.root, original_files).map_err(storage_failure)?
-        else {
+        let ignored_names = self.tool.ignored_names();
+        let built = copy_scan::build_fingerprints(&self.root, original_files, &ignored_names);
+        let Some((index, _object)) = built.map_err(storage_failure)? else {
             return Ok(copy_scan::not_applicable_no_originals());
         };
         // The digest is published only when a trusted `reproduce` event stored this index.

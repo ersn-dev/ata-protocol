@@ -1,7 +1,10 @@
 //! Content binding of a manifest: tool snapshots (every bound file by digest) and the
 //! original and target revisions that hash the same bound bytes.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use ata_types::{
     json::{digest, serde_json::json},
@@ -9,8 +12,9 @@ use ata_types::{
 };
 
 use crate::{
+    folder::{ProjectFile, overlap, place, slash_path},
     json,
-    manifest::{Bindings, Manifest, PreparedOutput, canonicalize, resolve_prepared_artifact},
+    manifest::{Bindings, Manifest, PreparedOutput, overlapping, pairs, prepared_artifact},
 };
 
 impl Manifest {
@@ -64,7 +68,13 @@ impl Manifest {
     pub(crate) fn original_revision(&self, root: &Path, source: &str) -> Result<String, String> {
         let driver = self.source_driver(source)?;
         let mut original = BTreeMap::new();
-        hash_bindings(&mut original, &self.originals, Some(root), "original.")?;
+        for (key, path) in &self.originals {
+            let digest = ProjectFile::find(root, path)
+                .and_then(|file| file.digest(&self.ignored_names, &[]))
+                .map_err(|err| format!("original_files {key:?}: {err}"))?;
+            original.insert(format!("original.{key}"), digest);
+        }
+        self.bind_shared(&mut original, root)?;
         for key in &driver.files {
             original.insert(format!("file.{key}"), byte_digest(&self.files[key])?);
         }
@@ -73,6 +83,9 @@ impl Manifest {
         }
         let mut revision =
             json!({"format":"point/0", "driver":driver.config_digest, "files":original});
+        if !self.ignored_names.is_empty() {
+            revision["ignored_names"] = json!(self.ignored_names);
+        }
         let prerequisites = &self.source_prerequisites[source];
         if let Some(declared) = &prerequisites.declared
             && !prerequisites.is_empty()
@@ -87,22 +100,29 @@ impl Manifest {
         json::json_digest(&revision)
     }
 
-    /// The target revision: the manifest view, every visible `files` and `lock_files` entry,
-    /// the prepared artifacts and, when the view names the host, the host identity.
+    /// The target revision: the manifest view, every visible `files`, `lock_files` and
+    /// `shared_files` entry, the prepared artifacts and, when the view names the host, the host
+    /// identity.
     pub(crate) fn target_revision(
         &self,
+        root: &Path,
         workspace: &Path,
         prepared: &PreparedOutput,
     ) -> Result<String, String> {
         let mut bound = BTreeMap::new();
-        hash_bindings(&mut bound, &self.files, None, "file.")?;
-        hash_bindings(&mut bound, &self.locks, None, "lock.")?;
-        let base = canonicalize(workspace)?;
+        hash_bindings(&mut bound, &self.files, "file.")?;
+        hash_bindings(&mut bound, &self.locks, "lock.")?;
+        self.bind_shared(&mut bound, root)?;
         for key in prepared.artifacts.keys() {
-            let path = resolve_prepared_artifact(&base, prepared, key)?;
-            bound.insert(format!("prepared.{key}"), byte_digest(&path)?);
+            let digest = self.artifact_digest(root, workspace, prepared, key)?;
+            bound.insert(format!("prepared.{key}"), digest);
         }
         if let Some(key) = &prepared.target_artifact {
+            if prepared_artifact(root, workspace, prepared, key)?.is_folder {
+                return Err(format!(
+                    "prepare target_artifact {key:?} is a folder; it must be a file"
+                ));
+            }
             let digest = bound
                 .get(&format!("prepared.{key}"))
                 .cloned()
@@ -118,6 +138,76 @@ impl Manifest {
             &json!({"format":"point/0", "manifest":self.view_digest, "bound":bound, "artifact_paths":prepared.artifacts}),
         )
     }
+
+    /// Refuse project files that would hand original files to the target, or that share a
+    /// place with its workspace (tool protocol §2.1). Links are followed, so none can hide it.
+    pub(crate) fn check_project_files(&self, root: &Path, workspace: &Path) -> Result<(), String> {
+        let root = crate::manifest::canonicalize(root)
+            .unwrap_or_else(|_| std::path::absolute(root).unwrap_or_else(|_| root.to_owned()));
+        let places = |files: &Bindings| -> BTreeMap<String, (PathBuf, PathBuf)> {
+            let entries = files.iter();
+            entries
+                .map(|(key, path)| (key.clone(), (path.clone(), place(&root.join(path)))))
+                .collect()
+        };
+        let (originals, shared) = (places(&self.originals), places(&self.shared));
+        for ((key, (path, place)), (other, (original, original_place))) in
+            pairs(&shared, &originals)
+        {
+            if overlap(place, original_place) {
+                return Err(overlapping(key, path, other, original));
+            }
+        }
+        let workspace = place(workspace);
+        for (member, files) in [("original_files", &originals), ("shared_files", &shared)] {
+            for (key, (path, place)) in files {
+                if overlap(place, &workspace) {
+                    return Err(format!(
+                        "{member} {key:?} ({}) overlaps the target workspace; name a path outside it",
+                        slash_path(path),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the original files are. No link in what the target receives may lead there.
+    pub(crate) fn original_places(&self, root: &Path) -> Vec<PathBuf> {
+        let root = crate::manifest::canonicalize(root)
+            .unwrap_or_else(|_| std::path::absolute(root).unwrap_or_else(|_| root.to_owned()));
+        let paths = self.originals.values();
+        paths.map(|path| place(&root.join(path))).collect()
+    }
+
+    fn bind_shared(&self, bound: &mut BTreeMap<String, String>, root: &Path) -> Result<(), String> {
+        for key in self.shared.keys() {
+            bound.insert(format!("shared.{key}"), self.shared_digest(root, key)?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn shared_digest(&self, root: &Path, key: &str) -> Result<String, String> {
+        let path = self
+            .shared
+            .get(key)
+            .ok_or_else(|| format!("unknown shared_files key {key:?}"))?;
+        ProjectFile::find(root, path)
+            .and_then(|file| file.digest(&self.ignored_names, &self.original_places(root)))
+            .map_err(|err| format!("shared_files {key:?}: {err}"))
+    }
+
+    pub(crate) fn artifact_digest(
+        &self,
+        root: &Path,
+        workspace: &Path,
+        prepared: &PreparedOutput,
+        key: &str,
+    ) -> Result<String, String> {
+        prepared_artifact(root, workspace, prepared, key)?
+            .digest(&self.ignored_names, &self.original_places(root))
+            .map_err(|err| format!("prepared artifact {key:?}: {err}"))
+    }
 }
 
 pub(crate) fn byte_digest(path: &Path) -> Result<String, String> {
@@ -130,18 +220,13 @@ pub(crate) fn byte_digest(path: &Path) -> Result<String, String> {
     json::read(path).map(digest)
 }
 
-pub(crate) fn hash_bindings(
+fn hash_bindings(
     bound: &mut BTreeMap<String, String>,
     files: &Bindings,
-    root: Option<&Path>,
     prefix: &str,
 ) -> Result<(), String> {
     for (key, path) in files {
-        let digest = match root {
-            Some(root) => byte_digest(&root.join(path)),
-            None => byte_digest(path),
-        }?;
-        bound.insert(format!("{prefix}{key}"), digest);
+        bound.insert(format!("{prefix}{key}"), byte_digest(path)?);
     }
     Ok(())
 }
@@ -185,7 +270,11 @@ mod tests {
             artifacts: Default::default(),
             target_artifact: None,
         };
-        let revision = || tool.0.target_revision(&workspace, &prepared).unwrap();
+        let revision = || {
+            tool.0
+                .target_revision(temp.path(), &workspace, &prepared)
+                .unwrap()
+        };
         let (view, before) = (tool.0.view_digest.clone(), revision());
         assert!(!tool.0.files.contains_key("other-impl"));
 
@@ -219,7 +308,7 @@ mod tests {
         let root = temp.path().canonicalize().unwrap();
         let bindings = tool
             .0
-            .driver_bindings(tool.0.source_driver("original").unwrap(), None)
+            .driver_bindings(tool.0.source_driver("original").unwrap(), &root, None)
             .unwrap();
         assert_eq!(
             bindings["lock_files"],
@@ -309,7 +398,10 @@ mod tests {
             tool.0
                 .prepare(&json!({}), "calc", &Default::default())
                 .map(|prepared| {
-                    let rev = tool.0.target_revision(&workspace, &prepared).unwrap();
+                    let rev = tool
+                        .0
+                        .target_revision(temp.path(), &workspace, &prepared)
+                        .unwrap();
                     (prepared.target_artifact, rev)
                 })
         };
@@ -432,7 +524,10 @@ mod tests {
         };
         let root_a = temp_a.path().canonicalize().unwrap();
         let orig_a = tool_a.0.original_revision(&root_a, "original").unwrap();
-        let tgt_a = tool_a.0.target_revision(&workspace_a, &prepared).unwrap();
+        let tgt_a = tool_a
+            .0
+            .target_revision(&root_a, &workspace_a, &prepared)
+            .unwrap();
 
         let (temp_b, tool_b) = inc_fixture(|manifest| {
             manifest["targets"]["target"]["sources"] = json!({
@@ -447,10 +542,31 @@ mod tests {
         std::fs::create_dir(&workspace_b).unwrap();
         let root_b = temp_b.path().canonicalize().unwrap();
         let orig_b = tool_b.0.original_revision(&root_b, "original").unwrap();
-        let tgt_b = tool_b.0.target_revision(&workspace_b, &prepared).unwrap();
+        let tgt_b = tool_b
+            .0
+            .target_revision(&root_b, &workspace_b, &prepared)
+            .unwrap();
 
         assert_ne!(tool_a.0.view_digest, tool_b.0.view_digest);
         assert_ne!(tgt_a, tgt_b);
         assert_eq!(orig_a, orig_b);
+    }
+
+    #[test]
+    fn check_project_files_refuses_overlap_with_relative_root_when_missing() {
+        let (_temp, tool) = inc_fixture(|manifest| {
+            manifest["original_files"] = json!({"old": "nonexistent-ws/missing.py"});
+        });
+        let tool = tool.unwrap();
+        let workspace = std::env::current_dir()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join("nonexistent-ws");
+        let err = tool
+            .0
+            .check_project_files(std::path::Path::new("."), &workspace)
+            .unwrap_err();
+        assert!(err.contains("overlaps the target workspace"), "{err}");
     }
 }

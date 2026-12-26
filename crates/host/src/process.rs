@@ -738,7 +738,9 @@ mod host_command {
                 fake_host(&host, tag);
                 seen.push((
                     tool.0.original_revision(&root, "original").unwrap(),
-                    tool.0.target_revision(&workspace, &prepared).unwrap(),
+                    tool.0
+                        .target_revision(&root, &workspace, &prepared)
+                        .unwrap(),
                     tool.0.checkers().unwrap(),
                 ));
             }

@@ -225,9 +225,9 @@ impl Runtime {
     /// the manifest's `original_files`, and append a signed `reproduce` event.
     pub fn reproduce(&mut self, unit: String) -> Result<ReproduceResponse, ApiError> {
         let original_files = self.tool.original_file_paths();
-        let (digest, object) = match copy_scan::build_fingerprints(&self.root, &original_files)
-            .map_err(storage_failure)?
-        {
+        let ignored_names = self.tool.ignored_names();
+        let built = copy_scan::build_fingerprints(&self.root, &original_files, &ignored_names);
+        let (digest, object) = match built.map_err(storage_failure)? {
             Some((index, object)) => (Some(index.digest().to_owned()), Some(object)),
             None => (None, None),
         };

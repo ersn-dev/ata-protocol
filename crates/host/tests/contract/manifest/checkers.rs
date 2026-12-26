@@ -634,3 +634,49 @@ fn run_check_rejects_invalid_requests_and_missing_inputs() {
         err.message
     );
 }
+
+#[test]
+fn evidence_can_bind_shared_and_artifact_folders_but_no_checker_receives_one() {
+    let fixture = CheckerFixture::new();
+    let mut manifest = fixture.base_manifest();
+    manifest["shared_files"] = json!({"data": "data", "one": "helper.txt"});
+    fixture.write("data/rate.txt", "3");
+    fixture.write_out("pkg/mod.py", "mod");
+    let reply = |artifacts: Json| {
+        let ok = json!({"ok": {"artifacts": artifacts}}).to_string();
+        fixture.write(
+            "prep.py",
+            format!("import sys; sys.stdin.read(); print({ok:?})\n"),
+        );
+    };
+    let check = |keys: &[&str]| {
+        let tool = fixture.load(&manifest).unwrap();
+        let mut target = tool.target(fixture.session());
+        let revision = target.prepare("calc".into()).unwrap();
+        let mut request = sample_request("zeta");
+        request.bound_keys = keys.iter().map(|key| (*key).to_owned()).collect();
+        target
+            .run_check("calc".into(), revision, request)
+            .map_err(|err| err.message)
+    };
+    reply(json!({"target": "target.bin", "pkg": "pkg"}));
+    let bound = check(&["shared.data", "shared.one", "prepared.pkg"])
+        .unwrap()
+        .bound;
+    let folder = |path: &str, content: &str| {
+        let entries = json!({path: {"digest": ata_types::json::digest(content)}});
+        json::json_digest(&json!({"format": "folder/0", "entries": entries})).unwrap()
+    };
+    assert_eq!(bound["shared.data"], folder("rate.txt", "3"));
+    assert_eq!(bound["prepared.pkg"], folder("mod.py", "mod"));
+    assert_eq!(
+        bound["shared.one"],
+        byte_digest(&fixture.root().join("helper.txt")).unwrap()
+    );
+    let err = check(&["shared.other"]).unwrap_err();
+    assert!(err.contains("unknown shared_files key \"other\""), "{err}");
+
+    reply(json!({"target": "."}));
+    let err = check(&[]).unwrap_err();
+    assert!(err.contains("a checker can receive files only"), "{err}");
+}

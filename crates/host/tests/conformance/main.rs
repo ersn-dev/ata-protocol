@@ -1,5 +1,6 @@
-//! Spec and schema conformance of `ata-host`: the manifest schema and the normative checker
-//! identity vectors.
+//! Spec and schema conformance of `ata-host`: the manifest schema, the normative checker
+//! identity vectors and the folder digest vectors.
 
+mod folder;
 mod policy;
 mod schema;
