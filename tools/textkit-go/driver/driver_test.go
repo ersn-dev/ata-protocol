@@ -217,6 +217,7 @@ func TestRequestErrors(t *testing.T) {
 		{initLine(root, root+"/driver", `{"observations":["result","result"]}`), "-32602", "slot observations must be an array of distinct names"},
 		{initLine(root, root+"/driver", `{"observations":["result","x-heap"]}`), "-32602", "unsupported observations 'x-heap'"},
 		{initLine(root, "relative/driver", `{}`), "-32602", "bindings.artifacts maps binding names to absolute paths"},
+		{strings.Replace(initLine(root, root+"/driver", `{}`), `"lock_files":{}`, `"lock_files":{},"shared_files":{}`, 1), "-32602", "bindings must be {files, lock_files, artifacts}, with ignored_names where declared"},
 	}
 	for _, c := range cases {
 		got := decode(t, (&driver{}).handle([]byte(c.line)))
@@ -227,6 +228,14 @@ func TestRequestErrors(t *testing.T) {
 	}
 	if reply := (&driver{}).handle([]byte(`{"jsonrpc":"2.0","method":"shutdown"}`)); reply != nil {
 		t.Errorf("notification answered: %s", reply)
+	}
+}
+
+func TestInitializeAcceptsIgnoredNames(t *testing.T) {
+	root := t.TempDir()
+	line := strings.Replace(initLine(root, root+"/driver", `{}`), `"lock_files":{}`, `"lock_files":{},"ignored_names":["cache"]`, 1)
+	if got := decode(t, (&driver{call: fakeCall}).handle([]byte(line))); got["error"] != nil {
+		t.Errorf("refused: %v", got["error"])
 	}
 }
 

@@ -562,7 +562,7 @@ impl Manifest {
                 folders |= artifact.is_folder;
             }
         }
-        if folders {
+        if folders || !self.ignored_names.is_empty() {
             bindings["ignored_names"] = json!(self.ignored_names);
         }
         Ok(bindings)

@@ -223,8 +223,9 @@ the driver makes the copy once and puts back everything a scenario changed (incl
 permissions) before the next scenario runs, so nothing carries over. When `run_files` is set, the
 driver replaces the run directory's absolute path (including its resolved form) with
 `/run-directory` in `stdout`, `stderr`, `files`, and `changed_files`. A `command` driver's `inputs` may bind
-`shared_files` and, on the source side only, `original_files`; drivers that receive project files
-or folder artifacts also receive `ignored_names` in `bindings`. The target's
+`shared_files` and, on the source side only, `original_files`; every driver receives the
+manifest's `ignored_names` in `bindings`, and drivers that receive project files or folder
+artifacts receive the array also when it is empty. The target's
 program is whatever `prepare` builds or names in the workspace. Each driver call (`execute`,
 `begin`, `step`) is bounded by the host's 30-second call limit.
 
