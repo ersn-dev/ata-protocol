@@ -418,7 +418,7 @@ An agent had to stop when a contract or policy proposal waited for the user. Now
 - **The log carries the proof.** The change of mode is a signed `mode` event. An approval made under a mode names it, and readers refuse it when that mode was not in force or does not cover the proposal. An approval without a mode is the user's.
 - **The kernel accepts, not the client.** It appends the approval itself, after the same checks as for the user's. So every client behaves the same, and none needs the right to decide.
 - **The list only grows.** Turning the mode back, restoring a policy or adding a removed input again removes no entry. A user who later approves a revision takes over its rules, because the review shows what a mode had accepted. The first acceptance stays listed.
-- **A mode never overrides the user's "no".** A proposal that asks again for what the user rejected waits for the user in every mode. The kernel judges it by what it would loosen, so another id, category, wider path or a split into narrow rules does not help. In doubt it waits. Only the kernel checks this, when it accepts; readers of the log do not, because the kernel is the only writer.
+- **A mode never overrides the user's "no".** After the user rejects a proposal of a unit, no mode accepts anything more for that unit; every proposal of it waits for the user. Other units go on under the mode. Only the kernel checks this, when it accepts; readers of the log do not, because the kernel is the only writer.
 - **Recovery ends the mode,** because nothing before it is trusted. The report says that the history starts with a recovery.
 - **Hidden scenarios stay hidden.** Each approved contract, policy or baseline used to draw a new hidden partition, which was safe while each one needed the user. Under a mode an agent could repeat that until it had seen every scenario. Now the kernel keeps what is hidden and draws only what is missing.
 - **`recover`, `snapshot` and the mode are no proposals.** They stay with the user in every mode.
@@ -435,6 +435,7 @@ Rejected:
 - A mode for each unit or each kind of proposal: more to understand, without a known need.
 - Letting the client send the approval after the proposal: the client would need the user's right to decide.
 - Stopping the gate while a proposal waits: a user who never decides would never get a report.
+- Comparing what a new proposal changes with what the user rejected: the same loosening can be asked for as a rule, a setting, a removal or a new recording, so a comparison always leaves a way around.
 - Letting a rejection bind only the proposal it names: an agent would propose the same again, and the mode would accept what the user had just refused.
 - Marking only the contract as accepted by the agent: the report could not say which differences the user had accepted.
 - Listing only what is still in force: a policy that was weakened for one gate and then restored would disappear.
