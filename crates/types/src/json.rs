@@ -61,9 +61,14 @@ fn nesting_depth(text: &str) -> usize {
     max
 }
 
+/// The raw 32-byte SHA-256 digest of `bytes`.
+pub fn digest_bytes(bytes: impl AsRef<[u8]>) -> [u8; 32] {
+    Sha256::digest(bytes.as_ref()).into()
+}
+
 /// The SHA-256 digest of `bytes`, prefixed by `sha256:`.
 pub fn digest(bytes: impl AsRef<[u8]>) -> String {
-    prefixed_hex("sha256:", &Sha256::digest(bytes.as_ref()))
+    prefixed_hex("sha256:", &digest_bytes(bytes))
 }
 
 /// The SHA-256 digest of everything `reader` yields, prefixed by `sha256:`, without buffering
