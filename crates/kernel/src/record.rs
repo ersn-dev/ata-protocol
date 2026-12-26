@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::{CompareRequest, Status};
-use ata_types::contract::Contract;
+use ata_types::contract::{Category, Contract};
 use ata_types::json::digest;
 use ata_types::scenario::{ExecutionReply, Scenario};
 use ata_types::sides::{DiscoveredUnit, prerequisite_drift};
@@ -367,7 +367,7 @@ impl Kernel {
                 added: None,
             });
         }
-        let (contract, _, _) = self.contract_in_force(ctx, unit)?;
+        let contract = self.recording_contract(ctx, unit)?;
         if let Some(remains) = ctx.damaged_baseline(&unit.id)? {
             let lost = remains.set.is_none().then(|| remains.digest.clone());
             let replacement = self.record_over_damage(ctx, unit, remains, &contract)?;
@@ -605,7 +605,7 @@ impl Kernel {
         {
             return Ok((response(active.digest.clone()), None));
         }
-        let (contract, _, _) = self.contract_in_force(ctx, unit)?;
+        let contract = self.recording_contract(ctx, unit)?;
         refuse_requirements(ctx, unit, &new, &contract)?;
         if let Some(approved) = self.approved_candidate(ctx, unit)? {
             return Err(refuse(&format!(
@@ -756,6 +756,27 @@ impl Kernel {
             return Err(changed_while_recording(unit));
         }
         Ok(run)
+    }
+
+    /// The contract in force with the exclusions of undecided proposals, for comparing runs of
+    /// the original while recording. No comparison or gate uses these exclusions.
+    fn recording_contract(
+        &self,
+        ctx: &Context,
+        unit: &DiscoveredUnit,
+    ) -> Result<Contract, ApiError> {
+        let (mut contract, _, _) = self.contract_in_force(ctx, unit)?;
+        for proposal in ctx.ledger.undecided() {
+            if proposal.unit == unit.id
+                && proposal.action == Action::SetContract
+                && let Some(candidate) = readable(ctx.contract_object(staged_object(proposal)))?
+            {
+                let mut rules = candidate.rules;
+                rules.retain(|rule| rule.category == Category::Excluded);
+                contract.rules.append(&mut rules);
+            }
+        }
+        Ok(contract)
     }
 
     /// Refuse results that a second run does not reproduce: they would fail every later gate.

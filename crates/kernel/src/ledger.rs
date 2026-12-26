@@ -615,6 +615,19 @@ impl Ledger {
                 })
     }
 
+    /// Trusted `set-contract` proposals for `unit` that the user rejected.
+    pub(super) fn rejected_contracts(&self, unit: &str) -> impl Iterator<Item = &Proposal> {
+        self.proposals
+            .iter()
+            .filter(move |entry| {
+                entry.trusted
+                    && matches!(entry.decided, Some((false, _)))
+                    && entry.proposal.unit == unit
+                    && entry.proposal.action == Action::SetContract
+            })
+            .map(|entry| &entry.proposal)
+    }
+
     /// Whether the log still holds the state `proposal` was made for. For a removal,
     /// `Context::proposal_is_current` also checks the active set.
     pub(super) fn proposal_is_current(&self, proposal: &Proposal) -> bool {

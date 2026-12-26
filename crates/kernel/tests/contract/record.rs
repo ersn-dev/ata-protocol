@@ -301,6 +301,182 @@ fn an_unstable_input_is_refused_by_name_and_nothing_is_published() {
 }
 
 #[test]
+fn an_undecided_exclusion_lets_a_recording_pass_but_no_gate() {
+    let h = Calc::discovered(&[1]);
+    h.unstable.borrow_mut().extend([1, 2, 3].map(id));
+    let rule = |category: &str| {
+        let selector = json!({"path": "after-call:$.result.ok"});
+        json!({"log": {"category": category, "selector": selector}})
+    };
+    // A permission says nothing about the original.
+    let permission = h.propose_contract(rule("may-differ"), &[]).unwrap();
+    let record = || h.kernel().record(RecordRequest { units: None });
+    refused(record(), &["different results", &id(1)]);
+    h.decide(&permission, false).unwrap();
+
+    let exclusion = h.propose_contract(rule("excluded"), &[]).unwrap();
+    assert_eq!(h.record().recorded[0].unit, UNIT);
+    assert_eq!(h.add(&[2]).unwrap().added, 1);
+    // What only the proposal covers is not put to the user as a change.
+    assert_eq!(h.record().unchanged, [UNIT]);
+    let gate = h.gate();
+    assert!(!gate.passed);
+    assert!(
+        gate.reasons.join("\n").contains("does not reproduce"),
+        "{:?}",
+        gate.reasons
+    );
+    *h.orig_rev.borrow_mut() = "orig-2".into();
+    let pending = h.record().pending.remove(0);
+    assert!(
+        pending.reason.starts_with("the original changed since"),
+        "{}",
+        pending.reason
+    );
+    *h.orig_rev.borrow_mut() = "orig-1".into();
+
+    h.decide(&exclusion, false).unwrap();
+    refused(h.add(&[3]), &["different results", &id(3)]);
+}
+
+#[test]
+fn propose_contract_works_before_first_baseline_for_scenario_wide_rules() {
+    let h = Calc::discovered(&[1]);
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": UNIT,
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true, "error_native": true},
+        "rules": {
+            "ignore-stderr": {
+                "category": "excluded",
+                "selector": {"path": "end:$.stderr"},
+            },
+            "ignore-file-changing.log": {
+                "category": "excluded",
+                "selector": {"path": "end:$.changed_files{\"changing.log\"}"},
+            },
+        },
+    });
+    let proposal = h
+        .kernel()
+        .propose_contract(ProposeContractRequest {
+            unit: UNIT.into(),
+            contract: contract.to_string(),
+            reason: "exclude changing log and stderr".into(),
+        })
+        .unwrap()
+        .proposal;
+    assert_eq!(
+        h.kernel().pending_contract_proposals(UNIT).unwrap().len(),
+        1
+    );
+    assert!(h.kernel().active_contract(UNIT).unwrap().is_implicit());
+
+    h.decide(&proposal.id, true).unwrap();
+    assert!(
+        h.kernel()
+            .pending_contract_proposals(UNIT)
+            .unwrap()
+            .is_empty()
+    );
+    let active = h.kernel().active_contract(UNIT).unwrap();
+    assert!(!active.is_implicit());
+    assert_eq!(active.revision, 1);
+    assert_eq!(active.rules.len(), 2);
+}
+
+#[test]
+fn recording_ignores_stale_other_unit_and_non_exclusion_proposals() {
+    let h = Calc::discovered(&[1]);
+    h.units.borrow_mut().push("other".into());
+    h.kernel().discover().unwrap();
+    h.unstable.borrow_mut().insert(id(1));
+
+    // Another unit's undecided exclusion does not apply to UNIT.
+    let other_contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "other",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true, "error_native": true},
+        "rules": {
+            "ex": {"category": "excluded", "selector": {"path": "after-call:$.result.ok"}},
+        },
+    });
+    h.kernel()
+        .propose_contract(ProposeContractRequest {
+            unit: "other".into(),
+            contract: other_contract.to_string(),
+            reason: "other unit".into(),
+        })
+        .unwrap();
+    refused(
+        h.kernel().record(RecordRequest {
+            units: Some(vec![UNIT.into()]),
+        }),
+        &["different results", &id(1)],
+    );
+
+    // Two rev-1 proposals for UNIT: one empty, one with an exclusion.
+    // Approving the empty one makes the exclusion proposal stale, so it must not apply.
+    let empty = h.propose_contract(json!({}), &[]).unwrap();
+    let stale_exclusion = h
+        .propose_contract(
+            json!({
+                "ex": {"category": "excluded", "selector": {"path": "after-call:$.result.ok"}},
+            }),
+            &[],
+        )
+        .unwrap();
+    h.decide(&empty, true).unwrap();
+    assert!(
+        h.kernel()
+            .pending_contract_proposals(UNIT)
+            .unwrap()
+            .is_empty()
+    );
+    refused(
+        h.kernel().record(RecordRequest {
+            units: Some(vec![UNIT.into()]),
+        }),
+        &["different results", &id(1)],
+    );
+
+    // Rejecting a rev-2 exclusion records it in rejected_contract_proposals and leaves recording refused.
+    let rev2 = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": UNIT,
+        "revision": 2,
+        "compare": {"key_order": false, "messages": false, "error_native": false},
+        "rules": {
+            "ex": {"category": "excluded", "selector": {"path": "after-call:$.result.ok"}},
+        },
+    });
+    let p_rev2 = h
+        .kernel()
+        .propose_contract(ProposeContractRequest {
+            unit: UNIT.into(),
+            contract: rev2.to_string(),
+            reason: "rev 2".into(),
+        })
+        .unwrap()
+        .proposal
+        .id;
+    h.decide(&p_rev2, false).unwrap();
+    assert_eq!(
+        h.kernel().rejected_contract_proposals(UNIT).unwrap().len(),
+        1
+    );
+    let _ = stale_exclusion;
+    refused(
+        h.kernel().record(RecordRequest {
+            units: Some(vec![UNIT.into()]),
+        }),
+        &["different results", &id(1)],
+    );
+}
+
+#[test]
 fn an_unchanged_recording_publishes_nothing_and_keeps_the_gate_current() {
     let h = Calc::new(&[1, 2]);
     assert!(h.gate().passed);
