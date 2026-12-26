@@ -380,10 +380,29 @@ impl Kernel {
             return Ok(Recorded::Stage(replacement));
         }
         let active = ctx.active_baseline(&unit.id)?;
-        let mut new = self.new_pool_inputs(&unit.id, &contract, active.as_ref())?;
-        let unrecorded = new.len();
+        let (mut new, unrecorded, left_out_active) = if active.is_none() {
+            let mut inputs = self
+                .original
+                .pool(unit.id.clone())
+                .map_err(|err| side_failure("original.pool", err))?;
+            let total = inputs.len();
+            inputs.retain(|input| {
+                !contract
+                    .scenarios
+                    .iter()
+                    .any(|s| s.scenario_id == input.scenario_id)
+            });
+            let left_out_active = total - inputs.len();
+            (inputs, total, left_out_active)
+        } else {
+            let inputs = self.new_pool_inputs(&unit.id, &contract, active.as_ref())?;
+            let total = inputs.len();
+            (inputs, total, 0)
+        };
+        let before_undecided = new.len();
         leave_out_requirements(ctx, unit, &mut new, &BTreeSet::new())?;
-        let left_out = unrecorded - new.len();
+        let left_out_undecided = before_undecided - new.len();
+        let left_out = left_out_active + left_out_undecided;
         let new = canonical_pool(unit, new)?;
         let Some(active) = active else {
             if new.is_empty() {
@@ -404,8 +423,14 @@ impl Kernel {
                 let mut reason =
                     "first baseline publication in this unit after recovery".to_owned();
                 if left_out > 0 {
+                    let why = match (left_out_active > 0, left_out_undecided > 0) {
+                        (true, true) => "the active contract or a contract that nobody has decided",
+                        (true, false) => "the active contract",
+                        (false, true) => "a contract that nobody has decided",
+                        (false, false) => unreachable!(),
+                    };
                     reason.push_str(&format!(
-                        "; {left_out} of {unrecorded} inputs of the scenario pool are left out, because a contract that nobody has decided declares them new requirements"
+                        "; {left_out} of {unrecorded} inputs of the scenario pool are left out, because {why} declares them new requirements"
                     ));
                 }
                 Recorded::Stage(Replacement {

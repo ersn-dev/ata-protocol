@@ -910,13 +910,14 @@ fn an_agent_learns_nothing_about_hidden_inputs_from_decisions() {
     );
     assert_eq!(changes(&undecided[1].changes), ["removes 2 inputs"]);
 
-    // The user's review names the inputs, and what a mode accepted in the document.
+    // The user's review names the inputs, and what a mode accepted that is still in force.
     let review = h.review(&waits).review.join("\n");
     let line = format!(
-        r#"accepted under auto in {accepted}: added rule "named": may-differ {PATH} in input {}"#,
-        id(hidden[0])
+        r#"accepted under auto in {accepted}: added rule "a": may-differ {PATH} in input {}"#,
+        id(shown[0])
     );
     assert!(review.contains(&line), "{review}");
+    assert!(review.contains(&id(hidden[0])), "{review}");
     assert!(review.contains(&id(hidden[1])), "{review}");
     let review = h.review(&removal).review.join("\n");
     assert!(hidden.iter().all(|n| review.contains(&id(*n))), "{review}");
@@ -1485,4 +1486,381 @@ fn a_former_requirement_that_is_hidden_now_is_not_named() {
         assert!(!text.contains(&id(5)), "{text}");
         assert!(text.contains("dropped requirement: one input"), "{text}");
     }
+}
+
+#[test]
+fn auto_mode_cannot_choose_the_hidden_input_before_first_record() {
+    let h = Calc::discovered(&[1, 2, 3, 4, 5, 6]);
+    set_mode(&h, DecisionMode::Auto);
+    let mut rules = json!({});
+    for n in 1..6 {
+        rules[format!("new-{n}")] = json!({
+            "category": "new-requirement",
+            "selector": {"scenario": id(n), "path": "after-call:$"},
+            "expected": {"result": {"ok": 77}}
+        });
+    }
+    h.propose_contract(rules, &[1, 2, 3, 4, 5]).unwrap();
+    let recorded = h.record().recorded.remove(0);
+    assert_eq!(recorded.added, None);
+    assert_eq!(h.baseline(), [id(6)]);
+    let first_record = h
+        .events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Record(rec) => Some(rec.baselines.into_iter().next().unwrap()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(first_record.extends, Some(None));
+    assert_eq!(first_record.added, Some(vec![id(6)]));
+
+    // Drop the requirements in rev 2 (auto-accepted) and record the rest of the pool.
+    propose(&h, 2, json!({}));
+    h.record();
+    assert_eq!(h.baseline().len(), 6);
+    h.policy(1, json!({"hidden_count": 1}));
+    let gate = h.gate();
+    assert_eq!(
+        gate.reasons,
+        ["gate policy requires 1 hidden scenarios, but only 0 are eligible"]
+    );
+}
+
+#[test]
+fn review_shows_still_in_force_mode_accepted_expectations_and_omits_removed_ones() {
+    let h = Calc::new(&[1, 2]);
+    set_mode(&h, DecisionMode::Auto);
+    let rev1 = propose(
+        &h,
+        1,
+        json!({
+            "bad": {
+                "category": "must-change",
+                "selector": {"scenario": id(1), "path": PATH},
+                "expected": {"result": {"ok": 999999}}
+            },
+            "temp": may_differ(2)
+        }),
+    );
+    assert_eq!(rev1.mode, Some(DecisionMode::Auto));
+    set_mode(&h, DecisionMode::Ask);
+
+    // Rev 2 keeps "bad" unchanged, drops "temp", and adds metadata.
+    let rev2_doc = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": UNIT,
+        "revision": 2,
+        "compare": {"key_order": true, "messages": true},
+        "rules": {
+            "bad": {
+                "category": "must-change",
+                "selector": {"scenario": id(1), "path": PATH},
+                "expected": {"result": {"ok": 999999}}
+            }
+        },
+        "x-note": "tidy"
+    });
+    let rev2 = h
+        .kernel()
+        .propose_contract(ProposeContractRequest {
+            unit: UNIT.into(),
+            contract: rev2_doc.to_string(),
+            reason: "tidy".into(),
+        })
+        .unwrap()
+        .proposal
+        .id;
+    let review = h.review(&rev2).review.join("\n");
+    assert!(
+        review.contains("accepted under auto") && review.contains("999999"),
+        "{review}"
+    );
+    assert!(
+        !review.contains(r#"accepted under auto in p-1: added rule "temp""#),
+        "{review}"
+    );
+
+    // Even if the prior contract object is damaged/lost, review still notes mode-accepted history.
+    let prior_digest = h
+        .review(&rev2)
+        .proposal
+        .prior_contract_digest
+        .flatten()
+        .unwrap();
+    h.lose(&prior_digest);
+    let lost_prior_review = h.review(&rev2).review.join("\n");
+    assert!(
+        lost_prior_review.contains("accepted under auto"),
+        "{lost_prior_review}"
+    );
+
+    // Policy: rev 1 (user: hidden_count=2) -> rev 2 (skip: hidden_count=0) -> rev 3 (ask: tidy).
+    let h = Calc::new(&[1, 2, 3]);
+    h.policy(1, json!({"hidden_count": 2}));
+    set_mode(&h, DecisionMode::Skip);
+    assert!(
+        propose_policy(&h, 2, json!({"hidden_count": 0}))
+            .decision
+            .is_some()
+    );
+    set_mode(&h, DecisionMode::Ask);
+    let keep_weak = propose_policy(&h, 3, json!({"hidden_count": 0, "x-note": "tidy"}))
+        .proposal
+        .id;
+    let review = h.review(&keep_weak).review.join("\n");
+    assert!(
+        review.contains("accepted under skip") && review.contains("weakened: hidden_count 2 -> 0"),
+        "{review}"
+    );
+    let restored = propose_policy(&h, 3, json!({"hidden_count": 2}))
+        .proposal
+        .id;
+    let restored_review = h.review(&restored).review.join("\n");
+    assert!(
+        !restored_review.contains("accepted under skip"),
+        "{restored_review}"
+    );
+}
+
+#[test]
+fn skip_mode_does_not_orphan_a_rerecord_by_also_accepting_a_removal() {
+    // Case (a): waiting re-record followed by waiting remove-inputs.
+    let h = Calc::new(&[1, 2, 3]);
+    *h.orig_rev.borrow_mut() = "orig-2".into();
+    let rerecord = h.record().pending.remove(0).proposal;
+    let removal = h.propose_removal(&[1]).unwrap();
+    assert_ne!(rerecord, removal);
+    let preview = h
+        .kernel()
+        .would_accept(SetModeRequest {
+            mode: DecisionMode::Skip,
+        })
+        .unwrap()
+        .proposals;
+    assert_eq!(preview, vec![rerecord.clone()]);
+    let accepted: Vec<_> = set_mode(&h, DecisionMode::Skip)
+        .accepted
+        .into_iter()
+        .map(|d| d.proposal)
+        .collect();
+    assert_eq!(accepted, vec![rerecord.clone()]);
+    let pub_rec = h.record();
+    assert_eq!(pub_rec.recorded.len(), 1);
+    assert_eq!(
+        pub_rec.recorded[0].proposal.as_deref(),
+        Some(rerecord.as_str())
+    );
+
+    // Case (b): already user-approved re-record followed by waiting remove-inputs.
+    let h = Calc::new(&[1, 2, 3]);
+    *h.orig_rev.borrow_mut() = "orig-2".into();
+    let rerecord = h.record().pending.remove(0).proposal;
+    h.decide(&rerecord, true).unwrap();
+    let _removal = h.propose_removal(&[1]).unwrap();
+    let preview = h
+        .kernel()
+        .would_accept(SetModeRequest {
+            mode: DecisionMode::Skip,
+        })
+        .unwrap()
+        .proposals;
+    assert!(preview.is_empty(), "{preview:?}");
+    let accepted = set_mode(&h, DecisionMode::Skip).accepted;
+    assert!(accepted.is_empty(), "{accepted:?}");
+    let pub_rec = h.record();
+    assert_eq!(pub_rec.recorded.len(), 1);
+    assert_eq!(
+        pub_rec.recorded[0].proposal.as_deref(),
+        Some(rerecord.as_str())
+    );
+}
+
+#[test]
+fn a_relaxed_setting_hiding_a_missed_must_change_or_new_requirement_is_counted() {
+    // Case (a): must-change where target still matches baseline, hidden by auto messages: false.
+    let mut h = Harness::new();
+    h.original
+        .borrow_mut()
+        .insert("rejected".into(), (-1, "wrong argument".into()));
+    h.set_target("rejected", -1, "wrong argument");
+    h.record();
+    let mut document: Json = serde_json::from_str(&contract(
+        1,
+        json!({"renamed": {
+            "category": "must-change",
+            "selector": {"scenario": multi_id(), "path": "rejected:$.result"},
+            "expected": {"result": {"error": {"kind": "error", "message": "key not found"}}}
+        }}),
+    ))
+    .unwrap();
+    document["compare"]["messages"] = json!(true);
+    let mine = h.propose_contract(&document.to_string()).unwrap();
+    h.approve(&mine);
+    assert!(!h.gate().event.passed);
+
+    h.kernel
+        .set_mode(SetModeRequest {
+            mode: DecisionMode::Auto,
+        })
+        .unwrap();
+    document["revision"] = json!(2);
+    document["compare"]["messages"] = json!(false);
+    h.propose_contract(&document.to_string()).unwrap();
+    let gate = h.gate();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+    assert_eq!(
+        gate.decisions.differences,
+        Some(BTreeMap::from([(AcceptedBy::Auto, 1)]))
+    );
+    let report = report_object(&h, &gate.event);
+    let point = report["arms"][0]["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["point"] == "rejected")
+        .unwrap();
+    assert_eq!(point["outcomes"][0]["status"], "meets-new-expectation");
+    assert_eq!(point["outcomes"][0]["accepted_by"], "auto");
+
+    // Case (b): new-requirement where target misses expected message, hidden by auto messages: false.
+    let mut h = Harness::new();
+    h.record();
+    let req_scenario = Scenario::from_body(json!({
+        "steps": [{"action": "new-req"}],
+        "points": {"check": {"after_step": 0, "components": ["result"]}}
+    }))
+    .unwrap();
+    let req_id = req_scenario.scenario_id.clone();
+    h.extra_target.borrow_mut().insert(
+        (req_id.clone(), "check".into()),
+        Observation::from_json(
+            &json!({"result": {"error": {"kind": "error", "message": "actual msg"}}}),
+        )
+        .unwrap(),
+    );
+    let mut doc = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": crate::UNIT,
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true},
+        "new_requirement_scenarios": [req_scenario.to_json()],
+        "rules": {
+            "req": {
+                "category": "new-requirement",
+                "selector": {"scenario": req_id, "path": "check:$"},
+                "expected": {"result": {"error": {"kind": "error", "message": "expected msg"}}}
+            }
+        }
+    });
+    let p1 = h.propose_contract(&doc.to_string()).unwrap();
+    h.approve(&p1);
+    assert!(!h.gate().event.passed);
+
+    h.kernel
+        .set_mode(SetModeRequest {
+            mode: DecisionMode::Auto,
+        })
+        .unwrap();
+    doc["revision"] = json!(2);
+    doc["compare"]["messages"] = json!(false);
+    h.propose_contract(&doc.to_string()).unwrap();
+    let gate = h.gate();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+    assert_eq!(
+        gate.decisions.differences,
+        Some(BTreeMap::from([(AcceptedBy::Auto, 1)]))
+    );
+    let report = report_object(&h, &gate.event);
+    let point = report["arms"][0]["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["point"] == "check")
+        .unwrap();
+    assert_eq!(point["outcomes"][0]["status"], "meets-requirement");
+    assert_eq!(point["outcomes"][0]["accepted_by"], "auto");
+}
+
+#[test]
+fn a_proposal_for_an_undiscovered_unit_can_still_be_reviewed_and_rejected() {
+    let h = Calc::new(&[1]);
+    h.units.borrow_mut().push("gone".into());
+    h.kernel().discover().unwrap();
+    let contract_id = propose_settings(&h, "gone", false).proposal.id;
+    let policy_id = h
+        .kernel()
+        .propose_policy(ProposePolicyRequest {
+            unit: "gone".into(),
+            policy:
+                json!({"schema": POLICY_SCHEMA, "unit": "gone", "revision": 1, "hidden_count": 0})
+                    .to_string(),
+            reason: "test".into(),
+        })
+        .unwrap()
+        .proposal
+        .id;
+
+    // Rediscovery removes "gone".
+    h.units.borrow_mut().pop();
+    h.kernel().discover().unwrap();
+
+    // Both review (`proposal`) and rejection (`decide(..., approve: false)`) succeed.
+    for id in [contract_id, policy_id] {
+        let reviewed = h.review(&id);
+        assert_eq!(reviewed.proposal.unit, "gone");
+        h.decide(&id, false).unwrap();
+    }
+}
+
+#[test]
+fn policy_review_flags_all_sealed_and_copy_scan_weakenings() {
+    // 1. Dropping sealed.batch_size: 5 to None (best-effort default, 0 required) is weakened.
+    let h = Calc::new(&[1, 2]);
+    h.policy(1, json!({"sealed": {"batch_size": 5}}));
+    let drop_sealed = propose_policy(&h, 2, json!({})).proposal.id;
+    let review = h.review(&drop_sealed).review.join("\n");
+    assert!(review.contains("weakened:"), "{review}");
+
+    // 2. Reducing default sealed (up to 10) to batch_size: 1 is weakened.
+    let h = Calc::new(&[1, 2]);
+    let reduce_sealed = propose_policy(&h, 1, json!({"sealed": {"batch_size": 1}}))
+        .proposal
+        .id;
+    let review = h.review(&reduce_sealed).review.join("\n");
+    assert!(review.contains("weakened:"), "{review}");
+
+    // 3. copy_scan.ignore against tool defaults when prior is None.
+    let h = Calc::new(&[1, 2]);
+    *h.default_policy.borrow_mut() = Some(ata_types::policy::ToolPolicyDefaults {
+        copy_scan: Some(ata_types::policy::ToolCopyScanDefaults {
+            enabled: None,
+            ignore: Some(vec!["vendor/a.rs".into()]),
+        }),
+        ..Default::default()
+    });
+    let same_ignore = propose_policy(&h, 1, json!({"copy_scan": {"ignore": ["vendor/a.rs"]}}))
+        .proposal
+        .id;
+    let review_same = h.review(&same_ignore).review.join("\n");
+    assert!(
+        !review_same.contains("weakened: copy_scan.ignore"),
+        "{review_same}"
+    );
+    let extra_ignore = propose_policy(
+        &h,
+        1,
+        json!({"copy_scan": {"ignore": ["vendor/a.rs", "src/extra.rs"]}}),
+    )
+    .proposal
+    .id;
+    let review_extra = h.review(&extra_ignore).review.join("\n");
+    assert!(
+        review_extra.contains(r#"weakened: copy_scan.ignore added "src/extra.rs""#),
+        "{review_extra}"
+    );
+    assert!(
+        !review_extra.contains(r#"weakened: copy_scan.ignore added "vendor/a.rs""#),
+        "{review_extra}"
+    );
 }
