@@ -14,6 +14,7 @@ use std::{
 };
 
 use ata_host::{
+    folder::slash_path,
     free_space,
     working_copy::{
         self, COARSE_TICK, Difference, Kind, Root, Source, Stamp, Stamps, differing, holds_copies,
@@ -112,6 +113,8 @@ pub(super) struct Copies {
     /// What the readers show of files as they are in the project, as a digest. `None` when the
     /// command failed.
     seen: Mutex<BTreeMap<PathBuf, Option<String>>>,
+    /// Project-relative paths changed by runs, including `--ignore-file` and `--read-with` files.
+    observed_files: Mutex<BTreeSet<String>>,
     free: Mutex<Vec<ProjectCopy>>,
     made: usize,
     /// How long it took to make the first copy.
@@ -175,6 +178,7 @@ impl Copies {
             ignored,
             readers,
             seen: Mutex::default(),
+            observed_files: Mutex::default(),
             free: Mutex::default(),
             made: 1,
             effort: Duration::ZERO,
@@ -244,6 +248,19 @@ impl Copies {
     /// The patterns of readers for which no file was changed.
     pub(super) fn unused_readers(&self) -> Vec<String> {
         self.readers.iter().filter_map(Reader::unused).collect()
+    }
+
+    /// Project-relative paths changed by runs, including files skipped by `--ignore-file` or
+    /// handled by `--read-with`.
+    pub(super) fn observed_files(&self) -> BTreeSet<String> {
+        self.observed_files.lock().expect("no run panics").clone()
+    }
+
+    fn record_observed(&self, path: &Path) {
+        self.observed_files
+            .lock()
+            .expect("no run panics")
+            .insert(slash_path(path));
     }
 
     /// The folder around the project.
@@ -351,10 +368,21 @@ impl ProjectCopy {
     }
 
     /// What the last run changed. That is then put back, or the next run gets a new copy.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn changes(&mut self, copies: &Copies) -> io::Result<FileChanges> {
+        self.changes_with(copies, true)
+    }
+
+    /// What the last run changed; records project-relative changed file paths when
+    /// `record_observed` is true (including `--ignore-file` and `--read-with` matches).
+    pub(super) fn changes_with(
+        &mut self,
+        copies: &Copies,
+        record_observed: bool,
+    ) -> io::Result<FileChanges> {
         self.ready = false;
-        let after = stamps(&self.around, &copies.root.path, copies.started)?;
-        let differing = differing(&self.before, &after);
+        let after_stamps = stamps(&self.around, &copies.root.path, copies.started)?;
+        let differing = differing(&self.before, &after_stamps);
         if differing.is_empty() {
             self.ready = true;
             return Ok(FileChanges::new());
@@ -363,10 +391,33 @@ impl ProjectCopy {
         let mut room = MAX_CAPTURE;
         let mut by_command = BTreeMap::new();
         for (path, before, after) in &differing {
-            let shown = match path.strip_prefix(&copies.name) {
-                Ok(path) => path.to_owned(),
-                Err(_) => Path::new("..").join(path),
+            let inside_project = path.strip_prefix(&copies.name).ok();
+            let shown = match inside_project {
+                Some(path) => path.to_owned(),
+                None => Path::new("..").join(path),
             };
+            let was = before.as_ref().map(|stamp| stamp.kind);
+            let now = after.as_ref().map(|stamp| stamp.kind);
+            let same = || is_unchanged(&self.around, slice::from_ref(&copies.project), path);
+            if record_observed
+                && let Some(rel) = inside_project
+                && !is_ignored(rel)
+            {
+                let has_child = |stamps: &Stamps| {
+                    stamps
+                        .keys()
+                        .any(|other| other != path && other.starts_with(path))
+                };
+                let is_changed_entry = match now {
+                    Some(Kind::File) | Some(Kind::Link) => was != now || !same()?,
+                    Some(Kind::Folder) => was != Some(Kind::Folder) && !has_child(&after_stamps),
+                    Some(Kind::Other) => true,
+                    None => was != Some(Kind::Folder) || !has_child(&self.before),
+                };
+                if is_changed_entry {
+                    copies.record_observed(rel);
+                }
+            }
             if copies.ignores(&shown) {
                 continue;
             }
@@ -382,10 +433,8 @@ impl ProjectCopy {
                 continue;
             }
             let reader = copies.reader_for(&shown);
-            let was = before.as_ref().map(|stamp| stamp.kind);
             let there = self.around.join(path);
-            let same = || is_unchanged(&self.around, slice::from_ref(&copies.project), path);
-            let change = match after.as_ref().map(|stamp| stamp.kind) {
+            let change = match now {
                 None => FileChange::Removed,
                 Some(Kind::Folder) if was == Some(Kind::Folder) => continue,
                 Some(Kind::Folder) => FileChange::Folder,
@@ -846,5 +895,31 @@ mod tests {
         drop(copies);
         assert!(!root.exists());
         fs::set_permissions(project.join("data/deep"), Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn observed_files_records_ignored_files_without_builtin_ignores_or_parent_dirs() {
+        let (_around, project) = project();
+        let copies =
+            Copies::new(&project, &["logs".into(), "skip.log".into()], Vec::new()).unwrap();
+        copies.lend(|copy| {
+            let at = |path: &str| copy.folder.join(path);
+            fs::create_dir_all(at("logs/sub")).unwrap();
+            fs::write(at("logs/sub/run.log"), "1").unwrap();
+            fs::write(at("skip.log"), "2").unwrap();
+            fs::write(at("counted.txt"), "3").unwrap();
+            fs::create_dir(at("__pycache__")).unwrap();
+            fs::write(at("__pycache__/a.pyc"), "4").unwrap();
+            fs::write(at("../outside.txt"), "5").unwrap();
+            let changes = copy.changes(&copies).unwrap();
+            assert!(!changes.contains_key(Path::new("skip.log")));
+            assert!(!changes.contains_key(Path::new("logs/sub/run.log")));
+            assert!(changes.contains_key(Path::new("counted.txt")));
+        });
+        let expected: BTreeSet<String> = ["counted.txt", "logs/sub/run.log", "skip.log"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(copies.observed_files(), expected);
     }
 }

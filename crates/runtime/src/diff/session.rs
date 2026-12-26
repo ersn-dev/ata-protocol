@@ -136,12 +136,12 @@ impl Runtime {
 
         // The first reader for a file counts.
         let mut readers = request.readers;
-        readers.extend(saved.readers);
+        readers.extend(saved.readers.iter().cloned());
         let mut ignore_files = request.ignore_files;
-        ignore_files.extend(saved.ignore_files.into_iter().map(PathBuf::from));
+        ignore_files.extend(saved.ignore_files.iter().map(PathBuf::from));
         let mut report = diff(DiffRequest {
-            old: saved.old,
-            new: saved.new,
+            old: saved.old.clone(),
+            new: saved.new.clone(),
             directory: self.root.clone(),
             inputs,
             timeout: request
@@ -156,6 +156,21 @@ impl Runtime {
         })?;
         report.part = Some(part.clone());
         report.skipped = skipped;
+        if let Some((proposal, new_files)) =
+            self.sync_diff_proposals(part, &saved, &report.observed_files)?
+        {
+            let id = proposal.proposal.clone();
+            let noun = if new_files.len() == 1 {
+                "New path"
+            } else {
+                "New paths"
+            };
+            report.remarks.push(format!(
+                "{noun} matching saved options: {}. Opened proposal {id}; the final check still counts those bytes until you accept it (ata show proposal {id} && ata decide {id} --approve).",
+                new_files.join(", ")
+            ));
+            report.proposals.push(proposal);
+        }
         if is_rebuilt {
             report.remarks.push(NOT_SAVED.into());
         }

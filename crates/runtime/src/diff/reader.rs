@@ -26,7 +26,7 @@ const MOST: usize = 64 << 20;
 const BESIDE_DATABASE: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// The database that the file at `path` belongs to, if its name is that of such a file.
-pub(super) fn database_of(path: &Path) -> Option<PathBuf> {
+pub(crate) fn database_of(path: &Path) -> Option<PathBuf> {
     let path = path.to_str()?;
     let database = BESIDE_DATABASE
         .iter()

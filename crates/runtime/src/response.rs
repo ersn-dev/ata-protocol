@@ -21,8 +21,23 @@ use serde_json::{Value, json};
 use crate::{
     add::AddReport,
     diff::{Content, DiffReport, End, FileChange, ProgramOutput, text_or_bytes},
+    proposals::OptionProposal,
     start::{AgentsLine, StartReport},
 };
+
+fn option_proposals(proposals: &[OptionProposal]) -> Vec<Value> {
+    proposals
+        .iter()
+        .map(|entry| {
+            json!({
+                "unit": entry.unit,
+                "proposal": entry.proposal,
+                "paths": entry.paths,
+                "opened": entry.opened,
+            })
+        })
+        .collect()
+}
 
 /// Encode the comparison of two programs. Not part of `api.schema.json`: the form may change.
 pub fn diff(report: &DiffReport) -> Value {
@@ -133,6 +148,9 @@ pub fn diff(report: &DiffReport) -> Value {
     if let Some(count) = report.stderr_ignored {
         value["stderr_ignored"] = json!(count);
     }
+    if !report.proposals.is_empty() {
+        value["proposals"] = json!(option_proposals(&report.proposals));
+    }
     value
 }
 
@@ -175,6 +193,7 @@ pub fn start(report: &StartReport) -> Value {
             "read_with": saved.readers,
             "ignore_stderr": saved.ignore_stderr,
         })),
+        "proposals": option_proposals(&report.proposals),
         "agents_line": match &report.agents_line {
             AgentsLine::Added => json!("added"),
             AgentsLine::Present => json!("present"),

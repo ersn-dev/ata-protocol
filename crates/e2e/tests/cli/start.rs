@@ -120,6 +120,28 @@ impl Project {
         let status = self.ata(&["status"], 0);
         status["units"][0]["status"].as_str().unwrap().to_owned()
     }
+
+    pub(super) fn decide(&self, proposal: &str, approve: bool) {
+        let config = RuntimeConfig {
+            authority_dir: Some(self.config.path().join("authority")),
+            ..RuntimeConfig::default()
+        };
+        let mut runtime = ata_runtime::open(self.folder.path().into(), config).unwrap();
+        let reviewed = runtime
+            .api()
+            .proposal(ProposalRequest {
+                proposal: proposal.to_owned(),
+            })
+            .unwrap();
+        runtime
+            .api()
+            .decide(DecideRequest {
+                proposal: proposal.to_owned(),
+                proposal_digest: reviewed.proposal_digest,
+                approve,
+            })
+            .unwrap();
+    }
 }
 
 pub(super) const START: [&str; 9] = [
@@ -642,7 +664,7 @@ fn the_answer_for_a_person_shows_the_way_on() {
     for part in [
         "  old program: src\n  new program: port\n  both get: data\n",
         "Recorded 3 inputs for main\n",
-        "Kept for ata diff: --ignore-stderr. The final check",
+        "Kept for ata diff: --ignore-stderr. The final check still counts these bytes until you accept proposal p-1",
         "on the recorded inputs: ata diff\n",
         "ata add FILE",
         "{\"vary\": \"2.5\"}",
@@ -650,4 +672,116 @@ fn the_answer_for_a_person_shows_the_way_on() {
     ] {
         assert!(shown.contains(part), "{part}\n{shown}");
     }
+}
+
+#[test]
+fn undecided_ignore_file_lets_first_start_record_and_gate_passes_after_approval() {
+    let project = Project::new();
+    let changing = |body: &str| {
+        format!("import time\nopen('changing.log', 'w').write(str(time.time_ns()))\n{body}")
+    };
+    project.write("src/old.py", &changing(OLD));
+    project.write("port/new.py", &changing(RIGHT));
+
+    let answer = project.start(&["--ignore-file", "changing.log", "--no-seal"], 0);
+    assert_eq!(
+        answer["recording"]["recorded"][0]["unit"], "main",
+        "{answer}"
+    );
+    let proposals = answer["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1, "{answer}");
+    let proposal_id = proposals[0]["proposal"].as_str().unwrap();
+    assert_eq!(proposals[0]["opened"], true, "{answer}");
+    assert_eq!(
+        proposals[0]["paths"],
+        json!(["end:$.changed_files{\"changing.log\"}"]),
+        "{answer}"
+    );
+
+    // Before approval, the final check still counts changing.log and fails.
+    let failed = project.ata(&["gate"], 1);
+    assert_eq!(failed["units"][0]["event"]["passed"], false, "{failed}");
+
+    // After approval, the final check passes.
+    project.decide(proposal_id, true);
+    let passed = project.ata(&["gate"], 0);
+    assert_eq!(passed["units"][0]["event"]["passed"], true, "{passed}");
+
+    // Repeating ata start after approval opens no new proposal.
+    let after = project.ata(&["start"], 0);
+    assert_eq!(after["proposals"], json!([]), "{after}");
+}
+
+#[test]
+fn combined_diff_options_open_one_proposal_and_repeat_start_does_not_duplicate() {
+    let project = Project::new();
+    let with_files = |body: &str| {
+        format!(
+            "{body}open('run.log', 'w').write('a')\nopen('data.json', 'w').write('{{\"a\":1}}')\n"
+        )
+    };
+    project.write("src/old.py", &with_files(OLD));
+    project.write("port/new.py", &with_files(RIGHT));
+
+    let options = [
+        "--ignore-stderr",
+        "--ignore-file",
+        "run.log",
+        "--read-with",
+        "data.json=python3 -m json.tool {}",
+        "--no-seal",
+    ];
+    let first = project.start(&options, 0);
+    let proposals = first["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1, "{first}");
+    let id = proposals[0]["proposal"].as_str().unwrap();
+    assert_eq!(proposals[0]["opened"], true);
+    assert_eq!(
+        proposals[0]["paths"],
+        json!([
+            "end:$.changed_files{\"data.json\"}",
+            "end:$.changed_files{\"run.log\"}",
+            "end:$.stderr",
+        ]),
+        "{first}"
+    );
+
+    // Repeating ata start (with or without the same options) does not open a second proposal.
+    let repeat_same = project.start(&options, 0);
+    assert_eq!(repeat_same["proposals"][0]["proposal"], id, "{repeat_same}");
+    assert_eq!(
+        repeat_same["proposals"][0]["opened"], false,
+        "{repeat_same}"
+    );
+    let repeat_bare = project.ata(&["start"], 0);
+    assert_eq!(repeat_bare["proposals"][0]["proposal"], id, "{repeat_bare}");
+    assert_eq!(
+        repeat_bare["proposals"][0]["opened"], false,
+        "{repeat_bare}"
+    );
+    // Confirm no p-2 was created.
+    let err = project.ata(&["show", "proposal", "p-2"], 2);
+    assert_eq!(err["code"], "unknown_proposal", "{err}");
+}
+
+#[test]
+fn repeated_start_with_only_diff_options_saves_and_opens_proposal() {
+    let project = Project::new();
+    let first = project.start(&["--no-seal"], 0);
+    assert_eq!(first["proposals"], json!([]), "{first}");
+
+    let second = project.ata(
+        &["start", "--ignore-stderr", "--ignore-file", "debug.log"],
+        0,
+    );
+    let proposals = second["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1, "{second}");
+    assert_eq!(proposals[0]["opened"], true);
+    assert_eq!(
+        proposals[0]["paths"],
+        json!(["end:$.changed_files{\"debug.log\"}", "end:$.stderr",]),
+        "{second}"
+    );
+    assert_eq!(second["diff"]["ignore_stderr"], true);
+    assert_eq!(second["diff"]["ignore_files"], json!(["debug.log"]));
 }

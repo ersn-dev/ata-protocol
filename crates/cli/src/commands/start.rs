@@ -210,11 +210,28 @@ pub(crate) fn show(
         options.extend(readers.map(|reader| format!("--read-with \"{reader}\"")));
         options.extend(saved.ignore_stderr.then(|| "--ignore-stderr".to_owned()));
         if !options.is_empty() {
-            writeln!(
-                out,
-                "Kept for ata diff: {}. The final check does not know them and still counts these differences.",
-                options.join(", ")
-            )?;
+            if let Some(first) = report.proposals.first() {
+                let ids: Vec<&str> = report
+                    .proposals
+                    .iter()
+                    .map(|entry| entry.proposal.as_str())
+                    .collect();
+                let noun = if ids.len() == 1 {
+                    "proposal"
+                } else {
+                    "proposals"
+                };
+                writeln!(
+                    out,
+                    "Kept for ata diff: {}. The final check still counts these bytes until you accept {noun} {} (ata show proposal {} && ata decide {} --approve).",
+                    options.join(", "),
+                    ids.join(", "),
+                    first.proposal,
+                    first.proposal,
+                )?;
+            } else {
+                writeln!(out, "Kept for ata diff: {}.", options.join(", "))?;
+            }
         }
     }
     match &report.agents_line {

@@ -36,6 +36,7 @@ use crate::{
     InitOptions, RecordOptions, RecordRun, Runtime, RuntimeConfig, SourceDefaults, ToolSource,
     diff::{ProgramInput, check_reader, describe, inside, invalid},
     open::{open, project_root, resolve_manifest_path, store_for},
+    proposals::{ExclusionOptions, OptionProposal},
     side_error, tool_session,
     work::{Marks, SavedDiff},
     workspace::{private_directory, resolve},
@@ -126,6 +127,8 @@ pub struct StartReport {
     pub status: StatusResponse,
     /// The commands and options that `ata diff` keeps, when there are some.
     pub saved: Option<SavedDiff>,
+    /// Contract proposals opened or waiting for the saved `ata diff` options.
+    pub proposals: Vec<OptionProposal>,
     /// What needs attention, in whole sentences.
     pub warnings: Vec<String>,
     /// What became of the line in `AGENTS.md`.
@@ -212,6 +215,7 @@ pub fn start(
     let inputs = Inputs::new(request.inputs)?;
     let created = session.is_none();
     let mut warnings = Vec::new();
+    let mut trial_files = BTreeSet::new();
     let mut commands = None;
     // Read before anything runs, so that a damaged file stops first.
     let saved = match created {
@@ -223,8 +227,9 @@ pub fn start(
             return Err(nothing_set_up());
         }
         (None, StartFrom::Commands(given)) => {
-            let (runtime, found) = set_up(&root, &given, &inputs, config)?;
+            let (runtime, found, files) = set_up(&root, &given, &inputs, config)?;
             warnings = found;
+            trial_files = files;
             commands = Some(given);
             runtime
         }
@@ -250,14 +255,52 @@ pub fn start(
     if !inputs.scenarios.is_empty() && !is_generated {
         return Err(plain_inputs_refused());
     }
+    let explicit_ignore_files = options.ignore_files.clone();
+    let explicit_readers = options.readers.clone();
+    let explicit = ExclusionOptions {
+        ignore_files: &explicit_ignore_files,
+        readers: &explicit_readers,
+        ignore_stderr: options.ignore_stderr,
+    };
     let mut saved = options.added_to(saved, commands.as_ref(), &inputs, is_generated)?;
 
-    let run = if request.again {
+    let (run, proposals) = if request.again {
         runtime.discover()?;
+        let all_units = runtime.kernel.status(StatusRequest { unit: None })?.units;
+        let target_units: Vec<String> = all_units
+            .iter()
+            .filter(|entry| {
+                entry.status != UnitStatus::NotSupported
+                    && request
+                        .part
+                        .as_deref()
+                        .is_none_or(|part| entry.unit == part)
+            })
+            .map(|entry| entry.unit.clone())
+            .collect();
+        let before = runtime.sync_option_proposals(
+            &target_units,
+            saved.as_ref(),
+            &explicit,
+            &trial_files,
+        )?;
         let units = request.part.map(|part| vec![part]);
-        runtime.record_with_options(RecordRequest { units }, request.record)?
+        let run = runtime.record_with_options(RecordRequest { units }, request.record)?;
+        let after = runtime.sync_option_proposals(
+            &target_units,
+            saved.as_ref(),
+            &explicit,
+            &trial_files,
+        )?;
+        (run, merge_proposals(before, after))
     } else {
-        runtime.go_on(&inputs, request.record)?
+        runtime.go_on(
+            &inputs,
+            request.record,
+            saved.as_ref(),
+            &explicit,
+            &trial_files,
+        )?
     };
     if let Some(saved) = saved.as_mut().filter(|saved| !saved.marks.is_empty()) {
         let unit = UNIT.to_owned();
@@ -310,6 +353,7 @@ pub fn start(
         },
         status,
         saved,
+        proposals,
         warnings,
         agents_line: add_agents_line(&root),
         next,
@@ -333,7 +377,7 @@ fn set_up(
     commands: &Commands,
     inputs: &Inputs,
     config: RuntimeConfig,
-) -> Result<(Runtime, Vec<String>), ApiError> {
+) -> Result<(Runtime, Vec<String>, BTreeSet<String>), ApiError> {
     let plan = Plan::new(root, commands)?;
     let unset = plan
         .pass_env
@@ -360,7 +404,7 @@ fn set_up(
     let draft = Draft(private_directory(&env::temp_dir(), "ata-start-")?);
     Written::write(&draft.0, &files)?.keep();
     let manifest = draft.0.join(MANIFEST);
-    let warnings = trial::run(root, &workspace, manifest, &plan, inputs)?;
+    let (warnings, observed_files) = trial::run(root, &workspace, manifest, &plan, inputs)?;
     drop(draft);
 
     let written = Written::write(root, &missing)?;
@@ -373,7 +417,7 @@ fn set_up(
     };
     let runtime = Runtime::init(root.to_owned(), options, config)?;
     written.keep();
-    Ok((runtime, warnings))
+    Ok((runtime, warnings, observed_files))
 }
 
 /// Which of `files` are missing in the project. Refuses files there that hold something else:
@@ -764,8 +808,16 @@ impl Runtime {
     }
 
     /// Record what is not recorded yet: the given inputs, or units that an interrupted start
-    /// left. Runs nothing when there is nothing to record.
-    fn go_on(&mut self, inputs: &Inputs, options: RecordOptions) -> Result<RecordRun, ApiError> {
+    /// left. Opens `set-contract` proposals for saved options before recording so undecided
+    /// exclusions let unstable ignored files record, and checks again after recording.
+    fn go_on(
+        &mut self,
+        inputs: &Inputs,
+        options: RecordOptions,
+        saved: Option<&SavedDiff>,
+        explicit: &ExclusionOptions<'_>,
+        trial_files: &BTreeSet<String>,
+    ) -> Result<(RecordRun, Vec<OptionProposal>), ApiError> {
         let all = || StatusRequest { unit: None };
         let mut units = self.kernel.status(all())?.units;
         let mut run = RecordRun {
@@ -787,6 +839,12 @@ impl Runtime {
                 self.require_same_original(entry)?;
             }
         }
+        let supported: Vec<String> = units
+            .iter()
+            .filter(|entry| entry.status != UnitStatus::NotSupported)
+            .map(|entry| entry.unit.clone())
+            .collect();
+        let before = self.sync_option_proposals(&supported, saved, explicit, trial_files)?;
         let new: Vec<_> = units
             .into_iter()
             .filter(|entry| entry.status == UnitStatus::Discovered)
@@ -799,34 +857,58 @@ impl Runtime {
                 run.response = recorded.response;
                 run.seals = recorded.seals;
             }
-            return Ok(run);
+        } else {
+            let request = AddInputsRequest {
+                units: vec![UnitInputs {
+                    unit: UNIT.into(),
+                    scenarios: inputs.scenarios.clone(),
+                }],
+            };
+            let response = self.kernel.add_inputs(request);
+            let response = response.map_err(|err| inputs.explained(err))?;
+            for entry in response.units {
+                if entry.added == 0 {
+                    run.response.unchanged.push(entry.unit);
+                    continue;
+                }
+                // As for a first recording from a pool.
+                if options.seal_count > 0 && new.contains(&entry.unit) {
+                    let sealed =
+                        self.seal_unit(&entry.unit, options.seal_count, options.seal_budget);
+                    run.seals.push((entry.unit.clone(), sealed));
+                }
+                run.response.recorded.push(RecordedUnit {
+                    unit: entry.unit,
+                    baseline_digest: entry.baseline_digest,
+                    added: Some(entry.added),
+                    proposal: None,
+                });
+            }
         }
-        let request = AddInputsRequest {
-            units: vec![UnitInputs {
-                unit: UNIT.into(),
-                scenarios: inputs.scenarios.clone(),
-            }],
+        let after = self.sync_option_proposals(&supported, saved, explicit, trial_files)?;
+        Ok((run, merge_proposals(before, after)))
+    }
+
+    fn sync_option_proposals(
+        &mut self,
+        units: &[String],
+        saved: Option<&SavedDiff>,
+        explicit: &ExclusionOptions<'_>,
+        trial_files: &BTreeSet<String>,
+    ) -> Result<Vec<OptionProposal>, ApiError> {
+        let Some(saved) = saved else {
+            return Ok(Vec::new());
         };
-        let response = self.kernel.add_inputs(request);
-        let response = response.map_err(|err| inputs.explained(err))?;
-        for entry in response.units {
-            if entry.added == 0 {
-                run.response.unchanged.push(entry.unit);
-                continue;
-            }
-            // As for a first recording from a pool.
-            if options.seal_count > 0 && new.contains(&entry.unit) {
-                let sealed = self.seal_unit(&entry.unit, options.seal_count, options.seal_budget);
-                run.seals.push((entry.unit.clone(), sealed));
-            }
-            run.response.recorded.push(RecordedUnit {
-                unit: entry.unit,
-                baseline_digest: entry.baseline_digest,
-                added: Some(entry.added),
-                proposal: None,
-            });
+        if !saved.ignore_stderr && saved.ignore_files.is_empty() && saved.readers.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(run)
+        let mut proposals = Vec::new();
+        for unit in units {
+            if let Some(proposal) = self.sync_start_proposals(unit, saved, explicit, trial_files)? {
+                proposals.push(proposal);
+            }
+        }
+        Ok(proposals)
     }
 
     pub(crate) fn require_same_original(&mut self, entry: &StatusEntry) -> Result<(), ApiError> {
@@ -910,6 +992,26 @@ impl Runtime {
             )
         })
     }
+}
+
+/// Combine proposals synced before and after recording so an `opened: true` from before
+/// recording stays `true` when the post-recording check finds the same proposal still covers all
+/// paths.
+fn merge_proposals(before: Vec<OptionProposal>, after: Vec<OptionProposal>) -> Vec<OptionProposal> {
+    let opened_before: BTreeSet<(String, String)> = before
+        .into_iter()
+        .filter(|entry| entry.opened)
+        .map(|entry| (entry.unit, entry.proposal))
+        .collect();
+    after
+        .into_iter()
+        .map(|mut entry| {
+            if opened_before.contains(&(entry.unit.clone(), entry.proposal.clone())) {
+                entry.opened = true;
+            }
+            entry
+        })
+        .collect()
 }
 
 /// Add [`AGENTS_LINE`] as the last line of `AGENTS.md` unless it is there. A failure is part of

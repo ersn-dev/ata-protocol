@@ -156,8 +156,9 @@ missing, the answer names it, and nothing is set up.
   {\"args\": [\"round\", {\"vary\": \"2.5\"}]}
 vary marks a value that ata diff may change; ata diff --help explains it.
 
---ignore-file, --read-with and --ignore-stderr are kept for ata diff and mean the
-same as there. The final check still counts these differences.
+--ignore-file, --read-with and --ignore-stderr apply to ata diff at once and open
+a contract proposal for the final check; the final check still counts those bytes
+until you accept the proposal.
 
 One folder holds one migration. When the old program or a shared file changes,
 restore it, or run ata start --again: it records the old program again and asks

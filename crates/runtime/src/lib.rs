@@ -8,6 +8,7 @@
 //! - `context`: agent context envelope construction and tool-contribution merging.
 //! - `add`: `ata add`, which records more inputs or saves a generator of inputs for `ata diff`.
 //! - `diff`: `ata diff`, comparing two programs on given or on recorded inputs.
+//! - `proposals`: contract proposals for saved `ata diff` options (`--ignore-file`, `--read-with`, `--ignore-stderr`).
 //! - `start`: `ata start`, which connects two programs or a manifest and records the original.
 //! - `work`: working files in `.ata/work`, which are notes and no evidence.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
@@ -63,6 +64,7 @@ pub mod add;
 pub mod context;
 pub mod diff;
 mod open;
+pub mod proposals;
 pub mod response;
 mod seal;
 mod snapshot;

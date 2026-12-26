@@ -641,3 +641,89 @@ fn inputs_can_come_from_stdin() {
     let shown = String::from_utf8(output.stdout).unwrap();
     assert_eq!(shown, "Recorded 1 new input for main\nNext: ata diff\n");
 }
+
+#[test]
+fn diff_opens_proposal_when_saved_folder_or_pattern_sees_a_new_path() {
+    let project = Project::new();
+    fs::create_dir(project.path("logs")).unwrap();
+    let base_old = project.read("src/old.py");
+    let old = format!(
+        "import os\nos.makedirs('logs', exist_ok=True)\nopen('logs/first.log', 'w').write('a')\nopen('first.json', 'w').write('{{\"a\":1}}')\n{base_old}"
+    );
+    let new_initial = format!(
+        "from pathlib import Path\nPath('logs').mkdir(exist_ok=True)\nPath('logs/first.log').write_text('a')\nPath('first.json').write_text('{{\"a\":1}}')\n{RIGHT}"
+    );
+    project.write("src/old.py", &old);
+    project.write("port/new.py", &new_initial);
+
+    let start = project.start(
+        &[
+            "--ignore-file",
+            "logs",
+            "--read-with",
+            "*.json=python3 -m json.tool {}",
+            "--no-seal",
+        ],
+        0,
+    );
+    let initial = &start["proposals"][0];
+    let p1 = initial["proposal"].as_str().unwrap();
+    assert_eq!(initial["opened"], true, "{start}");
+    assert_eq!(
+        initial["paths"],
+        json!([
+            "end:$.changed_files{\"first.json\"}",
+            "end:$.changed_files{\"logs/first.log\"}",
+        ]),
+        "{start}"
+    );
+    project.decide(p1, true);
+
+    // Before any new file appears, ata diff opens no proposal.
+    let clean = project.ata(&["diff", "--extra", "0"], 0);
+    assert!(clean.get("proposals").is_none(), "{clean}");
+
+    // CLI-only --ignore-file on ata diff is NOT saved and opens no proposal.
+    let new_with_extra = format!(
+        "{new_initial}open('logs/second.log', 'w').write('b')\nopen('second.json', 'w').write('{{ \"b\":2}}')\nopen('cli_only.log', 'w').write('c')\n"
+    );
+    project.write("port/new.py", &new_with_extra);
+    let after = project.ata(
+        &["diff", "--extra", "0", "--ignore-file", "cli_only.log"],
+        1,
+    );
+    let proposals = after["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1, "{after}");
+    let p2 = proposals[0]["proposal"].as_str().unwrap();
+    assert_ne!(p2, p1);
+    assert_eq!(proposals[0]["opened"], true, "{after}");
+    assert_eq!(
+        proposals[0]["paths"],
+        json!([
+            "end:$.changed_files{\"logs/second.log\"}",
+            "end:$.changed_files{\"second.json\"}",
+        ]),
+        "{after}"
+    );
+    let notes = after["notes"].to_string();
+    assert!(notes.contains("logs/second.log"), "{notes}");
+    assert!(notes.contains("second.json"), "{notes}");
+    assert!(!notes.contains("cli_only.log"), "{notes}");
+    assert!(notes.contains(p2), "{notes}");
+
+    // Running ata diff again does not open a duplicate proposal.
+    let again = project.ata(
+        &["diff", "--extra", "0", "--ignore-file", "cli_only.log"],
+        1,
+    );
+    assert!(again.get("proposals").is_none(), "{again}");
+
+    // Approving p2 preserves p1's rules (rev 2) and excludes the newly seen files too.
+    project.decide(p2, true);
+    project.write(
+        "port/new.py",
+        &format!("{new_initial}open('logs/second.log', 'w').write('b')\nopen('second.json', 'w').write('{{ \"b\":2}}')\n"),
+    );
+    let gate = project.ata(&["gate"], 0);
+    assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
+}
