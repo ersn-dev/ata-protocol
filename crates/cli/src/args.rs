@@ -40,7 +40,7 @@ Verification:
 Review & Trust:
   propose        Propose a migration contract or gate policy for review
   remove-inputs  Propose to remove recorded inputs from a unit
-  decide         Interactively approve or reject a proposal
+  decide         Approve or reject proposals, or set the decision mode
   recover        Interactively authorize a new trusted history suffix
   snapshot       Replace the session's pinned tool snapshot
 
@@ -206,6 +206,21 @@ Input: one JSON scenario body per line, no `scenario_id`, in the format that
 run on the original, twice each. Earlier results stay as they are. Adding
 inputs makes no sealed scenarios; `ata seal UNIT` makes them.";
 
+pub(crate) const DECIDE_HELP: &str = "\
+No proposal stops the work: the user can decide them all at the end.
+`ata decide` shows each waiting one with its review; approve, reject or leave it.
+
+Decision modes, set per project:
+  ask    every proposal waits for you (default)
+  auto   contract proposals take effect without you
+  skip   every proposal takes effect without you, removed inputs, gate policies
+         and new recordings too
+
+Every report says what was accepted without you. `skip` is weaker than the
+others: recorded results and the gate policy can change without you. All of this
+needs an interactive terminal, but a process of the same user can imitate one,
+so ATA cannot tell it from you; each change of mode is listed in the reports.";
+
 #[derive(Parser)]
 #[command(
     name = "ata",
@@ -232,6 +247,13 @@ pub(crate) struct Args {
 pub(crate) enum GateEnvArg {
     Local,
     Separate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ModeArg {
+    Ask,
+    Auto,
+    Skip,
 }
 
 #[derive(Subcommand)]
@@ -297,7 +319,7 @@ pub(crate) enum Command {
         #[arg(long, value_name = "FILE")]
         inputs: PathBuf,
     },
-    /// Propose to remove recorded inputs from a unit. They count until the user approves.
+    /// Propose to remove recorded inputs from a unit. They count until the proposal is approved.
     RemoveInputs {
         unit: String,
         #[arg(required = true, value_name = "SCENARIO_ID")]
@@ -367,14 +389,20 @@ pub(crate) enum Command {
         #[arg(long)]
         reason: String,
     },
-    /// Interactively approve or reject a proposal.
-    #[command(group(ArgGroup::new("decision").required(true).args(["approve", "reject"])))]
+    /// Interactively decide proposals, or set who decides them.
+    #[command(after_long_help = DECIDE_HELP)]
+    #[command(group(ArgGroup::new("decision").args(["approve", "reject"])))]
     Decide {
-        proposal: String,
-        #[arg(long)]
+        /// Without it, all waiting proposals are shown one after another.
+        #[arg(requires = "decision")]
+        proposal: Option<String>,
+        #[arg(long, requires = "proposal")]
         approve: bool,
-        #[arg(long)]
+        #[arg(long, requires = "proposal")]
         reject: bool,
+        /// Set which proposals take effect without you.
+        #[arg(long, value_enum, conflicts_with_all = ["proposal", "approve", "reject"])]
+        mode: Option<ModeArg>,
     },
     /// Interactively authorize a new trusted history suffix after authority was lost.
     Recover,

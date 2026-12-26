@@ -245,7 +245,7 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
     assert!(
         changed_text.contains(
             "Next: restore the original, then run ata record inc again; if the change is wanted, \
-             run ata show proposal p-1 && ata decide p-1 --approve"
+             go on with other work: at the end the user can decide proposal p-1 with ata decide"
         ),
         "{changed_text}"
     );

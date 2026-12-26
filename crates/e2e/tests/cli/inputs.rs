@@ -11,7 +11,8 @@ use std::{
 use ata_runtime::{Runtime, RuntimeConfig};
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::{
-    api::{DecideRequest, ProposalRequest},
+    api::{DecideRequest, ProposalRequest, SetModeRequest},
+    decisions::DecisionMode,
     json::{
         canonical_json, parse_strict,
         serde_json::{Value, json},
@@ -121,9 +122,9 @@ impl Fixture {
             .collect()
     }
 
-    /// Approve a proposal on the user channel.
-    fn approve(&self, proposal: &str) {
-        let mut runtime: Runtime = ata_runtime::open(
+    /// The user channel of the project, as an interactive command opens it.
+    fn user(&self) -> Runtime {
+        ata_runtime::open(
             self.project.path().to_path_buf(),
             RuntimeConfig {
                 tool_roots: vec![self.config.path().to_path_buf()],
@@ -133,7 +134,12 @@ impl Fixture {
                 separate: false,
             },
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    /// Approve a proposal on the user channel.
+    fn approve(&self, proposal: &str) {
+        let mut runtime = self.user();
         let reviewed = runtime
             .api()
             .proposal(ProposalRequest {
@@ -340,4 +346,109 @@ fn an_input_with_unstable_output_is_refused_by_name() {
     // All or nothing: the stable input of the same request is not published either.
     assert_eq!(fixture.baseline_digest(), digest);
     assert_eq!(fixture.baseline_ids(), [id(1)]);
+}
+
+/// Allows any result of `inc`.
+fn propose_any_result(fixture: &Fixture) -> String {
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "inc",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true},
+        "rules": {"any-result": {
+            "category": "may-differ",
+            "selector": {"path": "after-call:$.result.ok"},
+        }},
+    });
+    fs::write(
+        fixture.project.path().join("contract.json"),
+        contract.to_string(),
+    )
+    .unwrap();
+    let args = ["propose", "inc", "--contract", "contract.json"];
+    let reply = fixture.json(&[&args[..], &["--reason", "new numbers"]].concat(), 0);
+    reply["proposal"]["id"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_migration_with_an_undecided_contract_reaches_a_report_without_any_decision() {
+    let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &[]);
+    fixture.record();
+    fixture.write_target(WRONG_FOR_TWO);
+    let proposal = propose_any_result(&fixture);
+
+    // The stricter rule still counts, and the report says what waits.
+    let report = fixture.json(&["gate", "inc"], 1);
+    assert_eq!(report["event"]["passed"], false, "{report}");
+    assert_eq!(report["decisions"]["mode"], "ask", "{report}");
+    assert_eq!(report["decisions"]["accepted"], json!([]), "{report}");
+    assert_eq!(
+        report["decisions"]["undecided"][0]["proposal"],
+        proposal.as_str(),
+        "{report}"
+    );
+
+    let text = String::from_utf8(fixture.run(&["gate", "inc"], 1).stdout).unwrap();
+    let waiting = text.find(&proposal).expect(&text);
+    assert!(waiting < text.find("Failed.").expect(&text), "{text}");
+    fixture.write_target(INC_PROGRAM);
+    fixture.gate(true);
+}
+
+#[test]
+fn what_a_mode_accepted_is_named_before_the_verdict() {
+    let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &[]);
+    fixture.record();
+    fixture.write_target(WRONG_FOR_TWO);
+    fixture
+        .user()
+        .api()
+        .set_mode(SetModeRequest {
+            mode: DecisionMode::Auto,
+        })
+        .unwrap();
+    let proposal = propose_any_result(&fixture);
+
+    for (command, verdict) in [
+        (
+            "gate",
+            "1 difference was accepted by the agent's decision (mode auto).",
+        ),
+        ("status", "1 proposal took effect without the user."),
+    ] {
+        let text = String::from_utf8(fixture.run(&[command, "inc"], 0).stdout).unwrap();
+        let mode = text.find("decision mode: auto").expect(&text);
+        let accepted = text.find(&format!("{proposal} set-contract under auto"));
+        let accepted = accepted.expect(&text);
+        let verdict = text.find(verdict).expect(&text);
+        assert!(mode < accepted && accepted < verdict, "{text}");
+    }
+}
+
+#[test]
+fn decide_refuses_without_a_terminal_and_records_nothing() {
+    let fixture = Fixture::new(INC_PROGRAM, &[1], &[]);
+    fixture.record();
+    let proposal = propose_any_result(&fixture);
+    for args in [
+        &["decide"][..],
+        &["decide", "--mode", "skip"],
+        &["decide", &proposal, "--approve"],
+    ] {
+        let mut child = fixture
+            .command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // What a script would type does not count.
+        let _ = child.stdin.take().unwrap().write_all(b"skip\napprove\n");
+        let output = check_exit(child.wait_with_output().unwrap(), args, 2);
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(message.contains("terminal"), "{message}");
+    }
+    let status = fixture.status();
+    assert_eq!(status["decisions"]["mode"], "ask", "{status}");
+    assert_eq!(status["decisions"]["accepted"], json!([]), "{status}");
 }

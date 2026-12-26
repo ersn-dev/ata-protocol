@@ -76,6 +76,12 @@ These are gaps in the reference runtime, not changes to the accepted standard.
   Revealed and sealed inputs and the hidden partition stay as they are. Removing an input
   (`ata remove-inputs`, `ata_propose_removal`) or replacing recorded results needs
   `ata decide`, and no other work waits for it. Additions make no sealed inputs.
+- Decision modes ([ADR-034](decisions.md#adr-034)): no proposal stops the work, and
+  `ata decide` walks through the waiting ones. The user may set `ask` (default), `auto` (contract
+  proposals take effect at once) or `skip` (every proposal does; weaker). Gate reports and status
+  name the mode, what was accepted and what waits. The terminal requirement does not stop a shell
+  of the same user that imitates the person. Kernel, CLI and MCP behavior is tested; the
+  interactive prompts are tested with injected input, not on a real terminal.
 - The runtime is not an OS-level sandbox against same-OS-user adversaries. A tool or
   same-user process that can read the baseline, local authority files, or absolute paths outside a
   staged temp directory can still access sealed storage or fabricate a matching observation (child

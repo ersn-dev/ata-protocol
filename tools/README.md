@@ -22,8 +22,8 @@ scenario pool and a value codec, with no operation scripts. The
 | Codec | The `python-function` default codec | — | Own codec via the `value_codec` slot | Change canonical encoding |
 | Runner | Built-in | — | — | Replace it |
 | Agent context | ATA envelope | — | `context` contribution | Alter ATA fields |
-| Comparison | Exact equality by default (`key_order`, `messages`, `error_native`); tool combination defaults and per-unit contracts override | — | Set `targets.<R>.sources.<S>.compare`, or propose a contract (the user approves it) | Tolerances or custom relations |
-| Gate policy | Without an approved policy: the tool's `policy` defaults (else `hidden: 0`) and its non-optional checkers | — | Propose a policy (the user approves it) | Approve it |
+| Comparison | Exact equality by default (`key_order`, `messages`, `error_native`); tool combination defaults and per-unit contracts override | — | Set `targets.<R>.sources.<S>.compare`, or propose a contract (the user approves it, or the decision mode they set) | Tolerances or custom relations |
+| Gate policy | Without an approved policy: the tool's `policy` defaults (else `hidden: 0`) and its non-optional checkers | — | Propose a policy (the user approves it, or the decision mode `skip`) | Approve it |
 | Checkers | None | — | Lint, types, performance | Clear a kernel mismatch |
 | Workflow | The steps, in `ata-mcp` and the `ata` CLI; the agent runs the loop | — | A custom workflow over the CLI, MCP or the kernel API | Mark a unit `verified` outside the gate |
 | Agent connection | `ata-mcp` | — | Any agent or harness | — |

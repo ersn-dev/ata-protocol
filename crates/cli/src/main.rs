@@ -4,8 +4,8 @@
 //! method; the CLI wraps the runtime and holds no business logic.
 //!
 //! - `args`: clap definitions of every subcommand and its help text.
-//! - `commands`: subcommands that run as host commands or standalone helpers, including the
-//!   `ata driver <name>` dispatch to the shipped drivers in `ata_drivers`.
+//! - `commands`: subcommands with their own module: the prompts of `decide`, and host commands
+//!   such as the `ata driver <name>` dispatch to the shipped drivers in `ata_drivers`.
 //! - `output`: human-readable and canonical-JSON rendering of responses.
 
 mod args;
@@ -13,6 +13,7 @@ mod commands;
 mod output;
 
 use std::{
+    collections::BTreeSet,
     io::{self, IsTerminal, Write},
     process::ExitCode,
     time::Duration,
@@ -25,23 +26,23 @@ use ata_runtime::{
 };
 use ata_types::{
     api::{
-        AddInputsRequest, ApiError, BaselineResponse, DecideRequest, ErrorCode, GateEnvironment,
-        ProposalRequest, ProposeContractRequest, ProposePolicyRequest, ProposeRemovalRequest,
-        RecordRequest, StatusRequest, UnitInputs, UnitRequest, UnitStatus, UserDecisionApi,
+        AddInputsRequest, ApiError, BaselineResponse, ErrorCode, GateEnvironment, ProposalRequest,
+        ProposeContractRequest, ProposePolicyRequest, ProposeRemovalRequest, RecordRequest,
+        StatusRequest, UnitInputs, UnitRequest, UnitStatus,
     },
     confidence::ConfidenceRequest,
+    decisions::DecisionMode,
     json::serde_json::json,
     policy::VerificationMode,
-    state::Proposal,
 };
 use clap::Parser as _;
 
-use args::{Args, Command, GateEnvArg, ShowCommand};
+use args::{Args, Command, GateEnvArg, ModeArg, ShowCommand};
 use output::{
-    Output, approved_next_hint, canonical, gate_next_hint, record_next_hint, show_comparison,
-    show_confidence, show_gate, show_proposal, show_seal_summary, status_next_hint,
-    write_added_inputs, write_compare_header, write_context, write_init, write_record,
-    write_removal,
+    Output, approved_next_hint, canonical, gate_next_hint, mode_name, printable, record_next_hint,
+    show_comparison, show_confidence, show_gate, show_proposal, show_seal_summary,
+    status_next_hint, write_added_inputs, write_compare_header, write_context, write_decisions,
+    write_init, write_proposed, write_record, write_status_line,
 };
 
 fn main() -> ExitCode {
@@ -179,10 +180,27 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 println!("Discovered {count} units");
             }
             let response = run.response;
+            // Who accepted the replacements that this recording published.
+            let mut accepted = Vec::new();
+            if !json {
+                for entry in &response.recorded {
+                    if entry.proposal.is_none() {
+                        continue;
+                    }
+                    let unit = Some(entry.unit.clone());
+                    let status = runtime.api().status(StatusRequest { unit })?;
+                    accepted.extend(
+                        status
+                            .units
+                            .into_iter()
+                            .flat_map(|unit| unit.decisions.accepted),
+                    );
+                }
+            }
             output.emit(
                 || response::record(&response),
                 || {
-                    let _ = write_record(&mut io::stdout().lock(), &response);
+                    let _ = write_record(&mut io::stdout().lock(), &response, &accepted);
                     for (unit, result) in &run.seals {
                         match result {
                             Ok(report) => show_seal_summary(report, effective_seal_count),
@@ -235,7 +253,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             output.emit(
                 || response::propose(&response),
                 || {
-                    let _ = write_removal(&mut io::stdout().lock(), &response.proposal);
+                    let _ = write_proposed(&mut io::stdout().lock(), &response);
                 },
             );
         }
@@ -372,7 +390,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         let _ = show_proposal(&mut out, &response.proposal);
                         let _ = writeln!(out, "  digest: {}", response.proposal_digest);
                         for line in &response.review {
-                            let _ = writeln!(out, "  {line}");
+                            let _ = writeln!(out, "  {}", printable(line));
                         }
                     },
                 );
@@ -497,18 +515,14 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             if json {
                 println!("{}", canonical(response::propose(&response)));
             } else {
-                let mut out = io::stdout().lock();
-                show_proposal(&mut out, &response.proposal).map_err(io_failure)?;
-                writeln!(
-                    out,
-                    "Next: ata show proposal {} && ata decide {} --approve",
-                    response.proposal.id, response.proposal.id
-                )
-                .map_err(io_failure)?;
+                write_proposed(&mut io::stdout().lock(), &response).map_err(io_failure)?;
             }
         }
         Command::Decide {
-            proposal, approve, ..
+            proposal,
+            approve,
+            mode,
+            ..
         } => {
             let input = io::stdin();
             let prompt = io::stderr();
@@ -519,20 +533,89 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             }
             let mut runtime =
                 ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
-            let (response, reviewed_proposal) =
-                decide(runtime.api(), proposal, approve, &input, &mut prompt.lock())?;
-            output.emit(
-                || response::decide(&response),
-                || {
-                    let decision = if approve { "Approved" } else { "Rejected" };
-                    println!("{decision} {}", response.decision.proposal);
-                    if approve {
-                        println!("Next: {}", approved_next_hint(&reviewed_proposal));
-                    } else {
-                        println!("Next: ata status");
-                    }
-                },
-            );
+            if let Some(proposal) = proposal {
+                let (response, reviewed_proposal) = commands::decide::one(
+                    &mut runtime,
+                    proposal,
+                    approve,
+                    &mut input.lock(),
+                    &mut prompt.lock(),
+                )?;
+                output.emit(
+                    || response::decide(&response),
+                    || {
+                        let decision = if approve { "Approved" } else { "Rejected" };
+                        println!("{decision} {}", response.decision.proposal);
+                        if approve {
+                            println!("Next: {}", approved_next_hint(&reviewed_proposal));
+                        } else {
+                            println!("Next: ata status");
+                        }
+                    },
+                );
+            } else if let Some(mode) = mode {
+                let mode = match mode {
+                    ModeArg::Ask => DecisionMode::Ask,
+                    ModeArg::Auto => DecisionMode::Auto,
+                    ModeArg::Skip => DecisionMode::Skip,
+                };
+                let (response, listed) = commands::decide::set_mode(
+                    &mut runtime,
+                    mode,
+                    &mut input.lock(),
+                    &mut prompt.lock(),
+                )?;
+                output.emit(
+                    || response::set_mode(&response),
+                    || {
+                        println!("Decision mode: {}", mode_name(response.mode));
+                        let mut next = BTreeSet::new();
+                        for decision in &response.accepted {
+                            println!("Accepted {}", decision.proposal);
+                            next.extend(
+                                listed
+                                    .iter()
+                                    .filter(|entry| entry.proposal.id == decision.proposal)
+                                    .map(|entry| approved_next_hint(&entry.proposal)),
+                            );
+                        }
+                        for hint in next {
+                            println!("Next: {hint}");
+                        }
+                    },
+                );
+            } else {
+                let decided =
+                    commands::decide::walk(&mut runtime, &mut input.lock(), &mut prompt.lock())?;
+                output.emit(
+                    || {
+                        let items: Vec<_> = decided
+                            .iter()
+                            .map(|walked| {
+                                let mut value = response::decide(&walked.response);
+                                value["approved"] = json!(walked.approved);
+                                value
+                            })
+                            .collect();
+                        json!({ "decisions": items })
+                    },
+                    || {
+                        let mut next = BTreeSet::new();
+                        for walked in &decided {
+                            let decision = if walked.approved {
+                                next.insert(approved_next_hint(&walked.proposal));
+                                "Approved"
+                            } else {
+                                "Rejected"
+                            };
+                            println!("{decision} {}", walked.proposal.id);
+                        }
+                        for hint in next {
+                            println!("Next: {hint}");
+                        }
+                    },
+                );
+            }
         }
         Command::Recover => {
             let input = io::stdin();
@@ -648,8 +731,14 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 || {
                     let all_passed = responses.iter().all(|response| response.event.passed);
                     for response in &responses {
+                        let _ = write_decisions(
+                            &mut io::stdout().lock(),
+                            &response.event.unit,
+                            &response.decisions,
+                        );
                         show_gate(
                             &response.event,
+                            &response.decisions,
                             Some(&response.source),
                             Some(&response.tool),
                             response.comparison.as_ref(),
@@ -693,12 +782,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         println!("No discovered units");
                     }
                     for entry in &response.units {
-                        println!(
-                            "{:?} ({}): {}",
-                            entry.unit,
-                            entry.source,
-                            response::unit_status(entry.status)
-                        );
+                        let mut out = io::stdout().lock();
+                        let _ = write_status_line(&mut out, entry);
+                        drop(out);
                         for reason in &entry.reasons {
                             println!("  {}", reason.escape_debug());
                         }
@@ -756,36 +842,6 @@ fn resolve_units(
         ));
     }
     Ok(supported)
-}
-
-fn decide(
-    api: &mut dyn UserDecisionApi,
-    proposal: String,
-    approve: bool,
-    input: &io::Stdin,
-    prompt: &mut impl Write,
-) -> Result<(ata_types::api::DecideResponse, Proposal), ApiError> {
-    let reviewed = api.proposal(ProposalRequest { proposal })?;
-    show_proposal(prompt, &reviewed.proposal).map_err(io_failure)?;
-    for line in &reviewed.review {
-        writeln!(prompt, "  {line}").map_err(io_failure)?;
-    }
-    let action = if approve { "approve" } else { "reject" };
-    write!(prompt, "Type {} to {action}: ", reviewed.proposal.id).map_err(io_failure)?;
-    prompt.flush().map_err(io_failure)?;
-    let mut confirmation = String::new();
-    input.read_line(&mut confirmation).map_err(io_failure)?;
-    if confirmation.trim_end_matches(['\r', '\n']) != reviewed.proposal.id {
-        return Err(invalid_request(
-            "proposal id did not match; no decision recorded",
-        ));
-    }
-    let response = api.decide(DecideRequest {
-        proposal: reviewed.proposal.id.clone(),
-        proposal_digest: reviewed.proposal_digest,
-        approve,
-    })?;
-    Ok((response, reviewed.proposal))
 }
 
 fn invalid_request(message: &str) -> ApiError {

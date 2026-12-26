@@ -248,7 +248,7 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
 
     // 2. Default mode gate passes out of the box (no hand-written policy.json or contract.json).
     let gate_default = harness.human(&["--authority", auth, "gate", "inc"], 0);
-    assert!(gate_default.contains("mode: default"), "{gate_default}");
+    assert!(gate_default.contains("check: default"), "{gate_default}");
     assert!(
         gate_default.contains("defaults: contract=tool, policy=tool, checkers=tool"),
         "{gate_default}"
@@ -296,7 +296,7 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     // 4. `--strict` enables `optional: true` checkers and uses `strict_batch_size` (8).
     let gate_strict_human = harness.human(&["--authority", auth, "gate", "inc", "--strict"], 0);
     assert!(
-        gate_strict_human.contains("mode: strict"),
+        gate_strict_human.contains("check: strict"),
         "{gate_strict_human}"
     );
 
