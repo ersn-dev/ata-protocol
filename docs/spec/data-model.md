@@ -22,7 +22,7 @@ Every value belongs to one of **eight core types** or a **tagged extension**:
 **A plain JSON object is never data.** Any JSON object in a value position is a *tagged value* with:
 
 - Exactly one member whose name starts with `$` (the tag), and
-- An optional `native` member holding a JSON string note (preserving source type context for review; ignored during comparison).
+- An optional `native` member holding a JSON string note (preserving source type context for review; ignored when a target is compared, but not when a baseline is reproduced).
 
 Any other JSON object shape in a value position is invalid.
 
@@ -56,7 +56,7 @@ Conforming readers must accept JSON nested at least **1024 levels** deep (arrays
   - A step's `input`
   - Every observation component except `result`
   - `result.ok`
-  - Recursively, all map keys, list items, and extension payloads within those values.
+  - Recursively, all map keys and list items within those values. An extension payload is plain JSON, not a value position.
 - **Canonical re-emission:** Whenever an implementation hashes, signs, or stores a JSON document, it decodes all values in value positions and re-emits the document with every value in canonical form, serialized per RFC 8785, preserving members outside value positions (envelope fields and `x-` metadata). Implementations must not reject a valid value solely because its submitted form was non-canonical. Stored project objects must equal their canonical text.
 - **Portable plain JSON:** Across every JSON document defined by the standard, every number outside value positions or inside an extension payload must have magnitude at most `2^53 - 1` after rounding to the nearest binary64 (ties to even). Integer-typed protocol fields are judged by binary64 value (`0` and `0.0` are equivalent). Every string and object member name must be a sequence of Unicode scalar values.
 
@@ -148,6 +148,7 @@ A command driver runs a program once per step and observes it from outside the p
   - `env` (optional): an object of string variables set for every step.
   - `output_files` (optional): distinct relative paths in the run directory, in the order `files` reports them.
   - `timeout_seconds` (optional): a positive integer bounding each step's wall-clock time; the driver documents its default.
+  - `observations` (optional): the distinct observation components, from the list below, that the driver declares.
 - **Observation components** (each describes the step the point follows):
   - `stdout`, `stderr`: `$bytes` of the unnormalized bytes the program wrote to that stream (`{"$bytes": ""}` when empty).
   - `exit_code`: the exit status as an `int`: the POSIX exit status, or the Windows exit code as an unsigned 32-bit integer.

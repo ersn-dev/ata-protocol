@@ -49,6 +49,7 @@ The kernel validates the exact same JSON migration contract document at proposal
 - `unit`: opaque unit ID; must equal the proposal unit and, at comparison, the gated unit.
 - `revision`: positive integer (`>= 1`).
 - `compare`: object with required boolean `key_order`, required boolean `messages`, and optional boolean `error_native` (defaults to `true` when omitted).
+- `new_requirement_scenarios` (optional): scenarios without an original baseline ([Data Model](data-model.md) §4).
 - `rules`: map keyed by stable rule IDs using the shared name syntax (`^[a-z0-9][a-z0-9._-]*$`).
   - Each rule has `category` (one of `may-differ`, `excluded`, `must-change`, `new-requirement`; never implicit `preserve`) and `selector` (required `path`, optional exact `scenario` ID).
   - Only `must-change` and `new-requirement` rules carry `expected` (an observation object), which is required for both.
@@ -204,6 +205,9 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 
 | Operation | Core Semantics |
 | --- | --- |
+| `init`, `discover` | Enroll a checkout and start its session; record the units the tool reports. |
+| `files` | List the target files the tool reports for a unit; creates none. |
+| `seal` | Store fuzzed scenarios, with the original's observations, for later gates (Section 6). Through the local user channel only. |
 | `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. Recording a unit that already has a baseline publishes nothing, extends the baseline, or stages a `re-record` proposal ([State and Trust](state-and-trust.md) §5.1). |
 | `add_inputs` | Add the inputs in the request to one or more units: record only the new ones on the original and extend each baseline ([State and Trust](state-and-trust.md) §5.3). Needs no user decision and is available to every client. It refuses anything that is not an addition instead of staging a proposal. |
 | `propose_removal` | Submit a `remove-inputs` proposal with a reason ([State and Trust](state-and-trust.md) §5.4). The inputs count until the user approves, and no command waits for the decision. |

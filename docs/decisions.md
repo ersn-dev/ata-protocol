@@ -360,14 +360,23 @@ The old commands are replaced step by step, as planned in #158. An old command i
 
 The verification rules do not change: only the kernel writes state, only the gate verifies, and only the user approves looser rules.
 
-Older decisions checked against this direction. Each one keeps its text until the pull request that changes the behavior updates it. Where they conflict, this decision wins:
+Older decisions checked against this direction. Each one keeps its text until the pull request that changes the behavior updates it. Where they conflict, this decision wins. "Decided" means decided in the named issue and not built yet:
 
 | ADR | Conflict | Still valid |
 | --- | --- | --- |
+| [ADR-002](#adr-002) | Undecided: whether MCP stays or the CLI is enough (#160) | One-shot tool commands and the JSON-RPC driver protocol |
 | [ADR-009](#adr-009) | Resolved in #159: an orchestrator drove the outer loop | One kernel API for every caller |
 | [ADR-010](#adr-010) | Resolved in #159: ATA shipped an orchestrator | Workflows stay outside the kernel and use only its public API |
 | [ADR-017](#adr-017) | No conflict. Whether the optional IDL stays is undecided; [#127](https://github.com/ersn-dev/ata-protocol/issues/127) decides | All of it, until then |
-| [ADR-023](#adr-023) | Resolved in #159: agents could connect through a launcher | ATA as judge plus shared infrastructure; authority never moves to a tool or an agent |
+| [ADR-018](#adr-018) | Partly: the `context` operation is to be replaced (#160). Undecided: how the HTTP driver observes files ([#161](https://github.com/ersn-dev/ata-protocol/issues/161)) | The manifest, operations and driver protocol, until a step changes them |
+| [ADR-019](#adr-019) | Partly, decided: a person may accept proposals in advance, once per project (#160). Undecided: which kinds, and whether `snapshot` and `reproduce` stay | Only the kernel writes the signed history; an agent cannot approve or turn this on |
+| [ADR-020](#adr-020) | Partly: a manifest that loosens comparison is to need approval (#158). Undecided: comparing only the type of a value that changes on every run (#161) | Exact comparison by default, looser only by a rule |
+| [ADR-021](#adr-021) | Partly: `ata gate` is to be replaced by `ata --final` (#160). Undecided: values that change on every run (#161) | Only the gate verifies |
+| [ADR-022](#adr-022) | Partly: sealing inside `ata --final` has to work for the agent. Undecided: how the CLI separates what the agent and the person see (#160) | One kernel API for every caller |
+| [ADR-023](#adr-023) | Partly: the agent's toolbox takes the place of ready-made *X Anything* packages (#158). Connecting agents through a launcher was resolved in #159 | ATA as judge plus shared infrastructure; authority never moves to a tool or an agent |
 | [ADR-025](#adr-025) | Partly: `ata init` and `ata gate` are to be replaced (#160). `ata migrate` and its launcher were resolved in #159 | The manifest, tool, driver and session rules, until a step changes them |
+| [ADR-026](#adr-026) | Partly, decided: sealed inputs are made in the final check, not while recording (#127) | Inputs can come from any producer; ATA decides which count |
 | [ADR-028](#adr-028) | Partly: `ata_context`, `ata show context` and the `context` operation are to be replaced by `ata` and `ata diff` (#160) | Hidden and unused sealed inputs are never shown to the agent |
+| [ADR-029](#adr-029) | Partly, decided: policy proposals can be accepted in advance (#160), and `ata --final` has no option for the number of inputs (#127) | The gate policy, evidence items and the hidden partition |
+| [ADR-030](#adr-030) | Partly, decided: sealing while recording, `ata seal`, `--seal-count` and `--no-seal` go; `ata --final` makes the inputs (#127) | Unused sealed inputs stay private, are shown once used, and are kept only when two runs of the original agree |
 | [ADR-031](#adr-031) | Partly: the confidence summary is to be removed and `ata gate` replaced (#160). `reproduce` and `--env separate` are undecided there | The independence check and the copy scan |

@@ -168,7 +168,7 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
 
 **Default operations:** the host commands that a `default` or `refine` entry names. Each replies like any operation command, refusing with an `error` reply.
 
-- **Default `discover`** (`ata operation discover`) returns the entries of the manifest's `scenario_pools` as `{"id", "source"}` objects (resolving a bare binding name to the manifest's sole declared source), reading the manifest from its working directory (the manifest directory). It returns the same units for every target.
+- **Default `discover`** (`ata operation discover`) returns the entries of the manifest's `scenario_pools` as `{"id", "source"}` objects, or as bare unit IDs when every entry is a bare binding name (one declared source), reading the manifest from its working directory (the manifest directory). It returns the same units for every target.
 - **Default `prepare`** (`ata operation prepare`) reads its configuration from the request's `slots`, the `slots` of the session target's `prepare` entry, whose members are all optional and no others are allowed except `x-` extensions:
   - `build`: an argument vector run once per request with `session.workspace` as its working directory and no stdin. Its executable must be a bare name resolved as in Section 2.4; its arguments pass verbatim and may name workspace-relative paths. Its stdout and stderr are diagnostic. A failed start or nonzero exit refuses the operation with `build_failed`.
   - `env`: an object of string variables applied to the `build` command's environment (on top of the scrubbed host environment); variable names must be nonempty and contain no `=` or NUL, and values must contain no NUL.
@@ -187,7 +187,7 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
 
 - `context` commands receive the ordinary operation request plus `unit` and `agent_context` (the read-only `urn:ata-protocol:schema:agent-context:0` envelope). A `refine` command additionally receives `default_output`.
 - All modes return `{"ok":{...}}` using the same contribution shape:
-  - Optional `items`: envelope items without `id` or `source`, using local category names; each entry has `severity` (`error`, `warning`, or `info`), `category`, and `message`.
+  - Optional `items`: envelope items without `id` or `source`, using local category names; each entry has `severity` (`error`, `warning`, or `info`), `category`, `message`, and the optional members `contract`, `location`, `evidence` and `x-` extensions of an envelope item (§6.1).
   - Optional `text`: an array of strings.
   - Optional `data`: a JSON object in the tool's namespace.
 - Composition outcome: `default` uses the default contribution; `own` uses the tool's contribution; `refine` uses the replacement contribution (or the base contribution plus appended text).
@@ -280,7 +280,7 @@ A session binds one tool (either an installed `tool` name or a project-relative 
   - File bindings: `file.<key>`
   - Lock file bindings: `lock.<key>`
   - Prepared artifact bindings: `prepared.<key>`
-  - Reserved binding names: `manifest`, `contract`, `baseline-set`, `target-artifact`, `scenario-pool`, `host`.
+  - Reserved binding names: `manifest`, `contract`, `policy`, `baseline-set`, `target-artifact`, `scenario-pool`, `host`.
 - If execution uses a prepared target executable or native artifact, `prepare` must designate it via `target_artifact` so the host also binds its byte digest under `target-artifact`. Refuse any missing, unresolved, or inconsistent designation.
 - A named migration contract file's byte digest never replaces the approved contract's canonical digest.
 - Refuse binding name collisions and unresolved references before process launch or, for prepared artifacts, before use.
@@ -315,4 +315,4 @@ Workflows and MCP clients deliver migration context as an agent-client-independe
 
 ### 6.2 `ata_context` MCP Tool
 
-Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, history recovery, and tool snapshot replacement via `ata snapshot` exist only on the local user decision channel). Adding inputs needs no such authority ([State and Trust](state-and-trust.md) §5.3). The reference server (`ata-mcp`) resolves the session's tool (`tool` or `manifest`, and its active snapshot when snapshotted) from `.ata/session.json` and sends the agent rules for writing the target, and only those, in the `initialize` result's `instructions`. When `ATA_CONTEXT_DELIVERY_LOG` names a file, it appends one JSON line there for each `ata_context` answer, with the unit, the envelope digest and the client; the log is diagnostic and never evidence.
+Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` (plus an optional `project` when the server is not started for one project) with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, history recovery, and tool snapshot replacement via `ata snapshot` exist only on the local user decision channel). Adding inputs needs no such authority ([State and Trust](state-and-trust.md) §5.3). The reference server (`ata-mcp`) resolves the session's tool (`tool` or `manifest`, and its active snapshot when snapshotted) from `.ata/session.json` and sends the agent rules for writing the target, and only those, in the `initialize` result's `instructions`. When `ATA_CONTEXT_DELIVERY_LOG` names a file, it appends one JSON line there for each `ata_context` answer, with the unit, the envelope digest and the client; the log is diagnostic and never evidence.

@@ -21,7 +21,7 @@ Design principles following from this product scope:
 
 - **Configuration before extension.** ATA ships reusable capabilities and an integrated workflow so common migrations work through configuration rather than custom extension code. Tool authors own language-, technology-, and migration-specific logic; the shared runtime solves common migration infrastructure problems as completely as possible.
 - **Optional, language-neutral adoption.** Developers can reuse individual capabilities or the full workflow without adopting a language-specific SDK or binding their tools to one implementation language. The same design applies to unfamiliar migrations lacking a ready-made tool: ATA carries as much of the common work as possible, and capabilities built for one project can become reusable for the next.
-- **Method neutrality.** Record/replay, differential testing, and the runner are defaults, not limits on supported migration, execution, or verification methods. Replacing or omitting a method preserves unrelated capabilities where applicable without requiring a public extension point for every internal boundary. Using capabilities in a custom workflow does not confer gate authority.
+- **Method neutrality.** Record/replay and differential testing are defaults, not limits on supported migration, execution, or verification methods. Replacing or omitting a method preserves unrelated capabilities where applicable without requiring a public extension point for every internal boundary. Using capabilities in a custom workflow does not confer gate authority.
 - **Runtime independence.** The open standard (schemas, operation semantics, behavior guarantees, and conformance fixtures) is independent of the reference runtime's implementation choices. Any independent runtime that passes the normative conformance fixtures is equally valid.
 - **Honest applicability.** A single-pair tool that needs neither an independent verdict nor reusable recording infrastructure can integrate directly with agents without ATA.
 
@@ -67,7 +67,7 @@ Five architectural invariants govern all callers and implementations:
 2. **`verified` only through the gate (ADR-008).** A migration unit transitions to `verified` exclusively through a kernel gate event. An agent reporting completion or a passing diagnostic check carries no verification authority.
 3. **The caller drives the loop; one API (ADR-009).** The coding agent runs the migration loop itself, through MCP tools or the CLI. Users may run custom workflows over the CLI, MCP, or the kernel API; all callers use the same kernel API, and none can assume verification or user-approval authority.
 4. **Workflows are clients outside the kernel (ADR-010).** Every front end and workflow, shipped or user-supplied, accesses the kernel solely through its public API. No privileged internal caller bypasses API-level validation, locking, or authorization rules.
-5. **State lives as files in the project (ADR-011).** Migration state is stored as files inside the migrated project (`.ata/`) rather than an external private database, so state can be versioned with git and reviewed alongside code changes (subject to the integrity and trust-pinning rules in [state-and-trust.md](state-and-trust.md)).
+5. **State lives as files in the project (ADR-011).** Migration state is stored as files inside the migrated project (`.ata/`) rather than an external private database, so state can be versioned with git and reviewed alongside code changes (subject to the integrity and trust-pinning rules in [state-and-trust.md](state-and-trust.md)). Keys, the pinned head, and hidden or sealed data stay in a local authority directory outside the project.
 
 ## 4. Specification-First & Reference Runtime Boundary (ADR-013, ADR-023)
 
@@ -81,6 +81,6 @@ ATA reuses existing, standard transports rather than inventing a new transport l
 
 - **Tool operations:** One-shot commands exchanging JSON over `stdin`/`stdout` (no RPC server or SDK required).
 - **Driver sessions:** Persistent runner-to-driver connections use JSON-RPC.
-- **Agent front-end:** Agents interact with ATA workflows and operations over MCP; programmatic workflows can call the public kernel API directly.
+- **Agent front-end:** Agents interact with ATA workflows and operations over MCP or the `ata` CLI; programmatic workflows can call the public kernel API directly.
 
 Neither tool command `stdin`/`stdout` streams nor runner–driver JSON-RPC traffic constitutes kernel-to-tool communication; protocol details for manifests, operations, drivers, and the agent context envelope are specified in [tool-protocol.md](tool-protocol.md).
