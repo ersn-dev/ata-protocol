@@ -147,7 +147,7 @@ Tried: arguments. Options: none. Variables: none.
     old: 2
     new: 3
 …
-Note: Only these inputs were compared. Files the programs write were not, and each program can see the files the other left.
+Note: Only these inputs were compared, and not what the programs do outside the project folder.
 Note: stderr differed on 197 of the inputs and was not counted.
 Note: Only the first differing line is shown, and one group can hold more than one mistake. --json lists every input of a group.
 Next: fix the new program, then run the same command again
@@ -160,11 +160,15 @@ Next: fix the new program, then run the same command again
 - Before you mark something, ask: could `0`, an empty text or the number of another record here delete, overwrite or send something? Then do not mark it. That is often so for subcommands, switches, names of files, record numbers and limits such as `--older-than 30`.
 - The answer names what was never changed, with `…` for what did change. `--json` lists all of it.
 - `Tried` names what the inputs used, so a missing option is easy to see. ATA only knows the options you give.
-- Up to 8 inputs run at once (`--jobs N`). ATA watches the project folder. When the given inputs change files there, it runs one input at a time. When only inputs that ATA made do, it stops and says how many it did not run. It looks after every few inputs, so some may already have run. It cannot see or stop what programs do in other places, such as sending a request, and it does not see changes in `.git`, `.venv`, `node_modules` and `__pycache__`, or in a folder with more than 20,000 files.
+- The programs run in copies of the project folder, so no run sees what another one left, and nothing is left in the project. After a run, what it changed is put back.
+- The files a program changed are compared byte by byte, not by time or permissions, and shown as in `git status`: `M stock.db, D old.txt, A out/new.txt`. For a log, a cache or a database that says little: leave it out with `--ignore-file PATH`. Changes in `.git`, `.venv`, `node_modules`, `__pycache__`, `.cache`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache` never count.
+- This is no sandbox. A program still reaches everything by its full path, also your project folder, and what a link leads to outside of it. So use paths from the project folder, and full ones only for what is outside of it. When files in the project folder itself changed during the runs, by a program or by you, the answer names them and does not say that there is no difference (exit code `2`), and ATA makes no more inputs.
+- The copies are in the temporary folder (`TMPDIR`), or in your cache folder when there is no room, and are removed at the end; what a killed `ata diff` leaves, the next one removes. Too little room in both is an error.
+- Up to 8 inputs run at once (`--jobs N`), fewer when more copies would take longer or have no room.
 - With `--extra`, ATA runs the old program again for the first 10 groups. If it gives another output for the same input, the answer says that the difference may not be real.
-- stdout, stderr and the exit code are compared exactly. With `--ignore-stderr`, stderr does not count, and the answer says on how many inputs it differed. This helps between languages, where error texts are rarely the same.
+- stdout, stderr, the exit code and the changed files are compared exactly. With `--ignore-stderr`, stderr does not count, and the answer says on how many inputs it differed. This helps between languages, where error texts are rarely the same.
 - Differences that look alike are one group. With `--extra`, ATA looks for a smaller input that shows the same for the first 5 groups. Made inputs with characters that people rarely type come last.
-- Commands run without a shell, in the project folder. They get your environment, except `XDG_DATA_HOME` and `ATA_AUTHORITY_DIR`. Characters such as `|` and `>` are refused unless they are quoted.
+- Commands run without a shell. They get your environment, except `XDG_DATA_HOME` and `ATA_AUTHORITY_DIR`. Characters such as `|` and `>` are refused unless they are quoted.
 - Exit codes: `0` no difference found, `1` difference found, `2` could not check. A run that reaches `--timeout-seconds` is never counted as the same: if only the new program is still running, that is a difference.
 
 The result helps while writing the new program. It is not evidence for the gate.

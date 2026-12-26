@@ -64,13 +64,21 @@ pub(crate) const DIFF_HELP: &str = "\
 Example:
   ata diff \"python3 old.py\" \"node new.js\" --samples tests/fixtures/
 
-OLD and NEW are commands. They run directly, without a shell, in the project
-folder. Quotes keep a word together. They get your environment, except
-XDG_DATA_HOME and ATA_AUTHORITY_DIR, which ATA removes. Files the programs
-write are not compared and stay where they are, so each program can see the
-files the other left. ATA cannot see or stop what they do outside the project
-folder, such as sending a request. Several inputs run at once, but only one at
-a time when the given ones change files in the project folder.
+OLD and NEW are commands. They run directly, without a shell. Quotes keep a
+word together. They get your environment, except XDG_DATA_HOME and
+ATA_AUTHORITY_DIR, which ATA removes.
+
+The programs run in copies of the project folder, so no run sees what another
+one left, and nothing is left in the project. The files they change are compared
+byte by byte and shown as in git status: M stock.db, D old.txt, A out/new.txt.
+A log, cache or database differs although it does not matter? Leave it out with
+--ignore-file PATH. Changes in .git, .venv, node_modules, __pycache__ and the
+caches of common tools never count.
+
+This is no sandbox: a program still reaches everything by its full path. So use
+paths from the project folder, and full ones only for what is outside of it.
+When the project folder itself changed during the runs, the answer names the
+files and does not say that there is no difference.
 
 --samples gives every file in the folder and its subfolders on stdin.
 --inputs reads one JSON object per line; - reads the lines from stdin. Both are
@@ -100,8 +108,7 @@ subcommands, switches, names of files, record numbers and limits such as
 names what was never changed.
 
 With --samples, --extra is the mark: ATA then changes the content of every
-sample. If inputs that ATA made are the first to change files in the project
-folder, ATA stops and says how many it did not run.
+sample.
 
 stdout, stderr and the exit code are compared exactly, up to 4 MiB each. Error
 texts often differ between languages: with --ignore-stderr they do not count,
@@ -315,6 +322,9 @@ pub(crate) enum Command {
         /// Do not count differences in stderr; the answer says how many there were.
         #[arg(long)]
         ignore_stderr: bool,
+        /// Do not count changes of this file or folder in the project folder. Can be repeated.
+        #[arg(long, value_name = "PATH")]
+        ignore_file: Vec<PathBuf>,
         /// How many inputs run at once [default: the number of cores, at most 8]
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=64))]
         jobs: Option<u8>,

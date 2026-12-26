@@ -1,7 +1,7 @@
 //! What `ata diff` runs: a command line per side, and the inputs both sides receive.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     path::{MAIN_SEPARATOR, Path, PathBuf},
 };
@@ -16,7 +16,7 @@ use ata_types::{
     value::{Data, Value},
 };
 
-use super::invalid;
+use super::{copies::leaves, invalid};
 
 /// What a program is given for one run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -266,7 +266,6 @@ pub(super) struct Program {
     pub(super) side: &'static str,
     pub(super) executable: PathBuf,
     pub(super) arguments: Vec<String>,
-    pub(super) directory: PathBuf,
 }
 
 impl Program {
@@ -298,13 +297,40 @@ impl Program {
                 }
             })?
         };
+        let arguments: Vec<_> = words.collect();
+        // Better now than a program that finds nothing on every input.
+        if let Some(path) = arguments.iter().find_map(|word| beside(word, directory)) {
+            return Err(error(format!(
+                "{path} is outside the project folder, and the programs run in a copy of only that; write {}",
+                directory
+                    .join(path)
+                    .canonicalize()
+                    .unwrap_or_default()
+                    .display()
+            )));
+        }
         Ok(Self {
             side,
             executable,
-            arguments: words.collect(),
-            directory: directory.to_owned(),
+            arguments,
         })
     }
+}
+
+/// The path in an argument when it leads out of `directory` to something that exists.
+fn beside<'a>(argument: &'a str, directory: &Path) -> Option<&'a str> {
+    let path = &argument[value_start(argument)?..];
+    let path_ends_in_name = Path::new(path).file_name().is_some();
+    // `..` alone is more likely a text to work on.
+    (path_ends_in_name && leaves(Path::new(path)) && directory.join(path).exists()).then_some(path)
+}
+
+/// What the arguments of `inputs` name outside `directory`, each once.
+pub(super) fn outside(inputs: &[ProgramInput], directory: &Path) -> Vec<String> {
+    let arguments = inputs.iter().flat_map(|input| &input.args);
+    let paths = arguments.filter_map(|argument| beside(argument, directory));
+    let paths: BTreeSet<_> = paths.collect();
+    paths.into_iter().map(str::to_owned).collect()
 }
 
 /// Characters a shell would act on. Passing them to the program would compare something else
@@ -512,6 +538,17 @@ mod tests {
                 .message
                 .contains("is not a file")
         );
+        assert!(
+            resolve(&format!(
+                "./tool ../{}",
+                root.path().file_name().unwrap().display()
+            ))
+            .unwrap_err()
+            .message
+            .contains("is outside the project folder")
+        );
+        assert!(resolve("./tool ..").is_ok());
+        assert!(resolve("./tool ../no-such-file-here --x=./tool").is_ok());
         assert!(
             resolve(" ")
                 .unwrap_err()

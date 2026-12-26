@@ -6,11 +6,12 @@
 //! same kinds of characters), the text depends on the input and they become one group.
 
 use std::{
-    collections::{BTreeMap, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     iter, mem,
+    path::{Path, PathBuf},
 };
 
-use super::{End, ProgramInput, ProgramOutput};
+use super::{End, FileChange, ProgramInput, ProgramOutput};
 
 /// How many texts of one shape stay separate groups.
 const VARIANTS: usize = 3;
@@ -31,6 +32,8 @@ pub enum Stream {
     Stdout,
     /// Its stderr.
     Stderr,
+    /// The files it changed.
+    Files,
 }
 
 impl Stream {
@@ -40,6 +43,7 @@ impl Stream {
             Self::Exit => "exit code",
             Self::Stdout => "stdout",
             Self::Stderr => "stderr",
+            Self::Files => "files",
         }
     }
 }
@@ -78,6 +82,7 @@ pub(super) fn differing(
         (Stream::Exit, old.end != new.end),
         (Stream::Stdout, old.stdout != new.stdout),
         (Stream::Stderr, !ignore_stderr && old.stderr != new.stderr),
+        (Stream::Files, old.files != new.files),
     ]
     .into_iter()
     .filter_map(|(stream, differs)| differs.then_some(stream))
@@ -216,7 +221,7 @@ impl Groups {
 }
 
 /// The texts that tell this difference from others. When the programs end differently, what
-/// they printed until then follows from that, so stdout counts only if stderr says nothing.
+/// they printed and wrote until then follows from that, so it counts only if stderr says nothing.
 fn texts(differs: &[Stream], old: &ProgramOutput, new: &ProgramOutput) -> Texts {
     let differ = |stream| differs.contains(&stream);
     let mut texts = Vec::new();
@@ -226,10 +231,111 @@ fn texts(differs: &[Stream], old: &ProgramOutput, new: &ProgramOutput) -> Texts 
         let last = |output: &ProgramOutput| without_quoted(visible(last_line(&output.stderr)));
         texts.push(core(&last(old), &last(new)));
     }
-    if differ(Stream::Stdout) && !(differ(Stream::Exit) && differ(Stream::Stderr)) {
+    if differ(Stream::Exit) && differ(Stream::Stderr) {
+        return texts;
+    }
+    if differ(Stream::Stdout) {
         texts.push(first_text(&old.stdout, &new.stdout));
     }
+    if let Some((path, old, new)) = differing_files(old, new).next() {
+        let path = path.to_string_lossy().into_owned();
+        texts.push((path.clone(), path));
+        texts.push(match both(old, new) {
+            Some((old, new)) => first_text(old, new),
+            None => (kind(old).to_owned(), kind(new).to_owned()),
+        });
+    }
     texts
+}
+
+/// The files that the programs left in different states, by path.
+fn differing_files<'a>(
+    old: &'a ProgramOutput,
+    new: &'a ProgramOutput,
+) -> impl Iterator<Item = (&'a PathBuf, Option<&'a FileChange>, Option<&'a FileChange>)> {
+    let paths: BTreeSet<_> = old.files.keys().chain(new.files.keys()).collect();
+    paths.into_iter().filter_map(|path| {
+        let (old, new) = (old.files.get(path), new.files.get(path));
+        (old != new).then_some((path, old, new))
+    })
+}
+
+/// What both programs wrote into a file, when that is known.
+fn both<'a>(
+    old: Option<&'a FileChange>,
+    new: Option<&'a FileChange>,
+) -> Option<(&'a [u8], &'a [u8])> {
+    let bytes = |change: Option<&'a FileChange>| change?.content()?.bytes.as_deref();
+    bytes(old).zip(bytes(new))
+}
+
+fn kind(change: Option<&FileChange>) -> &'static str {
+    match change {
+        None => "not changed",
+        Some(FileChange::Added(_)) => "added",
+        Some(FileChange::Modified(_)) => "modified",
+        Some(FileChange::Folder) => "a new folder",
+        Some(FileChange::Link(_)) => "a link",
+        Some(FileChange::Other) => "neither a file nor a folder",
+        Some(FileChange::Removed) => "removed",
+    }
+}
+
+/// The first file that two programs left in different states.
+#[derive(Debug, PartialEq, Eq)]
+pub struct FileDifference {
+    /// Its path from the project folder.
+    pub path: String,
+    /// Where the contents first differ, when both programs wrote it and both are known.
+    pub content: Option<LineDifference>,
+    /// What the old program did with it.
+    pub old: String,
+    /// What the new program did with it.
+    pub new: String,
+}
+
+fn shown(path: &Path) -> String {
+    let path = visible(path.as_os_str().as_encoded_bytes());
+    path.into_iter().collect()
+}
+
+/// What a run changed, as `git status` shows it: `M data.db, D old.txt`. At most `count` files
+/// are named.
+pub fn file_status(output: &ProgramOutput, count: usize) -> String {
+    let files = output.files.iter().take(count).map(|(path, change)| {
+        let end = if *change == FileChange::Folder {
+            "/"
+        } else {
+            ""
+        };
+        format!("{} {}{end}", change.letter(), shown(path))
+    });
+    let mut files: Vec<_> = files.collect();
+    match output.files.len() {
+        0 => files.push("nothing".into()),
+        all if all > count => files.push(format!("{} more", all - count)),
+        _ => {}
+    }
+    files.join(", ")
+}
+
+/// The first file that differs between two runs, or `None` when none does.
+pub fn first_file_difference(old: &ProgramOutput, new: &ProgramOutput) -> Option<FileDifference> {
+    let (path, old, new) = differing_files(old, new).next()?;
+    let content = both(old, new).and_then(|(old, new)| first_difference(old, new));
+    let describe = |change: Option<&FileChange>| match change {
+        Some(FileChange::Link(target)) => format!("a link to {}", target.display()),
+        change => match change.and_then(FileChange::content) {
+            Some(content) => format!("{}, {} bytes", kind(change), content.size),
+            None => kind(change).to_owned(),
+        },
+    };
+    Some(FileDifference {
+        path: shown(path),
+        content,
+        old: describe(old),
+        new: describe(new),
+    })
 }
 
 /// The differing part of the first differing line. When one side wrote nothing at all, only
@@ -436,6 +542,7 @@ mod tests {
         ProgramOutput {
             stdout: stdout.into(),
             stderr: Vec::new(),
+            files: BTreeMap::new(),
             end: End::Code(0),
         }
     }
@@ -444,6 +551,7 @@ mod tests {
         ProgramOutput {
             stdout: Vec::new(),
             stderr: stderr.into(),
+            files: BTreeMap::new(),
             end: End::Code(1),
         }
     }

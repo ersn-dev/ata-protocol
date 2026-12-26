@@ -332,8 +332,8 @@ impl Runtime {
     }
 }
 
-/// Create a new directory in the temporary directory that only this user can enter.
-pub(crate) fn private_directory(prefix: &str) -> Result<PathBuf, ApiError> {
+/// Create a new directory in `folder` that only this user can enter.
+pub(crate) fn private_directory(folder: &Path, prefix: &str) -> Result<PathBuf, ApiError> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let pid = std::process::id();
     let nanos = SystemTime::now()
@@ -341,7 +341,7 @@ pub(crate) fn private_directory(prefix: &str) -> Result<PathBuf, ApiError> {
         .map_or(0, |d| d.as_nanos());
     let raw_root = loop {
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = env::temp_dir().join(format!("{prefix}{pid}-{nanos:x}-{seq}"));
+        let candidate = folder.join(format!("{prefix}{pid}-{nanos:x}-{seq}"));
         match fs::create_dir(&candidate) {
             Ok(()) => break candidate,
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -380,7 +380,7 @@ impl StagedWorkspace {
         workspace_rel: &str,
         original_files: &[(String, PathBuf)],
     ) -> Result<Self, ApiError> {
-        let root = private_directory("ata-stage-")?;
+        let root = private_directory(&env::temp_dir(), "ata-stage-")?;
         let workspace = if workspace_rel == "." {
             root.clone()
         } else {

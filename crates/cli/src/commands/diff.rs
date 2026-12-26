@@ -4,8 +4,8 @@
 use std::{fs, io, path::PathBuf};
 
 use ata_runtime::diff::{
-    DiffReport, End, Group, ProgramInput, Stream, first_difference, is_hidden, read_inputs,
-    read_samples,
+    DiffReport, End, Group, LineDifference, ProgramInput, Stream, file_status, first_difference,
+    first_file_difference, is_hidden, read_inputs, read_samples,
 };
 use ata_types::api::ApiError;
 
@@ -15,6 +15,8 @@ use crate::{invalid_request, output::canonical};
 const SHOWN: usize = 10;
 /// How much of an input is printed on its line.
 const INPUT_WIDTH: usize = 200;
+/// How many changed files are named for each program.
+const FILES: usize = 6;
 
 /// The inputs named on the command line: samples first, then the JSON lines.
 pub(crate) fn read(
@@ -121,19 +123,47 @@ fn show_group(number: usize, group: &Group, report: &DiffReport) {
             }
             Stream::Stdout => (&group.old.stdout, &group.new.stdout),
             Stream::Stderr => (&group.old.stderr, &group.new.stderr),
+            Stream::Files => {
+                show_files(group);
+                continue;
+            }
         };
         let Some(found) = first_difference(old, new) else {
             continue;
         };
         println!("  {}{mark}, line {}:", stream.as_str(), found.line);
-        for (side, lines) in [("old", found.old), ("new", found.new)] {
-            let lines = if lines.is_empty() {
-                "(no more output)".to_owned()
-            } else {
-                lines.join("\n         ")
-            };
-            println!("    {side}: {lines}");
+        show_lines(found);
+    }
+}
+
+fn show_files(group: &Group) {
+    let Some(found) = first_file_difference(&group.old, &group.new) else {
+        return;
+    };
+    println!("  files changed:");
+    println!("    old: {}", file_status(&group.old, FILES));
+    println!("    new: {}", file_status(&group.new, FILES));
+    match found.content {
+        Some(content) => {
+            println!("  file {}, line {}:", found.path, content.line);
+            show_lines(content);
         }
+        None => {
+            println!("  file {}:", found.path);
+            println!("    old: {}", found.old);
+            println!("    new: {}", found.new);
+        }
+    }
+}
+
+fn show_lines(found: LineDifference) {
+    for (side, lines) in [("old", found.old), ("new", found.new)] {
+        let lines = if lines.is_empty() {
+            "(no more output)".to_owned()
+        } else {
+            lines.join("\n         ")
+        };
+        println!("    {side}: {lines}");
     }
 }
 

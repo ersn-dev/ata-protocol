@@ -243,42 +243,156 @@ fn an_input_the_old_program_cannot_finish_is_not_a_match() {
     );
 }
 
-#[test]
-fn programs_that_write_files_run_alone_and_marks_still_hold() {
-    let fixture = Fixture::new("");
-    // Both only add to a log, and one rounds halves up.
-    let writes =
-        "import math, sys\nopen('log', 'a').write('x')\nprint(ROUND(float(sys.argv[1])))\n";
-    for (name, round) in [
-        ("old.py", "round"),
-        ("new.py", "(lambda x: math.floor(x + 0.5))"),
-    ] {
-        let program = writes.replace("ROUND", round);
-        fs::write(fixture.0.path().join(name), program).unwrap();
+/// Everything in a folder and what the files hold.
+fn tree(folder: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, String> {
+    let mut tree = std::collections::BTreeMap::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            tree.extend(self::tree(&path));
+            tree.insert(path, "folder".into());
+        } else {
+            tree.insert(path.clone(), fs::read_to_string(&path).unwrap());
+        }
     }
-    let report = fixture.json(
-        &["--inputs", "-", "--ignore-stderr", "--extra", "20"],
-        "{\"args\":[{\"vary\":\"2\"}]}\n",
-        1,
-    );
-    assert_eq!(
-        (&report["made"], &report["not_run"]),
-        (&json!(20), &json!(0))
-    );
-    let note = "The programs change files in this folder, so the inputs ran one at a time";
-    let notes = report["notes"].as_array().unwrap();
-    assert!(
-        notes
-            .iter()
-            .any(|text| text.as_str().unwrap().starts_with(note)),
-        "{report}"
-    );
-    let mut files: Vec<_> = fs::read_dir(fixture.0.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+    tree
+}
+
+#[test]
+fn no_run_sees_another_one_and_the_files_are_compared() {
+    let fixture = Fixture::new("");
+    let folder = fixture.0.path();
+    // Moves a file, adds to another and says what it found.
+    let old = r#"import os, sys
+name = sys.argv[1]
+print(os.getcwd(), os.environ['PWD'], sorted(os.listdir()), open('stock').read())
+open('stock', 'a').write(name)
+os.makedirs('out')
+os.rename('data.txt', 'out/' + name)
+open(os.path.join(os.getcwd(), 'log'), 'w').write(str(os.getpid()))
+"#;
+    fs::write(folder.join("old.py"), old).unwrap();
+    fs::write(folder.join("new.py"), old).unwrap();
+    fs::write(folder.join("stock"), "1").unwrap();
+    fs::write(folder.join("data.txt"), "a\nb\n").unwrap();
+    let before = tree(folder);
+    let inputs: String = (0..12)
+        .map(|n| format!("{{\"args\":[\"f{n}\"]}}\n"))
         .collect();
-    files.sort();
-    assert_eq!(files, ["log", "new.py", "old.py", "samples"]);
+    let args = ["--inputs", "-", "--ignore-file", "log"];
+    let report = fixture.json(&args, &inputs, 0);
+    assert_eq!(report["same"], 12, "{report}");
+    // Without it the log differs, and it says where the programs ran.
+    let report = fixture.json(&args[..2], &inputs, 1);
+    assert_eq!(report["groups"][0]["differs"], json!(["files"]));
+    let output = &report["groups"][0]["example"]["old"];
+    let real = folder.canonicalize().unwrap();
+    let start = format!("{0} {0} ['data.txt', ", real.display());
+    let stdout = output["stdout"].as_str().unwrap();
+    assert!(
+        stdout.starts_with(&start) && stdout.ends_with(" 1\n"),
+        "{stdout}"
+    );
+    assert_eq!(output["files"]["data.txt"], "removed");
+    assert_eq!(output["files"]["out/f0"], json!({"added": "a\nb\n"}));
+    assert_eq!(output["files"]["stock"], json!({"modified": "1f0"}));
+
+    let new = old.replace("'a').write(name)", "'a').write(name + '!')");
+    fs::write(folder.join("new.py"), &new).unwrap();
+    let shown = text(&fixture.run(&args, "{\"args\":[\"x\"]}\n").stdout);
+    let expected = "1. 1 input differs in files\n  smallest input: {\"args\":[\"x\"]}\n  files changed:\n    old: D data.txt, A out/, A out/x, M stock\n    new: D data.txt, A out/, A out/x, M stock\n  file stock, line 1:\n    old: 1x\n    new: 1x!\n";
+    assert!(shown.contains(expected), "{shown}");
+    let new = old.replace("os.rename('data.txt', 'out/' + name)", "");
+    fs::write(folder.join("new.py"), &new).unwrap();
+    let shown = text(&fixture.run(&args, "{\"args\":[\"x\"]}\n").stdout);
+    let expected = "  file data.txt:\n    old: removed\n    new: not changed\n";
+    assert!(shown.contains(expected), "{shown}");
+
+    fs::write(folder.join("new.py"), old).unwrap();
+    assert_eq!(tree(folder), before);
+}
+
+#[test]
+fn what_is_outside_the_project_is_named() {
+    let fixture = Fixture::new(RIGHT);
+    let inside = fixture.0.path().join("samples");
+    let diff = |old: &str| {
+        let mut child = Command::new(ata_testkit::ata_bin())
+            .current_dir(&inside)
+            .args(["diff", old, "python3 -V", "--inputs", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = b"{\"args\":[\"../new.py\",\"../none\",\"..\"]}\n";
+        // It may end before it reads this.
+        let _ = child.stdin.take().unwrap().write_all(input);
+        child.wait_with_output().unwrap()
+    };
+    let refused = diff("python3 ../old.py");
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let shown = text(&refused.stderr);
+    assert!(
+        shown.contains("old program: ../old.py is outside the project folder"),
+        "{shown}"
+    );
+    // Both fail alike only because the file is not there.
+    let output = diff("python3 -V");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let shown = text(&output.stdout);
+    assert!(
+        shown.contains("because it is outside the project folder: ../new.py. "),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_change_of_the_project_itself_is_named() {
+    // It knows the full path of one file and writes another one into its copy.
+    let program =
+        "import sys\nopen('HERE/log', 'a').write('x')\nopen('own', 'w')\nprint(sys.argv[1])\n";
+    let input = "{\"args\":[{\"vary\":\"2\"}]}\n";
+    let (shown, names) = files_after(program, input, &["--extra", "5"], &[]);
+    assert!(
+        shown.contains(
+            "changed in the project folder itself while the programs ran in copies of it: log. "
+        ),
+        "{shown}"
+    );
+    assert_eq!(names, ["log"]);
+    assert!(
+        shown.starts_with("Compared 1 input: 0 the same, 1 different\n"),
+        "{shown}"
+    );
+
+    // Two programs that do the same are not called the same then.
+    let fixture = Fixture::new("");
+    let log = fixture.0.path().join("log");
+    let program = format!("open({log:?}, 'a').write('x')\n");
+    fs::write(fixture.0.path().join("old.py"), &program).unwrap();
+    fs::write(fixture.0.path().join("new.py"), &program).unwrap();
+    let args = ["--inputs", "-", "--extra", "5"];
+    let report = fixture.json(&args, input, 2);
+    assert_eq!(report["changed_in_project"], json!(["log"]));
+    assert_eq!((&report["same"], &report["made"]), (&json!(1), &json!(0)));
+    // A file that nobody cares about is no reason.
+    let args = [&args[..], &["--ignore-file", "log"]].concat();
+    let report = fixture.json(&args, input, 0);
+    assert_eq!(report["made"], 5);
+    // But a program may have read it.
+    let notes = report["notes"].to_string();
+    assert!(
+        notes.contains("changed in the project folder during the runs: log."),
+        "{notes}"
+    );
+
+    // Made inputs stop as soon as one of them does it.
+    let made = format!("import sys\nif sys.argv[1] != '2': open({log:?}, 'a').write('x')\n");
+    fs::write(fixture.0.path().join("old.py"), &made).unwrap();
+    fs::write(fixture.0.path().join("new.py"), &made).unwrap();
+    let args = ["--inputs", "-", "--extra", "100", "--jobs", "1"];
+    assert_eq!(fixture.json(&args, input, 2)["made"], 4);
 }
 
 #[test]
@@ -320,15 +434,18 @@ fn hidden_characters_are_shown_and_can_be_repeated() {
     );
 }
 
-/// Runs the same program on both sides, except that the new one prints more.
+/// Runs the same program on both sides, except that the new one prints more. `HERE` in it is the
+/// project folder itself. Returns what is new there.
 fn files_after(
     program: &str,
     inputs: &str,
     extra: &[&str],
     files: &[&str],
 ) -> (String, Vec<String>) {
-    let fixture = Fixture::new(&format!("{program}print('new')\n"));
+    let fixture = Fixture::new("");
     let folder = fixture.0.path();
+    let program = program.replace("HERE", folder.to_str().unwrap());
+    fs::write(folder.join("new.py"), format!("{program}print('new')\n")).unwrap();
     fs::write(folder.join("old.py"), program).unwrap();
     for name in files {
         fs::write(folder.join(name), "precious").unwrap();
@@ -369,7 +486,7 @@ fn no_file_is_touched_that_no_given_input_names() {
         files_after(asks, inputs, extra, &["keep.txt"]);
         let inputs = "{\"args\":[\"--out\",\"result\",\"data.txt\"]}\n";
         let (_, names) = files_after(copies, inputs, extra, &["data.txt"]);
-        assert_eq!(names, ["result"], "{extra:?}");
+        assert!(names.is_empty(), "{names:?} after {extra:?}");
         let inputs = "{\"args\":[\"keep.txt\"]}\n{\"args\":[\"--delete\",\"gone.txt\"]}\n";
         files_after(deletes, inputs, extra, &["keep.txt"]);
         let inputs = "{\"args\":[\"--dry-run\"],\"stdin\":{\"vary\":\"a 1\\nb 2\\n\"}}\n";
@@ -391,62 +508,6 @@ fn no_file_is_touched_that_no_given_input_names() {
             );
         }
     }
-}
-
-#[test]
-fn files_that_only_made_inputs_write_are_noticed() {
-    let late = "Note: Inputs that ATA made changed files in this folder, and no given input did. ATA stopped there. ";
-    let early = "Note: The programs change files in this folder, so the inputs ran one at a time";
-    // The given value writes nothing.
-    let sometimes = "import sys\nif sys.argv[1] != '5': open('f_' + str(len(sys.argv[1])), 'w')\nprint(sys.stdin.read())\n";
-    let input = "{\"args\":[{\"vary\":\"5\"}],\"stdin\":\"a 1\\nb 2\\n\"}\n";
-    let args = ["--extra", "100", "--jobs", "1"];
-    let (shown, _) = files_after(sometimes, input, &args, &[]);
-    // It looks after every four inputs.
-    assert!(
-        shown.contains(&format!("{late}96 more inputs were not run")),
-        "{shown}"
-    );
-    assert!(
-        shown.starts_with("Compared 1 input and 4 made from it"),
-        "{shown}"
-    );
-
-    // A variable can name a file as well, and a hidden file is a file.
-    let variable = "import os, sys\nopen(os.environ['OUT'], 'w')\nprint(sys.stdin.read())\n";
-    let input = "{\"args\":[],\"stdin\":\"a 1\\n\",\"env\":{\"OUT\":\".report\"}}\n";
-    let (shown, names) = files_after(variable, input, &["--extra", "60"], &[]);
-    assert!(shown.contains(early), "{shown}");
-    assert_eq!(names, [".report"]);
-}
-
-#[test]
-fn shrinking_stops_when_it_changes_files() {
-    // Neither the given inputs nor the one made from them are short enough to write.
-    let short = "import sys\ntext = sys.stdin.read()\nif len(text) < 20: open('short', 'a').write('x')\nprint(text[:1])\n";
-    let fixture = Fixture::new(&short.replace(
-        "text[:1]",
-        "text[:1] + '!' * (1 + text.count('b')) * (len(text) >= 20)",
-    ));
-    fs::write(fixture.0.path().join("old.py"), short).unwrap();
-    let inputs: String = ["a", "b"]
-        .map(|letter| {
-            let text = format!("{letter} ").repeat(50);
-            format!("{{\"args\":[],\"stdin\":{{\"vary\":\"{text}\\n\"}}}}\n")
-        })
-        .concat();
-    let args = ["--inputs", "-", "--extra", "1", "--jobs", "1"];
-    let report = fixture.json(&args, &inputs, 1);
-    assert_eq!(
-        (&report["made"], &report["not_run"]),
-        (&json!(1), &json!(0))
-    );
-    assert!(report["groups"].as_array().unwrap().len() > 1, "{report}");
-    let notes = report["notes"].to_string();
-    assert!(notes.contains("ATA stopped there. Check"), "{notes}");
-    // One input for each program, and no other group is tried after that.
-    let runs = fs::read_to_string(fixture.0.path().join("short")).unwrap();
-    assert_eq!(runs, "xx");
 }
 
 #[test]

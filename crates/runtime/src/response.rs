@@ -1,5 +1,7 @@
 //! JSON response shapes shared by the command-line and MCP front ends.
 
+use std::collections::BTreeMap;
+
 use ata_types::{
     api::{
         AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentProposalSummary,
@@ -15,7 +17,7 @@ use ata_types::{
 };
 use serde_json::{Value, json};
 
-use crate::diff::{DiffReport, End, ProgramOutput, text_or_bytes};
+use crate::diff::{Content, DiffReport, End, FileChange, ProgramOutput, text_or_bytes};
 
 /// Encode the comparison of two programs. Not part of `api.schema.json`: the form may change
 /// until `ata start` uses it.
@@ -31,8 +33,24 @@ pub fn diff(report: &DiffReport) -> Value {
         }
         value
     };
+    let written = |content: &Content| match &content.bytes {
+        Some(bytes) => text_or_bytes(bytes),
+        None => json!({ "size": content.size, "digest": content.digest }),
+    };
+    let file = |change: &FileChange| match change {
+        FileChange::Added(content) => json!({ "added": written(content) }),
+        FileChange::Modified(content) => json!({ "modified": written(content) }),
+        FileChange::Folder => json!("folder"),
+        FileChange::Link(target) => json!({ "link": target.to_string_lossy() }),
+        FileChange::Other => json!("other"),
+        FileChange::Removed => json!("removed"),
+    };
     let output = |output: &ProgramOutput| {
-        json!({
+        let files = output.files.iter();
+        let files: BTreeMap<_, _> = files
+            .map(|(path, change)| (path.to_string_lossy(), file(change)))
+            .collect();
+        let mut value = json!({
             "exit": match output.end {
                 End::Code(code) => json!(code),
                 End::Signal(signal) => json!({ "signal": signal }),
@@ -40,7 +58,11 @@ pub fn diff(report: &DiffReport) -> Value {
             },
             "stdout": text_or_bytes(&output.stdout),
             "stderr": text_or_bytes(&output.stderr),
-        })
+        });
+        if !files.is_empty() {
+            value["files"] = json!(files);
+        }
+        value
     };
     let groups: Vec<_> = report
         .groups
@@ -93,7 +115,7 @@ pub fn diff(report: &DiffReport) -> Value {
             "variables": report.tried.variables,
         },
         "never_changed": report.never_changed.iter().map(|&index| input(index)).collect::<Vec<_>>(),
-        "not_run": report.not_run,
+        "changed_in_project": report.changed_in_project,
         "groups": groups,
         "not_checked": not_checked,
         "notes": report.notes(),

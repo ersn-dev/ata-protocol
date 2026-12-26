@@ -1,42 +1,50 @@
 //! `ata diff OLD NEW`: run two programs on the same inputs and group where they differ. Needs no
 //! session and writes no state; the result helps while writing and is never gate evidence.
 //!
+//! - `copies`: a copy of the project folder per run, and which files the run changed.
 //! - `input`: the two command lines and the inputs, from a folder of samples or JSON lines.
 //! - `group`: where two outputs first differ, and which differences look alike.
 //! - `multiply`: new inputs made from the given ones. `shrink`: a smaller input per group.
 //! - `kept`: what in the given inputs never changed.
 
+mod copies;
 mod group;
 mod input;
 mod kept;
 mod multiply;
 mod shrink;
 
-pub use group::{Group, LineDifference, Stream, first_difference, is_hidden};
+pub use copies::{Content, FileChange, FileChanges};
+pub use group::{
+    FileDifference, Group, LineDifference, Stream, file_status, first_difference,
+    first_file_difference, is_hidden,
+};
 pub(crate) use input::text_or_bytes;
 pub use input::{ProgramInput, read_inputs, read_samples};
 
 use std::{
     collections::BTreeSet,
-    fmt, fs, mem,
-    path::{Path, PathBuf},
+    fmt, mem,
+    path::PathBuf,
     process::Command,
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     thread,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use ata_host::{ProgramRun, exit_code, run_program};
 use ata_types::api::{ApiError, ErrorCode};
 
+use copies::{Copies, ProjectCopy};
 use group::{Groups, differing};
 use input::Program;
 use multiply::Maker;
 
-/// Bound on each captured stream; an input whose output exceeds it is not compared.
+/// Bound on each captured stream; an input whose output exceeds it is not compared. Also how
+/// much of the files that a run writes is kept to show it; larger ones are compared by digest.
 const MAX_CAPTURE: usize = 4 << 20;
 /// For how many groups a smaller input is searched, how many inputs are tried for each, and
 /// how long all of it may take.
@@ -48,12 +56,17 @@ const SHRINK_TIME: Duration = Duration::from_secs(20);
 const JOBS: usize = 8;
 /// How many inputs per job are compared before the next ones are made.
 const PART: usize = 4;
-/// How many given inputs run alone first, to see whether the programs change files.
-const ALONE: usize = 3;
-/// How many files in the folder are watched for changes; with more, none are.
-const WATCHED: usize = 20_000;
-/// Folders that are not watched: Git's, installed packages and Python's compiled files.
-const IGNORED: [&str; 4] = [".git", ".venv", "node_modules", "__pycache__"];
+/// Folders in which changes do not count: Git's, installed packages and caches.
+const IGNORED: [&str; 8] = [
+    ".git",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".cache",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+];
 /// For how many groups the old program runs again, to see whether its output is stable.
 const REPEATED_GROUPS: usize = 10;
 
@@ -64,7 +77,7 @@ pub struct DiffRequest {
     pub old: String,
     /// Command line of the program that must behave the same.
     pub new: String,
-    /// The folder both programs run in.
+    /// The project folder. Each run gets a copy of it to run in.
     pub directory: PathBuf,
     /// What each program is given, one run per input and side.
     pub inputs: Vec<ProgramInput>,
@@ -77,6 +90,8 @@ pub struct DiffRequest {
     pub ignore_stderr: bool,
     /// How many inputs run at once; `None` for as many as the machine has cores, at most 8.
     pub jobs: Option<usize>,
+    /// Files and folders in the project folder whose changes do not count.
+    pub ignore_files: Vec<PathBuf>,
 }
 
 /// How a program ended.
@@ -97,6 +112,8 @@ pub struct ProgramOutput {
     pub stdout: Vec<u8>,
     /// Bytes written to stderr.
     pub stderr: Vec<u8>,
+    /// What it changed in the project folder.
+    pub files: FileChanges,
     /// How it ended.
     pub end: End,
 }
@@ -118,18 +135,16 @@ pub struct DiffReport {
     pub old_always_failed: bool,
     /// Whether the new program failed on every input, although the old one did not.
     pub new_always_failed: bool,
-    /// Whether the programs changed files in their folder.
-    pub changed_files: Option<ChangedFiles>,
-    /// Whether changes of files could be seen at all.
-    pub watched: bool,
+    /// What was changed in the project folder itself while the programs ran in copies of it.
+    pub changed_in_project: Vec<String>,
+    /// The same for what `--ignore-file` leaves out.
+    pub ignored_in_project: Vec<String>,
     /// How many given inputs were too large to make others from.
     pub too_large: usize,
     /// On how many inputs stderr differed, when that was not counted.
     pub stderr_ignored: Option<usize>,
     /// How many made inputs were dropped because the old program gave no result.
     pub dropped: usize,
-    /// How many made inputs did not run, because others changed files.
-    pub not_run: usize,
     /// Whether inputs were to be made from the given ones.
     pub wanted_more: bool,
     /// Indexes of given inputs that hold a value or a stdin ATA may not change. Of inputs that
@@ -137,19 +152,11 @@ pub struct DiffReport {
     pub never_changed: Vec<usize>,
     /// Whether ATA may change something in a given input.
     pub marked: bool,
+    /// Arguments of the given inputs that name something beside the project folder, where the
+    /// copies have nothing.
+    pub outside: Vec<String>,
     /// What the compared inputs used.
     pub tried: Tried,
-}
-
-/// When it was seen that the programs change files in their folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChangedFiles {
-    /// Before several inputs ran at once.
-    Early,
-    /// Only after several inputs had run at once.
-    AtOnce,
-    /// Only after inputs had run that ATA made. It then stopped.
-    Changed,
 }
 
 /// What the compared inputs used, so that what is missing can be seen.
@@ -207,7 +214,7 @@ pub enum Verdict {
     NoDifference,
     /// At least one input differs.
     Difference,
-    /// No input differs, but at least one was not checked.
+    /// No input differs, but at least one was not checked or the project itself changed.
     NotChecked,
 }
 
@@ -217,11 +224,15 @@ impl DiffReport {
         self.groups.iter().map(|group| group.inputs.len()).sum()
     }
 
-    /// The overall result. An unchecked input never counts as a match.
+    /// The overall result. An unchecked input never counts as a match, and nothing does when the
+    /// project itself changed: the programs may not have run on what it was.
     pub fn verdict(&self) -> Verdict {
         if !self.groups.is_empty() {
             Verdict::Difference
-        } else if !self.not_checked.is_empty() {
+        } else if !self.not_checked.is_empty()
+            || !self.changed_in_project.is_empty()
+            || !self.outside.is_empty()
+        {
             Verdict::NotChecked
         } else {
             Verdict::NoDifference
@@ -244,12 +255,19 @@ impl DiffReport {
     /// What this comparison does not say.
     pub fn notes(&self) -> Vec<String> {
         let mut notes = vec![
-            "Only these inputs were compared. Files the programs write were not, and each program can see the files the other left.".to_owned(),
+            "Only these inputs were compared, and not what the programs do outside the project folder.".to_owned(),
         ];
         let mut note = |text: &str| notes.push(text.to_owned());
         if let Some(count) = self.stderr_ignored.filter(|&count| count > 0) {
             note(&format!(
                 "stderr differed on {count} of the inputs and was not counted."
+            ));
+        }
+        if !self.outside.is_empty() {
+            let named = self.outside.iter().take(NAMED).cloned();
+            note(&format!(
+                "The programs could not see what these arguments name, because it is outside the project folder: {}. Write the full path.",
+                named.collect::<Vec<_>>().join(", ")
             ));
         }
         if self.dropped > 0 {
@@ -272,28 +290,23 @@ impl DiffReport {
                 named.join("; ")
             ));
         }
-        match self.changed_files {
-            Some(ChangedFiles::Early) => {
-                note("The programs change files in this folder, so the inputs ran one at a time.")
-            }
-            Some(ChangedFiles::AtOnce) => note(
-                "The programs change files in this folder. ATA saw this only after several inputs had run at once. If they use the same files, repeat this with --jobs 1.",
-            ),
-            Some(ChangedFiles::Changed) => {
-                let not_run = match self.not_run {
-                    0 => String::new(),
-                    count => format!(" {count} more inputs were not run."),
-                };
-                note(&format!(
-                    "Inputs that ATA made changed files in this folder, and no given input did. ATA stopped there.{not_run} Check whether what is marked can do harm."
-                ));
-            }
-            None => {}
+        if !self.changed_in_project.is_empty() {
+            let named = self.changed_in_project.iter().take(NAMED).cloned();
+            let more = match self.changed_in_project.len().saturating_sub(NAMED) {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
+            note(&format!(
+                "These files changed in the project folder itself while the programs ran in copies of it: {}{more}. Either you or another tool did that, or a program that knows their full path. ATA made no more inputs after that.",
+                named.collect::<Vec<_>>().join(", ")
+            ));
         }
-        if !self.watched {
-            note(
-                "There are too many files in this folder to see whether the programs change them.",
-            );
+        if !self.ignored_in_project.is_empty() {
+            let named = self.ignored_in_project.iter().take(NAMED).cloned();
+            note(&format!(
+                "These files are left out with --ignore-file, but they changed in the project folder during the runs: {}. Programs that read them may differ because of that.",
+                named.collect::<Vec<_>>().join(", ")
+            ));
         }
         if self.too_large > 0 {
             note(&format!(
@@ -311,7 +324,16 @@ impl DiffReport {
                 "{unstable} of the groups may not be real: the old program gave another output when it ran again on the same input."
             ));
         }
-        if !self.groups.is_empty() {
+        if let Some(path) = self.groups.iter().find_map(|group| {
+            let found = first_file_difference(&group.old, &group.new)?;
+            // Beside the project nothing can be left out.
+            (!found.path.starts_with("..")).then_some(found.path)
+        }) {
+            note(&format!(
+                "Files are compared byte by byte. Where that says nothing, as for a log, a cache or a database, leave the file or its folder out: --ignore-file {path}"
+            ));
+        }
+        if self.groups.iter().any(|group| group.inputs.len() > 1) {
             note(
                 "Only the first differing line is shown, and one group can hold more than one mistake. --json lists every input of a group.",
             );
@@ -337,9 +359,6 @@ impl DiffReport {
                     "mark what can do no harm whatever stands there, as in {MARK}, and run it again with --extra 300 to try other values, or continue with the next part"
                 );
             }
-            Verdict::NoDifference if self.changed_files == Some(ChangedFiles::Changed) => {
-                "check which files the made inputs changed before you run this again"
-            }
             Verdict::NoDifference if !self.wanted_more => {
                 "run it again with --extra 300 to try more inputs made from these, or continue with the next part"
             }
@@ -351,6 +370,12 @@ impl DiffReport {
                 "make the old program give the same output every time, for example with a fixed date or seed"
             }
             Verdict::Difference => "fix the new program, then run the same command again",
+            Verdict::NotChecked if !self.changed_in_project.is_empty() => {
+                "if you or another tool changed these files, run the same command again; if the programs did, make them use paths from the project folder"
+            }
+            Verdict::NotChecked if !self.outside.is_empty() => {
+                "write these paths in full, then run the same command again"
+            }
             Verdict::NotChecked => {
                 "change what kept these inputs from being checked, then run the same command again"
             }
@@ -378,24 +403,49 @@ type Outcome = Result<Compared, Missing>;
 struct Programs {
     old: Program,
     new: Program,
+    copies: Copies,
     ignore_stderr: bool,
 }
 
 impl Programs {
-    /// Run both programs on one input, the old one first.
+    /// Run both programs on one input, the old one first. Both run at the same path, one after
+    /// the other, each in the project as it was at the start.
     fn compare(&self, input: &ProgramInput, timeout: Duration) -> Outcome {
-        let old = self.old.run(input, timeout).map_err(Missing::Old)?;
+        self.copies
+            .lend(|copy| self.compare_in(copy, input, timeout))
+    }
+
+    fn compare_in(
+        &self,
+        copy: &mut ProjectCopy,
+        input: &ProgramInput,
+        timeout: Duration,
+    ) -> Outcome {
+        let copies = &self.copies;
+        let old = self.old.run(copies, copy, input, timeout);
+        let old = old.map_err(Missing::Old)?;
         if let End::TimedOut(seconds) = old.end {
             return Err(Missing::Old(format!(
                 "the old program did not finish within {seconds} s"
             )));
         }
-        let new = self.new.run(input, timeout).map_err(Missing::New)?;
+        let new = self.new.run(copies, copy, input, timeout);
+        let new = new.map_err(Missing::New)?;
         Ok(Compared {
             differs: differing(&old, &new, self.ignore_stderr),
             old,
             new,
         })
+    }
+
+    /// Make copies for `count` more inputs, of which one takes as long as `run`. Returns how many
+    /// inputs can run at once.
+    fn provide(&mut self, asked: Option<usize>, count: usize, run: Duration) -> usize {
+        let jobs = asked.unwrap_or_else(|| {
+            let cores = thread::available_parallelism().map_or(1, |cores| cores.get().min(JOBS));
+            cores.min(worthwhile(count, run, self.copies.effort))
+        });
+        self.copies.provide(jobs.min(count))
     }
 
     /// Run the inputs, `jobs` at a time. The outcomes are in the order of the inputs.
@@ -421,8 +471,7 @@ impl Programs {
         outcomes.into_iter().map(|(_, outcome)| outcome).collect()
     }
 
-    /// A smaller input for one of the groups and what the programs do with it. Stops when `watch`
-    /// sees a change.
+    /// A smaller input for one of the groups and what the programs do with it.
     fn smaller(
         &self,
         groups: &[Group],
@@ -430,7 +479,6 @@ impl Programs {
         start: &ProgramInput,
         timeout: Duration,
         deadline: Instant,
-        watch: Option<&Watch>,
     ) -> Option<(ProgramInput, ProgramOutput, ProgramOutput)> {
         let mut found = None;
         let smaller = shrink::shrink(start.clone(), SHRINK_TRIES, |input| {
@@ -439,9 +487,6 @@ impl Programs {
                 return None;
             }
             let run = self.compare(input, timeout.min(left));
-            if watch.is_some_and(Watch::sees_change) {
-                return None;
-            }
             let Ok(run) = run else {
                 return Some(false);
             };
@@ -462,14 +507,10 @@ impl Programs {
         inputs: &[ProgramInput],
         timeout: Duration,
         jobs: usize,
-        watch: Option<&Watch>,
     ) {
         let deadline = Instant::now() + SHRINK_TIME;
         let count = groups.len().min(SHRUNK_GROUPS);
         for first in (0..count).step_by(jobs) {
-            if watch.is_some_and(Watch::sees_change) {
-                break;
-            }
             let last = (first + jobs).min(count);
             let found: Vec<_> = thread::scope(|scope| {
                 let groups = &groups[..];
@@ -481,7 +522,7 @@ impl Programs {
                         (group.stable != Some(false) && !hangs).then(|| {
                             scope.spawn(|| {
                                 let start = &inputs[group.example];
-                                self.smaller(groups, group, start, timeout, deadline, watch)
+                                self.smaller(groups, group, start, timeout, deadline)
                             })
                         })
                     })
@@ -521,7 +562,9 @@ impl Programs {
     /// everything that differs is something else this time.
     fn repeat(&self, groups: &mut [Group], inputs: &[ProgramInput], timeout: Duration) {
         for group in groups.iter_mut().take(REPEATED_GROUPS) {
-            let again = self.old.run(&inputs[group.example], timeout);
+            let input = &inputs[group.example];
+            let copies = &self.copies;
+            let again = copies.lend(|copy| self.old.run(copies, copy, input, timeout));
             // A difference is real when one of the things that differ did not change by itself.
             let stable = again.is_ok_and(|again| {
                 let changed = differing(&group.old, &again, self.ignore_stderr);
@@ -532,55 +575,12 @@ impl Programs {
     }
 }
 
-/// The files in the project folder before the programs ran.
-struct Watch<'a> {
-    directory: &'a Path,
-    before: Option<Files>,
-}
-
-/// Name, size and time of the files in a folder and its subfolders.
-type Files = BTreeSet<(PathBuf, u64, Option<SystemTime>)>;
-
-impl<'a> Watch<'a> {
-    fn new(directory: &'a Path) -> Self {
-        Self {
-            directory,
-            before: files_in(directory),
-        }
-    }
-
-    /// Whether a file was added, changed or removed since then.
-    fn sees_change(&self) -> bool {
-        self.before.is_some() && files_in(self.directory) != self.before
-    }
-}
-
-/// The files in a folder, without what tools keep there for themselves. `None` when there are
-/// too many.
-fn files_in(directory: &Path) -> Option<Files> {
-    let mut files = BTreeSet::new();
-    let mut folders = vec![directory.to_owned()];
-    while let Some(folder) = folders.pop() {
-        // What cannot be read cannot be watched, but the rest can.
-        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-            let name = entry.file_name();
-            if IGNORED.iter().any(|ignored| name == *ignored) {
-                continue;
-            }
-            let Ok(metadata) = entry.metadata() else {
-                continue;
-            };
-            if metadata.is_dir() {
-                folders.push(entry.path());
-            } else {
-                files.insert((entry.path(), metadata.len(), metadata.modified().ok()));
-            }
-            if files.len() + folders.len() > WATCHED {
-                return None;
-            }
-        }
-    }
-    Some(files)
+/// How many copies make `count` runs of length `run` finish first, when each takes `effort` to
+/// make: the smallest `jobs * effort + count * run / jobs`.
+fn worthwhile(count: usize, run: Duration, effort: Duration) -> usize {
+    let runs = run.as_secs_f64() * count as f64;
+    let jobs = (runs / effort.as_secs_f64().max(1e-6)).sqrt();
+    (jobs.round() as usize).max(1)
 }
 
 /// Collects what became of the inputs.
@@ -653,9 +653,9 @@ impl Collector {
     }
 }
 
-/// Run both programs once per input, the old one first, and compare what they did. When more
-/// inputs are asked for, do the same with inputs made from the given ones, and look for a
-/// smaller input per group.
+/// Run both programs once per input, each run in its own copy of the project folder, and compare
+/// what they did. When more inputs are asked for, do the same with inputs made from the given
+/// ones, and look for a smaller input per group.
 pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     if request.inputs.is_empty() {
         return Err(invalid("no inputs to compare"));
@@ -664,9 +664,10 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
         .directory
         .canonicalize()
         .map_err(|err| invalid(format!("{}: {err}", request.directory.display())))?;
-    let programs = Programs {
+    let mut programs = Programs {
         old: Program::resolve("old", &request.old, &directory)?,
         new: Program::resolve("new", &request.new, &directory)?,
+        copies: Copies::new(&directory, &request.ignore_files)?,
         ignore_stderr: request.ignore_stderr,
     };
     let options = programs.old.arguments.iter();
@@ -681,18 +682,18 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
             not_checked: Vec::new(),
             old_always_failed: false,
             new_always_failed: false,
-            changed_files: None,
-            watched: true,
+            changed_in_project: Vec::new(),
+            ignored_in_project: Vec::new(),
             too_large: 0,
             stderr_ignored: request.ignore_stderr.then_some(0),
             dropped: 0,
-            not_run: 0,
             wanted_more: request.extra > 0,
             never_changed: kept::never_changed(&request.inputs),
             marked: request
                 .inputs
                 .iter()
                 .any(|input| input.vary_stdin || !input.vary.is_empty()),
+            outside: input::outside(&request.inputs, &directory),
             tried: Tried {
                 options: options.map(str::to_owned).collect(),
                 ..Tried::default()
@@ -704,34 +705,25 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
         old_failed: 0,
         new_worked: 0,
     };
-    let mut jobs = request.jobs.unwrap_or_else(|| {
-        thread::available_parallelism().map_or(1, |cores| cores.get().min(JOBS))
-    });
-    let watch = Watch::new(&directory);
-    collector.report.watched = watch.before.is_some();
-    let (first, rest) = request.inputs.split_at(ALONE.min(given));
+    // One input alone shows how long a run takes, and so how many copies are worth their time.
+    let (first, rest) = request.inputs.split_at(1);
+    let start = Instant::now();
     collector.run(&programs, first, request.timeout, 1);
-    let mut changed_files = watch.sees_change().then_some(ChangedFiles::Early);
-    if changed_files.is_some() {
-        jobs = 1;
-    }
-    collector.run(&programs, rest, request.timeout, jobs);
-    if changed_files.is_none() && watch.sees_change() {
-        let seen_in_time = jobs == 1;
-        changed_files = Some(if seen_in_time {
-            ChangedFiles::Early
-        } else {
-            ChangedFiles::AtOnce
-        });
-        jobs = 1;
+    let run = start.elapsed();
+    let mut jobs = 1;
+    if !rest.is_empty() {
+        jobs = programs.provide(request.jobs, rest.len(), run);
+        collector.run(&programs, rest, request.timeout, jobs);
     }
     let mut made: Vec<ProgramInput> = Vec::new();
     let mut left = request.extra;
     // Without a single result the commands are wrong, not the inputs.
-    if left > 0 && collector.report.not_checked.len() < given {
+    let mut unchanged = left == 0 || programs.copies.changed_in_project().0.is_empty();
+    if left > 0 && unchanged && collector.report.not_checked.len() < given {
         let mut maker = Maker::new(&request.inputs);
         collector.report.too_large = maker.too_large();
-        while left > 0 {
+        jobs = programs.provide(request.jobs, left, run);
+        while left > 0 && unchanged {
             let part: Vec<_> = maker.by_ref().take(left.min(jobs * PART)).collect();
             if part.is_empty() {
                 break;
@@ -739,12 +731,7 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
             left -= part.len();
             let kept = collector.run(&programs, &part, request.timeout, jobs);
             made.extend(kept.into_iter().cloned());
-            // No given input did this, so what is marked may do more harm than was thought.
-            if changed_files.is_none() && watch.sees_change() {
-                changed_files = Some(ChangedFiles::Changed);
-                collector.report.not_run = left;
-                break;
-            }
+            unchanged = programs.copies.changed_in_project().0.is_empty();
         }
     }
     let Collector {
@@ -762,17 +749,13 @@ pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     report.groups = groups.finish(given);
     // Before the first groups run again and shrink, so that these are the ones shown first.
     rare_last(&mut report);
-    // More runs only when they were asked for, and not after made inputs changed files.
-    if changed_files != Some(ChangedFiles::Changed) && request.extra > 0 {
-        let watch = changed_files.is_none().then_some(&watch);
+    // More runs only when they were asked for.
+    if request.extra > 0 && unchanged {
         let (groups, inputs) = (&mut report.groups, &report.inputs);
         programs.repeat(groups, inputs, request.timeout);
-        programs.shrink(groups, inputs, request.timeout, jobs, watch);
-        if watch.is_some_and(Watch::sees_change) {
-            changed_files = Some(ChangedFiles::Changed);
-        }
+        programs.shrink(groups, inputs, request.timeout, jobs);
     }
-    report.changed_files = changed_files;
+    (report.changed_in_project, report.ignored_in_project) = programs.copies.changed_in_project();
     // A smaller example may have lost its rare characters.
     rare_last(&mut report);
     Ok(report)
@@ -788,17 +771,28 @@ fn rare_last(report: &mut DiffReport) {
 }
 
 impl Program {
-    /// Run the program on one input. The error says why the run gave no result.
-    fn run(&self, input: &ProgramInput, timeout: Duration) -> Result<ProgramOutput, String> {
-        let mut command = Command::new(&self.executable);
+    /// Run the program on one input in `copy`, and see what it changed there. The error says why the run
+    /// gave no result.
+    fn run(
+        &self,
+        copies: &Copies,
+        copy: &mut ProjectCopy,
+        input: &ProgramInput,
+        timeout: Duration,
+    ) -> Result<ProgramOutput, String> {
+        copy.prepare(copies)?;
+        let mut command = Command::new(copy.executable(copies, &self.executable));
         command
             .args(&self.arguments)
             .args(&input.args)
+            // Some programs believe this more than the folder they run in.
+            .env("PWD", &copy.folder)
             .envs(&input.env)
-            .current_dir(&self.directory);
+            .current_dir(&copy.folder);
         let side = self.side;
-        let run = run_program(&mut command, input.stdin.clone(), timeout, MAX_CAPTURE)
-            .map_err(|err| format!("the {side} program could not run: {err}"))?;
+        let run = run_program(&mut command, input.stdin.clone(), timeout, MAX_CAPTURE);
+        let files = copy.changes(copies);
+        let run = run.map_err(|err| format!("the {side} program could not run: {err}"))?;
         let ProgramRun::Finished {
             status,
             stdout,
@@ -808,9 +802,13 @@ impl Program {
             return Ok(ProgramOutput {
                 stdout: Vec::new(),
                 stderr: Vec::new(),
+                files: FileChanges::new(),
                 end: End::TimedOut(timeout.as_secs()),
             });
         };
+        let files = files.map_err(|err| {
+            format!("the files the {side} program changed could not be read: {err}")
+        })?;
         for (name, capture) in [("stdout", &stdout), ("stderr", &stderr)] {
             if capture.truncated {
                 return Err(format!(
@@ -826,8 +824,9 @@ impl Program {
             return Err(format!("the {side} program ended without a status"));
         };
         Ok(ProgramOutput {
-            stdout: stdout.bytes,
-            stderr: stderr.bytes,
+            stdout: copy.outward(copies, stdout.bytes),
+            stderr: copy.outward(copies, stderr.bytes),
+            files,
             end,
         })
     }
@@ -849,7 +848,7 @@ mod tests {
         DiffRequest {
             old: old.into(),
             new: new.into(),
-            directory: ".".into(),
+            directory: "src".into(),
             inputs: vec![ProgramInput {
                 args: args.iter().map(|&arg| arg.to_owned()).collect(),
                 ..ProgramInput::default()
@@ -858,6 +857,7 @@ mod tests {
             extra: 0,
             ignore_stderr: false,
             jobs: None,
+            ignore_files: Vec::new(),
         }
     }
 
@@ -875,6 +875,21 @@ mod tests {
         let failed = diff(request("rustc", "rustc", &["--no-such-option"])).unwrap();
         assert_eq!(failed.verdict(), Verdict::NoDifference);
         assert!(failed.old_always_failed);
+    }
+
+    #[test]
+    fn copies_are_made_only_when_they_save_time() {
+        let jobs = |count, run, effort| {
+            worthwhile(
+                count,
+                Duration::from_millis(run),
+                Duration::from_millis(effort),
+            )
+        };
+        assert_eq!(jobs(20, 200, 1000), 2);
+        assert_eq!(jobs(2, 10, 1000), 1);
+        assert!(jobs(200, 50, 5) > 8);
+        assert!(jobs(1, 1, 0) > 8);
     }
 
     #[test]
@@ -938,15 +953,15 @@ mod tests {
             not_checked,
             old_always_failed: false,
             new_always_failed: false,
-            changed_files: None,
-            watched: true,
+            changed_in_project: Vec::new(),
+            ignored_in_project: Vec::new(),
             too_large: 0,
             stderr_ignored: None,
             dropped: 0,
-            not_run: 0,
             wanted_more: false,
             never_changed: Vec::new(),
             marked: false,
+            outside: Vec::new(),
             tried: Tried::default(),
         };
         let unchecked = || vec![(0, "slow".to_owned())];
@@ -957,6 +972,7 @@ mod tests {
         let output = |stdout: &str| ProgramOutput {
             stdout: stdout.into(),
             stderr: Vec::new(),
+            files: FileChanges::new(),
             end: End::Code(0),
         };
         let mut groups = Groups::default();
