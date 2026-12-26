@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::baseline::BaselineSet;
 use crate::compare::{CompareReport, ComparisonInForce};
 use crate::confidence::{ConfidenceRequest, ConfidenceResponse, IndependenceSummary};
+use crate::decisions::{AcceptedBy, DecisionMode, Decisions};
 pub use crate::policy::{DefaultsProvenance, GateEnvironment, VerificationMode};
 use crate::scenario::Scenario;
 use crate::sealed::SealedEntry;
@@ -41,8 +42,6 @@ pub enum ErrorCode {
     Locked,
     /// Request fields are inconsistent or invalid.
     InvalidRequest,
-    /// An agent operation must wait for a user decision on a current proposal.
-    ReviewRequired,
     /// The named proposal does not exist.
     UnknownProposal,
     /// The stored proposal does not match the digest reviewed by the user.
@@ -68,7 +67,6 @@ impl ErrorCode {
             Self::UnauthenticatedHistory => "unauthenticated_history",
             Self::Locked => "locked",
             Self::InvalidRequest => "invalid_request",
-            Self::ReviewRequired => "review_required",
             Self::UnknownProposal => "unknown_proposal",
             Self::ProposalChanged => "proposal_changed",
             Self::AlreadyDecided => "already_decided",
@@ -200,6 +198,8 @@ pub struct RecordedUnit {
     /// How many inputs an addition recorded; `None` for a first recording from the pool and for
     /// an approved replacement, which set a new root.
     pub added: Option<u64>,
+    /// The approved replacement proposal that this publication consumed.
+    pub proposal: Option<String>,
 }
 
 /// A candidate staged for user approval instead of being published.
@@ -213,6 +213,9 @@ pub struct PendingUnit {
     pub candidate_digest: String,
     /// What no longer matches the active baseline, and how to settle it without a decision.
     pub reason: String,
+    /// The proposal that the user rejected and that this one asks for again. A decision mode does
+    /// not accept it, so it waits for the user.
+    pub rejected_before: Option<String>,
 }
 
 /// The publications and staged candidates of one record operation.
@@ -353,6 +356,11 @@ pub struct ProposePolicyRequest {
 pub struct ProposeResponse {
     /// The recorded proposal.
     pub proposal: Proposal,
+    /// The approval, when a decision mode accepted the proposal at once.
+    pub decision: Option<Decision>,
+    /// The proposal that the user rejected and that this one asks for again. A decision mode does
+    /// not accept it, so it waits for the user.
+    pub rejected_before: Option<String>,
 }
 
 /// Read a recorded proposal by id.
@@ -389,6 +397,22 @@ pub struct DecideRequest {
 pub struct DecideResponse {
     /// The signed decision.
     pub decision: Decision,
+}
+
+/// Set the project's decision mode (local user channel only).
+#[derive(Debug, Clone, Copy)]
+pub struct SetModeRequest {
+    /// The mode in force from now on.
+    pub mode: DecisionMode,
+}
+
+/// Result of setting the decision mode.
+#[derive(Debug, Clone)]
+pub struct SetModeResponse {
+    /// The mode in force.
+    pub mode: DecisionMode,
+    /// Approvals of the waiting proposals that the mode covers, in log order.
+    pub accepted: Vec<Decision>,
 }
 
 /// How target execution was isolated from the original sources.
@@ -576,6 +600,10 @@ pub struct GateResponse {
     pub mode: VerificationMode,
     /// Provenance of contract, policy, and checker defaults active for this gate.
     pub defaults: DefaultsProvenance,
+    /// Who accepted what the report shows, and what waits for a decision.
+    pub decisions: Decisions,
+    /// The part of the counted differences that lies in the hidden arm, if there is one.
+    pub hidden_differences: Option<BTreeMap<AcceptedBy, u64>>,
 }
 
 /// Result of a user-authorized recovery.
@@ -622,6 +650,8 @@ pub struct StatusEntry {
     pub contract_digest: Option<String>,
     /// Digest of the active approved gate policy, if any.
     pub policy_digest: Option<String>,
+    /// Who accepted what for the unit, and what waits for a decision.
+    pub decisions: Decisions,
 }
 
 /// Current progress, never persisted as state.
@@ -642,10 +672,8 @@ pub struct AgentUnitState {
     pub status: UnitStatus,
     /// Sanitized reasons when not supported, blocked, or not yet verified.
     pub reasons: Vec<String>,
-    /// A current proposal awaits a user decision.
-    pub review: bool,
-    /// Current pending proposal id awaiting a user decision, if any.
-    pub pending_proposal: Option<String>,
+    /// Who accepted what for the unit, and what waits for a decision; nothing hidden.
+    pub decisions: Decisions,
     /// Whether forward progress requires a human/user action.
     pub requires_human: bool,
     /// Exact user-channel CLI command to unblock progress, if applicable.
@@ -673,19 +701,56 @@ pub struct AgentPendingUnit {
     pub proposal: String,
     /// What no longer matches the active baseline, and how to settle it without a decision.
     pub reason: String,
+    /// The proposal that the user rejected and that this one asks for again. A decision mode does
+    /// not accept it, so it waits for the user.
+    pub rejected_before: Option<String>,
+}
+
+/// Agent-facing publication of one unit's baseline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRecordedUnit {
+    /// Unit that was recorded.
+    pub unit: String,
+    /// The replacement proposal that took effect with it, if any.
+    pub proposal: Option<String>,
 }
 
 /// Agent-facing record summary without evidence addresses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRecordResponse {
     /// Units whose baselines were published.
-    pub recorded: Vec<String>,
+    pub recorded: Vec<AgentRecordedUnit>,
     /// Units whose candidates await user approval.
     pub pending: Vec<AgentPendingUnit>,
     /// Units whose active baseline was reproduced and has no new input.
     pub unchanged: Vec<String>,
     /// Units without any input to record.
     pub without_inputs: Vec<String>,
+}
+
+impl From<RecordResponse> for AgentRecordResponse {
+    fn from(response: RecordResponse) -> Self {
+        let recorded = response.recorded.into_iter();
+        let pending = response.pending.into_iter();
+        Self {
+            recorded: recorded
+                .map(|entry| AgentRecordedUnit {
+                    unit: entry.unit,
+                    proposal: entry.proposal,
+                })
+                .collect(),
+            pending: pending
+                .map(|entry| AgentPendingUnit {
+                    unit: entry.unit,
+                    proposal: entry.proposal,
+                    reason: entry.reason,
+                    rejected_before: entry.rejected_before,
+                })
+                .collect(),
+            unchanged: response.unchanged,
+            without_inputs: response.without_inputs,
+        }
+    }
 }
 
 /// Agent-facing additions to one unit, without evidence addresses.
@@ -706,6 +771,22 @@ pub struct AgentProposalSummary {
     pub id: String,
     /// Proposal action.
     pub action: Action,
+    /// The decision mode under which it took effect at once; `None` while it waits.
+    pub mode: Option<DecisionMode>,
+    /// The proposal that the user rejected and that this one asks for again. A decision mode does
+    /// not accept it, so it waits for the user.
+    pub rejected_before: Option<String>,
+}
+
+impl From<ProposeResponse> for AgentProposalSummary {
+    fn from(response: ProposeResponse) -> Self {
+        Self {
+            id: response.proposal.id,
+            action: response.proposal.action,
+            mode: response.decision.and_then(|decision| decision.mode),
+            rejected_before: response.rejected_before,
+        }
+    }
 }
 
 /// Agent-facing gate outcome with safe, non-hidden reasons and human handoff guidance.
@@ -719,6 +800,10 @@ pub struct AgentGateResponse {
     pub requires_human: bool,
     /// Exact user-channel CLI command to unblock progress, if applicable.
     pub next_command: Option<String>,
+    /// Who accepted what the gate shows, without the differences of the hidden arm.
+    pub decisions: Decisions,
+    /// Whether a hidden arm was left out of `decisions`.
+    pub hidden_not_counted: bool,
 }
 
 /// Common API shared by every caller without user decision authority.
@@ -811,11 +896,14 @@ pub struct SealedPoolInfo {
     pub remaining: u64,
 }
 
-/// Local user decision channel extending [`KernelApi`] with `decide`, `recover`,
+/// Local user decision channel extending [`KernelApi`] with `decide`, `set_mode`, `recover`,
 /// `replace_snapshot`, `seal`, and `seal_info`.
 pub trait UserDecisionApi: KernelApi {
     /// Append a signed decision after interactive user confirmation.
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError>;
+    /// Set who decides proposals, and accept the waiting ones the mode covers, after
+    /// interactive user confirmation.
+    fn set_mode(&mut self, request: SetModeRequest) -> Result<SetModeResponse, ApiError>;
     /// Start a new trusted suffix after authority was lost.
     fn recover(&mut self) -> Result<RecoverResponse, ApiError>;
     /// Replace the session's pinned tool snapshot (local user channel only).

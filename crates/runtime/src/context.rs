@@ -58,7 +58,6 @@ pub fn envelope(
         "source": state.source,
         "tool": tool_name,
         "target": session.target,
-        "phase": if state.review { "review" } else { "work" },
         "status": status,
         "items": [],
         "text": [],
@@ -72,7 +71,11 @@ pub fn envelope(
 fn findings(mut report: CompareReport) -> Vec<Json> {
     let mut items = Vec::new();
     for point in report.points {
-        for outcome in point.outcomes {
+        for mut outcome in point.outcomes {
+            if !matches!(outcome.status, Status::Mismatch | Status::DiffersAsAllowed) {
+                // Accepted under another status: the comparison itself lists these.
+                outcome.differences.clear();
+            }
             let (severity, category, result, message) = match outcome.status {
                 Status::Match if outcome.category == Category::MayDiffer => (
                     "info",

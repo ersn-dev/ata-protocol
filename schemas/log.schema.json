@@ -8,7 +8,7 @@
     "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "prev_digest": { "type": ["string", "null"] },
     "event": {
-      "enum": ["discover", "record", "propose", "approve", "reject", "gate", "recover", "snapshot", "reproduce"]
+      "enum": ["discover", "record", "propose", "approve", "reject", "mode", "gate", "recover", "snapshot", "reproduce"]
     },
     "sig": { "type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}(?![\\s\\S])" }
   },
@@ -20,6 +20,7 @@
     { "$ref": "#/$defs/record" },
     { "$ref": "#/$defs/propose" },
     { "$ref": "#/$defs/decision" },
+    { "$ref": "#/$defs/mode" },
     { "$ref": "#/$defs/gate" },
     { "$ref": "#/$defs/recover" },
     { "$ref": "#/$defs/snapshot" },
@@ -199,7 +200,21 @@
         "event": { "enum": ["approve", "reject"] },
         "proposal": { "$ref": "#/$defs/proposalId" },
         "proposal_digest": { "$ref": "#/$defs/digest" },
-        "at": { "$ref": "#/$defs/time" }
+        "at": { "$ref": "#/$defs/time" },
+        "mode": {
+          "$comment": "The decision mode an approval was made under; omitted when the user decided. JSON Schema cannot check that the mode was in force and covers the proposal, so a conforming reader checks it.",
+          "enum": ["auto", "skip"]
+        }
+      },
+      "if": { "required": ["event"], "properties": { "event": { "const": "reject" } } },
+      "then": { "not": { "required": ["mode"] } }
+    },
+    "mode": {
+      "required": ["at", "mode"],
+      "properties": {
+        "event": { "const": "mode" },
+        "at": { "$ref": "#/$defs/time" },
+        "mode": { "enum": ["ask", "auto", "skip"] }
       }
     },
     "gate": {

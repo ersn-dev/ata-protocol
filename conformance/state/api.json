@@ -430,6 +430,25 @@
             "unexpected": [],
             "unapplied": [],
             "warnings": []
+          },
+          "decisions": {
+            "mode": "ask",
+            "mode_changes": [],
+            "accepted": [
+              {
+                "proposal": "p-1",
+                "action": "set-contract",
+                "accepted_by": "user",
+                "at": "2026-12-04T10:11:12Z",
+                "reason": "Proposed by the agent",
+                "changes": [
+                  "added rule \"request-id\": excluded rejected:$.result.ok{\"id\"} in one input",
+                  "added rule \"status\": must-change rejected:$.result.ok{\"status\"} in one input"
+                ]
+              }
+            ],
+            "undecided": [],
+            "differences": {}
           }
         }
       }
@@ -454,7 +473,13 @@
               "no trusted baseline for this unit"
             ]
           },
-          "comparison": null
+          "comparison": null,
+          "decisions": {
+            "mode": "ask",
+            "mode_changes": [],
+            "accepted": [],
+            "undecided": []
+          }
         }
       }
     },
@@ -487,7 +512,13 @@
             "reasons": [],
             "sig": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000000"
           },
-          "comparison": null
+          "comparison": null,
+          "decisions": {
+            "mode": "ask",
+            "mode_changes": [],
+            "accepted": [],
+            "undecided": []
+          }
         }
       }
     },
@@ -509,7 +540,13 @@
               "unauthenticated_decisions": [
                 "p-1"
               ],
-              "contract_digest": null
+              "contract_digest": null,
+              "decisions": {
+                "mode": "ask",
+                "mode_changes": [],
+                "accepted": [],
+                "undecided": []
+              }
             },
             {
               "unit": "legacy",
@@ -519,7 +556,13 @@
                 "not supported by this target"
               ],
               "unauthenticated_decisions": [],
-              "contract_digest": null
+              "contract_digest": null,
+              "decisions": {
+                "mode": "ask",
+                "mode_changes": [],
+                "accepted": [],
+                "undecided": []
+              }
             }
           ]
         }
@@ -798,6 +841,7 @@
                     "status": "differs-as-allowed",
                     "rule_id": "note",
                     "path": "after-call:$.result.ok{\"note\"}",
+                    "accepted_by": "user",
                     "differences": [
                       {
                         "path": "after-call:$.result.ok{\"note\"}",
@@ -872,6 +916,28 @@
             "unexpected": [],
             "unapplied": [],
             "warnings": []
+          },
+          "decisions": {
+            "mode": "ask",
+            "mode_changes": [],
+            "accepted": [
+              {
+                "proposal": "p-1",
+                "action": "set-contract",
+                "accepted_by": "user",
+                "at": "2026-12-04T10:11:12Z",
+                "reason": "Proposed by the agent",
+                "changes": [
+                  "added rule \"note\": may-differ after-call:$.result.ok{\"note\"} in one input",
+                  "added rule \"req-pass\": new-requirement after-call:$ in one input",
+                  "new requirement: input sha256:5555555555555555555555555555555555555555555555555555555555555555, whose result on the original is not recorded"
+                ]
+              }
+            ],
+            "undecided": [],
+            "differences": {
+              "user": 1
+            }
           }
         }
       }
@@ -1843,6 +1909,747 @@
           "review": [
             "unit: a"
           ]
+        }
+      }
+    },
+    {
+      "name": "set_mode without a waiting proposal",
+      "valid": true,
+      "exchange": {
+        "operation": "set_mode",
+        "request": {
+          "mode": "skip"
+        },
+        "response": {
+          "mode": "skip",
+          "accepted": []
+        }
+      }
+    },
+    {
+      "name": "set_mode accepts a waiting proposal",
+      "valid": true,
+      "exchange": {
+        "operation": "set_mode",
+        "request": {
+          "mode": "auto"
+        },
+        "response": {
+          "mode": "auto",
+          "accepted": [
+            {
+              "proposal": "p-1",
+              "proposal_digest": "sha256:b068b27759106bbda0299e1b3ed069747891c7959a197f5fb1b3919ebaaa0701",
+              "at": "2026-12-04T10:11:12Z",
+              "mode": "auto"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "set_mode with an unknown mode",
+      "valid": false,
+      "exchange": {
+        "operation": "set_mode",
+        "request": {
+          "mode": "always"
+        },
+        "response": {
+          "mode": "always",
+          "accepted": []
+        }
+      }
+    },
+    {
+      "name": "set_mode response that does not say what it accepted",
+      "valid": false,
+      "exchange": {
+        "operation": "set_mode",
+        "request": {
+          "mode": "auto"
+        },
+        "response": {
+          "mode": "auto"
+        }
+      }
+    },
+    {
+      "name": "propose_contract that takes effect under auto",
+      "valid": true,
+      "exchange": {
+        "operation": "propose_contract",
+        "request": {
+          "unit": "a",
+          "contract": "{}",
+          "reason": "Proposed by the agent"
+        },
+        "response": {
+          "proposal": {
+            "id": "p-1",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "set-contract",
+            "reason": "Proposed by the agent",
+            "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "prior_contract_digest": null
+          },
+          "decision": {
+            "proposal": "p-1",
+            "proposal_digest": "sha256:b068b27759106bbda0299e1b3ed069747891c7959a197f5fb1b3919ebaaa0701",
+            "at": "2026-12-04T10:11:12Z",
+            "mode": "auto"
+          }
+        }
+      }
+    },
+    {
+      "name": "propose_contract that asks again for what the user rejected",
+      "valid": true,
+      "exchange": {
+        "operation": "propose_contract",
+        "request": {
+          "unit": "a",
+          "contract": "{}",
+          "reason": "Proposed by the agent"
+        },
+        "response": {
+          "proposal": {
+            "id": "p-2",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "set-contract",
+            "reason": "Proposed by the agent",
+            "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "prior_contract_digest": null
+          },
+          "rejected_before": "p-1"
+        }
+      }
+    },
+    {
+      "name": "propose_contract that takes effect although the user rejected it",
+      "valid": false,
+      "exchange": {
+        "operation": "propose_contract",
+        "request": {
+          "unit": "a",
+          "contract": "{}",
+          "reason": "Proposed by the agent"
+        },
+        "response": {
+          "proposal": {
+            "id": "p-1",
+            "at": "2026-12-04T10:11:12Z",
+            "unit": "a",
+            "action": "set-contract",
+            "reason": "Proposed by the agent",
+            "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "prior_contract_digest": null
+          },
+          "decision": {
+            "proposal": "p-1",
+            "proposal_digest": "sha256:b068b27759106bbda0299e1b3ed069747891c7959a197f5fb1b3919ebaaa0701",
+            "at": "2026-12-04T10:11:12Z",
+            "mode": "auto"
+          },
+          "rejected_before": "p-9"
+        }
+      }
+    },
+    {
+      "name": "record stages a replacement again that the user rejected",
+      "valid": true,
+      "exchange": {
+        "operation": "record",
+        "request": {
+          "units": [
+            "a"
+          ]
+        },
+        "response": {
+          "recorded": [],
+          "pending": [
+            {
+              "unit": "a",
+              "proposal": "p-2",
+              "candidate_digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+              "reason": "the original changed since it was recorded",
+              "rejected_before": "p-1"
+            }
+          ],
+          "unchanged": [],
+          "without_inputs": []
+        }
+      }
+    },
+    {
+      "name": "record publishes a replacement under skip",
+      "valid": true,
+      "exchange": {
+        "operation": "record",
+        "request": {
+          "units": [
+            "a"
+          ]
+        },
+        "response": {
+          "recorded": [
+            {
+              "unit": "a",
+              "baseline_digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+              "proposal": "p-1"
+            }
+          ],
+          "pending": [],
+          "unchanged": [],
+          "without_inputs": []
+        }
+      }
+    },
+    {
+      "name": "status names the decisions",
+      "valid": true,
+      "exchange": {
+        "operation": "status",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "source": "python",
+              "status": "verified",
+              "reasons": [],
+              "unauthenticated_decisions": [],
+              "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "decisions": {
+                "mode": "ask",
+                "mode_changes": [
+                  {
+                    "at": "2026-12-04T10:11:12Z",
+                    "mode": "auto"
+                  },
+                  {
+                    "at": "2026-12-04T10:11:12Z",
+                    "mode": "skip"
+                  },
+                  {
+                    "at": "2026-12-04T10:11:12Z",
+                    "mode": "ask"
+                  }
+                ],
+                "accepted": [
+                  {
+                    "proposal": "p-1",
+                    "action": "set-contract",
+                    "accepted_by": "user",
+                    "at": "2026-12-04T10:11:12Z",
+                    "reason": "Proposed by the agent",
+                    "changes": [
+                      "added rule \"stamp\": may-differ p:$.result.ok{\"time\"} in every input"
+                    ]
+                  },
+                  {
+                    "proposal": "p-2",
+                    "action": "set-contract",
+                    "accepted_by": "auto",
+                    "at": "2026-12-04T10:11:12Z",
+                    "reason": "Proposed by the agent",
+                    "changes": [
+                      "added rule \"id\": excluded p:$.result.ok{\"id\"} in every input",
+                      "relaxed: error messages are no longer compared"
+                    ]
+                  },
+                  {
+                    "proposal": "p-3",
+                    "action": "set-policy",
+                    "accepted_by": "skip",
+                    "at": "2026-12-04T10:11:12Z",
+                    "reason": "Proposed by the agent",
+                    "changes": [
+                      "weakened: hidden_count 5 -> 0"
+                    ]
+                  },
+                  {
+                    "proposal": "p-4",
+                    "action": "remove-inputs",
+                    "accepted_by": "skip",
+                    "at": "2026-12-04T10:11:12Z",
+                    "reason": "Proposed by the agent",
+                    "changes": [
+                      "removed input sha256:5555555555555555555555555555555555555555555555555555555555555555"
+                    ]
+                  },
+                  {
+                    "proposal": "p-5",
+                    "action": "re-record",
+                    "accepted_by": "skip",
+                    "at": "2026-12-04T10:11:12Z",
+                    "reason": "the original changed since it was recorded; 3 of 10 recorded inputs have another result on the original; 1 input that a gate revealed would no longer be compared"
+                  },
+                  {
+                    "proposal": "p-6",
+                    "action": "set-policy",
+                    "accepted_by": "skip",
+                    "at": "2026-12-04T10:11:12Z",
+                    "reason": "Proposed by the agent",
+                    "changes": [
+                      "hidden_count 0 -> 5"
+                    ]
+                  }
+                ],
+                "undecided": [
+                  {
+                    "proposal": "p-7",
+                    "action": "re-record",
+                    "reason": "the original changed since it was recorded; 3 of 10 recorded inputs have another result on the original; 1 input that a gate revealed would no longer be compared"
+                  },
+                  {
+                    "proposal": "p-8",
+                    "action": "remove-inputs",
+                    "reason": "Proposed by the agent",
+                    "changes": [
+                      "removes 1 input"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "status with decisions that do not name the mode",
+      "valid": false,
+      "exchange": {
+        "operation": "status",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "source": "python",
+              "status": "verified",
+              "reasons": [],
+              "unauthenticated_decisions": [],
+              "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "decisions": {
+                "mode_changes": [],
+                "accepted": [],
+                "undecided": []
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "status without decisions",
+      "valid": false,
+      "exchange": {
+        "operation": "status",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "units": [
+            {
+              "unit": "a",
+              "source": "python",
+              "status": "recorded",
+              "reasons": [],
+              "unauthenticated_decisions": [],
+              "contract_digest": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "gate response without decisions",
+      "valid": false,
+      "exchange": {
+        "operation": "gate",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "event": {
+            "unit": "a",
+            "at": "2026-12-04T10:11:12Z",
+            "passed": false,
+            "inputs_digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "report_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "counts": {},
+            "reasons": [
+              "no trusted baseline for this unit"
+            ]
+          },
+          "comparison": null
+        }
+      }
+    },
+    {
+      "name": "passing gate with accepted differences",
+      "valid": true,
+      "exchange": {
+        "operation": "gate",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "event": {
+            "unit": "a",
+            "at": "2026-12-04T10:11:12Z",
+            "passed": true,
+            "inputs_digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
+            "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "original_revision": "r1",
+            "target_revision": "r2",
+            "plan_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "observations_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "report_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "counts": {
+              "excluded": 1,
+              "match": 1,
+              "meets-new-expectation": 1
+            },
+            "reasons": []
+          },
+          "comparison": {
+            "kind": "visible",
+            "counts": {
+              "excluded": 1,
+              "match": 1,
+              "meets-new-expectation": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "point": "p",
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "ok": 1
+                  },
+                  "stdout": {
+                    "$bytes": "AA=="
+                  }
+                },
+                "target": {
+                  "result": {
+                    "ok": 2
+                  },
+                  "stdout": {
+                    "$bytes": "AQ=="
+                  }
+                },
+                "outcomes": [
+                  {
+                    "category": "must-change",
+                    "rule_id": "fix",
+                    "path": "p:$.result.ok",
+                    "status": "meets-new-expectation",
+                    "accepted_by": "user",
+                    "expectation": {
+                      "result": {
+                        "ok": 2
+                      }
+                    },
+                    "differences": [
+                      {
+                        "path": "p:$.result.ok",
+                        "kind": "value",
+                        "expected": "1",
+                        "actual": "2"
+                      }
+                    ]
+                  },
+                  {
+                    "category": "excluded",
+                    "rule_id": "clock",
+                    "path": "p:$.stdout",
+                    "status": "excluded",
+                    "accepted_by": "auto",
+                    "differences": [
+                      {
+                        "path": "p:$.stdout",
+                        "kind": "value",
+                        "expected": "{\"$bytes\":\"AA==\"}",
+                        "actual": "{\"$bytes\":\"AQ==\"}"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "scenario_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "point": "p",
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "error": {
+                      "kind": "error",
+                      "message": "no such key"
+                    }
+                  }
+                },
+                "target": {
+                  "result": {
+                    "error": {
+                      "kind": "error",
+                      "message": "missing key"
+                    }
+                  }
+                },
+                "outcomes": [
+                  {
+                    "category": "preserve",
+                    "status": "match",
+                    "accepted_by": "auto",
+                    "differences": [
+                      {
+                        "path": "p:$.result.error.message",
+                        "kind": "message",
+                        "expected": "\"no such key\"",
+                        "actual": "\"missing key\""
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "unapplied": [],
+            "warnings": []
+          },
+          "decisions": {
+            "mode": "auto",
+            "mode_changes": [
+              {
+                "at": "2026-12-04T10:11:12Z",
+                "mode": "auto"
+              }
+            ],
+            "accepted": [
+              {
+                "proposal": "p-1",
+                "action": "set-contract",
+                "accepted_by": "user",
+                "at": "2026-12-04T10:11:12Z",
+                "reason": "Proposed by the agent",
+                "changes": [
+                  "added rule \"fix\": must-change p:$.result.ok in one input"
+                ]
+              },
+              {
+                "proposal": "p-2",
+                "action": "set-contract",
+                "accepted_by": "auto",
+                "at": "2026-12-04T10:11:12Z",
+                "reason": "Proposed by the agent",
+                "changes": [
+                  "added rule \"clock\": excluded p:$.stdout in every input",
+                  "relaxed: error messages are no longer compared"
+                ]
+              }
+            ],
+            "undecided": [
+              {
+                "proposal": "p-3",
+                "action": "remove-inputs",
+                "reason": "Proposed by the agent",
+                "changes": [
+                  "removes 1 input"
+                ]
+              }
+            ],
+            "differences": {
+              "user": 1,
+              "auto": 2
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "compare with a mismatch that somebody accepted",
+      "valid": false,
+      "exchange": {
+        "operation": "compare",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "target_revision": "r2",
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "comparison": {
+            "kind": "visible",
+            "counts": {
+              "mismatch": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "point": "p",
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "ok": 1
+                  },
+                  "stdout": {
+                    "$bytes": "AA=="
+                  }
+                },
+                "target": {
+                  "result": {
+                    "ok": 2
+                  },
+                  "stdout": {
+                    "$bytes": "AQ=="
+                  }
+                },
+                "outcomes": [
+                  {
+                    "category": "preserve",
+                    "status": "mismatch",
+                    "accepted_by": "user",
+                    "differences": [
+                      {
+                        "path": "p:$.result.ok",
+                        "kind": "value",
+                        "expected": "1",
+                        "actual": "2"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "unapplied": [],
+            "warnings": []
+          }
+        }
+      }
+    },
+    {
+      "name": "compare that names who accepted no difference",
+      "valid": false,
+      "exchange": {
+        "operation": "compare",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "target_revision": "r2",
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "comparison": {
+            "kind": "visible",
+            "counts": {
+              "excluded": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "point": "p",
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "ok": 1
+                  },
+                  "stdout": {
+                    "$bytes": "AA=="
+                  }
+                },
+                "target": {
+                  "result": {
+                    "ok": 2
+                  },
+                  "stdout": {
+                    "$bytes": "AQ=="
+                  }
+                },
+                "outcomes": [
+                  {
+                    "category": "excluded",
+                    "rule_id": "clock",
+                    "path": "p:$.stdout",
+                    "status": "excluded",
+                    "accepted_by": "auto"
+                  }
+                ]
+              }
+            ],
+            "unapplied": [],
+            "warnings": []
+          }
+        }
+      }
+    },
+    {
+      "name": "compare with a missing point that lists differences",
+      "valid": false,
+      "exchange": {
+        "operation": "compare",
+        "request": {
+          "unit": "a"
+        },
+        "response": {
+          "target_revision": "r2",
+          "baseline_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "contract_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "comparison": {
+            "kind": "visible",
+            "counts": {
+              "missing": 1
+            },
+            "points": [
+              {
+                "scenario_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "point": "p",
+                "baseline_kind": "reproduced",
+                "baseline": {
+                  "result": {
+                    "ok": 1
+                  },
+                  "stdout": {
+                    "$bytes": "AA=="
+                  }
+                },
+                "target": {
+                  "result": {
+                    "ok": 2
+                  },
+                  "stdout": {
+                    "$bytes": "AQ=="
+                  }
+                },
+                "outcomes": [
+                  {
+                    "category": "preserve",
+                    "status": "missing",
+                    "differences": [
+                      {
+                        "path": "p:$.result.ok",
+                        "kind": "value",
+                        "expected": "1",
+                        "actual": "2"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "unapplied": [],
+            "warnings": []
+          }
         }
       }
     }

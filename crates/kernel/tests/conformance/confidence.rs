@@ -50,6 +50,7 @@ fn base_eval_input() -> ConfidenceEvalInput {
             has_contract_relaxations: false,
         },
         tool_snapshotted: true,
+        accepted_under_mode: false,
     }
 }
 
@@ -122,6 +123,10 @@ fn conformance_vectors_v1() {
                 .get("tool_snapshotted")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true),
+            accepted_under_mode: input
+                .get("accepted_under_mode")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         };
         let expected_verdict = match case["expected"]["ran_independently"].as_str().unwrap() {
             "yes" => IndependenceVerdict::Yes,

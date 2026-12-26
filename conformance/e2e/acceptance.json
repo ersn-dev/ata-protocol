@@ -291,6 +291,23 @@
           "unexpected": [],
           "unapplied": [],
           "warnings": []
+        },
+        "decisions": {
+          "accepted": [],
+          "differences": {},
+          "mode": "ask",
+          "mode_changes": [],
+          "undecided": [
+            {
+              "action": "set-contract",
+              "changes": [
+                "relaxed: error messages are no longer compared",
+                "added rule \"new-value\": must-change after-call:$.result.ok in one input"
+              ],
+              "proposal": "p-1",
+              "reason": "An intentional change"
+            }
+          ]
         }
       }
     },
@@ -370,7 +387,16 @@
                   },
                   "path": "after-call:$.result.ok",
                   "rule_id": "new-value",
-                  "status": "meets-new-expectation"
+                  "status": "meets-new-expectation",
+                  "accepted_by": "user",
+                  "differences": [
+                    {
+                      "actual": "8",
+                      "expected": "2",
+                      "kind": "value",
+                      "path": "after-call:$.result.ok"
+                    }
+                  ]
                 },
                 {
                   "category": "preserve",
@@ -389,6 +415,27 @@
           "unexpected": [],
           "unapplied": [],
           "warnings": []
+        },
+        "decisions": {
+          "accepted": [
+            {
+              "accepted_by": "user",
+              "action": "set-contract",
+              "at": "$timestamp",
+              "changes": [
+                "relaxed: error messages are no longer compared",
+                "added rule \"new-value\": must-change after-call:$.result.ok in one input"
+              ],
+              "proposal": "p-1",
+              "reason": "An intentional change"
+            }
+          ],
+          "differences": {
+            "user": 1
+          },
+          "mode": "ask",
+          "mode_changes": [],
+          "undecided": []
         }
       }
     },
@@ -528,7 +575,16 @@
                   },
                   "path": "after-call:$.result.ok",
                   "rule_id": "new-value",
-                  "status": "meets-new-expectation"
+                  "status": "meets-new-expectation",
+                  "accepted_by": "user",
+                  "differences": [
+                    {
+                      "actual": "8",
+                      "expected": "2",
+                      "kind": "value",
+                      "path": "after-call:$.result.ok"
+                    }
+                  ]
                 },
                 {
                   "category": "preserve",
@@ -547,6 +603,27 @@
           "unexpected": [],
           "unapplied": [],
           "warnings": []
+        },
+        "decisions": {
+          "accepted": [
+            {
+              "accepted_by": "user",
+              "action": "set-contract",
+              "at": "$timestamp",
+              "changes": [
+                "relaxed: error messages are no longer compared",
+                "added rule \"new-value\": must-change after-call:$.result.ok in one input"
+              ],
+              "proposal": "p-1",
+              "reason": "An intentional change"
+            }
+          ],
+          "differences": {
+            "user": 1
+          },
+          "mode": "ask",
+          "mode_changes": [],
+          "undecided": []
         }
       }
     },
@@ -565,7 +642,25 @@
             "source": "original",
             "status": "verified",
             "unit": "inc",
-            "unauthenticated_decisions": []
+            "unauthenticated_decisions": [],
+            "decisions": {
+              "accepted": [
+                {
+                  "accepted_by": "user",
+                  "action": "set-contract",
+                  "at": "$timestamp",
+                  "changes": [
+                    "relaxed: error messages are no longer compared",
+                    "added rule \"new-value\": must-change after-call:$.result.ok in one input"
+                  ],
+                  "proposal": "p-1",
+                  "reason": "An intentional change"
+                }
+              ],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            }
           }
         ]
       }

@@ -8,6 +8,8 @@
 //! - `reproduce`: reproduce/replay flow and verification context digests.
 //! - `plan`, `review`: comparison plans/contract checks; proposal reviews.
 //! - `ledger`, `context`: session-log fold; per-call store view.
+//! - `decisions`: decision modes, what proposals change, and who accepted it.
+//! - `rejections`: whether a proposal asks again for what the user rejected.
 //! - `agent`, `confidence`: agent-channel projection; confidence summary.
 //! - `compare`: the built-in point-keyed comparator (`BuiltinComparator`).
 
@@ -16,10 +18,12 @@ mod api;
 pub mod compare;
 pub mod confidence;
 mod context;
+mod decisions;
 mod gate;
 mod ledger;
 mod plan;
 mod record;
+mod rejections;
 mod reproduce;
 mod review;
 
@@ -82,7 +86,7 @@ impl Kernel {
         }
     }
 
-    /// Construct an agent-channel kernel already bound to review guards and projections.
+    /// Construct an agent-channel kernel already bound to agent projections.
     pub fn new_agent(
         original: Box<dyn OriginalSide>,
         target: Box<dyn TargetSide>,
@@ -134,19 +138,15 @@ impl Kernel {
         Ok(!ctx.units(true).is_empty())
     }
 
-    /// Validate session trust, unit discovery, source support, and agent review guards before
-    /// staging a gate workspace or running copy-scan preparation.
-    pub fn preflight_gate(&mut self, unit: &str, agent_channel: bool) -> Result<(), ApiError> {
+    /// Validate session trust, unit discovery and source support before staging a gate
+    /// workspace or running copy-scan preparation.
+    pub fn preflight_gate(&mut self, unit: &str) -> Result<(), ApiError> {
         let ctx = self.open()?;
         ctx.require_trusted()?;
         let Some(discovered) = ctx.units(true).into_iter().find(|u| u.id == unit) else {
             return Err(unknown(unit));
         };
-        self.require_supported(&ctx.session, &discovered)?;
-        if agent_channel {
-            agent::require_no_review(&ctx, |pending| pending == unit)?;
-        }
-        Ok(())
+        self.require_supported(&ctx.session, &discovered)
     }
 
     /// Run the verification gate with explicit environment, isolation, and copy-scan options.
@@ -161,8 +161,9 @@ impl Kernel {
             return Err(unknown(&unit));
         };
         self.require_supported(&ctx.session, &discovered)?;
-        self.require_agent_work(&ctx, |pending| pending == unit)?;
-        self.complete_removal(&mut ctx, &unit)?;
+        self.finish_interrupted(&mut ctx, &unit)?;
+        let decisions = self.decisions(&ctx, &discovered)?;
+        let acceptance = self.contract_acceptance(&ctx, &discovered)?;
         let default_comparison = match self.target.default_compare(&discovered.source) {
             Some(settings) => ComparisonInForce {
                 settings,
@@ -207,7 +208,9 @@ impl Kernel {
             errors_checked_by_kind_only,
             independence,
             defaults,
-        } = attempt.finish(self.clock.now());
+            decisions,
+            hidden_differences,
+        } = attempt.finish(self.clock.now(), decisions, &acceptance);
         if let Some(bundle) = private_bundle {
             let report_digest = event
                 .report_digest
@@ -232,6 +235,8 @@ impl Kernel {
             independence,
             mode: options.mode,
             defaults,
+            decisions,
+            hidden_differences,
         })
     }
 
@@ -380,9 +385,9 @@ impl Kernel {
             .revision(unit.to_owned(), discovered.source.clone())
         {
             Ok(revision) if revision == baseline.revision => {
-                match self.has_unrecorded_inputs(ctx, &trusted) {
-                    Ok(false) => {}
-                    Ok(true) => reason(format_args!("{}", record::UNRECORDED_INPUTS)),
+                match self.unrecorded_inputs(ctx, &trusted) {
+                    Ok(None) => {}
+                    Ok(Some(unrecorded)) => reason(format_args!("{unrecorded}")),
                     Err(err) => reason(format_args!("{err}")),
                 }
             }

@@ -18,14 +18,15 @@ use ata_runtime::{InitOptions, RuntimeConfig, ToolSource};
 use ata_testkit::{fake_project, install_test_tool, mcp_bin};
 use ata_types::{
     api::{
-        AgentKernelApi, DecideRequest, ErrorCode, ProposePolicyRequest, RecordRequest,
-        StatusRequest, UnitRequest,
+        AgentKernelApi, DecideRequest, ProposePolicyRequest, RecordRequest, StatusRequest,
+        UnitRequest,
     },
     confidence::{ConfidenceRequest, IndependenceVerdict},
     json::{
         canonical_json, parse_strict,
         serde_json::{Value, json},
     },
+    state::Action,
 };
 use tempfile::TempDir;
 
@@ -371,7 +372,7 @@ fn agent_runtime_record_and_gate_achieves_independent_verdict_yes() {
 
     agent.agent_discover().unwrap();
     let rec = agent.agent_record(RecordRequest { units: None }).unwrap();
-    assert_eq!(rec.recorded, vec!["inc"]);
+    assert_eq!(rec.recorded[0].unit, "inc");
     assert!(rec.pending.is_empty());
 
     fs::create_dir_all(project.path().join("migrated")).unwrap();
@@ -550,13 +551,13 @@ fn agent_runtime_exhausted_sealed_pool_and_stale_revision_return_human_handoffs(
 }
 
 #[test]
-fn agent_runtime_blocks_on_a_pending_policy_but_not_on_a_pending_re_record() {
+fn agent_runtime_goes_on_with_a_waiting_policy_and_re_record() {
     let (project, _tools, _auth, config) = setup_project();
     let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config.clone()).unwrap();
 
     // Auto-discover + record + auto-seal directly after init without prior agent_discover.
     let rec = agent.agent_record(RecordRequest { units: None }).unwrap();
-    assert_eq!(rec.recorded, vec!["inc"]);
+    assert_eq!(rec.recorded[0].unit, "inc");
     assert!(rec.pending.is_empty());
 
     fs::create_dir_all(project.path().join("migrated")).unwrap();
@@ -594,7 +595,7 @@ fn agent_runtime_blocks_on_a_pending_policy_but_not_on_a_pending_re_record() {
         .unwrap()[0]
         .last_gate;
 
-    // Create a pending proposal so the unit enters review.
+    // An undecided proposal stops no agent work.
     let mut user_rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
     let policy_text = canonical_json(&json!({
         "schema": "urn:ata-protocol:schema:policy:1",
@@ -608,37 +609,27 @@ fn agent_runtime_blocks_on_a_pending_policy_but_not_on_a_pending_re_record() {
         .propose_policy(ProposePolicyRequest {
             unit: "inc".into(),
             policy: policy_text,
-            reason: "enter review phase".into(),
+            reason: "ask for a sealed batch".into(),
         })
         .unwrap();
     drop(user_rt);
 
-    // AgentRuntime::agent_gate must enforce ReviewRequired (with sanitized agent error)
-    // and must not commit a gate event.
-    let err = agent
-        .agent_gate(UnitRequest { unit: "inc".into() })
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::ReviewRequired);
-    assert!(
-        err.message.contains("user decision"),
-        "expected sanitized agent ReviewRequired message, got: {}",
-        err.message
-    );
-
-    // AgentRuntime::agent_record must also enforce ReviewRequired while review is pending.
-    let rec_err = agent
+    agent
         .agent_record(RecordRequest {
             units: Some(vec!["inc".into()]),
         })
-        .unwrap_err();
-    assert_eq!(rec_err.code, ErrorCode::ReviewRequired);
-
-    // Confirm no gate event was committed while review was pending.
+        .unwrap();
+    let gate = agent
+        .agent_gate(UnitRequest { unit: "inc".into() })
+        .unwrap();
     let statuses = agent
         .agent_status(StatusRequest {
             unit: Some("inc".into()),
         })
         .unwrap();
-    assert!(statuses[0].review);
+    let undecided = &statuses[0].decisions.undecided;
+    let actions: Vec<_> = undecided.iter().map(|entry| entry.action).collect();
+    assert_eq!(actions, [Action::ReRecord, Action::SetPolicy]);
+    assert_eq!(Some(gate.passed), passed_at);
     assert_eq!(statuses[0].last_gate, passed_at);
 }

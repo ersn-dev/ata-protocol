@@ -10,6 +10,7 @@ use ata_types::confidence::{
     IndependenceSummary, IndependenceVerdict, SealedSummary, is_no_original_invocation_kind,
 };
 use ata_types::contract::{Category, CompareSettings};
+use ata_types::decisions::{AcceptedBy, Decisions};
 use ata_types::json::{
     parse_strict,
     serde_json::{self, Value as Json},
@@ -21,7 +22,6 @@ use ata_types::state::GateEvent;
 
 use crate::Kernel;
 use crate::context::Context;
-use crate::record::UNRECORDED_INPUTS;
 
 const SEPARATE_ORIGINAL_PRESENT_PREFIX: &str =
     "original sources are present in separate gate environment: ";
@@ -69,6 +69,8 @@ pub struct ConfidenceEvalInput {
     pub comparison: ComparisonEvalInput,
     /// Whether the tool manifest was pinned via a snapshot (`false` for `--no-snapshot`).
     pub tool_snapshotted: bool,
+    /// Whether any proposal of the unit was accepted under a decision mode.
+    pub accepted_under_mode: bool,
 }
 
 /// Evaluate the honest independence verdict (`yes`, `no`, or `unknown`) per verification spec §6.6.
@@ -132,6 +134,7 @@ pub fn evaluate_confidence_v1(
         && input.comparison.error_native
         && !input.comparison.has_contract_relaxations
         && all_checkers_passed
+        && !input.accepted_under_mode
     {
         ConfidenceLevel::High
     } else if verdict == IndependenceVerdict::Yes
@@ -502,6 +505,27 @@ fn summarize_checkers(checkers: &[CheckerEvalInput]) -> Vec<CheckerKindSummary> 
         .collect()
 }
 
+/// Accepted differences of the arms whose points the report shows; never the hidden one.
+fn published_differences(report: &Json) -> BTreeMap<AcceptedBy, u64> {
+    let mut counts = BTreeMap::new();
+    let list = |value: &Json, name: &str| -> Vec<Json> {
+        let items = value.get(name).and_then(Json::as_array);
+        items.cloned().unwrap_or_default()
+    };
+    for arm in list(report, "arms") {
+        for point in list(&arm, "points") {
+            for outcome in list(&point, "outcomes") {
+                if let Some(by) = outcome.get("accepted_by")
+                    && let Ok(by) = serde_json::from_value(by.clone())
+                {
+                    *counts.entry(by).or_default() += 1;
+                }
+            }
+        }
+    }
+    counts
+}
+
 fn count_report_errors_checked_by_kind_only(
     report: &Json,
     ctx: &Context,
@@ -692,6 +716,16 @@ impl Kernel {
             .get("tool")
             .and_then(|v| serde_json::from_value(v.clone()).ok());
 
+        let mut decisions: Option<Decisions> = report_json
+            .get("decisions")
+            .and_then(|v| v.to_string().parse().ok());
+        if self.agent_channel
+            && let Some(decisions) = &mut decisions
+            && decisions.differences.is_some()
+        {
+            decisions.differences = Some(published_differences(&report_json));
+        }
+
         let eval_input = ConfidenceEvalInput {
             gate_passed: Some(gate.passed),
             stale,
@@ -707,6 +741,10 @@ impl Kernel {
                 has_contract_relaxations: comparison.has_contract_relaxations,
             },
             tool_snapshotted: extracted.tool_snapshotted,
+            accepted_under_mode: decisions
+                .iter()
+                .flat_map(|decisions| &decisions.accepted)
+                .any(|entry| entry.accepted_by.mode().is_some()),
         };
         let (verdict, level) = evaluate_confidence_v1(&eval_input);
 
@@ -732,6 +770,7 @@ impl Kernel {
                 mode,
                 defaults,
                 tool,
+                decisions,
             }),
         })
     }
@@ -801,9 +840,9 @@ impl Kernel {
                                     .revision(unit.to_owned(), discovered.source.clone())
                                 {
                                     Ok(revision) if revision == baseline.revision => {
-                                        match self.has_unrecorded_inputs(ctx, &trusted) {
-                                            Ok(false) => {}
-                                            Ok(true) => reasons.push(UNRECORDED_INPUTS.into()),
+                                        match self.unrecorded_inputs(ctx, &trusted) {
+                                            Ok(None) => {}
+                                            Ok(Some(reason)) => reasons.push(reason),
                                             Err(err) => reasons.push(if self.agent_channel {
                                                 "scenario pool could not be verified".into()
                                             } else {

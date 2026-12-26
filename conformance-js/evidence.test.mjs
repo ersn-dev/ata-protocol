@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { isDigest } from './lib/digest.mjs';
 import { extensionName, fields, isBoolean, isObject, isString, own, parse, plain, requireThat, unique } from './lib/json.mjs';
+import { decisions } from './lib/state.mjs';
 
 const namePattern = /^[a-z0-9][a-z0-9._-]*(?![\s\S])/u;
 const pathPattern = /^[a-z0-9][a-z0-9._-]*:\$/u;
@@ -51,7 +52,7 @@ function validateArm(arm) {
     requireThat(Array.isArray(point.outcomes) && point.outcomes.length >= 1, 'outcomes must be non-empty');
     for (const outcome of point.outcomes) {
       fields(outcome, ['category', 'status'],
-        ['category', 'status', 'rule_id', 'path', 'expectation', 'differences'],
+        ['category', 'status', 'rule_id', 'path', 'expectation', 'differences', 'accepted_by'],
         extensionName);
       const allowed = allowedStatusesByCategory[outcome.category];
       requireThat(allowed !== undefined && allowed.includes(outcome.status),
@@ -66,9 +67,17 @@ function validateArm(arm) {
         requireThat(['must-change', 'new-requirement'].includes(outcome.category),
           'expectation is only allowed on must-change or new-requirement');
       }
-      if (['mismatch', 'differs-as-allowed'].includes(outcome.status)) {
+      requireThat(own(outcome, 'differences') || !['mismatch', 'differs-as-allowed'].includes(outcome.status),
+        'mismatch and differs-as-allowed require differences');
+      if (own(outcome, 'accepted_by')) {
+        requireThat(own(outcome, 'differences') && outcome.status !== 'mismatch'
+          && ['user', 'auto', 'skip', 'tool'].includes(outcome.accepted_by), 'invalid accepted_by');
+      }
+      if (own(outcome, 'differences')) {
+        requireThat(!['meets-requirement', 'missing', 'not-run'].includes(outcome.status),
+          `${outcome.status} compares nothing with the baseline`);
         requireThat(Array.isArray(outcome.differences) && outcome.differences.length >= 1,
-          'mismatch and differs-as-allowed require differences');
+          'differences must be non-empty');
         for (const diff of outcome.differences) {
           fields(diff, ['path', 'kind'], ['path', 'kind', 'expected', 'actual'], extensionName);
           requireThat(isString(diff.path) && pathPattern.test(diff.path), 'invalid diff path');
@@ -76,8 +85,6 @@ function validateArm(arm) {
           if (own(diff, 'expected')) requireThat(isString(diff.expected), 'invalid diff expected');
           if (own(diff, 'actual')) requireThat(isString(diff.actual), 'invalid diff actual');
         }
-      } else {
-        requireThat(!own(outcome, 'differences'), 'differences only allowed on mismatch or differs-as-allowed');
       }
     }
   }
@@ -91,8 +98,28 @@ function validateArm(arm) {
 
 const api = plain(parse(readFileSync(new URL('../conformance/state/api.json', import.meta.url), 'utf8')));
 let validated = 0;
+let decided = 0;
+
+// A gate response and every unit of a status name the decisions behind them.
+function validateDecisions({ operation, response, error }) {
+  requireThat(error === undefined, 'a response and an error exclude each other');
+  requireThat(operation !== 'gate' || !own(response.event, 'sig'), 'the event is not a log line');
+  for (const carrier of operation === 'gate' ? [response] : response.units) {
+    requireThat(own(carrier, 'decisions'), 'the decisions are missing');
+    decisions(carrier.decisions);
+  }
+}
+
 for (const entry of api.exchanges) {
-  const report = entry.exchange?.response?.comparison;
+  const response = entry.exchange?.response;
+  if (response && ['gate', 'status'].includes(entry.exchange.operation)) {
+    decided += 1;
+    test(`evidence decisions (${entry.exchange.operation}): ${entry.name}`, () => {
+      if (entry.valid) validateDecisions(entry.exchange);
+      else assert.throws(() => validateDecisions(entry.exchange), TypeError);
+    });
+  }
+  const report = response?.comparison;
   if (!report) continue;
   validated += 1;
   test(`evidence report (${entry.exchange.operation}): ${entry.name}`, () => {
@@ -104,8 +131,9 @@ for (const entry of api.exchanges) {
   });
 }
 
-test('api exchanges carry comparisons to validate', () => {
+test('api exchanges carry comparisons and decisions to validate', () => {
   assert.ok(validated > 0, 'no exchange with a comparison found');
+  assert.ok(decided > 0, 'no exchange with decisions found');
 });
 
 const sealedStatuses = ['pass', 'fail', 'not-run', 'unavailable'];

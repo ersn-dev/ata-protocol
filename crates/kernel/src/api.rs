@@ -10,7 +10,8 @@ use ata_types::contract::Contract;
 use ata_types::policy::GatePolicy;
 use ata_types::scenario::is_name;
 use ata_types::state::{
-    Action, Decision, DiscoverEvent, Event, Proposal, SessionConfig, SnapshotEvent, StagedObject,
+    Action, Decision, DiscoverEvent, Event, ModeEvent, Proposal, SessionConfig, SnapshotEvent,
+    StagedObject,
 };
 
 use crate::plan::{validate_contract_for_unit, validate_selectors};
@@ -53,7 +54,6 @@ impl KernelApi for Kernel {
     fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
-        self.require_agent_work(&ctx, |_| true)?;
         let units = self
             .original
             .discover()
@@ -105,7 +105,6 @@ impl KernelApi for Kernel {
         let ctx = self.open()?;
         let discovered = ctx.unit(&request.unit)?;
         self.require_supported(&ctx.session, &discovered)?;
-        self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let files = self
             .target
             .files(request.unit)
@@ -117,7 +116,6 @@ impl KernelApi for Kernel {
         let ctx = self.open()?;
         let discovered = ctx.unit(&request.unit)?;
         self.require_supported(&ctx.session, &discovered)?;
-        self.require_agent_work(&ctx, |unit| unit == request.unit)?;
         let filter_for_agent = self.agent_channel;
         let (
             (target_revision, baseline, contract),
@@ -166,7 +164,7 @@ impl KernelApi for Kernel {
                 "contract unit must equal the proposal unit",
             ));
         }
-        self.complete_removal(&mut ctx, &request.unit)?;
+        self.finish_interrupted(&mut ctx, &request.unit)?;
         let effective = ctx
             .active_baseline(&request.unit)?
             .map(|baseline| baseline.effective());
@@ -210,7 +208,7 @@ impl KernelApi for Kernel {
                 candidate.to_canonical().to_owned(),
             )],
         )?;
-        Ok(ProposeResponse { proposal })
+        self.accept_new(&mut ctx, proposal)
     }
 
     fn propose_policy(
@@ -233,7 +231,7 @@ impl KernelApi for Kernel {
                 "gate policy unit must equal the proposal unit",
             ));
         }
-        self.complete_removal(&mut ctx, &request.unit)?;
+        self.finish_interrupted(&mut ctx, &request.unit)?;
         let active = ctx.active_policy(&request.unit)?;
         let prior = active.digest();
         if prior.is_some() && candidate.revision != active.revision + 1 {
@@ -267,16 +265,19 @@ impl KernelApi for Kernel {
                 candidate.to_canonical().to_owned(),
             )],
         )?;
-        Ok(ProposeResponse { proposal })
+        self.accept_new(&mut ctx, proposal)
     }
 
     fn proposal(&mut self, request: ProposalRequest) -> Result<ProposalResponse, ApiError> {
-        let ctx = self.open()?;
+        let mut ctx = self.open()?;
         let state = ctx.ledger.proposal(&request.proposal)?;
         let proposal = state.proposal().clone();
         let mut review = Vec::new();
         if !ctx.history.trusts(state.seq()) {
             review.push("UNAUTHENTICATED: this proposal is not in trusted history".into());
+        }
+        if let Some(seq) = state.decided_at() {
+            ctx.rewind(seq)?;
         }
         match proposal.action {
             Action::SetContract => review.extend(self.contract_review(&ctx, &proposal)?),
@@ -303,6 +304,7 @@ impl KernelApi for Kernel {
             .map(|discovered| {
                 let mut reasons = Vec::new();
                 let status = self.unit_status(&ctx, &discovered, Some(&mut reasons));
+                let decisions = self.decisions(&ctx, &discovered)?;
                 let unit = discovered.id;
                 let source = discovered.source;
                 let contract = ctx.ledger.contract(&unit).map(|(digest, _)| digest.clone());
@@ -319,7 +321,7 @@ impl KernelApi for Kernel {
                 {
                     reasons.push(format!("historical policy {digest} is unauthenticated"));
                 }
-                StatusEntry {
+                Ok(StatusEntry {
                     status,
                     reasons,
                     unauthenticated_decisions: ctx.ledger.unauthenticated(&unit),
@@ -327,9 +329,10 @@ impl KernelApi for Kernel {
                     policy_digest: policy,
                     unit,
                     source,
-                }
+                    decisions,
+                })
             })
-            .collect();
+            .collect::<Result<_, ApiError>>()?;
         Ok(StatusResponse { units })
     }
 
@@ -355,7 +358,7 @@ impl UserDecisionApi for Kernel {
         if !ctx.history.trusts(state.seq()) {
             return Err(unauthenticated_history());
         }
-        if state.is_decided() {
+        if state.decided_at().is_some() {
             return Err(error(
                 ErrorCode::AlreadyDecided,
                 format!("proposal {:?} already decided", request.proposal),
@@ -371,22 +374,35 @@ impl UserDecisionApi for Kernel {
                 ),
             ));
         }
+        if request.approve {
+            let decision = self.approve(&mut ctx, &proposal, None)?;
+            return Ok(DecideResponse { decision });
+        }
         let decision = Decision {
             proposal_digest,
             proposal: request.proposal,
             at: self.clock.now(),
+            mode: None,
         };
-        let event = if request.approve {
-            Event::Approve(decision.clone())
-        } else {
-            Event::Reject(decision.clone())
-        };
-        ctx.tx.commit(event, Vec::new())?;
-        if request.approve && proposal.action == Action::RemoveInputs {
-            ctx.refresh()?;
-            self.complete_removal(&mut ctx, &proposal.unit)?;
-        }
+        ctx.tx.commit(Event::Reject(decision.clone()), Vec::new())?;
         Ok(DecideResponse { decision })
+    }
+
+    fn set_mode(&mut self, request: SetModeRequest) -> Result<SetModeResponse, ApiError> {
+        self.require_user()?;
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        let mode = request.mode;
+        if ctx.history.mode != mode {
+            let event = ModeEvent {
+                at: self.clock.now(),
+                mode,
+            };
+            ctx.tx.commit(Event::Mode(event), Vec::new())?;
+            ctx.refresh()?;
+        }
+        let accepted = self.accept_waiting(&mut ctx, None)?;
+        Ok(SetModeResponse { mode, accepted })
     }
 
     fn recover(&mut self) -> Result<RecoverResponse, ApiError> {
@@ -441,7 +457,7 @@ impl UserDecisionApi for Kernel {
         let mut ctx = self.open()?;
         ctx.require_trusted()?;
         let discovered = ctx.unit(&request.unit)?;
-        self.complete_removal(&mut ctx, &request.unit)?;
+        self.finish_interrupted(&mut ctx, &request.unit)?;
         let baseline = ctx.baseline(&request.unit)?;
         baseline.require_sealable()?;
         let current_revision = self

@@ -348,7 +348,7 @@ fn a_changed_original_waits_for_the_user_without_stopping_the_work() {
     agent.agent_files(unit()).unwrap();
     agent.agent_discover().unwrap();
     let state = agent.agent_status(StatusRequest { unit: None }).unwrap();
-    assert!(!state[0].review && !state[0].requires_human, "{state:?}");
+    assert!(!state[0].requires_human, "{state:?}");
     let gate = agent.agent_gate(unit()).unwrap();
     assert!(!gate.passed && !gate.requires_human);
     // New inputs must not take their results from the changed original.
@@ -487,7 +487,7 @@ fn a_removal_counts_until_approval_then_stays_until_the_input_is_added_again() {
     assert!(!h.gate().passed);
     let state = h.agent_kernel().agent_status(StatusRequest { unit: None });
     let state = state.unwrap().remove(0);
-    assert!(!state.review && !state.requires_human, "{state:?}");
+    assert!(!state.requires_human, "{state:?}");
     h.decide(&proposal, false).unwrap();
     assert_eq!(h.baseline().len(), 3);
 
@@ -583,6 +583,7 @@ fn the_next_writing_command_completes_an_interrupted_removal() {
             proposal_digest: h.review(&proposal).proposal_digest,
             proposal: proposal.clone(),
             at: AT.into(),
+            mode: None,
         });
         h.forge(approval, Vec::new());
         assert!(h.baseline().contains(&id(1)), "not published yet");
@@ -707,6 +708,7 @@ fn a_removal_that_does_not_leave_exactly_the_other_inputs_is_invalid_state() {
             proposal_digest: h.review(&proposal).proposal_digest,
             proposal: proposal.clone(),
             at: AT.into(),
+            mode: None,
         });
         h.forge(approval, Vec::new());
         let entry = RecordEntry {
@@ -858,6 +860,7 @@ fn a_lost_baseline_keeps_removals_and_needs_pool_inputs() {
             proposal_digest: h.review(&interrupted).proposal_digest,
             proposal: interrupted,
             at: AT.into(),
+            mode: None,
         }),
         Vec::new(),
     );
@@ -986,6 +989,7 @@ fn an_approved_candidate_does_not_bring_back_an_input_whose_removal_was_approved
             proposal_digest: h.review(&removal).proposal_digest,
             proposal: removal,
             at: AT.into(),
+            mode: None,
         }),
         Vec::new(),
     );
@@ -1221,7 +1225,7 @@ fn a_new_root_does_not_make_known_inputs_eligible_for_hiding() {
 }
 
 #[test]
-fn an_input_the_user_must_decide_is_never_recorded_without_approval() {
+fn an_input_with_an_undecided_new_requirement_is_not_recorded_and_stops_only_itself() {
     let h = Calc::new(&[1]);
     let rules = json!({"required": {
         "category": "new-requirement",
@@ -1229,21 +1233,22 @@ fn an_input_the_user_must_decide_is_never_recorded_without_approval() {
         "expected": {"result": {"ok": 55}}
     }});
     let contract = h.propose_contract(rules, &[5]).unwrap();
-    // The undecided contract stops an agent's other work, but not additions and removals.
+    // The undecided contract stops no other work.
     let mut agent = h.agent_kernel();
-    assert_eq!(
-        agent.agent_compare(unit()).unwrap_err().code,
-        ErrorCode::ReviewRequired
-    );
+    agent.agent_compare(unit()).unwrap();
     assert_eq!(h.add(&[2]).unwrap().added, 1);
     h.propose_removal(&[2]).unwrap();
     refused(h.add(&[3, 5]), &[&id(5), &contract]);
     h.pool.borrow_mut().push(scenario(5));
-    refused(
-        h.kernel().record(RecordRequest { units: None }),
-        &[&id(5), &contract],
-    );
+    assert_eq!(h.record().unchanged, [UNIT], "record passes over it");
     assert_eq!(h.baseline(), [1, 2].map(id));
+    let gate = h.gate();
+    assert!(!gate.passed);
+    assert!(
+        gate.reasons[0].contains("new requirement") && gate.reasons[0].contains(&contract),
+        "{:?}",
+        gate.reasons
+    );
 
     h.decide(&contract, true).unwrap();
     refused(h.add(&[5]), &[&id(5), "active contract"]);

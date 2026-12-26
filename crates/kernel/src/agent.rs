@@ -1,13 +1,13 @@
-//! Agent channel: review guards, the `AgentKernelApi` projection, and redaction of hidden
+//! Agent channel: the `AgentKernelApi` projection, and redaction of hidden
 //! data from agent-facing responses and errors.
 
 use std::collections::BTreeSet;
 
 use ata_types::api::{
-    AddInputsRequest, AgentAddedInputs, AgentGateResponse, AgentKernelApi, AgentPendingUnit,
-    AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError,
-    DiscoverResponse, ErrorCode, FilesResponse, GateResponse, KernelApi, ProposeContractRequest,
-    ProposeRemovalRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
+    AddInputsRequest, AgentAddedInputs, AgentGateResponse, AgentKernelApi, AgentProposalSummary,
+    AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode,
+    FilesResponse, GateResponse, KernelApi, ProposeContractRequest, ProposeRemovalRequest,
+    RecordRequest, StatusRequest, UnitRequest, UnitStatus,
 };
 use ata_types::compare::CompareReport;
 use ata_types::confidence::{ConfidenceRequest, ConfidenceResponse};
@@ -15,30 +15,11 @@ use ata_types::scenario::is_name;
 use ata_types::sides::DiscoveredUnit;
 
 use crate::context::Context;
-use crate::record::UNRECORDED_INPUTS;
 use crate::{Kernel, error};
 
 /// The agent's way out when the original is not the recorded one: no gate can pass until the
 /// original is restored or the user approves the change.
 const ORIGINAL_CHANGED: &str = "the original changed since it was recorded; restoring it settles this, or, if the change is wanted, record the unit: the new baseline waits for the user while other work goes on";
-
-/// Refuse while a contract or policy proposal of a selected unit awaits the user.
-pub(super) fn require_no_review(
-    ctx: &Context,
-    selected: impl Fn(&str) -> bool,
-) -> Result<(), ApiError> {
-    if ctx
-        .ledger
-        .review_proposals()
-        .any(|proposal| selected(&proposal.unit))
-    {
-        return Err(error(
-            ErrorCode::ReviewRequired,
-            "a current proposal awaits a user decision",
-        ));
-    }
-    Ok(())
-}
 
 impl Kernel {
     /// Bind this kernel client to the agent channel for subsequent requests.
@@ -61,17 +42,6 @@ impl Kernel {
         self.on_agent_channel(f).map_err(sanitize_agent_error)
     }
 
-    pub(super) fn require_agent_work(
-        &self,
-        ctx: &Context,
-        selected: impl Fn(&str) -> bool,
-    ) -> Result<(), ApiError> {
-        if self.agent_channel {
-            require_no_review(ctx, selected)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn require_user(&self) -> Result<(), ApiError> {
         if self.agent_channel {
             return Err(error(ErrorCode::InvalidRequest, "requires a user decision"));
@@ -79,7 +49,12 @@ impl Kernel {
         Ok(())
     }
 
-    fn agent_state(&mut self, ctx: &Context, unit: DiscoveredUnit) -> AgentUnitState {
+    fn agent_state(
+        &mut self,
+        ctx: &Context,
+        unit: DiscoveredUnit,
+    ) -> Result<AgentUnitState, ApiError> {
+        let decisions = self.decisions(ctx, &unit)?;
         let mut raw_reasons = Vec::new();
         let status = if let Some(reason) = self.unsupported_reason(&ctx.session, &unit) {
             raw_reasons.push(reason);
@@ -87,25 +62,18 @@ impl Kernel {
         } else {
             self.unit_status(ctx, &unit, Some(&mut raw_reasons))
         };
-        let pending_proposal = ctx
-            .ledger
-            .review_proposals()
-            .find(|proposal| proposal.unit == unit.id)
-            .map(|proposal| proposal.id.clone());
-        let review = pending_proposal.is_some();
         let (reasons, requires_human, next_command) =
-            classify_agent_reasons(&unit.id, &raw_reasons, pending_proposal.as_deref());
-        AgentUnitState {
+            classify_agent_reasons(&unit.id, &raw_reasons);
+        Ok(AgentUnitState {
             status,
             reasons,
-            review,
-            pending_proposal,
+            decisions,
             requires_human,
             next_command,
             last_gate: ctx.ledger.gate(&unit.id).map(|(_, gate)| gate.passed),
             unit: unit.id,
             source: unit.source,
-        }
+        })
     }
 
     fn agent_compare_in(
@@ -148,24 +116,7 @@ impl AgentKernelApi for Kernel {
         let response = self
             .on_agent_channel(|kernel| kernel.record(request))
             .map_err(sanitize_recording_error)?;
-        Ok(AgentRecordResponse {
-            recorded: response
-                .recorded
-                .into_iter()
-                .map(|entry| entry.unit)
-                .collect(),
-            pending: response
-                .pending
-                .into_iter()
-                .map(|entry| AgentPendingUnit {
-                    unit: entry.unit,
-                    proposal: entry.proposal,
-                    reason: entry.reason,
-                })
-                .collect(),
-            unchanged: response.unchanged,
-            without_inputs: response.without_inputs,
-        })
+        Ok(response.into())
     }
 
     fn agent_add_inputs(
@@ -190,14 +141,10 @@ impl AgentKernelApi for Kernel {
         &mut self,
         request: ProposeRemovalRequest,
     ) -> Result<AgentProposalSummary, ApiError> {
-        let proposal = self
+        let response = self
             .on_agent_channel(|kernel| kernel.propose_removal(request))
-            .map_err(sanitize_recording_error)?
-            .proposal;
-        Ok(AgentProposalSummary {
-            id: proposal.id,
-            action: proposal.action,
-        })
+            .map_err(sanitize_recording_error)?;
+        Ok(response.into())
     }
 
     fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
@@ -209,7 +156,6 @@ impl AgentKernelApi for Kernel {
             let ctx = kernel.open()?;
             let discovered = ctx.unit(&request.unit)?;
             kernel.require_supported(&ctx.session, &discovered)?;
-            kernel.require_agent_work(&ctx, |unit| unit == discovered.id)?;
             kernel.agent_compare_in(&ctx, &discovered)
         })
     }
@@ -218,7 +164,7 @@ impl AgentKernelApi for Kernel {
         self.as_agent(|kernel| {
             let ctx = kernel.open()?;
             let discovered = ctx.unit(&request.unit)?;
-            let state = kernel.agent_state(&ctx, discovered.clone());
+            let state = kernel.agent_state(&ctx, discovered.clone())?;
             let comparison = (state.status != UnitStatus::NotSupported
                 && (state.status != UnitStatus::Discovered
                     || ctx.is_baseline_free_eligible(&state.unit)))
@@ -231,13 +177,8 @@ impl AgentKernelApi for Kernel {
         &mut self,
         request: ProposeContractRequest,
     ) -> Result<AgentProposalSummary, ApiError> {
-        let proposal = self
-            .as_agent(|kernel| kernel.propose_contract(request))?
-            .proposal;
-        Ok(AgentProposalSummary {
-            id: proposal.id,
-            action: proposal.action,
-        })
+        let response = self.as_agent(|kernel| kernel.propose_contract(request))?;
+        Ok(response.into())
     }
 
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
@@ -249,10 +190,10 @@ impl AgentKernelApi for Kernel {
         self.as_agent(|kernel| {
             let ctx = kernel.open()?;
             let units = ctx.status_units(request)?;
-            Ok(units
+            units
                 .into_iter()
                 .map(|unit| kernel.agent_state(&ctx, unit))
-                .collect())
+                .collect()
         })
     }
 
@@ -282,9 +223,6 @@ pub fn sanitize_agent_error(err: ApiError) -> ApiError {
         ErrorCode::UnauthenticatedHistory => "The migration history cannot be authenticated.",
         ErrorCode::Locked => "Another operation holds the project lock.",
         ErrorCode::InvalidRequest => "The migration operation rejected the request.",
-        ErrorCode::ReviewRequired => {
-            "A proposal awaits a user decision. Only ata_context, ata_status, ata_propose_contract, adding inputs and asking for a removal are available in review."
-        }
         ErrorCode::UnknownProposal => "The proposal does not exist.",
         ErrorCode::ProposalChanged => "The proposal changed.",
         ErrorCode::AlreadyDecided => "The proposal already has a decision.",
@@ -306,28 +244,30 @@ pub fn sanitize_recording_error(err: ApiError) -> ApiError {
 /// Project a full gate response into an agent-facing gate verdict with safe, non-hidden reasons
 /// and human handoff guidance.
 pub fn agent_gate_response(gate: &GateResponse) -> AgentGateResponse {
-    if gate.event.passed {
-        return AgentGateResponse {
-            passed: true,
-            reasons: Vec::new(),
-            requires_human: false,
-            next_command: None,
-        };
+    let mut decisions = gate.decisions.clone();
+    if let (Some(all), Some(hidden)) = (&mut decisions.differences, &gate.hidden_differences) {
+        for (by, count) in hidden {
+            if let Some(total) = all.get_mut(by) {
+                *total -= count;
+            }
+        }
+        all.retain(|_, count| *count > 0);
     }
     let (reasons, requires_human, next_command) =
-        classify_agent_reasons(&gate.event.unit, &gate.event.reasons, None);
+        classify_agent_reasons(&gate.event.unit, &gate.event.reasons);
     AgentGateResponse {
-        passed: false,
+        passed: gate.event.passed,
         reasons,
         requires_human,
         next_command,
+        decisions,
+        hidden_not_counted: gate.hidden_differences.is_some(),
     }
 }
 
 fn classify_agent_reasons(
     unit: &str,
     raw_reasons: &[String],
-    pending_proposal: Option<&str>,
 ) -> (Vec<String>, bool, Option<String>) {
     let mut reasons = Vec::new();
     let mut requires_human = false;
@@ -338,12 +278,6 @@ fn classify_agent_reasons(
             reasons.push(msg);
         }
     };
-
-    if let Some(prop_id) = pending_proposal {
-        push_reason(format!("pending proposal {prop_id} awaits user decision"));
-        requires_human = true;
-        next_command = Some(format!("ata decide {prop_id} --approve"));
-    }
 
     for raw in raw_reasons {
         let (safe, human, cmd) = classify_one_reason(unit, raw);
@@ -508,8 +442,7 @@ fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) 
             | "no authenticated gate"
             | "no trusted baseline"
             | "no trusted baseline for this unit"
-            | UNRECORDED_INPUTS
-    ) || raw.starts_with("stale baseline: unit source changed from ")
+    ) || raw.starts_with("stale baseline: ")
         || raw.starts_with("not supported in this session: ")
         || raw.starts_with("not supported by this target: ")
     {

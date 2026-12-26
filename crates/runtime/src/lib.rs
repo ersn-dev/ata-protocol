@@ -16,18 +16,20 @@ use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error, sanitize_rec
 use ata_types::{
     api::{
         AddInputsRequest, AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentKernelApi,
-        AgentPendingUnit, AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState,
-        ApiError, DiscoverResponse, ErrorCode, FilesResponse, GateEnvironment, GateResponse,
-        KernelApi, ProposeContractRequest, ProposeRemovalRequest, ProposeResponse, RecordRequest,
-        RecordResponse, ReproduceResponse, StatusRequest, UnitRequest, UserDecisionApi,
+        AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError,
+        DiscoverResponse, ErrorCode, FilesResponse, GateEnvironment, GateResponse, KernelApi,
+        ProposalRequest, ProposalResponse, ProposeContractRequest, ProposeRemovalRequest,
+        ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse, StatusRequest,
+        UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
     confidence::{ConfidenceRequest, ConfidenceResponse},
     contract::{CompareSettings, Rule},
+    decisions::{DecisionMode, UndecidedProposal},
     json::serde_json::Value as Json,
     policy::{ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     sides::{ComponentIdentity, SideError},
-    state::{Event, Session, Store},
+    state::{Action, Event, Session, Store},
 };
 
 /// Environment variable overriding the local authority directory outside `.ata/`.
@@ -38,11 +40,12 @@ pub const AUTHORITY_ENV: &str = "ATA_AUTHORITY_DIR";
 pub const AGENT_RULES: &str = "\
 - Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
 - Write only in the target workspace, except to restore a changed original. Never edit `.ata/` or the tool's files.
-- Loop: edit the target, call `ata_compare` until no differences remain, then call `ata_gate`. A unit is done only when `ata_gate` passes.
+- Loop: edit the target, call `ata_compare` until only differences that your proposals cover remain, then call `ata_gate`. A unit is done when `ata_gate` passes, or when only a waiting proposal keeps it from passing.
 - Add inputs at any time with `ata_add_inputs`; no approval is needed. To remove one, submit `ata_propose_removal` and keep working.
-- If the original changed, restore it; the gate cannot pass and no inputs can be added until then. If the change is wanted, `ata_record` stages it for the user; keep working.
-- If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`); only the user approves it.
-- If any tool reports `requires_human: true` (for example a pending contract or policy proposal, exhausted sealed pool, `copy_scan` match, or recovery), stop and ask the user to run the suggested `next_command`. A pending removal or a changed original is no reason to stop.
+- If the original changed, restore it; the gate cannot pass and no inputs can be added until then. If the change is wanted, `ata_record` stages it as a proposal; keep working.
+- If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`) and keep working. Never stop to wait for a decision: the user decides the waiting proposals at the end. A proposal has an effect only when approved, or at once under a decision mode that the user set (`in_effect`).
+- `requires_human: true` (for example an exhausted sealed pool, a `copy_scan` match, or recovery) means that only the user can settle it: finish all other work first, then report the `next_command`.
+- End with a report: the `summary` of `ata_gate`, what was accepted without the user, and what waits for a decision.
 - Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
 ";
 
@@ -168,6 +171,52 @@ impl Runtime {
         &mut self.kernel
     }
 
+    /// The decision mode in force, also before any unit is discovered.
+    pub fn decision_mode(&mut self) -> Result<DecisionMode, ApiError> {
+        let mut tx = store_for(self.root.clone(), &self.config).lock()?;
+        Ok(tx.history()?.mode)
+    }
+
+    /// The current proposals that nobody has decided, in log order for each unit.
+    pub fn waiting_proposals(&mut self) -> Result<Vec<UndecidedProposal>, ApiError> {
+        let status = self.api().status(StatusRequest { unit: None })?;
+        Ok(status
+            .units
+            .into_iter()
+            .flat_map(|unit| unit.decisions.undecided)
+            .collect())
+    }
+
+    /// The waiting proposals that setting `mode` accepts at once. Of several that ask for the
+    /// same kind of change of the same state, only the latest counts, and one that asks again
+    /// for what the user rejected keeps waiting.
+    pub fn would_accept(&mut self, mode: DecisionMode) -> Result<Vec<ProposalResponse>, ApiError> {
+        let mut covered: Vec<(bool, ProposalResponse)> = Vec::new();
+        for entry in self.waiting_proposals()? {
+            if !mode.covers(entry.action) {
+                continue;
+            }
+            let proposal = entry.proposal;
+            let reviewed = self.api().proposal(ProposalRequest { proposal })?;
+            let new = &reviewed.proposal;
+            if new.action != Action::RemoveInputs {
+                covered.retain(|(_, old)| {
+                    let old = &old.proposal;
+                    old.unit != new.unit
+                        || old.action != new.action
+                        || old.prior_contract_digest != new.prior_contract_digest
+                        || old.prior_policy_digest != new.prior_policy_digest
+                        || old.replaces != new.replaces
+                });
+            }
+            covered.push((entry.rejected_before.is_some(), reviewed));
+        }
+        Ok(covered
+            .into_iter()
+            .filter_map(|(asked_again, reviewed)| (!asked_again).then_some(reviewed))
+            .collect())
+    }
+
     /// Discover units through the bound tool and record them in the migration log.
     pub fn discover(&mut self) -> Result<DiscoverResponse, ApiError> {
         self.kernel.discover()
@@ -187,7 +236,7 @@ impl Runtime {
         self.kernel.add_inputs(request)
     }
 
-    /// Ask the user to remove recorded inputs; they count until approval.
+    /// Propose to remove recorded inputs; they count until the proposal is approved.
     pub fn propose_removal(
         &mut self,
         request: ProposeRemovalRequest,
@@ -400,24 +449,7 @@ impl AgentKernelApi for AgentRuntime {
             .runtime
             .record(request)
             .map_err(sanitize_recording_error)?;
-        Ok(AgentRecordResponse {
-            recorded: response
-                .recorded
-                .into_iter()
-                .map(|entry| entry.unit)
-                .collect(),
-            pending: response
-                .pending
-                .into_iter()
-                .map(|entry| AgentPendingUnit {
-                    unit: entry.unit,
-                    proposal: entry.proposal,
-                    reason: entry.reason,
-                })
-                .collect(),
-            unchanged: response.unchanged,
-            without_inputs: response.without_inputs,
-        })
+        Ok(response.into())
     }
 
     fn agent_add_inputs(
@@ -443,15 +475,11 @@ impl AgentKernelApi for AgentRuntime {
         &mut self,
         request: ProposeRemovalRequest,
     ) -> Result<AgentProposalSummary, ApiError> {
-        let proposal = self
+        let response = self
             .runtime
             .propose_removal(request)
-            .map_err(sanitize_recording_error)?
-            .proposal;
-        Ok(AgentProposalSummary {
-            id: proposal.id,
-            action: proposal.action,
-        })
+            .map_err(sanitize_recording_error)?;
+        Ok(response.into())
     }
 
     fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
@@ -472,15 +500,11 @@ impl AgentKernelApi for AgentRuntime {
         &mut self,
         request: ProposeContractRequest,
     ) -> Result<AgentProposalSummary, ApiError> {
-        let proposal = self
+        let response = self
             .runtime
             .propose_contract(request)
-            .map_err(sanitize_agent_error)?
-            .proposal;
-        Ok(AgentProposalSummary {
-            id: proposal.id,
-            action: proposal.action,
-        })
+            .map_err(sanitize_agent_error)?;
+        Ok(response.into())
     }
 
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {

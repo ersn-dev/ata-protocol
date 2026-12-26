@@ -150,7 +150,8 @@
         "recorded": [
           {
             "baseline_digest": "${changed}",
-            "unit": "inc"
+            "unit": "inc",
+            "proposal": "p-1"
           }
         ],
         "unchanged": [],
@@ -212,7 +213,8 @@
         "recorded": [
           {
             "baseline_digest": "${original}",
-            "unit": "inc"
+            "unit": "inc",
+            "proposal": "p-2"
           }
         ],
         "unchanged": [],

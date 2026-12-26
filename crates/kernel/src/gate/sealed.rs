@@ -1,5 +1,5 @@
-//! Hidden-partition draw for sealed gating: unbiased sampling from store randomness and the
-//! per-binding persisted partition reused by every gate and agent view.
+//! Hidden partition: unbiased sampling from store randomness, and the unit's persisted partition,
+//! reused by every gate and agent view and changed as little as a new binding allows.
 
 use std::collections::BTreeSet;
 
@@ -60,9 +60,9 @@ pub(super) fn distinct_ids(scenarios: &[Scenario]) -> Vec<String> {
         .collect()
 }
 
-/// Kernel-private key and binding of the hidden partition for one set of bound inputs.
+/// Kernel-private key of the unit's hidden partition and the inputs that fix it.
 ///
-/// The partition is drawn once per binding and reused by every later gate and agent view,
+/// The partition is fixed once per binding and reused by every later gate and agent view,
 /// so neither repeated gating nor added inputs can expose a different visible complement.
 fn partition_binding(
     unit: &str,
@@ -79,8 +79,7 @@ fn partition_binding(
         "root": baseline.map(|baseline| baseline.root),
         "eligible": eligible,
     });
-    let key = digest(canonical_json(&binding).expect("binding is canonicalizable"));
-    (format!("hidden-{}", &key[7..]), binding)
+    (format!("hidden-{}", &digest(unit)[7..]), binding)
 }
 
 /// The scenarios a partition may hide; none without a baseline.
@@ -88,7 +87,7 @@ pub(super) fn eligible_ids(baseline: Option<&Baseline>) -> &[String] {
     baseline.map_or(&[], |baseline| &baseline.eligible)
 }
 
-/// The persisted partition for this binding, if one was drawn; a malformed record is a state
+/// The persisted partition, if it was fixed for this binding; a malformed record is a state
 /// error, never a reason to draw again.
 pub(crate) fn persisted_partition(
     tx: &dyn StoreTransaction,
@@ -99,7 +98,19 @@ pub(crate) fn persisted_partition(
     k: u64,
 ) -> Result<Option<BTreeSet<String>>, ApiError> {
     let (key, binding) = partition_binding(unit, policy, contract, baseline);
-    read_partition(tx, key, &binding, eligible_ids(baseline), k)
+    Ok(
+        match read_partition(tx, key, &binding, eligible_ids(baseline), k)? {
+            Persisted::Current(ids) => Some(ids),
+            Persisted::Former(_) => None,
+        },
+    )
+}
+
+enum Persisted {
+    /// The partition of this binding.
+    Current(BTreeSet<String>),
+    /// What the unit's partition hid under its former binding; empty before the first draw.
+    Former(BTreeSet<String>),
 }
 
 fn read_partition(
@@ -108,9 +119,9 @@ fn read_partition(
     binding: &Json,
     eligible_ids: &[String],
     k: u64,
-) -> Result<Option<BTreeSet<String>>, ApiError> {
+) -> Result<Persisted, ApiError> {
     let Some(text) = tx.get_private(key)? else {
-        return Ok(None);
+        return Ok(Persisted::Former(BTreeSet::new()));
     };
     let malformed = || {
         error(
@@ -119,9 +130,11 @@ fn read_partition(
         )
     };
     let record = parse_strict(&text).map_err(|_| malformed())?;
-    if record.get("binding") != Some(binding) {
+    let bound = record.get("binding").ok_or_else(malformed)?;
+    if bound.get("unit") != binding.get("unit") {
         return Err(malformed());
     }
+    let current = bound == binding;
     let ids = record
         .get("hidden_ids")
         .and_then(Json::as_array)
@@ -131,21 +144,26 @@ fn read_partition(
         let id = id.as_str().ok_or_else(malformed)?;
         let canonical_next = hidden.last().is_none_or(|last: &String| last.as_str() < id);
         if !canonical_next
-            || eligible_ids
-                .binary_search_by(|e| e.as_str().cmp(id))
-                .is_err()
+            || current
+                && eligible_ids
+                    .binary_search_by(|e| e.as_str().cmp(id))
+                    .is_err()
         {
             return Err(malformed());
         }
         hidden.insert(id.to_owned());
     }
+    if !current {
+        return Ok(Persisted::Former(hidden));
+    }
     if hidden.len() as u64 != k {
         return Err(malformed());
     }
-    Ok(Some(hidden))
+    Ok(Persisted::Current(hidden))
 }
 
-/// Reuse the partition persisted for these bound inputs, or draw and persist it first.
+/// Reuse the partition persisted for these bound inputs, or fix it first: what the unit's last
+/// partition hid stays hidden, and only what is missing or too many is drawn (verification §6.2).
 pub(super) fn hidden_partition(
     tx: &mut dyn StoreTransaction,
     unit: &str,
@@ -156,10 +174,21 @@ pub(super) fn hidden_partition(
 ) -> Result<BTreeSet<String>, ApiError> {
     let (key, binding) = partition_binding(unit, policy, contract, baseline);
     let eligible_ids = eligible_ids(baseline);
-    if let Some(ids) = read_partition(tx, key.clone(), &binding, eligible_ids, k)? {
-        return Ok(ids);
+    let former = match read_partition(tx, key.clone(), &binding, eligible_ids, k)? {
+        Persisted::Current(ids) => return Ok(ids),
+        Persisted::Former(ids) => ids,
+    };
+    let k = k as usize;
+    let (mut ids, others): (Vec<String>, Vec<String>) = eligible_ids
+        .iter()
+        .cloned()
+        .partition(|id| former.contains(id));
+    if ids.len() > k {
+        ids = sample_hidden(tx, &ids, k)?;
+    } else {
+        ids.extend(sample_hidden(tx, &others, k - ids.len())?);
+        ids.sort();
     }
-    let ids = sample_hidden(tx, eligible_ids, k as usize)?;
     let record = json!({"binding": binding, "hidden_ids": ids});
     tx.put_private(
         key,

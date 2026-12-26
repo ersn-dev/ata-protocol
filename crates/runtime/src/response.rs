@@ -8,9 +8,10 @@ use ata_types::{
         AgentRecordResponse, AgentUnitState, ApiError, BaselineResponse, CompareResponse,
         DecideResponse, DiscoverResponse, ErrorCode, FilesResponse, GateResponse, ProposalResponse,
         ProposeResponse, RecordResponse, RecoverResponse, ReproduceResponse, SealResponse,
-        SnapshotResponse, StatusResponse, UnitStatus,
+        SetModeResponse, SnapshotResponse, StatusResponse, UnitStatus,
     },
     compare::CompareReport,
+    decisions::{AcceptedBy, Decisions},
     json::serde_json,
     sides::ComponentIdentity,
     state::Session,
@@ -147,6 +148,9 @@ pub fn record(response: &RecordResponse) -> Value {
             if let Some(added) = unit.added {
                 value["added"] = json!(added);
             }
+            if let Some(proposal) = &unit.proposal {
+                value["proposal"] = json!(proposal);
+            }
             value
         })
         .collect();
@@ -154,12 +158,16 @@ pub fn record(response: &RecordResponse) -> Value {
         .pending
         .iter()
         .map(|unit| {
-            json!({
+            let mut value = json!({
                 "unit": unit.unit,
                 "proposal": unit.proposal,
                 "candidate_digest": unit.candidate_digest,
                 "reason": unit.reason,
-            })
+            });
+            if let Some(rejected) = &unit.rejected_before {
+                value["rejected_before"] = json!(rejected);
+            }
+            value
         })
         .collect();
     json!({
@@ -236,14 +244,26 @@ pub fn proposal(response: &ProposalResponse) -> Value {
     json!({ "proposal": response.proposal, "proposal_digest": response.proposal_digest, "review": response.review })
 }
 
-/// Encode the recorded proposal.
+/// Encode the recorded proposal, and its approval when a decision mode accepted it at once.
 pub fn propose(response: &ProposeResponse) -> Value {
-    json!({ "proposal": response.proposal })
+    let mut obj = json!({ "proposal": response.proposal });
+    if let Some(decision) = &response.decision {
+        obj["decision"] = json!(decision);
+    }
+    if let Some(rejected) = &response.rejected_before {
+        obj["rejected_before"] = json!(rejected);
+    }
+    obj
 }
 
 /// Encode the signed decision.
 pub fn decide(response: &DecideResponse) -> Value {
     json!({ "decision": response.decision })
+}
+
+/// Encode the decision mode in force and the approvals it gave at once.
+pub fn set_mode(response: &SetModeResponse) -> Value {
+    json!({ "mode": response.mode, "accepted": response.accepted })
 }
 
 /// Encode the authorized recovery.
@@ -282,6 +302,7 @@ pub fn gate(response: &GateResponse) -> Value {
         "source": response.source,
         "tool": response.tool,
         "comparison": response.comparison.as_ref().map(comparison),
+        "decisions": response.decisions,
     })
 }
 
@@ -298,6 +319,7 @@ pub fn status(response: &StatusResponse) -> Value {
                 "reasons": entry.reasons,
                 "unauthenticated_decisions": entry.unauthenticated_decisions,
                 "contract_digest": entry.contract_digest,
+                "decisions": entry.decisions,
             });
             if let Some(policy) = &entry.policy_digest {
                 obj["policy_digest"] = json!(policy);
@@ -323,7 +345,6 @@ pub fn agent_error(err: &ApiError) -> Value {
     let mut obj = error(err);
     let next_command = match err.code {
         ErrorCode::NoSession => Some("ata init --tool <TOOL> --workspace <DIR>"),
-        ErrorCode::ReviewRequired => Some("ata decide <PROPOSAL> --approve"),
         ErrorCode::UnauthenticatedHistory => Some("ata recover"),
         _ => None,
     };
@@ -340,13 +361,25 @@ pub fn agent_record(response: &AgentRecordResponse) -> Value {
     let recorded: Vec<_> = response
         .recorded
         .iter()
-        .map(|unit| json!({ "unit": unit }))
+        .map(|entry| {
+            let mut obj = json!({ "unit": entry.unit });
+            if let Some(proposal) = &entry.proposal {
+                obj["proposal"] = json!(proposal);
+            }
+            obj
+        })
         .collect();
     let pending: Vec<_> = response
         .pending
         .iter()
         .map(|entry| {
-            json!({ "unit": entry.unit, "proposal": entry.proposal, "reason": entry.reason })
+            let mut obj = json!({
+                "unit": entry.unit, "proposal": entry.proposal, "reason": entry.reason,
+            });
+            if let Some(rejected) = &entry.rejected_before {
+                obj["rejected_before"] = json!(rejected);
+            }
+            obj
         })
         .collect();
     json!({
@@ -366,23 +399,57 @@ pub fn agent_add_inputs(units: &[AgentAddedInputs]) -> Value {
     json!({ "units": units })
 }
 
-/// Encode agent-redacted removal proposal; nothing waits for its decision.
-pub fn agent_propose_removal(response: &AgentProposalSummary) -> Value {
-    json!({ "proposal": { "id": response.id, "action": response.action } })
+/// Encode an agent-redacted proposal and whether it is in effect. No work waits for it.
+pub fn agent_propose(response: &AgentProposalSummary) -> Value {
+    let mut obj = json!({
+        "proposal": { "id": response.id, "action": response.action },
+        "in_effect": response.mode.is_some(),
+    });
+    if let Some(mode) = response.mode {
+        obj["accepted_by"] = json!(mode);
+    }
+    if let Some(rejected) = &response.rejected_before {
+        obj["rejected_before"] = json!(rejected);
+    }
+    obj
 }
 
-/// Encode agent-redacted contract proposal, which waits for the user.
-pub fn agent_propose_contract(response: &AgentProposalSummary) -> Value {
-    json!({
-        "proposal": { "id": response.id, "action": response.action },
-        "requires_human": true,
-        "next_command": format!("ata decide {} --approve", response.id),
-    })
+/// The verdict of a gate as one sentence, which never hides an accepted difference.
+pub fn verdict(passed: bool, decisions: &Decisions, hidden_not_counted: bool) -> String {
+    let mut text = if passed { "Passed." } else { "Failed." }.to_owned();
+    for (by, count) in decisions.differences.iter().flatten() {
+        let (noun, verb) = match count {
+            1 => ("difference", "was"),
+            _ => ("differences", "were"),
+        };
+        let who = match by {
+            AcceptedBy::User => "the user".to_owned(),
+            AcceptedBy::Tool => "the tool's defaults".to_owned(),
+            AcceptedBy::Auto => "the agent's decision (mode auto)".to_owned(),
+            AcceptedBy::Skip => "the agent's decision (mode skip)".to_owned(),
+        };
+        text.push_str(&format!(" {count} {noun} {verb} accepted by {who}."));
+    }
+    let accepted = decisions.accepted.iter();
+    let unseen = accepted.filter(|entry| entry.accepted_by.mode().is_some());
+    match unseen.count() {
+        0 => {}
+        1 => text.push_str(" 1 proposal took effect without the user."),
+        n => text.push_str(&format!(" {n} proposals took effect without the user.")),
+    }
+    if hidden_not_counted {
+        text.push_str(" Hidden results are not counted here.");
+    }
+    text
 }
 
 /// Encode agent-redacted gate verdict.
 pub fn agent_gate(response: &AgentGateResponse) -> Value {
-    let mut obj = json!({ "passed": response.passed });
+    let mut obj = json!({
+        "passed": response.passed,
+        "summary": verdict(response.passed, &response.decisions, response.hidden_not_counted),
+        "decisions": response.decisions,
+    });
     if !response.reasons.is_empty() {
         obj["reasons"] = json!(response.reasons);
     }
@@ -404,14 +471,11 @@ pub fn agent_status(states: &[AgentUnitState]) -> Value {
                 "unit": state.unit,
                 "source": state.source,
                 "status": unit_status(state.status),
-                "phase": if state.review { "review" } else { "work" },
                 "last_gate": state.last_gate,
+                "decisions": state.decisions,
             });
             if !state.reasons.is_empty() {
                 obj["reasons"] = json!(state.reasons);
-            }
-            if let Some(proposal) = &state.pending_proposal {
-                obj["pending_proposal"] = json!(proposal);
             }
             if state.requires_human {
                 obj["requires_human"] = json!(true);
@@ -526,6 +590,7 @@ mod tests {
                     status: CompareStatus::Match,
                     expectation: None,
                     differences: Vec::new(),
+                    accepted_by: None,
                 }],
                 baseline_kind: None,
                 baseline: None,
@@ -596,6 +661,7 @@ mod tests {
             proposal: "p-1".into(),
             proposal_digest: prop.digest(),
             at: "2026-01-01T00:00:01Z".into(),
+            mode: None,
         };
         let gate_event = GateEvent {
             unit: "calc".into(),
@@ -644,14 +710,17 @@ mod tests {
                             unit: "calc".into(),
                             baseline_digest: digest('1'),
                             added: None,
+                            proposal: Some("p-2".into()),
                         },
                         RecordedUnit {
                             unit: "grown".into(),
                             baseline_digest: digest('3'),
                             added: Some(2),
+                            proposal: None,
                         },
                     ],
                     pending: vec![PendingUnit {
+                        rejected_before: None,
                         unit: "other".into(),
                         proposal: "p-1".into(),
                         candidate_digest: digest('2'),
@@ -689,7 +758,9 @@ mod tests {
                     "reason": "not a real input",
                 }),
                 propose(&ProposeResponse {
+                    rejected_before: None,
                     proposal: removal_prop,
+                    decision: None,
                 }),
             ),
             (
@@ -727,7 +798,12 @@ mod tests {
                     "reason": "refresh baseline",
                 }),
                 propose(&ProposeResponse {
+                    rejected_before: None,
                     proposal: prop.clone(),
+                    decision: Some(Decision {
+                        mode: Some(ata_types::decisions::DecisionMode::Skip),
+                        ..decision.clone()
+                    }),
                 }),
             ),
             (
@@ -738,7 +814,9 @@ mod tests {
                     "reason": "adopt gate policy",
                 }),
                 propose(&ProposeResponse {
+                    rejected_before: None,
                     proposal: policy_prop,
+                    decision: None,
                 }),
             ),
             (
@@ -758,6 +836,14 @@ mod tests {
                     "approve": true,
                 }),
                 decide(&DecideResponse { decision }),
+            ),
+            (
+                "set_mode",
+                json!({ "mode": "auto" }),
+                set_mode(&SetModeResponse {
+                    mode: ata_types::decisions::DecisionMode::Auto,
+                    accepted: Vec::new(),
+                }),
             ),
             (
                 "recover",
@@ -791,6 +877,8 @@ mod tests {
                     },
                     mode: ata_types::policy::VerificationMode::Default,
                     defaults: ata_types::policy::DefaultsProvenance::default(),
+                    decisions: Decisions::default(),
+                    hidden_differences: None,
                     comparison: Some(sample_report()),
                 }),
             ),
@@ -807,6 +895,7 @@ mod tests {
                             unauthenticated_decisions: Vec::new(),
                             contract_digest: None,
                             policy_digest: None,
+                            decisions: Decisions::default(),
                         },
                         StatusEntry {
                             unit: "other".into(),
@@ -816,6 +905,7 @@ mod tests {
                             unauthenticated_decisions: Vec::new(),
                             contract_digest: None,
                             policy_digest: Some(digest('8')),
+                            decisions: Decisions::default(),
                         },
                     ],
                 }),
@@ -849,8 +939,12 @@ mod tests {
 
         assert_eq!(
             agent_record(&AgentRecordResponse {
-                recorded: vec!["calc".into()],
+                recorded: vec![ata_types::api::AgentRecordedUnit {
+                    unit: "calc".into(),
+                    proposal: Some("p-2".into()),
+                }],
                 pending: vec![AgentPendingUnit {
+                    rejected_before: None,
                     unit: "other".into(),
                     proposal: "p-1".into(),
                     reason: "the original revision changed".into(),
@@ -859,7 +953,7 @@ mod tests {
                 without_inputs: vec!["empty".into()],
             }),
             json!({
-                "recorded": [{"unit": "calc"}],
+                "recorded": [{"unit": "calc", "proposal": "p-2"}],
                 "pending": [{
                     "unit": "other",
                     "proposal": "p-1",
@@ -877,42 +971,51 @@ mod tests {
             }]),
             json!({ "units": [{"unit": "calc", "added": 2, "known": 1}] })
         );
+        let ask = json!({"mode": "ask", "mode_changes": [], "accepted": [], "undecided": []});
         assert_eq!(
-            agent_propose_removal(&AgentProposalSummary {
+            agent_propose(&AgentProposalSummary {
+                rejected_before: None,
                 id: "p-3".into(),
                 action: Action::RemoveInputs,
+                mode: None,
             }),
-            json!({ "proposal": { "id": "p-3", "action": "remove-inputs" } })
+            json!({ "proposal": { "id": "p-3", "action": "remove-inputs" }, "in_effect": false })
         );
         assert_eq!(
-            agent_propose_contract(&AgentProposalSummary {
+            agent_propose(&AgentProposalSummary {
+                rejected_before: None,
                 id: "p-1".into(),
                 action: Action::SetContract,
+                mode: Some(ata_types::decisions::DecisionMode::Auto),
             }),
             json!({
                 "proposal": { "id": "p-1", "action": "set-contract" },
-                "requires_human": true,
-                "next_command": "ata decide p-1 --approve",
+                "in_effect": true,
+                "accepted_by": "auto",
             })
         );
+        let mut decisions = Decisions {
+            differences: Some([(AcceptedBy::Auto, 2), (AcceptedBy::User, 1)].into()),
+            ..Decisions::default()
+        };
         assert_eq!(
-            agent_gate(&AgentGateResponse {
-                passed: true,
-                reasons: Vec::new(),
-                requires_human: false,
-                next_command: None,
-            }),
-            json!({ "passed": true })
+            verdict(true, &decisions, true),
+            "Passed. 1 difference was accepted by the user. 2 differences were accepted by the agent's decision (mode auto). Hidden results are not counted here."
         );
+        decisions.differences = None;
         assert_eq!(
             agent_gate(&AgentGateResponse {
                 passed: false,
                 reasons: vec!["insufficient unspent sealed scenarios".into()],
                 requires_human: true,
                 next_command: Some("ata seal calc".into()),
+                decisions,
+                hidden_not_counted: false,
             }),
             json!({
                 "passed": false,
+                "summary": "Failed.",
+                "decisions": ask,
                 "reasons": ["insufficient unspent sealed scenarios"],
                 "requires_human": true,
                 "next_command": "ata seal calc",
@@ -923,11 +1026,10 @@ mod tests {
                 unit: "calc".into(),
                 source: "python".into(),
                 status: UnitStatus::Recorded,
-                reasons: vec!["pending proposal p-1 awaits user decision".into()],
-                review: true,
-                pending_proposal: Some("p-1".into()),
+                reasons: vec!["insufficient unspent sealed scenarios".into()],
+                decisions: Decisions::default(),
                 requires_human: true,
-                next_command: Some("ata decide p-1 --approve".into()),
+                next_command: Some("ata seal calc".into()),
                 last_gate: Some(false),
             }]),
             json!({
@@ -935,11 +1037,10 @@ mod tests {
                     "unit": "calc",
                     "source": "python",
                     "status": "recorded",
-                    "phase": "review",
-                    "reasons": ["pending proposal p-1 awaits user decision"],
-                    "pending_proposal": "p-1",
+                    "reasons": ["insufficient unspent sealed scenarios"],
+                    "decisions": ask,
                     "requires_human": true,
-                    "next_command": "ata decide p-1 --approve",
+                    "next_command": "ata seal calc",
                     "last_gate": false,
                 }]
             })
@@ -954,18 +1055,6 @@ mod tests {
                 "message": "Initialize a migration session first.",
                 "requires_human": true,
                 "next_command": "ata init --tool <TOOL> --workspace <DIR>",
-            })
-        );
-        assert_eq!(
-            agent_error(&ApiError {
-                code: ErrorCode::ReviewRequired,
-                message: "A proposal awaits a user decision.".into(),
-            }),
-            json!({
-                "code": "review_required",
-                "message": "A proposal awaits a user decision.",
-                "requires_human": true,
-                "next_command": "ata decide <PROPOSAL> --approve",
             })
         );
         assert_eq!(

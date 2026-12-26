@@ -22,11 +22,12 @@ The rules:
 
 - Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
 - Write only in the target workspace, except to restore a changed original. Never edit `.ata/` or the tool's files.
-- Loop: edit the target, call `ata_compare` until no differences remain, then call `ata_gate`. A unit is done only when `ata_gate` passes.
+- Loop: edit the target, call `ata_compare` until only differences that your proposals cover remain, then call `ata_gate`. A unit is done when `ata_gate` passes, or when only a waiting proposal keeps it from passing.
 - Add inputs at any time with `ata_add_inputs`; no approval is needed. To remove one, submit `ata_propose_removal` and keep working.
-- If the original changed, restore it; the gate cannot pass and no inputs can be added until then. If the change is wanted, `ata_record` stages it for the user; keep working.
-- If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`); only the user approves it.
-- If any tool reports `requires_human: true` (for example a pending contract or policy proposal, exhausted sealed pool, `copy_scan` match, or recovery), stop and ask the user to run the suggested `next_command`. A pending removal or a changed original is no reason to stop.
+- If the original changed, restore it; the gate cannot pass and no inputs can be added until then. If the change is wanted, `ata_record` stages it as a proposal; keep working.
+- If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`) and keep working. Never stop to wait for a decision: the user decides the waiting proposals at the end. A proposal has an effect only when approved, or at once under a decision mode that the user set (`in_effect`).
+- `requires_human: true` (for example an exhausted sealed pool, a `copy_scan` match, or recovery) means that only the user can settle it: finish all other work first, then report the `next_command`.
+- End with a report: the `summary` of `ata_gate`, what was accepted without the user, and what waits for a decision.
 - Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
 
 `ata-mcp` sends exactly this list as its MCP `instructions`
@@ -41,13 +42,16 @@ and path, the migration contract, and the tool's hints
 `ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured
 `requires_human` / `next_command` handoffs. Read-only
 `ata_confidence` reports the deterministic `v1` confidence summary for the unit or session, and
-`ata_propose_contract` submits a contract proposal; approving contracts, policies, removals and
-history recovery is not available through MCP.
+`ata_propose_contract` submits a contract proposal. Its answer, like that of
+`ata_propose_removal`, says whether it is `in_effect`, and names `rejected_before` when it asks
+again for something the user rejected. `ata_gate` and `ata_status` answer with `decisions`: the
+mode, what was accepted and by whom, and what waits. Approving, setting a decision mode and history
+recovery are not available through MCP.
 
 `ata_add_inputs` takes a `unit` and `inputs`, an array of scenario bodies without `scenario_id`
 ([data-model §2](spec/data-model.md)). It records only the inputs that are not yet known and
 answers with how many it `added` and how many were already `known`. `ata_propose_removal` takes a
-`unit`, `scenario_ids` and a `reason`; the inputs keep counting until the user approves
+`unit`, `scenario_ids` and a `reason`; the inputs keep counting until the proposal is approved
 ([state-and-trust §5.3](spec/state-and-trust.md#53-adding-inputs)). `ata_record` lists units with
 nothing new under `unchanged`, units that have no inputs yet under `without_inputs`, and a changed
 original under `pending` with the `reason`. After `ata recover`, the first inputs of such a unit go
@@ -199,8 +203,8 @@ ata add-inputs <UNIT> --inputs bodies.jsonl    # or `--inputs -` for stdin
 
 It needs no approval and runs only the new inputs on the original, twice each. A unit whose pool is
 empty starts this way too. Deleting a recorded input from the pool has no effect;
-`ata remove-inputs <UNIT> <SCENARIO_ID>... --reason <TEXT>` asks the user to remove it, and the
-input counts until then ([state-and-trust §5.4](spec/state-and-trust.md#54-removing-inputs)).
+`ata remove-inputs <UNIT> <SCENARIO_ID>... --reason <TEXT>` proposes to remove it, and the
+input counts until the proposal is approved ([state-and-trust §5.4](spec/state-and-trust.md#54-removing-inputs)).
 
 ### What to leave to the user
 
@@ -226,9 +230,15 @@ input counts until then ([state-and-trust §5.4](spec/state-and-trust.md#54-remo
   supported discovered units). Read-only inspection commands live under `ata show <...>`
   (`ata show checkers`, `ata show baseline`, `ata show files`, `ata show context`,
   `ata show proposal`), and `ata confidence` reports the deterministic `v1` confidence summary.
-- Approvals: migration contracts and gate policies (`ata propose`, then `ata decide`), removed
-  inputs (`ata remove-inputs`, then `ata decide`, which takes effect at once), and `ata recover`.
-  `ata decide` and `ata recover` require an interactive terminal; you can only propose.
+- Decisions: migration contracts and gate policies (`ata propose`), removed inputs
+  (`ata remove-inputs`), replaced recordings and `ata recover`. A waiting proposal changes nothing
+  and stops nothing; at the end, `ata decide` shows each one to approve, reject or leave
+  (`ata decide <ID> --approve|--reject` for one). The user may also decide in advance with
+  `ata decide --mode ask|auto|skip`: `auto` accepts contract proposals at once, `skip` every
+  proposal, which is weaker. Reports list what was accepted without the user. `ata decide` and
+  `ata recover` require an interactive terminal; you can only propose. A shell of the same user can
+  imitate the person, and ATA cannot prevent that
+  ([state-and-trust §6.4](spec/state-and-trust.md#64-decision-modes-adr-034)).
 
 ### Team and CI workflow (`--env local` vs. `--env separate`)
 

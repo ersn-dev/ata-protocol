@@ -7,6 +7,7 @@ use ata_types::api::{CopyScanReport, ExecutionIsolation, ToolProvenance};
 use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, PlannedPoint};
 use ata_types::confidence::IndependenceSummary;
 use ata_types::contract::{Contract, Rule};
+use ata_types::decisions::{AcceptedBy, Decisions};
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
 };
@@ -15,6 +16,7 @@ use ata_types::scenario::ExecutionReply;
 use ata_types::sides::EvidenceItem;
 use ata_types::state::{GateEvent, StagedObject};
 
+use crate::decisions::Acceptance;
 use crate::{EVIDENCE_SCHEMA, Kernel};
 
 /// Kernel check statuses of one gate attempt.
@@ -74,6 +76,8 @@ pub(crate) struct FinishedAttempt {
     pub(crate) errors_checked_by_kind_only: u64,
     pub(crate) independence: IndependenceSummary,
     pub(crate) defaults: DefaultsProvenance,
+    pub(crate) decisions: Decisions,
+    pub(crate) hidden_differences: Option<BTreeMap<AcceptedBy, u64>>,
 }
 
 impl Attempt {
@@ -151,8 +155,30 @@ impl Attempt {
         &self.event.reasons
     }
 
-    /// Seal the attempt: the evidence report addresses the plan and replay records.
-    pub(crate) fn finish(mut self, at: String) -> FinishedAttempt {
+    /// Seal the attempt: the evidence report addresses the plan and replay records, and names
+    /// who accepted what it shows.
+    pub(crate) fn finish(
+        mut self,
+        at: String,
+        mut decisions: Decisions,
+        acceptance: &Acceptance,
+    ) -> FinishedAttempt {
+        for report in [
+            &mut self.report,
+            &mut self.hidden_report,
+            &mut self.sealed_report,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            acceptance.stamp(report);
+            report.count_accepted(decisions.differences.get_or_insert_default());
+        }
+        let hidden_differences = self.hidden_report.as_ref().map(|hidden| {
+            let mut counts = BTreeMap::new();
+            hidden.count_accepted(&mut counts);
+            counts
+        });
         let event = &mut self.event;
         event.passed = event.reasons.is_empty();
         event.at = at;
@@ -254,6 +280,7 @@ impl Attempt {
             "tool": self.tool,
             "mode": self.mode.as_str(),
             "defaults": defaults_json.clone(),
+            "decisions": decisions,
             "passed": event.passed,
             "bound": bound,
             "contract": self.contract_state,
@@ -334,6 +361,7 @@ impl Attempt {
                 "tool": self.tool,
                 "mode": self.mode.as_str(),
                 "defaults": defaults_json,
+                "decisions": decisions,
                 "passed": event.passed,
                 "bound": bound,
                 "contract": self.contract_state,
@@ -411,6 +439,8 @@ impl Attempt {
             errors_checked_by_kind_only: self.errors_checked_by_kind_only,
             independence: independence_summary,
             defaults: self.defaults,
+            decisions,
+            hidden_differences,
         }
     }
 }

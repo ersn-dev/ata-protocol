@@ -1,11 +1,12 @@
 //! Signed event log: log events, the hash chain, history verification and the verification context.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
 use crate::api::ApiError;
+use crate::decisions::DecisionMode;
 use crate::json::{canonical_json, digest, is_digest};
 use crate::scenario::is_name;
 use crate::sides::SideIdentity;
@@ -22,10 +23,12 @@ pub enum Event {
     Record(RecordEvent),
     /// A proposal for user review.
     Propose(Proposal),
-    /// A user approval.
+    /// An approval by the user, or under a decision mode.
     Approve(Decision),
     /// A user rejection.
     Reject(Decision),
+    /// The user set the decision mode.
+    Mode(ModeEvent),
     /// Gate result.
     Gate(GateEvent),
     /// Tool snapshot pin or replacement.
@@ -84,8 +87,14 @@ impl Event {
             Self::Approve(d) | Self::Reject(d) => {
                 require(proposal_id(&d.proposal), "invalid proposal id")?;
                 require(is_digest(&d.proposal_digest), "invalid proposal digest")?;
-                require(utc(&d.at), "invalid UTC time")
+                require(utc(&d.at), "invalid UTC time")?;
+                require(
+                    d.mode.is_none()
+                        || matches!(self, Self::Approve(_)) && d.mode != Some(DecisionMode::Ask),
+                    "only an approval can name a decision mode, and only `auto` or `skip`",
+                )
             }
+            Self::Mode(event) => require(utc(&event.at), "invalid UTC time"),
             Self::Gate(event) => event.validate(),
             Self::Snapshot(event) => {
                 require(utc(&event.at), "invalid UTC time")?;
@@ -177,6 +186,16 @@ impl RecoveryReason {
             Self::Fork => "unauthenticated history: log forked from the pinned head",
         }
     }
+}
+
+/// The decision mode that the user set for the project.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeEvent {
+    /// RFC 3339 UTC time.
+    pub at: String,
+    /// The mode in force from here on.
+    pub mode: DecisionMode,
 }
 
 /// A tool snapshot pin or replacement recorded in the signed log.
@@ -297,10 +316,13 @@ pub struct History {
     pub trusted_from: Option<u64>,
     /// Why local recovery is needed, or why the current authenticated suffix was begun.
     pub recovery: Option<RecoveryReason>,
+    /// The decision mode in force; `ask` unless the authenticated part sets another one.
+    pub mode: DecisionMode,
 }
 
 impl History {
-    /// Verify chain links, the local pin and every HMAC in the locally authenticated suffix.
+    /// Verify chain links, the local pin, and in the locally authenticated suffix every HMAC and
+    /// every approval made under a decision mode.
     pub fn verify(
         events: Vec<LogEvent>,
         key: Option<&SigningKey>,
@@ -324,6 +346,7 @@ impl History {
                 events,
                 trusted_from: None,
                 recovery: Some(RecoveryReason::UnknownKey),
+                mode: DecisionMode::default(),
             });
         };
         let mut unresolved = if reached {
@@ -359,8 +382,8 @@ impl History {
                 unresolved = Some(RecoveryReason::UnknownKey);
             }
         }
-        let (trusted_from, recovery) = if let Some(reason) = unresolved {
-            (None, Some(reason))
+        let (trusted_from, recovery, mode) = if let Some(reason) = unresolved {
+            (None, Some(reason), DecisionMode::default())
         } else {
             let start = boundary.map_or(1, |line| line.seq);
             let recovery = boundary.and_then(|line| match &line.event {
@@ -377,12 +400,14 @@ impl History {
                     "unexpected recovery boundary",
                 )?;
             }
-            (Some(start), recovery)
+            let mode = verify_modes(events.iter().filter(|line| line.seq >= start))?;
+            (Some(start), recovery, mode)
         };
         Ok(Self {
             events,
             trusted_from,
             recovery,
+            mode,
         })
     }
 
@@ -395,6 +420,30 @@ impl History {
     pub fn head(&self) -> Option<Head> {
         self.events.last().map(LogEvent::head)
     }
+}
+
+/// The decision mode in force after these authenticated lines. An approval that names a mode is
+/// valid only while that mode is in force and covers the proposal (state-and-trust §6.4).
+fn verify_modes<'a>(trusted: impl Iterator<Item = &'a LogEvent>) -> Result<DecisionMode, ApiError> {
+    let mut mode = DecisionMode::default();
+    let mut actions = BTreeMap::new();
+    for line in trusted {
+        match &line.event {
+            Event::Mode(event) => mode = event.mode,
+            Event::Propose(proposal) => {
+                actions.insert(proposal.id.as_str(), proposal.action);
+            }
+            Event::Approve(decision) if decision.mode.is_some() => require(
+                decision.mode == Some(mode)
+                    && actions
+                        .get(decision.proposal.as_str())
+                        .is_some_and(|action| mode.covers(*action)),
+                "an approval names a decision mode that was not in force or does not cover it",
+            )?,
+            _ => {}
+        }
+    }
+    Ok(mode)
 }
 
 fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(

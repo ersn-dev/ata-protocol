@@ -211,9 +211,9 @@ fn gate_policy_approval_lifecycle_review_and_invalidation() {
     let p1_digest = p1.policy_digest.clone().unwrap();
     assert_eq!(p1.prior_policy_digest, Some(None));
 
-    // Pending policy proposal does not activate policy yet, but marks agent review.
+    // Pending policy proposal does not activate policy yet, but is listed as undecided.
     assert_eq!(h.status().policy_digest, None);
-    assert!(h.agent_status().review);
+    assert_eq!(h.agent_status().decisions.undecided[0].proposal, p1.id);
 
     // Review shows initial adoption details and full canonical document.
     let review1 = h

@@ -3,6 +3,7 @@
 
 use ata_types::api::ErrorCode;
 use ata_types::contract::{Contract, Path, Segment};
+use ata_types::decisions::Decisions;
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
 };
@@ -344,11 +345,28 @@ fn state_key() -> SigningKey {
 #[test]
 fn state_files_conform_to_the_readers_and_schemas() {
     let head = state_json(include_str!("../../../../schemas/head.schema.json"));
-    let registry = jsonschema::Registry::new()
+    let mut registry = jsonschema::Registry::new()
         .add("urn:ata-protocol:schema:head:0", head.clone())
-        .unwrap()
-        .prepare()
         .unwrap();
+    for (id, text) in [
+        (
+            "value:0",
+            include_str!("../../../../schemas/value.schema.json"),
+        ),
+        (
+            "scenario:0",
+            include_str!("../../../../schemas/scenario.schema.json"),
+        ),
+        (
+            "evidence:1",
+            include_str!("../../../../schemas/evidence.schema.json"),
+        ),
+    ] {
+        registry = registry
+            .add(format!("urn:ata-protocol:schema:{id}"), state_json(text))
+            .unwrap();
+    }
+    let registry = registry.prepare().unwrap();
     let compile = |text: &str| {
         jsonschema::options()
             .with_registry(&registry)
@@ -358,6 +376,7 @@ fn state_files_conform_to_the_readers_and_schemas() {
     let session = compile(include_str!("../../../../schemas/session.schema.json"));
     let log = compile(include_str!("../../../../schemas/log.schema.json"));
     let head = compile(&head.to_string());
+    let decisions = compile(r##"{"$ref": "urn:ata-protocol:schema:evidence:1#/$defs/decisions"}"##);
 
     for case in state_fixture()["cases"].as_array().unwrap() {
         let input = case["input"].as_str().unwrap();
@@ -366,6 +385,10 @@ fn state_files_conform_to_the_readers_and_schemas() {
             "session" => (&session, input.parse::<Session>().map(|v| v.to_canonical())),
             "log" => (&log, input.parse::<LogEvent>().map(|v| v.to_canonical())),
             "head" => (&head, input.parse::<Head>().map(|v| v.to_canonical())),
+            "decisions" => (
+                &decisions,
+                input.parse::<Decisions>().map(|v| v.to_canonical()),
+            ),
             other => panic!("unknown state format {other}"),
         };
         // Unlike the reader, a schema cannot see duplicate members of its input.
@@ -426,6 +449,11 @@ fn chains_verify_against_the_local_pin_and_key() {
         assert_eq!(
             recovery.unwrap_or(Json::Null),
             expected["recovery"],
+            "{name}"
+        );
+        assert_eq!(
+            serde_json::to_value(history.mode).unwrap(),
+            expected["mode"],
             "{name}"
         );
     }
