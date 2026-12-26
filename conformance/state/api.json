@@ -2004,7 +2004,7 @@
       }
     },
     {
-      "name": "propose_contract that asks again for what the user rejected",
+      "name": "propose_contract after the user rejected a proposal of the unit",
       "valid": true,
       "exchange": {
         "operation": "propose_contract",
@@ -2028,7 +2028,7 @@
       }
     },
     {
-      "name": "propose_contract that takes effect although the user rejected it",
+      "name": "propose_contract that takes effect although the user rejected a proposal of the unit",
       "valid": false,
       "exchange": {
         "operation": "propose_contract",
@@ -2058,7 +2058,7 @@
       }
     },
     {
-      "name": "record stages a replacement again that the user rejected",
+      "name": "record stages a replacement after the user rejected a proposal of the unit",
       "valid": true,
       "exchange": {
         "operation": "record",

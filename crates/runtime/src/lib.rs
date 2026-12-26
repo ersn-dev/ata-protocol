@@ -19,8 +19,8 @@ use ata_types::{
         AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError,
         DiscoverResponse, ErrorCode, FilesResponse, GateEnvironment, GateResponse, KernelApi,
         ProposalRequest, ProposalResponse, ProposeContractRequest, ProposeRemovalRequest,
-        ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse, StatusRequest,
-        UnitRequest, UserDecisionApi,
+        ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse, SetModeRequest,
+        StatusRequest, UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
     confidence::{ConfidenceRequest, ConfidenceResponse},
@@ -29,7 +29,7 @@ use ata_types::{
     json::serde_json::Value as Json,
     policy::{ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     sides::{ComponentIdentity, SideError},
-    state::{Action, Event, Session, Store},
+    state::{Event, Session, Store},
 };
 
 /// Environment variable overriding the local authority directory outside `.ata/`.
@@ -187,34 +187,14 @@ impl Runtime {
             .collect())
     }
 
-    /// The waiting proposals that setting `mode` accepts at once. Of several that ask for the
-    /// same kind of change of the same state, only the latest counts, and one that asks again
-    /// for what the user rejected keeps waiting.
+    /// The waiting proposals that setting `mode` accepts at once, each with its review.
     pub fn would_accept(&mut self, mode: DecisionMode) -> Result<Vec<ProposalResponse>, ApiError> {
-        let mut covered: Vec<(bool, ProposalResponse)> = Vec::new();
-        for entry in self.waiting_proposals()? {
-            if !mode.covers(entry.action) {
-                continue;
-            }
-            let proposal = entry.proposal;
-            let reviewed = self.api().proposal(ProposalRequest { proposal })?;
-            let new = &reviewed.proposal;
-            if new.action != Action::RemoveInputs {
-                covered.retain(|(_, old)| {
-                    let old = &old.proposal;
-                    old.unit != new.unit
-                        || old.action != new.action
-                        || old.prior_contract_digest != new.prior_contract_digest
-                        || old.prior_policy_digest != new.prior_policy_digest
-                        || old.replaces != new.replaces
-                });
-            }
-            covered.push((entry.rejected_before.is_some(), reviewed));
-        }
-        Ok(covered
+        let accepted = self.api().would_accept(SetModeRequest { mode })?;
+        accepted
+            .proposals
             .into_iter()
-            .filter_map(|(asked_again, reviewed)| (!asked_again).then_some(reviewed))
-            .collect())
+            .map(|proposal| self.api().proposal(ProposalRequest { proposal }))
+            .collect()
     }
 
     /// Discover units through the bound tool and record them in the migration log.

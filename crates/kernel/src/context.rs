@@ -69,6 +69,26 @@ pub(super) struct Remains {
     pub(super) lost_batches: usize,
 }
 
+/// What the undecided contract proposals of a unit declare new requirements.
+#[derive(Default)]
+pub(super) struct Requirements {
+    /// The proposal that lists each scenario.
+    pub(super) proposals: BTreeMap<String, String>,
+    /// A proposal whose document is lost, so any new input may be a requirement of it.
+    unreadable: Option<String>,
+}
+
+impl Requirements {
+    /// Why an input that no readable proposal lists may still be a requirement, and what to do.
+    pub(super) fn unknown(&self) -> Option<String> {
+        self.unreadable.as_ref().map(|proposal| {
+            format!(
+                "the stored document of contract proposal {proposal}, which nobody has decided, is missing or damaged, and it may declare a new input a new requirement; restore the document in `.ata/objects/`, or let the user reject the proposal, and then record the unit"
+            )
+        })
+    }
+}
+
 impl Baseline {
     /// The effective visible baseline: `B0` with the revealed inputs.
     pub(super) fn effective(&self) -> BaselineSet {
@@ -434,18 +454,63 @@ impl Context {
         }
     }
 
-    /// Scenarios that undecided contract proposals of `unit` list as new requirements, each
-    /// with the proposal's id.
-    pub(super) fn undecided_requirements(
-        &self,
-        unit: &str,
-    ) -> Result<BTreeMap<String, &str>, ApiError> {
-        let mut requirements = BTreeMap::new();
+    /// The current undecided proposals of `unit`, or of all discovered units, in log order.
+    /// One for a unit that the latest discovery lacks waits until the unit is back.
+    pub(super) fn waiting(&self, unit: Option<&str>) -> Result<Vec<&Proposal>, ApiError> {
+        let units = self.units(true);
+        let mut waiting = Vec::new();
+        for proposal in self.ledger.undecided() {
+            if unit.is_none_or(|unit| proposal.unit == unit)
+                && units.iter().any(|unit| unit.id == proposal.unit)
+                // Whether a removal still fits cannot be told while the baseline is damaged.
+                && readable(self.proposal_is_current(proposal))?.unwrap_or(true)
+            {
+                waiting.push(proposal);
+            }
+        }
+        Ok(waiting)
+    }
+
+    /// Whether the document that `proposal` stages can be read.
+    pub(super) fn document_is_readable(&self, proposal: &Proposal) -> Result<bool, ApiError> {
+        Ok(match proposal.action {
+            Action::RemoveInputs => true,
+            Action::ReRecord => readable(self.baseline_set(staged_object(proposal)))?.is_some(),
+            Action::SetContract => {
+                readable(self.contract_object(staged_object(proposal)))?.is_some()
+            }
+            Action::SetPolicy => readable(self.policy_object(staged_object(proposal)))?.is_some(),
+        })
+    }
+
+    /// Whether the documents that say what `proposal` changes can be read: its own, and the
+    /// contract or policy that it replaces.
+    pub(super) fn changes_are_readable(&self, proposal: &Proposal) -> Result<bool, ApiError> {
+        if !self.document_is_readable(proposal)? {
+            return Ok(false);
+        }
+        if let Some(Some(prior)) = &proposal.prior_contract_digest {
+            return Ok(readable(self.contract_object(prior))?.is_some());
+        }
+        if let Some(Some(prior)) = &proposal.prior_policy_digest {
+            return Ok(readable(self.policy_object(prior))?.is_some());
+        }
+        Ok(true)
+    }
+
+    /// What undecided contract proposals of `unit` declare new requirements.
+    pub(super) fn undecided_requirements(&self, unit: &str) -> Result<Requirements, ApiError> {
+        let mut requirements = Requirements::default();
         for proposal in self.ledger.undecided() {
             if proposal.unit == unit && proposal.action == Action::SetContract {
-                let contract = self.contract_object(staged_object(proposal))?;
+                let Some(contract) = readable(self.contract_object(staged_object(proposal)))?
+                else {
+                    requirements.unreadable = Some(proposal.id.clone());
+                    continue;
+                };
                 for scenario in contract.scenarios {
-                    requirements.insert(scenario.scenario_id, proposal.id.as_str());
+                    let id = proposal.id.clone();
+                    requirements.proposals.insert(scenario.scenario_id, id);
                 }
             }
         }

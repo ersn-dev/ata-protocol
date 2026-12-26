@@ -808,7 +808,7 @@
       "rejected_by": "reader"
     },
     {
-      "name": "a proposal that asks again for what the user rejected",
+      "name": "a proposal that waits because the user rejected another one of the unit",
       "format": "decisions",
       "input": "{\"accepted\":[],\"mode\":\"auto\",\"mode_changes\":[{\"at\":\"2026-12-04T10:11:12Z\",\"mode\":\"auto\"}],\"undecided\":[{\"action\":\"set-contract\",\"changes\":[\"added rule \\\"stamp\\\": may-differ p:$.stdout in every input\"],\"proposal\":\"p-2\",\"reason\":\"Proposed by the agent\",\"rejected_before\":\"p-1\"}]}",
       "valid": true,

@@ -1,26 +1,36 @@
 //! Decision modes: accepts the proposals a mode covers, says what each proposal changes, and
 //! names who accepted what a report shows (state-and-trust §6.4, verification §4.5).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{ApiError, ProposeResponse};
+use ata_types::baseline::BaselineSet;
 use ata_types::compare::{CompareReport, Diff, DiffKind, Status};
 use ata_types::contract::{CompareSettings, Contract, Rule};
 use ata_types::decisions::{
     AcceptedBy, AcceptedProposal, DecisionMode, Decisions, UndecidedProposal,
 };
-use ata_types::policy::{CheckPolicy, CheckScenarios, GateEnvironment, GatePolicy};
+use ata_types::policy::{
+    CheckPolicy, CheckScenarios, GateEnvironment, GatePolicy, ToolCheckerSpec, VerificationMode,
+};
 use ata_types::scenario::Observation;
 use ata_types::sides::DiscoveredUnit;
 use ata_types::state::{Action, Decision, Event, Proposal};
 
-use crate::Kernel;
 use crate::compare::expectation_diffs;
 use crate::context::{Context, readable};
+use crate::gate::resolve_effective_checks;
 use crate::ledger::staged_object;
+use crate::plan::without;
+use crate::{Kernel, invalid};
 
 /// The one line that replaces the changes of a proposal whose documents are lost.
 const UNREADABLE: &str = "what this proposal changes cannot be read";
+
+/// Reported beside the changed checks of a policy when the tool's own checks cannot be loaded.
+pub(crate) const UNKNOWN_DEFAULT_CHECKS: &str =
+    "whether this changes a default check of the tool cannot be told";
 
 /// Who accepted each rule and each relaxed setting of the contract in force.
 #[derive(Default)]
@@ -113,7 +123,7 @@ fn named_first(deciders: impl Iterator<Item = AcceptedBy>) -> Option<AcceptedBy>
 }
 
 /// Which settings are relaxed: key order, messages, native error names.
-pub(crate) fn relaxed(settings: CompareSettings) -> [bool; 3] {
+fn relaxed(settings: CompareSettings) -> [bool; 3] {
     [
         !settings.key_order,
         !settings.messages,
@@ -154,16 +164,15 @@ impl Kernel {
         Ok(decision)
     }
 
-    /// Accept a proposal that this call appended for the current state, if the mode covers it
-    /// and the user has not rejected what it asks for.
+    /// Accept a proposal that this call made for the current state, if the mode does.
     pub(super) fn accept_new(
         &self,
         ctx: &mut Context,
         proposal: Proposal,
     ) -> Result<ProposeResponse, ApiError> {
         let mode = ctx.history.mode;
-        let rejected_before = self.rejected_before(ctx, &proposal)?;
-        let decision = if rejected_before.is_none() && mode.covers(proposal.action) {
+        let rejected_before = ctx.ledger.last_rejected(&proposal.unit).map(str::to_owned);
+        let decision = if ctx.ledger.accepts(mode, &proposal) {
             Some(self.approve(ctx, &proposal, Some(mode))?)
         } else {
             None
@@ -175,38 +184,54 @@ impl Kernel {
         })
     }
 
-    /// Accept the waiting proposals of `unit`, or of all units, that the mode in force covers.
+    /// The waiting proposals of `unit`, or of all units, that `mode` accepts, in the order in
+    /// which it does. This alone decides it, for the preview and for the acceptance.
+    pub(super) fn acceptable(
+        &self,
+        ctx: &Context,
+        mode: DecisionMode,
+        unit: Option<&str>,
+    ) -> Result<Vec<Proposal>, ApiError> {
+        if mode == DecisionMode::Ask {
+            return Ok(Vec::new());
+        }
+        let mut candidates = Vec::new();
+        for proposal in ctx.waiting(unit)? {
+            if ctx.ledger.accepts(mode, proposal) && ctx.changes_are_readable(proposal)? {
+                candidates.push(proposal);
+            }
+        }
+        let mut selected = Vec::new();
+        let mut inputs: BTreeMap<&str, ActiveInputs> = BTreeMap::new();
+        for proposal in &candidates {
+            let fits = match (proposal.action, &proposal.scenario_ids) {
+                (Action::RemoveInputs, Some(ids)) => {
+                    ActiveInputs::of(&mut inputs, ctx, &proposal.unit)?.remove(ids)
+                }
+                (Action::ReRecord, _) => {
+                    !ActiveInputs::of(&mut inputs, ctx, &proposal.unit)?.changed
+                        && !ctx.ledger.is_superseded(proposal, &candidates)
+                }
+                _ => !ctx.ledger.is_superseded(proposal, &candidates),
+            };
+            if fits {
+                selected.push((*proposal).clone());
+            }
+        }
+        Ok(selected)
+    }
+
+    /// Accept the waiting proposals of `unit`, or of all units, that the mode in force accepts.
     pub(super) fn accept_waiting(
         &self,
         ctx: &mut Context,
         unit: Option<&str>,
     ) -> Result<Vec<Decision>, ApiError> {
         let mode = ctx.history.mode;
-        let mut waiting = Vec::new();
-        let mut asked_again = BTreeSet::new();
-        for proposal in ctx.ledger.undecided() {
-            if !mode.covers(proposal.action) || unit.is_some_and(|unit| proposal.unit != unit) {
-                continue;
-            }
-            if self.rejected_before(ctx, proposal)?.is_some() {
-                asked_again.insert(proposal.id.clone());
-            } else {
-                waiting.push(proposal.clone());
-            }
-        }
         let mut accepted = Vec::new();
-        for proposal in waiting {
+        for proposal in self.acceptable(ctx, mode, unit)? {
             self.complete_removal(ctx, &proposal.unit)?;
-            if proposal.action == Action::RemoveInputs
-                && ctx.damaged_baseline(&proposal.unit)?.is_some()
-            {
-                continue;
-            }
-            if !ctx.ledger.is_superseded(&proposal, &asked_again)
-                && ctx.proposal_is_current(&proposal)?
-            {
-                accepted.push(self.approve(ctx, &proposal, Some(mode))?);
-            }
+            accepted.push(self.approve(ctx, &proposal, Some(mode))?);
         }
         Ok(accepted)
     }
@@ -283,17 +308,14 @@ impl Kernel {
             });
         }
         let mut undecided = Vec::new();
-        for proposal in ctx.ledger.undecided().filter(|p| p.unit == unit.id) {
-            // Whether a removal still fits cannot be told while the baseline is damaged.
-            if readable(ctx.proposal_is_current(proposal))?.unwrap_or(true) {
-                undecided.push(UndecidedProposal {
-                    proposal: proposal.id.clone(),
-                    action: proposal.action,
-                    reason: proposal.reason.clone(),
-                    changes: self.proposed_changes(ctx, unit, proposal, false)?,
-                    rejected_before: self.rejected_before(ctx, proposal)?,
-                });
-            }
+        for proposal in ctx.waiting(Some(&unit.id))? {
+            undecided.push(UndecidedProposal {
+                proposal: proposal.id.clone(),
+                action: proposal.action,
+                reason: proposal.reason.clone(),
+                changes: self.proposed_changes(ctx, unit, proposal, false)?,
+                rejected_before: ctx.ledger.last_rejected(&unit.id).map(str::to_owned),
+            });
         }
         Ok(Decisions {
             mode: ctx.history.mode,
@@ -354,14 +376,7 @@ impl Kernel {
                 _ => vec![UNREADABLE.into()],
             },
             Action::SetPolicy => match self.policies(ctx, unit, proposal)? {
-                (Some(old), Some(new)) => self
-                    .policy_changes(unit, &old, &new)
-                    .into_iter()
-                    .map(|change| match change.weaker {
-                        true => format!("weakened: {}", change.text),
-                        false => change.text,
-                    })
-                    .collect(),
+                (Some(old), Some(new)) => self.policy_changes(unit, &old, &new),
                 _ => vec![UNREADABLE.into()],
             },
         };
@@ -370,7 +385,7 @@ impl Kernel {
 
     /// The contract that `proposal` replaces, defaults of the tool included, and the one it
     /// asks for; `None` for a lost document.
-    pub(crate) fn contracts(
+    fn contracts(
         &self,
         ctx: &Context,
         unit: &DiscoveredUnit,
@@ -388,7 +403,7 @@ impl Kernel {
     }
 
     /// The policy that `proposal` replaces and the one it asks for; `None` for a lost document.
-    pub(crate) fn policies(
+    fn policies(
         &self,
         ctx: &Context,
         unit: &DiscoveredUnit,
@@ -439,21 +454,18 @@ impl Kernel {
         Ok(lines)
     }
 
-    pub(crate) fn policy_changes(
+    /// What changes between two policies, defaults of the tool included, one line each.
+    fn policy_changes(
         &self,
         unit: &DiscoveredUnit,
         old: &GatePolicy,
         new: &GatePolicy,
-    ) -> Vec<PolicyChange> {
+    ) -> Vec<String> {
         let tool = self.target.default_policy(&unit.source).unwrap_or_default();
         let mut changes = Vec::new();
         let mut change = |weaker: bool, name: &str, old: String, new: String| {
             if old != new {
-                changes.push(PolicyChange {
-                    setting: name.into(),
-                    weaker,
-                    text: format!("{name} {old} -> {new}"),
-                });
+                changes.push(format!("{}{name} {old} -> {new}", weakened(weaker)));
             }
         };
         let hidden = |policy: &GatePolicy| match policy.is_implicit() {
@@ -502,32 +514,153 @@ impl Kernel {
             format!("[{}]", old_ignore.join(", ")),
             format!("[{}]", new_ignore.join(", ")),
         );
-        let check = |name: &str, weaker: bool, what: &str| PolicyChange {
-            setting: format!("check {name}"),
-            weaker,
-            text: format!("{what} check {name:?}"),
-        };
-        for (name, old) in &old.checks {
-            match new.checks.get(name) {
-                Some(new) if new == old => {}
-                Some(new) => changes.push(check(name, weaker_check(old, new), "changed")),
-                None => changes.push(check(name, true, "removed")),
-            }
-        }
-        for name in new.checks.keys() {
-            if !old.checks.contains_key(name) {
-                changes.push(check(name, false, "added"));
-            }
+        let tool_checkers = self.target.default_checkers();
+        let checks = check_changes(tool_checkers.as_deref().unwrap_or_default(), old, new);
+        changes.extend(checks.iter().map(CheckChange::line));
+        if tool_checkers.is_err() && !checks.is_empty() {
+            changes.push(UNKNOWN_DEFAULT_CHECKS.into());
         }
         changes
     }
 }
 
-/// One setting that a policy proposal changes.
-pub(crate) struct PolicyChange {
-    pub(crate) setting: String,
+/// The active inputs of one unit while a mode accepts its proposals one after another.
+struct ActiveInputs {
+    /// `None` when there is no baseline or it is damaged; then no removal is accepted.
+    set: Option<BaselineSet>,
+    /// Whether a removal has replaced the baseline that is active now.
+    changed: bool,
+}
+
+impl ActiveInputs {
+    fn of<'a, 'u>(
+        units: &'a mut BTreeMap<&'u str, Self>,
+        ctx: &Context,
+        unit: &'u str,
+    ) -> Result<&'a mut Self, ApiError> {
+        match units.entry(unit) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => Ok(entry.insert(Self::now(ctx, unit)?)),
+        }
+    }
+
+    /// As they are once an approved removal that was interrupted is published.
+    fn now(ctx: &Context, unit: &str) -> Result<Self, ApiError> {
+        let set = match ctx.damaged_baseline(unit)? {
+            Some(_) => None,
+            None => ctx.active_baseline(unit)?.map(|baseline| baseline.set),
+        };
+        let mut inputs = Self {
+            set,
+            changed: false,
+        };
+        let approved = ctx.ledger.approved(unit, Action::RemoveInputs).next();
+        if let Some(ids) = approved.and_then(|approved| approved.scenario_ids.as_ref())
+            && inputs.set.is_some()
+            && !inputs.remove(ids)
+        {
+            return Err(invalid(
+                "an approved removal does not fit the active baseline",
+            ));
+        }
+        Ok(inputs)
+    }
+
+    /// Take these inputs out, if all of them are there and another one is left.
+    fn remove(&mut self, ids: &[String]) -> bool {
+        let Some(kept) = self.set.as_ref().and_then(|set| without(set, ids)) else {
+            return false;
+        };
+        self.set = Some(kept);
+        self.changed = true;
+        true
+    }
+}
+
+/// How a line about a policy starts.
+const fn weakened(weaker: bool) -> &'static str {
+    if weaker { "weakened: " } else { "" }
+}
+
+/// One check of the gate that a policy proposal adds, changes or removes.
+pub(crate) struct CheckChange {
+    pub(crate) name: String,
+    /// `None` for a check that is added.
+    pub(crate) old: Option<CheckPolicy>,
+    /// `None` for a check that is removed.
+    pub(crate) new: Option<CheckPolicy>,
     pub(crate) weaker: bool,
-    text: String,
+    /// Whether this is so only in strict mode, which also runs the tool's optional checks.
+    pub(crate) strict_only: bool,
+}
+
+impl CheckChange {
+    pub(crate) fn line(&self) -> String {
+        let what = match (&self.old, &self.new) {
+            (None, _) => "added",
+            (_, None) => "removed",
+            _ => "changed",
+        };
+        let mode = if self.strict_only {
+            " in strict mode"
+        } else {
+            ""
+        };
+        format!(
+            "{}{what} check {:?}{mode}",
+            weakened(self.weaker),
+            self.name
+        )
+    }
+}
+
+/// How the checks that a gate runs differ under two policies, the tool's own checks included.
+/// Of strict mode only what gets weaker there alone.
+pub(crate) fn check_changes(
+    tool: &[ToolCheckerSpec],
+    old: &GatePolicy,
+    new: &GatePolicy,
+) -> Vec<CheckChange> {
+    let mut changes: Vec<CheckChange> = Vec::new();
+    for mode in [VerificationMode::Default, VerificationMode::Strict] {
+        let strict_only = mode == VerificationMode::Strict;
+        let (before, _) = resolve_effective_checks(tool, old, mode);
+        let (mut after, _) = resolve_effective_checks(tool, new, mode);
+        for (name, old) in before {
+            // A check that another one covers under a new name is not lost.
+            let covered = |new: &CheckPolicy| !weaker_check(&old, new);
+            let weaker = match after.get(&name) {
+                Some(new) => !covered(new),
+                None => !after.values().any(covered),
+            };
+            let listed = |change: &CheckChange| change.name == name && change.weaker;
+            if strict_only && (!weaker || changes.iter().any(listed)) {
+                continue;
+            }
+            let new = after.get(&name).cloned();
+            if new.as_ref() != Some(&old) {
+                changes.push(CheckChange {
+                    name,
+                    old: Some(old),
+                    new,
+                    weaker,
+                    strict_only,
+                });
+            }
+        }
+        if !strict_only {
+            let (known, _) = resolve_effective_checks(tool, old, mode);
+            after.retain(|name, _| !known.contains_key(name));
+            changes.extend(after.into_iter().map(|(name, new)| CheckChange {
+                name,
+                old: None,
+                new: Some(new),
+                weaker: false,
+                strict_only,
+            }));
+        }
+    }
+    changes
 }
 
 /// Whether a check that `new` replaces asked for more, or for something else.
@@ -545,7 +678,7 @@ fn weaker_check(old: &CheckPolicy, new: &CheckPolicy) -> bool {
 }
 
 /// Whether two rules say the same, whatever their ids.
-pub(crate) fn same_rule(a: &Rule, b: &Rule) -> bool {
+fn same_rule(a: &Rule, b: &Rule) -> bool {
     a.category == b.category
         && a.path == b.path
         && a.scenario == b.scenario

@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use ata_types::confidence::{ConfidenceLevel, ConfidenceRequest};
 use ata_types::decisions::{AcceptedBy, DecisionMode, Decisions};
 use ata_types::json::serde_json::Value as Json;
-use ata_types::policy::POLICY_SCHEMA;
+use ata_types::policy::{CheckScenarios, POLICY_SCHEMA, ToolCheckerSpec};
 use ata_types::sealed::BaselineKind;
+use ata_types::sides::ComponentIdentity;
 
 use crate::support::{Calc, UNIT, id, scenario, sealed_entry, unit};
 use crate::*;
@@ -453,25 +454,6 @@ fn a_waiting_replacement_is_published_by_the_next_recording() {
             .iter()
             .any(|(id, _)| *id == old)
     );
-}
-
-#[test]
-fn after_a_rejection_the_mode_accepts_the_latest_proposal_that_is_left() {
-    let h = Calc::new(&[1, 2]);
-    propose(&h, 1, json!({"one": may_differ(1)}));
-    let left = propose(&h, 1, json!({"two": may_differ(2)})).id;
-    let rejected = propose(&h, 1, json!({})).id;
-    h.decide(&rejected, false).unwrap();
-    let accepted = set_mode(&h, DecisionMode::Auto).accepted;
-    assert_eq!(accepted.len(), 1);
-    assert_eq!(accepted[0].proposal, left);
-    assert_eq!(
-        listed(&h.status().decisions),
-        [(left.as_str(), AcceptedBy::Auto)]
-    );
-    // The rejected document loosened nothing, so asking for it again is no conflict.
-    let again = propose(&h, 2, json!({}));
-    assert_eq!(again.mode, Some(DecisionMode::Auto));
 }
 
 #[test]
@@ -1011,12 +993,6 @@ fn an_undecided_requirement_does_not_stop_the_recording_of_other_inputs() {
     assert!(h.gate().passed);
 }
 
-/// Reject `p-1`, then set `mode`.
-fn rejected_then(h: &Calc, mode: DecisionMode) {
-    h.decide("p-1", false).unwrap();
-    assert!(set_mode(h, mode).accepted.is_empty());
-}
-
 fn rule(category: &str, scenario: Option<i64>, path: &str) -> Json {
     let mut rule = json!({"category": category, "selector": {"path": path}});
     if let Some(n) = scenario {
@@ -1028,190 +1004,424 @@ fn rule(category: &str, scenario: Option<i64>, path: &str) -> Json {
     rule
 }
 
+/// Propose a contract for `unit` that has no rules and compares messages only if `messages`.
+fn propose_settings(h: &Calc, unit: &str, messages: bool) -> ProposeResponse {
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1", "unit": unit, "revision": 1,
+        "compare": {"key_order": true, "messages": messages}, "rules": {},
+    });
+    let request = ProposeContractRequest {
+        unit: unit.into(),
+        contract: contract.to_string(),
+        reason: "test".into(),
+    };
+    h.kernel().propose_contract(request).unwrap()
+}
+
+/// Whatever an agent asks for in place of a rejected proposal, in the forms that let the same
+/// difference through.
 #[test]
-fn no_mode_accepts_a_rule_on_a_location_that_the_user_rejected() {
-    let result = "after-call:$.result";
-    let mut noted = may_differ(1);
-    noted["x-note"] = json!("asked more politely");
-    let one = || rule("may-differ", Some(1), PATH);
-    // The rejected rule, the one proposed after it, and whether that asks for it again.
+fn after_a_rejection_no_mode_accepts_anything_else_for_the_unit() {
+    type Ask = fn(&Calc) -> String;
+    let change_original: Ask = |h| {
+        let revision = format!("{}-changed", h.orig_rev.borrow());
+        *h.orig_rev.borrow_mut() = revision;
+        h.record().pending.remove(0).proposal
+    };
+    let one_input: Ask = |h| propose(h, 1, json!({"one": may_differ(1)})).id;
+    let every_input: Ask = |h| propose(h, 1, json!({"all": rule("may-differ", None, PATH)})).id;
+    let no_messages: Ask = |h| propose_settings(h, UNIT, false).proposal.id;
+    let drop_assertion: Ask = |h| propose(h, 2, json!({})).id;
+    let exclude: Ask = |h| propose(h, 2, json!({"kept": rule("excluded", Some(1), PATH)})).id;
+    let remove: Ask = |h| h.propose_removal(&[1]).unwrap();
+    let other_removal: Ask = |h| h.propose_removal(&[2]).unwrap();
+    let weaken: Ask = |h| {
+        propose_policy(h, 1, json!({"sealed": {"batch_size": 0}}))
+            .proposal
+            .id
+    };
     let cases = [
-        (one(), json!({"one": one()}), true),
-        (one(), json!({"one": noted}), true),
-        (one(), json!({"other-id": one()}), true),
-        (
-            one(),
-            json!({"one": rule("may-differ", Some(1), result)}),
-            true,
-        ),
-        (one(), json!({"one": rule("may-differ", None, PATH)}), true),
-        (one(), json!({"one": rule("excluded", Some(1), PATH)}), true),
-        (
-            one(),
-            json!({"one": rule("excluded", None, "after-call:$")}),
-            true,
-        ),
-        (
-            one(),
-            json!({"one": rule("must-change", Some(1), PATH)}),
-            true,
-        ),
-        // A wide rule split into narrow ones.
-        (
-            rule("may-differ", None, result),
-            json!({"one": one()}),
-            true,
-        ),
-        (one(), json!({"two": may_differ(2)}), false),
-        (
-            one(),
-            json!({"one": rule("may-differ", Some(2), result)}),
-            false,
-        ),
+        (one_input, DecisionMode::Auto, no_messages),
+        (no_messages, DecisionMode::Auto, every_input),
+        (drop_assertion, DecisionMode::Auto, exclude),
+        (change_original, DecisionMode::Skip, change_original),
+        (every_input, DecisionMode::Skip, remove),
+        (remove, DecisionMode::Auto, every_input),
+        (remove, DecisionMode::Skip, other_removal),
+        (weaken, DecisionMode::Skip, one_input),
     ];
-    for (refused, asked, again) in cases {
-        let h = Calc::new(&[1, 2]);
-        propose(&h, 1, json!({"one": refused}));
-        rejected_then(&h, DecisionMode::Auto);
-        let answer = propose(&h, 1, asked.clone());
-        let named = again.then(|| "p-1".to_owned());
-        assert_eq!(answer.rejected_before, named, "{asked}");
-        assert_eq!(answer.mode.is_none(), again, "{asked}");
-        let decisions = reported(&h, &h.gate());
-        assert_eq!(decisions.undecided.len(), usize::from(again), "{asked}");
-        for waits in decisions.undecided {
-            assert_eq!(waits.rejected_before, named);
+    for (index, (first, mode, second)) in cases.into_iter().enumerate() {
+        // The second request comes before the rejection, after it, or once the mode is in force.
+        for order in 0..3 {
+            let case = format!("case {index}, order {order}");
+            let h = Calc::new(&[1, 2, 3]);
+            if index == 2 {
+                let kept = json!({"kept": rule("must-change", Some(1), PATH)});
+                let kept = propose(&h, 1, kept).id;
+                h.decide(&kept, true).unwrap();
+            }
+            let approvals = || {
+                let approved = |event: &Event| matches!(event, Event::Approve(_));
+                h.events().into_iter().filter(approved).count()
+            };
+            let before = approvals();
+            let refused = first(&h);
+            let early = (order == 0).then(|| second(&h));
+            h.decide(&refused, false).unwrap();
+            let middle = (order == 1).then(|| second(&h));
+            assert!(set_mode(&h, mode).accepted.is_empty(), "{case}");
+            let asked = early.or(middle).unwrap_or_else(|| second(&h));
+            assert_ne!(asked, refused, "{case}");
+            set_mode(&h, DecisionMode::Ask);
+            assert!(set_mode(&h, mode).accepted.is_empty(), "{case}");
+            h.record();
+            assert_eq!(approvals(), before, "{case}");
+            let waits = h.status().decisions.undecided;
+            let waits = waits.iter().find(|entry| entry.proposal == asked);
+            assert_eq!(
+                waits.expect(&case).rejected_before.as_ref(),
+                Some(&refused),
+                "{case}"
+            );
         }
     }
 }
 
 #[test]
-fn no_mode_relaxes_a_setting_or_drops_an_assertion_that_the_user_kept() {
-    let ask = |h: &Calc, revision: u64, messages: bool, rules: Json| {
-        let contract = json!({
-            "schema": "urn:ata-protocol:schema:contract:1", "unit": UNIT, "revision": revision,
-            "compare": {"key_order": true, "messages": messages}, "rules": rules,
-        });
-        let request = ProposeContractRequest {
-            unit: UNIT.into(),
-            contract: contract.to_string(),
-            reason: "test".into(),
-        };
-        h.kernel().propose_contract(request).unwrap()
-    };
+fn after_a_rejection_the_user_still_decides_and_work_goes_on() {
     let h = Calc::new(&[1, 2]);
-    ask(&h, 1, false, json!({}));
-    rejected_then(&h, DecisionMode::Auto);
-    let again = ask(&h, 1, false, json!({"two": may_differ(2)}));
-    assert_eq!(again.rejected_before.as_deref(), Some("p-1"));
-    assert!(
-        ask(&h, 1, true, json!({"two": may_differ(2)}))
-            .decision
-            .is_some()
-    );
+    let first = propose(&h, 1, json!({"one": may_differ(1)})).id;
+    h.decide(&first, false).unwrap();
+    set_mode(&h, DecisionMode::Skip);
+    let again = propose(&h, 1, json!({"one": may_differ(1)}));
+    assert_eq!((again.mode, again.rejected_before), (None, Some(first)));
+    assert_eq!(h.add(&[3]).unwrap().added, 1);
+    assert!(h.gate().passed);
 
-    let h = Calc::new(&[1, 2]);
-    let kept = rule("must-change", Some(1), PATH);
-    let first = ask(&h, 1, true, json!({ "kept": kept })).proposal.id;
-    h.decide(&first, true).unwrap();
-    let dropped = ask(&h, 2, true, json!({})).proposal.id;
-    h.decide(&dropped, false).unwrap();
-    set_mode(&h, DecisionMode::Auto);
-    let again = ask(&h, 2, true, json!({"two": may_differ(2)}));
-    assert_eq!(again.rejected_before, Some(dropped));
-    // A rule in force is not asked for again, not even under a new id.
-    let renamed = ask(&h, 2, true, json!({"new-id": kept, "two": may_differ(2)}));
-    assert!(renamed.decision.is_some());
+    // The user's approval does not give the unit back to the mode, and the latest rejection
+    // is the one that is named.
+    h.decide(&again.id, true).unwrap();
+    let removal = h.propose_removal(&[1]).unwrap();
+    h.decide(&removal, false).unwrap();
+    let next = propose(&h, 2, json!({}));
+    assert_eq!((next.mode, next.rejected_before), (None, Some(removal)));
 }
 
 #[test]
-fn setting_a_mode_later_accepts_no_repetition_and_the_users_approval_lifts_the_rejection() {
-    let h = Calc::new(&[1, 2]);
-    let rules = json!({"one": may_differ(1)});
-    propose(&h, 1, json!({"two": may_differ(2)}));
-    let refused = propose(&h, 1, rules.clone()).id;
-    propose(&h, 1, rules.clone());
+fn a_rejection_does_not_count_for_other_units() {
+    let h = Calc::new(&[1]);
+    h.units.borrow_mut().push("other".into());
+    h.kernel().discover().unwrap();
+    h.propose_removal(&[1]).unwrap_err();
+    let refused = propose_settings(&h, UNIT, false).proposal.id;
     h.decide(&refused, false).unwrap();
-    // The repetition waits, so it does not hold back the other proposal either.
+    let waits = propose_settings(&h, "other", false).proposal.id;
     let accepted = set_mode(&h, DecisionMode::Auto).accepted;
     assert_eq!(accepted.len(), 1);
-    assert_eq!(accepted[0].proposal, "p-1");
-
-    let h = Calc::new(&[1, 2]);
-    propose(&h, 1, rules.clone());
-    propose(&h, 1, rules.clone());
-    rejected_then(&h, DecisionMode::Auto);
-    h.record();
-    let waits = h.status().decisions.undecided.remove(0);
-    assert_eq!(waits.proposal, "p-2", "no later command accepts it");
-    assert_eq!(waits.rejected_before.as_deref(), Some("p-1"));
-
-    h.decide("p-2", true).unwrap();
-    assert!(propose(&h, 2, json!({})).mode.is_some());
-    assert!(
-        propose(&h, 3, rules).mode.is_some(),
-        "the user approved it since"
-    );
-    // Another category at the same place is something else than the user approved.
-    let other = propose(&h, 4, json!({"one": rule("excluded", Some(1), PATH)}));
-    assert_eq!(
-        (other.mode, other.rejected_before),
-        (Some(DecisionMode::Auto), None)
-    );
+    assert_eq!(accepted[0].proposal, waits);
 }
 
-#[test]
-fn skip_weakens_no_policy_setting_that_the_user_kept() {
-    let h = Calc::new(&[1, 2, 3, 4]);
-    propose_policy(&h, 1, json!({"hidden_count": 3}));
-    h.decide("p-1", true).unwrap();
-    let refused = propose_policy(&h, 2, json!({"hidden_count": 0}))
-        .proposal
-        .id;
-    h.decide(&refused, false).unwrap();
-    set_mode(&h, DecisionMode::Skip);
-    let less = propose_policy(&h, 2, json!({"hidden_count": 2}));
-    assert_eq!(less.rejected_before.as_ref(), Some(&refused));
-    assert!(less.decision.is_none());
-    // Another setting may be weakened.
-    let other = json!({"hidden_count": 3, "sealed": {"batch_size": 0}});
-    assert!(propose_policy(&h, 2, other).decision.is_some());
-
-    // What the user approves lifts the rejection only as far as it goes.
-    let sealed = |hidden: u64| json!({"hidden_count": hidden, "sealed": {"batch_size": 0}});
-    for (revision, hidden) in [(3, 2), (4, 0)] {
-        let waits = propose_policy(&h, revision, sealed(hidden));
-        assert_eq!(waits.rejected_before.as_ref(), Some(&refused), "{hidden}");
-        h.decide(&waits.proposal.id, true).unwrap();
+fn lint(optional: bool) -> ToolCheckerSpec {
+    ToolCheckerSpec {
+        name: "lint".into(),
+        kind: "x-lint".into(),
+        optional,
+        scenarios: CheckScenarios::Selection,
+        bound: vec!["target-artifact".into()],
+        identity: ComponentIdentity {
+            name: "lint".into(),
+            version: "1.0.0".into(),
+            digest: digest("lint"),
+        },
     }
-    assert!(propose_policy(&h, 5, sealed(3)).decision.is_some());
-    assert!(propose_policy(&h, 6, sealed(0)).decision.is_some());
 }
 
 #[test]
-fn skip_neither_removes_nor_replaces_what_the_user_kept() {
-    let h = Calc::new(&[1, 2, 3, 4]);
-    h.propose_removal(&[1]).unwrap();
-    rejected_then(&h, DecisionMode::Skip);
-    let waits = h.propose_removal(&[1, 2]).unwrap();
-    h.propose_removal(&[3]).unwrap();
-    assert_eq!(h.baseline(), [1, 2, 4].map(id));
-    h.decide(&waits, true).unwrap();
-    h.add(&[1]).unwrap();
-    h.propose_removal(&[1]).unwrap();
-    assert_eq!(h.baseline(), [id(4)], "the user approved it since");
+fn a_policy_that_replaces_a_default_check_of_the_tool_is_reported_as_weaker() {
+    let check = |checker: &str, scenarios: Json, bound: Json| {
+        json!({
+            "kind": "x-lint", "checker": {"name": checker, "digest": digest(checker)},
+            "scenarios": scenarios, "bound": bound,
+        })
+    };
+    let (all, bound) = (json!("selection"), json!(["target-artifact"]));
+    // The policy's checks, what the report says about them, and whether a default gets weaker.
+    let cases = [
+        (
+            json!({"quality": check("lint", json!([id(1)]), bound.clone())}),
+            vec![
+                r#"weakened: removed check "lint""#,
+                r#"added check "quality""#,
+            ],
+            true,
+        ),
+        (
+            json!({"lint": check("lint", json!([id(1)]), bound.clone())}),
+            vec![r#"weakened: changed check "lint""#],
+            true,
+        ),
+        (
+            json!({"lint": check("lint", all.clone(), json!([]))}),
+            vec![r#"weakened: changed check "lint""#],
+            true,
+        ),
+        (
+            json!({"lint": check("other", all.clone(), bound.clone())}),
+            vec![r#"weakened: changed check "lint""#],
+            true,
+        ),
+        // The same check, pinned by the policy, under its own or another name.
+        (
+            json!({"lint": check("lint", all.clone(), bound.clone())}),
+            vec![],
+            false,
+        ),
+        (
+            json!({"quality": check("lint", all.clone(), bound.clone())}),
+            vec![r#"removed check "lint""#, r#"added check "quality""#],
+            false,
+        ),
+        // The default stays in force beside it.
+        (
+            json!({"other": check("other", all, bound)}),
+            vec![r#"added check "other""#],
+            false,
+        ),
+    ];
+    for (checks, expected, weaker) in cases {
+        let h = Calc::new(&[1, 2]);
+        h.checkers.borrow_mut().push(lint(false));
+        let proposal = propose_policy(&h, 1, json!({"checks": checks})).proposal.id;
+        let changes = h.status().decisions.undecided.remove(0).changes.unwrap();
+        assert_eq!(changes, expected, "{checks}");
+        let review = h.review(&proposal).review;
+        let warned = review.iter().any(|line| line.starts_with("weakened:"));
+        assert_eq!(warned, weaker, "{checks}: {review:?}");
+    }
 
+    // An optional check runs only in strict mode, and is weakened only there.
     let h = Calc::new(&[1, 2]);
-    ask_for(&h, Action::ReRecord);
-    rejected_then(&h, DecisionMode::Skip);
-    let same = h.record().pending.remove(0);
-    assert_eq!(same.rejected_before.as_deref(), Some("p-1"));
-    h.orig_out.borrow_mut().insert(id(1), 99);
-    let same_revision = h.record().pending.remove(0);
-    assert_ne!(same_revision.candidate_digest, same.candidate_digest);
-    assert_eq!(same_revision.rejected_before.as_deref(), Some("p-1"));
-    *h.orig_rev.borrow_mut() = "orig-3".into();
-    assert_eq!(h.record().recorded.len(), 1);
+    h.checkers.borrow_mut().push(lint(true));
+    let narrow = check("lint", json!([id(1)]), json!([]));
+    let proposal = propose_policy(&h, 1, json!({"checks": {"quality": narrow}}));
+    let changes = h.status().decisions.undecided.remove(0).changes.unwrap();
+    let strict = r#"weakened: removed check "lint" in strict mode"#;
+    assert_eq!(changes, [r#"added check "quality""#, strict]);
+    let review = h.review(&proposal.proposal.id).review;
+    assert!(review.iter().any(|line| line == strict), "{review:?}");
+}
+
+#[test]
+fn a_proposal_for_a_unit_that_is_no_longer_discovered_is_neither_shown_nor_accepted() {
+    let h = Calc::new(&[1]);
+    h.units.borrow_mut().push("gone".into());
+    h.kernel().discover().unwrap();
+    let waits = propose_settings(&h, "gone", false).proposal.id;
+    h.units.borrow_mut().pop();
+    h.kernel().discover().unwrap();
+    assert!(set_mode(&h, DecisionMode::Skip).accepted.is_empty());
+
+    // It waits again when the unit is back.
+    h.units.borrow_mut().push("gone".into());
+    h.kernel().discover().unwrap();
+    let accepted = set_mode(&h, DecisionMode::Skip).accepted;
+    assert_eq!(accepted[0].proposal, waits);
+}
+
+#[test]
+fn the_preview_of_a_mode_lists_exactly_what_setting_it_accepts() {
+    type Prepare = fn(&Calc);
+    let competing: Prepare = |h| {
+        propose(h, 1, json!({"one": may_differ(1)}));
+        propose_policy(h, 1, json!({"hidden_count": 1}));
+        h.propose_removal(&[1]).unwrap();
+        propose(h, 1, json!({"two": may_differ(2)}));
+        h.propose_removal(&[1, 2]).unwrap();
+        h.propose_removal(&[2]).unwrap();
+        // With the two before it, this one would leave no input.
+        h.propose_removal(&[3]).unwrap();
+        propose_policy(h, 1, json!({"hidden_count": 0}));
+    };
+    let rejected: Prepare = |h| {
+        let asked = json!({"one": may_differ(1)});
+        let first = propose(h, 1, asked.clone()).id;
+        propose(h, 1, json!({"two": may_differ(2)}));
+        propose(h, 1, asked);
+        propose_settings(h, "other", false);
+        h.decide(&first, false).unwrap();
+    };
+    let undiscovered: Prepare = |h| {
+        propose_settings(h, "other", false);
+        propose(h, 1, json!({}));
+        h.units.borrow_mut().pop();
+        h.kernel().discover().unwrap();
+    };
+    let replacements: Prepare = |h| {
+        for (revision, out) in [("orig-2", 5), ("orig-3", 6)] {
+            *h.orig_rev.borrow_mut() = revision.into();
+            h.orig_out.borrow_mut().insert(id(1), out);
+            h.record();
+        }
+    };
+    // An accepted removal makes the replacements stale.
+    let removal_first: Prepare = |h| {
+        h.propose_removal(&[1]).unwrap();
+        *h.orig_rev.borrow_mut() = "orig-2".into();
+        h.record();
+    };
+    let interrupted: Prepare = |h| {
+        let removal = h.propose_removal(&[1]).unwrap();
+        *h.orig_rev.borrow_mut() = "orig-2".into();
+        h.record();
+        h.propose_removal(&[1, 2]).unwrap();
+        h.propose_removal(&[2]).unwrap();
+        h.decide(&removal, true).unwrap();
+        stopped_after(h, h.events().len() - 1);
+    };
+    // Which proposals `auto` and `skip` accept.
+    let cases = [
+        (competing, vec!["p-4"], vec!["p-3", "p-4", "p-6", "p-8"]),
+        (rejected, vec!["p-4"], vec!["p-4"]),
+        (undiscovered, vec!["p-2"], vec!["p-2"]),
+        (replacements, vec![], vec!["p-2"]),
+        (removal_first, vec![], vec!["p-1"]),
+        (interrupted, vec![], vec!["p-4"]),
+    ];
+    for (index, (prepare, auto, skip)) in cases.into_iter().enumerate() {
+        for (mode, expected) in [
+            (DecisionMode::Ask, vec![]),
+            (DecisionMode::Auto, auto),
+            (DecisionMode::Skip, skip),
+        ] {
+            let h = Calc::new(&[1, 2, 3]);
+            h.units.borrow_mut().push("other".into());
+            h.kernel().discover().unwrap();
+            prepare(&h);
+            let events = h.events().len();
+            let shown = h.kernel().would_accept(SetModeRequest { mode });
+            let shown = shown.unwrap().proposals;
+            assert_eq!(h.events().len(), events, "a preview changes nothing");
+            let accepted = set_mode(&h, mode).accepted;
+            let accepted: Vec<_> = accepted.into_iter().map(|d| d.proposal).collect();
+            assert_eq!(accepted, expected, "case {index}, {mode:?}");
+            assert_eq!(shown, accepted, "case {index}, {mode:?}");
+        }
+    }
+}
+
+const UNREADABLE: &str = "what this proposal changes cannot be read";
+
+#[test]
+fn a_lost_document_of_a_waiting_proposal_blocks_nothing_else() {
+    let h = Calc::new(&[1, 2, 3]);
+    let good = propose(&h, 1, json!({"one": may_differ(1)})).id;
+    let lost = propose(&h, 1, json!({"two": may_differ(2)})).id;
+    let removal = h.propose_removal(&[3]).unwrap();
+    let policy = propose_policy(&h, 1, json!({"hidden_count": 1})).proposal;
+    h.lose(&h.review(&lost).proposal.contract_digest.unwrap());
+    h.lose(&policy.policy_digest.unwrap());
+
+    let undecided = h.status().decisions.undecided;
+    assert_eq!(undecided.len(), 4);
+    for id in [&lost, &policy.id] {
+        let entry = undecided.iter().find(|p| p.proposal == *id).unwrap();
+        assert_eq!(entry.changes.as_deref().unwrap(), [UNREADABLE]);
+        let review = h.review(id).review.join("\n");
+        assert!(review.contains("can only be rejected"), "{review}");
+        let refused = h.decide(id, true).unwrap_err();
+        assert!(refused.message.contains("reject"), "{refused}");
+    }
+    assert_eq!(h.record().unchanged, [UNIT]);
+    h.gate();
+
+    // A mode accepts the others: the lost contract does not replace the one before it.
+    let accepted = set_mode(&h, DecisionMode::Skip).accepted;
+    let accepted: Vec<_> = accepted.into_iter().map(|d| d.proposal).collect();
+    assert_eq!(accepted, [good, removal]);
+    h.decide(&policy.id, false).unwrap();
+    assert!(h.status().decisions.undecided.is_empty());
+}
+
+#[test]
+fn a_lost_contract_keeps_new_inputs_out_until_it_is_settled() {
+    for recorded in [&[1][..], &[]] {
+        let h = Calc::discovered(recorded);
+        h.record();
+        let lost = propose(&h, 1, json!({})).id;
+        h.lose(&h.review(&lost).proposal.contract_digest.unwrap());
+        h.record();
+        h.returns(2, 20);
+        h.pool.borrow_mut().push(scenario(2));
+        let events = h.events().len();
+        let refusals = [
+            h.kernel().record(RecordRequest { units: None }).map(drop),
+            h.agent_kernel()
+                .agent_record(RecordRequest { units: None })
+                .map(drop),
+            h.add(&[2]).map(drop),
+        ];
+        for refusal in refusals {
+            let message = refusal.unwrap_err().message;
+            for part in [UNIT, &lost, ".ata/objects/", "reject"] {
+                assert!(message.contains(part), "{part}: {message}");
+            }
+        }
+        assert_eq!(h.events().len(), events);
+        if !recorded.is_empty() {
+            let reason = &h.gate().reasons[0];
+            assert!(
+                reason.contains(&lost) && reason.contains("reject"),
+                "{reason}"
+            );
+        }
+        h.decide(&lost, false).unwrap();
+        assert_eq!(h.record().recorded.len(), 1);
+        assert!(h.gate().passed);
+    }
+}
+
+#[test]
+fn a_waiting_removal_can_be_shown_and_rejected_while_the_baseline_is_damaged() {
+    let h = Calc::new(&[1, 2]);
+    let removal = h.propose_removal(&[1]).unwrap();
+    let set = h.status();
+    assert_eq!(set.decisions.undecided.len(), 1);
+    let set = h.events().into_iter().find_map(|event| match event {
+        Event::Record(record) => Some(record.baselines[0].baseline_digest.clone()),
+        _ => None,
+    });
+    h.lose(&set.unwrap());
+    let review = h.review(&removal).review.join("\n");
+    assert!(review.contains("cannot be read"), "{review}");
+    assert!(set_mode(&h, DecisionMode::Skip).accepted.is_empty());
+    h.decide(&removal, false).unwrap();
+    assert!(h.status().decisions.undecided.is_empty());
+}
+
+#[test]
+fn nobody_chooses_the_hidden_input_by_declaring_the_others_new_requirements() {
+    let h = Calc::discovered(&[1, 2, 3, 4, 5, 6]);
+    let mut rules = json!({});
+    for n in 1..6 {
+        rules[format!("new-{n}")] = json!({
+            "category": "new-requirement",
+            "selector": {"scenario": id(n), "path": "after-call:$"},
+            "expected": {"result": {"ok": 77}}
+        });
+    }
+    let proposal = h.propose_contract(rules, &[1, 2, 3, 4, 5]).unwrap();
+    let recorded = h.record().recorded.remove(0);
+    assert_eq!(recorded.added, None);
+    assert_eq!(h.baseline(), [id(6)]);
+    h.decide(&proposal, false).unwrap();
+    h.record();
+    assert_eq!(h.baseline().len(), 6);
+    h.policy(1, json!({"hidden_count": 1}));
+    let gate = h.gate();
+    assert_eq!(
+        gate.reasons,
+        ["gate policy requires 1 hidden scenarios, but only 0 are eligible"]
+    );
 }
 
 #[test]
@@ -1234,38 +1444,6 @@ fn a_rejection_from_before_a_recovery_does_not_count() {
         (again.mode, again.rejected_before),
         (Some(DecisionMode::Auto), None)
     );
-}
-
-#[test]
-fn a_rejection_holds_when_a_rule_and_a_removal_name_the_same_input() {
-    for category in ["may-differ", "excluded", "must-change"] {
-        let named = || json!({"one": rule(category, Some(1), PATH)});
-        let h = Calc::new(&[1, 2, 3]);
-        h.propose_removal(&[1]).unwrap();
-        rejected_then(&h, DecisionMode::Skip);
-        let waits = propose(&h, 1, named());
-        assert_eq!(waits.rejected_before.as_deref(), Some("p-1"), "{category}");
-        assert_eq!(waits.mode, None);
-        // Only a permission or an exclusion can cover every scenario.
-        if category != "must-change" {
-            let wide = propose(&h, 1, json!({"all": rule(category, None, PATH)}));
-            assert!(wide.mode.is_some(), "{category}");
-        }
-
-        let h = Calc::new(&[1, 2, 3]);
-        propose(&h, 1, named());
-        rejected_then(&h, DecisionMode::Skip);
-        h.propose_removal(&[2]).unwrap();
-        let waits = h.propose_removal(&[1]).unwrap();
-        assert_eq!(h.baseline(), [1, 3].map(id), "{category}");
-        let undecided = h.status().decisions.undecided;
-        assert_eq!(undecided[0].rejected_before.as_deref(), Some("p-1"));
-        // The user's own removal lifts it.
-        h.decide(&waits, true).unwrap();
-        h.add(&[1]).unwrap();
-        h.propose_removal(&[1]).unwrap();
-        assert_eq!(h.baseline(), [id(3)]);
-    }
 }
 
 #[test]

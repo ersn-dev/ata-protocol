@@ -927,7 +927,8 @@ fn redact_evidence_item(item: &EvidenceItem, redact: bool) -> EvidenceItem {
     copy
 }
 
-fn resolve_effective_checks(
+/// The checks that a gate runs: those of the policy, and the tool's own that none replaces.
+pub(crate) fn resolve_effective_checks(
     tool_checkers: &[ata_types::policy::ToolCheckerSpec],
     policy: &ata_types::policy::GatePolicy,
     mode: VerificationMode,

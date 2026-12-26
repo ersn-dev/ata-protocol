@@ -111,8 +111,8 @@ pub struct UndecidedProposal {
         deserialize_with = "present"
     )]
     pub changes: Option<Vec<String>>,
-    /// The proposal that the user rejected and that this one asks for again. A decision mode
-    /// does not accept it, so it waits for the user.
+    /// The proposal of the unit that the user rejected last. Since then no decision mode accepts
+    /// anything for the unit, so this one waits for the user.
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,

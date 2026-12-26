@@ -316,7 +316,7 @@ A waiting proposal changes nothing and stops nothing. To decide in advance, set 
 - `auto`: contract proposals take effect at once.
 - `skip`: every proposal does, also removed inputs, gate policies and new recordings. It is weaker: recorded results and the gate policy can change without you.
 
-Every report names the mode and lists what was accepted without you before the verdict. Asking again for something you rejected still waits for you. Only you can set a mode, in an interactive terminal; a shell of the same user can imitate that, so each change of mode is listed in the reports.
+Every report names the mode and lists what was accepted without you before the verdict. Once you reject a proposal of a unit, every other proposal of that unit waits for you in every mode. Only you can set a mode, in an interactive terminal; a shell of the same user can imitate that, so each change of mode is listed in the reports.
 
 ## Architecture
 

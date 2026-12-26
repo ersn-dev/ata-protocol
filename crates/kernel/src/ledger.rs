@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{ApiError, ErrorCode, ToolOrigin, ToolProvenance};
-use ata_types::decisions::AcceptedBy;
+use ata_types::decisions::{AcceptedBy, DecisionMode};
 use ata_types::json::{serde_json::Value as Json, serde_json::json};
 use ata_types::state::{Action, Event, GateEvent, History, Proposal, ReproduceEvent, Session};
 
@@ -571,47 +571,28 @@ impl Ledger {
             .collect()
     }
 
-    /// The proposals for `action` on `unit` that the user rejected, the last rejection first,
-    /// each with the sequence of the rejection.
-    pub(super) fn rejected(&self, unit: &str, action: Action) -> Vec<(u64, &Proposal)> {
-        let mut rejected: Vec<_> = self
-            .proposals
-            .iter()
-            .filter(|entry| entry.proposal.unit == unit && entry.proposal.action == action)
-            .filter_map(|entry| match entry.decided {
-                Some((false, seq)) => Some((seq, &entry.proposal)),
-                _ => None,
-            })
-            .collect();
-        rejected.sort_unstable_by_key(|(seq, _)| std::cmp::Reverse(*seq));
-        rejected
-    }
-
-    /// The proposals for `action` on `unit` that the user approved after the log line `since`.
-    pub(super) fn approved_by_user_since(
-        &self,
-        unit: &str,
-        action: Action,
-        since: u64,
-    ) -> impl Iterator<Item = &Proposal> {
+    /// The proposal of `unit` that the user rejected last. After it no mode accepts anything
+    /// for the unit (state-and-trust §6.4).
+    pub(super) fn last_rejected(&self, unit: &str) -> Option<&str> {
         self.proposals
             .iter()
-            .filter(move |entry| {
-                entry.proposal.unit == unit
-                    && entry.proposal.action == action
-                    && entry.decided.is_some_and(|(_, seq)| seq > since)
-                    && matches!(entry.approval, Some((AcceptedBy::User, _)))
+            .filter(|entry| entry.proposal.unit == unit)
+            .filter_map(|entry| match entry.decided {
+                Some((false, seq)) => Some((seq, entry.proposal.id.as_str())),
+                _ => None,
             })
-            .map(|entry| &entry.proposal)
+            .max()
+            .map(|(_, id)| id)
     }
 
-    /// Whether a later proposal, neither rejected nor among `not_competing`, asks for the same
-    /// kind of change of the same state. Removals never compete.
-    pub(super) fn is_superseded(
-        &self,
-        proposal: &Proposal,
-        not_competing: &BTreeSet<String>,
-    ) -> bool {
+    /// Whether `mode` may accept `proposal` in place of the user.
+    pub(super) fn accepts(&self, mode: DecisionMode, proposal: &Proposal) -> bool {
+        mode.covers(proposal.action) && self.last_rejected(&proposal.unit).is_none()
+    }
+
+    /// Whether a later proposal that is approved or among `candidates` asks for the same kind
+    /// of change of the same state. Removals never compete.
+    pub(super) fn is_superseded(&self, proposal: &Proposal, candidates: &[&Proposal]) -> bool {
         let same_state = |other: &Proposal| {
             other.unit == proposal.unit
                 && other.action == proposal.action
@@ -626,10 +607,11 @@ impl Ledger {
                 .skip_while(|entry| entry.proposal.id != proposal.id)
                 .skip(1)
                 .any(|entry| {
-                    entry.trusted
-                        && !matches!(entry.decided, Some((false, _)))
-                        && !not_competing.contains(&entry.proposal.id)
-                        && same_state(&entry.proposal)
+                    same_state(&entry.proposal)
+                        && match entry.decided {
+                            Some((approved, _)) => approved,
+                            None => candidates.iter().any(|p| p.id == entry.proposal.id),
+                        }
                 })
     }
 

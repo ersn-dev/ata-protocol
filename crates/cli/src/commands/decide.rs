@@ -33,6 +33,8 @@ const SHOWN_CHARS: usize = 200;
 struct Card {
     reviewed: ProposalResponse,
     entry: Option<UndecidedProposal>,
+    /// Waiting proposals that approving this one drops, in the walk only.
+    older: Vec<String>,
 }
 
 /// What the user chose for one proposal of the walk.
@@ -63,7 +65,11 @@ pub(crate) fn one(
         .into_iter()
         .find(|entry| entry.proposal == proposal);
     let reviewed = runtime.api().proposal(ProposalRequest { proposal })?;
-    let card = Card { reviewed, entry };
+    let card = Card {
+        reviewed,
+        entry,
+        older: Vec::new(),
+    };
     confirm_one(input, prompt, &card, approve)?;
     decide(runtime.api(), card, approve)
 }
@@ -90,32 +96,51 @@ pub(crate) fn walk(
     let mut seen = BTreeSet::new();
     let mut decided = Vec::new();
     // Read again after each decision: an approval can make another proposal stale.
+    let mut waiting = runtime.waiting_proposals()?;
     loop {
-        let mut unseen = runtime.waiting_proposals()?;
-        unseen.retain(|entry| !seen.contains(&entry.proposal));
-        let total = seen.len() + unseen.len();
-        let Some(entry) = unseen.into_iter().next() else {
+        let mut unseen = waiting
+            .iter()
+            .filter(|entry| !seen.contains(&entry.proposal));
+        let Some(first) = unseen.next() else {
             break;
         };
-        seen.insert(entry.proposal.clone());
-        let proposal = entry.proposal.clone();
-        let card = Card {
-            reviewed: runtime.api().proposal(ProposalRequest { proposal })?,
-            entry: Some(entry),
-        };
+        let total = seen.len() + 1 + unseen.clone().count();
+        let mut card = read_card(runtime, first)?;
+        // Of several for the same state the newest comes first; the log order is the age.
+        let action = first.action;
+        if action != Action::RemoveInputs {
+            for entry in unseen.filter(|entry| entry.action == action) {
+                let mut other = read_card(runtime, entry)?;
+                if same_state(&card.reviewed.proposal, &other.reviewed.proposal) {
+                    other.older = std::mem::take(&mut card.older);
+                    other.older.push(card.reviewed.proposal.id);
+                    card = other;
+                }
+            }
+        }
+        let id = card.reviewed.proposal.id.clone();
+        seen.insert(id.clone());
         let approve = match ask(input, prompt, &card, (seen.len(), total)).map_err(io_failure)? {
             None => break,
             Some(Choice::Leave) => continue,
             Some(choice) => choice == Choice::Approve,
         };
         match decide(runtime.api(), card, approve) {
-            Ok((response, proposal)) => decided.push(Walked {
-                approved: approve,
-                proposal,
-                response,
-            }),
+            Ok((response, proposal)) => {
+                decided.push(Walked {
+                    approved: approve,
+                    proposal,
+                    response,
+                });
+                let after = runtime.waiting_proposals()?;
+                if approve {
+                    write_stale(prompt, &id, &waiting, &after).map_err(io_failure)?;
+                }
+                waiting = after;
+            }
             Err(error) if error.code == ErrorCode::ProposalChanged => {
                 writeln!(prompt, "{}", error.message.escape_debug()).map_err(io_failure)?;
+                waiting = runtime.waiting_proposals()?;
             }
             Err(error) => return Err(error),
         }
@@ -124,6 +149,42 @@ pub(crate) fn walk(
         writeln!(prompt, "No proposal waits for a decision.").map_err(io_failure)?;
     }
     Ok(decided)
+}
+
+fn read_card(runtime: &mut Runtime, entry: &UndecidedProposal) -> Result<Card, ApiError> {
+    let proposal = entry.proposal.clone();
+    Ok(Card {
+        reviewed: runtime.api().proposal(ProposalRequest { proposal })?,
+        entry: Some(entry.clone()),
+        older: Vec::new(),
+    })
+}
+
+/// Whether two proposals ask for the same kind of change of the same state, so that approving
+/// one drops the other. Removals never compete.
+fn same_state(a: &Proposal, b: &Proposal) -> bool {
+    a.unit == b.unit
+        && a.action == b.action
+        && a.action != Action::RemoveInputs
+        && a.prior_contract_digest == b.prior_contract_digest
+        && a.prior_policy_digest == b.prior_policy_digest
+        && a.replaces == b.replaces
+}
+
+/// Name what waited before the approval of `approved` and no longer does.
+fn write_stale(
+    out: &mut impl Write,
+    approved: &str,
+    before: &[UndecidedProposal],
+    after: &[UndecidedProposal],
+) -> io::Result<()> {
+    for entry in before {
+        let id = &entry.proposal;
+        if id != approved && !after.iter().any(|kept| kept.proposal == *id) {
+            writeln!(out, "{id} became stale and no longer waits.")?;
+        }
+    }
+    Ok(())
 }
 
 /// The line the user typed, without its end; `details` shows the full reviews and asks again.
@@ -152,7 +213,8 @@ fn answer<'a>(
     }
 }
 
-/// `None` when the input ended. Anything but the two words leaves the proposal waiting.
+/// `None` when the input ended. Only an empty line leaves the proposal waiting; anything else
+/// that decides nothing is asked again.
 fn ask(
     input: &mut impl BufRead,
     prompt: &mut impl Write,
@@ -161,19 +223,25 @@ fn ask(
 ) -> io::Result<Option<Choice>> {
     writeln!(prompt)?;
     write_short(prompt, card, Some(position))?;
-    let line = answer(
-        input,
-        prompt,
-        format_args!(
-            "Type approve or reject, details for everything, or press Enter to decide later: "
-        ),
-        std::iter::once(card),
-    )?;
-    Ok(line.map(|line| match line.as_str() {
-        "approve" => Choice::Approve,
-        "reject" => Choice::Reject,
-        _ => Choice::Leave,
-    }))
+    loop {
+        let line = answer(
+            input,
+            prompt,
+            format_args!(
+                "Type approve or reject, details for everything, or press Enter to decide later: "
+            ),
+            std::iter::once(card),
+        )?;
+        let Some(line) = line else {
+            return Ok(None);
+        };
+        match line.as_str() {
+            "approve" => return Ok(Some(Choice::Approve)),
+            "reject" => return Ok(Some(Choice::Reject)),
+            "" => return Ok(Some(Choice::Leave)),
+            _ => writeln!(prompt, "{line:?} is not an answer.")?,
+        }
+    }
 }
 
 fn confirm_one(
@@ -287,6 +355,29 @@ fn write_replaced(out: &mut impl Write, review: &[String]) -> io::Result<()> {
     Ok(())
 }
 
+/// The full expected value of every rule that the contract sets or changes.
+fn write_expected(
+    out: &mut impl Write,
+    review: &[String],
+    changes: &[Cow<'_, str>],
+) -> io::Result<()> {
+    let mut changed = "";
+    for line in review {
+        if line.starts_with("changed rule ") {
+            changed = line;
+        }
+        if !line.contains(" expecting ") || changes.iter().any(|change| change == line) {
+            continue;
+        }
+        if line.starts_with("added rule ") {
+            writeln!(out, "  {}", printable(line))?;
+        } else if let Some(new) = line.strip_prefix("  new: ") {
+            writeln!(out, "  {} {}", printable(changed), printable(new))?;
+        }
+    }
+    Ok(())
+}
+
 /// What a person needs to decide: the request, its reason, what changes, and every line of the
 /// review that says something gets looser or is lost.
 fn write_short(
@@ -321,7 +412,8 @@ fn write_short(
     match proposal.action {
         Action::RemoveInputs => write_removed(out, review)?,
         Action::ReRecord => write_replaced(out, review)?,
-        Action::SetContract | Action::SetPolicy => {}
+        Action::SetContract => write_expected(out, review, &changes)?,
+        Action::SetPolicy => {}
     }
     // The same text for several inputs is shown once, with its count.
     let mut flagged: Vec<(Cow<'_, str>, usize)> = Vec::new();
@@ -365,7 +457,21 @@ fn write_short(
         .as_ref()
         .and_then(|entry| entry.rejected_before.as_ref())
     {
-        writeln!(out, "  Asked again after you rejected {rejected}")?;
+        writeln!(
+            out,
+            "  It waits because you rejected {rejected} in this unit"
+        )?;
+    }
+    if let Some((last, rest)) = card.older.split_last() {
+        let (older, ask) = if rest.is_empty() {
+            (last.clone(), "asks")
+        } else {
+            (format!("{} and {last}", rest.join(", ")), "ask")
+        };
+        writeln!(
+            out,
+            "  Newer than {older}, which {ask} for the same kind of change; approving this one drops {older}"
+        )?;
     }
     Ok(())
 }
@@ -387,7 +493,11 @@ pub(crate) fn set_mode(
             let id = &reviewed.proposal.id;
             let index = waiting.iter().position(|entry| entry.proposal == *id);
             let entry = index.map(|index| waiting.swap_remove(index));
-            Card { reviewed, entry }
+            Card {
+                reviewed,
+                entry,
+                older: Vec::new(),
+            }
         })
         .collect();
     confirm_mode(input, prompt, current, mode, &cards)?;
@@ -472,6 +582,7 @@ mod tests {
                 changes: Some(owned(changes)),
                 rejected_before: rejected.map(str::to_owned),
             }),
+            older: Vec::new(),
         }
     }
 
@@ -508,8 +619,9 @@ mod tests {
             ("reject\n", Some(Choice::Reject)),
             ("details\nreject\n", Some(Choice::Reject)),
             ("\n", Some(Choice::Leave)),
-            ("y\n", Some(Choice::Leave)),
-            ("aprove\n", Some(Choice::Leave)),
+            ("y\napprove\n", Some(Choice::Approve)),
+            ("aprove\nreject\n", Some(Choice::Reject)),
+            ("y\n", None),
             ("", None),
         ] {
             let card = card("why", &["line"], &[], None);
@@ -549,7 +661,7 @@ mod tests {
             "weakened: hidden count reduced from 2 to 0",
             "(weakened: the assertion is removed)",
             "lost: one input would no longer be compared (2 times)",
-            "Asked again after you rejected p-1",
+            "It waits because you rejected p-1 in this unit",
         ] {
             assert!(short.contains(part), "{part}: {short}");
         }
@@ -564,6 +676,32 @@ mod tests {
             full.contains("true -> true") && full.contains("full document"),
             "{full}"
         );
+    }
+
+    #[test]
+    fn the_short_view_shows_every_expected_value_in_full() {
+        let long = "x".repeat(SHOWN_CHARS + 1);
+        let added = format!("added rule \"a\": must-change p expecting \"{long}\u{202e}\"");
+        let card = card(
+            "why",
+            &[
+                &added,
+                "changed rule \"b\":",
+                "  old: must-change q expecting 1",
+                "  new: must-change q expecting 2",
+            ],
+            &[],
+            None,
+        );
+        let mut screen = Vec::new();
+        write_short(&mut screen, &card, None).unwrap();
+        let short = shown(screen);
+        assert!(short.contains(&format!("{long}\\u{{202e}}")), "{short}");
+        assert!(
+            short.contains("changed rule \"b\": must-change q expecting 2"),
+            "{short}"
+        );
+        assert!(!short.contains("expecting 1"), "{short}");
     }
 
     #[test]

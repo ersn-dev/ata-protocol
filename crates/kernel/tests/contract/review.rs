@@ -73,14 +73,20 @@ fn contract_review_refuses_noncanonical_objects_even_at_their_correct_hash() {
             vec![StagedObject::text(address, text)],
         )
         .unwrap();
-    let err = h
+    let shown = h
         .kernel
         .proposal(ProposalRequest {
             proposal: "p-1".into(),
         })
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::InvalidStateFile);
-    assert!(err.message.contains("not canonical"), "{err}");
+        .unwrap();
+    let review = shown.review.join("\n");
+    assert!(review.contains("can only be rejected"), "{review}");
+    let approval = h.kernel.decide(DecideRequest {
+        proposal: "p-1".into(),
+        proposal_digest: shown.proposal_digest,
+        approve: true,
+    });
+    assert_eq!(approval.unwrap_err().code, ErrorCode::InvalidStateFile);
 }
 
 #[test]

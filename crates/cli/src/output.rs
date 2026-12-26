@@ -28,7 +28,9 @@ pub(crate) fn gate_next_hint(event: &GateEvent) -> String {
         return "the approved contract leaves nothing to check for this unit".into();
     }
     let has = |needle: &str| event.reasons.iter().any(|r| r.contains(needle));
-    if has("insufficient unspent sealed") {
+    if waits_for_decision(&event.reasons) {
+        "ata decide".into()
+    } else if has("insufficient unspent sealed") {
         format!("ata seal {}", event.unit)
     } else if has("requires --env separate") {
         format!("ata gate {} --env separate", event.unit)
@@ -64,6 +66,9 @@ pub(crate) fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
     if units.is_empty() {
         return Some("ata record");
     }
+    if units.iter().any(|entry| waits_for_decision(&entry.reasons)) {
+        return Some("ata decide");
+    }
     let mut any_supported = false;
     let mut any_discovered = false;
     let mut any_recorded = false;
@@ -92,6 +97,14 @@ pub(crate) fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
     } else {
         Some("ata confidence")
     }
+}
+
+/// Whether an undecided contract declares, or may declare, an input a new requirement; neither a
+/// recording nor a gate helps before the user decides it.
+fn waits_for_decision(reasons: &[String]) -> bool {
+    reasons
+        .iter()
+        .any(|reason| reason.contains("which nobody has decided"))
 }
 
 /// What to do after approving a proposal. A removal takes effect with the approval itself.
@@ -183,7 +196,10 @@ pub(crate) fn write_decisions(
     unit: &str,
     decisions: &Decisions,
 ) -> io::Result<()> {
-    let mode = decisions.mode != DecisionMode::Ask || !decisions.mode_changes.is_empty();
+    // A list of proposals is never shown without the mode, `ask` too.
+    let mode = decisions.mode != DecisionMode::Ask
+        || !decisions.mode_changes.is_empty()
+        || !decisions.undecided.is_empty();
     let unseen = || {
         decisions
             .accepted
@@ -191,7 +207,7 @@ pub(crate) fn write_decisions(
             .filter_map(|entry| Some((entry, entry.accepted_by.mode()?)))
     };
     let accepted = unseen().next().is_some();
-    if !mode && !accepted && decisions.undecided.is_empty() && decisions.recovered.is_none() {
+    if !mode && !accepted && decisions.recovered.is_none() {
         return Ok(());
     }
     writeln!(out, "Decisions for {unit:?}:")?;
@@ -240,7 +256,7 @@ pub(crate) fn write_decisions(
             let again = entry
                 .rejected_before
                 .as_ref()
-                .map(|rejected| format!(", asked again after you rejected {rejected}"))
+                .map(|rejected| format!(", it waits because you rejected {rejected} in this unit"))
                 .unwrap_or_default();
             write_listed(
                 out,
@@ -334,7 +350,7 @@ pub(crate) fn write_record(
         if let Some(rejected) = &entry.rejected_before {
             writeln!(
                 out,
-                "    it asks again for what the rejected {rejected} asked for"
+                "    it waits because you rejected {rejected} in this unit"
             )?;
         }
     }
@@ -399,7 +415,7 @@ pub(crate) fn write_proposed(out: &mut impl Write, response: &ProposeResponse) -
     if let Some(rejected) = &response.rejected_before {
         writeln!(
             out,
-            "It asks again for what the rejected {rejected} asked for, so it waits in every mode."
+            "It waits because you rejected {rejected} in this unit."
         )?;
     }
     writeln!(
@@ -816,6 +832,13 @@ pub(crate) fn write_confidence(
         return Ok(());
     }
     for entry in &response.units {
+        if let Some(decisions) = entry
+            .components
+            .as_ref()
+            .and_then(|components| components.decisions.as_ref())
+        {
+            write_decisions(out, &entry.unit, decisions)?;
+        }
         writeln!(
             out,
             "{:?}: {} ({})",
