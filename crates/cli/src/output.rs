@@ -14,7 +14,7 @@ use ata_types::{
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
     confidence::{ConfidenceResponse, IndependenceSummary},
     contract::CompareSettings,
-    decisions::{AcceptedProposal, DecisionMode, Decisions},
+    decisions::{AcceptedBy, AcceptedProposal, DecisionMode, Decisions},
     json::{canonical_json, serde_json::Value},
     policy::{DefaultsProvenance, ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     state::{Action, GateEvent, Proposal},
@@ -189,27 +189,26 @@ fn write_to_the_second(out: &mut impl Write, at: &str) -> io::Result<()> {
     }
 }
 
-/// What a report says before its verdict: the decision mode, what was accepted without the
-/// user, and what waits. Writes nothing when there is nothing to say.
+/// Whether a user-approved proposal removed inputs, replaced a recording, or weakened a policy.
+fn notable_user_decision(entry: &AcceptedProposal) -> bool {
+    entry.accepted_by == AcceptedBy::User
+        && match entry.action {
+            Action::RemoveInputs | Action::ReRecord => true,
+            Action::SetPolicy => entry
+                .changes
+                .as_deref()
+                .is_some_and(|changes| changes.iter().any(|line| line.starts_with("weakened:"))),
+            Action::SetContract => false,
+        }
+}
+
+/// What a report says before its verdict: recovery, the decision mode, what was accepted
+/// without the user, and user-accepted removals, weakened policies, or replaced recordings.
 pub(crate) fn write_decisions(
     out: &mut impl Write,
     unit: &str,
     decisions: &Decisions,
 ) -> io::Result<()> {
-    // A list of proposals is never shown without the mode, `ask` too.
-    let mode = decisions.mode != DecisionMode::Ask
-        || !decisions.mode_changes.is_empty()
-        || !decisions.undecided.is_empty();
-    let unseen = || {
-        decisions
-            .accepted
-            .iter()
-            .filter_map(|entry| Some((entry, entry.accepted_by.mode()?)))
-    };
-    let accepted = unseen().next().is_some();
-    if !mode && !accepted && decisions.recovered.is_none() {
-        return Ok(());
-    }
     writeln!(out, "Decisions for {unit:?}:")?;
     if let Some(reason) = decisions.recovered {
         writeln!(
@@ -218,21 +217,24 @@ pub(crate) fn write_decisions(
             reason.description()
         )?;
     }
-    if mode {
-        write!(out, "  decision mode: {}", mode_name(decisions.mode))?;
-        for (index, change) in decisions.mode_changes.iter().enumerate() {
-            let lead = if index == 0 { " (set:" } else { "," };
-            write!(out, "{lead} {} at ", mode_name(change.mode))?;
-            write_to_the_second(out, &change.at)?;
-        }
-        if !decisions.mode_changes.is_empty() {
-            write!(out, ")")?;
-        }
-        writeln!(out)?;
+    write!(out, "  decision mode: {}", mode_name(decisions.mode))?;
+    for (index, change) in decisions.mode_changes.iter().enumerate() {
+        let lead = if index == 0 { " (set:" } else { "," };
+        write!(out, "{lead} {} at ", mode_name(change.mode))?;
+        write_to_the_second(out, &change.at)?;
     }
-    if accepted {
+    if !decisions.mode_changes.is_empty() {
+        write!(out, ")")?;
+    }
+    writeln!(out)?;
+    let mut unseen = decisions
+        .accepted
+        .iter()
+        .filter_map(|entry| Some((entry, entry.accepted_by.mode()?)))
+        .peekable();
+    if unseen.peek().is_some() {
         writeln!(out, "  accepted without the user:")?;
-        for (entry, mode) in unseen() {
+        for (entry, mode) in unseen {
             write_listed(
                 out,
                 format_args!(
@@ -246,21 +248,17 @@ pub(crate) fn write_decisions(
             )?;
         }
     }
-    if !decisions.undecided.is_empty() {
-        writeln!(
-            out,
-            "  waiting, without effect; the user can decide at the end with `ata decide`:"
-        )?;
-        for entry in &decisions.undecided {
-            let action = action_name(entry.action);
-            let again = entry
-                .rejected_before
-                .as_ref()
-                .map(|rejected| format!(", it waits because you rejected {rejected} in this unit"))
-                .unwrap_or_default();
+    let mut user_notable = decisions
+        .accepted
+        .iter()
+        .filter(|entry| notable_user_decision(entry))
+        .peekable();
+    if user_notable.peek().is_some() {
+        writeln!(out, "  accepted by the user:")?;
+        for entry in user_notable {
             write_listed(
                 out,
-                format_args!("{} {action}{again}", entry.proposal),
+                format_args!("{} {}", entry.proposal, action_name(entry.action)),
                 &entry.reason,
                 entry.changes.as_deref(),
             )?;
@@ -269,8 +267,34 @@ pub(crate) fn write_decisions(
     Ok(())
 }
 
-/// The status line of a unit, after its decisions. A verdict never hides that a proposal took
-/// effect without the user.
+/// What a report says after its verdict: proposals that wait without effect.
+pub(crate) fn write_undecided(out: &mut impl Write, decisions: &Decisions) -> io::Result<()> {
+    if decisions.undecided.is_empty() {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "  waiting, without effect; the user can decide at the end with `ata decide`:"
+    )?;
+    for entry in &decisions.undecided {
+        let action = action_name(entry.action);
+        let again = entry
+            .rejected_before
+            .as_ref()
+            .map(|rejected| format!(", it waits because you rejected {rejected} in this unit"))
+            .unwrap_or_default();
+        write_listed(
+            out,
+            format_args!("{} {action}{again}", entry.proposal),
+            &entry.reason,
+            entry.changes.as_deref(),
+        )?;
+    }
+    Ok(())
+}
+
+/// The status line of a unit, after its pre-verdict decisions and before waiting proposals. A
+/// verdict never hides that a proposal took effect without the user.
 pub(crate) fn write_status_line(out: &mut impl Write, entry: &StatusEntry) -> io::Result<()> {
     write_decisions(out, &entry.unit, &entry.decisions)?;
     write!(
@@ -286,13 +310,12 @@ pub(crate) fn write_status_line(out: &mut impl Write, entry: &StatusEntry) -> io
             .into_iter()
             .any(|accepted| accepted.accepted_by.mode().is_some())
     {
-        write!(
-            out,
-            ". {}",
-            response::verdict(true, &entry.decisions, false)
-        )?;
+        let full = response::verdict(true, &entry.decisions, false);
+        let note = full.strip_prefix("Passed. ").unwrap_or(&full);
+        write!(out, " — {note}")?;
     }
-    writeln!(out)
+    writeln!(out)?;
+    write_undecided(out, &entry.decisions)
 }
 
 fn add_inputs_command(unit: &str) -> String {
@@ -815,6 +838,7 @@ pub(crate) fn write_gate(
     if let Some(report) = &gate.report_digest {
         writeln!(out, "  report {report}")?;
     }
+    write_undecided(out, decisions)?;
     Ok(())
 }
 
@@ -832,11 +856,11 @@ pub(crate) fn write_confidence(
         return Ok(());
     }
     for entry in &response.units {
-        if let Some(decisions) = entry
+        let decisions = entry
             .components
             .as_ref()
-            .and_then(|components| components.decisions.as_ref())
-        {
+            .and_then(|components| components.decisions.as_ref());
+        if let Some(decisions) = decisions {
             write_decisions(out, &entry.unit, decisions)?;
         }
         writeln!(
@@ -849,10 +873,17 @@ pub(crate) fn write_confidence(
         match entry.gate_passed {
             None => {
                 writeln!(out, "  no trusted gate recorded")?;
+                if let Some(decisions) = decisions {
+                    write_undecided(out, decisions)?;
+                }
                 continue;
             }
             Some(passed) => {
-                writeln!(out, "  gate: {}", if passed { "passed" } else { "failed" })?;
+                let verdict = decisions.map_or_else(
+                    || if passed { "Passed." } else { "Failed." }.to_owned(),
+                    |d| response::verdict(passed, d, false),
+                );
+                writeln!(out, "  gate: {verdict}")?;
             }
         }
         writeln!(
@@ -955,6 +986,9 @@ pub(crate) fn write_confidence(
             } else {
                 writeln!(out, "  staleness: current")?;
             }
+        }
+        if let Some(decisions) = decisions {
+            write_undecided(out, decisions)?;
         }
     }
     Ok(())
@@ -1606,5 +1640,192 @@ mod tests {
             status_next_hint(&[entry(UnitStatus::Verified), entry(UnitStatus::NotSupported)]),
             Some("ata confidence")
         );
+    }
+
+    #[test]
+    fn human_reports_name_mode_honest_verdict_user_weakenings_and_order_undecided_after_verdict() {
+        use ata_types::{
+            api::ExecutionIsolation,
+            confidence::{
+                ComparisonSummary, ConfidenceComponents, ConfidenceLevel, ConfidenceSummary,
+                CopyScanSummary, IndependenceVerdict, SealedSummary,
+            },
+            decisions::{AcceptedBy, UndecidedProposal},
+        };
+
+        // 1. Clean default Decisions still names `decision mode: ask` in status.
+        let clean_entry = StatusEntry {
+            unit: "calc".into(),
+            source: "python".into(),
+            status: UnitStatus::Recorded,
+            reasons: Vec::new(),
+            unauthenticated_decisions: Vec::new(),
+            contract_digest: None,
+            policy_digest: None,
+            decisions: Decisions::default(),
+        };
+        let status_clean = text(|out| write_status_line(out, &clean_entry));
+        assert!(
+            status_clean.contains("decision mode: ask"),
+            "{status_clean}"
+        );
+
+        // 2. User-accepted removal, weakened policy, re-record + mode-accepted + undecided.
+        let decisions = Decisions {
+            mode: DecisionMode::Ask,
+            mode_changes: Vec::new(),
+            recovered: None,
+            accepted: vec![
+                AcceptedProposal {
+                    proposal: "p-1".into(),
+                    action: Action::RemoveInputs,
+                    accepted_by: AcceptedBy::User,
+                    at: "2026-12-25T00:00:00Z".into(),
+                    reason: "drop flaky".into(),
+                    changes: Some(vec!["removed input sha256:aaa".into()]),
+                },
+                AcceptedProposal {
+                    proposal: "p-2".into(),
+                    action: Action::SetPolicy,
+                    accepted_by: AcceptedBy::User,
+                    at: "2026-12-25T00:00:01Z".into(),
+                    reason: "lower hidden".into(),
+                    changes: Some(vec!["weakened: hidden_count 2 -> 0".into()]),
+                },
+                AcceptedProposal {
+                    proposal: "p-3".into(),
+                    action: Action::ReRecord,
+                    accepted_by: AcceptedBy::User,
+                    at: "2026-12-25T00:00:02Z".into(),
+                    reason: "original changed".into(),
+                    changes: None,
+                },
+                AcceptedProposal {
+                    proposal: "p-4".into(),
+                    action: Action::SetContract,
+                    accepted_by: AcceptedBy::Auto,
+                    at: "2026-12-25T00:00:03Z".into(),
+                    reason: "auto fix".into(),
+                    changes: Some(vec!["added rule \"r\": may-differ p in one input".into()]),
+                },
+            ],
+            undecided: vec![UndecidedProposal {
+                proposal: "p-5".into(),
+                action: Action::SetContract,
+                reason: "still waiting".into(),
+                changes: Some(vec!["added rule \"w\": may-differ q in one input".into()]),
+                rejected_before: None,
+            }],
+            differences: Some(BTreeMap::from([(AcceptedBy::Auto, 1)])),
+        };
+
+        // Status line: no redundant "verified. Passed.", undecided comes after verdict, user weakenings listed.
+        let verified_entry = StatusEntry {
+            unit: "calc".into(),
+            source: "python".into(),
+            status: UnitStatus::Verified,
+            reasons: Vec::new(),
+            unauthenticated_decisions: Vec::new(),
+            contract_digest: None,
+            policy_digest: None,
+            decisions: decisions.clone(),
+        };
+        let status_text = text(|out| write_status_line(out, &verified_entry));
+        assert!(!status_text.contains("verified. Passed."), "{status_text}");
+        for needle in [
+            "decision mode: ask",
+            "p-1 remove-inputs",
+            "p-2 set-policy",
+            "p-3 re-record",
+            "p-4 set-contract under auto",
+            "1 proposal took effect without the user.",
+        ] {
+            assert!(
+                status_text.contains(needle),
+                "missing {needle}:\n{status_text}"
+            );
+        }
+        let verdict_pos = status_text.find("\"calc\" (python): verified").unwrap();
+        let user_pos = status_text.find("p-1 remove-inputs").unwrap();
+        let waiting_pos = status_text.find("p-5 set-contract").unwrap();
+        assert!(user_pos < verdict_pos, "{status_text}");
+        assert!(waiting_pos > verdict_pos, "{status_text}");
+
+        // Confidence: honest verdict (never bare "gate: passed"), undecided after verdict.
+        let conf = ConfidenceResponse {
+            units: vec![ConfidenceSummary {
+                version: ata_types::confidence::CONFIDENCE_VERSION.into(),
+                unit: "calc".into(),
+                level: ConfidenceLevel::Medium,
+                gate_passed: Some(true),
+                outputs_matched: 2,
+                outputs_total: 2,
+                outputs_not_run: 0,
+                ran_independently: IndependenceVerdict::Yes,
+                independence_evidence: Vec::new(),
+                components: Some(ConfidenceComponents {
+                    mode: Some(VerificationMode::Default),
+                    tool: None,
+                    defaults: None,
+                    arms: Vec::new(),
+                    sealed: SealedSummary {
+                        status: "pass".into(),
+                        batch_size: 1,
+                        remaining: 0,
+                        reason: None,
+                    },
+                    execution_isolation: ExecutionIsolation::default(),
+                    copy_scan: CopyScanSummary {
+                        status: "pass".into(),
+                        match_count: 0,
+                        too_small_files: Vec::new(),
+                        reason: None,
+                    },
+                    checkers: Vec::new(),
+                    comparison: ComparisonSummary {
+                        source: ComparisonSource::Contract,
+                        key_order: true,
+                        messages: true,
+                        error_native: true,
+                        has_contract_relaxations: true,
+                        errors_checked_by_kind_only: 0,
+                    },
+                    stale: false,
+                    stale_reasons: Vec::new(),
+                    decisions: Some(decisions.clone()),
+                }),
+            }],
+        };
+        let conf_text = text(|out| write_confidence(out, &conf));
+        assert!(!conf_text.contains("gate: passed\n"), "{conf_text}");
+        assert!(
+            conf_text.contains("1 difference was accepted by the agent's decision (mode auto)."),
+            "{conf_text}"
+        );
+        let conf_verdict = conf_text.find("gate: Passed.").unwrap();
+        let conf_waiting = conf_text.find("p-5 set-contract").unwrap();
+        assert!(conf_waiting > conf_verdict, "{conf_text}");
+
+        // Gate: undecided after verdict.
+        let gate_text = text(|out| {
+            write_gate(
+                out,
+                &sample_gate(true, None),
+                &decisions,
+                None,
+                None,
+                None,
+                Some(ComparisonInForce::default()),
+                0,
+                None,
+                None,
+                None,
+                None,
+                false,
+            )
+        });
+        let gate_verdict = gate_text.find("Gate for \"calc\": Passed.").unwrap();
+        let gate_waiting = gate_text.find("p-5 set-contract").unwrap();
+        assert!(gate_waiting > gate_verdict, "{gate_text}");
     }
 }
