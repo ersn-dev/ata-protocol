@@ -384,9 +384,9 @@ pub(super) fn call(
 mod tests {
     use ata_types::{
         api::{
-            AgentAddedInputs, AgentGateResponse, AgentPendingUnit, AgentProposalSummary,
-            AgentRecordResponse, AgentSnapshot, AgentUnitState, DiscoverResponse, FilesResponse,
-            UnitStatus,
+            AgentAddedInputs, AgentGateResponse, AgentInputs, AgentPendingUnit,
+            AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState,
+            DiscoverResponse, FilesResponse, UnitStatus,
         },
         compare::CompareReport,
         state::Action,
@@ -462,6 +462,10 @@ mod tests {
                 code: ErrorCode::SideFailure,
                 message: "A tool operation failed. See the user-facing ATA diagnostics.".into(),
             })
+        }
+
+        fn agent_inputs(&mut self, _: UnitRequest) -> Result<AgentInputs, ApiError> {
+            unreachable!("no tool lists inputs")
         }
 
         fn agent_snapshot(&mut self, _: UnitRequest) -> Result<AgentSnapshot, ApiError> {

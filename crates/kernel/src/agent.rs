@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use ata_types::api::{
-    AddInputsRequest, AgentAddedInputs, AgentGateResponse, AgentKernelApi, AgentProposalSummary,
-    AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError, DiscoverResponse, ErrorCode,
-    FilesResponse, GateResponse, KernelApi, ProposeContractRequest, ProposeRemovalRequest,
-    RecordRequest, StatusRequest, UnitRequest, UnitStatus,
+    AddInputsRequest, AgentAddedInputs, AgentGateResponse, AgentInputs, AgentKernelApi,
+    AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError,
+    DiscoverResponse, ErrorCode, FilesResponse, GateResponse, KernelApi, ProposeContractRequest,
+    ProposeRemovalRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
 };
 use ata_types::compare::CompareReport;
 use ata_types::confidence::{ConfidenceRequest, ConfidenceResponse};
@@ -15,7 +15,8 @@ use ata_types::scenario::is_name;
 use ata_types::sides::DiscoveredUnit;
 
 use crate::context::Context;
-use crate::{Kernel, error};
+use crate::reproduce::AgentHidden;
+use crate::{Kernel, error, unauthenticated_history};
 
 /// The agent's way out when the original is not the recorded one: no gate can pass until the
 /// original is restored or the user approves the change.
@@ -157,6 +158,37 @@ impl AgentKernelApi for Kernel {
             let discovered = ctx.unit(&request.unit)?;
             kernel.require_supported(&ctx.session, &discovered)?;
             kernel.agent_compare_in(&ctx, &discovered)
+        })
+    }
+
+    fn agent_inputs(&mut self, request: UnitRequest) -> Result<AgentInputs, ApiError> {
+        self.as_agent(|kernel| {
+            let ctx = kernel.open()?;
+            let discovered = ctx.unit(&request.unit)?;
+            kernel.require_supported(&ctx.session, &discovered)?;
+            let Some(baseline) = ctx.active_baseline(&discovered.id)? else {
+                if ctx.ledger.untrusted_record(&discovered.id).is_some() {
+                    return Err(unauthenticated_history());
+                }
+                return Ok(AgentInputs {
+                    scenarios: Vec::new(),
+                    undrawn: false,
+                });
+            };
+            let (contract, ..) = kernel.contract_in_force(&ctx, &discovered)?;
+            let hidden = kernel.agent_hidden(&ctx, &discovered, Some(&baseline), &contract)?;
+            let mut scenarios = baseline.effective().scenarios;
+            match &hidden {
+                AgentHidden::None => {}
+                AgentHidden::Partitioned(ids) => {
+                    scenarios.retain(|scenario| !ids.contains(&scenario.scenario_id));
+                }
+                AgentHidden::Unpartitioned => scenarios.clear(),
+            }
+            Ok(AgentInputs {
+                scenarios,
+                undrawn: matches!(hidden, AgentHidden::Unpartitioned),
+            })
         })
     }
 

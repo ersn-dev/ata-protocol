@@ -474,15 +474,18 @@ impl Calc {
         ids(&self.kernel().baseline(unit()).unwrap().scenarios)
     }
 
-    /// Scenario ids an agent sees when it compares.
+    /// Scenario ids an agent sees when it compares, which are those of the inputs it can list.
     pub(crate) fn agent_sees(&self) -> BTreeSet<String> {
-        self.agent_kernel()
-            .agent_compare(unit())
-            .unwrap()
-            .points
-            .into_iter()
-            .map(|point| point.scenario_id)
-            .collect()
+        let mut kernel = self.agent_kernel();
+        let report = kernel.agent_compare(unit()).unwrap();
+        let points = report.points.into_iter();
+        let seen: BTreeSet<_> = points.map(|point| point.scenario_id).collect();
+        let inputs = kernel.agent_inputs(unit()).unwrap();
+        assert_eq!(BTreeSet::from_iter(ids(&inputs.scenarios)), seen);
+        if !seen.is_empty() {
+            assert!(!inputs.undrawn);
+        }
+        seen
     }
 
     /// Append an event the kernel itself would not write.
