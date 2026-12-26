@@ -29,12 +29,19 @@ fn option_proposals(proposals: &[OptionProposal]) -> Vec<Value> {
     proposals
         .iter()
         .map(|entry| {
-            json!({
+            let mut value = json!({
                 "unit": entry.unit,
                 "proposal": entry.proposal,
                 "paths": entry.paths,
                 "opened": entry.opened,
-            })
+            });
+            if let Some(mode) = entry.accepted_by {
+                value["accepted_by"] = json!(mode);
+            }
+            if let Some(rejected) = &entry.rejected_before {
+                value["rejected_before"] = json!(rejected);
+            }
+            value
         })
         .collect()
 }

@@ -7,7 +7,7 @@ use std::{
 };
 
 use ata_runtime::{
-    InitOptions, RecordOptions, ToolSource,
+    InitOptions, RecordOptions, ToolSource, response,
     start::{
         AGENTS_LINE, AgentsLine, Commands, DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, StartFrom,
         StartReport, StartRequest,
@@ -16,7 +16,7 @@ use ata_runtime::{
 use ata_types::api::{ApiError, UnitStatus};
 
 use super::diff;
-use crate::output::{write_init, write_seal_summary};
+use crate::output::{mode_name, write_init, write_seal_summary};
 
 #[derive(clap::Args)]
 pub(crate) struct Start {
@@ -225,9 +225,14 @@ pub(crate) fn show(
         options.extend(readers.map(|reader| format!("--read-with \"{reader}\"")));
         options.extend(saved.ignore_stderr.then(|| "--ignore-stderr".to_owned()));
         if !options.is_empty() {
-            if let Some(first) = report.proposals.first() {
-                let ids: Vec<&str> = report
-                    .proposals
+            let (accepted, waiting): (Vec<_>, Vec<_>) = report
+                .proposals
+                .iter()
+                .partition(|entry| entry.accepted_by.is_some());
+            if waiting.is_empty() && accepted.is_empty() {
+                writeln!(out, "Kept for ata diff: {}.", options.join(", "))?;
+            } else if accepted.is_empty() {
+                let ids: Vec<&str> = waiting
                     .iter()
                     .map(|entry| entry.proposal.as_str())
                     .collect();
@@ -238,14 +243,43 @@ pub(crate) fn show(
                 };
                 writeln!(
                     out,
-                    "Kept for ata diff: {}. The final check still counts these bytes until you accept {noun} {} (ata show proposal {} && ata decide {} --approve).",
+                    "Kept for ata diff: {}. The final check still counts these bytes until you accept {noun} {} with ata decide.",
                     options.join(", "),
                     ids.join(", "),
-                    first.proposal,
-                    first.proposal,
                 )?;
+                for entry in &waiting {
+                    if let Some(rejected) = &entry.rejected_before {
+                        writeln!(
+                            out,
+                            "  proposal {} waits because you rejected {rejected} in this unit",
+                            entry.proposal
+                        )?;
+                    }
+                }
             } else {
                 writeln!(out, "Kept for ata diff: {}.", options.join(", "))?;
+                for entry in &accepted {
+                    let mode = mode_name(entry.accepted_by.expect("accepted entry has a mode"));
+                    writeln!(
+                        out,
+                        "  proposal {} took effect at once under decision mode {mode}, without the user",
+                        entry.proposal
+                    )?;
+                }
+                for entry in &waiting {
+                    write!(
+                        out,
+                        "  proposal {} ({}) waits for ata decide; the final check still counts these bytes until you accept it",
+                        entry.proposal, entry.unit
+                    )?;
+                    if let Some(rejected) = &entry.rejected_before {
+                        write!(
+                            out,
+                            " (it waits because you rejected {rejected} in this unit)"
+                        )?;
+                    }
+                    writeln!(out)?;
+                }
             }
         }
     }
@@ -275,6 +309,26 @@ fn show_recording(out: &mut impl Write, report: &StartReport, seal_count: usize)
             Some(added) => writeln!(out, "Recorded {added} inputs for {}", entry.unit)?,
             None => writeln!(out, "Recorded {}", entry.unit)?,
         }
+        if let Some(proposal) = &entry.proposal
+            && let Some(mode) = report
+                .status
+                .units
+                .iter()
+                .find(|unit| unit.unit == entry.unit)
+                .and_then(|unit| {
+                    unit.decisions
+                        .accepted
+                        .iter()
+                        .find(|accepted| accepted.proposal == *proposal)
+                })
+                .and_then(|accepted| accepted.accepted_by.mode())
+        {
+            writeln!(
+                out,
+                "  proposal {proposal} took effect under decision mode {}, without the user",
+                mode_name(mode)
+            )?;
+        }
     }
     for unit in &response.unchanged {
         writeln!(out, "Nothing new for {unit}")?;
@@ -292,6 +346,12 @@ fn show_recording(out: &mut impl Write, report: &StartReport, seal_count: usize)
             "Not recorded for {}: {}. Proposal {} waits for a decision.",
             entry.unit, entry.reason, entry.proposal
         )?;
+        if let Some(rejected) = &entry.rejected_before {
+            writeln!(
+                out,
+                "  it waits because you rejected {rejected} in this unit"
+            )?;
+        }
     }
     for (unit, result) in &report.run.seals {
         match result {
@@ -306,7 +366,19 @@ fn show_recording(out: &mut impl Write, report: &StartReport, seal_count: usize)
             UnitStatus::Verified => "the final check passed",
             UnitStatus::NotSupported => "not part of this migration",
         };
-        writeln!(out, "  {}: {state}", entry.unit)?;
+        write!(out, "  {}: {state}", entry.unit)?;
+        if entry.status == UnitStatus::Verified
+            && entry
+                .decisions
+                .accepted
+                .iter()
+                .any(|accepted| accepted.accepted_by.mode().is_some())
+        {
+            let full = response::verdict(true, &entry.decisions, false);
+            let note = full.strip_prefix("Passed. ").unwrap_or(&full);
+            write!(out, " — {note}")?;
+        }
+        writeln!(out)?;
     }
     Ok(())
 }

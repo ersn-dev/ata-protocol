@@ -1112,9 +1112,8 @@ impl Runtime {
             let id = &first.proposal;
             let proposal = id.clone();
             let reviewed = self.kernel.proposal(ProposalRequest { proposal })?;
-            let decide = format!(
-                "ata show proposal {id} && ata decide {id} --approve, then ata start --again"
-            );
+            let decide =
+                format!("decide proposal {id} with ata decide, then run ata start --again");
             // After a recovery there is no recording to go back to.
             return Ok(if reviewed.proposal.replaces == Some(None) {
                 decide
@@ -1123,6 +1122,14 @@ impl Runtime {
                     "restore the original and run ata start; or, if the change is wanted, {decide}"
                 )
             });
+        }
+        if units.iter().any(|entry| {
+            entry
+                .reasons
+                .iter()
+                .any(|reason| reason.contains("which nobody has decided"))
+        }) {
+            return Ok("ata decide".into());
         }
         let missing = |entry: &&StatusEntry| entry.status == UnitStatus::Discovered;
         if let Some(entry) = units.iter().find(missing) {
@@ -1160,24 +1167,33 @@ impl Runtime {
     }
 }
 
-/// Combine proposals synced before and after recording so an `opened: true` from before
-/// recording stays `true` when the post-recording check finds the same proposal still covers all
-/// paths.
+/// Combine proposals synced before and after recording:
+/// - Proposals accepted under a decision mode before recording already took effect and stay in
+///   the report even when the post-recording check finds them covered by the active contract.
+/// - An `opened: true` on a still-waiting proposal from before recording stays `true` when the
+///   post-recording check finds the same proposal still covers all paths.
 fn merge_proposals(before: Vec<OptionProposal>, after: Vec<OptionProposal>) -> Vec<OptionProposal> {
-    let opened_before: BTreeSet<(String, String)> = before
-        .into_iter()
-        .filter(|entry| entry.opened)
-        .map(|entry| (entry.unit, entry.proposal))
-        .collect();
-    after
-        .into_iter()
-        .map(|mut entry| {
-            if opened_before.contains(&(entry.unit.clone(), entry.proposal.clone())) {
-                entry.opened = true;
-            }
-            entry
-        })
-        .collect()
+    let mut merged = Vec::new();
+    let mut opened_before = BTreeSet::new();
+    for entry in before {
+        if entry.accepted_by.is_some() {
+            merged.push(entry);
+        } else if entry.opened {
+            opened_before.insert((entry.unit, entry.proposal));
+        }
+    }
+    for mut entry in after {
+        if opened_before.contains(&(entry.unit.clone(), entry.proposal.clone())) {
+            entry.opened = true;
+        }
+        if !merged
+            .iter()
+            .any(|kept| kept.unit == entry.unit && kept.proposal == entry.proposal)
+        {
+            merged.push(entry);
+        }
+    }
+    merged
 }
 
 /// Add [`AGENTS_LINE`] as the last line of `AGENTS.md` unless it is there. A failure is part of

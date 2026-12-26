@@ -11,7 +11,8 @@ use std::{
 use ata_runtime::RuntimeConfig;
 use ata_testkit::{INC_PROGRAM, install_test_tool};
 use ata_types::{
-    api::{DecideRequest, ProposalRequest},
+    api::{DecideRequest, ProposalRequest, SetModeRequest},
+    decisions::DecisionMode,
     json::{
         parse_strict,
         serde_json::{Value, json},
@@ -141,6 +142,15 @@ impl Project {
                 approve,
             })
             .unwrap();
+    }
+
+    pub(super) fn set_mode(&self, mode: DecisionMode) {
+        let config = RuntimeConfig {
+            authority_dir: Some(self.config.path().join("authority")),
+            ..RuntimeConfig::default()
+        };
+        let mut runtime = ata_runtime::open(self.folder.path().into(), config).unwrap();
+        runtime.api().set_mode(SetModeRequest { mode }).unwrap();
     }
 }
 
@@ -1193,4 +1203,213 @@ fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
     );
     let msg = refused_manifest["message"].as_str().unwrap();
     assert!(msg.contains("ata snapshot"), "{msg}");
+}
+
+#[test]
+fn ignore_file_and_diff_proposals_follow_auto_mode_and_wait_after_rejection() {
+    // 1. Under `auto` mode with no prior rejection, `ata start --ignore-file` takes effect at once.
+    let project = Project::new();
+    fs::create_dir(project.path("logs")).unwrap();
+    let base_old = project.read("src/old.py");
+    let changing_old = format!(
+        "import os, time\nos.makedirs('logs', exist_ok=True)\nopen('logs/first.log', 'w').write('a')\nopen('changing.log', 'w').write('1')\n{base_old}"
+    );
+    let changing_new = format!(
+        "from pathlib import Path\nPath('logs').mkdir(exist_ok=True)\nPath('logs/first.log').write_text('a')\nPath('changing.log').write_text('2')\n{RIGHT}"
+    );
+    project.write("src/old.py", &changing_old);
+    project.write("port/new.py", &changing_new);
+    project.start(&["--no-seal"], 0);
+    project.set_mode(DecisionMode::Auto);
+
+    let auto_start = project.ata(
+        &[
+            "start",
+            "--ignore-file",
+            "changing.log",
+            "--ignore-file",
+            "logs",
+        ],
+        0,
+    );
+    let proposals = auto_start["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1, "{auto_start}");
+    assert_eq!(proposals[0]["proposal"], "p-1", "{auto_start}");
+    assert_eq!(proposals[0]["opened"], true, "{auto_start}");
+    assert_eq!(proposals[0]["accepted_by"], "auto", "{auto_start}");
+    assert!(
+        proposals[0].get("rejected_before").is_none(),
+        "{auto_start}"
+    );
+
+    // Human output for another option under `auto` honestly reports immediate acceptance.
+    let human_auto = project
+        .command(&["start", "--ignore-stderr"])
+        .output()
+        .unwrap();
+    assert!(human_auto.status.success());
+    let shown_auto = String::from_utf8(human_auto.stdout).unwrap();
+    assert!(
+        shown_auto.contains(
+            "proposal p-2 took effect at once under decision mode auto, without the user"
+        ),
+        "{shown_auto}"
+    );
+    assert!(!shown_auto.contains("still counts"), "{shown_auto}");
+
+    // Gate passes immediately because p-1 is already active under `auto`, and reports it.
+    let gate = project.ata(&["gate"], 0);
+    assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
+
+    // Repeating `ata start` opens no new proposal and does not hide mode acceptances on verified status.
+    let repeat_out = project.command(&["start"]).output().unwrap();
+    assert!(repeat_out.status.success());
+    let repeat_text = String::from_utf8(repeat_out.stdout).unwrap();
+    assert!(
+        repeat_text.contains("took effect without the user"),
+        "{repeat_text}"
+    );
+    let repeat_json = project.ata(&["start"], 0);
+    assert_eq!(repeat_json["proposals"], json!([]), "{repeat_json}");
+
+    // `ata diff` seeing a new path in saved `logs/` under `auto` accepts at once too.
+    project.write(
+        "port/new.py",
+        &format!("{changing_new}open('logs/second.log', 'w').write('b')\n"),
+    );
+    let diff = project.ata(&["diff", "--extra", "0"], 0);
+    let diff_props = diff["proposals"].as_array().unwrap();
+    assert_eq!(diff_props.len(), 1, "{diff}");
+    assert_eq!(diff_props[0]["accepted_by"], "auto", "{diff}");
+    let notes = diff["notes"].to_string();
+    assert!(
+        notes.contains("took effect at once under decision mode auto, without the user"),
+        "{notes}"
+    );
+    let gate_after_diff = project.ata(&["gate"], 0);
+    assert_eq!(
+        gate_after_diff["units"][0]["event"]["passed"], true,
+        "{gate_after_diff}"
+    );
+
+    // 2. After a user rejection on the unit, `auto` stops accepting and proposals wait with `rejected_before`.
+    let blocked = Project::new();
+    blocked.write("src/old.py", &changing_old);
+    blocked.write("port/new.py", &changing_new);
+    blocked.start(&["--ignore-stderr", "--no-seal"], 0);
+    blocked.decide("p-1", false);
+    blocked.set_mode(DecisionMode::Auto);
+
+    let after_reject = blocked.ata(&["start", "--ignore-file", "changing.log"], 0);
+    let props = after_reject["proposals"].as_array().unwrap();
+    assert_eq!(props.len(), 1, "{after_reject}");
+    assert_eq!(props[0]["proposal"], "p-2", "{after_reject}");
+    assert_eq!(props[0]["opened"], true, "{after_reject}");
+    assert!(props[0].get("accepted_by").is_none(), "{after_reject}");
+    assert_eq!(props[0]["rejected_before"], "p-1", "{after_reject}");
+
+    // Repeating `ata start` still reports the existing waiting proposal with `rejected_before`.
+    let repeat_blocked = blocked.ata(&["start"], 0);
+    assert_eq!(
+        repeat_blocked["proposals"][0]["proposal"], "p-2",
+        "{repeat_blocked}"
+    );
+    assert_eq!(
+        repeat_blocked["proposals"][0]["opened"], false,
+        "{repeat_blocked}"
+    );
+    assert_eq!(
+        repeat_blocked["proposals"][0]["rejected_before"], "p-1",
+        "{repeat_blocked}"
+    );
+    let repeat_human = blocked.command(&["start"]).output().unwrap();
+    assert!(repeat_human.status.success());
+    let shown_blocked = String::from_utf8(repeat_human.stdout).unwrap();
+    assert!(
+        shown_blocked
+            .contains("still counts these bytes until you accept proposal p-2 with ata decide"),
+        "{shown_blocked}"
+    );
+    assert!(
+        shown_blocked.contains("proposal p-2 waits because you rejected p-1 in this unit"),
+        "{shown_blocked}"
+    );
+
+    // Because p-2 waits, the gate still fails until the user explicitly approves it.
+    let failed_gate = blocked.ata(&["gate"], 1);
+    assert_eq!(
+        failed_gate["units"][0]["event"]["passed"], false,
+        "{failed_gate}"
+    );
+    blocked.decide("p-2", true);
+    let passed_gate = blocked.ata(&["gate"], 0);
+    assert_eq!(
+        passed_gate["units"][0]["event"]["passed"], true,
+        "{passed_gate}"
+    );
+}
+
+#[test]
+fn start_again_under_skip_mode_records_immediately_and_waits_after_rejection() {
+    let project = Project::new();
+    project.start(&["--no-seal"], 0);
+    project.set_mode(DecisionMode::Skip);
+
+    // Original changes: under `skip`, `ata start --again` accepts and publishes in one call.
+    project.write("data/rate.txt", "4");
+    let skip_human = project
+        .command(&["start", "--again", "--no-seal"])
+        .output()
+        .unwrap();
+    assert!(
+        skip_human.status.success(),
+        "{}",
+        String::from_utf8_lossy(&skip_human.stderr)
+    );
+    let shown = String::from_utf8(skip_human.stdout).unwrap();
+    assert!(shown.contains("Recorded main"), "{shown}");
+    assert!(
+        shown.contains("proposal p-1 took effect under decision mode skip, without the user"),
+        "{shown}"
+    );
+
+    // A second change in JSON mode exposes `proposal` on the recorded entry and empty `pending`.
+    project.write("data/rate.txt", "5");
+    let skip_json = project.ata(&["start", "--again", "--no-seal"], 0);
+    assert_eq!(skip_json["recording"]["pending"], json!([]), "{skip_json}");
+    assert_eq!(
+        skip_json["recording"]["recorded"][0]["proposal"], "p-2",
+        "{skip_json}"
+    );
+
+    // After a user rejection on the unit, even `skip` stages a waiting proposal with `rejected_before`.
+    project.set_mode(DecisionMode::Ask);
+    project.ata(&["start", "--ignore-stderr"], 0);
+    project.decide("p-3", false);
+    project.set_mode(DecisionMode::Skip);
+
+    project.write("data/rate.txt", "6");
+    let pending_json = project.ata(&["start", "--again", "--no-seal"], 2);
+    assert_eq!(
+        pending_json["recording"]["pending"][0]["proposal"], "p-4",
+        "{pending_json}"
+    );
+    assert_eq!(
+        pending_json["recording"]["pending"][0]["rejected_before"], "p-3",
+        "{pending_json}"
+    );
+    let pending_human = project
+        .command(&["start", "--again", "--no-seal"])
+        .output()
+        .unwrap();
+    assert_eq!(pending_human.status.code(), Some(2));
+    let shown_pending = String::from_utf8(pending_human.stdout).unwrap();
+    assert!(
+        shown_pending.contains("Proposal p-4 waits for a decision."),
+        "{shown_pending}"
+    );
+    assert!(
+        shown_pending.contains("it waits because you rejected p-3 in this unit"),
+        "{shown_pending}"
+    );
 }

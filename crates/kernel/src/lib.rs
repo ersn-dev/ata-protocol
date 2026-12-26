@@ -161,6 +161,12 @@ impl Kernel {
         Ok(contracts)
     }
 
+    /// Proposal id of `unit` that the user rejected last, if any.
+    pub fn last_rejected_proposal(&mut self, unit: &str) -> Result<Option<String>, ApiError> {
+        let ctx = self.open()?;
+        Ok(ctx.ledger.last_rejected(unit).map(str::to_owned))
+    }
+
     /// Declared source name for `unit` from the latest discovery, if known.
     pub fn unit_source(&mut self, unit: &str) -> Result<Option<String>, ApiError> {
         let ctx = self.open()?;
