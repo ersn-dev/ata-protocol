@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ata_host::folder::slash_path;
+use ata_host::{Tool, folder::slash_path, store::FsStore};
 use ata_types::{
     api::{
         AddInputsRequest, AgentKernelApi, ApiError, ErrorCode, KernelApi, ProposalRequest,
@@ -37,7 +37,9 @@ use crate::{
     diff::{ProgramInput, check_reader, describe, inside, invalid},
     open::{open, project_root, resolve_manifest_path, store_for},
     proposals::{ExclusionOptions, OptionProposal},
-    side_error, tool_session,
+    side_error,
+    snapshot::active_snapshot_manifest,
+    tool_session,
     work::{Marks, SavedDiff},
     workspace::{private_directory, resolve},
 };
@@ -113,6 +115,8 @@ pub struct StartReport {
     pub session: Session,
     /// Whether this call set it up.
     pub created: bool,
+    /// Whether this call updated the generated manifest and replaced the tool snapshot.
+    pub setup_changed: bool,
     /// Whose files are whose; `None` for a manifest that ATA did not write.
     pub folders: Option<Folders>,
     /// What a given manifest sets by default, when this call set it up.
@@ -214,6 +218,7 @@ pub fn start(
     let options = Options::read(&root, &request)?;
     let inputs = Inputs::new(request.inputs)?;
     let created = session.is_none();
+    let mut setup_changed = false;
     let mut warnings = Vec::new();
     let mut trial_files = BTreeSet::new();
     let mut commands = None;
@@ -224,6 +229,9 @@ pub fn start(
     };
     let mut runtime = match (session, request.from) {
         (None, StartFrom::Saved) => {
+            return Err(nothing_set_up());
+        }
+        (None, _) if request.again => {
             return Err(nothing_set_up());
         }
         (None, StartFrom::Commands(given)) => {
@@ -238,6 +246,12 @@ pub fn start(
                 return Err(plain_inputs_refused());
             }
             Runtime::init(root.clone(), given, config)?
+        }
+        (Some(_), StartFrom::Commands(given)) if request.again => {
+            let (runtime, changed) = update_generated_setup(&root, &store, &given, config)?;
+            setup_changed = changed;
+            commands = Some(given);
+            runtime
         }
         (Some(session), from) => {
             match from {
@@ -262,7 +276,13 @@ pub fn start(
         readers: &explicit_readers,
         ignore_stderr: options.ignore_stderr,
     };
-    let mut saved = options.added_to(saved, commands.as_ref(), &inputs, is_generated)?;
+    let mut saved = options.added_to(
+        saved,
+        commands.as_ref(),
+        &inputs,
+        is_generated,
+        request.again && commands.is_some(),
+    )?;
 
     let (run, proposals) = if request.again {
         runtime.discover()?;
@@ -343,6 +363,7 @@ pub fn start(
     Ok(StartReport {
         session: runtime.session.clone(),
         created,
+        setup_changed,
         folders,
         defaults: defaults.transpose()?,
         run,
@@ -524,6 +545,139 @@ impl Drop for Written {
     }
 }
 
+/// Update the generated manifest and pinned tool snapshot for an existing migration when
+/// `ata start --again` is given updated commands, keeping both program folders fixed.
+fn update_generated_setup(
+    root: &Path,
+    store: &FsStore,
+    commands: &Commands,
+    config: RuntimeConfig,
+) -> Result<(Runtime, bool), ApiError> {
+    let runtime = open(root.to_owned(), config.clone())?;
+    if !runtime.is_generated() {
+        return Err(invalid(
+            "changing the setup with ata start --again is only for a migration set up with --old and --new; for an existing manifest, edit it and run ata snapshot",
+        ));
+    }
+    if !runtime.session.is_snapshotted() {
+        return Err(invalid(
+            "this session was initialized with --no-snapshot; edit the manifest directly instead",
+        ));
+    }
+    let plan = Plan::new(root, commands)?;
+    if let Some(name) = plan
+        .pass_env
+        .iter()
+        .find(|name| env::var_os(name).is_none())
+    {
+        return Err(invalid(format!(
+            "--pass-env {name}: this variable is not set here, so the old program would run without it; set it and run the same command again"
+        )));
+    }
+    let pinned_old = match runtime.tool.original_file_paths().as_slice() {
+        [(_, path)] => slash_path(path),
+        _ => {
+            return Err(invalid(
+                "changing the setup with ata start --again is only for a migration set up with --old and --new; for an existing manifest, edit it and run ata snapshot",
+            ));
+        }
+    };
+    let pinned_new = manifest::project_path(root, Path::new(&runtime.session.workspace))
+        .unwrap_or_else(|| runtime.session.workspace.clone());
+    if plan.old != pinned_old {
+        return Err(invalid(format!(
+            "the old program folder stays fixed in an existing migration (it is {pinned_old}, not {}); to use another folder, start a new migration in another project folder",
+            plan.old
+        )));
+    }
+    if plan.new != pinned_new {
+        return Err(invalid(format!(
+            "the new program folder stays fixed in an existing migration (it is {pinned_new}, not {}); to use another folder, start a new migration in another project folder",
+            plan.new
+        )));
+    }
+    let pinned = active_snapshot_manifest(store)?;
+    if pinned.as_ref() == Some(&plan.manifest) {
+        return Ok((runtime, false));
+    }
+
+    let mut text = serde_json::to_string_pretty(&plan.manifest).expect("a manifest is JSON");
+    text.push('\n');
+    let draft = Draft(private_directory(&env::temp_dir(), "ata-start-")?);
+    Written::write(&draft.0, &[(MANIFEST, text.as_str()), (POOL, "")])?.keep();
+    let draft_tool = Tool::load_manifest(draft.0.join(MANIFEST), Some(&runtime.session.target))
+        .map_err(|err| side_error(MANIFEST, Some(&runtime.session.target), err))?;
+    draft_tool
+        .check_project_files(root, &runtime.workspace)
+        .map_err(|err| invalid(err.message))?;
+    drop(draft);
+
+    let failed = |path: &Path, err: io::Error| invalid(format!("{}: {err}", path.display()));
+    let folder_path = root.join(FOLDER);
+    let manifest_path = root.join(MANIFEST);
+    let folder_meta =
+        fs::symlink_metadata(&folder_path).map_err(|err| failed(&folder_path, err))?;
+    if !folder_meta.file_type().is_dir() {
+        return Err(invalid(format!(
+            "{FOLDER} is not an ordinary folder, and ATA keeps the manifest there"
+        )));
+    }
+    let manifest_meta =
+        fs::symlink_metadata(&manifest_path).map_err(|err| failed(&manifest_path, err))?;
+    if !manifest_meta.file_type().is_file() {
+        return Err(invalid(format!(
+            "{MANIFEST} is not an ordinary file; refusing to overwrite it"
+        )));
+    }
+    let original_bytes = fs::read(&manifest_path).map_err(|err| failed(&manifest_path, err))?;
+    atomic_replace(&manifest_path, text.as_bytes())?;
+    drop(runtime);
+    if let Err(err) = Runtime::replace_snapshot(root.to_owned(), config.clone()) {
+        let _ = atomic_replace(&manifest_path, &original_bytes);
+        return Err(err);
+    }
+    let runtime = open(root.to_owned(), config)?;
+    Ok((runtime, true))
+}
+
+/// Atomically replace `path` with `bytes` via a sibling temporary file in the same directory.
+fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
+    let failed = |target: &Path, err: io::Error| ApiError {
+        code: ErrorCode::StorageFailure,
+        message: format!("{}: {err}", target.display()),
+    };
+    let parent = path.parent().expect("manifest path has a parent directory");
+    let pid = std::process::id();
+    let mut created = None;
+    for attempt in 0..64u32 {
+        let candidate = parent.join(format!(".ata-tool.json.tmp-{pid}-{attempt}"));
+        match fs::File::create_new(&candidate) {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(failed(&candidate, err)),
+        }
+    }
+    let Some((tmp_path, mut file)) = created else {
+        return Err(ApiError {
+            code: ErrorCode::StorageFailure,
+            message: format!("{}: could not allocate temporary file", parent.display()),
+        });
+    };
+    if let Err(err) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(failed(&tmp_path, err));
+    }
+    drop(file);
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(failed(path, err));
+    }
+    Ok(())
+}
+
 /// Refuse commands other than those that the session was set up with.
 fn require_same_commands(
     root: &Path,
@@ -583,8 +737,13 @@ fn require_same_tool(root: &Path, session: &Session, given: &InitOptions) -> Res
 }
 
 fn other_migration(what: &str, session: &Session) -> ApiError {
+    let change = if session.manifest.as_deref() == Some(MANIFEST) {
+        " To change the setup of this migration (keeping the same folders), pass --again."
+    } else {
+        ""
+    };
     invalid(format!(
-        "this folder already has a migration, from {} into {}, and {what} not the same there. To go on with it, run ata start without naming the programs. One folder holds one migration; for another one, use another folder",
+        "this folder already has a migration, from {} into {}, and {what} not the same there. To go on with it, run ata start without naming the programs.{change} One folder holds one migration; for another one, use another folder",
         session.tool_reference(),
         session.workspace
     ))
@@ -632,12 +791,19 @@ impl Options {
         commands: Option<&Commands>,
         inputs: &Inputs,
         is_generated: bool,
+        update_commands: bool,
     ) -> Result<Option<SavedDiff>, ApiError> {
         let adds = self.ignore_stderr
             || !(self.ignore_files.is_empty()
                 && self.readers.is_empty()
                 && inputs.marks.is_empty());
         let mut saved = match (saved, commands) {
+            (Some(mut saved), Some(commands)) if update_commands => {
+                saved.old.clone_from(&commands.old);
+                saved.new.clone_from(&commands.new);
+                saved.timeout_seconds = commands.timeout_seconds.into();
+                saved
+            }
             (Some(saved), _) => saved,
             (None, Some(commands)) => SavedDiff {
                 old: commands.old.clone(),

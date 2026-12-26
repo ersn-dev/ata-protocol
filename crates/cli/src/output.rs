@@ -876,10 +876,16 @@ pub(crate) fn write_confidence(
             if let Some(mode) = components.mode {
                 writeln!(out, "  mode: {}", mode.as_str())?;
             }
-            if let Some(tool) = &components.tool
-                && !tool.snapshotted
-            {
-                writeln!(out, "  tool: unpinned")?;
+            if let Some(tool) = &components.tool {
+                if !tool.snapshotted {
+                    writeln!(out, "  tool: unpinned")?;
+                } else if tool.snapshot_replaced {
+                    writeln!(
+                        out,
+                        "  tool: snapshot replaced {} time(s)",
+                        tool.replacement_count
+                    )?;
+                }
             }
             if let Some(defaults) = components.defaults {
                 writeln!(

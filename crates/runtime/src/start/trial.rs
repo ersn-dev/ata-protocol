@@ -1,5 +1,5 @@
-//! One run of the old program before anything is set up. A manifest cannot be changed later
-//! without a decision, so a forgotten file or variable has to be noticed here.
+//! One run of the old program before anything is set up. Catching a forgotten file or variable
+//! here saves a round trip through `ata start --again` and a re-record decision later.
 
 use std::{
     collections::BTreeSet,
@@ -109,7 +109,7 @@ pub(super) fn run(
     }
     Ok((
         vec![format!(
-            "The old program failed on {failed} of {} inputs, and its error names {named}, which exists here but which the program does not get.{error} If that is why it failed, set the migration up in a fresh copy of the project folder with {options}; it cannot be added here without a decision.",
+            "The old program failed on {failed} of {} inputs, and its error names {named}, which exists here but which the program does not get.{error} If that is why it failed, run ata start --again with {options} (and the commands); replacing recorded results still asks for a decision.",
             inputs.scenarios.len()
         )],
         observed_files,

@@ -178,6 +178,8 @@ pub(super) struct Ledger {
     initial_snapshot: Option<String>,
     /// Active trusted tool snapshot digest, if snapshotted.
     current_snapshot: Option<String>,
+    /// Sequence number of the latest tool snapshot event, if snapshotted.
+    current_snapshot_seq: Option<u64>,
     /// Total chained snapshot replacements since `init`.
     snapshot_replacements: u64,
     /// Trusted revealed batches per unit in log order.
@@ -203,6 +205,7 @@ impl Ledger {
             gate_roots: BTreeMap::new(),
             initial_snapshot: None,
             current_snapshot: None,
+            current_snapshot_seq: None,
             snapshot_replacements: 0,
             revealed: BTreeMap::new(),
             reproduce: BTreeMap::new(),
@@ -420,9 +423,11 @@ impl Ledger {
                     (None, None) => {
                         ledger.initial_snapshot = Some(snapshot.snapshot_digest.clone());
                         ledger.current_snapshot = Some(snapshot.snapshot_digest.clone());
+                        ledger.current_snapshot_seq = Some(line.seq);
                     }
                     (Some(current), Some(replaces)) if current == replaces => {
                         ledger.current_snapshot = Some(snapshot.snapshot_digest.clone());
+                        ledger.current_snapshot_seq = Some(line.seq);
                         ledger.snapshot_replacements += 1;
                     }
                     _ if trusted => {
@@ -494,6 +499,10 @@ impl Ledger {
 
     pub(super) fn current_snapshot(&self) -> Option<&str> {
         self.current_snapshot.as_deref()
+    }
+
+    pub(super) fn current_snapshot_seq(&self) -> Option<u64> {
+        self.current_snapshot_seq
     }
 
     pub(super) fn snapshot_replacements(&self) -> u64 {

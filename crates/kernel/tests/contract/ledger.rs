@@ -248,6 +248,8 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
             replacement_count: 0,
         }
     );
+    let status_before = kernel.status(StatusRequest { unit: None }).unwrap();
+    assert_eq!(status_before.units[0].status, UnitStatus::Verified);
 
     // Replace snapshot via local user channel.
     let snap2_text = r#"{"files":[],"manifest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","schema":"urn:ata-protocol:schema:tool-snapshot:0"}"#;
@@ -264,10 +266,41 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
     assert_eq!(replaced.replaces, snap1_digest);
     assert_eq!(replaced.replacement_count, 1);
 
+    // Replacing the snapshot makes the earlier passing gate stale immediately.
+    let status_stale = kernel.status(StatusRequest { unit: None }).unwrap();
+    assert_eq!(status_stale.units[0].status, UnitStatus::Recorded);
+    assert!(
+        status_stale.units[0]
+            .reasons
+            .iter()
+            .any(|r| r.contains("tool snapshot changed since gate")),
+        "{:?}",
+        status_stale.units[0].reasons
+    );
+    let conf_stale = kernel
+        .confidence(ata_types::confidence::ConfidenceRequest { unit: None })
+        .unwrap();
+    assert_eq!(
+        conf_stale.units[0].level,
+        ata_types::confidence::ConfidenceLevel::None
+    );
+    let stale_components = conf_stale.units[0].components.as_ref().unwrap();
+    assert!(stale_components.stale);
+    assert!(
+        stale_components
+            .stale_reasons
+            .iter()
+            .any(|r| r.contains("tool snapshot changed since gate")),
+        "{:?}",
+        stale_components.stale_reasons
+    );
+
     let gate2 = kernel.gate(request()).unwrap();
     assert_eq!(gate2.tool.snapshot_digest, Some(snap2_digest.clone()));
     assert!(gate2.tool.snapshot_replaced);
     assert_eq!(gate2.tool.replacement_count, 1);
+    let status_after = kernel.status(StatusRequest { unit: None }).unwrap();
+    assert_eq!(status_after.units[0].status, UnitStatus::Verified);
 
     // Agent channel must NEVER be allowed to replace snapshots.
     kernel.restrict_to_agent();

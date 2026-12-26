@@ -809,6 +809,13 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             writeln!(out, "  Unauthenticated decision for {proposal:?}")?;
                         }
                     }
+                    if response.tool.snapshot_replaced {
+                        writeln!(
+                            out,
+                            "Tool snapshot replaced {} time(s)",
+                            response.tool.replacement_count
+                        )?;
+                    }
                     if let Some(hint) = status_next_hint(&response.units) {
                         writeln!(out, "Next: {hint}")?;
                     }

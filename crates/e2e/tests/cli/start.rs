@@ -785,3 +785,412 @@ fn repeated_start_with_only_diff_options_saves_and_opens_proposal() {
     assert_eq!(second["diff"]["ignore_stderr"], true);
     assert_eq!(second["diff"]["ignore_files"], json!(["debug.log"]));
 }
+
+#[test]
+fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gate() {
+    let project = Project::new();
+    project.start(&["--ignore-file", "debug.log", "--no-seal"], 0);
+    // Approve the --ignore-file proposal so gate passes cleanly.
+    project.decide("p-1", true);
+    let gate1 = project.ata(&["gate"], 0);
+    assert_eq!(gate1["units"][0]["event"]["passed"], true, "{gate1}");
+    assert_eq!(gate1["units"][0]["tool"]["replacement_count"], 0);
+    assert_eq!(project.status(), "verified");
+
+    // Add a second entry point in the same new folder and a build script.
+    project.write("port/alt.py", RIGHT);
+    project.write(
+        "port/build.py",
+        "import shutil\nshutil.copy('alt.py', 'built.py')\n",
+    );
+    let saved_before = parse_strict(&project.read(".ata/work/diff.json")).unwrap();
+
+    // Update --new and --build via `ata start --again`.
+    let updated = project.ata(
+        &[
+            "start",
+            "--again",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/built.py",
+            "--build",
+            "python3 build.py",
+            "--shared",
+            "data",
+            "--no-seal",
+        ],
+        0,
+    );
+    assert_eq!(updated["setup_changed"], true, "{updated}");
+    assert_eq!(updated["setup_changes"], 1, "{updated}");
+    assert_eq!(updated["recording"]["pending"], json!([]), "{updated}");
+    assert_eq!(
+        updated["recording"]["unchanged"],
+        json!(["main"]),
+        "{updated}"
+    );
+    assert_eq!(updated["diff"]["new"], "python3 port/built.py");
+    assert_eq!(updated["diff"]["ignore_files"], json!(["debug.log"]));
+
+    // Saved diff preserves marks and options while updating commands.
+    let saved_after = parse_strict(&project.read(".ata/work/diff.json")).unwrap();
+    assert_eq!(saved_after["new"], "python3 port/built.py");
+    assert_eq!(saved_after["ignore_files"], saved_before["ignore_files"]);
+    assert_eq!(saved_after["marks"], saved_before["marks"]);
+
+    // Earlier passing gate is now stale.
+    let status = project.ata(&["status"], 0);
+    assert_eq!(status["units"][0]["status"], "recorded", "{status}");
+    assert_eq!(status["tool"]["snapshot_replaced"], true, "{status}");
+    assert_eq!(status["tool"]["replacement_count"], 1, "{status}");
+    let reasons = status["units"][0]["reasons"].to_string();
+    assert!(
+        reasons.contains("tool snapshot changed since gate"),
+        "{status}"
+    );
+
+    let conf_stale = project.ata(&["confidence"], 0);
+    assert_eq!(conf_stale["units"][0]["level"], "none", "{conf_stale}");
+    assert_eq!(conf_stale["units"][0]["components"]["stale"], true);
+
+    // `ata diff` uses the new command and build immediately.
+    let diff = project.ata(&["diff", "--extra", "0"], 0);
+    assert_eq!(diff["same"], 3, "{diff}");
+
+    // Next gate passes and reports replacement_count: 1 in JSON and human output.
+    let gate2 = project.ata(&["gate"], 0);
+    assert_eq!(gate2["units"][0]["event"]["passed"], true, "{gate2}");
+    assert_eq!(gate2["units"][0]["tool"]["snapshot_replaced"], true);
+    assert_eq!(gate2["units"][0]["tool"]["replacement_count"], 1);
+
+    let gate_human =
+        String::from_utf8(project.command(&["gate"]).output().unwrap().stdout).unwrap();
+    assert!(gate_human.contains("replaced 1 time"), "{gate_human}");
+
+    let conf_human =
+        String::from_utf8(project.command(&["confidence"]).output().unwrap().stdout).unwrap();
+    assert!(conf_human.contains("replaced 1 time"), "{conf_human}");
+
+    let status_human =
+        String::from_utf8(project.command(&["status"]).output().unwrap().stdout).unwrap();
+    assert!(status_human.contains("replaced 1 time"), "{status_human}");
+
+    // Repeating `ata start --again` with the EXACT same commands does NOT increment replacement_count.
+    let repeat = project.ata(
+        &[
+            "start",
+            "--again",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/built.py",
+            "--build",
+            "python3 build.py",
+            "--shared",
+            "data",
+            "--no-seal",
+        ],
+        0,
+    );
+    assert_eq!(repeat["setup_changed"], false, "{repeat}");
+    assert_eq!(repeat["setup_changes"], 1, "{repeat}");
+    let status_repeat = project.ata(&["status"], 0);
+    assert_eq!(status_repeat["units"][0]["status"], "verified");
+    assert_eq!(status_repeat["tool"]["replacement_count"], 1);
+}
+
+#[test]
+fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_changes() {
+    let project = Project::new();
+    project.write("extra/bonus.txt", "1");
+    project.write("more/extra.txt", "2");
+    project.start(&["--no-seal"], 0);
+
+    // Adding a shared folder changes original_revision and stages a re-record proposal.
+    let changed1 = project.ata(
+        &[
+            "start",
+            "--again",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/new.py",
+            "--shared",
+            "data",
+            "--shared",
+            "extra",
+            "--no-seal",
+        ],
+        2,
+    );
+    assert_eq!(changed1["setup_changed"], true, "{changed1}");
+    assert_eq!(changed1["setup_changes"], 1, "{changed1}");
+    assert_eq!(
+        changed1["folders"]["shared"],
+        json!(["data", "extra"]),
+        "{changed1}"
+    );
+    let p1 = changed1["recording"]["pending"][0]["proposal"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Approve and publish with `ata start --again`.
+    project.decide(&p1, true);
+    let published1 = project.ata(&["start", "--again", "--no-seal"], 0);
+    assert_eq!(published1["setup_changed"], false, "{published1}");
+    assert_eq!(published1["setup_changes"], 1, "{published1}");
+    assert_eq!(published1["recording"]["recorded"][0]["unit"], "main");
+    let gate1 = project.ata(&["gate"], 0);
+    assert_eq!(gate1["units"][0]["event"]["passed"], true, "{gate1}");
+    assert_eq!(gate1["units"][0]["tool"]["replacement_count"], 1);
+
+    // Changing --shared a second time increments replacement_count to 2.
+    let changed2 = project.ata(
+        &[
+            "start",
+            "--again",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/new.py",
+            "--shared",
+            "data",
+            "--shared",
+            "extra",
+            "--shared",
+            "more",
+            "--no-seal",
+        ],
+        2,
+    );
+    assert_eq!(changed2["setup_changed"], true, "{changed2}");
+    assert_eq!(changed2["setup_changes"], 2, "{changed2}");
+    let p2 = changed2["recording"]["pending"][0]["proposal"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    project.decide(&p2, true);
+    project.ata(&["start", "--again", "--no-seal"], 0);
+
+    let gate2 = project.ata(&["gate"], 0);
+    assert_eq!(gate2["units"][0]["event"]["passed"], true, "{gate2}");
+    assert_eq!(gate2["units"][0]["tool"]["replacement_count"], 2);
+    let conf2 = project.ata(&["confidence"], 0);
+    assert_eq!(
+        conf2["units"][0]["components"]["tool"]["replacement_count"],
+        2
+    );
+    let conf_human =
+        String::from_utf8(project.command(&["confidence"]).output().unwrap().stdout).unwrap();
+    assert!(conf_human.contains("2 time"), "{conf_human}");
+
+    // Changing --old, --pass-env, and --timeout-seconds via human output also updates setup and
+    // stages a re-record proposal.
+    let changed3_out = project
+        .command(&[
+            "start",
+            "--again",
+            "--old",
+            "python3 -u src/old.py",
+            "--new",
+            "python3 port/new.py",
+            "--shared",
+            "data",
+            "--shared",
+            "extra",
+            "--shared",
+            "more",
+            "--pass-env",
+            "MY_FLAG",
+            "--timeout-seconds",
+            "15",
+            "--no-seal",
+        ])
+        .env("MY_FLAG", "on")
+        .output()
+        .unwrap();
+    assert_eq!(changed3_out.status.code(), Some(2));
+    let changed3_text = String::from_utf8(changed3_out.stdout).unwrap();
+    assert!(
+        changed3_text.contains("Updated the setup") && changed3_text.contains("3 time(s)"),
+        "{changed3_text}"
+    );
+    let saved_diff = parse_strict(&project.read(".ata/work/diff.json")).unwrap();
+    assert_eq!(saved_diff["old"], "python3 -u src/old.py");
+    assert_eq!(saved_diff["timeout_seconds"], 15);
+    project.decide("p-3", true);
+    let published3 = json_of(
+        project
+            .command(&["start", "--again", "--no-seal"])
+            .env("MY_FLAG", "on")
+            .arg("--json"),
+        0,
+    );
+    assert_eq!(published3["setup_changed"], false, "{published3}");
+    assert_eq!(published3["setup_changes"], 3, "{published3}");
+    let gate3 = json_of(
+        project
+            .command(&["gate"])
+            .env("MY_FLAG", "on")
+            .arg("--json"),
+        0,
+    );
+    assert_eq!(gate3["units"][0]["event"]["passed"], true, "{gate3}");
+    assert_eq!(gate3["units"][0]["tool"]["replacement_count"], 3);
+}
+
+#[test]
+fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
+    let project = Project::new();
+    project.write("other_old/old.py", OLD);
+    project.write("other_new/new.py", RIGHT);
+    project.start(&["--no-seal"], 0);
+
+    let manifest_before = project.read("ata/ata-tool.json");
+    let diff_before = project.read(".ata/work/diff.json");
+
+    for (args, expected) in [
+        (
+            vec![
+                "start",
+                "--again",
+                "--old",
+                "python3 other_old/old.py",
+                "--new",
+                "python3 port/new.py",
+                "--shared",
+                "data",
+            ],
+            "old program folder stays fixed",
+        ),
+        (
+            vec![
+                "start",
+                "--again",
+                "--old",
+                "python3 src/old.py",
+                "--new",
+                "python3 other_new/new.py",
+                "--shared",
+                "data",
+            ],
+            "new program folder stays fixed",
+        ),
+        (
+            vec![
+                "start",
+                "--again",
+                "--old",
+                "python3 -m app",
+                "--new",
+                "python3 port/new.py",
+                "--old-dir",
+                "other_old",
+                "--shared",
+                "data",
+            ],
+            "old program folder stays fixed",
+        ),
+        (
+            vec![
+                "start",
+                "--again",
+                "--old",
+                "python3 src/old.py",
+                "--new",
+                "python3 -m app",
+                "--new-dir",
+                "other_new",
+                "--shared",
+                "data",
+            ],
+            "new program folder stays fixed",
+        ),
+    ] {
+        let err = project.ata(&args, 2);
+        let msg = err["message"].as_str().unwrap();
+        assert!(msg.contains(expected), "{args:?}: {msg}");
+    }
+    assert_eq!(project.read("ata/ata-tool.json"), manifest_before);
+    assert_eq!(project.read(".ata/work/diff.json"), diff_before);
+    assert!(project.ata(&["status"], 0).get("tool").is_none());
+
+    // Without `--again`, different commands are still refused and hint `--again`.
+    let without_again = project.ata(
+        &[
+            "start",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/new.py -u",
+            "--shared",
+            "data",
+        ],
+        2,
+    );
+    let msg = without_again["message"].as_str().unwrap();
+    assert!(msg.contains("--new is"), "{msg}");
+    assert!(msg.contains("--again"), "{msg}");
+
+    // Non-generated manifest (`--tool`) refuses `ata start --again --old ... --new ...`.
+    let tool_project = Project::new();
+    tool_project.write("src/subject.py", INC_PROGRAM);
+    let tools = tool_project.config.path().join("tools");
+    install_test_tool(tools.join("inc-fixture"), &[-1, 1], &["result"]);
+    let mut init_cmd = tool_project.command(&[
+        "start",
+        "--tool",
+        "inc-fixture",
+        "--workspace",
+        "migrated",
+        "--no-seal",
+    ]);
+    json_of(init_cmd.env("ATA_TOOL_PATH", &tools).arg("--json"), 0);
+
+    let mut refused_cmd = tool_project.command(&[
+        "start",
+        "--again",
+        "--old",
+        "python3 src/old.py",
+        "--new",
+        "python3 port/new.py",
+        "--shared",
+        "data",
+    ]);
+    let refused = json_of(refused_cmd.env("ATA_TOOL_PATH", &tools).arg("--json"), 2);
+    let msg = refused["message"].as_str().unwrap();
+    assert!(msg.contains("ata snapshot"), "{msg}");
+
+    // Non-generated manifest (`--manifest`) also refuses `ata start --again --old ... --new ...`.
+    let manifest_project = Project::new();
+    manifest_project.write("mine/ata-tool.json", &manifest_before);
+    manifest_project.write("mine/inputs.jsonl", "");
+    manifest_project.ata(
+        &[
+            "start",
+            "--manifest",
+            "mine/ata-tool.json",
+            "--workspace",
+            "port",
+            "--no-seal",
+        ],
+        2,
+    );
+    let refused_manifest = manifest_project.ata(
+        &[
+            "start",
+            "--again",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/new.py",
+            "--shared",
+            "data",
+        ],
+        2,
+    );
+    let msg = refused_manifest["message"].as_str().unwrap();
+    assert!(msg.contains("ata snapshot"), "{msg}");
+}

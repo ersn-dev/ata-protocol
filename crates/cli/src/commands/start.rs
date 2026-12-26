@@ -60,8 +60,9 @@ pub(crate) struct Start {
     /// `ata diff` does not count differences in stderr.
     #[arg(long)]
     ignore_stderr: bool,
-    /// Record the original again after it changed. Needs your decision before it counts.
-    #[arg(long, conflicts_with_all = ["old", "tool", "manifest", "inputs", "samples"])]
+    /// Record the original again after it changed, or (with --old and --new) update the setup of
+    /// a migration set up from two commands.
+    #[arg(long, conflicts_with_all = ["tool", "manifest", "inputs", "samples"])]
     again: bool,
     /// Record only this unit again.
     #[arg(long, value_name = "UNIT", requires = "again")]
@@ -179,12 +180,26 @@ pub(crate) fn show(
             "Set up. The manifest is {}; commit it with the folder it is in.",
             report.session.tool_reference()
         )?;
+    } else if report.setup_changed {
+        writeln!(
+            out,
+            "Updated the setup in {} (changed {} time(s) since start).",
+            report.session.tool_reference(),
+            report.status.tool.replacement_count
+        )?;
     } else {
         writeln!(
             out,
             "This folder has a migration, set up from {}.",
             report.session.tool_reference()
         )?;
+        if report.status.tool.snapshot_replaced {
+            writeln!(
+                out,
+                "  setup changed {} time(s) since start",
+                report.status.tool.replacement_count
+            )?;
+        }
     }
     if let Some(folders) = &report.folders {
         writeln!(out, "  old program: {}", folders.old)?;
