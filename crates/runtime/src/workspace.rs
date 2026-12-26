@@ -252,16 +252,26 @@ impl Runtime {
             });
         }
         let ignored_names = self.tool.ignored_names();
-        let built = copy_scan::build_fingerprints(&self.root, original_files, &ignored_names);
-        let Some((index, _object)) = built.map_err(storage_failure)? else {
-            return Ok(copy_scan::not_applicable_no_originals());
-        };
-        // The digest is published only when a trusted `reproduce` event stored this index.
-        let stored = self
+        // The digest is published only when a trusted `reproduce` event stored this index;
+        // without one, skip canonical JSON serialization and build the in-memory index directly.
+        let expected_digest = self
             .kernel
             .latest_reproduce(unit)?
-            .and_then(|event| event.fingerprints_digest)
-            .is_some_and(|digest| digest == index.digest());
+            .and_then(|event| event.fingerprints_digest);
+        let (index, stored) = if let Some(expected) = expected_digest {
+            let built = copy_scan::build_fingerprints(&self.root, original_files, &ignored_names);
+            let Some((index, _object)) = built.map_err(storage_failure)? else {
+                return Ok(copy_scan::not_applicable_no_originals());
+            };
+            let stored = index.digest() == expected;
+            (index, stored)
+        } else {
+            let built = copy_scan::build_index(&self.root, original_files, &ignored_names);
+            let Some(index) = built.map_err(storage_failure)? else {
+                return Ok(copy_scan::not_applicable_no_originals());
+            };
+            (index, false)
+        };
         let mut report = self.scan_with(unit, &index, &staged.workspace, &ignore, target)?;
         if !stored {
             report.fingerprints_digest = None;
@@ -332,9 +342,10 @@ impl Runtime {
         let artifacts = match target.prepare_once_for_gate(unit.to_owned()) {
             Ok(paths) => paths,
             Err(err) => {
+                let digest = index.digest();
                 return Ok(CopyScanReport {
                     status: CopyScanStatus::NotRun,
-                    fingerprints_digest: Some(index.digest().to_owned()),
+                    fingerprints_digest: (!digest.is_empty()).then(|| digest.to_owned()),
                     reason: Some(format!("target prepare failed: {}", err.message)),
                     matches: Vec::new(),
                     too_small_files: Vec::new(),
