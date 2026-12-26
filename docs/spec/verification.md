@@ -239,6 +239,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 | --- | --- |
 | `init`, `discover` | Enroll a checkout and start its session; record the units the tool reports. |
 | `files` | List the target files the tool reports for a unit; creates none. |
+| `agent_inputs` | List the recorded and revealed inputs of a unit that an agent may see: none of the hidden partition, no unspent sealed scenario, and nothing at all while hidden inputs are not drawn yet. Runs nothing. |
 | `seal` | Store fuzzed scenarios, with the original's observations, for later gates (Section 6). Through the local user channel only. |
 | `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. Recording a unit that already has a baseline publishes nothing, extends the baseline, or stages a `re-record` proposal ([State and Trust](state-and-trust.md) §5.1). |
 | `add_inputs` | Add the inputs in the request to one or more units: record only the new ones on the original and extend each baseline ([State and Trust](state-and-trust.md) §5.3). Needs no user decision and is available to every client. It refuses anything that is not an addition instead of staging a proposal. |
