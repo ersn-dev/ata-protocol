@@ -386,6 +386,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             timeout_seconds,
             extra,
             ignore_stderr,
+            ignore_file,
             jobs,
         } => {
             let inputs = commands::diff::read(samples, inputs)?;
@@ -398,6 +399,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 extra,
                 ignore_stderr,
                 jobs: jobs.map(usize::from),
+                ignore_files: ignore_file,
             })?;
             output.emit(|| response::diff(&report), || commands::diff::show(&report));
             return Ok(match report.verdict() {
