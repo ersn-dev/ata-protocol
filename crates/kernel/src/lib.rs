@@ -30,10 +30,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::{Comparator, CompareReport, ComparisonInForce, ComparisonSource, Status};
-use ata_types::contract::CompareSettings;
+use ata_types::contract::{CompareSettings, Contract};
 use ata_types::policy::GatePolicy;
 use ata_types::sides::{ComponentIdentity, DiscoveredUnit, OriginalSide, SideError, TargetSide};
-use ata_types::state::{Event, GateEvent, ReproduceEvent, Session, Store};
+use ata_types::state::{Action, Event, GateEvent, Proposal, ReproduceEvent, Session, Store};
 
 pub use agent::{agent_gate_response, sanitize_agent_error, sanitize_recording_error};
 use context::Context;
@@ -118,6 +118,47 @@ impl Kernel {
     pub fn active_policy(&mut self, unit: &str) -> Result<GatePolicy, ApiError> {
         let ctx = self.open()?;
         ctx.active_policy(unit)
+    }
+
+    /// Active approved contract for `unit` (or the implicit contract under tool defaults).
+    pub fn active_contract(&mut self, unit: &str) -> Result<Contract, ApiError> {
+        let ctx = self.open()?;
+        let discovered = ctx.unit(unit)?;
+        let (contract, _, _) = self.contract_in_force(&ctx, &discovered)?;
+        Ok(contract)
+    }
+
+    /// Current undecided `set-contract` proposals for `unit`, with their validated contracts.
+    pub fn pending_contract_proposals(
+        &mut self,
+        unit: &str,
+    ) -> Result<Vec<(Proposal, Contract)>, ApiError> {
+        let ctx = self.open()?;
+        let mut proposals = Vec::new();
+        for proposal in ctx.ledger.undecided() {
+            if proposal.unit == unit
+                && proposal.action == Action::SetContract
+                && let Some(contract) =
+                    context::readable(ctx.contract_object(ledger::staged_object(proposal)))?
+            {
+                proposals.push((proposal.clone(), contract));
+            }
+        }
+        Ok(proposals)
+    }
+
+    /// Contracts from trusted `set-contract` proposals for `unit` that the user rejected.
+    pub fn rejected_contract_proposals(&mut self, unit: &str) -> Result<Vec<Contract>, ApiError> {
+        let ctx = self.open()?;
+        let mut contracts = Vec::new();
+        for proposal in ctx.ledger.rejected_contracts(unit) {
+            if let Some(contract) =
+                context::readable(ctx.contract_object(ledger::staged_object(proposal)))?
+            {
+                contracts.push(contract);
+            }
+        }
+        Ok(contracts)
     }
 
     /// Declared source name for `unit` from the latest discovery, if known.
