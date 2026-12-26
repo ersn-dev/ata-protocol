@@ -5,6 +5,7 @@
 //! - `context`: agent context projection, tool contributions, and checker identities.
 //! - `scenarios`: tool scenarios per tool (`calc`, `textkit-go`, `textkit-pyo3`).
 //! - `seal`: which recordings seal, and agent answers to additions.
+//! - `workspace`: gate staging, copy scan and `init` with project files and folders.
 //!
 //! Here: the `AGENT_RULES` mirror in `docs/agents.md`, and the shared checkout paths, file copying
 //! and installed `textkit-pyo3` fixture.
@@ -13,6 +14,7 @@ mod behaviors;
 mod context;
 mod scenarios;
 mod seal;
+mod workspace;
 
 use std::{
     env, fs,

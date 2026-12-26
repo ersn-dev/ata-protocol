@@ -87,6 +87,12 @@ impl Runtime {
                 (None, Some(rel), handle)
             }
         };
+        tool_handle
+            .check_project_files(&root, &resolved)
+            .map_err(|err| ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: err.message,
+            })?;
         let target = tool_handle.target_name().to_owned();
         if let Some(source) = &options.source {
             if !tool_handle.has_source(source) {
@@ -179,6 +185,13 @@ impl Runtime {
         });
         }
         let live_tool = load_live_tool(&root, &session, &config)?;
+        let workspace = workspace::resolve(&root, &session.workspace, ErrorCode::InvalidStateFile)?;
+        live_tool
+            .check_project_files(&root, &workspace)
+            .map_err(|err| ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: err.message,
+            })?;
         if let Some(source) = &session.source {
             if !live_tool.has_source(source) {
                 return Err(ApiError {
