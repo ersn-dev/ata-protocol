@@ -264,6 +264,8 @@ ata init --tool go-anything --target go --workspace migrated
 # or, for an uninstalled project tool or to pin one source / run live files:
 # ata init --manifest tool/ata-tool.json --target go --source python [--no-snapshot] --workspace migrated
 ata record                    # baseline from the original (auto-discovers units if needed)
+# at any time, without approval:  ata add-inputs <UNIT> --inputs bodies.jsonl
+# to stop counting an input:      ata remove-inputs <UNIT> <SCENARIO_ID> --reason "…", then ata decide
 # connect your agent through ata-mcp: it writes each unit's target and runs the gate
 ata status
 ```
@@ -354,7 +356,7 @@ These results establish parts of the verification infrastructure. They do not ye
 - The runtime is not a sandbox, and the gate evidence says so (`execution_isolation: false`). Tools, drivers, checkers and the agent run as your OS user. A target-side driver or runner that reads recorded baselines from `.ata/objects` can return them as the target's observations and pass a wrong target; a runtime test demonstrates this with a dishonest driver ([STATUS.md](docs/STATUS.md)). Execution isolation is open work ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)).
 - By default (`ata init` without `--no-snapshot`), ATA snapshots the manifest and every bound file into `.ata/objects` and pins its digest in the signed log, so operations, drivers, and checkers run from the snapshot and edits to live tool files on disk do not affect the session unless the user runs `ata snapshot`. Under `--no-snapshot`, ATA runs live files directly: each unit's baseline binds its original side and a gate policy pins required checkers, while `prepare`, the target driver, and the rest of the target side are only recorded in the gate evidence (changing them does not fail the gate).
 - The agent cannot approve anything or update a snapshot through `ata-mcp`, but an agent with a shell as the same OS user is not stopped by ATA (`execution_isolation: false`, [#80](https://github.com/ersn-dev/ata-protocol/issues/80)). It can edit `.ata/` or read the local HMAC key and pinned head in the local authority directory (`~/.local/share/ata` by default), and it can run the `ata` CLI, which is the user's interface: `ata compare` there shows results for hidden scenarios that `ata-mcp` withholds, and `ata snapshot` updates the tool snapshot. `ata decide` and `ata recover` require an interactive terminal; that prevents accidental approval, not a determined one.
-- The first baseline of a unit is published without an approval step, and an agent can record it through `ata_record`. Only replacing a baseline, or a first record after `ata recover`, waits for `ata decide`. Record the original yourself before an agent starts.
+- The first baseline of a unit is published without an approval step, and an agent can record it through `ata_record`. Adding inputs needs no approval either. Only replacing recorded results, removing an input, or a first record after `ata recover` needs `ata decide`. Record the original yourself before an agent starts.
 - Hidden scenarios hide the kernel's results from the agent, not the scenarios themselves: recorded baselines and scenario inputs stay readable in the workspace until execution isolation ([#80](https://github.com/ersn-dev/ata-protocol/issues/80)) is in place.
 - Several parts of the accepted standard are not implemented yet (see the tables above and [STATUS.md](docs/STATUS.md)).
 
@@ -381,7 +383,7 @@ To let an MCP-capable agent drive a migration, register `ata-mcp` in its configu
 {"mcpServers": {"ata": {"command": "ata-mcp", "args": ["--project", "/path/to/project"]}}}
 ```
 
-The MCP server exposes discovery, recording, target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, confidence, and status. It runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
+The MCP server exposes discovery, recording, adding inputs (`ata_add_inputs`), removal proposals (`ata_propose_removal`), target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, confidence, and status. It runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs. It deliberately exposes no way to approve proposals: decisions stay with the user (`ata decide`).
 
 The full development checks also need Python, Go and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 
