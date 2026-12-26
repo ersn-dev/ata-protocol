@@ -303,7 +303,7 @@ Workflows and MCP clients deliver migration context as an agent-client-independe
 | `tool` | Name of the session's tool. |
 | `target` | Name of the session's target. |
 | `phase` | `"work"` or `"review"`. |
-| `status` | Derived unit status: `"discovered"`, `"recorded"`, or `"verified"`. |
+| `status` | Derived unit status: `"discovered"`, `"recorded"`, `"verified"`, or `"not-supported"`. |
 | `items` | Ordered array of findings. Each item has `id`, `source` (`"ata"` or `"tool:<name>"`), `severity` (`"error"`, `"warning"`, or `"info"`), `category` (`<source>/<local>`), `message`, and optional `contract` (`{category, result}`, where `result` is `match`, `differs-as-allowed`, `meets-new-expectation`, `meets-requirement`, or `mismatch`), `location`, `evidence` (array of `{kind, value}` distinguishing `"baseline"`, `"expectation"`, and `"target"`), and `x-` extensions. |
 | `text` | Array of `{source, body}` entries. |
 | `data` | Object keyed by source namespace (`"ata"` or `"tool:<name>"`). |

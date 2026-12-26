@@ -46,7 +46,7 @@ The kernel addresses scenario, baseline, migration contract, plan, target observ
 
 - Each LF-terminated line of `.ata/log.jsonl` is a canonical JSON event containing:
   - `seq`: strictly sequential integer starting from `1`.
-  - `prev`: `null` on `seq = 1`; otherwise the `sha256:` canonical digest of the previous event line (including its `sig`).
+  - `prev_digest`: `null` on `seq = 1`; otherwise the `sha256:` canonical digest of the previous event line (including its `sig`).
   - `sig`: `hmac-sha256:` followed by 64 lowercase hex digits.
 - Writers emit canonical lines. `prev_digest` and `sig` cover the canonical serialization (ADR-015 item 9) of the parsed event with every member it holds; `sig` is computed over the canonical event without `sig` or trailing LF using a 32-byte random local key.
 - A reader must not reject a log line solely because its on-disk text formatting is non-canonical, provided the parsed canonical digest and signature verify.
