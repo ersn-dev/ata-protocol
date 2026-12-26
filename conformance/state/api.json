@@ -2652,6 +2652,64 @@
           }
         }
       }
+    },
+    {
+      "name": "would_accept with waiting proposals",
+      "valid": true,
+      "exchange": {
+        "operation": "would_accept",
+        "request": {
+          "mode": "skip"
+        },
+        "response": {
+          "proposals": [
+            "p-1",
+            "p-3"
+          ]
+        }
+      }
+    },
+    {
+      "name": "would_accept with ask mode",
+      "valid": true,
+      "exchange": {
+        "operation": "would_accept",
+        "request": {
+          "mode": "ask"
+        },
+        "response": {
+          "proposals": []
+        }
+      }
+    },
+    {
+      "name": "would_accept with duplicate proposals",
+      "valid": false,
+      "exchange": {
+        "operation": "would_accept",
+        "request": {
+          "mode": "auto"
+        },
+        "response": {
+          "proposals": [
+            "p-1",
+            "p-1"
+          ]
+        }
+      }
+    },
+    {
+      "name": "would_accept with an invalid mode",
+      "valid": false,
+      "exchange": {
+        "operation": "would_accept",
+        "request": {
+          "mode": "never"
+        },
+        "response": {
+          "proposals": []
+        }
+      }
     }
   ]
 }
