@@ -40,7 +40,7 @@ and path, the migration contract, and the tool's hints
 `ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. `ata-mcp`
 (`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and sealed inputs (matching CLI
 `ata gate`), and surfaces safe non-hidden failure reasons and structured
-`requires_human` / `next_command` handoffs. `ata_gate` reports the independence facts directly (`outputs match`, `ran independently`, and the sealed, isolation, copy-scan, and checker layers) with no ordinal confidence level.
+`requires_human` / `next_command` handoffs. `ata_gate` reports the independence facts directly: `outputs match`, and one status for each check (`original-left-out`, `copied-source`, `secret-inputs`, `checkers`; each `pass`, `fail`, `not-run` or `not-applicable`, with a reason). It also says that ATA did not check whether the program reaches the original another way. There is no overall verdict and no confidence level.
 `ata_propose_contract` submits a contract proposal. Its answer, like that of
 `ata_propose_removal`, says whether it is `in_effect`, and names in `rejected_before` the proposal
 of the unit that the user rejected last, since then every one waits for the user. `ata_gate` and `ata_status` answer with `decisions`: the
@@ -54,7 +54,9 @@ answers with how many it `added` and how many were already `known`. `ata_propose
 ([state-and-trust §5.3](spec/state-and-trust.md#53-adding-inputs)). `ata_record` lists units with
 nothing new under `unchanged`, units that have no inputs yet under `without_inputs`, and a changed
 original under `pending` with the `reason`. After `ata recover`, the first inputs of such a unit go
-into its pool file instead, because the user must approve that recording.
+into its pool file instead, because the user must approve that recording. On a migration set up
+with `--old` and `--new`, `ata start --inputs FILE` (or `--samples DIR`) proposes that recording.
+After the user approves it with `ata decide`, `ata start` goes on.
 
 ## Setting up an ad-hoc harness
 
@@ -68,7 +70,7 @@ Write the harness outside the target workspace whenever possible, and never put 
 both roles. By default (`ata start` without `--no-snapshot`), ATA snapshots the manifest and every
 file it binds into `.ata/objects` (content-addressed) and pins that digest in the signed log, so
 operations, drivers, and checkers run from the snapshot rather than live files on disk. Replacing
-the snapshot (`ata snapshot`) is a local user-channel command only and is never exposed by
+the snapshot (`ata snapshot`) needs a person in a terminal and is never exposed by
 `ata-mcp`.
 
 With `--no-snapshot`, ATA runs live files on disk: each unit's recorded baseline binds its
@@ -206,11 +208,21 @@ ata add bodies.jsonl [--part <UNIT>]    # or `-` for stdin
 
 For a migration set up with `--old` and `--new`, `ata add` also accepts JSON input lines
 (`{"args": [...], "stdin": "...", "env": {...}}`) and `ata add CMD --as generator [--part <UNIT>]`
-to save a generator for `ata diff` (the final gate does not run generators). `ata add` needs no
-approval and runs only the new inputs on the original, twice each. A unit whose pool is
+to save a generator for `ata diff` (the final gate does not run generators); add `--remove` to
+remove a saved one. `ata add` needs no approval and runs only the new inputs on the original,
+twice each. A unit whose pool is
 empty starts this way too. Deleting a recorded input from the pool has no effect;
 `ata remove-inputs <UNIT> <SCENARIO_ID>... --reason <TEXT>` proposes to remove it, and the
 input counts until the proposal is approved ([state-and-trust §5.4](spec/state-and-trust.md#54-removing-inputs)).
+
+`ata` alone says how the migration stands and what to do next. It also shows the manifest's
+optional `note` (at most 1000 characters) as text from the manifest. `ata inputs [UNIT]` lists the
+visible recorded inputs with the full ids that `ata remove-inputs` takes. Neither runs a program.
+
+ATA logs each finished `ata`, `ata start`, `ata add`, `ata diff`, `ata inputs` and `ata --final`
+in `.ata/work/tools.jsonl`: time, command, unit and outcome, without arguments or inputs. The
+final report sums it up and names the generators, checkers and drivers added to the project. The
+log has no protection. It is a working record, not evidence.
 
 ### What to leave to the user
 
@@ -220,7 +232,7 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
   and records the original in one step, printing the comparison in force. It makes no sealed
   inputs; the gate does.
 - Tool snapshot updates: if the tool changes after `start`, replacing the snapshot (`ata snapshot`)
-  is a local user-channel command only (never exposed by `ata-mcp`). For a generated manifest,
+  needs a person in a terminal (never exposed by `ata-mcp`). For a generated manifest,
   `ata start --again --old ... --new ...` can also update setup options (`--old`, `--new`,
   `--build`, `--shared`, `--pass-env`, `--timeout-seconds`) while keeping both folders fixed.
 - Recording: the first baseline of a unit is published without an approval step, so the
@@ -236,9 +248,9 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
   for `ata diff`), `ata reproduce [units...]` precomputes original chunk fingerprints for copy
   scanning (reused by `--env local` and required for `--env separate`), and
   `ata --final [units...] [--again] [--strict] [--verbose] [--env local|separate] [--json]` runs
-  the authoritative final check (defaulting to all supported discovered units). It prints concrete
-  independence facts (`outputs match`, `ran independently`, and the sealed, isolation, copy-scan,
-  and checker layers, with no ordinal confidence level), input origins, `pass_env` names,
+  the authoritative final check (defaulting to all supported discovered units). Its report for a
+  person prints the independence facts (`outputs match`, one status for each check, and what was
+  not checked; `--json` has them too), input origins, `pass_env` names,
   run/forced-run counts, refused `--again` requests, grouped differences (including crash `stderr`
   grouping suggesting `ata propose <unit> --ignore-stderr --reason "..."`) and grouped accepted
   differences across visible and revealed sealed arms, ATA-derived coverage ("what was never
@@ -254,9 +266,12 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
   and stops nothing; at the end, `ata decide` shows each one to approve, reject or leave
   (`ata decide <ID> --approve|--reject` for one). The user may also decide in advance with
   `ata decide --mode ask|auto|skip`: `auto` accepts contract proposals at once, `skip` every
-  proposal, which is weaker. Reports list what was accepted without the user. `ata decide` and
-  `ata recover` require an interactive terminal; you can only propose. A shell of the same user can
-  imitate the person, and ATA cannot prevent that
+  proposal, which is weaker. Reports list what was accepted without the user. The `ata decide`
+  card says that the proposer's reason is not checked, and shows for each contract rule how many
+  visible inputs of the last final check it covers, with one example. `ata decide`,
+  `ata recover`, `ata snapshot` and `ata --show-hidden [UNIT]` (the hidden inputs and results of
+  the last check) require an interactive terminal; you can only propose. A shell of the same user
+  can imitate the person, and ATA cannot prevent that
   ([state-and-trust §6.4](spec/state-and-trust.md#64-decision-modes-adr-034)).
 
 ### Team and CI workflow (`--env local` vs. `--env separate`)
@@ -354,7 +369,7 @@ identical bytes keeps baselines and checker approvals valid
   against a shell-capable agent is explicitly out of scope
   ([state-and-trust §8](spec/state-and-trust.md#8-trust-boundaries-and-security-assumptions-adr-019)):
   a shell-capable agent or same-user process can still edit `.ata/` or run local CLI commands
-  (`ata snapshot`), a target driver that reads `.ata/objects` or authority files can return the
+  (even imitate a terminal for `ata snapshot`), a target driver that reads `.ata/objects` or authority files can return the
   baseline, and a retry inside a driver goes undetected.
 - A finite pool does not prove equivalence over every input.
 
