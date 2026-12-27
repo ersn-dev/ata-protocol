@@ -1,5 +1,6 @@
 //! Gate flow: completeness, exclusions, signed evidence reports, and configured checkers.
 
+mod cache_and_layers;
 mod hidden;
 mod replay;
 mod sealed;
@@ -53,7 +54,7 @@ fn completeness_failures_are_missing_not_mismatches() {
         (TargetReply::Crash, vec!["not-run"]),
     ] {
         *h.target_reply.borrow_mut() = target_reply;
-        let gate = h.gate();
+        let gate = h.gate_again();
         assert!(!gate.event.passed);
         let report = gate.comparison.unwrap();
         assert_eq!(statuses(&report, "still"), expected);
@@ -61,14 +62,14 @@ fn completeness_failures_are_missing_not_mismatches() {
     }
     // The only point of a scenario silently omitted from a valid reply is missing.
     *h.target_reply.borrow_mut() = TargetReply::Drop("pong");
-    let omitted = h.gate();
+    let omitted = h.gate_again();
     assert!(!omitted.event.passed);
     let omitted = omitted.comparison.unwrap();
     assert_eq!(statuses(&omitted, "pong"), ["missing"]);
     assert_eq!(statuses(&omitted, "rejected"), ["match"]);
     assert!(omitted.no_mismatch());
     *h.target_reply.borrow_mut() = TargetReply::Duplicate;
-    let gate = h.gate();
+    let gate = h.gate_again();
     assert!(!gate.event.passed);
     assert_eq!(gate.comparison.unwrap().unexpected.len(), 1);
 }
@@ -467,7 +468,7 @@ fn configured_checks_verification_and_negative_controls() {
 
     // 4. target.prepare failing emits not-run item when checker exists.
     h.prepare_fails.set(true);
-    let prep_fail_gate = h.gate();
+    let prep_fail_gate = h.gate_again();
     assert!(!prep_fail_gate.event.passed);
     let prep_fail_report = public_report_json(&h, &prep_fail_gate.event);
     assert!(validator.is_valid(&prep_fail_report));
@@ -584,7 +585,7 @@ fn configured_checks_verification_and_negative_controls() {
             tamper(&mut item);
             Ok(item)
         }));
-        let tampered_gate = h.gate();
+        let tampered_gate = h.gate_again();
         assert!(!tampered_gate.event.passed);
         assert!(
             tampered_gate
@@ -599,7 +600,7 @@ fn configured_checks_verification_and_negative_controls() {
 
     // 8. Unknown checker in policy.checks fails gate.
     h.checkers.borrow_mut().clear();
-    let unknown_checker_gate = h.gate();
+    let unknown_checker_gate = h.gate_again();
     assert!(!unknown_checker_gate.event.passed);
     assert!(
         unknown_checker_gate
@@ -615,7 +616,7 @@ fn configured_checks_verification_and_negative_controls() {
         ..checker_id.clone()
     }];
     h.check_requests.borrow_mut().clear();
-    let swapped_gate = h.gate();
+    let swapped_gate = h.gate_again();
     assert!(!swapped_gate.event.passed);
     assert!(
         swapped_gate.event.reasons.iter().any(|r| r
@@ -669,7 +670,7 @@ fn the_gate_report_records_target_prerequisite_results_only_when_declared() {
         "cargo".to_owned(),
         "cargo 1.90.0".to_owned(),
     )]));
-    let declared = h.gate().event;
+    let declared = h.gate_again().event;
     assert!(declared.passed, "{:?}", declared.reasons);
     let object = report_object(&h, &declared);
     assert_eq!(

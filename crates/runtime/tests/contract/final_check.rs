@@ -10,7 +10,7 @@ use ata_types::{
         AddInputsRequest, AgentKernelApi, ProposeRemovalRequest, RecordRequest, StatusRequest,
         UnitInputs,
     },
-    confidence::ConfidenceRequest,
+    independence::GateSummaryRequest,
     json::{canonical_json, parse_strict, serde_json::json},
     scenario::Scenario,
     state::Action,
@@ -95,12 +95,12 @@ fn has_sealed_store(directory: &Path) -> bool {
 
 /// The number of sealed inputs that the latest gate of `textkit` ran and passed.
 fn sealed_run(runtime: &mut Runtime) -> u64 {
-    let confidence = runtime
-        .confidence(ConfidenceRequest {
+    let summary = runtime
+        .gate_summary(GateSummaryRequest {
             unit: Some("textkit".into()),
         })
         .unwrap();
-    let sealed = &confidence.units[0].components.as_ref().unwrap().sealed;
+    let sealed = &summary.units[0].components.as_ref().unwrap().sealed;
     assert_eq!(sealed.status, "pass", "{sealed:?}");
     let in_batches: u64 = sealed.batches.iter().map(|batch| batch.count).sum();
     assert_eq!(in_batches, sealed.batch_size);

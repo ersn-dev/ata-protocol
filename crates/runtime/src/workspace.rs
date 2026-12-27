@@ -12,8 +12,8 @@ use ata_host::{
     Tool, copy_file, copy_scan,
     folder::{Kind, ProjectFile, climbs_out, overlap, place, slash_path},
 };
-use ata_kernel::Kernel;
 use ata_kernel::compare::BuiltinComparator;
+use ata_kernel::{GateCacheOutcome, Kernel};
 use ata_types::{
     api::{
         ApiError, CopyScanReport, CopyScanStatus, ErrorCode, ExecutionIsolation, GateEnvironment,
@@ -110,8 +110,41 @@ impl Runtime {
         env: GateEnvironment,
         mode: VerificationMode,
     ) -> Result<GateResponse, ApiError> {
+        self.gate_with_options(unit, env, mode, false)
+    }
+
+    /// Run the verification gate with explicit environment isolation, verification mode, and
+    /// optional forced rerun (`--again`), reusing the latest unchanged trusted gate before
+    /// staging a workspace or running copy-scan preparation.
+    pub fn gate_with_options(
+        &mut self,
+        unit: String,
+        env: GateEnvironment,
+        mode: VerificationMode,
+        again: bool,
+    ) -> Result<GateResponse, ApiError> {
         self.kernel.preflight_gate(&unit)?;
         let original_files = self.tool.original_file_paths();
+        let original_present_paths = match env {
+            GateEnvironment::Local => Vec::new(),
+            GateEnvironment::Separate => {
+                let mut paths = Vec::new();
+                for (_, rel) in &original_files {
+                    if path_present(&self.root.join(rel)) {
+                        paths.push(slash_path(rel));
+                    }
+                }
+                paths.sort();
+                paths.dedup();
+                paths
+            }
+        };
+        if let GateCacheOutcome::Hit(response) =
+            self.kernel
+                .check_gate_cache(&unit, env, mode, again, &original_present_paths)?
+        {
+            return Ok(*response);
+        }
         match env {
             GateEnvironment::Local => {
                 let staged = StagedWorkspace::create(
@@ -168,6 +201,7 @@ impl Runtime {
                     GateOptions {
                         env: GateEnvironment::Local,
                         mode,
+                        again,
                         isolation: ExecutionIsolation {
                             method: IsolationMethod::TempDir,
                             original_absent_checked,
@@ -178,14 +212,6 @@ impl Runtime {
                 )
             }
             GateEnvironment::Separate => {
-                let mut original_present_paths = Vec::new();
-                for (_, rel) in &original_files {
-                    if path_present(&self.root.join(rel)) {
-                        original_present_paths.push(slash_path(rel));
-                    }
-                }
-                original_present_paths.sort();
-                original_present_paths.dedup();
                 let original_absent_checked =
                     !original_files.is_empty() && original_present_paths.is_empty();
                 let mut target_side = self.tool.target(tool_session(
@@ -214,6 +240,7 @@ impl Runtime {
                     GateOptions {
                         env: GateEnvironment::Separate,
                         mode,
+                        again,
                         isolation: ExecutionIsolation {
                             method: IsolationMethod::Separate,
                             original_absent_checked,

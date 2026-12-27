@@ -410,6 +410,7 @@
         "decisions": { "$ref": "#/$defs/decisions" },
         "inputs_digest": { "$ref": "#/$defs/digest" },
         "passed": { "type": "boolean" },
+        "forced": { "const": true },
         "bound": { "$ref": "#/$defs/bound" },
         "contract": { "$ref": "#/$defs/contractState" },
         "arm_plan_digest": { "$ref": "#/$defs/digest" },

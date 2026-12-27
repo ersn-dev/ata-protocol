@@ -7,7 +7,6 @@ use ata_types::api::{
     AddInputsRequest, AgentKernelApi, ApiError, ErrorCode, ProposeContractRequest,
     ProposeRemovalRequest, RecordRequest, StatusRequest, UnitInputs, UnitRequest,
 };
-use ata_types::confidence::ConfidenceRequest;
 use ata_types::json::canonical_json;
 use ata_types::scenario::Scenario;
 use serde::de::DeserializeOwned;
@@ -37,11 +36,10 @@ enum Tool {
     ProposeContract,
     Gate,
     Status,
-    Confidence,
 }
 
 impl Tool {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 10] = [
         Self::Discover,
         Self::Record,
         Self::AddInputs,
@@ -52,7 +50,6 @@ impl Tool {
         Self::ProposeContract,
         Self::Gate,
         Self::Status,
-        Self::Confidence,
     ];
 
     fn name(self) -> &'static str {
@@ -67,7 +64,6 @@ impl Tool {
             Self::Context => "ata_context",
             Self::Gate => "ata_gate",
             Self::Status => "ata_status",
-            Self::Confidence => "ata_confidence",
         }
     }
 
@@ -147,10 +143,6 @@ impl Tool {
                 "Show the migration status, its reasons, and who accepted what (`decisions`) for one or all units.",
                 object(json!({"unit":string()}), &[], dynamic_project),
             ),
-            Self::Confidence => (
-                "Read-only deterministic v1 confidence summary derived from the latest gate evidence for one or all units.",
-                object(json!({"unit":string()}), &[], dynamic_project),
-            ),
         };
         let mut tool = json!({"name":self.name(), "description":description, "inputSchema":schema});
         if matches!(self, Self::Context) {
@@ -190,9 +182,6 @@ impl Tool {
             Self::Status => Request::Status(StatusRequest {
                 unit: args.optional("unit")?,
             }),
-            Self::Confidence => Request::Confidence(ConfidenceRequest {
-                unit: args.optional("unit")?,
-            }),
         };
         if let Some(name) = args.0.keys().next() {
             return Err(invalid(format!("unknown argument {name:?}")));
@@ -226,7 +215,6 @@ enum Request {
     ProposeContract(ProposeContractRequest),
     Gate(UnitRequest),
     Status(StatusRequest),
-    Confidence(ConfidenceRequest),
 }
 
 impl Request {
@@ -258,7 +246,6 @@ fn execute<A: AgentKernelApi + ?Sized>(api: &mut A, request: Request) -> Result<
         }
         Request::Gate(request) => response::agent_gate(&api.agent_gate(request)?),
         Request::Status(request) => response::agent_status(&api.agent_status(request)?),
-        Request::Confidence(request) => response::confidence(&api.agent_confidence(request)?),
     })
 }
 
@@ -389,6 +376,7 @@ mod tests {
             DiscoverResponse, FilesResponse, UnitStatus,
         },
         compare::CompareReport,
+        independence::{IndependenceSummary, IndependenceVerdict, SealedSummary},
         state::Action,
     };
 
@@ -487,6 +475,19 @@ mod tests {
         fn agent_gate(&mut self, _: UnitRequest) -> Result<AgentGateResponse, ApiError> {
             Ok(AgentGateResponse {
                 passed: true,
+                cached: false,
+                rerun_refused: false,
+                runs: 1,
+                forced_runs: 0,
+                rerun_refused_at: Vec::new(),
+                outputs_matched: 0,
+                outputs_total: 0,
+                outputs_not_run: 0,
+                independence: IndependenceSummary {
+                    verdict: IndependenceVerdict::Unknown,
+                    evidence: Vec::new(),
+                },
+                sealed: SealedSummary::not_run(),
                 reasons: Vec::new(),
                 requires_human: false,
                 next_command: None,
@@ -507,26 +508,6 @@ mod tests {
                 last_gate: Some(false),
             }])
         }
-
-        fn agent_confidence(
-            &mut self,
-            _: ConfidenceRequest,
-        ) -> Result<ata_types::confidence::ConfidenceResponse, ApiError> {
-            Ok(ata_types::confidence::ConfidenceResponse {
-                units: vec![ata_types::confidence::ConfidenceSummary {
-                    version: ata_types::confidence::CONFIDENCE_VERSION.into(),
-                    unit: "u".into(),
-                    level: ata_types::confidence::ConfidenceLevel::None,
-                    gate_passed: None,
-                    outputs_matched: 0,
-                    outputs_total: 0,
-                    outputs_not_run: 0,
-                    ran_independently: ata_types::confidence::IndependenceVerdict::Unknown,
-                    independence_evidence: Vec::new(),
-                    components: None,
-                }],
-            })
-        }
     }
 
     #[test]
@@ -545,10 +526,10 @@ mod tests {
         assert!(!names.contains(&"ata_decide"));
         assert!(!names.contains(&"ata_recover"));
         assert!(!names.contains(&"ata_snapshot"));
-        assert!(names.contains(&"ata_confidence"));
+        assert!(!names.contains(&"ata_confidence"));
         assert!(names.contains(&"ata_add_inputs"));
         assert!(names.contains(&"ata_propose_removal"));
-        assert_eq!(names.len(), 11);
+        assert_eq!(names.len(), 10);
 
         let dynamic = list(&ProjectMode::Dynamic(PathBuf::from(".")));
         for tool in dynamic["tools"].as_array().unwrap() {
@@ -587,6 +568,16 @@ mod tests {
             execute(&mut api, Request::Gate(UnitRequest { unit: "u".into() })).unwrap(),
             json!({
                 "passed": true,
+                "cached": false,
+                "rerun_refused": false,
+                "runs": 1,
+                "forced_runs": 0,
+                "rerun_refused_at": [],
+                "outputs_matched": 0,
+                "outputs_total": 0,
+                "outputs_not_run": 0,
+                "independence": {"verdict": "unknown"},
+                "sealed": {"status": "not-run", "batch_size": 0},
                 "summary": "Passed. Hidden results are not counted here.",
                 "decisions": ask,
             })

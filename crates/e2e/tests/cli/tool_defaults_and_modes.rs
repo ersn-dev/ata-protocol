@@ -10,9 +10,12 @@ use std::{
 };
 
 use ata_testkit::{fake_project, install_test_tool};
-use ata_types::json::{
-    canonical_json, parse_strict,
-    serde_json::{Value, json},
+use ata_types::{
+    independence::GateSummaryRequest,
+    json::{
+        canonical_json, parse_strict,
+        serde_json::{Value, json},
+    },
 };
 use tempfile::TempDir;
 
@@ -118,6 +121,27 @@ impl Harness {
         let path = self.root().join(".ata/objects").join(hex);
         let text = fs::read_to_string(&path).expect("stored object");
         parse_strict(&text).expect("valid object json")
+    }
+
+    fn gate_summary(&self, auth: &str) -> Value {
+        let mut rt = ata_runtime::open(
+            self.root().to_path_buf(),
+            ata_runtime::RuntimeConfig {
+                tool_roots: vec![self.tool_dir.parent().unwrap().to_path_buf()],
+                allow_direct: false,
+                key_dir: None,
+                authority_dir: Some(PathBuf::from(auth)),
+                separate: false,
+                check_budget: std::time::Duration::ZERO,
+            },
+        )
+        .unwrap();
+        let summary = rt
+            .gate_summary(GateSummaryRequest {
+                unit: Some("inc".into()),
+            })
+            .unwrap();
+        ata_types::json::serde_json::to_value(&summary.units[0]).unwrap()
     }
 }
 
@@ -228,8 +252,6 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     assert!(init_out.contains("strict_batch_size=70"), "{init_out}");
     assert!(init_out.contains("boilerplate.py"), "{init_out}");
 
-    harness.json(&["--authority", auth, "reproduce", "inc"], 0);
-
     // Write migrated target whose stdout differs (allowed by tool may_differ) and has a
     // boilerplate file matching original (allowed by tool copy_scan.ignore).
     let target_file = harness.root().join("migrated/subject.py");
@@ -295,15 +317,14 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
         "{gate_strict_human}"
     );
 
-    let conf = harness.json(&["--authority", auth, "confidence", "inc"], 0);
-    let unit_conf = &conf["units"][0];
-    assert_eq!(unit_conf["components"]["mode"], "strict");
-    assert_eq!(unit_conf["components"]["defaults"]["contract"], "tool");
-    assert_eq!(unit_conf["components"]["defaults"]["policy"], "tool");
-    assert_eq!(unit_conf["components"]["defaults"]["checkers"], "tool");
-    assert_eq!(unit_conf["components"]["sealed"]["batch_size"], 70);
+    let unit_summary = harness.gate_summary(auth);
+    assert_eq!(unit_summary["components"]["mode"], "strict");
+    assert_eq!(unit_summary["components"]["defaults"]["contract"], "tool");
+    assert_eq!(unit_summary["components"]["defaults"]["policy"], "tool");
+    assert_eq!(unit_summary["components"]["defaults"]["checkers"], "tool");
+    assert_eq!(unit_summary["components"]["sealed"]["batch_size"], 70);
     assert_eq!(
-        unit_conf["components"]["checkers"]
+        unit_summary["components"]["checkers"]
             .as_array()
             .unwrap()
             .len(),
@@ -369,16 +390,9 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
         );
         assert!(!gate_out.contains("ran independently: yes"), "{gate_out}");
 
-        let conf_human = harness.human(&["--authority", auth, "confidence", "inc"], 0);
-        assert!(conf_human.contains("tool: unpinned"), "{conf_human}");
-        assert!(
-            conf_human.contains("ran independently: unknown"),
-            "{conf_human}"
-        );
-
-        let conf_json = harness.json(&["--authority", auth, "confidence", "inc"], 0);
-        assert_eq!(conf_json["units"][0]["ran_independently"], "unknown");
-        assert_eq!(conf_json["units"][0]["level"], "low");
+        let summary = harness.gate_summary(auth);
+        assert_eq!(summary["ran_independently"], "unknown");
+        assert_eq!(summary["components"]["tool"]["snapshotted"], false);
     }
 
     // Case B: `copy_scan.enabled: false` in manifest policy -> copy_scan not-run -> ran independently: unknown.
@@ -419,12 +433,9 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
             gate_out.contains("ran independently: unknown"),
             "{gate_out}"
         );
-        let conf_json = harness.json(&["--authority", auth, "confidence", "inc"], 0);
-        assert_eq!(conf_json["units"][0]["ran_independently"], "unknown");
-        assert_eq!(
-            conf_json["units"][0]["components"]["copy_scan"]["status"],
-            "not-run"
-        );
+        let summary = harness.gate_summary(auth);
+        assert_eq!(summary["ran_independently"], "unknown");
+        assert_eq!(summary["components"]["copy_scan"]["status"], "not-run");
     }
 
     // Case C: `sealed.batch_size: 0` in manifest policy -> sealed not-run -> ran independently: unknown.
@@ -463,11 +474,8 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
             gate_out.contains("ran independently: unknown"),
             "{gate_out}"
         );
-        let conf_json = harness.json(&["--authority", auth, "confidence", "inc"], 0);
-        assert_eq!(conf_json["units"][0]["ran_independently"], "unknown");
-        assert_eq!(
-            conf_json["units"][0]["components"]["sealed"]["status"],
-            "not-run"
-        );
+        let summary = harness.gate_summary(auth);
+        assert_eq!(summary["ran_independently"], "unknown");
+        assert_eq!(summary["components"]["sealed"]["status"], "not-run");
     }
 }

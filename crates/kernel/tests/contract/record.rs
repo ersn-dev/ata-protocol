@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
-use ata_types::confidence::ConfidenceRequest;
+use ata_types::independence::GateSummaryRequest;
 use ata_types::json::{digest, serde_json::json};
 use ata_types::sealed::BaselineKind;
 use ata_types::sides::MadeBatch;
@@ -163,6 +163,7 @@ fn adding_after_a_failed_gate_keeps_the_revealed_failure() {
     assert_eq!(still.reasons, ["mismatches outside the approved contract"]);
 
     h.target_out.borrow_mut().insert(id(10), 100);
+    h.bump_target();
     let gate = h.gate();
     assert!(gate.passed, "{:?}", gate.reasons);
     assert_eq!(gate.counts["match"], 4);
@@ -596,6 +597,7 @@ fn deleting_a_pool_input_changes_nothing() {
     assert_eq!(h.status().status, UnitStatus::Verified);
     assert_eq!(h.record().unchanged, [UNIT]);
     h.target_out.borrow_mut().insert(id(2), -1);
+    h.bump_target();
     assert!(!h.gate().passed, "the deleted input still counts");
 }
 
@@ -962,7 +964,7 @@ fn objects_of_an_earlier_root_are_only_needed_to_choose_hidden_inputs() {
     h.lose(&batch);
     assert_eq!(h.baseline().len(), 3);
     assert_eq!(
-        h.gate().reasons,
+        h.gate_again().reasons,
         ["gate policy requires 1 hidden scenarios, but only 0 are eligible"]
     );
     h.policy(2, json!({}));
@@ -1371,8 +1373,12 @@ fn identical_bytes_published_again_get_a_new_root() {
     // The bytes the gate bound are active again, but the publication is another one.
     let changed = "baseline changed since gate".to_owned();
     assert!(h.status().reasons.contains(&changed));
-    let confidence = h.kernel().confidence(ConfidenceRequest { unit: None });
-    let summary = confidence.unwrap().units.remove(0);
+    let summary = h
+        .kernel()
+        .gate_summary(GateSummaryRequest { unit: None })
+        .unwrap()
+        .units
+        .remove(0);
     assert!(summary.components.unwrap().stale_reasons.contains(&changed));
 
     // Neither revealed nor sealed scenarios nor the partition of the first root apply.

@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use ata_types::api::{ApiError, GateEnvironment};
-use ata_types::confidence::{SealedBatchSummary, SealedSummary};
 use ata_types::contract::Contract;
+use ata_types::independence::{SealedBatchSummary, SealedSummary};
 use ata_types::json::digest;
 use ata_types::policy::{GatePolicy, ToolSealedDefaults, VerificationMode};
 use ata_types::sealed::{RevealedBatch, SealedBatch, SealedEntry, SealedStore};

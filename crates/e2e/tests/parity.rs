@@ -18,7 +18,7 @@ use ata_runtime::{InitOptions, RuntimeConfig, ToolSource};
 use ata_testkit::{fake_project, install_test_tool, mcp_bin};
 use ata_types::{
     api::{AgentKernelApi, ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest},
-    confidence::{ConfidenceRequest, IndependenceVerdict},
+    independence::{GateSummaryRequest, IndependenceVerdict},
     json::{
         canonical_json, parse_strict,
         serde_json::{Value, json},
@@ -94,7 +94,8 @@ impl ParityFixture {
         command
             .current_dir(self.root())
             .env("ATA_TOOL_PATH", &self.tool_dir)
-            .env("XDG_DATA_HOME", self.config.path());
+            .env("XDG_DATA_HOME", self.config.path())
+            .env("ATA_AUTHORITY_DIR", self.config.path().join("authority"));
         command
     }
 
@@ -130,6 +131,27 @@ impl ParityFixture {
         let migrated = self.root().join("migrated");
         fs::create_dir_all(&migrated).unwrap();
         fs::write(migrated.join("subject.py"), TARGET_PROGRAM).unwrap();
+    }
+
+    fn gate_summary(&self) -> Value {
+        let mut rt = ata_runtime::open(
+            self.root().to_path_buf(),
+            RuntimeConfig {
+                tool_roots: vec![self.config.path().to_path_buf()],
+                allow_direct: false,
+                key_dir: None,
+                authority_dir: Some(self.config.path().join("authority")),
+                separate: false,
+                check_budget: std::time::Duration::ZERO,
+            },
+        )
+        .unwrap();
+        let summary = rt
+            .gate_summary(GateSummaryRequest {
+                unit: Some("inc".into()),
+            })
+            .unwrap();
+        ata_types::json::serde_json::to_value(&summary.units[0]).unwrap()
     }
 }
 
@@ -216,15 +238,12 @@ struct ParityOutcome {
     outputs_not_run: u64,
     ran_independently: String,
     independence_evidence: Vec<String>,
-    level: String,
     sealed_status: String,
     sealed_batch_size: u64,
-    copy_scan_status: String,
 }
 
-fn extract_outcome(confidence_json: &Value, label: &str) -> ParityOutcome {
-    let unit = &confidence_json["units"][0];
-    assert_eq!(unit["unit"], "inc", "{label}: {confidence_json}");
+fn extract_summary_outcome(unit: &Value, label: &str) -> ParityOutcome {
+    assert_eq!(unit["unit"], "inc", "{label}: {unit}");
     let sealed = &unit["components"]["sealed"];
     ParityOutcome {
         gate_passed: unit["gate_passed"].as_bool().expect("gate_passed"),
@@ -244,13 +263,34 @@ fn extract_outcome(confidence_json: &Value, label: &str) -> ParityOutcome {
                     .collect()
             })
             .unwrap_or_default(),
-        level: unit["level"].as_str().expect("level").to_owned(),
         sealed_status: sealed["status"].as_str().expect("sealed.status").to_owned(),
         sealed_batch_size: sealed["batch_size"].as_u64().expect("sealed.batch_size"),
-        copy_scan_status: unit["components"]["copy_scan"]["status"]
+    }
+}
+
+fn extract_mcp_gate_outcome(gate: &Value) -> ParityOutcome {
+    let ind = &gate["independence"];
+    let sealed = &gate["sealed"];
+    ParityOutcome {
+        gate_passed: gate["passed"].as_bool().expect("passed"),
+        outputs_matched: gate["outputs_matched"].as_u64().expect("outputs_matched"),
+        outputs_total: gate["outputs_total"].as_u64().expect("outputs_total"),
+        outputs_not_run: gate["outputs_not_run"].as_u64().unwrap_or(0),
+        ran_independently: ind["verdict"]
             .as_str()
-            .expect("copy_scan.status")
+            .expect("independence.verdict")
             .to_owned(),
+        independence_evidence: ind["evidence"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|v| v.as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        sealed_status: sealed["status"].as_str().expect("sealed.status").to_owned(),
+        sealed_batch_size: sealed["batch_size"].as_u64().expect("sealed.batch_size"),
     }
 }
 
@@ -267,8 +307,8 @@ fn cli_and_mcp_record_and_gate_parity() {
     cli_fixture.write_target();
     let cli_gate = cli_fixture.ata_json(&["gate", "inc"], 0);
     assert_eq!(cli_gate["event"]["passed"], true);
-    let cli_confidence = cli_fixture.ata_json(&["confidence", "inc"], 0);
-    let cli_outcome = extract_outcome(&cli_confidence, "CLI");
+    let cli_summary = cli_fixture.gate_summary();
+    let cli_outcome = extract_summary_outcome(&cli_summary, "CLI");
 
     // 2. MCP entry point (`ata-mcp` over stdio: `ata_record` [auto-discover] -> `ata_gate`)
     let mcp_fixture = ParityFixture::new();
@@ -288,8 +328,8 @@ fn cli_and_mcp_record_and_gate_parity() {
     mcp_fixture.write_target();
     let mcp_gate = mcp.call_tool("ata_gate", json!({"unit": "inc"}));
     assert_eq!(mcp_gate["passed"], true);
-    let mcp_confidence = mcp.call_tool("ata_confidence", json!({"unit": "inc"}));
-    let mcp_outcome = extract_outcome(&mcp_confidence, "MCP");
+    let mcp_outcome = extract_mcp_gate_outcome(&mcp_gate);
+    let mcp_summary = mcp_fixture.gate_summary();
 
     // Verify absolute verification guarantees on the baseline CLI outcome:
     assert!(cli_outcome.gate_passed);
@@ -303,7 +343,8 @@ fn cli_and_mcp_record_and_gate_parity() {
     assert!(cli_outcome.independence_evidence.is_empty());
     assert_eq!(cli_outcome.sealed_status, "pass");
     assert!(cli_outcome.sealed_batch_size >= 30);
-    assert_eq!(cli_outcome.copy_scan_status, "pass");
+    assert_eq!(cli_summary["components"]["copy_scan"]["status"], "pass");
+    assert_eq!(mcp_summary["components"]["copy_scan"]["status"], "pass");
 
     assert_eq!(
         mcp_outcome, cli_outcome,
@@ -400,18 +441,11 @@ fn agent_runtime_record_and_gate_achieves_independent_verdict_yes() {
     assert!(gate.reasons.is_empty());
     assert!(!gate.requires_human);
     assert!(gate.next_command.is_none());
-
-    let conf = agent
-        .agent_confidence(ConfidenceRequest {
-            unit: Some("inc".into()),
-        })
-        .unwrap();
-    assert_eq!(conf.units.len(), 1);
     assert_eq!(
-        conf.units[0].ran_independently,
+        gate.independence.verdict,
         IndependenceVerdict::Yes,
-        "confidence summary: {:?}",
-        conf.units[0]
+        "gate independence: {:?}",
+        gate.independence
     );
 }
 

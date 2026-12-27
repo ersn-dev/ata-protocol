@@ -172,6 +172,12 @@ pub(super) struct Ledger {
     historical_policies: BTreeMap<String, String>,
     /// Latest trusted gate per unit.
     gates: BTreeMap<String, (u64, GateEvent)>,
+    /// Total trusted gate runs per unit in the trusted suffix.
+    gate_runs: BTreeMap<String, u64>,
+    /// Total trusted forced (`--again`) gate runs per unit in the trusted suffix.
+    forced_gate_runs: BTreeMap<String, u64>,
+    /// Timestamps of refused `--again` attempts per unit in the trusted suffix.
+    rerun_refused: BTreeMap<String, Vec<String>>,
     /// Root of the baseline active at the latest trusted gate per unit.
     gate_roots: BTreeMap<String, u64>,
     /// Initial trusted tool snapshot digest, if snapshotted.
@@ -202,6 +208,9 @@ impl Ledger {
             policies: BTreeMap::new(),
             historical_policies: BTreeMap::new(),
             gates: BTreeMap::new(),
+            gate_runs: BTreeMap::new(),
+            forced_gate_runs: BTreeMap::new(),
+            rerun_refused: BTreeMap::new(),
             gate_roots: BTreeMap::new(),
             initial_snapshot: None,
             current_snapshot: None,
@@ -407,9 +416,23 @@ impl Ledger {
                     if let Some(root) = ledger.active(&gate.unit).map(|active| active.root) {
                         ledger.gate_roots.insert(gate.unit.clone(), root);
                     }
+                    *ledger.gate_runs.entry(gate.unit.clone()).or_default() += 1;
+                    if gate.forced {
+                        *ledger
+                            .forced_gate_runs
+                            .entry(gate.unit.clone())
+                            .or_default() += 1;
+                    }
                     ledger
                         .gates
                         .insert(gate.unit.clone(), (line.seq, gate.clone()));
+                }
+                Event::RerunRefused(event) if trusted => {
+                    ledger
+                        .rerun_refused
+                        .entry(event.unit.clone())
+                        .or_default()
+                        .push(event.at.clone());
                 }
                 Event::Reproduce(reproduce) if trusted => {
                     ledger
@@ -440,6 +463,9 @@ impl Ledger {
                 Event::Recover(_) => {
                     historical_active.clear();
                     historical_active_policy.clear();
+                    ledger.gate_runs.clear();
+                    ledger.forced_gate_runs.clear();
+                    ledger.rerun_refused.clear();
                     ledger.reproduce.clear();
                     ledger.reproduce_seq.clear();
                 }
@@ -495,6 +521,22 @@ impl Ledger {
 
     pub(super) fn gate(&self, unit: &str) -> Option<(u64, &GateEvent)> {
         self.gates.get(unit).map(|(seq, gate)| (*seq, gate))
+    }
+
+    pub(super) fn gate_runs(&self, unit: &str) -> u64 {
+        self.gate_runs.get(unit).copied().unwrap_or(0)
+    }
+
+    pub(super) fn forced_gate_runs(&self, unit: &str) -> u64 {
+        self.forced_gate_runs.get(unit).copied().unwrap_or(0)
+    }
+
+    pub(super) fn rerun_refused(&self, unit: &str) -> &[String] {
+        self.rerun_refused.get(unit).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn reproduce_seq(&self, unit: &str) -> Option<u64> {
+        self.reproduce_seq.get(unit).copied()
     }
 
     pub(super) fn current_snapshot(&self) -> Option<&str> {

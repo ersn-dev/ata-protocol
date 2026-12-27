@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::baseline::BaselineSet;
 use crate::compare::{CompareReport, ComparisonInForce};
-use crate::confidence::{ConfidenceRequest, ConfidenceResponse, IndependenceSummary};
 use crate::decisions::{AcceptedBy, DecisionMode, Decisions};
+use crate::independence::{
+    ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceSummary, SealedSummary,
+};
 pub use crate::policy::{DefaultsProvenance, GateEnvironment, VerificationMode};
 use crate::scenario::Scenario;
 use crate::sides::DiscoveredUnit;
@@ -542,6 +544,8 @@ pub struct GateOptions {
     pub env: GateEnvironment,
     /// Verification mode (`default` or `strict`).
     pub mode: VerificationMode,
+    /// Force a new run even when nothing bound changed since the latest trusted gate.
+    pub again: bool,
     /// Execution isolation metadata for the evidence report.
     pub isolation: ExecutionIsolation,
     /// Original paths unexpectedly present when running in `--env separate`.
@@ -555,6 +559,7 @@ impl Default for GateOptions {
         Self {
             env: GateEnvironment::Local,
             mode: VerificationMode::Default,
+            again: false,
             isolation: ExecutionIsolation::default(),
             original_present_paths: Vec::new(),
             copy_scan: None,
@@ -587,12 +592,24 @@ pub struct ReproduceResponse {
 pub struct GateResponse {
     /// The committed gate body, including outcome and reasons.
     pub event: GateEvent,
+    /// Whether this response came from the latest unchanged trusted gate without re-running.
+    pub cached: bool,
+    /// Whether `--again` was refused on the agent channel under `ask` mode, returning the cached answer.
+    pub rerun_refused: bool,
+    /// Total trusted gate runs recorded for this unit in the trusted log suffix.
+    pub runs: u64,
+    /// Total trusted forced (`--again`) gate runs recorded for this unit.
+    pub forced_runs: u64,
+    /// Timestamps of refused `--again` attempts under `ask` mode in the trusted log suffix.
+    pub rerun_refused_at: Vec<String>,
     /// The unit's source name.
     pub source: String,
     /// Provenance of the tool manifest used for this gate.
     pub tool: ToolProvenance,
-    /// The comparison, when the gate reached it.
+    /// The visible arm comparison, when the gate reached it.
     pub comparison: Option<CompareReport>,
+    /// The revealed sealed arm comparison, when Phase 2 ran.
+    pub sealed_comparison: Option<CompareReport>,
     /// Comparison settings in force and where they came from.
     pub comparison_in_force: ComparisonInForce,
     /// Number of compared error pairs checked by error kind only (visible + hidden arms).
@@ -605,6 +622,16 @@ pub struct GateResponse {
     pub outputs_not_run: u64,
     /// Honest independence verdict and concrete failing evidence, if any.
     pub independence: IndependenceSummary,
+    /// Sealed scenario layer summary.
+    pub sealed: SealedSummary,
+    /// Execution isolation metadata recorded by this gate.
+    pub execution_isolation: ExecutionIsolation,
+    /// Copy-scan layer summary recorded by this gate.
+    pub copy_scan: CopyScanSummary,
+    /// Configured checker results grouped by kind.
+    pub checkers: Vec<CheckerKindSummary>,
+    /// Per-arm output agreement (hidden arm exposes counts only).
+    pub arms: Vec<ArmAgreement>,
     /// Verification mode used for this gate (`default` or `strict`).
     pub mode: VerificationMode,
     /// Provenance of contract, policy, and checker defaults active for this gate.
@@ -805,6 +832,26 @@ impl From<ProposeResponse> for AgentProposalSummary {
 pub struct AgentGateResponse {
     /// Whether the gate passed.
     pub passed: bool,
+    /// Whether this response came from the latest unchanged trusted gate without re-running.
+    pub cached: bool,
+    /// Whether `--again` was refused under `ask` mode, returning the cached answer.
+    pub rerun_refused: bool,
+    /// Total trusted gate runs recorded for this unit in the trusted log suffix.
+    pub runs: u64,
+    /// Total trusted forced (`--again`) gate runs recorded for this unit.
+    pub forced_runs: u64,
+    /// Timestamps of refused `--again` attempts under `ask` mode in the trusted log suffix.
+    pub rerun_refused_at: Vec<String>,
+    /// Exact behavioral matches across evaluated points.
+    pub outputs_matched: u64,
+    /// Total evaluated points across arms (excluding `excluded` and `not-run`).
+    pub outputs_total: u64,
+    /// Points not run due to driver timeout or earlier failure.
+    pub outputs_not_run: u64,
+    /// Honest independence verdict and concrete failing evidence, if any.
+    pub independence: IndependenceSummary,
+    /// Agent-safe sealed scenario layer summary.
+    pub sealed: SealedSummary,
     /// Safe, non-hidden reasons explaining why the gate did not pass.
     pub reasons: Vec<String>,
     /// Whether resolving the gate failure requires a human/user action.
@@ -857,8 +904,6 @@ pub trait KernelApi {
     fn gate(&mut self, request: UnitRequest) -> Result<GateResponse, ApiError>;
     /// Compute status from committed evidence and current side revisions.
     fn status(&mut self, request: StatusRequest) -> Result<StatusResponse, ApiError>;
-    /// Compute deterministic ordinal confidence summaries from committed gate evidence.
-    fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError>;
 }
 
 /// Local user decision channel extending [`KernelApi`] with `decide`, `would_accept`, `set_mode`,
@@ -920,9 +965,4 @@ pub trait AgentKernelApi {
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError>;
     /// Read the kernel's agent-facing unit status without private diagnostics.
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError>;
-    /// Read deterministic ordinal confidence summaries obeying hidden publication rules.
-    fn agent_confidence(
-        &mut self,
-        request: ConfidenceRequest,
-    ) -> Result<ConfidenceResponse, ApiError>;
 }

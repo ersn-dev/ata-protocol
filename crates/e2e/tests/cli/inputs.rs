@@ -436,16 +436,16 @@ fn what_a_mode_accepted_is_named_before_the_verdict() {
         assert!(mode < accepted && accepted < verdict, "{text}");
     }
 
-    let conf_text = String::from_utf8(fixture.run(&["confidence", "inc"], 0).stdout).unwrap();
-    assert!(!conf_text.contains("gate: passed\n"), "{conf_text}");
-    let mode = conf_text.find("decision mode: auto").expect(&conf_text);
-    let accepted = conf_text
+    let gate_text = String::from_utf8(fixture.run(&["gate", "inc"], 0).stdout).unwrap();
+    assert!(!gate_text.contains("gate: passed\n"), "{gate_text}");
+    let mode = gate_text.find("decision mode: auto").expect(&gate_text);
+    let accepted = gate_text
         .find(&format!("{proposal} set-contract under auto"))
-        .expect(&conf_text);
-    let verdict = conf_text
+        .expect(&gate_text);
+    let verdict = gate_text
         .find("1 difference was accepted by the agent's decision (mode auto).")
-        .expect(&conf_text);
-    assert!(mode < accepted && accepted < verdict, "{conf_text}");
+        .expect(&gate_text);
+    assert!(mode < accepted && accepted < verdict, "{gate_text}");
 }
 
 #[test]

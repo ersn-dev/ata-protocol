@@ -126,7 +126,7 @@ fn only_an_approved_exclusion_relaxes_reproduction() {
         h.original
             .borrow_mut()
             .insert("rejected".into(), (500, "req-9".into()));
-        let gate = h.gate();
+        let gate = h.gate_again();
         assert_eq!(
             gate.event.passed, expected,
             "{category:?}: {:?}",
@@ -156,7 +156,8 @@ fn only_an_approved_exclusion_relaxes_reproduction() {
             drop(store);
             assert_eq!(h.status().status, UnitStatus::Recorded);
         } else {
-            assert!(gate.event.observations_digest.is_none());
+            assert!(gate.event.observations_digest.is_some());
+            assert_eq!(signed["independence"]["sealed"]["status"], "not-run");
         }
     }
 }
@@ -190,6 +191,7 @@ fn an_exclusion_ambiguous_on_either_original_side_grants_nothing() {
                 .unwrap()
                 .contains("does not resolve uniquely")
         );
-        assert!(gate.event.observations_digest.is_none());
+        assert!(gate.event.observations_digest.is_some());
+        assert_eq!(report["independence"]["sealed"]["status"], "not-run");
     }
 }

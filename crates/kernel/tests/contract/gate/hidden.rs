@@ -521,7 +521,7 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
                     .code,
                 ErrorCode::InvalidStateFile
             );
-            let gate = h.gate();
+            let gate = h.gate_again();
             assert!(!gate.event.passed);
             assert_eq!(
                 public_report_json(&h, &gate.event)["kernel_checks"]["bindings"],
@@ -558,7 +558,7 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
     *h.target_reply.borrow_mut() = TargetReply::Observation(held_point, observation(500, "wrong"));
     let mut agent_seen = std::collections::BTreeSet::new();
     for _ in 0..8 {
-        let gate = h.gate();
+        let gate = h.gate_again();
         assert!(!gate.event.passed);
         assert!(
             gate.event

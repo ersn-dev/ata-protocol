@@ -14,7 +14,6 @@ Workflow:
   ata diff              compare the new program with it, after each part
   # An agent can do the same through ata-mcp
   ata gate              reproduce baselines and attest verification checks
-  ata confidence        inspect the deterministic confidence summary
 
 Agents using ata, and tool authors: see
   https://github.com/ersn-dev/ata-protocol/blob/main/docs/agents.md";
@@ -33,7 +32,6 @@ Verification:
   reproduce      Reproduce a baseline on the original side
   gate           Reproduce baseline and attest verification checks
   status         Show migration status and reasons
-  confidence     Show deterministic confidence summary
 
 Review & Trust:
   propose        Propose a migration contract or gate policy for review
@@ -422,11 +420,12 @@ pub(crate) enum Command {
         /// Show full evidence breakdown (display-only; does not alter verification rigor or evidence).
         #[arg(long)]
         verbose: bool,
+        /// Force a new run even when nothing bound changed since the last gate.
+        #[arg(long)]
+        again: bool,
     },
     /// Show the migration status and its reasons for one or all units.
     Status { unit: Option<String> },
-    /// Show the deterministic v1 confidence summary derived from the latest gate evidence.
-    Confidence { unit: Option<String> },
     /// Run a default tool operation (host command; reads the request on stdin).
     #[command(subcommand, hide = true)]
     Operation(crate::commands::operation::Operation),

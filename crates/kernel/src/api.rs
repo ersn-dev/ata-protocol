@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
-use ata_types::confidence::{ConfidenceRequest, ConfidenceResponse};
 use ata_types::contract::Contract;
 use ata_types::policy::GatePolicy;
 use ata_types::scenario::is_name;
@@ -337,10 +336,6 @@ impl KernelApi for Kernel {
             .collect::<Result<_, ApiError>>()?;
         let tool = ctx.ledger.tool_provenance(&ctx.session);
         Ok(StatusResponse { units, tool })
-    }
-
-    fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError> {
-        self.confidence_in(request)
     }
 }
 

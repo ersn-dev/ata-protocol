@@ -30,9 +30,9 @@ use ata_types::{
         SetModeRequest, StatusRequest, UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
-    confidence::{ConfidenceRequest, ConfidenceResponse},
     contract::{CompareSettings, Rule},
     decisions::{DecisionMode, UndecidedProposal},
+    independence::{GateSummaryRequest, GateSummaryResponse},
     json::serde_json::Value as Json,
     policy::{ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     sides::{ComponentIdentity, SideError},
@@ -305,12 +305,12 @@ impl Runtime {
         self.kernel.propose_contract(request)
     }
 
-    /// Compute the confidence summary for one unit or the full session.
-    pub fn confidence(
+    /// Compute the latest gate summary for one unit or the full session.
+    pub fn gate_summary(
         &mut self,
-        request: ConfidenceRequest,
-    ) -> Result<ConfidenceResponse, ApiError> {
-        self.kernel.confidence(request)
+        request: GateSummaryRequest,
+    ) -> Result<GateSummaryResponse, ApiError> {
+        self.kernel.gate_summary(request)
     }
 
     /// Declared checker component identities available on the bound target.
@@ -485,6 +485,25 @@ impl AgentRuntime {
     pub fn agent_context(&mut self, request: UnitRequest) -> Result<Json, ApiError> {
         self.runtime.context(request).map_err(sanitize_agent_error)
     }
+
+    /// Run the verification gate on the agent channel, optionally forcing a rerun (`--again`).
+    pub fn agent_gate_with_again(
+        &mut self,
+        unit: String,
+        again: bool,
+    ) -> Result<AgentGateResponse, ApiError> {
+        self.runtime.begin_check();
+        let gate = self
+            .runtime
+            .gate_with_options(
+                unit,
+                GateEnvironment::Local,
+                VerificationMode::Default,
+                again,
+            )
+            .map_err(sanitize_agent_error)?;
+        Ok(agent_gate_response(&gate))
+    }
 }
 
 impl AgentKernelApi for AgentRuntime {
@@ -560,26 +579,12 @@ impl AgentKernelApi for AgentRuntime {
     }
 
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
-        self.runtime.begin_check();
-        let gate = self
-            .runtime
-            .gate(request.unit)
-            .map_err(sanitize_agent_error)?;
-        Ok(agent_gate_response(&gate))
+        self.agent_gate_with_again(request.unit, false)
     }
 
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
         // Kernel-side status redaction and handoff classification stay inside `Kernel::agent_status`.
         self.runtime.kernel.agent_status(request)
-    }
-
-    fn agent_confidence(
-        &mut self,
-        request: ConfidenceRequest,
-    ) -> Result<ConfidenceResponse, ApiError> {
-        self.runtime
-            .confidence(request)
-            .map_err(sanitize_agent_error)
     }
 }
 

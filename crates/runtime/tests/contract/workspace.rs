@@ -1,16 +1,22 @@
 //! The staged directory of `--env local`, the copy scan and `init` with project files and folders
 //! (tool protocol §2.1, verification §6).
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 use ata_host::{MANIFEST_FILE, store::FsStore};
-use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, open};
+use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, open, open_agent};
 use ata_types::{
-    api::{ApiError, GateEnvironment, RecordRequest, UnitRequest},
+    api::{
+        ApiError, GateEnvironment, ProposeContractRequest, RecordRequest, SetModeRequest,
+        UnitRequest,
+    },
+    decisions::{AcceptedBy, DecisionMode},
+    independence::GateSummaryRequest,
     json::{
         canonical_json, parse_strict,
         serde_json::{Value as Json, json},
     },
+    policy::VerificationMode,
     scenario::Scenario,
     state::{GateEvent, Store as _},
 };
@@ -417,4 +423,247 @@ fn an_original_file_in_an_artifact_folder_is_found_where_the_workspace_scan_does
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0]["original_path"], "src/pkg/values.py");
     assert_eq!(found[0]["target_path"], "node_modules/values.bin");
+}
+
+fn log_target_calls(project: &Project) -> std::path::PathBuf {
+    let log = project.temp.path().join("target-calls.log");
+    let path = project.path("migrated/subject.py");
+    let source = fs::read_to_string(&path).unwrap();
+    let log_literal = json!(log.to_str().unwrap());
+    let patched = source.replace(
+        "def inc(n):\n",
+        &format!(
+            "def inc(n):\n    with open({log_literal}, 'a', encoding='utf-8') as _log:\n        _log.write(f'{{n}}\\n')\n"
+        ),
+    );
+    assert_ne!(source, patched);
+    fs::write(path, patched).unwrap();
+    log
+}
+
+fn call_count(log: &Path) -> usize {
+    fs::read_to_string(log)
+        .map(|text| text.lines().count())
+        .unwrap_or(0)
+}
+
+fn fast_config(project: &Project) -> RuntimeConfig {
+    RuntimeConfig {
+        check_budget: Duration::ZERO,
+        ..project.config()
+    }
+}
+
+#[test]
+fn cached_gate_reuses_result_without_restaging_or_incrementing_runs() {
+    let project = Project::new(&["rate.txt"], |_| ());
+    let log = log_target_calls(&project);
+    let mut runtime = project.init().unwrap();
+    runtime.record(RecordRequest { units: None }).unwrap();
+    drop(runtime);
+
+    let mut runtime = open(project.path(""), fast_config(&project)).unwrap();
+    let first = runtime.gate("inc".into()).unwrap();
+    assert!(first.event.passed, "{:?}", first.event.reasons);
+    assert!(!first.cached);
+    assert!(!first.rerun_refused);
+    assert!(!first.event.forced);
+    assert_eq!(first.runs, 1);
+    assert_eq!(first.forced_runs, 0);
+    assert!(first.rerun_refused_at.is_empty());
+    let first_calls = call_count(&log);
+    assert!(first_calls > 0);
+
+    let second = runtime.gate("inc".into()).unwrap();
+    assert!(second.event.passed, "{:?}", second.event.reasons);
+    assert!(second.cached);
+    assert!(!second.rerun_refused);
+    assert_eq!(second.runs, 1);
+    assert_eq!(second.forced_runs, 0);
+    assert!(second.rerun_refused_at.is_empty());
+    assert_eq!(call_count(&log), first_calls);
+}
+
+#[test]
+fn user_again_forces_rerun() {
+    let project = Project::new(&["rate.txt"], |_| ());
+    let log = log_target_calls(&project);
+    let mut runtime = project.init().unwrap();
+    runtime.record(RecordRequest { units: None }).unwrap();
+    drop(runtime);
+
+    let mut runtime = open(project.path(""), fast_config(&project)).unwrap();
+    let first = runtime.gate("inc".into()).unwrap();
+    assert!(first.event.passed, "{:?}", first.event.reasons);
+    assert_eq!(first.runs, 1);
+    assert_eq!(first.forced_runs, 0);
+    let first_calls = call_count(&log);
+
+    let second = runtime
+        .gate_with_options(
+            "inc".into(),
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            true,
+        )
+        .unwrap();
+    assert!(second.event.passed, "{:?}", second.event.reasons);
+    assert!(!second.cached);
+    assert!(!second.rerun_refused);
+    assert!(second.event.forced);
+    assert_eq!(second.runs, 2);
+    assert_eq!(second.forced_runs, 1);
+    assert!(call_count(&log) > first_calls);
+}
+
+#[test]
+fn agent_again_under_ask_refuses_and_records_timestamp() {
+    let project = Project::new(&["rate.txt"], |_| ());
+    let log = log_target_calls(&project);
+    let mut runtime = project.init().unwrap();
+    runtime.record(RecordRequest { units: None }).unwrap();
+    drop(runtime);
+
+    let config = fast_config(&project);
+    let mut runtime = open(project.path(""), config.clone()).unwrap();
+    let first = runtime.gate("inc".into()).unwrap();
+    assert!(first.event.passed, "{:?}", first.event.reasons);
+    let first_calls = call_count(&log);
+    drop(runtime);
+
+    let mut agent = open_agent(project.path(""), config.clone()).unwrap();
+    let refused = agent.agent_gate_with_again("inc".into(), true).unwrap();
+    assert!(refused.passed, "{:?}", refused.reasons);
+    assert!(refused.cached);
+    assert!(refused.rerun_refused);
+    assert_eq!(refused.runs, 1);
+    assert_eq!(refused.forced_runs, 0);
+    assert_eq!(refused.rerun_refused_at.len(), 1);
+    assert_eq!(call_count(&log), first_calls);
+    drop(agent);
+
+    let mut runtime = open(project.path(""), config).unwrap();
+    let summary = runtime
+        .gate_summary(GateSummaryRequest {
+            unit: Some("inc".into()),
+        })
+        .unwrap();
+    assert_eq!(summary.units[0].runs, 1);
+    assert_eq!(summary.units[0].forced_runs, 0);
+    assert_eq!(summary.units[0].rerun_refused_at, refused.rerun_refused_at);
+}
+
+#[test]
+fn agent_again_under_auto_forces_rerun() {
+    let project = Project::new(&["rate.txt"], |_| ());
+    let log = log_target_calls(&project);
+    let mut runtime = project.init().unwrap();
+    runtime.record(RecordRequest { units: None }).unwrap();
+    runtime
+        .api()
+        .set_mode(SetModeRequest {
+            mode: DecisionMode::Auto,
+        })
+        .unwrap();
+    drop(runtime);
+
+    let config = fast_config(&project);
+    let mut runtime = open(project.path(""), config.clone()).unwrap();
+    let first = runtime.gate("inc".into()).unwrap();
+    assert!(first.event.passed, "{:?}", first.event.reasons);
+    let first_calls = call_count(&log);
+    drop(runtime);
+
+    let mut agent = open_agent(project.path(""), config.clone()).unwrap();
+    let forced = agent.agent_gate_with_again("inc".into(), true).unwrap();
+    assert!(forced.passed, "{:?}", forced.reasons);
+    assert!(!forced.cached);
+    assert!(!forced.rerun_refused);
+    assert_eq!(forced.runs, 2);
+    assert_eq!(forced.forced_runs, 1);
+    assert!(forced.rerun_refused_at.is_empty());
+    assert!(call_count(&log) > first_calls);
+}
+
+#[test]
+fn separate_gate_with_auto_contract_reuses_reproduce_and_counts_differences() {
+    let project = Project::new(&["rate.txt"], |_| ());
+    let subject_path = project.path("migrated/subject.py");
+    let source = fs::read_to_string(&subject_path).unwrap();
+    let patched = source.replace(
+        "return int(rates.pop()) + n",
+        "return int(rates.pop()) + n + (100 if n == 1 else 0)",
+    );
+    assert_ne!(source, patched);
+    fs::write(&subject_path, patched).unwrap();
+
+    let mut runtime = project.init().unwrap();
+    runtime.record(RecordRequest { units: None }).unwrap();
+    let scenario_id = runtime
+        .api()
+        .baseline(UnitRequest { unit: "inc".into() })
+        .unwrap()
+        .scenarios[0]
+        .scenario_id
+        .clone();
+    assert!(
+        runtime
+            .reproduce("inc".into())
+            .unwrap()
+            .fingerprints_digest
+            .is_some()
+    );
+    runtime
+        .api()
+        .set_mode(SetModeRequest {
+            mode: DecisionMode::Auto,
+        })
+        .unwrap();
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "inc",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true},
+        "rules": {
+            "allow-one": {
+                "category": "may-differ",
+                "selector": {"scenario": scenario_id, "path": "end:$.result.ok"}
+            }
+        }
+    })
+    .to_string();
+    let proposed = runtime
+        .propose_contract(ProposeContractRequest {
+            unit: "inc".into(),
+            contract,
+            reason: "accept intentional offset for n=1".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        proposed.decision.as_ref().and_then(|d| d.mode),
+        Some(DecisionMode::Auto)
+    );
+    drop(runtime);
+
+    fs::remove_dir_all(project.path("src")).unwrap();
+    let config = RuntimeConfig {
+        separate: true,
+        ..fast_config(&project)
+    };
+    let mut runtime = open(project.path(""), config).unwrap();
+    let gate = runtime
+        .gate_with_env("inc".into(), GateEnvironment::Separate)
+        .unwrap();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+    assert!(!gate.cached);
+    assert_eq!(
+        gate.decisions
+            .differences
+            .as_ref()
+            .and_then(|m| m.get(&AcceptedBy::Auto))
+            .copied(),
+        Some(1),
+        "{:?}",
+        gate.decisions
+    );
 }

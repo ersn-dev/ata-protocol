@@ -1,4 +1,4 @@
-//! Deterministic ordinal confidence summary (`v1`) and independence reporting types (ADR-031).
+//! Independence verdict and concrete gate-evidence summary types (ADR-031, #180).
 
 use std::collections::BTreeMap;
 
@@ -9,9 +9,6 @@ use crate::compare::ComparisonSource;
 use crate::decisions::Decisions;
 use crate::policy::{DefaultsProvenance, VerificationMode};
 use crate::sides::MadeFrom;
-
-/// Version identifier of the deterministic ordinal confidence summary rules.
-pub const CONFIDENCE_VERSION: &str = "v1";
 
 /// Returns whether an evidence item `kind` denotes a no-original-invocation checker.
 pub fn is_no_original_invocation_kind(kind: &str) -> bool {
@@ -49,33 +46,6 @@ pub struct IndependenceSummary {
     /// Concrete failing evidence items (present when `verdict` is `no`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<String>,
-}
-
-/// Deterministic ordinal confidence level (`v1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ConfidenceLevel {
-    /// No trusted gate, failed gate, stale gate, `ran independently: no`, or failed checker.
-    None,
-    /// Current passing gate with `ran independently: unknown` and no failed checkers.
-    Low,
-    /// Current passing gate with `ran independently: yes` under `temp-dir` or relaxed settings.
-    Medium,
-    /// Current passing gate with `ran independently: yes`, `separate` isolation, all-exact
-    /// comparison without contract relaxations, and all configured checkers passed.
-    High,
-}
-
-impl ConfidenceLevel {
-    /// Wire string representation (`none`, `low`, `medium`, or `high`).
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-        }
-    }
 }
 
 /// Output agreement summary for one evidence arm (`visible`, `hidden`, or `sealed`).
@@ -151,6 +121,18 @@ pub struct CopyScanSummary {
     pub match_count: u64,
 }
 
+impl CopyScanSummary {
+    /// Default summary when no copy scan ran.
+    pub fn not_run() -> Self {
+        Self {
+            status: "not-run".into(),
+            too_small_files: Vec::new(),
+            reason: None,
+            match_count: 0,
+        }
+    }
+}
+
 /// Configured checker counts grouped by evidence item kind.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckerKindSummary {
@@ -181,9 +163,9 @@ pub struct ComparisonSummary {
     pub errors_checked_by_kind_only: u64,
 }
 
-/// Underlying evidence components supporting a confidence summary.
+/// Underlying evidence components of a unit's latest gate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfidenceComponents {
+pub struct GateComponents {
     /// Per-arm output agreement (hidden arm exposes counts only, never points or scenario ids).
     pub arms: Vec<ArmAgreement>,
     /// Sealed scenario layer summary.
@@ -219,17 +201,22 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// Deterministic ordinal confidence summary for one unit.
+/// Concrete facts and independence summary derived from a unit's latest trusted gate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfidenceSummary {
-    /// Confidence rules version (`"v1"`).
-    pub version: String,
+pub struct UnitGateSummary {
     /// Discovered unit id.
     pub unit: String,
-    /// Deterministic ordinal confidence level.
-    pub level: ConfidenceLevel,
     /// Outcome of the latest trusted gate, or `None` if no trusted gate exists.
     pub gate_passed: Option<bool>,
+    /// Total trusted gate runs recorded for this unit in the trusted log suffix.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub runs: u64,
+    /// Total trusted forced (`--again`) gate runs recorded for this unit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub forced_runs: u64,
+    /// Timestamps of refused `--again` attempts under `ask` mode in the trusted log suffix.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rerun_refused_at: Vec<String>,
     /// Exact behavioral matches across evaluated points.
     pub outputs_matched: u64,
     /// Total evaluated points across arms (excluding `excluded` and `not-run`).
@@ -244,19 +231,19 @@ pub struct ConfidenceSummary {
     pub independence_evidence: Vec<String>,
     /// Underlying evidence components, present when a trusted gate exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub components: Option<ConfidenceComponents>,
+    pub components: Option<GateComponents>,
 }
 
-/// Select a unit or the entire session for confidence summary computation.
+/// Select a unit or the entire session for latest gate summary inspection.
 #[derive(Debug, Clone, Default)]
-pub struct ConfidenceRequest {
+pub struct GateSummaryRequest {
     /// `None` selects all discovered units.
     pub unit: Option<String>,
 }
 
-/// Confidence summaries for one or more units in discovery order.
+/// Latest gate summaries for one or more units in discovery order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfidenceResponse {
-    /// Per-unit confidence summaries in discovery order.
-    pub units: Vec<ConfidenceSummary>,
+pub struct GateSummaryResponse {
+    /// Per-unit latest gate summaries in discovery order.
+    pub units: Vec<UnitGateSummary>,
 }

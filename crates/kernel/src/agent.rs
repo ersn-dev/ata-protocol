@@ -6,11 +6,11 @@ use std::collections::BTreeSet;
 use ata_types::api::{
     AddInputsRequest, AgentAddedInputs, AgentGateResponse, AgentInputs, AgentKernelApi,
     AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState, ApiError,
-    DiscoverResponse, ErrorCode, FilesResponse, GateResponse, KernelApi, ProposeContractRequest,
-    ProposeRemovalRequest, RecordRequest, StatusRequest, UnitRequest, UnitStatus,
+    DiscoverResponse, ErrorCode, FilesResponse, GateOptions, GateResponse, KernelApi,
+    ProposeContractRequest, ProposeRemovalRequest, RecordRequest, StatusRequest, UnitRequest,
+    UnitStatus,
 };
 use ata_types::compare::CompareReport;
-use ata_types::confidence::{ConfidenceRequest, ConfidenceResponse};
 use ata_types::scenario::is_name;
 use ata_types::sides::DiscoveredUnit;
 
@@ -27,6 +27,16 @@ impl Kernel {
     /// Bind this kernel client to the agent channel for subsequent requests.
     pub fn restrict_to_agent(&mut self) {
         self.agent_channel = true;
+    }
+
+    /// Run the verification gate on the agent channel with explicit gate options.
+    pub fn agent_gate_with_options(
+        &mut self,
+        unit: String,
+        options: GateOptions,
+    ) -> Result<AgentGateResponse, ApiError> {
+        self.as_agent(|k| k.gate_with_options(unit, options))
+            .map(|g| agent_gate_response(&g))
     }
 
     fn on_agent_channel<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -229,13 +239,6 @@ impl AgentKernelApi for Kernel {
                 .collect()
         })
     }
-
-    fn agent_confidence(
-        &mut self,
-        request: ConfidenceRequest,
-    ) -> Result<ConfidenceResponse, ApiError> {
-        self.as_agent(|kernel| kernel.confidence(request))
-    }
 }
 
 /// Redact raw diagnostic, path, or evidence details from an error returned to an agent client.
@@ -286,10 +289,27 @@ pub fn agent_gate_response(gate: &GateResponse) -> AgentGateResponse {
         }
         all.retain(|_, count| *count > 0);
     }
+    let mut sealed = gate.sealed.clone();
+    if let Some(reason) = &mut sealed.reason {
+        *reason = agent_reason(&gate.event.unit, reason);
+    }
+    if sealed.status == "unavailable" {
+        sealed.batches.clear();
+    }
     let (reasons, requires_human, next_command) =
         classify_agent_reasons(&gate.event.unit, &gate.event.reasons);
     AgentGateResponse {
         passed: gate.event.passed,
+        cached: gate.cached,
+        rerun_refused: gate.rerun_refused,
+        runs: gate.runs,
+        forced_runs: gate.forced_runs,
+        rerun_refused_at: gate.rerun_refused_at.clone(),
+        outputs_matched: gate.outputs_matched,
+        outputs_total: gate.outputs_total,
+        outputs_not_run: gate.outputs_not_run,
+        independence: gate.independence.clone(),
+        sealed,
         reasons,
         requires_human,
         next_command,

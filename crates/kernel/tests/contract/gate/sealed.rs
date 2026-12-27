@@ -90,6 +90,7 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
     // Fix B0 scenario 1 -> Phase 1 passes, Phase 2 makes e10 and FAILS comparison, revealing e10!
     h.queue(vec![e10.clone()]);
     h.target_out.borrow_mut().insert(id(1), 10);
+    h.bump_target();
     let g1 = user.gate(UnitRequest { unit: UNIT.into() }).unwrap();
     assert!(!g1.event.passed);
     let revealed_digest = g1.event.revealed_digest.as_ref().expect("revealed batch");
@@ -166,7 +167,15 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
     assert!(st.units[0].reasons.is_empty());
 
     // Gate 3 has nothing left to vary: the revealed inputs run in Phase 1, so it still passes.
-    let g3 = user.gate(UnitRequest { unit: UNIT.into() }).unwrap();
+    let g3 = user
+        .gate_with_options(
+            UNIT.into(),
+            GateOptions {
+                again: true,
+                ..GateOptions::default()
+            },
+        )
+        .unwrap();
     assert!(g3.event.passed, "reasons: {:?}", g3.event.reasons);
     let r3 = h.report_json(&g3.event);
     evidence_schema.validate(&r3).unwrap();
@@ -221,7 +230,15 @@ fn static_hidden_partition_is_never_redrawn_when_sealed_batch_is_revealed() {
     // Gate 2 now has e10 revealed in Phase 1 visible arm, plus makes e20 in Phase 2.
     // The static hidden partition commitment must stay identical!
     h.queue(vec![e20.clone()]);
-    let g2 = user.gate(UnitRequest { unit: UNIT.into() }).unwrap();
+    let g2 = user
+        .gate_with_options(
+            UNIT.into(),
+            GateOptions {
+                again: true,
+                ..GateOptions::default()
+            },
+        )
+        .unwrap();
     assert!(g2.event.passed);
     let r2 = h.report_json(&g2.event);
     let commitment2 = r2["independence"]["hidden"]["commitment_digest"]

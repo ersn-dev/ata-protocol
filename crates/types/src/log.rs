@@ -31,6 +31,8 @@ pub enum Event {
     Mode(ModeEvent),
     /// Gate result.
     Gate(GateEvent),
+    /// An agent asked for `--again` under `ask` mode while nothing bound had changed.
+    RerunRefused(RerunRefusedEvent),
     /// Tool snapshot pin or replacement.
     Snapshot(SnapshotEvent),
     /// Baseline reproduction on the original side.
@@ -96,6 +98,13 @@ impl Event {
             }
             Self::Mode(event) => require(utc(&event.at), "invalid UTC time"),
             Self::Gate(event) => event.validate(),
+            Self::RerunRefused(event) => {
+                require(utc(&event.at), "invalid UTC time")?;
+                require(
+                    event.mode == DecisionMode::Ask,
+                    "rerun-refused applies only under decision mode `ask`",
+                )
+            }
             Self::Snapshot(event) => {
                 require(utc(&event.at), "invalid UTC time")?;
                 require(is_digest(&event.snapshot_digest), "invalid snapshot digest")?;
@@ -195,6 +204,18 @@ pub struct ModeEvent {
     /// RFC 3339 UTC time.
     pub at: String,
     /// The mode in force from here on.
+    pub mode: DecisionMode,
+}
+
+/// An agent attempted `--again` under `ask` mode when nothing bound had changed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RerunRefusedEvent {
+    /// Unit id.
+    pub unit: String,
+    /// RFC 3339 UTC time.
+    pub at: String,
+    /// Decision mode in force (`ask`).
     pub mode: DecisionMode,
 }
 

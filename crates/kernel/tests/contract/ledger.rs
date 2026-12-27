@@ -277,14 +277,10 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
         "{:?}",
         status_stale.units[0].reasons
     );
-    let conf_stale = kernel
-        .confidence(ata_types::confidence::ConfidenceRequest { unit: None })
+    let summary_stale = kernel
+        .gate_summary(ata_types::independence::GateSummaryRequest { unit: None })
         .unwrap();
-    assert_eq!(
-        conf_stale.units[0].level,
-        ata_types::confidence::ConfidenceLevel::None
-    );
-    let stale_components = conf_stale.units[0].components.as_ref().unwrap();
+    let stale_components = summary_stale.units[0].components.as_ref().unwrap();
     assert!(stale_components.stale);
     assert!(
         stale_components

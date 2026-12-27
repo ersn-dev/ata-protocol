@@ -536,6 +536,13 @@ pub struct GateEvent {
         deserialize_with = "present"
     )]
     pub revealed_digest: Option<String>,
+    /// Whether this gate run was forced with `--again` when no bound input had changed.
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "true_only"
+    )]
+    pub forced: bool,
     /// Outcome counts by status.
     pub counts: BTreeMap<String, u64>,
     /// Failures, empty on a pass.
@@ -713,6 +720,16 @@ pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
+}
+
+pub(crate) fn true_only<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    if bool::deserialize(deserializer)? {
+        Ok(true)
+    } else {
+        Err(serde::de::Error::custom("expected true"))
+    }
 }
 
 pub(crate) fn canonical(value: &impl Serialize) -> String {

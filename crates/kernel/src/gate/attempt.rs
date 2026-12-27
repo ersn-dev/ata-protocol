@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{CopyScanReport, ExecutionIsolation, ToolProvenance};
 use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, PlannedPoint};
-use ata_types::confidence::{IndependenceSummary, SealedSummary};
 use ata_types::contract::{Contract, Rule};
 use ata_types::decisions::{AcceptedBy, Decisions};
+use ata_types::independence::{
+    ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceSummary, SealedSummary,
+};
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
 };
@@ -69,11 +71,17 @@ pub(crate) struct FinishedAttempt {
     pub(crate) event: GateEvent,
     pub(crate) objects: Vec<StagedObject>,
     pub(crate) report: Option<CompareReport>,
+    pub(crate) sealed_report: Option<CompareReport>,
     pub(crate) private_bundle: Option<String>,
     pub(crate) spent_store: Option<(String, String)>,
     pub(crate) comparison_in_force: ComparisonInForce,
     pub(crate) errors_checked_by_kind_only: u64,
     pub(crate) independence: IndependenceSummary,
+    pub(crate) sealed: SealedSummary,
+    pub(crate) isolation: ExecutionIsolation,
+    pub(crate) copy_scan: CopyScanSummary,
+    pub(crate) checkers: Vec<CheckerKindSummary>,
+    pub(crate) arms: Vec<ArmAgreement>,
     pub(crate) defaults: DefaultsProvenance,
     pub(crate) decisions: Decisions,
     pub(crate) hidden_differences: Option<BTreeMap<AcceptedBy, u64>>,
@@ -313,6 +321,9 @@ impl Attempt {
         if !event.reasons.is_empty() {
             report["reasons"] = json!(event.reasons);
         }
+        if event.forced {
+            report["forced"] = json!(true);
+        }
         if self.report.is_some() || self.hidden_report.is_some() || self.sealed_report.is_some() {
             let mut combined: BTreeMap<String, u64> = BTreeMap::new();
             for arm in self
@@ -383,6 +394,9 @@ impl Attempt {
             if !self.full_reasons.is_empty() {
                 full_report["reasons"] = json!(self.full_reasons);
             }
+            if event.forced {
+                full_report["forced"] = json!(true);
+            }
             let mut full_warnings = self.warnings;
             if self.report.is_some()
                 || self.hidden_report.is_some()
@@ -410,7 +424,7 @@ impl Attempt {
             canonical_json(&bundle).expect("private bundle is canonicalizable")
         });
 
-        let independence_summary = crate::confidence::independence_from_report(&report);
+        let layers = crate::independence::gate_layers_from_report(&report);
         let report = canonical_json(&report).expect("report is canonicalizable");
         let report_digest = digest(&report);
         event.report_digest = Some(report_digest.clone());
@@ -429,11 +443,17 @@ impl Attempt {
             event: self.event,
             objects,
             report: self.report,
+            sealed_report: self.sealed_report,
             private_bundle,
             spent_store: self.spent_store,
             comparison_in_force: self.comparison_in_force,
             errors_checked_by_kind_only: self.errors_checked_by_kind_only,
-            independence: independence_summary,
+            independence: layers.independence,
+            sealed: layers.sealed,
+            isolation: layers.execution_isolation,
+            copy_scan: layers.copy_scan,
+            checkers: layers.checkers,
+            arms: layers.arms,
             defaults: self.defaults,
             decisions,
             hidden_differences,

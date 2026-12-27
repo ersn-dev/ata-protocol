@@ -236,7 +236,7 @@ impl Kernel {
                 ) {
                     attempt.checks.baseline_reproduction = "fail";
                     attempt.warnings = failed.warnings;
-                    return attempt.reason(failed.reason);
+                    attempt.reason(failed.reason);
                 } else {
                     attempt.checks.baseline_reproduction = "pass";
                 }

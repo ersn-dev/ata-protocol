@@ -1,5 +1,4 @@
 {
-  "version": "v1",
   "cases": [
     {
       "name": "no-trusted-gate",
@@ -22,8 +21,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "none"
+        "ran_independently": "unknown"
       }
     },
     {
@@ -47,8 +45,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "none"
+        "ran_independently": "unknown"
       }
     },
     {
@@ -72,8 +69,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "none"
+        "ran_independently": "yes"
       }
     },
     {
@@ -97,8 +93,7 @@
         }
       },
       "expected": {
-        "ran_independently": "no",
-        "level": "none"
+        "ran_independently": "no"
       }
     },
     {
@@ -122,8 +117,7 @@
         }
       },
       "expected": {
-        "ran_independently": "no",
-        "level": "none"
+        "ran_independently": "no"
       }
     },
     {
@@ -147,8 +141,7 @@
         }
       },
       "expected": {
-        "ran_independently": "no",
-        "level": "none"
+        "ran_independently": "no"
       }
     },
     {
@@ -174,8 +167,7 @@
         }
       },
       "expected": {
-        "ran_independently": "no",
-        "level": "none"
+        "ran_independently": "no"
       }
     },
     {
@@ -201,8 +193,7 @@
         }
       },
       "expected": {
-        "ran_independently": "no",
-        "level": "none"
+        "ran_independently": "no"
       }
     },
     {
@@ -228,8 +219,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "none"
+        "ran_independently": "yes"
       }
     },
     {
@@ -253,8 +243,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "high"
+        "ran_independently": "yes"
       }
     },
     {
@@ -279,8 +268,7 @@
         "accepted_under_mode": true
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "medium"
+        "ran_independently": "yes"
       }
     },
     {
@@ -307,8 +295,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "high"
+        "ran_independently": "yes"
       }
     },
     {
@@ -332,8 +319,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "medium"
+        "ran_independently": "yes"
       }
     },
     {
@@ -357,8 +343,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "medium"
+        "ran_independently": "yes"
       }
     },
     {
@@ -382,8 +367,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "medium"
+        "ran_independently": "yes"
       }
     },
     {
@@ -407,8 +391,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "medium"
+        "ran_independently": "yes"
       }
     },
     {
@@ -432,8 +415,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "medium"
+        "ran_independently": "yes"
       }
     },
     {
@@ -459,8 +441,7 @@
         }
       },
       "expected": {
-        "ran_independently": "yes",
-        "level": "medium"
+        "ran_independently": "yes"
       }
     },
     {
@@ -484,8 +465,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "low"
+        "ran_independently": "unknown"
       }
     },
     {
@@ -509,8 +489,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "low"
+        "ran_independently": "unknown"
       }
     },
     {
@@ -534,8 +513,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "low"
+        "ran_independently": "unknown"
       }
     },
     {
@@ -559,8 +537,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "low"
+        "ran_independently": "unknown"
       }
     },
     {
@@ -584,8 +561,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "low"
+        "ran_independently": "unknown"
       }
     },
     {
@@ -609,8 +585,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "low"
+        "ran_independently": "unknown"
       }
     },
     {
@@ -635,8 +610,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "low"
+        "ran_independently": "unknown"
       }
     },
     {
@@ -661,8 +635,7 @@
         }
       },
       "expected": {
-        "ran_independently": "no",
-        "level": "none"
+        "ran_independently": "no"
       }
     },
     {
@@ -686,8 +659,7 @@
         }
       },
       "expected": {
-        "ran_independently": "unknown",
-        "level": "low"
+        "ran_independently": "unknown"
       }
     }
   ]

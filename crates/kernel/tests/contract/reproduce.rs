@@ -430,6 +430,7 @@ fn reproduce_and_separate_gate_pass_without_invoking_original_side() {
             GateOptions {
                 env: GateEnvironment::Separate,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -507,6 +508,7 @@ fn separate_gate_fails_when_reproduce_missing_or_original_present_or_policy_viol
             GateOptions {
                 env: GateEnvironment::Separate,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -536,6 +538,7 @@ fn separate_gate_fails_when_reproduce_missing_or_original_present_or_policy_viol
             GateOptions {
                 env: GateEnvironment::Separate,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -607,6 +610,7 @@ fn copy_scan_fail_and_not_applicable_propagate_into_evidence_report() {
             GateOptions {
                 env: GateEnvironment::Local,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: false,
@@ -647,6 +651,7 @@ fn copy_scan_fail_and_not_applicable_propagate_into_evidence_report() {
             GateOptions {
                 env: GateEnvironment::Local,
                 mode: VerificationMode::Default,
+                again: true,
                 isolation: ExecutionIsolation::default(),
                 original_present_paths: Vec::new(),
                 copy_scan: Some(CopyScanReport {
@@ -797,7 +802,7 @@ fn a_ruled_source_prerequisite_reproduces_with_other_stdout_but_an_unruled_one_d
     assert!(!h.gate().event.passed);
     // A passed rule accepts the new stdout: the local gate re-records and passes, then reproduce does.
     *h.original_prerequisites.borrow_mut() = python_result("Python 3.13.0", true);
-    let gate = h.gate().event;
+    let gate = h.gate_again().event;
     assert!(gate.passed, "{:?}", gate.reasons);
     h.kernel.reproduce(crate::UNIT.into(), None, None).unwrap();
 }
