@@ -722,7 +722,7 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
     let id = h.propose_contract(&doc.to_string()).unwrap();
     h.approve(&id);
 
-    // 1. Before passing the gate, compare and agent_snapshot evaluate the baseline-free contract.
+    // 1. Before passing the gate, both comparisons evaluate the baseline-free contract.
     h.extra_target.borrow_mut().insert(
         (extra_id.clone(), "added".into()),
         Observation::from_json(&json!({"result": {"ok": 88}})).unwrap(),
@@ -735,12 +735,9 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
     assert!(compare.baseline_digest.is_none());
     assert!(compare.contract_digest.is_some());
     assert!(!compare.comparison.no_mismatch());
-    let snap = h
-        .kernel
-        .agent_snapshot(UnitRequest { unit: UNIT.into() })
-        .unwrap();
-    assert_eq!(snap.state.status, UnitStatus::Discovered);
-    assert!(snap.comparison.is_some());
+    assert_eq!(h.agent_status().status, UnitStatus::Discovered);
+    let agent = h.kernel.agent_compare(UnitRequest { unit: UNIT.into() });
+    assert!(!agent.unwrap().no_mismatch());
 
     // 2. Target meets requirement -> gate passes and unit transitions Discovered -> Verified.
     h.extra_target.borrow_mut().insert(
@@ -948,6 +945,7 @@ fn unsupported_source_unit_is_skipped_on_bulk_record_and_refused_on_explicit_ops
             prerequisites: Rc::new(RefCell::new(BTreeMap::new())),
         }),
         Box::new(Target {
+            default_policy: Rc::default(),
             prepare_fails: Rc::new(Cell::new(false)),
             prepare_calls: Rc::new(Cell::new(0)),
             revision: Rc::new(Cell::new(1)),
@@ -1023,13 +1021,14 @@ fn unsupported_source_unit_is_skipped_on_bulk_record_and_refused_on_explicit_ops
         ErrorCode::UnsupportedSource
     );
 
-    // Agent status reports NotSupported with reason, and agent_snapshot does not run compare.
+    // Agent status reports NotSupported with reason, and agent_compare runs nothing.
     let agent_states = kernel.agent_status(StatusRequest { unit: None }).unwrap();
     assert_eq!(agent_states[0].status, UnitStatus::NotSupported);
     assert!(!agent_states[0].reasons.is_empty());
-    let snap = kernel.agent_snapshot(request()).unwrap();
-    assert_eq!(snap.state.status, UnitStatus::NotSupported);
-    assert!(snap.comparison.is_none());
+    assert_eq!(
+        kernel.agent_compare(request()).unwrap_err().code,
+        ErrorCode::UnsupportedSource
+    );
 }
 
 #[test]

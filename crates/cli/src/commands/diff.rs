@@ -12,15 +12,19 @@ use std::{
 use ata_runtime::{
     RuntimeConfig,
     diff::{
-        self, DiffReport, DiffRequest, End, Group, LineDifference, ProgramInput,
+        self, DiffReport, DiffRequest, End, Group, LineDifference, ProgramInput, RecordingDiff,
         SessionDiffRequest, Stream, file_status, first_difference, first_file_difference,
         is_hidden, read_inputs, read_samples,
     },
+    final_report::{DifferenceCause, format_inline_value},
     start::DEFAULT_TIMEOUT_SECONDS,
 };
-use ata_types::{api::ApiError, json::serde_json::Value as Json};
+use ata_types::{api::ApiError, json::serde_json::Value as Json, scenario::Scenario, value::Value};
 
-use crate::{invalid_request, output::canonical};
+use crate::{
+    invalid_request,
+    output::{canonical, printable},
+};
 
 /// How many groups and unchecked inputs are printed; `--json` holds all of them.
 const SHOWN: usize = 10;
@@ -114,10 +118,7 @@ impl Diff {
 }
 
 /// The inputs named on the command line: samples first, then the JSON lines.
-pub(crate) fn read(
-    samples: Option<PathBuf>,
-    inputs: Option<PathBuf>,
-) -> Result<Vec<ProgramInput>, ApiError> {
+fn read(samples: Option<PathBuf>, inputs: Option<PathBuf>) -> Result<Vec<ProgramInput>, ApiError> {
     let mut all = match samples {
         Some(directory) => read_samples(&directory)?,
         None => Vec::new(),
@@ -140,6 +141,9 @@ pub(crate) fn read_text(path: &Path) -> Result<String, ApiError> {
 
 /// Print what was compared, one example per group of differences, and the next step.
 pub(crate) fn show(out: &mut impl Write, report: &DiffReport) -> io::Result<()> {
+    if let Some(recording) = &report.recording {
+        return show_recording(out, report, recording);
+    }
     let made = report.inputs.len() - report.given - report.generated;
     let mut parts = vec![format!("{} the same", report.same)];
     if report.both_always_failed() {
@@ -189,6 +193,95 @@ pub(crate) fn show(out: &mut impl Write, report: &DiffReport) -> io::Result<()> 
         writeln!(out, "Note: {note}")?;
     }
     writeln!(out, "Next: {}", report.next())?;
+    Ok(())
+}
+
+/// The comparison with a recording: one example per group with the steps of its input.
+fn show_recording(
+    out: &mut impl Write,
+    report: &DiffReport,
+    recording: &RecordingDiff,
+) -> io::Result<()> {
+    let noun = if report.given == 1 { "input" } else { "inputs" };
+    let mut parts = vec![format!("{} the same", report.same)];
+    if recording.different > 0 {
+        parts.push(format!("{} different", recording.different));
+    }
+    if !report.not_checked.is_empty() {
+        parts.push(format!("{} not checked", report.not_checked.len()));
+    }
+    writeln!(
+        out,
+        "Compared the new program with the recording on {} {noun}: {}",
+        report.given,
+        parts.join(", ")
+    )?;
+    for (number, group) in recording.groups.iter().take(SHOWN).enumerate() {
+        let count = group.inputs.len();
+        let (noun, verb) = if count == 1 {
+            ("input", "differs")
+        } else {
+            ("inputs", "differ")
+        };
+        let what = match &group.difference.cause {
+            DifferenceCause::Mismatch { location, kind } => format!("{location}: {kind}"),
+            DifferenceCause::CrashStderr => "stderr of runs that both failed".to_owned(),
+            DifferenceCause::WaitingDecision { proposal, location } => {
+                format!("{location}: waits for the decision on {proposal}")
+            }
+            DifferenceCause::Incomplete { reason } => reason.clone(),
+        };
+        writeln!(
+            out,
+            "\n{}. {count} {noun} {verb} in {}",
+            number + 1,
+            printable(&what)
+        )?;
+        show_scenario(out, &recording.inputs[group.inputs[0]])?;
+        if let Some(example) = &group.difference.example {
+            writeln!(out, "  at {}:", printable(&example.path))?;
+            for (side, value) in [("old", &example.expected), ("new", &example.actual)] {
+                let text = value
+                    .as_ref()
+                    .map_or("(nothing)", |value| value.text.as_str());
+                writeln!(out, "    {side}: {}", printable(text))?;
+            }
+        }
+    }
+    more(out, recording.groups.len(), "groups of differences")?;
+    if !report.not_checked.is_empty() {
+        writeln!(out, "\nNot checked:")?;
+        for (index, reason) in report.not_checked.iter().take(SHOWN) {
+            writeln!(out, "  {}", printable(reason))?;
+            show_scenario(out, &recording.inputs[*index])?;
+        }
+        more(out, report.not_checked.len(), "inputs")?;
+    }
+    writeln!(out)?;
+    for note in report.notes() {
+        writeln!(out, "Note: {}", printable(&note))?;
+    }
+    writeln!(out, "Next: {}", report.next())
+}
+
+/// The steps of a recorded input, one per line.
+fn show_scenario(out: &mut impl Write, scenario: &Scenario) -> io::Result<()> {
+    writeln!(out, "  input {}:", scenario.scenario_id)?;
+    let steps = scenario.body["steps"].as_array();
+    for (number, step) in steps.into_iter().flatten().enumerate() {
+        let action = step["action"].as_str().unwrap_or_default();
+        let input = match step.get("input").map(Value::from_json) {
+            Some(Ok(value)) => format_inline_value(&value),
+            _ => String::new(),
+        };
+        writeln!(
+            out,
+            "    {}. {} {}",
+            number + 1,
+            printable(action),
+            printable(&input)
+        )?;
+    }
     Ok(())
 }
 

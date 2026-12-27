@@ -477,6 +477,7 @@ mod tests {
             root: temp.path().to_owned(),
             workspace: temp.path().join("migrated"),
             target: "target".into(),
+            source: None,
         };
         assert_eq!(
             tool.target(session).default_compare("original"),

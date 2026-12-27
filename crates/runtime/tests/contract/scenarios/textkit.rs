@@ -10,10 +10,11 @@ use ata_host::MANIFEST_FILE;
 use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, open_agent};
 use ata_types::{
     api::{
-        AgentKernelApi as _, ErrorCode, ProposeContractRequest, RecordRequest, StatusRequest,
-        UnitStatus,
+        AgentKernelApi as _, DecideRequest, ErrorCode, ProposalRequest, ProposeContractRequest,
+        RecordRequest, StatusRequest, UnitStatus,
     },
     json::{canonical_json, digest, parse_strict, serde_json::json},
+    scenario::Scenario,
     sides::TargetSide as _,
 };
 
@@ -338,6 +339,73 @@ fn open_agent_works_while_a_proposal_waits_and_refuses_decisions() {
     let gate = agent.agent_gate(unit("textkit")).unwrap();
     // The gate ran under the rules in force and lists what waits.
     assert_eq!(gate.decisions.undecided.len(), 1);
+}
+
+#[test]
+fn a_unit_without_a_baseline_is_verified_by_its_approved_requirement() {
+    let fixture = Fixture::new();
+    fixture.install_tool(true);
+    let mut runtime = fixture.runtime();
+    // Nothing is recorded: the unit stays `discovered`.
+    let new_req = Scenario::from_body(json!({
+        "steps": [{
+            "action": "call",
+            "input": {"$map": [["fn", "slugify"], ["args", ["brand-new"]]]}
+        }],
+        "points": {
+            "after-call": {
+                "after_step": 0,
+                "components": ["result", "args_after", "stdout", "x-kwargs-after"]
+            }
+        }
+    }))
+    .unwrap();
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "textkit",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true},
+        "new_requirement_scenarios": [new_req.to_json()],
+        "rules": {
+            "brand-new-req": {
+                "category": "new-requirement",
+                "selector": {"scenario": new_req.scenario_id, "path": "after-call:$"},
+                "expected": {
+                    "result": {"ok": "brand-new"},
+                    "args_after": ["brand-new"],
+                    "stdout": {"$bytes": ""},
+                    "x-kwargs-after": {"$map": []}
+                }
+            }
+        }
+    });
+    let request = ProposeContractRequest {
+        unit: "textkit".into(),
+        contract: contract.to_string(),
+        reason: "zero-baseline requirement".into(),
+    };
+    let proposal = runtime.propose_contract(request).unwrap().proposal.id;
+    let reviewed = runtime.api().proposal(ProposalRequest {
+        proposal: proposal.clone(),
+    });
+    let decided = DecideRequest {
+        proposal,
+        proposal_digest: reviewed.unwrap().proposal_digest,
+        approve: true,
+    };
+    runtime.api().decide(decided).unwrap();
+
+    let compare = runtime.api().compare(unit("textkit")).unwrap();
+    assert!(compare.baseline_digest.is_none());
+    assert_eq!(compare.comparison.counts()["meets-requirement"], 1);
+
+    let gate = runtime.api().gate(unit("textkit")).unwrap().event;
+    assert!(gate.passed, "{:?}", gate.reasons);
+    assert!(gate.baseline_digest.is_none());
+    assert!(gate.original_revision.is_none());
+    assert_eq!(gate.counts["meets-requirement"], 1);
+    let status = runtime.api().status(StatusRequest { unit: None }).unwrap();
+    assert_eq!(status.units[0].status, UnitStatus::Verified);
 }
 
 fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {

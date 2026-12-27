@@ -139,6 +139,7 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
             root: self.root(),
             workspace: self.workspace.canonicalize().unwrap(),
             target: "target".into(),
+            source: None,
         }
     }
 }

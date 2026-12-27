@@ -1,9 +1,10 @@
-//! `ata diff [PART]`: compare the two programs of the migration in a project on its recorded inputs,
-//! and keep the answer in `.ata/work`.
+//! `ata diff [PART]`: compare the new program of the migration in a project with the old one, or with
+//! what a manifest recorded, on the recorded inputs, and keep the answer in `.ata/work`.
 
 use std::{path::PathBuf, time::Duration};
 
 use ata_host::store::FsStore;
+use ata_kernel::sanitize_agent_error;
 use ata_types::{
     api::{AgentKernelApi, AgentUnitState, ApiError, StatusRequest, UnitRequest, UnitStatus},
     decisions::DecisionMode,
@@ -11,9 +12,10 @@ use ata_types::{
     state::{Action, Store as _},
 };
 
-use super::{DiffReport, DiffRequest, ProgramInput, Verdict, diff, invalid};
+use super::{DiffReport, DiffRequest, ProgramInput, Verdict, diff, invalid, recording};
 use crate::{
     Runtime, RuntimeConfig,
+    add::choose,
     channel::daily,
     open::{open, project_root, store_for},
     response,
@@ -22,7 +24,8 @@ use crate::{
     work::{NOT_SAVED, SavedDiff, write_last},
 };
 
-/// What this run adds to the commands and options that are saved, or uses instead of them.
+/// What this run adds to the commands and options that are saved, or uses instead of them. With a
+/// manifest that ATA did not write only the part can be given.
 #[derive(Debug, Default)]
 pub struct SessionDiffRequest {
     /// The part of the migration; `None` for the only one.
@@ -59,10 +62,23 @@ pub fn diff_session(
     }
     let mut runtime = daily(open(root, config)?);
     if !runtime.is_generated() {
-        let part = request.part.as_deref().unwrap_or("UNIT");
-        return Err(invalid(format!(
-            "this migration was set up with a manifest that ATA did not write, so ata diff does not know the two commands. Compare with what was recorded: ata compare {part}"
-        )));
+        recording::refuse_options(&request)?;
+        let mut units = runtime
+            .kernel
+            .units_at_rest(StatusRequest { unit: None })
+            .map_err(sanitize_agent_error)?;
+        // A part that is not in this migration can still be named, to hear why it is not.
+        if request.part.is_none() {
+            units.retain(|unit| unit.unsupported.is_none());
+        }
+        let names: Vec<_> = units.iter().map(|unit| unit.unit.as_str()).collect();
+        let index = choose(&names, request.part.as_deref(), "as in ata diff PART")?;
+        let unit = units.swap_remove(index);
+        if let Some(reason) = unit.unsupported {
+            return Err(invalid(format!("{}: {reason}", unit.unit)));
+        }
+        let part = unit.unit.clone();
+        return keep(&store, &part, runtime.diff_recording(unit));
     }
     let (saved, is_rebuilt) = SavedDiff::load(&store, &runtime.root)?;
     let units = runtime.kernel.agent_status(StatusRequest { unit: None })?;
@@ -78,15 +94,38 @@ pub fn diff_session(
         )));
     };
     let answer = runtime.diff_part(&store, state, (saved, is_rebuilt), request);
-    let mut kept = json!({ "at": jiff::Timestamp::now().to_string(), "part": state.unit });
+    keep(&store, &state.unit, answer)
+}
+
+/// Keep `answer` for later commands and return it.
+fn keep(
+    store: &FsStore,
+    part: &str,
+    answer: Result<DiffReport, ApiError>,
+) -> Result<DiffReport, ApiError> {
+    let mut kept = json!({ "at": jiff::Timestamp::now().to_string(), "part": part });
     match &answer {
         Ok(report) => kept["result"] = response::diff(report),
         // An older answer would say something about programs that were not compared now.
         Err(err) => kept["error"] = response::error(err),
     }
-    let written = write_last(&store, &kept);
+    let written = write_last(store, &kept);
     let report = answer?;
     written.map(|()| report)
+}
+
+/// Said when only a decision of the user is missing for a recording.
+pub(super) fn waits_for_decision(part: &str, proposal: &str) -> ApiError {
+    invalid(format!(
+        "nothing is recorded for {part} until proposal {proposal} is decided, so nothing was compared. A person decides it: ata decide"
+    ))
+}
+
+/// Said when the build step of the new program failed.
+pub(super) fn not_built(reason: &str) -> ApiError {
+    invalid(format!(
+        "the new program could not be built, so nothing was compared: {reason}. Fix it, then run ata diff again"
+    ))
 }
 
 fn nothing_recorded() -> ApiError {
@@ -109,10 +148,9 @@ impl Runtime {
         // Without a recording nothing is hidden, and the marks are for the one that comes.
         if state.status == UnitStatus::Discovered {
             return Err(match state.decisions.undecided.first() {
-                Some(waiting) if waiting.action == Action::ReRecord => invalid(format!(
-                    "nothing is recorded for {part} until proposal {} is decided, so nothing was compared. A person decides it: ata decide",
-                    waiting.proposal
-                )),
+                Some(waiting) if waiting.action == Action::ReRecord => {
+                    waits_for_decision(part, &waiting.proposal)
+                }
                 _ => nothing_recorded(),
             });
         }
@@ -121,7 +159,7 @@ impl Runtime {
         }
         if recorded.undrawn {
             return Err(invalid(format!(
-                "the policy of {part} hides some of the recorded inputs, and the first final check chooses which. Until then ATA cannot say which ones may be shown, so nothing was compared. Run ata gate {part} first, or compare inputs of your own: ata diff OLD NEW --inputs FILE"
+                "the policy of {part} hides some of the recorded inputs, and the first final check chooses which. Until then ATA cannot say which ones may be shown, so nothing was compared. Run ata --final {part} first, or compare inputs of your own: ata diff OLD NEW --inputs FILE"
             )));
         }
         if recorded.scenarios.is_empty() {
@@ -132,19 +170,19 @@ impl Runtime {
         let skipped = recorded.scenarios.len() - inputs.len();
         if inputs.is_empty() {
             return Err(invalid(format!(
-                "none of the recorded inputs of {part} is one run of a program, so ata diff cannot run them. Compare with what was recorded: ata compare {part}"
+                "none of the recorded inputs of {part} is one run of a program, so ata diff cannot run them. The final check runs them: ata --final {part}"
             )));
         }
-        let session = tool_session(&self.root, &self.workspace, &self.session.target);
+        let session = tool_session(
+            &self.root,
+            &self.workspace,
+            &self.session.target,
+            self.session.source.as_deref(),
+        );
         let mut target = self.tool.target(session);
         target
             .prepare_once_for_gate(part.clone())
-            .map_err(|err| {
-                invalid(format!(
-                    "the new program could not be built, so nothing was compared: {}. Fix it, then run ata diff again",
-                    err.message
-                ))
-            })?;
+            .map_err(|err| not_built(&err.message))?;
 
         // The first reader for a file counts.
         let mut readers = request.readers;
@@ -203,9 +241,7 @@ impl Runtime {
         if report.verdict() == Verdict::NoDifference {
             report.remarks.push("Here both programs get your whole environment. In the final check they get only PATH and the variables that ata start was given with --pass-env.".into());
             if state.last_gate == Some(false) {
-                report.remarks.push(format!(
-                    "The last final check failed. If you changed nothing since then, the reason is something that ata diff does not see, such as a variable or an input that is kept secret; ata status {part} says more."
-                ));
+                report.remarks.push("The last final check failed. If you changed nothing since then, the reason is something that ata diff does not see, such as a variable or an input that is kept secret; ata says more.".into());
             }
         }
         Ok(report)

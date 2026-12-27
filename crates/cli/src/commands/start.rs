@@ -7,15 +7,17 @@ use std::{
 };
 
 use ata_runtime::{
-    InitOptions, ToolSource, response,
+    InitOptions, ToolSource,
+    diff::read_samples,
+    response,
     start::{
-        AGENTS_LINE, AgentsLine, Commands, DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, StartFrom,
-        StartReport, StartRequest,
+        AGENTS_LINE, AgentsLine, Commands, DEFAULT_TIMEOUT_SECONDS, Inputs, MAX_TIMEOUT_SECONDS,
+        StartFrom, StartReport, StartRequest,
     },
 };
 use ata_types::api::{ApiError, UnitStatus};
 
-use super::diff;
+use super::diff::read_text;
 use crate::output::{mode_name, write_init};
 
 #[derive(clap::Args)]
@@ -32,7 +34,8 @@ pub(crate) struct Start {
     /// File or folder that both programs read; `*` stands for anything but `/`. Can be repeated.
     #[arg(long, value_name = "PATH", requires = "old")]
     shared: Vec<String>,
-    /// File with one JSON input per line, or `-` for stdin.
+    /// File with one JSON input per line, or `-` for stdin. With a manifest that exists, scenario
+    /// bodies; `ata add --help` shows some.
     #[arg(long, value_name = "FILE")]
     inputs: Option<PathBuf>,
     /// Folder whose files are given on stdin, one input each.
@@ -64,8 +67,9 @@ pub(crate) struct Start {
     /// a migration set up from two commands.
     #[arg(long, conflicts_with_all = ["tool", "manifest", "inputs", "samples"])]
     again: bool,
-    /// Record only this unit again.
-    #[arg(long, value_name = "UNIT", requires = "again")]
+    /// With --again, record only this unit again. With --inputs, the unit that they are for, when
+    /// the manifest has several.
+    #[arg(long, value_name = "UNIT")]
     part: Option<String>,
     /// Installed tool that names both programs.
     #[arg(long, conflicts_with_all = ["old", "manifest"], requires = "workspace",
@@ -141,9 +145,20 @@ impl Start {
         } else {
             StartFrom::Saved
         };
+        let samples = match self.samples {
+            Some(directory) => read_samples(&directory)?,
+            None => Vec::new(),
+        };
+        let lines = self.inputs.map(|path| read_text(&path)).transpose()?;
+        let inputs = Inputs::new(samples, lines.as_deref())?;
+        if self.part.is_some() && !self.again && lines.is_none() {
+            return Err(crate::invalid_request(
+                "--part names the part that --again records or that --inputs are for; give one of them",
+            ));
+        }
         Ok(StartRequest {
             from,
-            inputs: diff::read(self.samples, self.inputs)?,
+            inputs,
             ignore_files: self.ignore_file,
             readers: self.read_with,
             ignore_stderr: self.ignore_stderr,
@@ -219,8 +234,13 @@ pub(crate) fn show(out: &mut impl Write, report: &StartReport) -> io::Result<()>
                 .proposals
                 .iter()
                 .partition(|entry| entry.accepted_by.is_some());
+            // With a manifest that ATA did not write, ata diff compares by the approved rules too.
+            let (kept, counts) = match &report.folders {
+                Some(_) => ("Kept for ata diff", "The final check still counts"),
+                None => ("Asked for", "ata diff and the final check still count"),
+            };
             if waiting.is_empty() && accepted.is_empty() {
-                writeln!(out, "Kept for ata diff: {}.", options.join(", "))?;
+                writeln!(out, "{kept}: {}.", options.join(", "))?;
             } else if accepted.is_empty() {
                 let ids: Vec<&str> = waiting
                     .iter()
@@ -233,7 +253,7 @@ pub(crate) fn show(out: &mut impl Write, report: &StartReport) -> io::Result<()>
                 };
                 writeln!(
                     out,
-                    "Kept for ata diff: {}. The final check still counts these bytes until you accept {noun} {} with ata decide.",
+                    "{kept}: {}. {counts} these bytes until you accept {noun} {} with ata decide.",
                     options.join(", "),
                     ids.join(", "),
                 )?;
@@ -247,7 +267,7 @@ pub(crate) fn show(out: &mut impl Write, report: &StartReport) -> io::Result<()>
                     }
                 }
             } else {
-                writeln!(out, "Kept for ata diff: {}.", options.join(", "))?;
+                writeln!(out, "{kept}: {}.", options.join(", "))?;
                 for entry in &accepted {
                     let mode = mode_name(entry.accepted_by.expect("accepted entry has a mode"));
                     writeln!(

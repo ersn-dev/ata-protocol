@@ -37,8 +37,9 @@ use ata_types::{
 
 use crate::{
     InitOptions, RecordRun, Runtime, RuntimeConfig, SourceDefaults, ToolSource,
+    add::{bodies_only, choose},
     channel::daily,
-    diff::{ProgramInput, check_reader, describe, inside, invalid},
+    diff::{ProgramInput, check_reader, describe, inside, invalid, read_input},
     open::{open, project_root, resolve_manifest_path, store_for},
     proposals::{
         ExclusionOptions, OptionProposal, changed_files_in, option_exclusions_for_recording,
@@ -67,7 +68,7 @@ pub struct StartRequest {
     /// Where the two programs are named.
     pub from: StartFrom,
     /// Inputs to record.
-    pub inputs: Vec<ProgramInput>,
+    pub inputs: Inputs,
     /// Files and folders whose changes do not count in `ata diff`.
     pub ignore_files: Vec<PathBuf>,
     /// `PATTERN=COMMAND`: files of which `ata diff` compares what a command shows.
@@ -76,7 +77,7 @@ pub struct StartRequest {
     pub ignore_stderr: bool,
     /// Record the original again, although it changed.
     pub again: bool,
-    /// The only unit to record again.
+    /// The only unit to record again, or the unit that the inputs are for.
     pub part: Option<String>,
 }
 
@@ -202,7 +203,10 @@ impl StartReport {
                 "Mark only what can do no harm whatever stands there: no file name, no record number, no limit for deleting.".into(),
             ]);
         } else {
-            guide.push("After each part, compare it with what was recorded: ata compare".into());
+            guide.extend([
+                "After each part, compare it with what was recorded: ata diff".into(),
+                "Add more inputs at any time: ata add FILE. Each line of FILE is a scenario body; ata add --help shows some.".into(),
+            ]);
         }
         guide.push("When nothing differs any more, run the final check: ata --final".into());
         guide
@@ -220,7 +224,7 @@ pub fn start(
     let store = store_for(root.clone(), &config);
     let session = store.peek_session()?;
     let options = Options::read(&root, &request)?;
-    let inputs = Inputs::new(request.inputs)?;
+    let inputs = request.inputs;
     let created = session.is_none();
     let used_tool_flag = matches!(request.from, StartFrom::Tool(_));
     let mut setup_changed = false;
@@ -247,8 +251,8 @@ pub fn start(
             runtime
         }
         (None, StartFrom::Tool(given)) => {
-            if !inputs.scenarios.is_empty() {
-                return Err(plain_inputs_refused());
+            if !inputs.plain.is_empty() {
+                return Err(bodies_only());
             }
             Runtime::init(root.clone(), given, config)?
         }
@@ -273,8 +277,8 @@ pub fn start(
     };
     let mut runtime = daily(runtime);
     let is_generated = runtime.is_generated();
-    if !inputs.scenarios.is_empty() && !is_generated {
-        return Err(plain_inputs_refused());
+    if !inputs.plain.is_empty() && !is_generated {
+        return Err(bodies_only());
     }
     let explicit_ignore_files = options.ignore_files.clone();
     let explicit_readers = options.readers.clone();
@@ -327,6 +331,7 @@ pub fn start(
     } else {
         runtime.go_on(
             &inputs,
+            request.part.as_deref(),
             saved.as_ref(),
             &explicit,
             &trial_files,
@@ -718,7 +723,12 @@ fn verify_updated_old_side(
     if recorded.undrawn || recorded.scenarios.is_empty() {
         return Ok(());
     }
-    let session = tool_session(root, &runtime.workspace, &runtime.session.target);
+    let session = tool_session(
+        root,
+        &runtime.workspace,
+        &runtime.session.target,
+        runtime.session.source.as_deref(),
+    );
     let run_once = || {
         let (_, reply) = draft_tool
             .original(session.clone())
@@ -926,12 +936,6 @@ fn other_migration(what: &str, session: &Session) -> ApiError {
     ))
 }
 
-fn plain_inputs_refused() -> ApiError {
-    invalid(
-        "--inputs and --samples are for a migration set up with --old and --new. The inputs of this manifest are in its scenario pools; add more with ata add FILE --part UNIT",
-    )
-}
-
 /// The options for `ata diff`, checked.
 struct Options {
     ignore_files: Vec<String>,
@@ -1020,8 +1024,8 @@ impl Options {
 }
 
 /// The given inputs as scenarios, each once.
-#[derive(Default)]
-pub(crate) struct Inputs {
+#[derive(Debug, Default)]
+pub struct Inputs {
     pub(crate) scenarios: Vec<Scenario>,
     known: BTreeSet<String>,
     /// Those that were not given as a scenario, by scenario id.
@@ -1032,16 +1036,38 @@ pub(crate) struct Inputs {
 }
 
 impl Inputs {
-    fn new(given: Vec<ProgramInput>) -> Result<Self, ApiError> {
+    /// The samples, then the inputs in `lines`, one per line: as for `ata diff`, or a scenario
+    /// body.
+    pub fn new(samples: Vec<ProgramInput>, lines: Option<&str>) -> Result<Self, ApiError> {
         let mut inputs = Self::default();
-        for input in given {
-            inputs.add(input)?;
+        for sample in samples {
+            inputs.add(sample)?;
+        }
+        let Some(text) = lines else {
+            return Ok(inputs);
+        };
+        for (line, number) in text.lines().zip(1..) {
+            let failed = |err: String| invalid(format!("inputs line {number}: {err}"));
+            let body = parse_strict(line)
+                .ok()
+                .filter(|json| json.get("steps").is_some());
+            match body {
+                Some(body) => {
+                    let scenario =
+                        Scenario::from_body(body).map_err(|err| failed(err.to_string()))?;
+                    inputs.add_scenario(scenario);
+                }
+                None => inputs.add(read_input(line).map_err(failed)?)?,
+            }
+        }
+        if inputs.scenarios.is_empty() {
+            return Err(invalid("the inputs are empty"));
         }
         Ok(inputs)
     }
 
     /// Add one run of a program.
-    pub(crate) fn add(&mut self, input: ProgramInput) -> Result<(), ApiError> {
+    fn add(&mut self, input: ProgramInput) -> Result<(), ApiError> {
         let scenario = scenario(&input)?;
         let id = scenario.scenario_id.clone();
         if input.vary_stdin || !input.vary.is_empty() {
@@ -1053,7 +1079,7 @@ impl Inputs {
     }
 
     /// Add an input as it is recorded.
-    pub(crate) fn add_scenario(&mut self, scenario: Scenario) {
+    fn add_scenario(&mut self, scenario: Scenario) {
         if self.known.insert(scenario.scenario_id.clone()) {
             self.scenarios.push(scenario);
         } else {
@@ -1167,6 +1193,7 @@ impl Runtime {
     fn go_on(
         &mut self,
         inputs: &Inputs,
+        part: Option<&str>,
         saved: Option<&SavedDiff>,
         explicit: &ExclusionOptions<'_>,
         trial_files: &BTreeSet<String>,
@@ -1197,6 +1224,14 @@ impl Runtime {
             .filter(|entry| entry.status != UnitStatus::NotSupported)
             .map(|entry| entry.unit.clone())
             .collect();
+        // Before anything is recorded: the inputs must not go to another unit.
+        let given_to = match inputs.scenarios.is_empty() {
+            true => None,
+            false => {
+                let names: Vec<_> = supported.iter().map(String::as_str).collect();
+                Some(names[choose(&names, part, "with --part")?].to_owned())
+            }
+        };
         let before =
             self.sync_option_proposals(&supported, saved, explicit, trial_files, is_generated)?;
         let new: Vec<_> = units
@@ -1204,21 +1239,35 @@ impl Runtime {
             .filter(|entry| entry.status == UnitStatus::Discovered)
             .map(|entry| entry.unit)
             .collect();
-        if inputs.scenarios.is_empty() {
-            if !new.is_empty() {
-                let request = RecordRequest { units: Some(new) };
-                let response = self.kernel.record(request);
-                run.response = response.map_err(|err| self.shown_error(err))?;
-            }
-        } else {
+        // The pool of a manifest that ATA wrote is empty, so the inputs alone are the recording.
+        if !new.is_empty() && !(is_generated && given_to.is_some()) {
+            let request = RecordRequest { units: Some(new) };
+            let response = self.kernel.record(request);
+            run.response = response.map_err(|err| self.shown_error(err))?;
+        }
+        if let Some(unit) = given_to {
             let request = AddInputsRequest {
                 units: vec![UnitInputs {
-                    unit: UNIT.into(),
+                    unit: unit.clone(),
                     scenarios: inputs.scenarios.clone(),
                 }],
             };
             let response = self.kernel.record_inputs(request);
-            run.response = response.map_err(|err| inputs.explained(err))?;
+            let added = response.map_err(|err| inputs.explained(err))?;
+            run.response.without_inputs.retain(|known| *known != unit);
+            match run.response.recorded.iter_mut().find(|r| r.unit == unit) {
+                // Its pool was recorded just before; one entry says both.
+                Some(entry) => {
+                    if let Some(last) = added.recorded.into_iter().next_back() {
+                        entry.baseline_digest = last.baseline_digest;
+                    }
+                }
+                None => run.response.recorded.extend(added.recorded),
+            }
+            run.response.pending.extend(added.pending);
+            if run.response.recorded.iter().all(|r| r.unit != unit) {
+                run.response.unchanged.extend(added.unchanged);
+            }
         }
         let after =
             self.sync_option_proposals(&supported, saved, explicit, trial_files, is_generated)?;
@@ -1253,7 +1302,12 @@ impl Runtime {
     pub(crate) fn require_same_original(&mut self, entry: &StatusEntry) -> Result<(), ApiError> {
         let unit = entry.unit.clone();
         let recorded = self.kernel.baseline(UnitRequest { unit })?.revision;
-        let session = tool_session(&self.root, &self.workspace, &self.session.target);
+        let session = tool_session(
+            &self.root,
+            &self.workspace,
+            &self.session.target,
+            self.session.source.as_deref(),
+        );
         let revision = self
             .tool
             .original(session)
@@ -1344,13 +1398,8 @@ impl Runtime {
         Ok(if units.iter().all(is_done) {
             "ata --final".into()
         } else {
-            let compare = if is_generated {
-                "ata diff"
-            } else {
-                "ata compare"
-            };
             format!(
-                "write the new program in {}, and compare after each part with {compare} as shown above",
+                "write the new program in {}, and compare after each part with ata diff as shown above",
                 self.session.workspace
             )
         })

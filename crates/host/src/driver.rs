@@ -27,7 +27,7 @@ use ata_types::{
     scenario::{ExecutionReply, Failure, PointObservation, SCHEMA, Scenario, is_name},
 };
 
-use crate::{ProcessTree, json};
+use crate::{ProcessTree, json, process};
 
 /// The driver protocol negotiated for a declared execution shape.
 pub(crate) fn protocol(execution: &str) -> Option<&'static str> {
@@ -63,6 +63,8 @@ type Exchange = (Json, bool);
 
 pub(crate) struct Client {
     tree: ProcessTree,
+    /// The end of the driver's stderr.
+    stderr: Option<Receiver<Vec<u8>>>,
     requests: Sender<Exchange>,
     replies: Receiver<Result<Json, String>>,
     id: u64,
@@ -81,6 +83,7 @@ impl Client {
         let mut stdout = BufReader::new(tree.stdout.take().expect("piped stdout"));
         let (requests, incoming) = mpsc::channel::<Exchange>();
         let (outgoing, replies) = mpsc::channel();
+        let stderr = process::drain(tree.stderr.take());
         if let Err(err) = thread::Builder::new()
             .name("ata-driver-stdio".into())
             .spawn(move || {
@@ -98,6 +101,7 @@ impl Client {
         }
         Ok(Self {
             tree,
+            stderr,
             requests,
             replies,
             id: 0,
@@ -125,6 +129,11 @@ impl Client {
             json!({"protocols":[protocol], "side":side, "root":root, "slots":slots, "bindings":bindings}),
             |result| negotiation(&result, name, version, execution, declared),
         )
+        .map_err(|err| {
+            // No input was sent yet, so what the driver wrote can be told.
+            let _ = self.tree.terminate();
+            process::with_stderr(err, self.stderr.as_ref())
+        })
     }
 
     pub(crate) fn finish(mut self) -> Result<(), String> {

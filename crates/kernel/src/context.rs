@@ -87,7 +87,7 @@ impl Requirements {
     pub(super) fn unknown(&self) -> Option<String> {
         self.unreadable.as_ref().map(|proposal| {
             format!(
-                "the stored document of contract proposal {proposal}, which nobody has decided, is missing or damaged, and it may declare a new input a new requirement; restore the document in `.ata/objects/`, or let the user reject the proposal, and then record the unit"
+                "the stored document of contract proposal {proposal}, which nobody has decided, is missing or damaged, and it may declare a new input a new requirement; restore the document in `.ata/objects/`, or let the user reject the proposal, and then run `ata start`"
             )
         })
     }
@@ -620,16 +620,6 @@ impl Context {
             }
         }
         Ok(())
-    }
-
-    pub(super) fn is_baseline_free_eligible(&self, unit: &str) -> bool {
-        self.history.trusted_from.is_some()
-            && self.history.recovery.is_none()
-            && self.ledger.active(unit).is_none()
-            && self.ledger.untrusted_record(unit).is_none()
-            && self
-                .active_contract(unit, None, Vec::new())
-                .is_ok_and(|(c, _, _)| c.digest().is_some() && !c.scenarios.is_empty())
     }
 
     pub(super) fn active_contract(

@@ -28,30 +28,36 @@
     },
     {
       "argv": [
-        "status",
-        "inc",
         "--json"
       ],
       "exit": 0,
       "json": {
+        "checkers": [],
+        "mode": "ask",
+        "next": "$message",
+        "session": true,
+        "setup_changes": 0,
+        "state": "not-checked",
+        "tool": "inc-fixture",
         "units": [
           {
-            "contract_digest": null,
-            "reasons": [
-              "no trusted baseline"
-            ],
-            "source": "original",
-            "status": "discovered",
-            "unit": "inc",
-            "unauthenticated_decisions": [],
             "decisions": {
               "accepted": [],
               "mode": "ask",
               "mode_changes": [],
               "undecided": []
-            }
+            },
+            "generators": [],
+            "inputs": 0,
+            "last_check": null,
+            "never_tried": [],
+            "next": "$message",
+            "problems": [],
+            "state": "not-checked",
+            "unit": "inc"
           }
-        ]
+        ],
+        "workspace": "migrated"
       }
     }
   ]

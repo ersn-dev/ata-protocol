@@ -23,6 +23,7 @@ use std::{
     process::ExitCode,
 };
 
+use args::{Args, Command, GateEnvArg, ModeArg};
 use ata_runtime::{
     Runtime, RuntimeConfig,
     diff::Verdict,
@@ -32,29 +33,21 @@ use ata_runtime::{
 };
 use ata_types::{
     api::{
-        AgentKernelApi as _, ApiError, BaselineResponse, ErrorCode, GateEnvironment,
-        ProposalRequest, ProposeContractRequest, ProposePolicyRequest, ProposeRemovalRequest,
-        StatusRequest, UnitRequest, UnitStatus,
+        AgentKernelApi as _, ApiError, ErrorCode, GateEnvironment, ProposeContractRequest,
+        ProposePolicyRequest, ProposeRemovalRequest, StatusRequest, UnitStatus,
     },
     decisions::DecisionMode,
     json::serde_json::json,
     policy::VerificationMode,
 };
-use clap::Parser as _;
-
-use args::{Args, Command, GateEnvArg, ModeArg, ShowCommand};
 use commands::{
     final_check::Audience,
     tool_use::{Finished, logged},
 };
-use output::{
-    Output, approved_next_hint, canonical, gate_next_hint, mode_name, printable, show_proposal,
-    status_next_hint, write_compare_header, write_comparison, write_context, write_decisions,
-    write_gate, write_proposed, write_status_line,
-};
+use output::{Output, approved_next_hint, canonical, mode_name, printable, write_proposed};
 
 fn main() -> ExitCode {
-    let args = Args::parse();
+    let args = Args::try_parse_any_order(std::env::args_os()).unwrap_or_else(|err| err.exit());
     let json = args.json;
     match execute(args) {
         Ok(code) => code,
@@ -62,13 +55,26 @@ fn main() -> ExitCode {
             let text = if json {
                 canonical(response::error(&error))
             } else {
-                format!("{}: {}", error.code.as_str(), error.message.escape_debug())
+                error_text(&error)
             };
             // Nobody may be left to read it.
             let _ = writeln!(io::stderr(), "{text}");
             ExitCode::from(2)
         }
     }
+}
+
+/// An error for a person to read. A message can quote what a program or a build printed: each of
+/// its lines is made harmless, and the later ones are indented so that none passes for ATA's own.
+fn error_text(error: &ApiError) -> String {
+    let mut text = format!("{}: ", error.code.as_str());
+    for (number, line) in error.message.lines().enumerate() {
+        if number > 0 {
+            text.push_str("\n  ");
+        }
+        text.push_str(&printable(line));
+    }
+    text
 }
 
 /// The exit code of a command that either holds or does not.
@@ -95,6 +101,13 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
     } = args;
     let output = Output { json };
     let config = || RuntimeConfig::from_env().with_authority(authority.clone());
+    // Host commands of a manifest get their project on stdin and use no authority.
+    if !matches!(
+        command,
+        Some(Command::Operation(_) | Command::Driver { .. } | Command::Fuzzer { .. })
+    ) {
+        Runtime::check_authority(&project, &config())?;
+    }
     if let Some(unit) = show_hidden {
         if command.is_some() {
             return Err(invalid_request(
@@ -263,90 +276,6 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 |out| write_proposed(out, &response),
             )?;
         }
-        Command::Show { target } => match target {
-            ShowCommand::Baseline { unit } => {
-                let set = ata_runtime::open(project, config())?
-                    .api()
-                    .baseline(UnitRequest { unit })?;
-                let baseline_response = BaselineResponse::from(&set);
-                output.emit(
-                    || response::baseline(&baseline_response),
-                    |out| {
-                        match &set.source {
-                            Some(source) => {
-                                writeln!(out, "Baseline for {:?} ({source})", set.unit)?
-                            }
-                            None => writeln!(out, "Baseline for {:?}", set.unit)?,
-                        }
-                        writeln!(out, "  digest: {}", baseline_response.baseline_digest)?;
-                        writeln!(out, "  revision: {:?}", set.revision)?;
-                        writeln!(
-                            out,
-                            "  scenarios: {} ({} observations)",
-                            set.scenarios.len(),
-                            set.observations.len()
-                        )?;
-                        Ok(())
-                    },
-                )?;
-            }
-            ShowCommand::Files { unit } => {
-                let response = ata_runtime::open(project, config())?
-                    .api()
-                    .files(UnitRequest { unit })?;
-                output.emit(
-                    || response::files(&response),
-                    |out| {
-                        writeln!(out, "Listed {} files", response.files.len())?;
-                        for path in &response.files {
-                            writeln!(out, "  {path:?}")?;
-                        }
-                        Ok(())
-                    },
-                )?;
-            }
-            ShowCommand::Checkers => {
-                let checkers = ata_runtime::open(project, config())?.checkers()?;
-                output.emit(
-                    || response::checkers(&checkers),
-                    |out| {
-                        if checkers.is_empty() {
-                            writeln!(out, "(no checkers)")?;
-                        } else {
-                            for checker in &checkers {
-                                writeln!(
-                                    out,
-                                    "{}  v{}  {}",
-                                    checker.name, checker.version, checker.digest
-                                )?;
-                            }
-                        }
-                        Ok(())
-                    },
-                )?;
-            }
-            ShowCommand::Context { unit } => {
-                let envelope =
-                    ata_runtime::open(project, config())?.context(UnitRequest { unit })?;
-                output.emit(|| envelope.clone(), |out| write_context(out, &envelope))?;
-            }
-            ShowCommand::Proposal { proposal } => {
-                let response = ata_runtime::open(project, config())?
-                    .api()
-                    .proposal(ProposalRequest { proposal })?;
-                output.emit(
-                    || response::proposal(&response),
-                    |out| {
-                        show_proposal(out, &response.proposal)?;
-                        writeln!(out, "  digest: {}", response.proposal_digest)?;
-                        for line in &response.review {
-                            writeln!(out, "  {}", printable(line))?;
-                        }
-                        Ok(())
-                    },
-                )?;
-            }
-        },
         Command::Diff(options) => {
             let config = config();
             return logged(LoggedCommand::Diff, &project, &config, || {
@@ -365,49 +294,6 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     unit: report.part,
                 })
             });
-        }
-        Command::Compare { units } => {
-            let explicit_single = units.len() == 1;
-            let mut runtime = ata_runtime::open(project, config())?;
-            let resolved = resolve_units(&mut runtime, units)?;
-            let mut results = Vec::with_capacity(resolved.len());
-            for unit in resolved {
-                let response = runtime.api().compare(UnitRequest { unit: unit.clone() })?;
-                results.push((unit, response));
-            }
-            output.emit(
-                || {
-                    if explicit_single {
-                        response::compare(&results[0].1)
-                    } else {
-                        let items: Vec<_> = results
-                            .iter()
-                            .map(|(unit, response)| {
-                                let mut value = response::compare(response);
-                                if let Some(obj) = value.as_object_mut() {
-                                    obj.insert("unit".into(), json!(unit));
-                                }
-                                value
-                            })
-                            .collect();
-                        json!({ "units": items })
-                    }
-                },
-                |out| {
-                    let multi = results.len() > 1;
-                    for (unit, response) in &results {
-                        if multi {
-                            writeln!(out, "Unit {unit:?}")?;
-                        }
-                        write_compare_header(out, response)?;
-                        write_comparison(out, &response.comparison)?;
-                    }
-                    Ok(())
-                },
-            )?;
-            return Ok(passed(results.iter().all(|(_, response)| {
-                response.comparison.complete() && response.comparison.no_mismatch()
-            })));
         }
         Command::Propose {
             unit,
@@ -483,7 +369,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         if approve {
                             writeln!(out, "Next: {}", approved_next_hint(&reviewed_proposal))?;
                         } else {
-                            writeln!(out, "Next: ata status")?;
+                            writeln!(out, "Next: ata")?;
                         }
                         Ok(())
                     },
@@ -613,136 +499,19 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         }
                     }
                     if responses.len() == 1 {
-                        writeln!(out, "Next: ata gate {} --env separate", responses[0].unit)?;
-                    } else {
-                        writeln!(out, "Next: ata gate --env separate")?;
-                    }
-                    Ok(())
-                },
-            )?;
-        }
-        Command::Gate {
-            units,
-            env,
-            strict,
-            verbose,
-            again,
-        } => {
-            let explicit_single = units.len() == 1;
-            let mode = if strict {
-                VerificationMode::Strict
-            } else {
-                VerificationMode::Default
-            };
-            let (mut runtime, gate_env) = match env {
-                GateEnvArg::Local => (
-                    ata_runtime::open(project, config())?,
-                    GateEnvironment::Local,
-                ),
-                GateEnvArg::Separate => (
-                    ata_runtime::open(
-                        project,
-                        RuntimeConfig {
-                            separate: true,
-                            ..config()
-                        },
-                    )?,
-                    GateEnvironment::Separate,
-                ),
-            };
-            let resolved = resolve_units(&mut runtime, units)?;
-            let mut responses = Vec::with_capacity(resolved.len());
-            runtime.begin_check();
-            for unit in resolved {
-                responses.push(runtime.gate_with_options(unit, gate_env, mode, again)?);
-            }
-            output.emit(
-                || {
-                    if explicit_single {
-                        response::gate(&responses[0])
-                    } else {
-                        let items: Vec<_> = responses.iter().map(response::gate).collect();
-                        json!({ "units": items })
-                    }
-                },
-                |out| {
-                    for response in &responses {
-                        write_decisions(out, &response.event.unit, &response.decisions)?;
-                        write_gate(
-                            out,
-                            &response.event,
-                            &response.decisions,
-                            Some(&response.source),
-                            Some(&response.tool),
-                            response.comparison.as_ref(),
-                            Some(response.comparison_in_force),
-                            response.errors_checked_by_kind_only,
-                            Some((
-                                response.outputs_matched,
-                                response.outputs_total,
-                                response.outputs_not_run,
-                            )),
-                            Some(&response.independence),
-                            Some(&response.sealed),
-                            Some(response.mode),
-                            Some(response.defaults),
-                            verbose || strict,
-                        )?;
-                        if let Some(report) = &response.comparison {
-                            write_comparison(out, report)?;
-                        }
-                        if let Some(next) = gate_next_hint(&response.event, &response.decisions) {
-                            writeln!(out, "Next: {next}")?;
-                        }
-                    }
-                    Ok(())
-                },
-            )?;
-            return Ok(passed(
-                responses.iter().all(|response| response.event.passed),
-            ));
-        }
-        Command::Status { unit } => {
-            let response = ata_runtime::open(project, config())?
-                .api()
-                .status(StatusRequest { unit })?;
-            output.emit(
-                || response::status(&response),
-                |out| {
-                    if response.units.is_empty() {
-                        writeln!(out, "No discovered units")?;
-                    }
-                    for entry in &response.units {
-                        write_status_line(out, entry)?;
-                        for reason in &entry.reasons {
-                            writeln!(out, "  {}", reason.escape_debug())?;
-                        }
-                        if let Some(contract) = &entry.contract_digest {
-                            writeln!(out, "  contract {contract}")?;
-                        }
-                        if let Some(policy) = &entry.policy_digest {
-                            writeln!(out, "  policy {policy}")?;
-                        }
-                        for proposal in &entry.unauthenticated_decisions {
-                            writeln!(out, "  Unauthenticated decision for {proposal:?}")?;
-                        }
-                    }
-                    if response.tool.snapshot_replaced {
                         writeln!(
                             out,
-                            "Tool snapshot replaced {} time(s)",
-                            response.tool.replacement_count
+                            "Next: ata --final {} --env separate",
+                            responses[0].unit
                         )?;
-                    }
-                    if let Some(hint) = status_next_hint(&response.units) {
-                        writeln!(out, "Next: {hint}")?;
+                    } else {
+                        writeln!(out, "Next: ata --final --env separate")?;
                     }
                     Ok(())
                 },
             )?;
         }
         Command::Operation(operation) => return commands::operation::run(operation).map(passed),
-        Command::Scenarios(command) => return commands::scenarios::run(command).map(passed),
         Command::Driver { name } => return Ok(passed(commands::driver::run(name))),
         Command::Fuzzer { name } => return commands::fuzzer::run(name).map(passed),
     }
@@ -828,5 +597,19 @@ fn io_failure(error: io::Error) -> ApiError {
     ApiError {
         code: ErrorCode::StorageFailure,
         message: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_shows_real_lines_and_no_control_characters() {
+        let error = invalid_request("build \"cargo\" failed:\r\nerror: \u{1b}[31mbad\rok");
+        assert_eq!(
+            error_text(&error),
+            "invalid_request: build \"cargo\" failed:\n  error: \\u{1b}[31mbad\\rok"
+        );
     }
 }

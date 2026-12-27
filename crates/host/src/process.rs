@@ -240,6 +240,46 @@ pub struct Capture {
 /// How often a running program is checked for its exit.
 const POLL: Duration = Duration::from_millis(1);
 
+/// The most of the stderr of a process that is kept for its error.
+const MAX_STDERR_TAIL: usize = 4096;
+
+/// Read a process's piped stderr to its end on its own thread, so that it cannot block, and
+/// keep the last of it.
+pub(crate) fn drain(pipe: Option<ChildStderr>) -> Option<Receiver<Vec<u8>>> {
+    let mut pipe = pipe?;
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut tail = Vec::new();
+        let mut chunk = [0; MAX_STDERR_TAIL];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    tail.extend_from_slice(&chunk[..read]);
+                    tail.drain(..tail.len().saturating_sub(MAX_STDERR_TAIL));
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        let _ = sender.send(tail);
+    });
+    Some(receiver)
+}
+
+/// `error` with the end of what its process wrote to stderr. Only for a process that was given
+/// no input that could be hidden, and only after it was stopped.
+pub(crate) fn with_stderr(error: String, stderr: Option<&Receiver<Vec<u8>>>) -> String {
+    // A descendant that left the process tree can hold the pipe open: do not wait for it.
+    let tail = stderr.and_then(|tail| tail.recv_timeout(Duration::from_secs(1)).ok());
+    match tail.as_deref().map(String::from_utf8_lossy) {
+        Some(text) if !text.trim().is_empty() => {
+            format!("{error}\nIt wrote to stderr:\n{}", text.trim())
+        }
+        _ => error,
+    }
+}
+
 /// Run `command` once with `stdin`, keeping at most `limit` bytes of each output stream.
 ///
 /// The whole process tree is killed when the program exits and at the deadline. A descendant
@@ -671,6 +711,26 @@ mod host_command {
 
     fn use_host(tool: &mut Tool, path: &Path) {
         Arc::get_mut(&mut tool.0).unwrap().host = Some(path.to_owned());
+    }
+
+    #[test]
+    fn an_operation_of_a_manifest_with_another_name_learns_that_name() {
+        let (temp, _) = inc_fixture(|manifest| {
+            manifest["operations"]["discover"]["command"] = json!(["ata", "discover"]);
+        });
+        let renamed = temp.path().join("other.json");
+        fs::rename(temp.path().join(crate::MANIFEST_FILE), &renamed).unwrap();
+        let mut tool = Tool::load_manifest(renamed, None).unwrap();
+        let host = temp.path().join("host-ata");
+        // A host that finds the unit only when it is given the manifest file name.
+        fs::write(
+            &host,
+            "#!/bin/sh\ncat >/dev/null\n[ \"$ATA_MANIFEST_FILE\" = other.json ] && echo '{\"ok\":{\"units\":[\"inc\"]}}'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o755)).unwrap();
+        use_host(&mut tool, &host);
+        assert_eq!(tool.0.discover(&json!({})).unwrap()[0].id, "inc");
     }
 
     #[test]

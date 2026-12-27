@@ -120,6 +120,36 @@ fn manifest_schema_validates_target_source_combination_compare() {
 }
 
 #[test]
+fn manifest_schema_takes_extensions_where_the_reader_does() {
+    let validator = validator();
+    let calc = parse_strict(
+        &fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let with = |pointer: &str, member: &str, value| {
+        let mut manifest = calc.clone();
+        manifest.pointer_mut(pointer).unwrap()[member] = value;
+        validator.is_valid(&manifest)
+    };
+    let pool = json!({"pool": "pool", "source": "python", "x-note": 1});
+    assert!(with("/scenario_pools", "add", pool));
+    assert!(with("/operations/discover", "x-note", json!(1)));
+    let inputs = json!({"files": [], "x-note": 1});
+    assert!(with("/sources/python/driver", "inputs", inputs.clone()));
+    assert!(with("/targets/python/driver", "inputs", inputs));
+    assert!(!with("/operations", "x-note", json!(1)));
+    assert!(!with(
+        "/operations",
+        "context",
+        calc["operations"]["discover"].clone()
+    ));
+    assert!(!with("/targets/python", "sources", json!({})));
+}
+
+#[test]
 fn manifest_schema_takes_a_note_of_at_most_1000_characters() {
     let validator = validator();
     let calc = parse_strict(

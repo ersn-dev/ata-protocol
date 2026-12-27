@@ -11,7 +11,7 @@ use ata_host::{MANIFEST_FILE, Tool, ToolSession};
 use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource};
 use ata_types::{
     api::RecordRequest,
-    compare::{ComparisonSource, Status},
+    compare::{ComparisonSource, DiffKind, Status},
     json::{canonical_json, parse_strict, serde_json::json},
     sides::{OriginalSide as _, TargetSide as _},
 };
@@ -67,6 +67,7 @@ fn textkit_go_original_revision_is_invariant_to_target_combination_compare() {
         root: root.clone(),
         workspace: root.join("migrated"),
         target: "go".into(),
+        source: None,
     };
 
     let original_rev = |path: &Path, id: &str| {
@@ -300,14 +301,21 @@ fn textkit_go_target_gates_without_approvals_and_catches_wrong_error_kind() {
         .comparison
         .as_ref()
         .expect("wrong error kind reaches comparison");
-    let tiers = wrong_report.error_tier_summary();
+    let kinds: Vec<_> = wrong_report
+        .points
+        .iter()
+        .flat_map(|point| &point.outcomes)
+        .filter(|outcome| outcome.status == Status::Mismatch)
+        .flat_map(|outcome| &outcome.differences)
+        .map(|difference| (difference.kind, difference.path.as_str()))
+        .collect();
+    assert!(!kinds.is_empty());
     assert!(
-        tiers.error_kind > 0,
-        "expected error-kind tier mismatch, got {tiers:?}"
+        kinds.iter().all(|(kind, path)| {
+            *kind == DiffKind::ErrorKind && !path.ends_with(".result.error.native")
+        }),
+        "{kinds:?}"
     );
-    assert_eq!(tiers.native, 0);
-    assert_eq!(tiers.message, 0);
-    assert!(!tiers.only_messages());
 
     // Value mutant M01 is still caught as well.
     fs::write(target.join("build-tags"), format!("{SLUGIFY_MUTANT}\n")).unwrap();

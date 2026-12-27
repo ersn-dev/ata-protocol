@@ -26,6 +26,9 @@ use crate::{
 /// Maximum characters shown in a plain-text value preview before truncating.
 const MAX_PREVIEW_CHARS: usize = 200;
 
+/// The step out of a history that cannot be authenticated.
+pub(crate) const RECOVER: &str = "ata recover, which the person runs in a terminal";
+
 /// Overall status of a unit or final check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndState {
@@ -252,7 +255,8 @@ fn format_value(value: &Value) -> String {
     }
 }
 
-fn format_inline_value(value: &Value) -> String {
+/// `value` on one line, with strings in quotes, cut when it is long.
+pub fn format_inline_value(value: &Value) -> String {
     match &value.data {
         Data::String(s) => format!("{s:?}"),
         _ => format_value(value),
@@ -375,19 +379,49 @@ fn collect_differences(
     pending: &[(Proposal, Contract)],
     agent_channel: bool,
 ) -> (Vec<DifferenceGroup>, bool) {
-    let mut groups: BTreeMap<DifferenceCause, (u64, u64, Option<DiffExample>)> = BTreeMap::new();
+    let result: Vec<DifferenceGroup> = group_differences(visible, sealed, pending, agent_channel)
+        .into_iter()
+        .map(|(group, _)| group)
+        .collect();
+    let suggest_ignore_stderr = result
+        .iter()
+        .any(|group| matches!(group.cause, DifferenceCause::CrashStderr));
+    (result, suggest_ignore_stderr)
+}
 
-    let mut record = |cause: DifferenceCause, is_sealed: bool, example: Option<DiffExample>| {
-        let entry = groups.entry(cause).or_insert((0, 0, None));
-        if is_sealed {
-            entry.1 += 1;
-        } else {
-            entry.0 += 1;
-        }
-        if entry.2.is_none() {
-            entry.2 = example;
-        }
-    };
+/// The groups, most frequent first, each with the ids of the scenarios it was seen on. The example
+/// of a group is from the first of them.
+pub(crate) fn group_differences(
+    visible: Option<&CompareReport>,
+    sealed: Option<&CompareReport>,
+    pending: &[(Proposal, Contract)],
+    agent_channel: bool,
+) -> Vec<(DifferenceGroup, Vec<String>)> {
+    #[derive(Default)]
+    struct Seen {
+        visible: u64,
+        sealed: u64,
+        example: Option<DiffExample>,
+        scenarios: Vec<String>,
+    }
+    let mut groups: BTreeMap<DifferenceCause, Seen> = BTreeMap::new();
+
+    let mut record =
+        |cause: DifferenceCause, is_sealed: bool, scenario: &str, example: Option<DiffExample>| {
+            let entry = groups.entry(cause).or_default();
+            if is_sealed {
+                entry.sealed += 1;
+            } else {
+                entry.visible += 1;
+            }
+            if entry.example.is_none() {
+                entry.example = example;
+            }
+            // A report lists the points of a scenario one after the other.
+            if entry.scenarios.last().is_none_or(|last| last != scenario) {
+                entry.scenarios.push(scenario.to_owned());
+            }
+        };
 
     for (report, is_sealed) in [(visible, false), (sealed, true)] {
         let Some(report) = report else { continue };
@@ -397,16 +431,22 @@ fn collect_differences(
                     reason: format!("unexpected {} observation", unexpected.kind.as_str()),
                 },
                 is_sealed,
+                &unexpected.scenario_id,
                 None,
             );
         }
-        for (_, reason) in &report.failures {
+        for (scenario, reason) in &report.failures {
             let reason = if agent_channel {
                 "scenario failed".to_owned()
             } else {
                 format!("scenario failed: {reason}")
             };
-            record(DifferenceCause::Incomplete { reason }, is_sealed, None);
+            record(
+                DifferenceCause::Incomplete { reason },
+                is_sealed,
+                scenario,
+                None,
+            );
         }
         for point in &report.points {
             let both_crashed = exited_nonzero(point);
@@ -418,6 +458,7 @@ fn collect_differences(
                                 reason: "missing observation".to_owned(),
                             },
                             is_sealed,
+                            &point.scenario_id,
                             None,
                         );
                     }
@@ -427,6 +468,7 @@ fn collect_differences(
                                 reason: "not run".to_owned(),
                             },
                             is_sealed,
+                            &point.scenario_id,
                             None,
                         );
                     }
@@ -443,6 +485,7 @@ fn collect_differences(
                                     kind: "mismatch".to_owned(),
                                 },
                                 is_sealed,
+                                &point.scenario_id,
                                 None,
                             );
                         }
@@ -466,7 +509,12 @@ fn collect_differences(
                                     kind: plain_diff_kind(diff.kind).to_owned(),
                                 }
                             };
-                            record(cause, is_sealed, Some(diff_example(diff)));
+                            record(
+                                cause,
+                                is_sealed,
+                                &point.scenario_id,
+                                Some(diff_example(diff)),
+                            );
                         }
                     }
                     _ => {}
@@ -475,27 +523,25 @@ fn collect_differences(
         }
     }
 
-    let mut result: Vec<DifferenceGroup> = groups
+    let mut result: Vec<_> = groups
         .into_iter()
-        .map(
-            |(cause, (visible_count, sealed_count, example))| DifferenceGroup {
+        .map(|(cause, seen)| {
+            let group = DifferenceGroup {
                 cause,
-                count: visible_count + sealed_count,
-                visible_count,
-                sealed_count,
-                example,
-            },
-        )
+                count: seen.visible + seen.sealed,
+                visible_count: seen.visible,
+                sealed_count: seen.sealed,
+                example: seen.example,
+            };
+            (group, seen.scenarios)
+        })
         .collect();
-    result.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.cause.cmp(&b.cause)));
-    let suggest_ignore_stderr = result
-        .iter()
-        .any(|group| matches!(group.cause, DifferenceCause::CrashStderr));
-    (result, suggest_ignore_stderr)
+    result.sort_by(|(a, _), (b, _)| b.count.cmp(&a.count).then_with(|| a.cause.cmp(&b.cause)));
+    result
 }
 
 /// Group accepted differences across visible and revealed sealed arms (never hidden).
-fn collect_accepted_differences(
+pub(crate) fn collect_accepted_differences(
     visible: Option<&CompareReport>,
     sealed: Option<&CompareReport>,
 ) -> Vec<AcceptedGroup> {
@@ -724,7 +770,7 @@ fn classify_end_state_and_next(
             || r.starts_with("historical policy")
             || r.contains("recovery is required")
     }) {
-        "ata recover".to_owned()
+        RECOVER.to_owned()
     } else if raw_reasons
         .iter()
         .any(|r| r == "baseline-free verification requires explicit confirmation after recovery")
@@ -746,7 +792,7 @@ fn classify_end_state_and_next(
             .any(|r| r.starts_with("copy scan detected") || r.starts_with("copy scan failed"))
     {
         format!(
-            "ata propose {unit} --policy <POLICY_FILE> --reason \"allow justified copy_scan.ignore\""
+            "replace the code that was copied; if it has to stay, only the person can allow it: ata propose {unit} --policy <POLICY_FILE> --reason \"allow justified copy_scan.ignore\", then ata decide"
         )
     } else if raw_reasons.iter().any(|r| {
         matches!(
@@ -759,10 +805,40 @@ fn classify_end_state_and_next(
         format!(
             "restore the original files or run ata start --again --part {unit}, then run ata --final {unit}"
         )
-    } else if is_generated {
-        format!("fix the target (use ata diff {unit} to inspect), then run ata --final {unit}")
+    } else if raw_reasons
+        .iter()
+        .any(|r| r.starts_with("stale baseline: the scenario pool has inputs"))
+    {
+        format!("ata start, which records the new inputs, then run ata --final {unit}")
+    } else if raw_reasons
+        .iter()
+        .any(|r| r.starts_with("stale baseline: ") || r.contains("does not reproduce the baseline"))
+    {
+        format!("ata start --again --part {unit}, then run ata --final {unit}")
+    } else if raw_reasons.iter().any(|r| {
+        r.contains("too few sealed inputs could be made")
+            || r.contains("no recorded input can be varied")
+            || r.contains("every possible sealed input was already tried")
+    }) {
+        format!(
+            "add other inputs that the old program answers in the same way every time: ata add FILE --part {unit}, then run ata --final {unit}"
+        )
+    } else if raw_reasons.iter().any(|r| {
+        r.starts_with("check \"")
+            && (r.contains("\" pins checker ") || r.contains("\" references "))
+            || r.starts_with("gate policy requires ") && r.contains(" hidden scenarios, but only ")
+    }) {
+        format!(
+            "the check policy does not fit any more, and only the person can change it: ata propose {unit} --policy <POLICY_FILE> --reason \"...\", then ata decide"
+        )
+    } else if raw_reasons == ["the report evaluates no behavioral assertion"] {
+        format!(
+            "the approved rules leave nothing to check: add inputs with ata add FILE --part {unit}, or propose other rules with ata propose {unit} --contract FILE --reason \"...\""
+        )
+    } else if differences.is_empty() && raw_reasons.iter().any(|r| r.starts_with("check \"")) {
+        format!("fix what the configured check reports, then run ata --final {unit}")
     } else {
-        format!("fix the target, then run ata --final {unit}")
+        format!("fix the target (use ata diff {unit} to inspect), then run ata --final {unit}")
     };
 
     (EndState::Fix, Some(next))
@@ -980,6 +1056,113 @@ mod tests {
                 next(&gate, is_generated),
                 (EndState::WaitingForDecision, Some("ata decide".into()))
             );
+        }
+    }
+
+    #[test]
+    fn each_reason_has_one_right_next_step() {
+        let next = |reasons: &[&str]| {
+            let reasons = reasons.iter().map(|&reason| reason.to_owned()).collect();
+            let gate = sample_gate(false, reasons);
+            let (state, next) =
+                classify_end_state_and_next(&gate, &gate.event.reasons, &[], false, true);
+            assert_eq!(state, EndState::Fix, "{:?}", gate.event.reasons);
+            next.unwrap()
+        };
+        let again = "ata start --again --part app";
+        let policy = "only the person can change it: ata propose app --policy <POLICY_FILE>";
+        let nothing_to_check = "the report evaluates no behavioral assertion";
+        for (reason, step) in [
+            (
+                "gate policy requires sealed inputs, but no sealed input is stored, and none can be made here; run `ata reproduce` with the original",
+                "ata reproduce app",
+            ),
+            (
+                "separate gate requires a trusted reproduce event matching the current baseline and original revision",
+                "ata reproduce app",
+            ),
+            (
+                "gate policy requires --env separate",
+                "ata --final app --env separate",
+            ),
+            (
+                "historical baseline is unauthenticated; restore or adopt it instead",
+                "ata recover",
+            ),
+            ("stale original revision", again),
+            (
+                "stale baseline: the scenario pool has inputs that are not recorded; `ata start` records them",
+                "ata start, which records the new inputs",
+            ),
+            (
+                "stale baseline: unit source changed from \"a\" to \"b\"",
+                again,
+            ),
+            ("original recording does not reproduce the baseline", again),
+            (
+                "gate policy requires sealed inputs, but too few sealed inputs could be made: the original failed on 9",
+                "ata add FILE --part app",
+            ),
+            (
+                "copy scan detected match in new.py (from old.py): code",
+                "only the person can allow it: ata propose app --policy <POLICY_FILE>",
+            ),
+            (
+                "check \"lint\" pins checker \"lint\" at sha256:a, but the target declares sha256:b",
+                policy,
+            ),
+            (
+                "gate policy requires 9 hidden scenarios, but only 3 are eligible",
+                policy,
+            ),
+            (
+                "check \"lint\" failed: 2 warnings",
+                "what the configured check reports",
+            ),
+            (nothing_to_check, "leave nothing to check"),
+            (
+                "mismatches outside the approved contract",
+                "fix the target (use ata diff app to inspect), then run ata --final app",
+            ),
+        ] {
+            let next = next(&[reason]);
+            assert!(next.contains(step), "{reason}: {next}");
+        }
+        // A target that is wrong too comes first.
+        let both = next(&[nothing_to_check, "mismatches outside the approved contract"]);
+        assert!(both.starts_with("fix the target"), "{both}");
+    }
+
+    #[test]
+    fn no_step_repeats_a_command_while_only_a_decision_helps() {
+        let unstable = "original recording does not reproduce the baseline";
+        let changed = "stale original revision";
+        for (reason, action, decides) in [
+            (unstable, Some(Action::SetContract), true),
+            (unstable, Some(Action::ReRecord), true),
+            (changed, Some(Action::ReRecord), true),
+            // Neither decision would make the changed original the recorded one.
+            (changed, Some(Action::SetContract), false),
+            (changed, None, false),
+        ] {
+            let mut gate = sample_gate(false, vec![reason.into()]);
+            gate.decisions
+                .undecided
+                .extend(action.map(|action| UndecidedProposal {
+                    proposal: "p-1".into(),
+                    action,
+                    reason: "waits".into(),
+                    changes: None,
+                    rejected_before: None,
+                }));
+            let (state, next) =
+                classify_end_state_and_next(&gate, &gate.event.reasons, &[], false, true);
+            if decides {
+                assert_eq!((state, next), (EndState::WaitingForDecision, None));
+            } else {
+                assert_eq!(state, EndState::Fix, "{reason}");
+                assert!(next.unwrap().contains("--again"), "{reason}");
+            }
         }
     }
 

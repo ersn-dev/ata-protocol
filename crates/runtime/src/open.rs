@@ -132,7 +132,14 @@ impl Runtime {
             None
         };
         let check_budget = CheckBudget::new(config.check_budget);
-        let mut kernel = kernel_for_tool(store, &root, &resolved, &tool_handle, &check_budget);
+        let mut kernel = kernel_for_tool(
+            store,
+            &root,
+            &resolved,
+            &tool_handle,
+            options.source.as_deref(),
+            &check_budget,
+        );
         let session = kernel
             .init(InitRequest {
                 tool: tool_name,
@@ -148,7 +155,14 @@ impl Runtime {
             drop(kernel);
             let store = store_for(root.clone(), &config);
             let (tool, materialized) = load_snapshotted_tool(&store, &session)?;
-            let kernel = kernel_for_tool(store, &root, &resolved, &tool, &check_budget);
+            let kernel = kernel_for_tool(
+                store,
+                &root,
+                &resolved,
+                &tool,
+                session.source.as_deref(),
+                &check_budget,
+            );
             (kernel, tool, Some(materialized))
         } else {
             (kernel, tool_handle, None)
@@ -166,6 +180,35 @@ impl Runtime {
         })
     }
 
+    /// Refuse an authority directory that was given by hand although it is the default place of
+    /// this checkout's key, which has another layout. Read as a given directory it authenticates
+    /// nothing, and `recover` would start a second history there that the intact one loses to.
+    /// Writes nothing. Whatever else is wrong is left to the command itself.
+    pub fn check_authority(project: &Path, config: &RuntimeConfig) -> Result<(), ApiError> {
+        let Some(directory) = given_authority(config) else {
+            return Ok(());
+        };
+        let Ok(root) = fs::canonicalize(project) else {
+            return Ok(());
+        };
+        // The default layout keeps the key in `keys/` under the digest of the checkout path.
+        let by_path = &digest(root.as_os_str().as_encoded_bytes())["sha256:".len()..];
+        if !directory.join("keys").join(by_path).is_file() {
+            return Ok(());
+        }
+        let session = store_for(root, config).peek_session().ok().flatten();
+        if session.is_some_and(|session| directory.join(session.project_id).exists()) {
+            return Ok(());
+        }
+        Err(ApiError {
+            code: ErrorCode::InvalidRequest,
+            message: format!(
+                "{} is where ATA keeps the key of this checkout by default, and it cannot be given as an authority directory, so nothing was read or written there. Run the command again without --authority and with ATA_AUTHORITY_DIR unset; --env separate needs neither in this checkout",
+                directory.display()
+            ),
+        })
+    }
+
     /// Replace the session's pinned tool snapshot from the current live manifest and bound files.
     ///
     /// Local user channel only; refuses sessions initialized with `--no-snapshot`.
@@ -177,7 +220,7 @@ impl Runtime {
         let store = store_for(root.clone(), &config);
         let session = store.peek_session()?.ok_or_else(|| ApiError {
             code: ErrorCode::NoSession,
-            message: "initialize a session first".into(),
+            message: "nothing is set up here yet; run `ata start` first".into(),
         })?;
         if !session.is_snapshotted() {
             return Err(ApiError {
@@ -243,7 +286,7 @@ pub fn open(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError
     let store = store_for(root.clone(), &config);
     let session = store.peek_session()?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
-        message: "initialize a session first".into(),
+        message: "nothing is set up here yet; run `ata start` first".into(),
     })?;
     let workspace = workspace::resolve(&root, &session.workspace, ErrorCode::InvalidStateFile)?;
     let (tool, materialized) = if session.is_snapshotted() {
@@ -254,9 +297,16 @@ pub fn open(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError
     };
     let check_budget = CheckBudget::new(config.check_budget);
     let kernel = if separate {
-        kernel_for_separate_tool(store, &root, &workspace, &tool)
+        kernel_for_separate_tool(store, &root, &workspace, &tool, session.source.as_deref())
     } else {
-        kernel_for_tool(store, &root, &workspace, &tool, &check_budget)
+        kernel_for_tool(
+            store,
+            &root,
+            &workspace,
+            &tool,
+            session.source.as_deref(),
+            &check_budget,
+        )
     };
     Ok(Runtime {
         kernel,
@@ -272,18 +322,22 @@ pub fn open(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError
 }
 
 pub(crate) fn store_for(root: PathBuf, config: &RuntimeConfig) -> FsStore {
-    let authority_dir = config.authority_dir.clone().or_else(|| {
-        env::var_os(AUTHORITY_ENV)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    });
-    if let Some(dir) = authority_dir {
+    if let Some(dir) = given_authority(config) {
         return FsStore::with_authority_dir(root, dir);
     }
     match &config.key_dir {
         Some(dir) => FsStore::with_key_dir(root, dir.clone()),
         None => FsStore::new(root),
     }
+}
+
+/// The authority directory that the caller or the environment names, if any.
+fn given_authority(config: &RuntimeConfig) -> Option<PathBuf> {
+    config.authority_dir.clone().or_else(|| {
+        env::var_os(AUTHORITY_ENV)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    })
 }
 
 fn load_snapshotted_tool(
@@ -383,9 +437,10 @@ pub(crate) fn input_maker(
     root: &Path,
     workspace: &Path,
     tool: &Tool,
+    source: Option<&str>,
     budget: &CheckBudget,
 ) -> Box<InputMaker> {
-    let original = tool.original(tool_session(root, workspace, tool.target_name()));
+    let original = tool.original(tool_session(root, workspace, tool.target_name(), source));
     Box::new(InputMaker::new(
         Box::new(original),
         budget.clone(),
@@ -398,9 +453,10 @@ fn kernel_for_tool(
     root: &Path,
     workspace: &Path,
     tool: &Tool,
+    source: Option<&str>,
     budget: &CheckBudget,
 ) -> Kernel {
-    let session = || tool_session(root, workspace, tool.target_name());
+    let session = || tool_session(root, workspace, tool.target_name(), source);
     let original_side = tool.original(session());
     let target_side = tool.target(session());
     Kernel::new(
@@ -410,11 +466,17 @@ fn kernel_for_tool(
         Box::new(store),
         Box::new(|| jiff::Timestamp::now().to_string()),
     )
-    .with_sealed_inputs(input_maker(root, workspace, tool, budget))
+    .with_sealed_inputs(input_maker(root, workspace, tool, source, budget))
 }
 
-fn kernel_for_separate_tool(store: FsStore, root: &Path, workspace: &Path, tool: &Tool) -> Kernel {
-    let target_side = tool.target(tool_session(root, workspace, tool.target_name()));
+fn kernel_for_separate_tool(
+    store: FsStore,
+    root: &Path,
+    workspace: &Path,
+    tool: &Tool,
+    source: Option<&str>,
+) -> Kernel {
+    let target_side = tool.target(tool_session(root, workspace, tool.target_name(), source));
     let target_id = target_side.identity();
     let original_side = NoOriginalSide {
         tool: target_id.tool,
@@ -569,4 +631,32 @@ fn load(
             )
         })?;
     Tool::load(path, name.to_owned(), target).map_err(|err| side_error(name, target, err))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_key_place_is_refused_as_an_authority_directory() {
+        let around = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(around.path()).unwrap();
+        let (project, data) = (root.join("project"), root.join("data"));
+        fs::create_dir_all(data.join("keys")).unwrap();
+        fs::create_dir(&project).unwrap();
+        let config = RuntimeConfig::default().with_authority(Some(data.clone()));
+        let check = || Runtime::check_authority(&project, &config);
+        // A directory of one's own is fine, also before it holds anything.
+        check().unwrap();
+
+        let by_path = &digest(project.as_os_str().as_encoded_bytes())["sha256:".len()..];
+        fs::write(data.join("keys").join(by_path), [0; 32]).unwrap();
+        let refused = check().unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidRequest);
+        assert!(
+            refused.message.contains("without --authority"),
+            "{refused:?}"
+        );
+        assert!(!project.join(".ata").exists());
+    }
 }

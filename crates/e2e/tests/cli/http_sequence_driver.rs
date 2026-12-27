@@ -1,4 +1,5 @@
-//! End-to-end tests of the shipped `ata driver http-sequence` subcommand over NDJSON stdin/stdout.
+//! End-to-end tests of the shipped `ata driver http-sequence` subcommand over NDJSON stdin/stdout,
+//! and of `ata diff` for a migration of an HTTP service.
 
 use std::{
     fs,
@@ -11,6 +12,8 @@ use ata_types::json::{
     parse_strict,
     serde_json::{Value, json},
 };
+
+use super::start::Project;
 
 const SID_A: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -168,4 +171,102 @@ fn http_sequence_subcommand_needs_no_session() {
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert!(output.stderr.is_empty());
+}
+
+fn service_manifest() -> Value {
+    let driver = |app: Value, inputs: Value| {
+        json!({
+            "name": "http-sequence",
+            "version": "0.1.0",
+            "execution": "sequence",
+            "command": ["ata", "driver", "http-sequence"],
+            "files": [],
+            "inputs": inputs,
+            "slots": {"app": app, "launch": ["python3"], "observations": ["result"]},
+        })
+    };
+    json!({
+        "schema": "urn:ata-protocol:schema:manifest:0",
+        "name": "items",
+        "version": "0.1.0",
+        "operations": {"discover": {
+            "mode": "default", "command": ["ata", "operation", "discover"],
+        }},
+        "sources": {"old": {
+            "driver": driver(json!("service/app.py"), json!({"original_files": ["service"]})),
+        }},
+        "targets": {"new": {
+            "prepare": {
+                "mode": "default",
+                "command": ["ata", "operation", "prepare"],
+                "slots": {"artifacts": {"app": "app.py"}},
+            },
+            "driver": driver(json!({"artifact": "app"}), json!({"artifacts": ["app"]})),
+        }},
+        "files": {"pool": "pool.jsonl"},
+        "original_files": {"service": "service/app.py"},
+        "scenario_pools": {"items": "pool"},
+    })
+}
+
+#[test]
+fn ata_diff_compares_an_http_service_with_the_recording() {
+    let project = Project::new();
+    project.write("service/app.py", APP);
+    project.write("tool/ata-tool.json", &service_manifest().to_string());
+    project.write("tool/pool.jsonl", "");
+    let body = |title: &str, read: &str| {
+        json!({
+            "steps": [
+                {"action": "request", "input": {"$map": [
+                    ["method", "POST"],
+                    ["path", "/items"],
+                    ["body", {"$map": [["title", title]]}],
+                    ["bind", {"$map": [["item", ["id"]]]}],
+                ]}},
+                {"action": "request", "input": {"$map": [["method", "GET"], ["path", read]]}},
+            ],
+            "points": {
+                "created": {"after_step": 0, "components": ["result"]},
+                "fetched": {"after_step": 1, "components": ["result"]},
+            },
+        })
+    };
+    let lines = [body("one", "/items/{item}"), body("two", "/items/99")];
+    project.write("bodies.jsonl", &format!("{}\n{}\n", lines[0], lines[1]));
+    let start = "start --manifest tool/ata-tool.json --workspace port --inputs bodies.jsonl";
+    project.ata(&start.split(' ').collect::<Vec<_>>(), 0);
+
+    // There is no new service yet.
+    let missing = project.message(&["diff"]);
+    assert!(missing.contains("nothing was compared"), "{missing}");
+
+    // Only the second step shows the mistake: the item was not kept.
+    project.write(
+        "port/app.py",
+        &APP.replace("200 if item else 404", "200 if item else 500"),
+    );
+    let wrong = project.ata(&["diff"], 1);
+    assert_eq!(
+        (&wrong["same"], &wrong["different"]),
+        (&json!(1), &json!(1)),
+        "{wrong}"
+    );
+    let example = &wrong["groups"][0]["example"];
+    assert_eq!(example["input"]["steps"], lines[1]["steps"], "{wrong}");
+    let path = example["difference"]["path"].as_str().unwrap();
+    assert!(path.starts_with("fetched:"), "{wrong}");
+    assert_eq!(example["difference"]["expected"]["text"], "404", "{wrong}");
+    assert_eq!(example["difference"]["actual"]["text"], "500", "{wrong}");
+    let shown = project.shown(&["diff"]);
+    assert!(
+        shown.contains("2. request {\"method\": \"GET\", \"path\": \"/items/99\"}"),
+        "{shown}"
+    );
+
+    project.write("port/app.py", APP);
+    let right = project.ata(&["diff"], 0);
+    assert_eq!((&right["same"], &right["groups"]), (&json!(2), &json!([])));
+    let status = project.ata(&[], 0);
+    assert_eq!(status["units"][0]["last_check"], Value::Null, "{status}");
 }

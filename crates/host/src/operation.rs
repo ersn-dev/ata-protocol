@@ -1,10 +1,10 @@
-//! Tool operations: manifest composition of `discover`, `prepare` and `context` (`own`,
-//! `default`, `refine`, `append`), the bounded command runner, the shipped `default`
-//! operations (tool protocol §3.3, the host commands `ata operation discover|prepare`) and the
-//! validation and stamping of tool contributions to the agent context.
+//! Tool operations: manifest composition of `discover` and `prepare` (`own`, `default`,
+//! `refine`), the bounded command runner, and the shipped `default` operations (tool protocol
+//! §3.3, the host commands `ata operation discover|prepare`).
 
 use std::{
     env,
+    ffi::OsStr,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -14,9 +14,7 @@ use std::{
 };
 
 use ata_types::{
-    contract::{Category, Path as PointPath},
     json::{
-        canonical_json,
         serde_json::{self, Map, Value as Json, json},
         validate_plain,
     },
@@ -25,11 +23,11 @@ use ata_types::{
 };
 
 use crate::{
-    MANIFEST_FILE, ProcessTree, ToolSession,
+    MANIFEST_FILE, ProcessTree,
     json::{self, Argv, Scope},
     manifest::{Bindings, Manifest, PreparedOutput, bindings},
     prerequisite::Pins,
-    process::STRIPPED_ENV,
+    process::{self, STRIPPED_ENV},
 };
 
 /// Raw stdout bound for one tool operation reply, including the wire envelope and any JSON
@@ -40,19 +38,24 @@ const POLL: Duration = Duration::from_millis(1);
 /// Run one operation command, writing `request` to its piped stdin when given. Its whole
 /// process tree is killed on every exit path; a reply longer than `max_reply_bytes` fails the
 /// operation and is never truncated.
-pub(crate) fn run(
+pub(crate) fn run<T>(
     command: &mut Command,
     operation: &str,
     request: Option<Json>,
     timeout: Duration,
     max_reply_bytes: u64,
-) -> Result<Vec<u8>, String> {
+    decode: impl FnOnce(Vec<u8>) -> Result<T, String>,
+) -> Result<T, String> {
     let start = Instant::now();
     let mut tree = ProcessTree::spawn(command)
         .map_err(|err| format!("cannot start {operation} command: {err}"))?;
+    let stderr = process::drain(tree.stderr.take());
     let result = exchange(&mut tree, request, start, timeout, max_reply_bytes);
     drop(tree);
-    result.map_err(|err| format!("{operation}: {err}"))
+    result
+        .map_err(|err| format!("{operation}: {err}"))
+        .and_then(decode)
+        .map_err(|err| process::with_stderr(err, stderr.as_ref()))
 }
 
 fn exchange(
@@ -141,12 +144,21 @@ fn envelope(result: Result<Json, Refusal>) -> Json {
     }
 }
 
+/// The environment variable in which the host gives an operation the file name of its manifest.
+const MANIFEST_NAME_ENV: &str = "ATA_MANIFEST_FILE";
+
 /// Default `discover`: the units are the keys of the `scenario_pools` map of the manifest in
-/// `directory` (the manifest directory, where the host runs operations).
+/// `directory` (the manifest directory, where the host runs operations). The host names the
+/// manifest file; without that it is [`MANIFEST_FILE`].
 pub fn discover(request: &[u8], directory: &Path) -> Json {
+    let name = env::var_os(MANIFEST_NAME_ENV);
+    let name = name.as_deref().unwrap_or(OsStr::new(MANIFEST_FILE));
+    discover_in(request, &directory.join(name))
+}
+
+fn discover_in(request: &[u8], path: &Path) -> Json {
     envelope(read_request(request, "discover").and_then(|_| {
-        let path = directory.join(MANIFEST_FILE);
-        let manifest = json::read(&path)
+        let manifest = json::read(path)
             .and_then(|bytes| json::parse(&bytes))
             .map_err(|err| refuse("invalid_manifest", err))?;
         let pools = manifest
@@ -330,190 +342,7 @@ fn run_build(build: &Json, env: &[(&str, &str)], workspace: &Path) -> Result<(),
     Ok(())
 }
 
-// Tool contributions to the agent context (`context` operation, ADR-018). The command returns
-// optional `items` (without `id` or `source`, local categories), `text` (strings) and `data`
-// (an object in the tool's namespace). The host stamps the source `tool:<name>`, deterministic
-// ids, namespaced categories and data. A contribution is a suggestion, not evidence or an
-// approval.
-pub(crate) const MAX_CONTEXT_BYTES: usize = 64 * 1024;
-
-const SEVERITIES: [&str; 3] = ["error", "warning", "info"];
-
-pub(crate) fn check_context_size(payload: &Json) -> Result<(), String> {
-    if canonical_json(payload)?.len() > MAX_CONTEXT_BYTES {
-        return Err(format!(
-            "canonical contribution exceeds {MAX_CONTEXT_BYTES} bytes"
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn validate(payload: &Json) -> Result<(), String> {
-    let fields = json::fields(payload, &[], &["items", "text", "data"], false)?;
-    if let Some(items) = fields.get("items") {
-        for (index, item) in json::list(items, "items")?.iter().enumerate() {
-            let members = json::fields(
-                item,
-                &["severity", "category", "message"],
-                &["contract", "location", "evidence"],
-                true,
-            )?;
-            let severity = json::text(&members["severity"], "item severity")?;
-            let category = json::text(&members["category"], "item category")?;
-            if !SEVERITIES.contains(&severity) || !is_name(category) {
-                return Err(format!(
-                    "context item {index}: invalid severity or category"
-                ));
-            }
-            json::text(&members["message"], "item message")?;
-            if let Some(location) = members.get("location") {
-                validate_location(location)?;
-            }
-            if let Some(contract) = members.get("contract") {
-                validate_contract(contract)?;
-            }
-            if let Some(evidence) = members.get("evidence") {
-                validate_evidence(evidence)?;
-            }
-        }
-    }
-    if let Some(text) = fields.get("text")
-        && !json::list(text, "text")?.iter().all(Json::is_string)
-    {
-        return Err("context text entries must be strings".into());
-    }
-    if fields.get("data").is_some_and(|data| !data.is_object()) {
-        return Err("context data must be an object".into());
-    }
-    Ok(())
-}
-
-fn validate_location(location: &Json) -> Result<(), String> {
-    let fields = json::fields(
-        location,
-        &[],
-        &["scenario_id", "point", "path", "file", "line"],
-        true,
-    )?;
-    if let Some(scenario) = fields.get("scenario_id") {
-        json::text(scenario, "location scenario_id")?;
-    }
-    let observation = fields
-        .get("point")
-        .map(|observation| json::text(observation, "location point"))
-        .transpose()?;
-    if let Some(observation) = observation {
-        if !is_name(observation) {
-            return Err("invalid location point name".into());
-        }
-        if !fields.contains_key("scenario_id") {
-            return Err("location point requires a scenario_id".into());
-        }
-    }
-    if let Some(path) = fields.get("path") {
-        let path = PointPath::parse(json::text(path, "location path")?)?;
-        if observation != Some(path.point.as_str()) {
-            return Err("location path must match its point".into());
-        }
-    }
-    if let Some(file) = fields.get("file") {
-        json::reply_path(json::text(file, "location file")?)?;
-    }
-    if let Some(line) = fields.get("line")
-        && !line.as_u64().is_some_and(|line| line > 0)
-    {
-        return Err("location line must be a positive integer".into());
-    }
-    Ok(())
-}
-
-fn validate_contract(contract: &Json) -> Result<(), String> {
-    let fields = json::fields(contract, &["category", "result"], &[], false)?;
-    let category = json::text(&fields["category"], "contract category")?;
-    let result = json::text(&fields["result"], "contract result")?;
-    if ![
-        Category::Preserve,
-        Category::MustChange,
-        Category::Excluded,
-        Category::MayDiffer,
-        Category::NewRequirement,
-    ]
-    .iter()
-    .any(|known| known.as_str() == category)
-    {
-        return Err("invalid contract category".into());
-    }
-    if !matches!(
-        result,
-        "match" | "differs-as-allowed" | "meets-new-expectation" | "meets-requirement" | "mismatch"
-    ) {
-        return Err("invalid contract result".into());
-    }
-    Ok(())
-}
-
-fn validate_evidence(evidence: &Json) -> Result<(), String> {
-    for entry in json::list(evidence, "evidence")? {
-        let fields = json::fields(entry, &["kind", "value"], &[], false)?;
-        let kind = json::text(&fields["kind"], "evidence kind")?;
-        if !matches!(kind, "baseline" | "expectation" | "target") {
-            return Err("invalid evidence kind".into());
-        }
-        let value = json::text(&fields["value"], "evidence value")?;
-        let parsed =
-            json::parse(value.as_bytes()).map_err(|err| format!("evidence value: {err}"))?;
-        if canonical_json(&parsed)? != value {
-            return Err("evidence value must be canonical JSON text".into());
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn stamp(tool: &str, mut payload: Json) -> Result<Json, String> {
-    validate(&payload)?;
-    let fields = payload.as_object_mut().expect("validated contribution");
-    let array = |value| match value {
-        Some(Json::Array(items)) => items,
-        None => Vec::new(),
-        _ => unreachable!("validated array"),
-    };
-    let source = format!("tool:{tool}");
-    let mut items = array(fields.remove("items"));
-    items.sort_by_key(|item| {
-        SEVERITIES
-            .iter()
-            .position(|severity| item["severity"] == *severity)
-    });
-    for (index, item) in items.iter_mut().enumerate() {
-        item["id"] = json!(format!("{source}/context/{index}"));
-        item["source"] = json!(source);
-        item["category"] = json!(format!(
-            "{source}/{}",
-            item["category"].as_str().expect("validated category")
-        ));
-    }
-    let text = array(fields.remove("text"))
-        .into_iter()
-        .map(|body| {
-            Json::Object(Map::from_iter([
-                ("source".into(), json!(source)),
-                ("body".into(), body),
-            ]))
-        })
-        .collect::<Vec<_>>();
-    let mut data = Map::new();
-    if let Some(value) = fields.remove("data") {
-        data.insert(source, value);
-    }
-    Ok(Json::Object(Map::from_iter([
-        ("items".into(), Json::Array(items)),
-        ("text".into(), Json::Array(text)),
-        ("data".into(), Json::Object(data)),
-    ])))
-}
-
 pub(crate) const OPERATION_TIMEOUT: Duration = Duration::from_secs(300);
-const CONTEXT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A tool operation entry: its composition and the `slots` every stage's request carries.
 pub(crate) struct Operation {
@@ -521,17 +350,16 @@ pub(crate) struct Operation {
     pub(crate) slots: Json,
 }
 
-/// A tool operation's composition mode (tool protocol §3.2). `Append` is valid for `context` only.
+/// A tool operation's composition mode (tool protocol §3.2).
 pub(crate) enum Mode {
     Command(Argv),
     Refine { base: Argv, command: Argv },
-    Append { base: Argv, path: PathBuf },
 }
 
 impl Operation {
     pub(crate) fn names_host(&self) -> bool {
         match &self.mode {
-            Mode::Command(command) | Mode::Append { base: command, .. } => command.names_host(),
+            Mode::Command(command) => command.names_host(),
             Mode::Refine { base, command } => base.names_host() || command.names_host(),
         }
     }
@@ -561,25 +389,18 @@ pub(crate) fn reply(operation: &str, output: &[u8]) -> Result<Json, String> {
     }
 }
 
-/// Parse an operation entry; `append` admits the context-only `refine` with `append`.
+/// Parse an operation entry.
 pub(crate) fn operation_entry(
     value: &Json,
-    append: bool,
     directory: &Path,
     files: &Bindings,
     locks: &Bindings,
 ) -> Result<Operation, String> {
-    let optional: &[&str] = if append {
-        &["command", "base", "append", "slots"]
-    } else {
-        &["command", "base", "slots"]
-    };
-    let fields = json::fields(value, &["mode"], optional, true)?;
+    let fields = json::fields(value, &["mode"], &["command", "base", "slots"], true)?;
     let slots = fields.get("slots").cloned().unwrap_or_else(|| json!({}));
     if !slots.is_object() {
         return Err("operation slots must be an object".into());
     }
-    let bound = || files.values().chain(locks.values());
     let scope = Scope {
         files: files
             .iter()
@@ -593,26 +414,17 @@ pub(crate) fn operation_entry(
         fields["mode"].as_str(),
         fields.get("base"),
         fields.get("command"),
-        fields.get("append"),
     ) {
-        (Some("default" | "own"), None, Some(argv), None) => Mode::Command(command(argv)?),
-        (Some("refine"), Some(base), Some(argv), None) => Mode::Refine {
+        (Some("default" | "own"), None, Some(argv)) => Mode::Command(command(argv)?),
+        (Some("refine"), Some(base), Some(argv)) => Mode::Refine {
             base: command(base)?,
             command: command(argv)?,
         },
-        (Some("refine"), Some(base), None, Some(append)) => {
-            let append = json::text(append, "append file")?;
-            let path = json::manifest_path(directory, append)?;
-            if !bound().any(|bound_path| *bound_path == path) {
-                return Err(format!("append file {append:?} has no file binding"));
-            }
-            Mode::Append {
-                base: command(base)?,
-                path,
-            }
+        _ => {
+            return Err(
+                "expected own/default with command, or refine with base and command".into(),
+            );
         }
-        _ if append => return Err("expected own/default with command, or refine with base and exactly one of command or append".into()),
-        _ => return Err("expected own/default with command, or refine with base and command".into()),
     };
     Ok(Operation { mode, slots })
 }
@@ -653,35 +465,6 @@ pub(crate) fn prepared_output(reply: &Json) -> Result<PreparedOutput, String> {
         artifacts,
         target_artifact,
     })
-}
-
-fn read_append(path: &Path) -> Result<Json, String> {
-    if !path.is_file() {
-        return Err(format!(
-            "append file {} is missing or not a regular file",
-            path.display()
-        ));
-    }
-    let read_error = |err| format!("reading append file {}: {err}", path.display());
-    let limit = MAX_CONTEXT_BYTES;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(read_error)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(read_error)?;
-    if bytes.len() > limit {
-        return Err(format!("append file exceeds {limit} bytes"));
-    }
-    let body = Json::String(
-        String::from_utf8(bytes).map_err(|err| format!("append file must be UTF-8: {err}"))?,
-    );
-    if canonical_json(&body)?.len() + r#"{"text":[]}"#.len() > limit {
-        return Err(format!(
-            "canonical append contribution exceeds {limit} bytes"
-        ));
-    }
-    Ok(body)
 }
 
 impl Manifest {
@@ -774,27 +557,6 @@ impl Manifest {
         prepared_output(&default_output(slots)).map(Some)
     }
 
-    pub(crate) fn context(
-        &self,
-        session: &ToolSession,
-        unit: String,
-        envelope: Json,
-    ) -> Result<Option<Json>, String> {
-        let Some(context) = &self.context else {
-            return Ok(None);
-        };
-        let session = session.operation_input()?;
-        let request = json!({
-            "operation": "context", "session": session, "unit": unit, "agent_context": envelope
-        });
-        let payload = self.compose("context", context, request, &Pins::new(), |output| {
-            check_context_size(output)?;
-            validate(output)
-        })?;
-        check_context_size(&payload)?;
-        stamp(&self.name, payload).map(Some)
-    }
-
     /// Run an operation in its composition mode; every stage's request carries the entry's
     /// `slots`. `check` validates the default stage's output before a refinement sees it; the
     /// caller validates the returned payload. `pins` are the side's checked prerequisites.
@@ -817,20 +579,6 @@ impl Manifest {
                 refinement["default_output"] = output;
                 run(command, refinement)
             }
-            Mode::Append { base, path } => {
-                let body = read_append(path)?;
-                let mut output = run(base, request)?;
-                check(&output)?;
-                output
-                    .as_object_mut()
-                    .expect("validated contribution")
-                    .entry("text".to_owned())
-                    .or_insert_with(|| json!([]))
-                    .as_array_mut()
-                    .expect("validated text array")
-                    .push(body);
-                Ok(output)
-            }
         }
     }
 
@@ -842,27 +590,27 @@ impl Manifest {
         pins: &Pins,
     ) -> Result<Json, String> {
         self.ensure_current()?;
-        let timeout = if operation == "context" {
-            CONTEXT_TIMEOUT
-        } else {
-            OPERATION_TIMEOUT
-        };
-        let output = run(
-            &mut command.command(
-                &self.directory,
-                &env::var_os("PATH").unwrap_or_default(),
-                self.host.as_deref(),
-                None,
-                pins,
-            )?,
+        let mut process = command.command(
+            &self.directory,
+            &env::var_os("PATH").unwrap_or_default(),
+            self.host.as_deref(),
+            None,
+            pins,
+        )?;
+        let file_name = self.path.file_name().ok_or("manifest path names no file")?;
+        process.env(MANIFEST_NAME_ENV, file_name);
+        run(
+            &mut process,
             operation,
             Some(request),
-            timeout,
+            OPERATION_TIMEOUT,
             MAX_REPLY_BYTES,
-        )?;
-        let reply = reply(operation, &output)?;
-        validate_plain(&reply)?;
-        Ok(reply)
+            |output| {
+                let reply = reply(operation, &output)?;
+                validate_plain(&reply)?;
+                Ok(reply)
+            },
+        )
     }
 }
 
@@ -888,6 +636,7 @@ mod tests {
                 Some(request),
                 limit,
                 MAX_REPLY_BYTES,
+                Ok,
             )
             .unwrap_err();
             assert_eq!(
@@ -923,6 +672,7 @@ mod tests {
                 Some(Json::Null),
                 timeout,
                 limit,
+                Ok,
             );
             let elapsed = started.elapsed();
             let pid = fs::read_to_string(Path::new(dir.path()).join("pid")).unwrap();
@@ -1025,6 +775,23 @@ mod tests {
 
             fs::write(&manifest, r#"{"scenario_pools": []}"#).unwrap();
             assert_eq!(code(&discover(&request, temp.path())), "invalid_manifest");
+        }
+
+        #[test]
+        fn discover_reads_the_manifest_file_that_it_is_given() {
+            let temp = tempfile::tempdir().unwrap();
+            let request = bytes(&json!({"operation": "discover", "session": {}}));
+            fs::write(
+                temp.path().join(MANIFEST_FILE),
+                r#"{"scenario_pools": {"a": "p"}}"#,
+            )
+            .unwrap();
+            let other = temp.path().join("other.json");
+            fs::write(&other, r#"{"scenario_pools": {"b": "p"}}"#).unwrap();
+            assert_eq!(
+                discover_in(&request, &other),
+                json!({"ok": {"units": ["b"]}})
+            );
         }
 
         #[test]

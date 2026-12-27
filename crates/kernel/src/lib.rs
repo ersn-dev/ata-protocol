@@ -515,9 +515,12 @@ impl Kernel {
 
     fn open(&self) -> Result<Context, ApiError> {
         let mut tx = self.store.lock()?;
-        let session = tx
-            .session()?
-            .ok_or_else(|| error(ErrorCode::NoSession, "initialize a session first"))?;
+        let session = tx.session()?.ok_or_else(|| {
+            error(
+                ErrorCode::NoSession,
+                "nothing is set up here yet; run `ata start` first",
+            )
+        })?;
         let history = tx.history()?;
         let ledger = Ledger::read(&history)?;
         Ok(Context {

@@ -9,12 +9,13 @@ use ata_types::{
     api::{ApiError, StatusRequest},
     decisions::{DecisionMode, Decisions},
     json::serde_json::{Value as Json, json},
+    sides::ComponentIdentity,
     state::{Action, Event, Store},
 };
 
 use crate::{
     Runtime, RuntimeConfig,
-    final_report::{EndState, aggregate_end_state},
+    final_report::{EndState, RECOVER, aggregate_end_state},
     independence::one_line,
     open::{open, project_root, store_for},
     work::{LastDiff, SavedDiff},
@@ -36,7 +37,7 @@ pub struct MigrationStatus {
     pub tool: String,
     /// The folder of the new program.
     pub workspace: String,
-    /// Whether ATA wrote the manifest, so that `ata diff` works.
+    /// Whether ATA wrote the manifest, for two commands.
     pub is_generated: bool,
     /// The note of the manifest for the agent. It is text from the manifest, not from ATA.
     pub note: Option<String>,
@@ -44,6 +45,8 @@ pub struct MigrationStatus {
     pub mode: DecisionMode,
     /// How often the pinned manifest was replaced.
     pub setup_changes: u64,
+    /// The checkers that the target declares, as a gate policy names them.
+    pub checkers: Vec<ComponentIdentity>,
     /// Every unit in discovery order.
     pub units: Vec<UnitOverview>,
     /// The state of the units together, without those that are not supported.
@@ -141,8 +144,8 @@ struct Project {
     is_generated: bool,
     needs_recovery: bool,
     saved: Option<SavedDiff>,
-    /// Why the saved commands and generators cannot be read.
-    saved_problem: Option<String>,
+    /// Why the saved commands and generators, or the checkers, cannot be read.
+    setup_problems: Vec<String>,
     last_diff: Option<LastDiff>,
 }
 
@@ -158,11 +161,16 @@ impl Runtime {
             Ok(saved) => (saved, None),
             Err(err) => (None, Some(err.message)),
         };
+        let checkers = self.kernel.checkers();
+        let checkers_problem = checkers.is_err().then(|| {
+            "the checkers of the manifest cannot be read; one of their files is missing or changed"
+                .to_owned()
+        });
         let mut project = Project {
             is_generated: self.is_generated(),
             needs_recovery: history.trusted_from.is_none() && history.recovery.is_some(),
             saved,
-            saved_problem,
+            setup_problems: saved_problem.into_iter().chain(checkers_problem).collect(),
             last_diff: LastDiff::read(store),
         };
         let at_rest = self.kernel.units_at_rest(StatusRequest { unit: None })?;
@@ -187,7 +195,7 @@ impl Runtime {
             _ => CheckState::NotChecked,
         };
         let next = if project.needs_recovery {
-            Some("ata recover, which the person runs in a terminal".to_owned())
+            Some(RECOVER.to_owned())
         } else if units.is_empty() {
             Some(start_command(project.is_generated).to_owned())
         } else {
@@ -206,6 +214,7 @@ impl Runtime {
                 .map(str::to_owned),
             mode: history.mode,
             setup_changes,
+            checkers: checkers.unwrap_or_default(),
             units,
             state,
             next,
@@ -288,11 +297,10 @@ impl Runtime {
             .undecided
             .iter()
             .any(|proposal| proposal.action == Action::ReRecord);
-        let generated = project.is_generated;
         let next = if unsupported.is_some() || state == CheckState::Checked(EndState::Done) {
             None
         } else if project.needs_recovery {
-            Some("ata recover, which the person runs in a terminal".into())
+            Some(RECOVER.into())
         } else if state == CheckState::Checked(EndState::WaitingForDecision) || rerecord_waits {
             Some(DECIDE.into())
         } else if state == CheckState::Checked(EndState::Fix) {
@@ -302,26 +310,20 @@ impl Runtime {
                 "restore the original files or run ata start --again --part {unit}"
             ))
         } else if !recorded {
-            Some(start_command(generated).into())
+            Some(start_command(project.is_generated).into())
         } else if unknown_after_pass {
             Some(format!("ata --final {unit}"))
         } else if failed_and_unknown {
-            let inspect = match generated {
-                true => format!(", check with ata diff {unit}"),
-                false => String::new(),
-            };
             Some(format!(
-                "fix the new program{inspect}, then run ata --final {unit}"
+                "fix the new program, check with ata diff {unit}, then run ata --final {unit}"
             ))
-        } else if generated {
+        } else {
             Some(format!(
                 "ata diff {unit} while you write the new program, then ata --final {unit}"
             ))
-        } else {
-            Some(format!("ata --final {unit}"))
         };
 
-        problems.extend(project.saved_problem.clone());
+        problems.extend(project.setup_problems.iter().cloned());
         let generators = project
             .saved
             .as_mut()
@@ -371,6 +373,7 @@ pub fn to_json(status: &ProjectStatus) -> Json {
         "workspace": migration.workspace,
         "mode": migration.mode,
         "setup_changes": migration.setup_changes,
+        "checkers": migration.checkers,
         "state": migration.state.as_str(),
         "units": units,
     });

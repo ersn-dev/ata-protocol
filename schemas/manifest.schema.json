@@ -38,9 +38,6 @@
       "properties": {
         "discover": {
           "$ref": "#/$defs/operation"
-        },
-        "context": {
-          "$ref": "#/$defs/contextOperation"
         }
       },
       "additionalProperties": false
@@ -114,6 +111,9 @@
               "source": {
                 "$ref": "#/$defs/name"
               }
+            },
+            "patternProperties": {
+              "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
             },
             "additionalProperties": false
           }
@@ -321,8 +321,9 @@
           "$ref": "#/$defs/policyDefaults"
         },
         "sources": {
-          "description": "The sources this target accepts, each to its combination section; omitted, every declared source. Keys must name declared sources. `init` refuses a target accepting none of the declared sources, and units whose source is not accepted show visible `not-supported` status and are never recorded or gated.",
+          "description": "The sources this target accepts, each to its combination section; omitted, every declared source. Keys must name declared sources. `ata start` refuses a target accepting none of the declared sources, and units whose source is not accepted show visible `not-supported` status and are never recorded or gated.",
           "type": "object",
+          "minProperties": 1,
           "propertyNames": {
             "$ref": "#/$defs/name"
           },
@@ -483,6 +484,9 @@
               "$ref": "#/$defs/operationSlots"
             }
           },
+          "patternProperties": {
+            "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+          },
           "additionalProperties": false
         },
         {
@@ -506,6 +510,9 @@
               "$ref": "#/$defs/operationSlots"
             }
           },
+          "patternProperties": {
+            "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
+          },
           "additionalProperties": false
         }
       ]
@@ -513,37 +520,6 @@
     "operationSlots": {
       "description": "Passed unchanged in every request of the operation; the default prepare reads build, artifacts and target_artifact (tool protocol section 3.3).",
       "type": "object"
-    },
-    "contextOperation": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/operation"
-        },
-        {
-          "type": "object",
-          "required": [
-            "mode",
-            "base",
-            "append"
-          ],
-          "properties": {
-            "mode": {
-              "const": "refine"
-            },
-            "base": {
-              "$ref": "#/$defs/argv"
-            },
-            "append": {
-              "type": "string",
-              "minLength": 1
-            },
-            "slots": {
-              "$ref": "#/$defs/operationSlots"
-            }
-          },
-          "additionalProperties": false
-        }
-      ]
     },
     "component": {
       "type": "object",
@@ -575,6 +551,9 @@
             "artifacts": {
               "$ref": "#/$defs/names"
             }
+          },
+          "patternProperties": {
+            "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
           },
           "additionalProperties": false
         },
@@ -614,7 +593,7 @@
           ]
         },
         "bound": {
-          "description": "Binding names required by this checker; defaults to the checker's declared inputs plus \"target-artifact\".",
+          "description": "Binding names required by this checker; defaults to the checker's declared inputs plus \"target-artifact\", which is left out when prepare designates no target_artifact. A list that names it requires one.",
           "type": "array",
           "uniqueItems": true,
           "items": {
@@ -666,6 +645,9 @@
             "shared_files": {
               "$ref": "#/$defs/names"
             }
+          },
+          "patternProperties": {
+            "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": true
           },
           "additionalProperties": false
         },

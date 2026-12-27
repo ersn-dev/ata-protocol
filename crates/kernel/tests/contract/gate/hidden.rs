@@ -2,6 +2,7 @@
 //! scenarios through reports, warnings and errors.
 
 use super::*;
+use ata_types::policy::ToolPolicyDefaults;
 
 fn approve_policy(h: &mut Harness, revision: u64, hidden: u64) {
     let proposal = h
@@ -295,8 +296,6 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
         let agent_gate_resp = h.kernel.agent_gate(request()).unwrap();
         assert!(!agent_gate_resp.passed);
         assert_eq!(agent_gate_resp.reasons, ["hidden verification failed"]);
-        assert!(!agent_gate_resp.requires_human);
-        assert!(agent_gate_resp.next_command.is_none());
         assert!(!format!("{agent_gate_resp:?}").contains(secret_val));
     }
 
@@ -470,8 +469,8 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
     }
     assert!(saw_single_hidden);
 
-    // 3. A corrupted partition record fails closed in agent_compare, agent_snapshot, and gate,
-    //    and is never replaced by a new draw.
+    // 3. A corrupted partition record fails closed in agent_compare and gate, and is never
+    //    replaced by a new draw.
     {
         let mut h = Harness::new();
         h.record();
@@ -509,16 +508,6 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
                 .insert(key.clone(), text.clone());
             assert_eq!(
                 h.kernel.agent_compare(request()).unwrap_err().code,
-                ErrorCode::InvalidStateFile
-            );
-            assert_eq!(
-                h.kernel
-                    .agent_snapshot(request())
-                    .unwrap()
-                    .comparison
-                    .unwrap()
-                    .unwrap_err()
-                    .code,
                 ErrorCode::InvalidStateFile
             );
             let gate = h.gate_again();
@@ -570,7 +559,11 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
             public_report_json(&h, &gate.event)["independence"]["hidden"]["commitment_digest"],
             commitment
         );
+        h.run_calls.borrow_mut().clear();
         let report = h.kernel.agent_compare(request()).unwrap();
+        // The target can print what it is given, so it never gets the hidden one here.
+        let ran = h.run_calls.borrow().concat();
+        assert!(!ran.is_empty() && !ran.contains(&held), "{ran:?}");
         agent_seen.extend(report.points.iter().map(|p| p.scenario_id.clone()));
     }
     assert!(!agent_seen.is_empty());
@@ -585,4 +578,27 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
     let gate = h.gate();
     assert_eq!(hidden_ids(&h.private_bundle(&gate.event)), [held]);
     assert_eq!(partition_keys(&h).len(), 1);
+}
+
+#[test]
+fn a_new_default_hidden_count_of_the_tool_moves_the_partition() {
+    let tool_default = |count| ToolPolicyDefaults {
+        hidden_count: Some(count),
+        ..Default::default()
+    };
+    let mut h = Harness::new();
+    h.record();
+    *h.default_policy.borrow_mut() = Some(tool_default(1));
+    let first = h.gate();
+    assert!(first.event.passed, "{:?}", first.event.reasons);
+    let held = hidden_ids(&h.private_bundle(&first.event));
+
+    *h.default_policy.borrow_mut() = Some(tool_default(2));
+    // No agent view until a gate has drawn for the new count.
+    assert!(h.kernel.agent_compare(request()).unwrap().points.is_empty());
+    let second = h.gate_again();
+    assert!(second.event.passed, "{:?}", second.event.reasons);
+    let both = hidden_ids(&h.private_bundle(&second.event));
+    assert_eq!(both.len(), 2);
+    assert!(both.contains(&held[0]), "what was hidden stays hidden");
 }

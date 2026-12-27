@@ -255,8 +255,15 @@ impl Check {
             .envs(env)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        let output = operation::run(&mut command, "check", None, CHECK_TIMEOUT, MAX_CHECK_STDOUT)?;
+            .stderr(Stdio::piped());
+        let output = operation::run(
+            &mut command,
+            "check",
+            None,
+            CHECK_TIMEOUT,
+            MAX_CHECK_STDOUT,
+            Ok,
+        )?;
         let mut stdout =
             String::from_utf8(output).map_err(|_| "check stdout is not valid UTF-8".to_owned())?;
         if stdout.ends_with('\n') {

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ata_types::api::{CopyScanReport, ExecutionIsolation, ToolProvenance};
+use ata_types::api::{CopyScanReport, CopyScanStatus, ExecutionIsolation, ToolProvenance};
 use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, PlannedPoint};
 use ata_types::contract::{Contract, Rule};
 use ata_types::decisions::{AcceptedBy, Decisions};
@@ -13,7 +13,7 @@ use ata_types::independence::{
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
 };
-use ata_types::policy::{DefaultsProvenance, VerificationMode};
+use ata_types::policy::{CheckPolicy, DefaultsProvenance, VerificationMode};
 use ata_types::scenario::ExecutionReply;
 use ata_types::sides::EvidenceItem;
 use ata_types::state::{GateEvent, StagedObject};
@@ -36,6 +36,8 @@ pub(crate) struct Attempt {
     pub(super) required_commands: BTreeMap<String, String>,
     pub(super) tool: ToolProvenance,
     pub(super) checks: Checks,
+    /// The configured checks of this gate and the inputs they select, until they are reported.
+    pub(super) pending_checks: Option<(BTreeMap<String, CheckPolicy>, Vec<String>)>,
     pub(super) plan: Option<String>,
     pub(super) full_plan: Option<String>,
     pub(super) observations: Option<String>,
@@ -110,6 +112,7 @@ impl Attempt {
                 completeness: "not-run",
                 comparison: "not-run",
             },
+            pending_checks: None,
             plan: None,
             full_plan: None,
             observations: None,
@@ -221,10 +224,12 @@ impl Attempt {
                 "status": self.hidden_status,
             });
         }
+        let status = self
+            .copy_scan
+            .as_ref()
+            .map_or(CopyScanStatus::NotRun, |scan| scan.status);
+        let mut scan_obj = json!({ "status": status.as_str() });
         if let Some(scan) = &self.copy_scan {
-            let mut scan_obj = json!({
-                "status": scan.status.as_str(),
-            });
             if let Some(fp_digest) = &scan.fingerprints_digest {
                 scan_obj["fingerprints_digest"] = json!(fp_digest);
             }
@@ -249,8 +254,8 @@ impl Attempt {
             if !scan.too_small_files.is_empty() {
                 scan_obj["too_small_files"] = json!(scan.too_small_files);
             }
-            independence["copy_scan"] = scan_obj;
         }
+        independence["copy_scan"] = scan_obj;
         let mut arms = Vec::new();
         if let Some(visible) = &self.report {
             arms.push(visible.to_json());

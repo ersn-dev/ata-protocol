@@ -76,239 +76,293 @@
       }
     },
     {
-      "argv": [
-        "show",
-        "files",
-        "inc",
-        "--json"
-      ],
-      "capture": {
-        "target_file": "/files/0"
-      },
-      "exit": 0,
-      "json": {
-        "files": [
-          "subject.py"
-        ]
-      }
-    },
-    {
       "file": {
-        "path": "migrated/${target_file}",
+        "path": "migrated/subject.py",
         "write_text": "def inc(n):\n    if n < 0:\n        raise ValueError('negative input')\n    return n + 1\n"
       }
     },
     {
       "file": {
-        "path": "migrated/${target_file}",
+        "path": "migrated/subject.py",
         "save": "correct_target"
       }
     },
     {
       "argv": [
-        "compare",
+        "diff",
         "inc",
         "--json"
       ],
-      "capture": {
-        "target_revision": "/target_revision"
-      },
       "exit": 0,
       "json": {
-        "baseline_digest": "${baseline}",
-        "contract_digest": null,
-        "comparison": {
-          "counts": {
-            "match": 3
-          },
-          "kind": "visible",
-          "points": [
-            {
-              "outcomes": [
-                {
-                  "category": "preserve",
-                  "status": "match"
-                }
-              ],
-              "point": "after-call",
-              "scenario_id": "$digest"
-            },
-            {
-              "outcomes": [
-                {
-                  "category": "preserve",
-                  "status": "match"
-                }
-              ],
-              "point": "after-call",
-              "scenario_id": "$digest"
-            },
-            {
-              "outcomes": [
-                {
-                  "category": "preserve",
-                  "status": "match"
-                }
-              ],
-              "point": "after-call",
-              "scenario_id": "$digest"
-            }
-          ],
-          "unexpected": [],
-          "unapplied": [],
-          "warnings": []
-        },
-        "target_revision": "$digest"
+        "accepted_differences": [],
+        "compared_with": "recording",
+        "different": 0,
+        "given": 3,
+        "groups": [],
+        "inputs": 3,
+        "next": "$message",
+        "not_checked": [],
+        "notes": "$messages",
+        "part": "inc",
+        "same": 3
       }
     },
     {
       "argv": [
-        "gate",
+        "--final",
         "inc",
         "--json"
       ],
       "capture": {
-        "context": "/event/inputs_digest"
+        "context": "/units/0/event/inputs_digest",
+        "target_revision": "/units/0/event/target_revision"
       },
       "exit": 0,
       "json": {
-        "event": {
-          "at": "$timestamp",
-          "baseline_digest": "${baseline}",
-          "inputs_digest": "$digest",
-          "counts": {
-            "match": 3
-          },
-          "observations_digest": "$digest",
-          "passed": true,
-          "plan_digest": "$digest",
-          "reasons": [],
-          "report_digest": "$digest",
-          "original_revision": "$digest",
-          "target_revision": "${target_revision}",
-          "unit": "inc"
-        },
-        "source": "original",
-        "tool": {
-          "origin": "installed",
-          "reference": "inc-fixture",
-          "snapshotted": true,
-          "snapshot_digest": "$digest",
-          "snapshot_replaced": false,
-          "replacement_count": 0
-        },
-        "comparison": {
-          "counts": {
-            "match": 3
-          },
-          "kind": "visible",
-          "points": [
+        "end_state": "done",
+        "tool_use": {
+          "added": [],
+          "after_failed_checks": [],
+          "commands": [
             {
-              "outcomes": [
-                {
-                  "category": "preserve",
-                  "status": "match"
-                }
-              ],
-              "point": "after-call",
-              "scenario_id": "$digest"
+              "command": "ata start",
+              "errors": 0,
+              "failed": 0,
+              "runs": 1
             },
             {
-              "outcomes": [
-                {
-                  "category": "preserve",
-                  "status": "match"
-                }
-              ],
-              "point": "after-call",
-              "scenario_id": "$digest"
-            },
-            {
-              "outcomes": [
-                {
-                  "category": "preserve",
-                  "status": "match"
-                }
-              ],
-              "point": "after-call",
-              "scenario_id": "$digest"
+              "command": "ata diff",
+              "errors": 0,
+              "failed": 0,
+              "runs": 1
             }
           ],
-          "unexpected": [],
-          "unapplied": [],
-          "warnings": []
+          "protected": false
         },
-        "decisions": {
-          "accepted": [],
-          "differences": {},
-          "mode": "ask",
-          "mode_changes": [],
-          "undecided": []
-        }
-      }
-    },
-    {
-      "argv": [
-        "status",
-        "--json"
-      ],
-      "exit": 0,
-      "json": {
         "units": [
           {
-            "contract_digest": null,
-            "reasons": [],
-            "source": "original",
-            "status": "verified",
-            "unit": "inc",
-            "unauthenticated_decisions": [],
+            "accepted_differences": [],
+            "cached": false,
+            "coverage": {
+              "checked_inputs": 3,
+              "short_line": "$message"
+            },
             "decisions": {
               "accepted": [],
+              "differences": {},
               "mode": "ask",
               "mode_changes": [],
               "undecided": []
-            }
+            },
+            "differences": [],
+            "end_state": "done",
+            "event": {
+              "at": "$timestamp",
+              "baseline_digest": "${baseline}",
+              "counts": {
+                "match": 3
+              },
+              "inputs_digest": "$digest",
+              "observations_digest": "$digest",
+              "original_revision": "$digest",
+              "passed": true,
+              "plan_digest": "$digest",
+              "reasons": [],
+              "report_digest": "$digest",
+              "target_revision": "$digest",
+              "unit": "inc"
+            },
+            "forced_runs": 0,
+            "hidden_not_counted": false,
+            "independence": {
+              "arms": [
+                {
+                  "counts": {
+                    "match": 3
+                  },
+                  "kind": "visible",
+                  "matched": 3,
+                  "status": "pass",
+                  "total": 3
+                }
+              ],
+              "checkers": [],
+              "checks": [
+                {
+                  "check": "original-left-out",
+                  "reason": "$message",
+                  "status": "pass"
+                },
+                {
+                  "check": "copied-source",
+                  "reason": "$message",
+                  "status": "pass"
+                },
+                {
+                  "check": "secret-inputs",
+                  "reason": "$message",
+                  "status": "not-run"
+                },
+                {
+                  "check": "checkers",
+                  "reason": "$message",
+                  "status": "not-applicable"
+                }
+              ],
+              "copy_scan": {
+                "match_count": 0,
+                "status": "pass"
+              },
+              "execution_isolation": {
+                "method": "temp-dir",
+                "original_absent_checked": true
+              },
+              "not_checked": "$message",
+              "sealed": {
+                "batch_size": 0,
+                "status": "not-run"
+              }
+            },
+            "input_origins": {
+              "added": 0,
+              "new_requirement": 0,
+              "revealed": 0,
+              "sealed": 0,
+              "start": 3
+            },
+            "never_tried": [],
+            "outputs_matched": 3,
+            "outputs_not_run": 0,
+            "outputs_total": 3,
+            "pass_env": [],
+            "passed": true,
+            "rerun_refused": false,
+            "rerun_refused_at": [],
+            "runs": 1,
+            "suggest_ignore_stderr": false,
+            "tool": {
+              "origin": "installed",
+              "reference": "inc-fixture",
+              "replacement_count": 0,
+              "snapshot_digest": "$digest",
+              "snapshot_replaced": false,
+              "snapshotted": true
+            },
+            "unit": "inc"
           }
         ]
       }
     },
     {
+      "argv": [
+        "--json"
+      ],
+      "exit": 0,
+      "json": {
+        "checkers": [],
+        "mode": "ask",
+        "next": "$message",
+        "session": true,
+        "setup_changes": 0,
+        "state": "not-checked",
+        "tool": "inc-fixture",
+        "units": [
+          {
+            "decisions": {
+              "accepted": [],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            },
+            "generators": [],
+            "inputs": 3,
+            "last_check": {
+              "at": "$timestamp",
+              "forced_runs": 0,
+              "independence": "$message",
+              "passed": true,
+              "runs": 1,
+              "stale_reasons": [],
+              "target_unknown": true
+            },
+            "last_diff": {
+              "at": "$timestamp",
+              "different": 0,
+              "inputs": 3,
+              "not_checked": 0,
+              "protected": false,
+              "same": 3
+            },
+            "never_tried": [],
+            "next": "$message",
+            "problems": [],
+            "state": "not-checked",
+            "unit": "inc"
+          }
+        ],
+        "workspace": "migrated"
+      }
+    },
+    {
       "file": {
-        "path": "migrated/${target_file}",
+        "path": "migrated/subject.py",
         "write_text": "def inc(n):\n    return 99\n"
       }
     },
     {
       "argv": [
-        "status",
-        "inc",
         "--json"
       ],
       "exit": 0,
       "json": {
+        "checkers": [],
+        "mode": "ask",
+        "next": "$message",
+        "session": true,
+        "setup_changes": 0,
+        "state": "not-checked",
+        "tool": "inc-fixture",
         "units": [
           {
-            "contract_digest": null,
-            "reasons": [
-              "target revision changed since gate"
-            ],
-            "source": "original",
-            "status": "recorded",
-            "unit": "inc",
-            "unauthenticated_decisions": [],
             "decisions": {
               "accepted": [],
               "mode": "ask",
               "mode_changes": [],
               "undecided": []
-            }
+            },
+            "generators": [],
+            "inputs": 3,
+            "last_check": {
+              "at": "$timestamp",
+              "forced_runs": 0,
+              "independence": "$message",
+              "passed": true,
+              "runs": 1,
+              "stale_reasons": [],
+              "target_unknown": true
+            },
+            "last_diff": {
+              "at": "$timestamp",
+              "different": 0,
+              "inputs": 3,
+              "not_checked": 0,
+              "protected": false,
+              "same": 3
+            },
+            "never_tried": [],
+            "next": "$message",
+            "problems": [],
+            "state": "not-checked",
+            "unit": "inc"
           }
-        ]
+        ],
+        "workspace": "migrated"
       }
     },
     {
       "file": {
-        "path": "migrated/${target_file}",
+        "path": "migrated/subject.py",
         "restore": "correct_target"
       }
     },
@@ -320,37 +374,14 @@
     },
     {
       "argv": [
-        "gate",
+        "--final",
         "inc",
         "--json"
       ],
-      "exit": 1,
+      "exit": 2,
       "json": {
-        "event": {
-          "at": "$timestamp",
-          "inputs_digest": "${context}",
-          "counts": {},
-          "passed": false,
-          "reasons": "$messages",
-          "report_digest": "$digest",
-          "unit": "inc"
-        },
-        "source": "original",
-        "tool": {
-          "origin": "installed",
-          "reference": "inc-fixture",
-          "snapshotted": true,
-          "snapshot_digest": "$digest",
-          "snapshot_replaced": false,
-          "replacement_count": 0
-        },
-        "comparison": null,
-        "decisions": {
-          "accepted": [],
-          "mode": "ask",
-          "mode_changes": [],
-          "undecided": []
-        }
+        "code": "invalid_state_file",
+        "message": "$message"
       }
     }
   ]

@@ -881,7 +881,6 @@ fn an_agent_learns_nothing_about_hidden_inputs_from_decisions() {
         format!("{agent:?}"),
         format!("{status:?}"),
         format!("{summary:?}"),
-        format!("{:?}", kernel.agent_snapshot(unit()).unwrap()),
         format!("{:?}", kernel.agent_compare(unit()).unwrap()),
     ];
     for text in texts {
@@ -945,8 +944,7 @@ fn an_undecided_contract_stops_no_work_and_loosens_nothing() {
     assert_eq!(decisions.undecided[0].proposal, waits.id);
     assert_eq!(decisions.differences, Some(BTreeMap::new()));
     let answer = agent.agent_gate(unit()).unwrap();
-    assert!(!answer.passed && !answer.requires_human, "{answer:?}");
-    assert_eq!(answer.next_command, None);
+    assert!(!answer.passed, "{answer:?}");
 
     h.decide(&waits.id, true).unwrap();
     assert!(h.gate().passed);
@@ -988,7 +986,6 @@ fn an_undecided_requirement_does_not_stop_the_recording_of_other_inputs() {
     );
     let agent = h.agent_kernel().agent_gate(unit()).unwrap();
     assert_eq!(agent.reasons, gate.reasons);
-    assert!(!agent.requires_human);
     h.decide(&proposal, true).unwrap();
     h.target_out.borrow_mut().insert(id(5), 77);
     assert!(h.gate().passed);

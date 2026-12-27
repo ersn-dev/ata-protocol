@@ -23,11 +23,10 @@ fn agent_projection_lists_only_current_authenticated_proposals_as_undecided() {
     h.approve(&accepted);
     assert_eq!(waiting(&mut h), [], "sibling contract is stale");
 
-    // A staged replacement waits for the user, but the agent waits for no proposal.
+    // A staged replacement waits for the user.
     h.original_revision.set(2);
     assert_eq!(h.record().pending.len(), 1);
     assert_eq!(waiting(&mut h), [Action::ReRecord]);
-    assert!(!h.agent_status().requires_human);
     h.original_revision.set(1);
 
     h.propose_contract(&contract(2, status_rules(424))).unwrap();
@@ -63,8 +62,6 @@ fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
         reason.contains("restoring it settles this") && reason.contains("other work goes on"),
         "{reason}"
     );
-    assert!(!status.requires_human);
-    assert_eq!(status.next_command, None);
     let payload = format!("{status:?}");
     assert!(!payload.contains(&gate.report_digest.unwrap()));
 
@@ -72,8 +69,13 @@ fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
     let status = h.agent_status();
     assert_eq!(status.status, UnitStatus::Discovered);
     assert_eq!(status.last_gate, None);
-    assert!(status.requires_human);
-    assert_eq!(status.next_command.as_deref(), Some("ata recover"));
+    assert!(
+        status
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("recovery is required")),
+        "{status:?}"
+    );
 }
 
 #[test]
@@ -170,6 +172,7 @@ fn agent_kernel_api_works_with_waiting_proposals_sanitizes_errors_and_refuses_de
             prerequisites: h.original_prerequisites.clone(),
         }),
         Box::new(Target {
+            default_policy: Rc::default(),
             prepare_fails: h.prepare_fails.clone(),
             prepare_calls: h.prepare_calls.clone(),
             revision: h.target_revision.clone(),
@@ -220,7 +223,6 @@ fn agent_kernel_api_works_with_waiting_proposals_sanitizes_errors_and_refuses_de
     // A waiting proposal stops no work.
     agent.agent_discover().unwrap();
     agent.agent_record(RecordRequest { units: None }).unwrap();
-    agent.agent_files(request()).unwrap();
     assert!(agent.agent_gate(request()).unwrap().passed);
     let summary = agent
         .agent_propose_contract(ProposeContractRequest {

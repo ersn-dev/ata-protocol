@@ -4,23 +4,17 @@ use std::collections::BTreeMap;
 
 use ata_types::{
     api::{
-        AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentProposalSummary,
-        AgentRecordResponse, AgentUnitState, ApiError, BaselineResponse, CompareResponse,
-        DecideResponse, DiscoverResponse, ErrorCode, FilesResponse, GateResponse, ProposalResponse,
-        ProposeResponse, RecordResponse, RecoverResponse, ReproduceResponse, SetModeResponse,
-        SnapshotResponse, StatusResponse, UnitStatus,
+        ApiError, DecideResponse, ProposeResponse, RecordResponse, RecoverResponse,
+        ReproduceResponse, SetModeResponse, SnapshotResponse, StatusResponse, UnitStatus,
     },
-    compare::CompareReport,
     decisions::{AcceptedBy, Decisions},
     json::serde_json,
-    sides::ComponentIdentity,
-    state::Session,
 };
 use serde_json::{Value, json};
 
 use crate::{
     add::AddReport,
-    diff::{Content, DiffReport, End, FileChange, ProgramOutput, text_or_bytes},
+    diff::{Content, DiffReport, End, FileChange, ProgramOutput, RecordingDiff, text_or_bytes},
     final_report::{
         AcceptedGroup, DiffExample, DifferenceCause, DifferenceGroup, FinalReport, FinalUnitReport,
         ValuePreview,
@@ -54,6 +48,9 @@ fn option_proposals(proposals: &[OptionProposal]) -> Vec<Value> {
 
 /// Encode the comparison of two programs. Not part of `api.schema.json`: the form may change.
 pub fn diff(report: &DiffReport) -> Value {
+    if let Some(recording) = &report.recording {
+        return recording_diff(report, recording);
+    }
     let input = |index: usize| {
         let input = &report.inputs[index];
         let mut value = json!({ "input": input.to_json() });
@@ -167,6 +164,60 @@ pub fn diff(report: &DiffReport) -> Value {
     value
 }
 
+/// A comparison with a recording. `input` is the scenario body, as `ata add` takes it.
+fn recording_diff(report: &DiffReport, recording: &RecordingDiff) -> Value {
+    let input = |index: usize| {
+        let scenario = &recording.inputs[index];
+        json!({ "input": scenario.body, "scenario_id": scenario.scenario_id })
+    };
+    let groups: Vec<_> = recording
+        .groups
+        .iter()
+        .map(|group| {
+            let mut value = difference_group_json(&group.difference);
+            let example = &group.difference.example;
+            let differs = match (&group.difference.cause, example) {
+                (_, Some(example)) => example.location.as_str(),
+                (DifferenceCause::Mismatch { location, .. }, None) => location.as_str(),
+                (_, None) => "result",
+            };
+            let mut shown = input(group.inputs[0]);
+            if let Some(example) = example {
+                shown["difference"] = diff_example_json(example);
+            }
+            json!({
+                "count": group.inputs.len(),
+                "differs": [differs],
+                "cause": value["cause"].take(),
+                "example": shown,
+                "inputs": group.inputs.iter().map(|&index| input(index)).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let not_checked: Vec<_> = report
+        .not_checked
+        .iter()
+        .map(|(index, reason)| {
+            let mut value = input(*index);
+            value["reason"] = json!(reason);
+            value
+        })
+        .collect();
+    json!({
+        "part": report.part,
+        "compared_with": "recording",
+        "inputs": recording.inputs.len(),
+        "given": report.given,
+        "same": report.same,
+        "different": recording.different,
+        "groups": groups,
+        "accepted_differences": recording.accepted.iter().map(accepted_group_json).collect::<Vec<_>>(),
+        "not_checked": not_checked,
+        "notes": report.notes(),
+        "next": report.next(),
+    })
+}
+
 /// Encode what `ata add` did. Not part of `api.schema.json` either.
 pub fn add(report: &AddReport) -> Value {
     let mut value = json!({
@@ -223,16 +274,6 @@ pub fn start(report: &StartReport) -> Value {
     })
 }
 
-/// Encode the new persistent configuration.
-pub fn init(session: &Session) -> Value {
-    json!({ "session": session })
-}
-
-/// Encode the committed unit ids.
-pub fn discover(response: &DiscoverResponse) -> Value {
-    json!({ "units": response.units })
-}
-
 /// Encode the published baselines, staged candidates and untouched units in request order.
 pub fn record(response: &RecordResponse) -> Value {
     let recorded: Vec<_> = response
@@ -271,53 +312,6 @@ pub fn record(response: &RecordResponse) -> Value {
         "unchanged": response.unchanged,
         "without_inputs": response.without_inputs,
     })
-}
-
-/// Encode the additions per unit.
-pub fn add_inputs(response: &AddInputsResponse) -> Value {
-    let units: Vec<_> = response
-        .units
-        .iter()
-        .map(|entry| {
-            json!({
-                "unit": entry.unit,
-                "baseline_digest": entry.baseline_digest,
-                "added": entry.added,
-                "known": entry.known,
-            })
-        })
-        .collect();
-    json!({ "units": units })
-}
-
-/// Encode the target workspace's files paths.
-pub fn files(response: &FilesResponse) -> Value {
-    json!({ "files": response.files })
-}
-
-/// Encode the target's declared checker identities.
-pub fn checkers(checkers: &[ComponentIdentity]) -> Value {
-    json!({ "checkers": checkers })
-}
-
-/// Encode the target build revision and its point-keyed comparison.
-pub fn compare(response: &CompareResponse) -> Value {
-    json!({
-        "target_revision": response.target_revision,
-        "baseline_digest": response.baseline_digest,
-        "contract_digest": response.contract_digest,
-        "comparison": comparison(&response.comparison),
-    })
-}
-
-/// Encode a trusted baseline set as its canonical JSON text.
-pub fn baseline(response: &BaselineResponse) -> Value {
-    json!({ "baseline_digest": response.baseline_digest, "text": response.text })
-}
-
-/// Encode a recorded proposal with the digest a user decision must bind to.
-pub fn proposal(response: &ProposalResponse) -> Value {
-    json!({ "proposal": response.proposal, "proposal_digest": response.proposal_digest, "review": response.review })
 }
 
 /// Encode the recorded proposal, and its approval when a decision mode accepted it at once.
@@ -372,17 +366,6 @@ pub fn reproduce(response: &ReproduceResponse) -> Value {
         obj["sealed_unavailable"] = json!(reason);
     }
     obj
-}
-
-/// Encode the signed gate result and the comparison it reached.
-pub fn gate(response: &GateResponse) -> Value {
-    json!({
-        "event": response.event,
-        "source": response.source,
-        "tool": response.tool,
-        "comparison": response.comparison.as_ref().map(comparison),
-        "decisions": response.decisions,
-    })
 }
 
 fn value_preview_json(preview: &ValuePreview) -> Value {
@@ -538,80 +521,6 @@ pub fn error(error: &ApiError) -> Value {
     json!({ "code": error.code.as_str(), "message": error.message })
 }
 
-/// Encode a typed API error for agent clients, adding human handoff guidance for user-only blocks.
-pub fn agent_error(err: &ApiError) -> Value {
-    let mut obj = error(err);
-    let next_command = match err.code {
-        ErrorCode::NoSession => Some("ata start --tool <TOOL> --workspace <DIR>"),
-        ErrorCode::UnauthenticatedHistory => Some("ata recover"),
-        _ => None,
-    };
-    if let Some(cmd) = next_command {
-        obj["requires_human"] = json!(true);
-        obj["next_command"] = json!(cmd);
-    }
-    obj
-}
-
-/// Encode agent-redacted record summary without evidence digests. A staged replacement carries
-/// its reason but no handoff: restoring the original settles it without a decision.
-pub fn agent_record(response: &AgentRecordResponse) -> Value {
-    let recorded: Vec<_> = response
-        .recorded
-        .iter()
-        .map(|entry| {
-            let mut obj = json!({ "unit": entry.unit });
-            if let Some(proposal) = &entry.proposal {
-                obj["proposal"] = json!(proposal);
-            }
-            obj
-        })
-        .collect();
-    let pending: Vec<_> = response
-        .pending
-        .iter()
-        .map(|entry| {
-            let mut obj = json!({
-                "unit": entry.unit, "proposal": entry.proposal, "reason": entry.reason,
-            });
-            if let Some(rejected) = &entry.rejected_before {
-                obj["rejected_before"] = json!(rejected);
-            }
-            obj
-        })
-        .collect();
-    json!({
-        "recorded": recorded,
-        "pending": pending,
-        "unchanged": response.unchanged,
-        "without_inputs": response.without_inputs,
-    })
-}
-
-/// Encode agent-redacted additions without evidence digests.
-pub fn agent_add_inputs(units: &[AgentAddedInputs]) -> Value {
-    let units: Vec<_> = units
-        .iter()
-        .map(|entry| json!({ "unit": entry.unit, "added": entry.added, "known": entry.known }))
-        .collect();
-    json!({ "units": units })
-}
-
-/// Encode an agent-redacted proposal and whether it is in effect. No work waits for it.
-pub fn agent_propose(response: &AgentProposalSummary) -> Value {
-    let mut obj = json!({
-        "proposal": { "id": response.id, "action": response.action },
-        "in_effect": response.mode.is_some(),
-    });
-    if let Some(mode) = response.mode {
-        obj["accepted_by"] = json!(mode);
-    }
-    if let Some(rejected) = &response.rejected_before {
-        obj["rejected_before"] = json!(rejected);
-    }
-    obj
-}
-
 /// The verdict of a gate as one sentence, which never hides an accepted difference.
 pub fn verdict(passed: bool, decisions: &Decisions, hidden_not_counted: bool) -> String {
     let mut text = if passed { "Passed." } else { "Failed." }.to_owned();
@@ -641,67 +550,6 @@ pub fn verdict(passed: bool, decisions: &Decisions, hidden_not_counted: bool) ->
     text
 }
 
-/// Encode agent-redacted gate verdict.
-pub fn agent_gate(response: &AgentGateResponse) -> Value {
-    let mut obj = json!({
-        "passed": response.passed,
-        "cached": response.cached,
-        "rerun_refused": response.rerun_refused,
-        "runs": response.runs,
-        "forced_runs": response.forced_runs,
-        "rerun_refused_at": response.rerun_refused_at,
-        "outputs_matched": response.outputs_matched,
-        "outputs_total": response.outputs_total,
-        "outputs_not_run": response.outputs_not_run,
-        "independence": response.independence,
-        "sealed": response.sealed,
-        "summary": verdict(response.passed, &response.decisions, response.hidden_not_counted),
-        "decisions": response.decisions,
-    });
-    if !response.reasons.is_empty() {
-        obj["reasons"] = json!(response.reasons);
-    }
-    if response.requires_human {
-        obj["requires_human"] = json!(true);
-    }
-    if let Some(cmd) = &response.next_command {
-        obj["next_command"] = json!(cmd);
-    }
-    obj
-}
-
-/// Encode agent-facing unit status projections.
-pub fn agent_status(states: &[AgentUnitState]) -> Value {
-    let units: Vec<_> = states
-        .iter()
-        .map(|state| {
-            let mut obj = json!({
-                "unit": state.unit,
-                "source": state.source,
-                "status": unit_status(state.status),
-                "last_gate": state.last_gate,
-                "decisions": state.decisions,
-            });
-            if !state.reasons.is_empty() {
-                obj["reasons"] = json!(state.reasons);
-            }
-            if state.requires_human {
-                obj["requires_human"] = json!(true);
-            }
-            if let Some(cmd) = &state.next_command {
-                obj["next_command"] = json!(cmd);
-            }
-            obj
-        })
-        .collect();
-    json!({ "units": units })
-}
-
-/// Encode a comparison as an evidence arm.
-pub fn comparison(report: &CompareReport) -> Value {
-    report.to_json()
-}
-
 /// Stable name for a unit's migration progress.
 pub const fn unit_status(status: UnitStatus) -> &'static str {
     match status {
@@ -714,20 +562,12 @@ pub const fn unit_status(status: UnitStatus) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use ata_types::{
         api::{
-            AddInputsResponse, AddedInputs, AgentAddedInputs, AgentGateResponse, AgentPendingUnit,
-            AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError, BaselineResponse,
-            CompareResponse, DecideResponse, DiscoverResponse, ErrorCode, FilesResponse,
-            GateResponse, PendingUnit, ProposalResponse, ProposeResponse, RecordResponse,
+            ApiError, DecideResponse, ErrorCode, PendingUnit, ProposeResponse, RecordResponse,
             RecordedUnit, RecoverResponse, StatusEntry, StatusResponse, UnitStatus,
         },
-        compare::{CompareReport, Outcome as CompareOutcome, PointReport, Status as CompareStatus},
-        contract::Category,
-        scenario::Scenario,
-        state::{Action, Decision, GateEvent, Proposal, RecoveryReason, SESSION_SCHEMA, Session},
+        state::{Action, Decision, Proposal, RecoveryReason},
     };
     use serde_json::{Value, json};
 
@@ -785,46 +625,10 @@ mod tests {
         format!("sha256:{}", hex_char.to_string().repeat(64))
     }
 
-    fn sample_report() -> CompareReport {
-        CompareReport {
-            arm_kind: "visible".into(),
-            points: vec![PointReport {
-                scenario_id: digest('1'),
-                point: "after-call".into(),
-                outcomes: vec![CompareOutcome {
-                    category: Category::Preserve,
-                    rule_id: None,
-                    path: None,
-                    status: CompareStatus::Match,
-                    expectation: None,
-                    differences: Vec::new(),
-                    accepted_by: None,
-                }],
-                baseline_kind: None,
-                baseline: None,
-                target: None,
-            }],
-            unexpected: Vec::new(),
-            failures: Vec::new(),
-            unapplied: Vec::new(),
-            warnings: Vec::new(),
-        }
-    }
-
     #[test]
     fn wire_responses_conform_to_api_schema() {
         let validator = api_validator();
 
-        let session = Session {
-            schema: SESSION_SCHEMA.into(),
-            project_id: "0".repeat(32),
-            tool: Some("calc".into()),
-            manifest: None,
-            source: None,
-            target: "python".into(),
-            workspace: "migrated".into(),
-            snapshot: Some(true),
-        };
         let prop = Proposal {
             id: "p-1".into(),
             at: "2026-01-01T00:00:00Z".into(),
@@ -871,45 +675,7 @@ mod tests {
             at: "2026-01-01T00:00:01Z".into(),
             mode: None,
         };
-        let gate_event = GateEvent {
-            unit: "calc".into(),
-            at: "2026-01-01T00:00:02Z".into(),
-            passed: true,
-            forced: false,
-            inputs_digest: digest('3'),
-            baseline_digest: Some(digest('2')),
-            contract_digest: None,
-            policy_digest: None,
-            original_revision: Some("r1".into()),
-            target_revision: Some("t1".into()),
-            plan_digest: Some(digest('4')),
-            observations_digest: Some(digest('5')),
-            report_digest: Some(digest('6')),
-            revealed_digest: None,
-            counts: BTreeMap::from([("match".into(), 1)]),
-            reasons: Vec::new(),
-        };
-
         let ok_cases = [
-            (
-                "init",
-                json!({
-                    "tool": "calc",
-                    "target": "python",
-                    "workspace": "migrated",
-                }),
-                init(&session),
-            ),
-            (
-                "discover",
-                json!({}),
-                discover(&DiscoverResponse {
-                    units: vec![ata_types::sides::DiscoveredUnit {
-                        id: "calc".into(),
-                        source: "python".into(),
-                    }],
-                }),
-            ),
             (
                 "record",
                 json!({ "units": ["calc", "grown", "other", "same", "empty"] }),
@@ -940,26 +706,6 @@ mod tests {
                 }),
             ),
             (
-                "add_inputs",
-                json!({ "units": [{
-                    "unit": "calc",
-                    "scenarios": [Scenario::from_body(json!({
-                        "steps": [{ "action": "call", "input": 1 }],
-                        "points": { "p": { "after_step": 0, "components": ["result"] } },
-                    }))
-                    .unwrap()
-                    .to_json()],
-                }] }),
-                add_inputs(&AddInputsResponse {
-                    units: vec![AddedInputs {
-                        unit: "calc".into(),
-                        baseline_digest: digest('1'),
-                        added: 1,
-                        known: 0,
-                    }],
-                }),
-            ),
-            (
                 "propose_removal",
                 json!({
                     "unit": "calc",
@@ -970,33 +716,6 @@ mod tests {
                     rejected_before: None,
                     proposal: removal_prop,
                     decision: None,
-                }),
-            ),
-            (
-                "baseline",
-                json!({ "unit": "calc" }),
-                baseline(&BaselineResponse {
-                    baseline_digest: digest('7'),
-                    text: "{}".into(),
-                }),
-            ),
-            (
-                "files",
-                json!({ "unit": "calc" }),
-                files(&FilesResponse {
-                    files: vec!["out/calc.rs".into()],
-                }),
-            ),
-            (
-                "compare",
-                json!({ "unit": "calc" }),
-                compare(&CompareResponse {
-                    target_revision: "t1".into(),
-                    baseline_digest: Some(digest('2')),
-                    contract_digest: None,
-                    comparison_in_force: ata_types::compare::ComparisonInForce::default(),
-                    errors_checked_by_kind_only: 0,
-                    comparison: sample_report(),
                 }),
             ),
             (
@@ -1029,15 +748,6 @@ mod tests {
                 }),
             ),
             (
-                "proposal",
-                json!({ "proposal": "p-1" }),
-                proposal(&ProposalResponse {
-                    proposal: prop.clone(),
-                    proposal_digest: prop.digest(),
-                    review: vec!["line".into()],
-                }),
-            ),
-            (
                 "decide",
                 json!({
                     "proposal": "p-1",
@@ -1059,45 +769,6 @@ mod tests {
                 json!({}),
                 recover(&RecoverResponse {
                     recovered: RecoveryReason::UnknownKey,
-                }),
-            ),
-            (
-                "gate",
-                json!({ "unit": "calc" }),
-                gate(&GateResponse {
-                    event: gate_event,
-                    cached: false,
-                    rerun_refused: false,
-                    runs: 1,
-                    forced_runs: 0,
-                    rerun_refused_at: Vec::new(),
-                    source: "python".into(),
-                    tool: ata_types::api::ToolProvenance {
-                        origin: ata_types::api::ToolOrigin::Installed,
-                        reference: "calc".into(),
-                        snapshotted: true,
-                        snapshot_digest: Some(digest('9')),
-                        snapshot_replaced: true,
-                        replacement_count: 1,
-                    },
-                    comparison_in_force: ata_types::compare::ComparisonInForce::default(),
-                    errors_checked_by_kind_only: 0,
-                    outputs_matched: 1,
-                    outputs_total: 1,
-                    outputs_not_run: 0,
-                    independence: Default::default(),
-                    sealed: ata_types::independence::SealedSummary::not_run(),
-                    execution_isolation: ata_types::api::ExecutionIsolation::default(),
-                    copy_scan: ata_types::independence::CopyScanSummary::not_run(),
-                    checkers: Vec::new(),
-                    arms: Vec::new(),
-                    input_origins: ata_types::independence::InputOrigins::default(),
-                    mode: ata_types::policy::VerificationMode::Default,
-                    defaults: ata_types::policy::DefaultsProvenance::default(),
-                    decisions: Decisions::default(),
-                    hidden_differences: None,
-                    comparison: Some(sample_report()),
-                    sealed_comparison: None,
                 }),
             ),
             (
@@ -1162,183 +833,17 @@ mod tests {
                 }),
             }),
         );
+    }
 
-        assert_eq!(
-            agent_record(&AgentRecordResponse {
-                recorded: vec![ata_types::api::AgentRecordedUnit {
-                    unit: "calc".into(),
-                    proposal: Some("p-2".into()),
-                }],
-                pending: vec![AgentPendingUnit {
-                    rejected_before: None,
-                    unit: "other".into(),
-                    proposal: "p-1".into(),
-                    reason: "the original revision changed".into(),
-                }],
-                unchanged: vec!["same".into()],
-                without_inputs: vec!["empty".into()],
-            }),
-            json!({
-                "recorded": [{"unit": "calc", "proposal": "p-2"}],
-                "pending": [{
-                    "unit": "other",
-                    "proposal": "p-1",
-                    "reason": "the original revision changed",
-                }],
-                "unchanged": ["same"],
-                "without_inputs": ["empty"],
-            })
-        );
-        assert_eq!(
-            agent_add_inputs(&[AgentAddedInputs {
-                unit: "calc".into(),
-                added: 2,
-                known: 1,
-            }]),
-            json!({ "units": [{"unit": "calc", "added": 2, "known": 1}] })
-        );
-        let ask = json!({"mode": "ask", "mode_changes": [], "accepted": [], "undecided": []});
-        assert_eq!(
-            agent_propose(&AgentProposalSummary {
-                rejected_before: None,
-                id: "p-3".into(),
-                action: Action::RemoveInputs,
-                mode: None,
-            }),
-            json!({ "proposal": { "id": "p-3", "action": "remove-inputs" }, "in_effect": false })
-        );
-        assert_eq!(
-            agent_propose(&AgentProposalSummary {
-                rejected_before: None,
-                id: "p-1".into(),
-                action: Action::SetContract,
-                mode: Some(ata_types::decisions::DecisionMode::Auto),
-            }),
-            json!({
-                "proposal": { "id": "p-1", "action": "set-contract" },
-                "in_effect": true,
-                "accepted_by": "auto",
-            })
-        );
-        let mut decisions = Decisions {
+    #[test]
+    fn a_verdict_names_who_accepted_differences_and_what_is_not_counted() {
+        let decisions = Decisions {
             differences: Some([(AcceptedBy::Auto, 2), (AcceptedBy::User, 1)].into()),
             ..Decisions::default()
         };
         assert_eq!(
             verdict(true, &decisions, true),
             "Passed. 1 difference was accepted by the user. 2 differences were accepted by the agent's decision (mode auto). Hidden results are not counted here."
-        );
-        decisions.differences = None;
-        let gate = AgentGateResponse {
-            passed: false,
-            cached: false,
-            rerun_refused: false,
-            runs: 1,
-            forced_runs: 0,
-            rerun_refused_at: Vec::new(),
-            outputs_matched: 0,
-            outputs_total: 0,
-            outputs_not_run: 0,
-            independence: Default::default(),
-            sealed: ata_types::independence::SealedSummary::not_run(),
-            reasons: vec!["no sealed input is stored; run `ata reproduce`".into()],
-            requires_human: true,
-            next_command: Some("ata reproduce calc".into()),
-            decisions,
-            hidden_not_counted: false,
-        };
-        assert_eq!(
-            agent_gate(&gate),
-            json!({
-                "passed": false,
-                "cached": false,
-                "rerun_refused": false,
-                "runs": 1,
-                "forced_runs": 0,
-                "rerun_refused_at": [],
-                "outputs_matched": 0,
-                "outputs_total": 0,
-                "outputs_not_run": 0,
-                "independence": gate.independence,
-                "sealed": { "status": "not-run", "batch_size": 0 },
-                "summary": "Failed.",
-                "decisions": ask,
-                "reasons": ["no sealed input is stored; run `ata reproduce`"],
-                "requires_human": true,
-                "next_command": "ata reproduce calc",
-            })
-        );
-        assert_eq!(
-            agent_status(&[AgentUnitState {
-                unit: "calc".into(),
-                source: "python".into(),
-                status: UnitStatus::Recorded,
-                reasons: vec!["no sealed input is stored; run `ata reproduce`".into()],
-                decisions: Decisions::default(),
-                requires_human: true,
-                next_command: Some("ata reproduce calc".into()),
-                last_gate: Some(false),
-            }]),
-            json!({
-                "units": [{
-                    "unit": "calc",
-                    "source": "python",
-                    "status": "recorded",
-                    "reasons": ["no sealed input is stored; run `ata reproduce`"],
-                    "decisions": ask,
-                    "requires_human": true,
-                    "next_command": "ata reproduce calc",
-                    "last_gate": false,
-                }]
-            })
-        );
-        assert_eq!(
-            agent_error(&ApiError {
-                code: ErrorCode::NoSession,
-                message: "Initialize a migration session first.".into(),
-            }),
-            json!({
-                "code": "no_session",
-                "message": "Initialize a migration session first.",
-                "requires_human": true,
-                "next_command": "ata start --tool <TOOL> --workspace <DIR>",
-            })
-        );
-        assert_eq!(
-            agent_error(&ApiError {
-                code: ErrorCode::UnauthenticatedHistory,
-                message: "The migration history cannot be authenticated.".into(),
-            }),
-            json!({
-                "code": "unauthenticated_history",
-                "message": "The migration history cannot be authenticated.",
-                "requires_human": true,
-                "next_command": "ata recover",
-            })
-        );
-        assert_eq!(
-            agent_error(&ApiError {
-                code: ErrorCode::UnknownUnit,
-                message: "The unit has not been discovered.".into(),
-            }),
-            json!({
-                "code": "unknown_unit",
-                "message": "The unit has not been discovered.",
-            })
-        );
-        assert_eq!(
-            checkers(&[ComponentIdentity {
-                name: "target-checker".into(),
-                version: "1.0.0".into(),
-                digest: digest('9'),
-            }]),
-            json!({
-                "checkers": [{
-                    "name": "target-checker",
-                    "version": "1.0.0",
-                    "digest": digest('9'),
-                }]
-            })
         );
     }
 }

@@ -37,7 +37,22 @@ pub(crate) use replay::{
 pub(crate) use sealed::{ALL_TRIED, Sealed, sealed_minimum, weakens_sealed};
 
 impl Kernel {
+    /// Run the gate's checks. Configured checks of a gate that stops before them are reported
+    /// as not run.
     pub(super) fn gate_checks(
+        &mut self,
+        discovered: &DiscoveredUnit,
+        ctx: &mut Context,
+        attempt: &mut Attempt,
+        options: &GateOptions,
+    ) {
+        self.gate_steps(discovered, ctx, attempt, options);
+        if let Some((checks, selection_ids)) = attempt.pending_checks.take() {
+            self.run_configured_checks(&discovered.id, "", &checks, &selection_ids, false, attempt);
+        }
+    }
+
+    fn gate_steps(
         &mut self,
         discovered: &DiscoveredUnit,
         ctx: &mut Context,
@@ -93,6 +108,11 @@ impl Kernel {
             resolve_effective_checks(&tool_checkers, &policy, options.mode);
         attempt.defaults.checkers = checkers_source;
         attempt.event.policy_digest = policy.digest();
+        // Until the baseline is read, only the contract's scenarios are known.
+        attempt.pending_checks = Some((
+            effective_checks.clone(),
+            distinct_ids(&combined_scenarios(None, &contract)),
+        ));
         if policy.environment == Some(GateEnvironment::Separate)
             && options.env != GateEnvironment::Separate
         {
@@ -125,11 +145,15 @@ impl Kernel {
         attempt.event.baseline_digest = baseline.as_ref().map(|b| b.digest.clone());
         let revealed: &[SealedEntry] = baseline.as_ref().map_or(&[], |b| &b.revealed);
         let effective_baseline = baseline.as_ref().map(Baseline::effective);
+        let scenarios = combined_scenarios(effective_baseline.as_ref(), &contract);
+        let selection_ids = distinct_ids(&scenarios);
+        if let Some((_, ids)) = &mut attempt.pending_checks {
+            ids.clone_from(&selection_ids);
+        }
         if let Err(err) = validate_contract_for_unit(&contract, effective_baseline.as_ref()) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
         }
-        let scenarios = combined_scenarios(effective_baseline.as_ref(), &contract);
         if let Err(err) = self.check_observations(&scenarios) {
             attempt.checks.bindings = "fail";
             return attempt.reason(err.to_string());
@@ -246,7 +270,6 @@ impl Kernel {
             None
         };
 
-        let selection_ids = distinct_ids(&scenarios);
         for (check_id, spec) in &effective_checks {
             if let CheckScenarios::Explicit(ids) = &spec.scenarios
                 && let Some(missing) = ids
@@ -343,14 +366,6 @@ impl Kernel {
                     stamp_baseline_kinds(&mut visible_report, revealed);
                     attempt.report = Some(visible_report);
                 }
-                self.run_configured_checks(
-                    unit,
-                    "",
-                    &effective_checks,
-                    &selection_ids,
-                    false,
-                    attempt,
-                );
                 return attempt.reason(err.to_string());
             }
         };
@@ -473,6 +488,7 @@ impl Kernel {
             attempt.report = Some(visible_report);
         }
 
+        attempt.pending_checks = None;
         self.run_configured_checks(
             unit,
             &revision,
@@ -623,7 +639,7 @@ impl Kernel {
                     schema: EVIDENCE_SCHEMA.to_owned(),
                     check: Some(check_id.clone()),
                     kind: spec.kind.clone(),
-                    claim: format!("target preparation failed before check {check_id:?} ran"),
+                    claim: format!("the gate stopped before check {check_id:?} ran"),
                     scenarios_digest: expected_scenarios_digest,
                     checker: expected_identity.clone(),
                     bound: not_run_bound(),

@@ -188,22 +188,22 @@ impl Project {
 fn programs_read_named_project_files_and_leave_the_project_alone() {
     let project = Project::new();
     project.start_commands(&[], 0);
-    let gate = project.ata(&["gate", "main"], 0);
-    assert_eq!(gate["event"]["passed"], true, "{gate}");
+    let report = project.ata(&["--final", "main"], 0);
+    assert_eq!(report["end_state"], "done", "{report}");
     // Every scenario found an empty log, and none wrote into the project.
     assert_eq!(project.read("data/log.txt"), "");
     assert!(!project.root.path().join("src/__pycache__").exists());
 
     project.new_program(&NEW.replace("value * rate", "value * 3 + 1"));
-    let gate = project.ata(&["gate", "main"], 1);
-    assert_eq!(gate["event"]["passed"], false, "{gate}");
+    let report = project.ata(&["--final", "main"], 1);
+    assert_eq!(report["end_state"], "fix", "{report}");
 
     // A file that only the new program writes is caught by `changed_files`.
     project.new_program(&format!(
         "{NEW}open(\"only-new.txt\", \"w\").write(\"x\\n\")\n"
     ));
-    let gate = project.ata(&["gate", "main"], 1);
-    assert_eq!(gate["event"]["passed"], false, "{gate}");
+    let report = project.ata(&["--final", "main"], 1);
+    assert_eq!(report["end_state"], "fix", "{report}");
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn a_new_program_that_calls_the_old_one_fails() {
         "#!/usr/bin/env python3\nimport runpy, sys\nsys.path.insert(0, 'src')\nrunpy.run_path('src/old.py')\n",
     );
     project.start_commands(&[], 0);
-    project.ata(&["compare", "main"], 1);
+    project.ata(&["--final", "main"], 1);
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn changed_project_files_invalidate_the_recording_and_caches_do_not() {
     project.start_manifest(&[], 0);
     fs::create_dir(project.root.path().join("src/__pycache__")).unwrap();
     project.write("src/__pycache__/helper.pyc", "x");
-    project.ata(&["compare", "rates"], 0);
+    project.ata(&["--final", "rates"], 0);
     let again = project.ata(&["start", "--again"], 0);
     assert_eq!(again["recording"]["unchanged"], json!(["rates"]), "{again}");
 

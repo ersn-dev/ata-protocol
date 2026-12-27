@@ -1,8 +1,9 @@
 //! Parity across the entry points that drive the same verification.
 //!
-//! - Entry points: `ata` and `ata-mcp` run `record -> gate` on the same fixture and must produce
+//! - Entry points: `ata` and `ata-mcp` run `start -> --final` on the same fixture and must produce
 //!   identical verification outcomes.
-//! - Runtime: `AgentRuntime` (the `ata-mcp` handle) verdicts, review guards and human handoff.
+//! - Runtime: `AgentRuntime` (the `ata-mcp` handle) verdicts, review guards and what is left to
+//!   the person.
 
 use std::{
     fs,
@@ -17,12 +18,15 @@ use std::{
 use ata_runtime::{InitOptions, RuntimeConfig, ToolSource};
 use ata_testkit::{fake_project, install_test_tool, mcp_bin};
 use ata_types::{
-    api::{AgentKernelApi, ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest},
-    independence::GateSummaryRequest,
+    api::{
+        AgentKernelApi, GateEnvironment, ProposePolicyRequest, RecordRequest, StatusRequest,
+        UnitRequest,
+    },
     json::{
         canonical_json, parse_strict,
         serde_json::{Value, json},
     },
+    policy::VerificationMode,
     state::Action,
 };
 use tempfile::TempDir;
@@ -105,53 +109,10 @@ impl ParityFixture {
         parse_strict(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
     }
 
-    fn init_runtime(&self) {
-        ata_runtime::Runtime::init(
-            self.root().to_path_buf(),
-            InitOptions {
-                tool: ToolSource::Installed("inc-fixture".into()),
-                source: None,
-                target: None,
-                workspace: "migrated".into(),
-                snapshot: true,
-            },
-            RuntimeConfig {
-                tool_roots: vec![self.config.path().to_path_buf()],
-                allow_direct: false,
-                key_dir: None,
-                authority_dir: Some(self.config.path().join("authority")),
-                separate: false,
-                check_budget: std::time::Duration::ZERO,
-            },
-        )
-        .unwrap();
-    }
-
     fn write_target(&self) {
         let migrated = self.root().join("migrated");
         fs::create_dir_all(&migrated).unwrap();
         fs::write(migrated.join("subject.py"), TARGET_PROGRAM).unwrap();
-    }
-
-    fn gate_summary(&self) -> Value {
-        let mut rt = ata_runtime::open(
-            self.root().to_path_buf(),
-            RuntimeConfig {
-                tool_roots: vec![self.config.path().to_path_buf()],
-                allow_direct: false,
-                key_dir: None,
-                authority_dir: Some(self.config.path().join("authority")),
-                separate: false,
-                check_budget: std::time::Duration::ZERO,
-            },
-        )
-        .unwrap();
-        let summary = rt
-            .gate_summary(GateSummaryRequest {
-                unit: Some("inc".into()),
-            })
-            .unwrap();
-        ata_types::json::serde_json::to_value(&summary.units[0]).unwrap()
     }
 }
 
@@ -230,63 +191,27 @@ fn assert_exit(output: &Output, expected: i32) {
     );
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct ParityOutcome {
-    gate_passed: bool,
-    outputs_matched: u64,
-    outputs_total: u64,
-    outputs_not_run: u64,
-    independence: Value,
-    sealed_status: String,
-    sealed_batch_size: u64,
-}
-
-fn extract_summary_outcome(unit: &Value, label: &str) -> ParityOutcome {
-    assert_eq!(unit["unit"], "inc", "{label}: {unit}");
-    let sealed = &unit["components"]["sealed"];
-    ParityOutcome {
-        gate_passed: unit["gate_passed"].as_bool().expect("gate_passed"),
-        outputs_matched: unit["outputs_matched"].as_u64().expect("outputs_matched"),
-        outputs_total: unit["outputs_total"].as_u64().expect("outputs_total"),
-        outputs_not_run: unit["outputs_not_run"].as_u64().unwrap_or(0),
-        independence: unit["independence"].clone(),
-        sealed_status: sealed["status"].as_str().expect("sealed.status").to_owned(),
-        sealed_batch_size: sealed["batch_size"].as_u64().expect("sealed.batch_size"),
-    }
-}
-
-fn extract_mcp_gate_outcome(gate: &Value) -> ParityOutcome {
-    let sealed = &gate["sealed"];
-    ParityOutcome {
-        gate_passed: gate["passed"].as_bool().expect("passed"),
-        outputs_matched: gate["outputs_matched"].as_u64().expect("outputs_matched"),
-        outputs_total: gate["outputs_total"].as_u64().expect("outputs_total"),
-        outputs_not_run: gate["outputs_not_run"].as_u64().unwrap_or(0),
-        independence: gate["independence"].clone(),
-        sealed_status: sealed["status"].as_str().expect("sealed.status").to_owned(),
-        sealed_batch_size: sealed["batch_size"].as_u64().expect("sealed.batch_size"),
-    }
+/// The answer for the one unit without what differs between two runs of the same check.
+fn outcome(report: &Value) -> Value {
+    let mut unit = report["units"][0].clone();
+    let members = unit.as_object_mut().unwrap();
+    members.remove("event");
+    members.remove("rerun_refused_at");
+    unit
 }
 
 #[test]
-fn cli_and_mcp_record_and_gate_parity() {
-    // 1. CLI entry point (`ata start` -> `ata gate`)
+fn cli_and_mcp_start_and_final_parity() {
     let cli_fixture = ParityFixture::new();
     let cli_start = cli_fixture.ata_json(
         &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
         0,
     );
-    assert_eq!(cli_start["session"]["workspace"], "migrated");
     assert_eq!(cli_start["recording"]["recorded"][0]["unit"], "inc");
     cli_fixture.write_target();
-    let cli_gate = cli_fixture.ata_json(&["gate", "inc"], 0);
-    assert_eq!(cli_gate["event"]["passed"], true);
-    let cli_summary = cli_fixture.gate_summary();
-    let cli_outcome = extract_summary_outcome(&cli_summary, "CLI");
+    let cli_final = cli_fixture.ata_json(&["--final"], 0);
 
-    // 2. MCP entry point (`ata-mcp` over stdio: `ata_record` [auto-discover] -> `ata_gate`)
     let mcp_fixture = ParityFixture::new();
-    mcp_fixture.init_runtime();
     let mut mcp = McpClient::spawn(&mcp_fixture);
     let init_reply = mcp.request(
         "initialize",
@@ -297,36 +222,32 @@ fn cli_and_mcp_record_and_gate_parity() {
         }),
     );
     assert_eq!(init_reply["result"]["protocolVersion"], "2025-06-18");
-    let mcp_record = mcp.call_tool("ata_record", json!({}));
-    assert_eq!(mcp_record["recorded"][0]["unit"], "inc");
-    mcp_fixture.write_target();
-    let mcp_gate = mcp.call_tool("ata_gate", json!({"unit": "inc"}));
-    assert_eq!(mcp_gate["passed"], true);
-    let mcp_outcome = extract_mcp_gate_outcome(&mcp_gate);
-    let mcp_summary = mcp_fixture.gate_summary();
-
-    // Verify absolute verification guarantees on the baseline CLI outcome:
-    assert!(cli_outcome.gate_passed);
-    assert_eq!(cli_outcome.outputs_not_run, 0);
-    assert_eq!(cli_outcome.outputs_matched, cli_outcome.outputs_total);
-    assert!(
-        cli_outcome.outputs_total > 3,
-        "expected visible (3) + sealed scenarios, got {cli_outcome:?}"
+    let mcp_start = mcp.call_tool(
+        "ata_start",
+        json!({"tool": "inc-fixture", "workspace": "migrated"}),
     );
-    let statuses: Vec<&str> = cli_outcome.independence["checks"]
+    assert_eq!(mcp_start["recording"]["recorded"][0]["unit"], "inc");
+    mcp_fixture.write_target();
+    let mcp_final = mcp.call_tool("ata_final", json!({}));
+
+    let unit = outcome(&cli_final);
+    assert_eq!(unit["passed"], true, "{unit}");
+    assert_eq!(unit["outputs_not_run"], 0);
+    assert_eq!(unit["outputs_matched"], unit["outputs_total"]);
+    assert!(
+        unit["outputs_total"].as_u64().unwrap() > 3,
+        "expected visible (3) + sealed scenarios, got {unit}"
+    );
+    let statuses: Vec<&str> = unit["independence"]["checks"]
         .as_array()
         .expect("independence.checks")
         .iter()
         .map(|c| c["status"].as_str().expect("status"))
         .collect();
     assert_eq!(statuses, ["pass", "pass", "pass", "not-applicable"]);
-    assert_eq!(cli_outcome.sealed_status, "pass");
-    assert!(cli_outcome.sealed_batch_size >= 30);
-    assert_eq!(cli_summary["components"]["copy_scan"]["status"], "pass");
-    assert_eq!(mcp_summary["components"]["copy_scan"]["status"], "pass");
-
     assert_eq!(
-        mcp_outcome, cli_outcome,
+        outcome(&mcp_final),
+        unit,
         "MCP entry point drifted from CLI verification outcome"
     );
 }
@@ -349,7 +270,7 @@ def inc(n):
 ";
 
 const CHANGED_ORIGINAL_REASON: &str = "the original changed since it was recorded; restoring it settles this, \
-or, if the change is wanted, record the unit: the new baseline waits for the user while other work goes on";
+or, if the change is wanted, record it with `ata start --again`: the new baseline waits for the user while other work goes on";
 
 const CLEAN_TARGET_PROGRAM: &str = "\
 # Independent reimplementation with different structure and identifiers.
@@ -418,8 +339,6 @@ fn agent_runtime_record_and_gate_passes_every_independence_check() {
         .unwrap();
     assert!(gate.passed, "expected gate pass: {gate:?}");
     assert!(gate.reasons.is_empty());
-    assert!(!gate.requires_human);
-    assert!(gate.next_command.is_none());
     let statuses: Vec<&str> = gate
         .independence
         .checks
@@ -454,12 +373,17 @@ fn agent_runtime_copy_scan_failure_returns_safe_handoff_without_leaking_paths() 
         .agent_gate(UnitRequest { unit: "inc".into() })
         .unwrap();
     assert!(!gate.passed);
-    assert!(gate.requires_human);
-    assert_eq!(
-        gate.next_command.as_deref(),
-        Some(
-            "ata propose inc --policy <POLICY_FILE> --reason \"allow justified copy_scan.ignore\""
-        )
+    // Only the person can allow the match, and the final report names the command.
+    let report = agent.final_check(
+        vec!["inc".into()],
+        GateEnvironment::Local,
+        VerificationMode::Default,
+        false,
+    );
+    let next = report.unwrap().units.remove(0).next.unwrap();
+    assert!(
+        next.contains("only the person can allow it: ata propose inc --policy <POLICY_FILE>"),
+        "{next}"
     );
     let gate_reasons = gate.reasons.join(" ");
     assert!(
@@ -477,8 +401,6 @@ fn agent_runtime_copy_scan_failure_returns_safe_handoff_without_leaking_paths() 
             unit: Some("inc".into()),
         })
         .unwrap();
-    assert!(statuses[0].requires_human);
-    assert_eq!(statuses[0].next_command, gate.next_command);
     let status_reasons = statuses[0].reasons.join(" ");
     assert!(
         !status_reasons.contains("src/subject.py")
@@ -513,16 +435,12 @@ fn agent_runtime_names_a_changed_original_and_needs_no_person() {
         .unwrap();
     assert!(!gate.passed);
     assert_eq!(gate.reasons, vec![CHANGED_ORIGINAL_REASON]);
-    assert!(!gate.requires_human);
-    assert!(gate.next_command.is_none());
 
     let statuses = agent
         .agent_status(StatusRequest {
             unit: Some("inc".into()),
         })
         .unwrap();
-    assert!(!statuses[0].requires_human);
-    assert!(statuses[0].next_command.is_none());
     assert!(
         statuses[0]
             .reasons
@@ -563,7 +481,6 @@ fn agent_runtime_goes_on_with_a_waiting_policy_and_re_record() {
         .agent_gate(UnitRequest { unit: "inc".into() })
         .unwrap();
     assert!(!gate.passed);
-    assert!(!gate.requires_human, "{gate:?}");
     fs::write(project.path().join("src/subject.py"), LONG_ORIGINAL_PROGRAM).unwrap();
     let gate = agent
         .agent_gate(UnitRequest { unit: "inc".into() })

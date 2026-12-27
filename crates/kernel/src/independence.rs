@@ -326,7 +326,7 @@ fn checkers_check(report: &Json, gate_passed: bool) -> CheckResult {
 
 /// Keep what only a person may see out of `facts`: the reason of the secret inputs of a report
 /// can hold the numbers of dropped inputs. `raw` is that reason as the report has it.
-pub(crate) fn redact_facts(unit: &str, facts: &mut IndependenceFacts, raw: Option<&str>) {
+pub(crate) fn redact_facts(facts: &mut IndependenceFacts, raw: Option<&str>) {
     let Some(raw) = raw else {
         return;
     };
@@ -336,11 +336,11 @@ pub(crate) fn redact_facts(unit: &str, facts: &mut IndependenceFacts, raw: Optio
             continue;
         }
         if check.reason == line {
-            check.reason = agent_reason(unit, raw);
+            check.reason = agent_reason(raw);
         }
         for found in &mut check.evidence {
             if found == raw {
-                *found = agent_reason(unit, raw);
+                *found = agent_reason(raw);
             }
         }
     }
@@ -705,9 +705,9 @@ impl Kernel {
         let mut layers = gate_layers_from_report(&report_json, gate.passed);
         if self.agent_channel {
             let sealed = &mut layers.sealed;
-            redact_facts(unit, &mut layers.independence, sealed.reason.as_deref());
+            redact_facts(&mut layers.independence, sealed.reason.as_deref());
             if let Some(reason) = &mut sealed.reason {
-                *reason = agent_reason(unit, reason);
+                *reason = agent_reason(reason);
             }
             // The counts of a batch that did not run could help to guess it.
             if sealed.status == "unavailable" {

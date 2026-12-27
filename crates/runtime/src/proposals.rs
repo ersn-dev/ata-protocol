@@ -404,7 +404,12 @@ fn visible_baseline_info(
     if shown.scenarios.is_empty() {
         let mut info = VisibleBaseline::default();
         if !is_generated {
-            let session = tool_session(&runtime.root, &runtime.workspace, &runtime.session.target);
+            let session = tool_session(
+                &runtime.root,
+                &runtime.workspace,
+                &runtime.session.target,
+                runtime.session.source.as_deref(),
+            );
             if let Ok(pool) = runtime.tool.original(session).pool(unit.to_owned()) {
                 for scenario in pool {
                     for decl in scenario.points() {
@@ -471,7 +476,12 @@ impl Runtime {
         if stderr_points.is_empty() && !is_generated {
             // Fallback for custom manifests with undrawn hidden inputs: inspect declared pool
             // points without touching hidden observations.
-            let session = tool_session(&self.root, &self.workspace, &self.session.target);
+            let session = tool_session(
+                &self.root,
+                &self.workspace,
+                &self.session.target,
+                self.session.source.as_deref(),
+            );
             if let Ok(pool) = self.tool.original(session).pool(unit.to_owned()) {
                 let mut points = BTreeSet::new();
                 for scenario in pool {

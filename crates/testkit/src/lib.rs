@@ -4,7 +4,6 @@
 //! - `install_test_tool`: install a small tool into a project.
 //! - `fake_project`: build a temporary project with an original Python program.
 //! - `run_in_terminal`: run a command as a person in a terminal does.
-//! - `bin/ata-inc-fixture`: prepares the `inc` fixture project and its tool outside the tests.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

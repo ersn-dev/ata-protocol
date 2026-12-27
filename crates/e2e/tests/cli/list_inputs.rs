@@ -281,7 +281,7 @@ if __name__ == "__main__":"#,
     fn checked() -> Self {
         let migration = Self::unrecorded();
         migration.run(&Self::START, 0);
-        migration.run(&["gate"], 0);
+        migration.run(&["--final"], 0);
         migration
     }
 
@@ -349,7 +349,7 @@ fn the_reasons_of_a_failed_check_are_those_for_an_agent() {
     // Wrong for every input, so the hidden one fails as well.
     let wrong = INC_PROGRAM.replace("n + 1", "n + 2");
     migration.write("migrated/subject.py", &wrong);
-    migration.run(&["gate"], 1);
+    migration.run(&["--final"], 1);
     let after = migration.run(&["start", "--json"], 0);
     assert!(after.contains("hidden verification failed"), "{after}");
     assert!(!after.contains("hidden arm"), "{after}");
@@ -365,7 +365,7 @@ fn a_tool_that_fails_on_new_inputs_is_quoted() {
     assert!(first.contains(quoted), "{first}");
     fs::remove_file(migration.broken()).unwrap();
     migration.run(&["start"], 0);
-    migration.run(&["gate"], 0);
+    migration.run(&["--final"], 0);
 
     fs::write(migration.broken(), "").unwrap();
     let line = json!({

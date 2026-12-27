@@ -37,7 +37,7 @@ pub(super) fn run(
     tool.check_project_files(root, workspace)
         .map_err(|err| invalid(err.message))?;
     let (_, reply) = tool
-        .original(tool_session(root, workspace, tool.target_name()))
+        .original(tool_session(root, workspace, tool.target_name(), None))
         .run_scenarios(UNIT.into(), SOURCE.into(), inputs.scenarios.clone())
         .map_err(|err| invalid(format!("the old program could not run: {}", err.message)))?;
     if let Some(failure) = reply.failures.first() {

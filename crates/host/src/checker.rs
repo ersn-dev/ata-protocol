@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env,
     path::Path,
+    process::Stdio,
 };
 
 use ata_types::{
@@ -351,18 +352,22 @@ impl Manifest {
             "slots": checker.slots,
             "bindings": bindings,
         });
+        let mut process = checker.command.command(
+            &self.directory,
+            &env::var_os("PATH").unwrap_or_default(),
+            self.host.as_deref(),
+            None,
+            pins,
+        )?;
+        // A checker runs inputs that may be hidden, so its stderr is dropped, never kept.
+        process.stderr(Stdio::null());
         let output = operation::run(
-            &mut checker.command.command(
-                &self.directory,
-                &env::var_os("PATH").unwrap_or_default(),
-                self.host.as_deref(),
-                None,
-                pins,
-            )?,
+            &mut process,
             "checker",
             Some(req),
             OPERATION_TIMEOUT,
             operation::MAX_REPLY_BYTES,
+            Ok,
         )?;
         let ok = reply("checker", &output)?;
         validate_plain(&ok)?;
@@ -546,6 +551,7 @@ mod tests {
             root: temp.path().to_owned(),
             workspace: temp.path().join("migrated"),
             target: "target".into(),
+            source: None,
         };
         let target = tool.target(session);
         assert_eq!(target.default_policy("original"), Some(merged));

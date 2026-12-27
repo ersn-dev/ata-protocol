@@ -68,7 +68,6 @@ pub(crate) struct Manifest {
     pub(crate) view_digest: String,
     pub(crate) discover: Operation,
     pub(crate) prepare: Operation,
-    pub(crate) context: Option<Operation>,
     pub(crate) target: Driver,
     pub(crate) checkers: BTreeMap<String, Checker>,
     /// The visible `files`: the top level plus the resolved target section's.
@@ -200,16 +199,12 @@ impl Manifest {
             .map(|value| bindings(value, &mut tool_file))
             .transpose()?
             .unwrap_or_default();
-        let operations = json::fields(&fields["operations"], &["discover"], &["context"], false)?;
-        let operation = |name: &str| {
-            operations
-                .get(name)
-                .map(|entry| operation_entry(entry, name == "context", &directory, &files, &locks))
-                .transpose()
-                .map_err(|err| format!("{name} operation: {err}"))
-        };
-        let discover = operation("discover")?.expect("required operation");
-        let context = operation("context")?;
+        if fields["operations"].get("context").is_some() {
+            return Err("the operation `context` no longer exists: remove it, and write what the agent should know into the manifest's `note`".into());
+        }
+        let operations = json::fields(&fields["operations"], &["discover"], &[], false)?;
+        let discover = operation_entry(&operations["discover"], &directory, &files, &locks)
+            .map_err(|err| format!("discover operation: {err}"))?;
 
         let raw_sources = fields["sources"]
             .as_object()
@@ -358,7 +353,6 @@ impl Manifest {
         let visible_locks = visible("lock_files", &locks)?;
         let prepare = operation_entry(
             &section["prepare"],
-            false,
             &directory,
             &visible_files,
             &visible_locks,
@@ -427,10 +421,7 @@ impl Manifest {
             pools.insert(unit.clone(), PoolEntry { binding, source });
         }
         // Only the manifest view is parsed, so this covers exactly its commands.
-        let names_host = [&discover, &prepare]
-            .into_iter()
-            .chain(&context)
-            .any(Operation::names_host)
+        let names_host = [&discover, &prepare].into_iter().any(Operation::names_host)
             || sources
                 .values()
                 .chain(std::iter::once(&target))
@@ -465,7 +456,6 @@ impl Manifest {
             directory,
             discover,
             prepare,
-            context,
             target,
             checkers,
             files: visible_files,
@@ -526,7 +516,8 @@ impl Manifest {
 
     /// The driver's process; `bindings` are its resolved `initialize` bindings, whose
     /// `artifacts` a command referencing a prepared artifact launches or passes, and `pins`
-    /// its side's checked prerequisites.
+    /// its side's checked prerequisites. Its stderr stays piped: a driver can write its inputs
+    /// there, hidden ones too, so whoever runs it keeps it out of sight.
     pub(crate) fn command(
         &self,
         driver: &Driver,

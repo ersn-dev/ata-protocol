@@ -53,6 +53,7 @@ impl Project {
             root: self.root.clone(),
             workspace: self.root.join("migrated"),
             target: "target".into(),
+            source: None,
         }
     }
 
@@ -103,15 +104,15 @@ impl Project {
 
 #[test]
 fn a_manifest_without_the_new_members_keeps_its_revisions_and_initialize_params() {
+    // A changed value here makes every recording of an unchanged tool stale.
     let project = Project::new(|_| ());
-    // Taken before `shared_files`, `ignored_names` and folders existed.
     assert_eq!(
         project.original().unwrap(),
         "sha256:93f99417358395f0853fbfb04f7c3822a6caab8541715cd637e3a79c8504874d"
     );
     assert_eq!(
         project.target().unwrap(),
-        "sha256:ac8e706506d4a24d8c8a885b999a95e6b2a3b11cca16a464b39dfdad7f3f5bf4"
+        "sha256:06fab48bc6b52a5fec015ece22d742bb4c275c994dbb9a0b6cff41d7983645a5"
     );
     for (side, root) in [("original", ""), ("target", "migrated")] {
         let params = project.bindings(side);

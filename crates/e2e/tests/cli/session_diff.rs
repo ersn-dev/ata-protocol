@@ -8,6 +8,7 @@ use std::{
 };
 
 use ata_runtime::RuntimeConfig;
+use ata_testkit::{INC_PROGRAM, install_test_tool};
 use ata_types::{
     api::{AgentKernelApi as _, DecideRequest, ProposePolicyRequest, UnitRequest},
     json::{
@@ -60,7 +61,10 @@ fn a_mistake_is_found_with_the_recorded_inputs_and_the_answer_is_kept() {
     let notes = right["notes"].to_string();
     assert!(notes.contains("--pass-env"), "{notes}");
     assert!(
-        right["next"].as_str().unwrap().ends_with("ata gate main"),
+        right["next"]
+            .as_str()
+            .unwrap()
+            .ends_with("ata --final main"),
         "{right}"
     );
     assert_eq!(project.last()["result"], right);
@@ -190,31 +194,265 @@ fn a_missing_or_damaged_working_file_is_explained() {
     }
 }
 
-#[test]
-fn a_manifest_that_ata_did_not_write_is_sent_to_compare() {
-    let project = Project::new();
-    project.start(&[], 0);
-    let other = Project::new();
-    fs::create_dir(other.path("mine")).unwrap();
-    for file in ["ata-tool.json", "inputs.jsonl"] {
-        fs::copy(
-            project.path("ata").join(file),
-            other.path("mine").join(file),
-        )
-        .unwrap();
+/// Every event of the migration history.
+fn events(project: &Project) -> String {
+    let mut found = String::new();
+    for entry in fs::read_dir(project.path(".ata")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "jsonl") {
+            found += &fs::read_to_string(&path).unwrap();
+        }
     }
-    let manifest = ["--manifest", "mine/ata-tool.json", "--workspace", "port"];
-    other.ata(&[&["start"], &manifest[..]].concat(), 2);
-    let message = other.message(&["diff", "main"]);
-    assert!(message.contains("ata compare main"), "{message}");
-    let plain = other.message(&["add", "inputs.jsonl"]);
+    assert!(!found.is_empty());
+    found
+}
+
+/// A migration of the Python function `inc` with a manifest that ATA did not write.
+fn functions(inputs: &[i64], change: impl FnOnce(&mut Value)) -> Project {
+    let project = Project::new();
+    project.write("src/subject.py", INC_PROGRAM);
+    install_test_tool(project.path("tool"), inputs, &["result"]);
+    let mut manifest = parse_strict(&project.read("tool/ata-tool.json")).unwrap();
+    change(&mut manifest);
+    project.write("tool/ata-tool.json", &canonical_json(&manifest).unwrap());
+    let manifest = ["--manifest", "tool/ata-tool.json", "--workspace", "port"];
+    let started = project.ata(&[&["start"], &manifest[..]].concat(), 0);
+    let guide = started["guide"].to_string() + started["next"].as_str().unwrap();
+    assert!(guide.contains("ata diff"), "{started}");
+    assert!(!guide.contains("ata compare"), "{started}");
+    project
+}
+
+/// A scenario body for one call of `inc`.
+fn call(argument: i64) -> String {
+    let body = json!({
+        "steps": [{"action": "call", "input": {"$map": [["fn", "inc"], ["args", [argument]]]}}],
+        "points": {"after-call": {"after_step": 0, "components": ["result"]}},
+    });
+    format!("{body}\n")
+}
+
+#[test]
+fn function_calls_of_a_manifest_are_compared_with_the_recording() {
+    let project = functions(&[-1, 1, 5], |_| {});
+    project.write("port/subject.py", &INC_PROGRAM.replace("n + 1", "n + 2"));
+    let before = events(&project);
+    let wrong = project.ata(&["diff"], 1);
+    assert_eq!(
+        (
+            &wrong["part"],
+            &wrong["inputs"],
+            &wrong["same"],
+            &wrong["different"]
+        ),
+        (&json!("inc"), &json!(3), &json!(1), &json!(2)),
+        "{wrong}"
+    );
+    let groups = wrong["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{wrong}");
+    assert_eq!(groups[0]["count"], 2, "{wrong}");
+    let example = &groups[0]["example"];
+    let input = &example["input"]["steps"][0]["input"]["$map"][1];
+    assert_eq!(input, &json!(["args", [1]]), "{wrong}");
+    assert_eq!(example["difference"]["expected"]["text"], "2", "{wrong}");
+    assert_eq!(example["difference"]["actual"]["text"], "3", "{wrong}");
+    assert_eq!(project.last()["result"], wrong);
+    let shown = project.shown(&["diff", "inc"]);
+    assert!(
+        shown.contains("1. 2 inputs differ in return value"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("1. call {\"fn\": \"inc\", \"args\": [1]}"),
+        "{shown}"
+    );
+    assert!(shown.contains("old: 2\n    new: 3\n"), "{shown}");
+    let status = project.shown(&[]);
+    assert!(
+        status.contains("first difference: return value"),
+        "{status}"
+    );
+
+    project.write("port/subject.py", INC_PROGRAM);
+    let right = project.ata(&["diff"], 0);
+    assert_eq!((&right["same"], &right["groups"]), (&json!(3), &json!([])));
+    assert!(
+        right["next"].as_str().unwrap().ends_with("ata --final inc"),
+        "{right}"
+    );
+    // Only the working files say that something was compared.
+    assert_eq!(events(&project), before);
+    let status = project.ata(&[], 0);
+    assert_eq!(status["units"][0]["last_check"], Value::Null, "{status}");
+    assert_eq!(status["units"][0]["inputs"], 3, "{status}");
+
+    let other = project.message(&["diff", "other"]);
+    assert!(other.contains("only inc"), "{other}");
+}
+
+#[test]
+fn only_two_commands_take_the_options_of_ata_diff() {
+    let project = functions(&[1], |_| {});
+    for options in [
+        &["--extra", "5"][..],
+        &["--extra", "0"],
+        &["--read-with", "*.json=jq . {}"],
+        &["--ignore-file", "log"],
+        &["--ignore-stderr"],
+        &["--timeout-seconds", "3"],
+        &["--jobs", "2"],
+    ] {
+        let refused = project.message(&[&["diff"], options].concat());
+        assert!(refused.starts_with(options[0]), "{refused}");
+        assert!(
+            refused.contains("only be used with two commands"),
+            "{refused}"
+        );
+    }
+    assert!(!project.path(LAST).exists());
+    let generator = project.message(&["add", "python3 gen.py", "--as", "generator"]);
+    assert!(generator.contains("--old and --new"), "{generator}");
+}
+
+#[test]
+fn a_new_program_that_gives_no_result_is_not_called_the_same() {
+    let project = functions(&[1, 5], |_| {});
+    // It stops the driver on one input.
+    let stops = INC_PROGRAM.replace(
+        "def inc(n):\n",
+        "import os\ndef inc(n):\n    n == 5 and os._exit(3)\n",
+    );
+    project.write("port/subject.py", &stops);
+    let output = project.command(&["diff", "--json"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let last = project.last();
+    let is_said = last.get("error").is_some()
+        || !last["result"]["not_checked"].as_array().unwrap().is_empty();
+    assert!(is_said, "{last}");
+
+    fs::remove_file(project.path("src/subject.py")).unwrap();
+    project.write("src/subject.py", &format!("{INC_PROGRAM}# changed\n"));
+    project.write("port/subject.py", INC_PROGRAM);
+    let changed = project.ata(&["diff"], 0);
+    let notes = changed["notes"].to_string();
+    assert!(notes.contains("the original changed"), "{changed}");
+    assert!(
+        changed["next"]
+            .as_str()
+            .unwrap()
+            .contains("ata start --again"),
+        "{changed}"
+    );
+}
+
+#[test]
+fn a_hidden_input_of_a_manifest_never_runs_in_ata_diff() {
+    // Far apart, so that no output of a shown input looks like the hidden one.
+    let numbers = [700_100, 700_200, 700_300, 700_400];
+    let project = functions(&numbers, |manifest| {
+        manifest["targets"]["target"]["policy"] =
+            json!({"hidden_count": 1, "sealed": {"batch_size": 0}});
+    });
+    let ran = project.config.path().join("ran.log");
+    let program = |body: &str| {
+        let log = format!(
+            "import sys\ndef inc(n):\n    print('got', n, file=sys.stderr)\n    print(n, file=open({ran:?}, 'a'))\n"
+        );
+        INC_PROGRAM
+            .replace("def inc(n):\n", &log)
+            .replace("n + 1", body)
+    };
+    project.write("port/subject.py", &program("n + 1"));
+
+    let undrawn = project.message(&["diff"]);
+    assert!(undrawn.contains("hides"), "{undrawn}");
+    assert!(undrawn.contains("ata --final inc"), "{undrawn}");
+    assert!(!ran.exists());
+
+    project.ata(&["--final"], 0);
+    let listed = project.ata(&["inputs"], 0);
+    let listed = listed["units"][0]["inputs"].to_string();
+    let hidden: Vec<_> = numbers
+        .iter()
+        .map(i64::to_string)
+        .filter(|number| !contains_token(&listed, number))
+        .collect();
+    let [hidden] = hidden.as_slice() else {
+        panic!("{hidden:?} of {listed}");
+    };
+    for (body, exit) in [("n + 1", 0), ("n + 2", 1), ("undefined", 1)] {
+        project.write("port/subject.py", &program(body));
+        fs::write(&ran, "").unwrap();
+        let report = project.command(&["diff", "--json"]).output().unwrap();
+        assert_eq!(report.status.code(), Some(exit), "{report:?}");
+        let text = project.shown(&["diff"]);
+        let ran = fs::read_to_string(&ran).unwrap();
+        assert!(contains_token(&ran, "700100") || contains_token(&ran, "700200"));
+        for said in [
+            String::from_utf8(report.stdout).unwrap(),
+            String::from_utf8(report.stderr).unwrap(),
+            text,
+            project.read(LAST),
+            ran,
+        ] {
+            assert!(!contains_token(&said, hidden), "{hidden} in {said}");
+        }
+    }
+}
+
+#[test]
+fn a_manifest_takes_scenario_bodies_at_the_start_and_later() {
+    let project = Project::new();
+    project.write("src/subject.py", INC_PROGRAM);
+    install_test_tool(project.path("tool"), &[], &["result"]);
+    let manifest = ["--manifest", "tool/ata-tool.json", "--workspace", "port"];
+    let start = [&["start"], &manifest[..], &["--inputs", "bodies.jsonl"]].concat();
+
+    project.write("bodies.jsonl", "{\"args\":[\"2\"]}\n");
+    let plain = project.message(&start);
     assert!(plain.contains("scenario body"), "{plain}");
-    other.write("bodies.jsonl", &body("4", ""));
-    let added = other.ata(&["add", "bodies.jsonl"], 0);
+    assert!(plain.contains("ata add --help"), "{plain}");
+    assert!(!project.path(".ata").exists());
+
+    project.write("bodies.jsonl", &(call(1) + &call(2) + &call(2)));
+    let started = project.ata(&start, 0);
+    assert_eq!(started["repeated_inputs"], 1, "{started}");
+    assert_eq!(started["recording"]["recorded"][0]["added"], 2, "{started}");
+    assert_eq!(
+        started["recording"]["without_inputs"],
+        json!([]),
+        "{started}"
+    );
+    assert_eq!(project.read("tool/pool.jsonl"), "");
+    // It goes on from where it stopped.
+    project.write("bodies.jsonl", &(call(2) + &call(3)));
+    let more = project.ata(&start, 0);
+    assert_eq!(more["recording"]["recorded"][0]["added"], 1, "{more}");
+    let wrong_part = project.message(&["start", "--inputs", "bodies.jsonl", "--part", "x"]);
+    assert!(wrong_part.contains("only inc"), "{wrong_part}");
+
+    let plain = project.message(&["add", "inputs.jsonl"]);
+    assert!(plain.contains("scenario body"), "{plain}");
+    let added = project.add(&call(4));
     assert_eq!(
         (&added["added"], &added["next"]),
-        (&json!(1), &json!("ata compare main"))
+        (&json!(1), &json!("ata diff inc"))
     );
+    project.write("port/subject.py", INC_PROGRAM);
+    assert_eq!(project.ata(&["diff"], 0)["same"], 4);
+
+    // The inputs of a pool are recorded too, and the pool file stays as it is.
+    let pooled = Project::new();
+    pooled.write("src/subject.py", INC_PROGRAM);
+    install_test_tool(pooled.path("tool"), &[7], &["result"]);
+    let pool = pooled.read("tool/pool.jsonl");
+    pooled.write("bodies.jsonl", &call(8));
+    let both = pooled.ata(&start, 0);
+    let recorded = both["recording"]["recorded"].as_array().unwrap();
+    assert_eq!(recorded.len(), 1, "{both}");
+    assert_eq!(pooled.read("tool/pool.jsonl"), pool);
+    let listed = pooled.ata(&["inputs"], 0);
+    assert_eq!(listed["units"][0]["inputs"].as_array().unwrap().len(), 2);
 }
 
 /// A scenario body for one run of the program.
@@ -271,7 +509,7 @@ fn added_inputs_and_marks_are_used_from_then_on() {
     // What is recorded counts in the final check.
     project.add("{\"args\":[\"5000\"]}\n");
     project.ata(&["diff", "main", "--extra", "0"], 1);
-    project.ata(&["gate"], 1);
+    project.ata(&["--final"], 1);
 
     let before = project.read(".ata/work/diff.json");
     for (lines, expected) in [
@@ -358,11 +596,12 @@ fn a_generator_gives_more_inputs_and_its_failures_are_errors() {
         shown.contains("{\"args\":[\"2000\"]} (from the generator)\n"),
         "{shown}"
     );
-    assert_eq!(
-        project.ata(&["status"], 0)["units"][0]["status"],
-        "recorded"
-    );
-    project.ata(&["compare", "main"], 0);
+    // What a generator made is not recorded, and nothing was checked.
+    let listed = project.ata(&["inputs"], 0);
+    let inputs = listed["units"][0]["inputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), 1, "{listed}");
+    let status = project.ata(&[], 0);
+    assert_eq!(status["units"][0]["last_check"], Value::Null, "{status}");
     // Nothing of it runs then.
     assert_eq!(project.ata(&["diff", "--extra", "0"], 0)["generated"], 0);
 
@@ -407,7 +646,7 @@ fn an_input_that_is_not_one_run_is_never_called_the_same() {
         (&json!(3), &json!(1))
     );
     let next = report["next"].as_str().unwrap();
-    assert!(next.contains("ata compare main"), "{next}");
+    assert!(next.contains("ata --final main"), "{next}");
 }
 
 /// Every scenario in the files below `folder`.
@@ -552,8 +791,17 @@ impl Hiding {
     /// Draw the hidden input, and store secret ones that no final check has used yet.
     pub(super) fn draw(&self) -> Secrets {
         let project = &self.project;
-        project.ata(&["gate"], 0);
+        project.ata(&["--final"], 0);
         project.ata(&["reproduce"], 0);
+        let secrets = self.secrets();
+        // The hidden one, and many that are stored but no check has used.
+        assert!(secrets.hidden.len() > 11, "{}", secrets.hidden.len());
+        secrets
+    }
+
+    /// What is secret now: the hidden input, and the sealed ones that no check has shown.
+    fn secrets(&self) -> Secrets {
+        let project = &self.project;
         let agent = ata_runtime::open_agent(project.folder.path().into(), project.config());
         let unit = "main".to_owned();
         let visible = agent.unwrap().agent_inputs(UnitRequest { unit }).unwrap();
@@ -587,7 +835,6 @@ impl Hiding {
         let mut unused = Vec::new();
         scenarios(&project.config.path().join("authority"), &mut unused);
         unused.retain(is_secret);
-        assert!(unused.len() > 10, "{}", unused.len());
         hidden.append(&mut unused);
         Secrets {
             hidden,
@@ -623,7 +870,7 @@ fn hidden_and_unused_sealed_inputs_are_never_shown() {
 
     // Before the first gate nobody knows which one is hidden.
     let undrawn = project.message(&["diff"]);
-    assert!(undrawn.contains("ata gate main"), "{undrawn}");
+    assert!(undrawn.contains("ata --final main"), "{undrawn}");
     assert!(undrawn.contains("hides"), "{undrawn}");
     let secrets = hiding.undrawn();
     secrets.assert_absent(&[undrawn, project.shown(&["diff"]), work()]);
@@ -661,6 +908,51 @@ fn hidden_and_unused_sealed_inputs_are_never_shown() {
         let marks = parse_strict(&project.read(".ata/work/diff.json")).unwrap();
         assert_eq!(marks["marks"].as_object().unwrap().len(), 3);
     }
+
+    // Neither do the inputs, the final check and the status. A check that fails on the shown
+    // inputs runs no secret one, so it shows nothing more.
+    let listed = || -> BTreeSet<String> {
+        let reply = project.ata(&["inputs"], 0);
+        let inputs = reply["units"][0]["inputs"].as_array().unwrap();
+        let ids = inputs
+            .iter()
+            .map(|one| one["scenario_id"].as_str().unwrap());
+        ids.map(str::to_owned).collect()
+    };
+    let assert_nothing_said = |secrets: &Secrets, exit: i32| {
+        for args in [&["--final"][..], &["inputs"], &[]] {
+            let code = if args == ["--final"] { exit } else { 0 };
+            let answer = project.ata(args, code);
+            secrets.assert_absent(&[answer.to_string(), project.shown(args), work()]);
+        }
+    };
+    assert_nothing_said(&secrets, 1);
+    assert_eq!(listed(), secrets.visible);
+
+    // One that passes shows the secret batch that it ran, and nothing else.
+    project.write("port/new.py", RIGHT);
+    let report = project.ata(&["--final"], 0);
+    let event = &report["units"][0]["event"];
+    let digest = event["revealed_digest"].as_str().unwrap();
+    let hex = digest.strip_prefix("sha256:").unwrap();
+    let batch = parse_strict(&project.read(&format!(".ata/objects/{hex}"))).unwrap();
+    let entries = batch["entries"].as_array().unwrap();
+    let revealed: BTreeSet<String> = entries
+        .iter()
+        .map(|entry| {
+            entry["scenario"]["scenario_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert!(!revealed.is_empty());
+    assert!(revealed.is_disjoint(&secrets.visible), "{report}");
+    let shown = &secrets.visible | &revealed;
+    assert_eq!(listed(), shown);
+    let after = hiding.secrets();
+    assert_eq!(after.visible, shown);
+    assert_nothing_said(&after, 0);
 }
 
 #[test]
@@ -761,6 +1053,6 @@ fn diff_opens_proposal_when_saved_folder_or_pattern_sees_a_new_path() {
         "port/new.py",
         &format!("{new_initial}open('logs/second.log', 'w').write('b')\nopen('second.json', 'w').write('{{ \"b\":2}}')\n"),
     );
-    let gate = project.ata(&["gate"], 0);
+    let gate = project.ata(&["--final"], 0);
     assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
 }

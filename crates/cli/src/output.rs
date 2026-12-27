@@ -5,128 +5,26 @@ use std::{
     io::{self, Write},
 };
 
-use ata_runtime::{SourceDefaults, response};
+use ata_runtime::SourceDefaults;
 use ata_types::{
-    api::{
-        ApiError, CompareResponse, ProposalResponse, ProposeResponse, StatusEntry, ToolOrigin,
-        ToolProvenance, UnitStatus,
-    },
-    compare::{CompareReport, ComparisonInForce, ComparisonSource},
+    api::{ApiError, ProposalResponse, ProposeResponse},
+    compare::{ComparisonInForce, ComparisonSource},
     contract::CompareSettings,
-    decisions::{AcceptedBy, AcceptedProposal, DecisionMode, Decisions},
-    independence::{IndependenceFacts, SealedSummary},
+    decisions::DecisionMode,
+    independence::IndependenceFacts,
     json::{canonical_json, serde_json::Value},
-    policy::{DefaultsProvenance, ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
-    sides::MadeFrom,
-    state::{Action, GateEvent, Proposal},
+    policy::{ToolCheckerSpec, ToolPolicyDefaults},
+    state::{Action, Proposal},
 };
 
 use crate::io_failure;
-
-pub(crate) fn gate_next_hint(event: &GateEvent, decisions: &Decisions) -> Option<String> {
-    if event.passed {
-        return None;
-    }
-    if event.reasons == ["the report evaluates no behavioral assertion"] {
-        return Some("the approved contract leaves nothing to check for this unit".into());
-    }
-    let has = |needle: &str| event.reasons.iter().any(|r| r.contains(needle));
-    Some(if waits_for_decision(&event.reasons, decisions) {
-        "go on with other work; at the end the user can decide what waits with ata decide".into()
-    } else if has("requires --env separate") {
-        format!("ata gate {} --env separate", event.unit)
-    } else if has("ata reproduce") || has("reproduce event") {
-        format!("ata reproduce {}", event.unit)
-    } else if has("too few sealed inputs could be made") {
-        format!(
-            "add inputs that the original answers in the same way every time, with ata add, then re-run ata gate {}",
-            event.unit
-        )
-    } else if has("unauthenticated") || has("authority") {
-        "ata recover".into()
-    } else if has("stale original revision")
-        || has("does not reproduce the baseline")
-        || has("no trusted baseline")
-        || has("stale baseline")
-    {
-        format!("ata start --again --part {}", event.unit)
-    } else if has("policy")
-        || has("checker")
-        || has("check \"")
-        || has("copy_scan")
-        || has("copy scan")
-    {
-        format!(
-            "ata propose {} --policy <POLICY_FILE> --reason \"...\"",
-            event.unit
-        )
-    } else {
-        format!(
-            "fix the target, check with ata compare {}, then re-run ata gate {}",
-            event.unit, event.unit
-        )
-    })
-}
-
-pub(crate) fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
-    if units.is_empty() {
-        return Some("ata start");
-    }
-    if units
-        .iter()
-        .any(|entry| waits_for_decision(&entry.reasons, &entry.decisions))
-    {
-        return Some("ata decide");
-    }
-    let mut any_supported = false;
-    let mut any_discovered = false;
-    let mut any_recorded = false;
-    for entry in units {
-        match entry.status {
-            UnitStatus::NotSupported => {}
-            UnitStatus::Discovered => {
-                any_supported = true;
-                any_discovered = true;
-            }
-            UnitStatus::Recorded => {
-                any_supported = true;
-                any_recorded = true;
-            }
-            UnitStatus::Verified => {
-                any_supported = true;
-            }
-        }
-    }
-    if !any_supported {
-        None
-    } else if any_discovered {
-        Some("ata start")
-    } else if any_recorded {
-        Some("ata gate")
-    } else {
-        None
-    }
-}
-
-/// Whether only a decision helps, and neither a recording nor a gate: an undecided contract
-/// declares an input a new requirement, or may excuse that the original does not repeat its
-/// results, or the new results of a changed original wait.
-fn waits_for_decision(reasons: &[String], decisions: &Decisions) -> bool {
-    let waits = |action| decisions.undecided.iter().any(|p| p.action == action);
-    reasons.iter().any(|reason| {
-        reason.contains("which nobody has decided")
-            || reason.contains("does not reproduce the baseline")
-                && (waits(Action::SetContract) || waits(Action::ReRecord))
-            || reason.contains("stale original revision") && waits(Action::ReRecord)
-    })
-}
 
 /// What to do after approving a proposal. A removal takes effect with the approval itself.
 pub(crate) fn approved_next_hint(proposal: &Proposal) -> String {
     match proposal.action {
         Action::ReRecord => format!("ata start --again --part {}", proposal.unit),
         Action::RemoveInputs | Action::SetContract | Action::SetPolicy => {
-            format!("ata gate {}", proposal.unit)
+            format!("ata --final {}", proposal.unit)
         }
     }
 }
@@ -182,156 +80,6 @@ const fn action_name(action: Action) -> &'static str {
     }
 }
 
-fn write_listed(
-    out: &mut impl Write,
-    head: std::fmt::Arguments<'_>,
-    reason: &str,
-    changes: Option<&[String]>,
-) -> io::Result<()> {
-    writeln!(out, "    {head}: {}", printable(reason))?;
-    for change in changes.into_iter().flatten() {
-        writeln!(out, "      {}", printable(change))?;
-    }
-    Ok(())
-}
-
-/// An RFC 3339 UTC time without its fraction of a second.
-fn write_to_the_second(out: &mut impl Write, at: &str) -> io::Result<()> {
-    match at.split_once('.') {
-        Some((seconds, _)) => write!(out, "{seconds}Z"),
-        None => write!(out, "{at}"),
-    }
-}
-
-/// Whether a user-approved proposal removed inputs, replaced a recording, or weakened a policy.
-fn notable_user_decision(entry: &AcceptedProposal) -> bool {
-    entry.accepted_by == AcceptedBy::User
-        && match entry.action {
-            Action::RemoveInputs | Action::ReRecord => true,
-            Action::SetPolicy => entry
-                .changes
-                .as_deref()
-                .is_some_and(|changes| changes.iter().any(|line| line.starts_with("weakened:"))),
-            Action::SetContract => false,
-        }
-}
-
-/// What a report says before its verdict: recovery, the decision mode, what was accepted
-/// without the user, and user-accepted removals, weakened policies, or replaced recordings.
-pub(crate) fn write_decisions(
-    out: &mut impl Write,
-    unit: &str,
-    decisions: &Decisions,
-) -> io::Result<()> {
-    writeln!(out, "Decisions for {unit:?}:")?;
-    if let Some(reason) = decisions.recovered {
-        writeln!(
-            out,
-            "  the trusted history starts with a recovery: {}",
-            reason.description()
-        )?;
-    }
-    write!(out, "  decision mode: {}", mode_name(decisions.mode))?;
-    for (index, change) in decisions.mode_changes.iter().enumerate() {
-        let lead = if index == 0 { " (set:" } else { "," };
-        write!(out, "{lead} {} at ", mode_name(change.mode))?;
-        write_to_the_second(out, &change.at)?;
-    }
-    if !decisions.mode_changes.is_empty() {
-        write!(out, ")")?;
-    }
-    writeln!(out)?;
-    let mut unseen = decisions
-        .accepted
-        .iter()
-        .filter_map(|entry| Some((entry, entry.accepted_by.mode()?)))
-        .peekable();
-    if unseen.peek().is_some() {
-        writeln!(out, "  accepted without the user:")?;
-        for (entry, mode) in unseen {
-            write_listed(
-                out,
-                format_args!(
-                    "{} {} under {}",
-                    entry.proposal,
-                    action_name(entry.action),
-                    mode_name(mode)
-                ),
-                &entry.reason,
-                entry.changes.as_deref(),
-            )?;
-        }
-    }
-    let mut user_notable = decisions
-        .accepted
-        .iter()
-        .filter(|entry| notable_user_decision(entry))
-        .peekable();
-    if user_notable.peek().is_some() {
-        writeln!(out, "  accepted by the user:")?;
-        for entry in user_notable {
-            write_listed(
-                out,
-                format_args!("{} {}", entry.proposal, action_name(entry.action)),
-                &entry.reason,
-                entry.changes.as_deref(),
-            )?;
-        }
-    }
-    Ok(())
-}
-
-/// What a report says after its verdict: proposals that wait without effect.
-pub(crate) fn write_undecided(out: &mut impl Write, decisions: &Decisions) -> io::Result<()> {
-    if decisions.undecided.is_empty() {
-        return Ok(());
-    }
-    writeln!(
-        out,
-        "  waiting, without effect; the user can decide at the end with `ata decide`:"
-    )?;
-    for entry in &decisions.undecided {
-        let action = action_name(entry.action);
-        let again = entry
-            .rejected_before
-            .as_ref()
-            .map(|rejected| format!(", it waits because you rejected {rejected} in this unit"))
-            .unwrap_or_default();
-        write_listed(
-            out,
-            format_args!("{} {action}{again}", entry.proposal),
-            &entry.reason,
-            entry.changes.as_deref(),
-        )?;
-    }
-    Ok(())
-}
-
-/// The status line of a unit, after its pre-verdict decisions and before waiting proposals. A
-/// verdict never hides that a proposal took effect without the user.
-pub(crate) fn write_status_line(out: &mut impl Write, entry: &StatusEntry) -> io::Result<()> {
-    write_decisions(out, &entry.unit, &entry.decisions)?;
-    write!(
-        out,
-        "{:?} ({}): {}",
-        entry.unit,
-        entry.source,
-        response::unit_status(entry.status)
-    )?;
-    let unseen = entry.decisions.accepted.iter();
-    if entry.status == UnitStatus::Verified
-        && unseen
-            .into_iter()
-            .any(|accepted| accepted.accepted_by.mode().is_some())
-    {
-        let full = response::verdict(true, &entry.decisions, false);
-        let note = full.strip_prefix("Passed. ").unwrap_or(&full);
-        write!(out, " — {note}")?;
-    }
-    writeln!(out)?;
-    write_undecided(out, &entry.decisions)
-}
-
 /// A new proposal, and whether a decision mode already put it into effect.
 pub(crate) fn write_proposed(out: &mut impl Write, response: &ProposeResponse) -> io::Result<()> {
     let proposal = &response.proposal;
@@ -346,7 +94,7 @@ pub(crate) fn write_proposed(out: &mut impl Write, response: &ProposeResponse) -
             "It took effect at once under decision mode {}, without the user.",
             mode_name(mode)
         )?;
-        return writeln!(out, "Next: ata gate {}", proposal.unit);
+        return writeln!(out, "Next: ata --final {}", proposal.unit);
     }
     if let Some(rejected) = &response.rejected_before {
         writeln!(
@@ -369,48 +117,6 @@ pub(crate) fn write_review(out: &mut impl Write, reviewed: &ProposalResponse) ->
     show_proposal(out, &reviewed.proposal)?;
     for line in &reviewed.review {
         writeln!(out, "  {}", printable(line))?;
-    }
-    Ok(())
-}
-
-/// The sealed result in plain words. `shown` are reasons that are already printed.
-fn write_sealed(out: &mut impl Write, sealed: &SealedSummary, shown: &[String]) -> io::Result<()> {
-    let ran = sealed.batch_size;
-    match sealed.status.as_str() {
-        "pass" => writeln!(out, "  secret inputs: {ran} ran, all passed")?,
-        "fail" => writeln!(out, "  secret inputs: {ran} ran, the check failed")?,
-        "not-run" => writeln!(out, "  secret inputs: not run")?,
-        status => writeln!(out, "  secret inputs: {status}")?,
-    }
-    for batch in &sealed.batches {
-        let origin = match batch.made_from {
-            MadeFrom::Start => "start inputs",
-            MadeFrom::Added => "added inputs",
-        };
-        write!(out, "    from {origin}: {} ran", batch.count)?;
-        if batch.failed > 0 {
-            write!(
-                out,
-                "; {} left out because the original failed",
-                batch.failed
-            )?;
-        }
-        if batch.changing > 0 {
-            write!(
-                out,
-                "; {} left out because the original changed its answer",
-                batch.changing
-            )?;
-        }
-        if batch.exhausted {
-            write!(out, "; all possible ones were tried")?;
-        }
-        writeln!(out)?;
-    }
-    if let Some(reason) = &sealed.reason
-        && !shown.iter().any(|line| line.contains(reason.as_str()))
-    {
-        writeln!(out, "    {}", reason.escape_debug())?;
     }
     Ok(())
 }
@@ -559,64 +265,6 @@ pub(crate) fn write_init(
     )
 }
 
-pub(crate) fn write_error_tiers(out: &mut impl Write, report: &CompareReport) -> io::Result<()> {
-    let summary = report.error_tier_summary();
-    if !summary.has_error_tiers() {
-        return Ok(());
-    }
-    let mut parts = Vec::new();
-    if summary.error_kind > 0 {
-        parts.push(format!("{} error-kind", summary.error_kind));
-    }
-    if summary.native > 0 {
-        parts.push(format!("{} native", summary.native));
-    }
-    if summary.message > 0 {
-        parts.push(format!("{} message", summary.message));
-    }
-    if summary.other > 0 {
-        parts.push(format!("{} other", summary.other));
-    }
-    writeln!(out, "  failing points: {}", parts.join(", "))?;
-    if summary.only_messages() {
-        writeln!(out, "  failed only on error messages")?;
-    }
-    Ok(())
-}
-
-pub(crate) fn write_compare_header(
-    out: &mut impl Write,
-    response: &CompareResponse,
-) -> io::Result<()> {
-    writeln!(out, "Target revision {:?}", response.target_revision)?;
-    match &response.baseline_digest {
-        Some(baseline) => writeln!(out, "Baseline {baseline}")?,
-        None => writeln!(out, "No baseline: evaluating contract requirements only")?,
-    }
-    match &response.contract_digest {
-        Some(contract) => writeln!(out, "Contract {contract}")?,
-        None => writeln!(out, "No approved contract: every point is preserved")?,
-    }
-    writeln!(
-        out,
-        "Comparison: {}",
-        format_comparison_in_force(
-            Some(response.comparison_in_force),
-            response.contract_digest.as_deref(),
-            response.errors_checked_by_kind_only,
-        )
-    )?;
-    write_error_tiers(out, &response.comparison)
-}
-
-pub(crate) fn format_outputs_match(matched: u64, evaluated: u64, not_run: u64) -> String {
-    if not_run > 0 {
-        format!("{matched}/{evaluated} ({not_run} not-run)")
-    } else {
-        format!("{matched}/{evaluated}")
-    }
-}
-
 /// The independence checks of a final check, one per line, with what none of them covers.
 /// `show` makes text from the report safe to print.
 pub(crate) fn write_checks(
@@ -646,142 +294,6 @@ pub(crate) fn write_checks(
             "{indent}  The tool is not pinned by a snapshot, so its files can change between runs."
         )?;
     }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn write_gate(
-    out: &mut impl Write,
-    gate: &GateEvent,
-    decisions: &Decisions,
-    source: Option<&str>,
-    tool: Option<&ToolProvenance>,
-    comparison: Option<&CompareReport>,
-    comparison_in_force: Option<ComparisonInForce>,
-    errors_checked_by_kind_only: u64,
-    outputs: Option<(u64, u64, u64)>,
-    independence: Option<&IndependenceFacts>,
-    sealed: Option<&SealedSummary>,
-    mode: Option<VerificationMode>,
-    defaults: Option<DefaultsProvenance>,
-    show_breakdown: bool,
-) -> io::Result<()> {
-    let counts: Vec<_> = gate
-        .counts
-        .iter()
-        .map(|(k, v)| format!("{v} {k}"))
-        .collect();
-    writeln!(
-        out,
-        "Gate for {:?}: {}",
-        gate.unit,
-        response::verdict(gate.passed, decisions, false)
-    )?;
-    writeln!(out, "  points: {}", counts.join(", "))?;
-    if let Some(mode) = mode {
-        writeln!(out, "  check: {}", mode.as_str())?;
-    }
-    if let Some((matched, evaluated, not_run)) = outputs {
-        writeln!(
-            out,
-            "  outputs match: {}",
-            format_outputs_match(matched, evaluated, not_run)
-        )?;
-    }
-    if let Some(facts) = independence {
-        let snapshotted = tool.is_none_or(|tool| tool.snapshotted);
-        write_checks(out, facts, snapshotted, "  ", |text| {
-            text.escape_debug().to_string()
-        })?;
-    }
-    if let Some(sealed) = sealed {
-        write_sealed(out, sealed, &gate.reasons)?;
-    }
-    if let Some(source) = source {
-        writeln!(out, "  source: {source}")?;
-    }
-    if let Some(tool) = tool {
-        let origin = match tool.origin {
-            ToolOrigin::Installed => "installed",
-            ToolOrigin::Manifest => "manifest",
-        };
-        if tool.snapshotted {
-            let digest = tool.snapshot_digest.as_deref().unwrap_or("unknown");
-            if tool.snapshot_replaced {
-                writeln!(
-                    out,
-                    "  tool: {origin} {:?} (snapshot {digest}, replaced {} time(s))",
-                    tool.reference, tool.replacement_count
-                )?;
-            } else {
-                writeln!(
-                    out,
-                    "  tool: {origin} {:?} (snapshot {digest})",
-                    tool.reference
-                )?;
-            }
-        } else {
-            writeln!(
-                out,
-                "  tool: unpinned ({origin} {:?}, not snapshotted)",
-                tool.reference
-            )?;
-        }
-    }
-    if let Some(defaults) = defaults {
-        writeln!(
-            out,
-            "  defaults: contract={}, policy={}, checkers={}",
-            defaults.contract.as_str(),
-            defaults.policy.as_str(),
-            defaults.checkers.as_str()
-        )?;
-    }
-    writeln!(
-        out,
-        "  comparison: {}",
-        format_comparison_in_force(
-            comparison_in_force,
-            gate.contract_digest.as_deref(),
-            errors_checked_by_kind_only,
-        )
-    )?;
-    if let Some(report) = comparison {
-        write_error_tiers(out, report)?;
-    }
-    if show_breakdown {
-        if let Some(baseline) = &gate.baseline_digest {
-            writeln!(out, "  baseline: {baseline}")?;
-        }
-        if let Some(contract) = &gate.contract_digest {
-            writeln!(out, "  contract: {contract}")?;
-        }
-        if let Some(policy) = &gate.policy_digest {
-            writeln!(out, "  policy: {policy}")?;
-        }
-        if let Some(orig_rev) = &gate.original_revision {
-            writeln!(out, "  original revision: {orig_rev:?}")?;
-        }
-        if let Some(target_rev) = &gate.target_revision {
-            writeln!(out, "  target revision: {target_rev:?}")?;
-        }
-        if let Some(plan) = &gate.plan_digest {
-            writeln!(out, "  plan: {plan}")?;
-        }
-        if let Some(obs) = &gate.observations_digest {
-            writeln!(out, "  observations: {obs}")?;
-        }
-        if let Some(revealed) = &gate.revealed_digest {
-            writeln!(out, "  revealed: {revealed}")?;
-        }
-    }
-    for reason in &gate.reasons {
-        writeln!(out, "  {}", reason.escape_debug())?;
-    }
-    if let Some(report) = &gate.report_digest {
-        writeln!(out, "  report {report}")?;
-    }
-    write_undecided(out, decisions)?;
     Ok(())
 }
 
@@ -818,60 +330,6 @@ pub(crate) fn print(answer: &[u8]) -> Result<(), ApiError> {
 
 pub(crate) fn canonical(value: Value) -> String {
     canonical_json(&value).expect("kernel responses contain valid JSON numbers")
-}
-
-pub(crate) fn write_comparison(out: &mut impl Write, report: &CompareReport) -> io::Result<()> {
-    for point in &report.points {
-        for outcome in &point.outcomes {
-            let rule = outcome
-                .rule_id
-                .as_deref()
-                .map_or_else(String::new, |id| format!(" [{}]", printable(id)));
-            writeln!(
-                out,
-                "  {} {}: {} {}{rule}",
-                point.scenario_id,
-                point.point,
-                outcome.category.as_str(),
-                outcome.status.as_str()
-            )?;
-            for diff in &outcome.differences {
-                writeln!(
-                    out,
-                    "    {}: {}",
-                    diff.path.escape_debug(),
-                    diff.kind.as_str()
-                )?;
-                for (label, detail) in [("expected", &diff.expected), ("actual", &diff.actual)] {
-                    if let Some(detail) = detail {
-                        writeln!(out, "      {label}: {}", detail.escape_debug())?;
-                    }
-                }
-            }
-        }
-    }
-    for record in &report.unexpected {
-        writeln!(
-            out,
-            "  Unexpected record for {} ({})",
-            record.scenario_id.escape_debug(),
-            record.kind.as_str()
-        )?;
-    }
-    for (scenario, reason) in &report.failures {
-        writeln!(
-            out,
-            "  Scenario failed: {scenario}: {}",
-            reason.escape_debug()
-        )?;
-    }
-    for rule in &report.unapplied {
-        writeln!(out, "  Unapplied rule: {rule}")?;
-    }
-    for warning in &report.warnings {
-        writeln!(out, "  Warning: {}", warning.escape_debug())?;
-    }
-    Ok(())
 }
 
 pub(crate) fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
@@ -921,116 +379,11 @@ pub(crate) fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Re
     writeln!(out, "  reason: {:?}", proposal.reason)
 }
 
-pub(crate) fn write_context(out: &mut impl Write, envelope: &Value) -> io::Result<()> {
-    let unit = envelope["unit"].as_str().unwrap_or("?");
-    let source = envelope["source"].as_str().unwrap_or("?");
-    let tool = envelope["tool"].as_str().unwrap_or("?");
-    let target = envelope["target"].as_str().unwrap_or("?");
-    let status = envelope["status"].as_str().unwrap_or("?");
-    writeln!(
-        out,
-        "Context for {unit:?} ({source} -> {target}, tool {tool:?})"
-    )?;
-    writeln!(out, "  status: {status}")?;
-    if let Some(items) = envelope["items"].as_array() {
-        writeln!(out, "  items: {}", items.len())?;
-        for item in items {
-            let severity = item["severity"].as_str().unwrap_or("info");
-            let category = item["category"].as_str().unwrap_or("note");
-            let message = item["message"].as_str().unwrap_or("");
-            writeln!(
-                out,
-                "    [{severity}] {category}: {}",
-                message.escape_debug()
-            )?;
-        }
-    }
-    if let Some(notes) = envelope["text"].as_array()
-        && !notes.is_empty()
-    {
-        writeln!(out, "  notes: {}", notes.len())?;
-        for note in notes {
-            if let Some(text) = note.as_str() {
-                writeln!(out, "    {}", text.escape_debug())?;
-            }
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
-    use ata_types::{
-        api::CompareResponse,
-        compare::{
-            CompareReport, ComparisonInForce, ComparisonSource, Diff, DiffKind, Outcome,
-            PointReport, Status,
-        },
-        contract::{Category, CompareSettings},
-        state::{Decision, GateEvent},
-    };
+    use ata_types::state::Decision;
 
     use super::*;
-
-    fn sample_gate(passed: bool, contract_digest: Option<&str>) -> GateEvent {
-        GateEvent {
-            unit: "calc".into(),
-            at: "2026-12-15T00:00:00Z".into(),
-            passed,
-            forced: false,
-            inputs_digest:
-                "sha256:0000000000000000000000000000000000000000000000000000000000000001".into(),
-            baseline_digest: Some(
-                "sha256:0000000000000000000000000000000000000000000000000000000000000002".into(),
-            ),
-            contract_digest: contract_digest.map(str::to_owned),
-            policy_digest: None,
-            original_revision: Some("r1".into()),
-            target_revision: Some("t1".into()),
-            plan_digest: None,
-            observations_digest: None,
-            report_digest: None,
-            revealed_digest: None,
-            counts: BTreeMap::from([("mismatch".into(), 1)]),
-            reasons: Vec::new(),
-        }
-    }
-
-    fn report_with_diffs(diffs: Vec<Vec<Diff>>) -> CompareReport {
-        CompareReport {
-            arm_kind: "visible".into(),
-            points: diffs
-                .into_iter()
-                .enumerate()
-                .map(|(i, differences)| PointReport {
-                    scenario_id: format!("sha256:{i:064x}"),
-                    point: "after-call".into(),
-                    outcomes: vec![Outcome {
-                        category: Category::Preserve,
-                        rule_id: None,
-                        path: None,
-                        status: if differences.is_empty() {
-                            Status::Match
-                        } else {
-                            Status::Mismatch
-                        },
-                        expectation: None,
-                        differences,
-                        accepted_by: None,
-                    }],
-                    baseline_kind: None,
-                    baseline: None,
-                    target: None,
-                })
-                .collect(),
-            unexpected: Vec::new(),
-            failures: Vec::new(),
-            unapplied: Vec::new(),
-            warnings: Vec::new(),
-        }
-    }
 
     #[test]
     fn init_output_describes_default_and_tool_comparison() {
@@ -1089,209 +442,27 @@ mod tests {
     }
 
     #[test]
-    fn gate_output_reports_comparison_source_kind_only_and_error_tiers() {
-        let only_msg_report = report_with_diffs(vec![vec![Diff {
-            path: "after-call:$.result.error.message".into(),
-            kind: DiffKind::Message,
-            expected: Some("\"old\"".into()),
-            actual: Some("\"new\"".into()),
-        }]]);
-        let mut buf = Vec::new();
-        write_gate(
-            &mut buf,
-            &sample_gate(false, None),
-            &Decisions::default(),
-            None,
-            None,
-            Some(&only_msg_report),
-            Some(ComparisonInForce::default()),
-            0,
-            None,
-            None,
-            None,
-            Some(VerificationMode::Default),
-            Some(DefaultsProvenance::default()),
-            false,
-        )
-        .unwrap();
-        let text = String::from_utf8(buf).unwrap();
-        assert!(text.contains("check: default"), "{text}");
-        assert!(text.contains("comparison: default exact"), "{text}");
-        assert!(text.contains("failing points: 1 message"), "{text}");
-        assert!(text.contains("failed only on error messages"), "{text}");
-
-        let mixed_report = report_with_diffs(vec![
-            vec![
-                Diff {
-                    path: "after-call:$.result.error.kind".into(),
-                    kind: DiffKind::ErrorKind,
-                    expected: Some("\"value\"".into()),
-                    actual: Some("\"type\"".into()),
-                },
-                Diff {
-                    path: "after-call:$.result.error.native".into(),
-                    kind: DiffKind::ErrorKind,
-                    expected: Some("\"ValueError\"".into()),
-                    actual: Some("\"TypeError\"".into()),
-                },
-            ],
-            vec![Diff {
-                path: "after-call:$.result.error.message".into(),
-                kind: DiffKind::Message,
-                expected: Some("\"a\"".into()),
-                actual: Some("\"b\"".into()),
-            }],
-        ]);
-        let digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        let mut buf = Vec::new();
-        write_gate(
-            &mut buf,
-            &sample_gate(false, Some(digest)),
-            &Decisions::default(),
-            None,
-            None,
-            Some(&mixed_report),
-            Some(ComparisonInForce {
-                settings: CompareSettings {
-                    key_order: true,
-                    messages: false,
-                    error_native: false,
-                },
-                source: ComparisonSource::Contract,
-            }),
-            2,
-            None,
-            None,
-            None,
-            Some(VerificationMode::Strict),
-            None,
-            true,
-        )
-        .unwrap();
-        let text = String::from_utf8(buf).unwrap();
-        assert!(text.contains("check: strict"), "{text}");
-        assert!(
-            text.contains(&format!(
-                "comparison: unit contract {digest}: key_order=true, messages=false, error_native=false, 2 errors checked by kind only"
-            )),
-            "{text}"
-        );
-        assert!(
-            text.contains("failing points: 1 error-kind, 1 native, 1 message"),
-            "{text}"
-        );
-        assert!(!text.contains("failed only on error messages"), "{text}");
-
-        // When not-run > 0 (e.g. driver timeout or early invocation failure), not-run points
-        // are separated from the denominator and labeled explicitly in gate output.
-        let mut gate_buf = Vec::new();
-        write_gate(
-            &mut gate_buf,
-            &sample_gate(false, None),
-            &Decisions::default(),
-            None,
-            None,
-            None,
-            Some(ComparisonInForce::default()),
-            0,
-            Some((0, 0, 1053)),
-            None,
-            None,
-            None,
-            None,
-            false,
-        )
-        .unwrap();
-        let gate_text = String::from_utf8(gate_buf).unwrap();
-        assert!(
-            gate_text.contains("outputs match: 0/0 (1053 not-run)"),
-            "{gate_text}"
-        );
-    }
-
-    #[test]
-    fn compare_output_reports_tool_source_kind_only_and_error_tiers() {
-        let report = report_with_diffs(vec![vec![Diff {
-            path: "after-call:$.result.error.message".into(),
-            kind: DiffKind::Message,
-            expected: Some("\"old\"".into()),
-            actual: Some("\"new\"".into()),
-        }]]);
-        let response = CompareResponse {
-            target_revision: "t1".into(),
-            baseline_digest: Some(
-                "sha256:0000000000000000000000000000000000000000000000000000000000000002".into(),
-            ),
-            contract_digest: None,
-            comparison: report,
-            comparison_in_force: ComparisonInForce {
-                settings: CompareSettings {
-                    key_order: true,
-                    messages: false,
-                    error_native: false,
-                },
-                source: ComparisonSource::Tool,
-            },
-            errors_checked_by_kind_only: 1,
+    fn a_comparison_in_force_names_its_source_and_errors_checked_by_kind_only() {
+        let kind_only = CompareSettings {
+            key_order: true,
+            messages: false,
+            error_native: false,
         };
-        let mut buf = Vec::new();
-        write_compare_header(&mut buf, &response).unwrap();
-        let text = String::from_utf8(buf).unwrap();
-        assert!(
-            text.contains(
-                "Comparison: tool combination: key_order=true, messages=false, error_native=false, 1 error checked by kind only"
-            ),
-            "{text}"
-        );
-        assert!(text.contains("failing points: 1 message"), "{text}");
-        assert!(text.contains("failed only on error messages"), "{text}");
-    }
-
-    #[test]
-    fn gate_next_hint_covers_pass_human_blocks_and_code_mismatch() {
-        let none = Decisions::default();
-        assert_eq!(gate_next_hint(&sample_gate(true, None), &none), None);
-
-        let with_reason = |reason: &str| {
-            let mut gate = sample_gate(false, None);
-            gate.reasons = vec![reason.into()];
-            gate_next_hint(&gate, &none).unwrap()
+        let from = |source| ComparisonInForce {
+            settings: kind_only,
+            source,
         };
         assert_eq!(
-            with_reason(
-                "gate policy requires sealed inputs, but no sealed input is stored, and none can be made here; run `ata reproduce` with the original"
-            ),
-            "ata reproduce calc"
+            format_comparison_in_force(Some(ComparisonInForce::default()), None, 0),
+            "default exact (key_order=true, messages=true, error_native=true)"
         );
         assert_eq!(
-            with_reason("gate policy requires --env separate"),
-            "ata gate calc --env separate"
+            format_comparison_in_force(Some(from(ComparisonSource::Contract)), Some("sha256:a"), 2),
+            "unit contract sha256:a: key_order=true, messages=false, error_native=false, 2 errors checked by kind only"
         );
         assert_eq!(
-            with_reason(
-                "separate gate requires a trusted reproduce event matching the current baseline and original revision"
-            ),
-            "ata reproduce calc"
-        );
-        assert_eq!(
-            with_reason("historical baseline is unauthenticated; restore or adopt it instead"),
-            "ata recover"
-        );
-        assert_eq!(
-            with_reason("stale original revision"),
-            "ata start --again --part calc"
-        );
-        assert_eq!(
-            with_reason("check \"lint\" failed"),
-            "ata propose calc --policy <POLICY_FILE> --reason \"...\""
-        );
-        assert!(
-            with_reason("too few sealed inputs could be made: the original failed on 9")
-                .starts_with("add inputs")
-        );
-        assert_eq!(
-            with_reason("mismatches outside the approved contract"),
-            "fix the target, check with ata compare calc, then re-run ata gate calc"
+            format_comparison_in_force(Some(from(ComparisonSource::Tool)), None, 1),
+            "tool combination: key_order=true, messages=false, error_native=false, 1 error checked by kind only"
         );
     }
 
@@ -1332,7 +503,7 @@ mod tests {
         ] {
             assert!(shown.contains(part), "{shown}");
         }
-        assert_eq!(approved_next_hint(&response.proposal), "ata gate calc");
+        assert_eq!(approved_next_hint(&response.proposal), "ata --final calc");
         let mut re_record = response.proposal.clone();
         re_record.action = Action::ReRecord;
         assert_eq!(
@@ -1351,219 +522,7 @@ mod tests {
             shown.contains("took effect at once under decision mode skip"),
             "{shown}"
         );
+        assert!(shown.contains("Next: ata --final calc\n"), "{shown}");
         assert!(!shown.contains("ata decide"), "{shown}");
-    }
-
-    #[test]
-    fn a_contract_that_leaves_nothing_to_check_does_not_blame_the_target() {
-        let mut gate = sample_gate(false, None);
-        gate.reasons = vec!["the report evaluates no behavioral assertion".into()];
-        let hint = gate_next_hint(&gate, &Decisions::default()).unwrap();
-        assert!(hint.contains("leaves nothing to check"), "{hint}");
-        gate.reasons
-            .push("mismatches outside the approved contract".into());
-        assert!(
-            gate_next_hint(&gate, &Decisions::default())
-                .unwrap()
-                .starts_with("fix the target")
-        );
-    }
-
-    #[test]
-    fn no_hint_repeats_a_command_while_only_a_decision_helps() {
-        let waiting = |action| Decisions {
-            undecided: vec![ata_types::decisions::UndecidedProposal {
-                proposal: "p-1".into(),
-                action,
-                reason: "waits".into(),
-                changes: None,
-                rejected_before: None,
-            }],
-            ..Decisions::default()
-        };
-        let unstable = "original recording does not reproduce the baseline";
-        let changed = "stale original revision";
-        for (reason, action, decides) in [
-            (unstable, Some(Action::SetContract), true),
-            (unstable, Some(Action::ReRecord), true),
-            (changed, Some(Action::ReRecord), true),
-            // Neither decision would make the changed original the recorded one.
-            (changed, Some(Action::SetContract), false),
-            (changed, None, false),
-        ] {
-            let decisions = action.map_or_else(Decisions::default, waiting);
-            let mut gate = sample_gate(false, None);
-            gate.reasons = vec![reason.into()];
-            let hint = gate_next_hint(&gate, &decisions).unwrap();
-            assert_eq!(hint.contains("ata decide"), decides, "{reason}: {hint}");
-            assert_eq!(hint.contains("--again"), !decides, "{reason}: {hint}");
-            let entry = StatusEntry {
-                unit: "calc".into(),
-                source: "python".into(),
-                status: UnitStatus::Recorded,
-                reasons: gate.reasons,
-                unauthenticated_decisions: Vec::new(),
-                contract_digest: None,
-                policy_digest: None,
-                decisions,
-            };
-            let next = if decides { "ata decide" } else { "ata gate" };
-            assert_eq!(status_next_hint(&[entry]), Some(next), "{reason}");
-        }
-    }
-
-    #[test]
-    fn status_next_hint_follows_unit_progress() {
-        assert_eq!(status_next_hint(&[]), Some("ata start"));
-
-        let entry = |status| StatusEntry {
-            unit: "u".into(),
-            source: "original".into(),
-            status,
-            reasons: Vec::new(),
-            unauthenticated_decisions: Vec::new(),
-            contract_digest: None,
-            policy_digest: None,
-            decisions: Default::default(),
-        };
-        assert_eq!(status_next_hint(&[entry(UnitStatus::NotSupported)]), None);
-        assert_eq!(
-            status_next_hint(&[entry(UnitStatus::Discovered), entry(UnitStatus::Verified)]),
-            Some("ata start")
-        );
-        assert_eq!(
-            status_next_hint(&[entry(UnitStatus::Recorded), entry(UnitStatus::Verified)]),
-            Some("ata gate")
-        );
-        assert_eq!(
-            status_next_hint(&[entry(UnitStatus::Verified), entry(UnitStatus::NotSupported)]),
-            None
-        );
-    }
-
-    #[test]
-    fn human_reports_name_mode_honest_verdict_user_weakenings_and_order_undecided_after_verdict() {
-        use ata_types::decisions::{AcceptedBy, UndecidedProposal};
-
-        // 1. Clean default Decisions still names `decision mode: ask` in status.
-        let clean_entry = StatusEntry {
-            unit: "calc".into(),
-            source: "python".into(),
-            status: UnitStatus::Recorded,
-            reasons: Vec::new(),
-            unauthenticated_decisions: Vec::new(),
-            contract_digest: None,
-            policy_digest: None,
-            decisions: Decisions::default(),
-        };
-        let status_clean = text(|out| write_status_line(out, &clean_entry));
-        assert!(
-            status_clean.contains("decision mode: ask"),
-            "{status_clean}"
-        );
-
-        // 2. User-accepted removal, weakened policy, re-record + mode-accepted + undecided.
-        let decisions = Decisions {
-            mode: DecisionMode::Ask,
-            mode_changes: Vec::new(),
-            recovered: None,
-            accepted: vec![
-                AcceptedProposal {
-                    proposal: "p-1".into(),
-                    action: Action::RemoveInputs,
-                    accepted_by: AcceptedBy::User,
-                    at: "2026-12-25T00:00:00Z".into(),
-                    reason: "drop flaky".into(),
-                    changes: Some(vec!["removed input sha256:aaa".into()]),
-                },
-                AcceptedProposal {
-                    proposal: "p-2".into(),
-                    action: Action::SetPolicy,
-                    accepted_by: AcceptedBy::User,
-                    at: "2026-12-25T00:00:01Z".into(),
-                    reason: "lower hidden".into(),
-                    changes: Some(vec!["weakened: hidden_count 2 -> 0".into()]),
-                },
-                AcceptedProposal {
-                    proposal: "p-3".into(),
-                    action: Action::ReRecord,
-                    accepted_by: AcceptedBy::User,
-                    at: "2026-12-25T00:00:02Z".into(),
-                    reason: "original changed".into(),
-                    changes: None,
-                },
-                AcceptedProposal {
-                    proposal: "p-4".into(),
-                    action: Action::SetContract,
-                    accepted_by: AcceptedBy::Auto,
-                    at: "2026-12-25T00:00:03Z".into(),
-                    reason: "auto fix".into(),
-                    changes: Some(vec!["added rule \"r\": may-differ p in one input".into()]),
-                },
-            ],
-            undecided: vec![UndecidedProposal {
-                proposal: "p-5".into(),
-                action: Action::SetContract,
-                reason: "still waiting".into(),
-                changes: Some(vec!["added rule \"w\": may-differ q in one input".into()]),
-                rejected_before: None,
-            }],
-            differences: Some(BTreeMap::from([(AcceptedBy::Auto, 1)])),
-        };
-
-        // Status line: no redundant "verified. Passed.", undecided comes after verdict, user weakenings listed.
-        let verified_entry = StatusEntry {
-            unit: "calc".into(),
-            source: "python".into(),
-            status: UnitStatus::Verified,
-            reasons: Vec::new(),
-            unauthenticated_decisions: Vec::new(),
-            contract_digest: None,
-            policy_digest: None,
-            decisions: decisions.clone(),
-        };
-        let status_text = text(|out| write_status_line(out, &verified_entry));
-        assert!(!status_text.contains("verified. Passed."), "{status_text}");
-        for needle in [
-            "decision mode: ask",
-            "p-1 remove-inputs",
-            "p-2 set-policy",
-            "p-3 re-record",
-            "p-4 set-contract under auto",
-            "1 proposal took effect without the user.",
-        ] {
-            assert!(
-                status_text.contains(needle),
-                "missing {needle}:\n{status_text}"
-            );
-        }
-        let verdict_pos = status_text.find("\"calc\" (python): verified").unwrap();
-        let user_pos = status_text.find("p-1 remove-inputs").unwrap();
-        let waiting_pos = status_text.find("p-5 set-contract").unwrap();
-        assert!(user_pos < verdict_pos, "{status_text}");
-        assert!(waiting_pos > verdict_pos, "{status_text}");
-
-        // Gate: honest verdict (never bare "passed"), undecided after verdict.
-        let gate_text = text(|out| {
-            write_gate(
-                out,
-                &sample_gate(true, None),
-                &decisions,
-                None,
-                None,
-                None,
-                Some(ComparisonInForce::default()),
-                0,
-                None,
-                None,
-                None,
-                None,
-                None,
-                false,
-            )
-        });
-        let gate_verdict = gate_text.find("Gate for \"calc\": Passed.").unwrap();
-        let gate_waiting = gate_text.find("p-5 set-contract").unwrap();
-        assert!(gate_waiting > gate_verdict, "{gate_text}");
     }
 }

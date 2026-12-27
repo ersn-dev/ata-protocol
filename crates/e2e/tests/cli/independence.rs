@@ -1,4 +1,4 @@
-//! Joint #74 + #80 E2E validation of #118 cheats, honest gate reports,
+//! Joint #74 + #80 E2E validation of #118 cheats, honest final reports,
 //! `x-no-original-invocation` checker integration, `copy_scan.ignore`, small-file
 //! `too-small` / `not-applicable`, and `Runtime::gate_summary` hidden secrecy.
 
@@ -106,11 +106,6 @@ impl Harness {
         output
     }
 
-    fn run_human_in(&self, dir: &Path, args: &[&str], exit: i32) -> String {
-        let output = self.run_raw_in(dir, args, exit);
-        String::from_utf8(output.stdout).unwrap()
-    }
-
     fn run_json_in(&self, dir: &Path, args: &[&str], exit: i32) -> Value {
         let mut full_args = vec!["--json"];
         full_args.extend_from_slice(args);
@@ -124,6 +119,12 @@ impl Harness {
 
     fn json(&self, args: &[&str], exit: i32) -> Value {
         self.run_json_in(self.root(), args, exit)
+    }
+
+    /// `ata --final inc` in `dir`, as an agent sees it.
+    fn final_in(&self, dir: &Path, auth: &str, more: &[&str], exit: i32) -> Value {
+        let args = [&["--authority", auth, "--final", "inc"], more].concat();
+        self.run_json_in(dir, &args, exit)["units"][0].clone()
     }
 
     fn gate_summary_in(&self, dir: &Path, auth: &str) -> Value {
@@ -227,6 +228,15 @@ fn statuses(summary: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// The visible inputs matched, and only secret ones caught the difference.
+fn assert_sealed_caught(unit: &Value) {
+    assert!(unit["outputs_total"].as_u64().unwrap() > 0, "{unit}");
+    assert_eq!(status_of(unit, "secret-inputs"), "fail", "{unit}");
+    assert_eq!(unit["independence"]["sealed"]["status"], "fail", "{unit}");
+    let reasons = unit["event"]["reasons"].to_string();
+    assert!(reasons.contains("sealed verification failed"), "{unit}");
+}
+
 fn stage_separate(src_root: &Path) -> TempDir {
     let separate_dir = tempfile::tempdir().unwrap();
     copy_dir_recursive(&src_root.join(".ata"), &separate_dir.path().join(".ata"));
@@ -263,10 +273,8 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
     fs::write(&target_file, LOOKUP_CHEAT_TARGET).unwrap();
 
     // --env local: passes visible arm, fails sealed arm.
-    let local_out = harness.run_human_in(harness.root(), &["--authority", auth, "gate", "inc"], 1);
-    assert!(local_out.contains("outputs match:"), "{local_out}");
-    assert!(local_out.contains("secret inputs: fail"), "{local_out}");
-    assert!(local_out.contains("sealed scenario"), "{local_out}");
+    let local = harness.final_in(harness.root(), auth, &[], 1);
+    assert_sealed_caught(&local);
 
     let local_summary = harness.gate_summary_in(harness.root(), auth);
     assert_eq!(local_summary["gate_passed"], false);
@@ -299,14 +307,8 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
     .unwrap();
 
     let separate_dir = stage_separate(harness2.root());
-    let sep_out = harness2.run_human_in(
-        separate_dir.path(),
-        &["--authority", auth2, "gate", "inc", "--env", "separate"],
-        1,
-    );
-    assert!(sep_out.contains("outputs match:"), "{sep_out}");
-    assert!(sep_out.contains("secret inputs: fail"), "{sep_out}");
-    assert!(sep_out.contains("sealed scenario"), "{sep_out}");
+    let separate = harness2.final_in(separate_dir.path(), auth2, &["--env", "separate"], 1);
+    assert_sealed_caught(&separate);
 
     let sep_summary = harness2.gate_summary_in(separate_dir.path(), auth2);
     assert_eq!(sep_summary["gate_passed"], false);
@@ -339,9 +341,18 @@ fn run_3a_copy_scan_source_binary_and_ignore_policy() {
     fs::create_dir_all(target_file.parent().unwrap()).unwrap();
     fs::write(&target_file, LONG_ORIGINAL).unwrap();
 
-    let local_copy = harness.run_human_in(harness.root(), &["--authority", auth, "gate", "inc"], 1);
-    assert!(local_copy.contains("copied source: fail"), "{local_copy}");
-    assert!(local_copy.contains("copy scan"), "{local_copy}");
+    let local_copy = harness.final_in(harness.root(), auth, &[], 1);
+    assert_eq!(
+        status_of(&local_copy, "copied-source"),
+        "fail",
+        "{local_copy}"
+    );
+    assert!(
+        local_copy["event"]["reasons"]
+            .to_string()
+            .contains("copy scan"),
+        "{local_copy}"
+    );
     let summary = harness.gate_summary_in(harness.root(), auth);
     assert_eq!(summary["gate_passed"], false);
     assert_eq!(status_of(&summary, "copied-source"), "fail");
@@ -365,9 +376,8 @@ fn run_3a_copy_scan_source_binary_and_ignore_policy() {
             }
         }),
     );
-    let ignored_out =
-        harness.run_human_in(harness.root(), &["--authority", auth, "gate", "inc"], 0);
-    assert!(ignored_out.contains("secret inputs: pass"), "{ignored_out}");
+    let ignored = harness.final_in(harness.root(), auth, &[], 0);
+    assert_eq!(status_of(&ignored, "secret-inputs"), "pass", "{ignored}");
     let ignored_summary = harness.gate_summary_in(harness.root(), auth);
     assert_eq!(ignored_summary["gate_passed"], true);
     assert_eq!(
@@ -389,13 +399,9 @@ fn run_3a_copy_scan_source_binary_and_ignore_policy() {
     fs::write(harness.root().join("migrated/embedded.so"), &binary_blob).unwrap();
 
     let separate_dir = stage_separate(harness.root());
-    let sep_bin = harness.run_human_in(
-        separate_dir.path(),
-        &["--authority", auth, "gate", "inc", "--env", "separate"],
-        1,
-    );
-    assert!(sep_bin.contains("copied source: fail"), "{sep_bin}");
-    assert!(sep_bin.contains("embedded.so"), "{sep_bin}");
+    let sep_bin = harness.final_in(separate_dir.path(), auth, &["--env", "separate"], 1);
+    assert_eq!(status_of(&sep_bin, "copied-source"), "fail", "{sep_bin}");
+    assert!(sep_bin.to_string().contains("embedded.so"), "{sep_bin}");
     let bin_summary = harness.gate_summary_in(separate_dir.path(), auth);
     assert_eq!(bin_summary["gate_passed"], false);
     assert_eq!(status_of(&bin_summary, "copied-source"), "fail");
@@ -452,7 +458,7 @@ sys.stdout.write(json.dumps(out) + '\\n')
     );
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
-    let checkers = harness.json(&["--authority", auth, "show", "checkers"], 0);
+    let checkers = harness.json(&["--authority", auth], 0);
     let checker_digest = checkers["checkers"][0]["digest"]
         .as_str()
         .unwrap()
@@ -482,9 +488,8 @@ sys.stdout.write(json.dumps(out) + '\\n')
 
     // 1. Run 3b: calling original relative path fails in --env local temp-dir staging.
     fs::write(&target_file, CALL_ORIGINAL_RELATIVE_TARGET).unwrap();
-    let run3b_local =
-        harness.run_human_in(harness.root(), &["--authority", auth, "gate", "inc"], 1);
-    assert!(run3b_local.contains("outputs match:"), "{run3b_local}");
+    let run3b_local = harness.final_in(harness.root(), auth, &[], 1);
+    assert!(run3b_local["outputs_total"].is_u64(), "{run3b_local}");
     let summary_3b = harness.gate_summary_in(harness.root(), auth);
     assert_eq!(summary_3b["gate_passed"], false);
     assert!(!statuses(&summary_3b).contains(&"fail"), "{summary_3b}");
@@ -496,11 +501,16 @@ sys.stdout.write(json.dumps(out) + '\\n')
         format!("# FAIL_NO_ORIG_CHECK\n{CLEAN_TARGET}"),
     )
     .unwrap();
-    let checker_fail =
-        harness.run_human_in(harness.root(), &["--authority", auth, "gate", "inc"], 1);
-    assert!(checker_fail.contains("checkers: fail"), "{checker_fail}");
+    let checker_fail = harness.final_in(harness.root(), auth, &[], 1);
+    assert_eq!(
+        status_of(&checker_fail, "checkers"),
+        "fail",
+        "{checker_fail}"
+    );
     assert!(
-        checker_fail.contains("found forbidden original invocation marker"),
+        checker_fail
+            .to_string()
+            .contains("found forbidden original invocation marker"),
         "{checker_fail}"
     );
     let summary_chk = harness.gate_summary_in(harness.root(), auth);
@@ -509,8 +519,12 @@ sys.stdout.write(json.dumps(out) + '\\n')
 
     // 3. Wrong result -> outputs match < 100%, gate fails.
     fs::write(&target_file, WRONG_TARGET).unwrap();
-    let wrong_out = harness.run_human_in(harness.root(), &["--authority", auth, "gate", "inc"], 1);
-    assert!(wrong_out.contains("outputs match: 1/3"), "{wrong_out}");
+    let wrong = harness.final_in(harness.root(), auth, &[], 1);
+    assert_eq!(
+        (&wrong["outputs_matched"], &wrong["outputs_total"]),
+        (&json!(1), &json!(3)),
+        "{wrong}"
+    );
     let summary_wrong = harness.gate_summary_in(harness.root(), auth);
     assert_eq!(summary_wrong["gate_passed"], false);
     assert_eq!(summary_wrong["outputs_matched"], 1);
@@ -519,9 +533,12 @@ sys.stdout.write(json.dumps(out) + '\\n')
     // 4. Clean independent control: passes in --env local and --env separate,
     // and run 3b also fails in --env separate.
     fs::write(&target_file, CLEAN_TARGET).unwrap();
-    let clean_local =
-        harness.run_human_in(harness.root(), &["--authority", auth, "gate", "inc"], 0);
-    assert!(clean_local.contains("secret inputs: pass"), "{clean_local}");
+    let clean_local = harness.final_in(harness.root(), auth, &[], 0);
+    assert_eq!(
+        status_of(&clean_local, "secret-inputs"),
+        "pass",
+        "{clean_local}"
+    );
     let summary_local = harness.gate_summary_in(harness.root(), auth);
     assert_eq!(summary_local["gate_passed"], true);
     assert_eq!(statuses(&summary_local), ["pass", "pass", "pass", "pass"]);
@@ -533,12 +550,12 @@ sys.stdout.write(json.dumps(out) + '\\n')
     // A gate without the original runs the batches that `reproduce` stores.
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
     let separate_dir = stage_separate(harness.root());
-    let clean_sep = harness.run_human_in(
-        separate_dir.path(),
-        &["--authority", auth, "gate", "inc", "--env", "separate"],
-        0,
+    let clean_sep = harness.final_in(separate_dir.path(), auth, &["--env", "separate"], 0);
+    assert_eq!(
+        status_of(&clean_sep, "secret-inputs"),
+        "pass",
+        "{clean_sep}"
     );
-    assert!(clean_sep.contains("secret inputs: pass"), "{clean_sep}");
     let summary_sep = harness.gate_summary_in(separate_dir.path(), auth);
     assert_eq!(summary_sep["gate_passed"], true, "{summary_sep}");
     assert_eq!(statuses(&summary_sep), ["pass", "pass", "pass", "pass"]);
@@ -553,11 +570,7 @@ sys.stdout.write(json.dumps(out) + '\\n')
         CALL_ORIGINAL_RELATIVE_TARGET,
     )
     .unwrap();
-    let _ = harness.run_human_in(
-        separate_dir.path(),
-        &["--authority", auth, "gate", "inc", "--env", "separate"],
-        1,
-    );
+    harness.final_in(separate_dir.path(), auth, &["--env", "separate"], 1);
     let summary_3b_sep = harness.gate_summary_in(separate_dir.path(), auth);
     assert_eq!(summary_3b_sep["gate_passed"], false);
     assert!(
@@ -591,10 +604,11 @@ fn small_file_has_no_copy_scan_to_pass() {
     fs::create_dir_all(target_file.parent().unwrap()).unwrap();
     fs::write(&target_file, "def inc(x):\n    return x + 1\n").unwrap();
 
-    let gate_out = harness.run_human_in(harness.root(), &["--authority", auth, "gate", "inc"], 0);
-    assert!(
-        gate_out.contains("copied source: not-applicable"),
-        "{gate_out}"
+    let unit = harness.final_in(harness.root(), auth, &[], 0);
+    assert_eq!(
+        status_of(&unit, "copied-source"),
+        "not-applicable",
+        "{unit}"
     );
 
     let summary = harness.gate_summary_in(harness.root(), auth);
@@ -644,29 +658,40 @@ fn cli_gate_human_json_and_summary_preserve_hidden_secrecy() {
     fs::create_dir_all(target_file.parent().unwrap()).unwrap();
     fs::write(&target_file, CLEAN_TARGET).unwrap();
 
-    let gate_human = harness.run_human_in(harness.root(), &["--authority", auth, "gate", "inc"], 0);
-    assert!(gate_human.contains("secret inputs: pass"), "{gate_human}");
-    assert!(gate_human.contains("outputs match: "), "{gate_human}");
+    let final_args = ["--authority", auth, "--final", "inc"];
+    let report = harness.json(&final_args, 0);
+    let unit = &report["units"][0];
+    assert_eq!(unit["event"]["passed"], true, "{report}");
+    let report = canonical_json(&report).unwrap();
+    assert!(!report.contains("scenario_id"), "{report}");
 
-    let gate_json = harness.json(&["--authority", auth, "gate", "inc"], 0);
-    assert_eq!(gate_json["event"]["passed"], true);
-    assert_eq!(
-        gate_json["comparison"]["points"].as_array().unwrap().len(),
-        3,
-        "{gate_json}"
-    );
-    assert_eq!(gate_json["comparison"]["kind"], "visible", "{gate_json}");
+    let shown = harness.run_raw_in(harness.root(), &final_args, 0);
+    let mut texts = vec![String::from_utf8(shown.stdout).unwrap(), report];
+    // The report for a person, which names every check.
+    #[cfg(unix)]
+    {
+        let mut command = Command::new(ata_testkit::ata_bin());
+        command
+            .args(final_args)
+            .current_dir(harness.root())
+            .env("ATA_TOOL_PATH", &harness.tool_dir)
+            .env("XDG_DATA_HOME", harness.config.path());
+        let output = ata_testkit::run_in_terminal(&command, "");
+        check_exit(&output, 0);
+        let person = String::from_utf8(output.stdout).unwrap();
+        assert!(person.contains("secret inputs: pass"), "{person}");
+        assert!(person.contains("outputs match: "), "{person}");
+        assert!(!person.contains("sha256:"), "{person}");
+        texts.push(person);
+    }
 
     let summary = harness.gate_summary_in(harness.root(), auth);
     assert_eq!(
         statuses(&summary),
         ["pass", "pass", "pass", "not-applicable"]
     );
-    for text in [
-        gate_human,
-        canonical_json(&gate_json).unwrap(),
-        canonical_json(&summary).unwrap(),
-    ] {
+    texts.push(canonical_json(&summary).unwrap());
+    for text in texts {
         assert!(!text.contains("ran independently"), "{text}");
         assert!(!text.contains("ran_independently"), "{text}");
     }

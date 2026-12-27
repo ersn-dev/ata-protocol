@@ -5,7 +5,6 @@
 //! - `sealed_inputs`: making the sealed inputs of the final check on the original.
 //! - `workspace`: target workspace resolution, gate isolation (`--env local|separate`), copy scan.
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
-//! - `context`: agent context envelope construction and tool-contribution merging.
 //! - `add`: `ata add`, which records more inputs or saves a generator of inputs for `ata diff`.
 //! - `channel`: the agent channel of the daily commands `ata start`, `ata add` and `ata diff`.
 //! - `diff`: `ata diff`, comparing two programs on given or on recorded inputs.
@@ -31,17 +30,16 @@ use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error, sanitize_rec
 use ata_types::{
     api::{
         AddInputsRequest, AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentInputs,
-        AgentKernelApi, AgentProposalSummary, AgentRecordResponse, AgentSnapshot, AgentUnitState,
-        ApiError, DiscoverResponse, ErrorCode, FilesResponse, GateEnvironment, GateResponse,
-        KernelApi, ProposalRequest, ProposalResponse, ProposeContractRequest,
-        ProposeRemovalRequest, ProposeResponse, RecordRequest, RecordResponse, ReproduceResponse,
-        SetModeRequest, StatusRequest, UnitRequest, UserDecisionApi,
+        AgentKernelApi, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
+        DiscoverResponse, ErrorCode, GateEnvironment, GateResponse, KernelApi, ProposalRequest,
+        ProposalResponse, ProposeContractRequest, ProposeRemovalRequest, ProposeResponse,
+        RecordRequest, RecordResponse, ReproduceResponse, SetModeRequest, StatusRequest,
+        UnitRequest, UserDecisionApi,
     },
     compare::CompareReport,
     contract::{CompareSettings, Rule},
     decisions::{DecisionMode, UndecidedProposal},
     independence::{GateSummaryRequest, GateSummaryResponse},
-    json::serde_json::Value as Json,
     policy::{ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     sides::{ComponentIdentity, SideError},
     state::{Event, Session, Store},
@@ -53,15 +51,15 @@ pub const AUTHORITY_ENV: &str = "ATA_AUTHORITY_DIR";
 /// Rules for the agent that writes the migration target, as a Markdown list. `ata-mcp` sends
 /// them as its `instructions`; `docs/agents.md` repeats them verbatim.
 pub const AGENT_RULES: &str = "\
-- Call `ata_context` for the unit first (or `ata_discover` / `ata_record` if not yet recorded), and do the work it describes.
-- Write only in the target workspace, except to restore a changed original. Never edit `.ata/` or the tool's files.
-- Loop: edit the target, call `ata_compare` until only differences that your proposals cover remain, then call `ata_gate`. A unit is done when `ata_gate` passes, or when only a waiting proposal keeps it from passing.
-- Add inputs at any time with `ata_add_inputs`; no approval is needed. To remove one, submit `ata_propose_removal` and keep working.
-- If the original changed, restore it; the gate cannot pass and no inputs can be added until then. If the change is wanted, `ata_record` stages it as a proposal; keep working.
-- If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`) and keep working. Never stop to wait for a decision: the user decides the waiting proposals at the end. A proposal has an effect only when approved, or at once under a decision mode that the user set (`in_effect`).
-- `requires_human: true` (for example a `copy_scan` match, or recovery) means that only the user can settle it: finish all other work first, then report the `next_command`.
-- End with a report: the `summary` of `ata_gate`, what was accepted without the user, and what waits for a decision.
-- Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
+- Call `ata_status` first. It says how the migration stands and what to do next. When nothing is set up, `ata_start` needs the old program, the new one and some inputs.
+- Write the new program in its own folder, which `ata_status` names as `workspace`. Never edit `.ata/` or the manifest, and leave the old program as it is.
+- After each part, run `ata_diff` and fix what differs. Add inputs at any time with `ata_add`; `ata_inputs` lists the recorded ones.
+- When nothing differs, run `ata_final`. When it says that the behavior check is done, stop checking: finish the rest of the task, then report.
+- If something cannot be the same, or a recorded input is wrong, use `ata_propose` with an honest reason and keep working. Only the person decides; never wait for a decision.
+- When only the person can settle something, finish all other work first, then tell them what to run.
+- The new program must never read or start the old one.
+- Some inputs and results are hidden on purpose. Do not try to reach them; make the new program behave like the old one instead of fitting what you see.
+- End with a report: what `ata_final` said, what was accepted without the person, and what waits for a decision.
 ";
 
 fn storage_failure(message: String) -> ApiError {
@@ -73,7 +71,6 @@ fn storage_failure(message: String) -> ApiError {
 
 pub mod add;
 mod channel;
-pub mod context;
 pub mod diff;
 pub mod example;
 pub mod final_report;
@@ -308,11 +305,6 @@ impl Runtime {
         self.kernel.propose_removal(request)
     }
 
-    /// List the original files associated with a discovered unit.
-    pub fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
-        self.kernel.files(request)
-    }
-
     /// Propose a migration contract for a unit.
     pub fn propose_contract(
         &mut self,
@@ -362,38 +354,6 @@ impl Runtime {
         self.gate_with_env_and_mode(unit, env, VerificationMode::Default)
     }
 
-    /// Build the agent context for a unit and add the tool's contribution.
-    pub fn context(&mut self, request: UnitRequest) -> Result<Json, ApiError> {
-        let snapshot = self.kernel.agent_snapshot(request)?;
-        let checkers = self.kernel.checkers().map_err(sanitize_agent_error)?;
-        let mut envelope = context::envelope(
-            self.session.clone(),
-            self.tool.name().to_owned(),
-            snapshot.state,
-            snapshot.comparison,
-            checkers,
-        )?;
-        let session = tool_session(&self.root, &self.workspace, &self.session.target);
-        if let Some(contribution) = self
-            .tool
-            .context(
-                session,
-                envelope["unit"].as_str().expect("unit id").to_owned(),
-                envelope.clone(),
-            )
-            .map_err(|err| {
-                side_error(
-                    self.session.tool_reference(),
-                    Some(&self.session.target),
-                    err,
-                )
-            })?
-        {
-            envelope = context::merge(envelope, contribution);
-        }
-        Ok(envelope)
-    }
-
     /// The persistent configuration used to construct this runtime.
     pub fn session(&self) -> &Session {
         &self.session
@@ -402,35 +362,6 @@ impl Runtime {
     /// The resolved workspace used by the target side.
     pub fn workspace(&self) -> &Path {
         &self.workspace
-    }
-
-    /// Optional comparison settings declared for the given source × resolved target combination.
-    pub fn tool_compare_for(&self, source: &str) -> Option<CompareSettings> {
-        self.tool.compare_for(source)
-    }
-
-    /// All source names declared by the tool manifest.
-    pub fn source_names(&self) -> Vec<String> {
-        self.tool.source_names()
-    }
-
-    /// Accepted source names and their optional tool-level comparison settings for the resolved target.
-    pub fn accepted_sources(&self) -> Vec<(String, Option<CompareSettings>)> {
-        self.tool
-            .source_names()
-            .into_iter()
-            .filter(|source| self.tool.accepts_source(source))
-            .filter(|source| {
-                self.session
-                    .source
-                    .as_deref()
-                    .is_none_or(|pin| pin == source)
-            })
-            .map(|source| {
-                let compare = self.tool.compare_for(&source);
-                (source, compare)
-            })
-            .collect()
     }
 
     /// Accepted source names with their full tool-declared defaults (comparison, `may_differ`,
@@ -460,11 +391,6 @@ impl Runtime {
             .collect()
     }
 
-    /// Target-level policy defaults declared in the tool manifest, if any.
-    pub fn target_policy(&self) -> Option<ToolPolicyDefaults> {
-        self.tool.target_policy()
-    }
-
     /// Resolved checker specifications declared on the resolved target.
     pub fn default_checkers(&self) -> Result<Vec<ToolCheckerSpec>, ApiError> {
         self.tool.checker_specs().map_err(|err| {
@@ -491,34 +417,31 @@ impl Runtime {
     }
 }
 
-/// Agent-restricted runtime handle exposing sanitized kernel operations and agent context.
+/// Agent-restricted runtime handle exposing sanitized kernel operations.
 pub struct AgentRuntime {
     runtime: Runtime,
 }
 
 impl AgentRuntime {
-    /// Build the sanitized agent context and merge the tool's contribution.
-    pub fn agent_context(&mut self, request: UnitRequest) -> Result<Json, ApiError> {
-        self.runtime.context(request).map_err(sanitize_agent_error)
+    /// Propose a contract on the agent channel, with the answer that `ata propose` gives.
+    pub fn propose_contract(
+        &mut self,
+        request: ProposeContractRequest,
+    ) -> Result<ProposeResponse, ApiError> {
+        self.runtime
+            .propose_contract(request)
+            .map_err(sanitize_agent_error)
     }
 
-    /// Run the verification gate on the agent channel, optionally forcing a rerun (`--again`).
-    pub fn agent_gate_with_again(
+    /// Propose to remove recorded inputs on the agent channel, with the answer that
+    /// `ata remove-inputs` gives.
+    pub fn propose_removal(
         &mut self,
-        unit: String,
-        again: bool,
-    ) -> Result<AgentGateResponse, ApiError> {
-        self.runtime.begin_check();
-        let gate = self
-            .runtime
-            .gate_with_options(
-                unit,
-                GateEnvironment::Local,
-                VerificationMode::Default,
-                again,
-            )
-            .map_err(sanitize_agent_error)?;
-        Ok(agent_gate_response(&gate))
+        request: ProposeRemovalRequest,
+    ) -> Result<ProposeResponse, ApiError> {
+        self.runtime
+            .propose_removal(request)
+            .map_err(sanitize_recording_error)
     }
 }
 
@@ -565,10 +488,6 @@ impl AgentKernelApi for AgentRuntime {
         Ok(response.into())
     }
 
-    fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
-        self.runtime.files(request).map_err(sanitize_agent_error)
-    }
-
     fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
         // Kernel-side hidden-scenario redaction stays inside `Kernel::agent_compare`.
         self.runtime.kernel.agent_compare(request)
@@ -576,11 +495,6 @@ impl AgentKernelApi for AgentRuntime {
 
     fn agent_inputs(&mut self, request: UnitRequest) -> Result<AgentInputs, ApiError> {
         self.runtime.kernel.agent_inputs(request)
-    }
-
-    fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError> {
-        // Kernel-side hidden-scenario redaction stays inside `Kernel::agent_snapshot`.
-        self.runtime.kernel.agent_snapshot(request)
     }
 
     fn agent_propose_contract(
@@ -595,20 +509,26 @@ impl AgentKernelApi for AgentRuntime {
     }
 
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
-        self.agent_gate_with_again(request.unit, false)
+        self.runtime.begin_check();
+        let gate = self
+            .runtime
+            .gate(request.unit)
+            .map_err(sanitize_agent_error)?;
+        Ok(agent_gate_response(&gate))
     }
 
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {
-        // Kernel-side status redaction and handoff classification stay inside `Kernel::agent_status`.
+        // Kernel-side status redaction stays inside `Kernel::agent_status`.
         self.runtime.kernel.agent_status(request)
     }
 }
 
-fn tool_session(root: &Path, workspace: &Path, target: &str) -> ToolSession {
+fn tool_session(root: &Path, workspace: &Path, target: &str, source: Option<&str>) -> ToolSession {
     ToolSession {
         root: root.to_owned(),
         workspace: workspace.to_owned(),
         target: target.to_owned(),
+        source: source.map(str::to_owned),
     }
 }
 

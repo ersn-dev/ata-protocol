@@ -86,7 +86,6 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
         "Setup & Recording:",
         "Verification:",
         "Review & Trust:",
-        "Inspection & Authoring:",
         "Options:",
         "Advanced:",
         "Workflow:",
@@ -105,6 +104,11 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
     }
     // Removed setup/recording commands do not appear in top-level help.
     for removed_entry in [
+        "\n  gate ",
+        "\n  status ",
+        "\n  compare ",
+        "\n  show ",
+        "\n  scenarios ",
         "\n  init ",
         "\n  discover ",
         "\n  record ",
@@ -158,9 +162,15 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
         }
     }
 
-    // Removed top-level commands are gone (`init`/`discover`/`record`/`add-inputs` replaced by
-    // `start`/`add`; inspection commands moved under `ata show`).
+    // Removed commands are refused, not hidden: `init`/`discover`/`record`/`add-inputs` became
+    // `start`/`add`, `gate` became `--final`, and `ata` alone, `diff` and `inputs` replaced the
+    // rest.
     for removed in [
+        "gate",
+        "status",
+        "compare",
+        "show",
+        "scenarios",
         "init",
         "discover",
         "record",
@@ -175,9 +185,11 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
             .args([removed, "--help"])
             .output()
             .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{removed}: {out:?}");
+        let error = String::from_utf8(out.stderr).unwrap();
         assert!(
-            !out.status.success(),
-            "old top-level subcommand `{removed}` should not exist"
+            error.contains("unrecognized subcommand"),
+            "{removed}: {error}"
         );
     }
 }
@@ -191,7 +203,7 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
     fs::create_dir(project.path().join("src")).unwrap();
     fs::write(project.path().join("src/subject.py"), INC_PROGRAM).unwrap();
 
-    // `status` on a freshly initialized session before discover prints `Next: ata start`.
+    // `ata` on a freshly initialized session before discover prints `Next: ata start`.
     {
         let empty = TempDir::new().unwrap();
         let empty_auth = TempDir::new().unwrap();
@@ -216,13 +228,7 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
             },
         )
         .unwrap();
-        let status_empty = run_human(
-            empty.path(),
-            tools.path(),
-            empty_auth.path(),
-            &["status"],
-            0,
-        );
+        let status_empty = run_human(empty.path(), tools.path(), empty_auth.path(), &[], 0);
         let status_empty_text = String::from_utf8(status_empty.stdout).unwrap();
         assert!(
             status_empty_text.contains("Next: ata start"),
@@ -298,7 +304,7 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
 }
 
 #[test]
-fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce() {
+fn multi_unit_defaults_and_next_hints_work_across_final_and_reproduce() {
     let project = TempDir::new().unwrap();
     let auth = TempDir::new().unwrap();
 
@@ -423,21 +429,6 @@ fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce() {
     );
     assert_eq!(rec["recording"]["recorded"].as_array().unwrap().len(), 2);
 
-    // `compare` with omitted units -> `{"units": [...]}` for u1 and u2 (skipping unsupported u3).
-    let cmp_all = run_json(project.path(), project.path(), auth.path(), &["compare"], 0);
-    assert_eq!(cmp_all["units"].as_array().unwrap().len(), 2);
-
-    // `compare u1` (explicit single) -> single-object JSON shape (no top-level `units` array).
-    let cmp_one = run_json(
-        project.path(),
-        project.path(),
-        auth.path(),
-        &["compare", "u1"],
-        0,
-    );
-    assert!(cmp_one.get("units").is_none(), "{cmp_one}");
-    assert!(cmp_one.get("comparison").is_some(), "{cmp_one}");
-
     // `reproduce` with omitted units -> reproduces u1 and u2, prints multi-unit `Next:` in human mode.
     let repro_human = run_human(
         project.path(),
@@ -448,7 +439,7 @@ fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce() {
     );
     let repro_text = String::from_utf8(repro_human.stdout).unwrap();
     assert!(
-        repro_text.contains("Next: ata gate --env separate"),
+        repro_text.contains("Next: ata --final --env separate"),
         "{repro_text}"
     );
     let repro_all = run_json(
@@ -460,39 +451,27 @@ fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce() {
     );
     assert_eq!(repro_all["units"].as_array().unwrap().len(), 2);
 
-    // `gate` with omitted units -> gates u1 and u2, exits 0, does not print `Next: ata confidence`.
-    let gate_human = run_human(project.path(), project.path(), auth.path(), &["gate"], 0);
-    let gate_text = String::from_utf8(gate_human.stdout).unwrap();
-    assert!(!gate_text.contains("Next: ata confidence"), "{gate_text}");
+    // `--final` with omitted units checks u1 and u2 and exits 0.
+    let final_all = run_json(project.path(), project.path(), auth.path(), &["--final"], 0);
+    assert_eq!(final_all["units"].as_array().unwrap().len(), 2);
 
-    let gate_all = run_json(project.path(), project.path(), auth.path(), &["gate"], 0);
-    assert_eq!(gate_all["units"].as_array().unwrap().len(), 2);
-
-    // `status` when all supported units are verified does not print `Next: ata confidence`.
-    let status_out = run_human(project.path(), project.path(), auth.path(), &["status"], 0);
-    let status_text = String::from_utf8(status_out.stdout).unwrap();
-    assert!(
-        !status_text.contains("Next: ata confidence"),
-        "{status_text}"
-    );
-
-    // Break target and run `gate u1 u2` -> exits 1 and prints actionable `Next:` hints.
+    // Break target and run `--final u1 u2` -> exits 1 and prints actionable `Next:` hints.
     fs::write(
         project.path().join("migrated/app.py"),
         "import sys\nsys.stdout.write('wrong')\n",
     )
     .unwrap();
-    let gate_fail = run_human(
+    let final_fail = run_human(
         project.path(),
         project.path(),
         auth.path(),
-        &["gate", "u1", "u2"],
+        &["--final", "u1", "u2"],
         1,
     );
-    let fail_text = String::from_utf8(gate_fail.stdout).unwrap();
+    let fail_text = String::from_utf8(final_fail.stdout).unwrap();
     assert!(
         fail_text
-            .contains("Next: fix the target, check with ata compare u2, then re-run ata gate u2"),
+            .contains("Next: fix the target (use ata diff u2 to inspect), then run ata --final u2"),
         "{fail_text}"
     );
 }

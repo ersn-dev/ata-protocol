@@ -129,6 +129,7 @@ fn checker_identity_conformance_vectors() {
             root: dir.path().canonicalize().unwrap(),
             workspace: workspace.canonicalize().unwrap(),
             target: "target".into(),
+            source: None,
         };
         let ids = tool
             .target(session)

@@ -225,17 +225,19 @@ fn multi_source_target_filtering_and_source_pinned_session() {
     );
     assert_eq!(started["recording"]["recorded"][0]["unit"], "unit-a");
 
-    let status = run_ata(project_a.path(), data_a.path(), None, &["status"], 0);
+    let units = started["units"].as_array().unwrap();
+    assert_eq!(units[0]["source"], "py-a", "{started}");
+    assert_eq!(units[1]["source"], "py-b", "{started}");
+
+    let status = run_ata(project_a.path(), data_a.path(), None, &[], 0);
     let units = status["units"].as_array().unwrap();
     assert_eq!(units.len(), 2);
     assert_eq!(units[0]["unit"], "unit-a");
-    assert_eq!(units[0]["source"], "py-a");
-    assert_eq!(units[0]["status"], "recorded");
+    assert_eq!(units[0]["state"], "not-checked");
+    assert_eq!(units[0]["inputs"], 1);
     assert_eq!(units[1]["unit"], "unit-b");
-    assert_eq!(units[1]["source"], "py-b");
-    assert_eq!(units[1]["status"], "not-supported");
     assert!(
-        units[1]["reasons"][0]
+        units[1]["unsupported"]
             .as_str()
             .unwrap()
             .contains("not supported by this target"),
@@ -243,7 +245,7 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         units[1]
     );
 
-    // Explicit re-record / gate on `unit-b` is refused with `unsupported_source`.
+    // Explicit re-record / final check on `unit-b` is refused with `unsupported_source`.
     let rec_b = run_ata(
         project_a.path(),
         data_a.path(),
@@ -256,25 +258,27 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         project_a.path(),
         data_a.path(),
         None,
-        &["gate", "unit-b"],
+        &["--final", "unit-b"],
         2,
     );
     assert_eq!(gate_b["code"], "unsupported_source");
 
-    // `unit-a` gates cleanly and verdict names its source and tool provenance.
+    // `unit-a` passes cleanly and the verdict names its tool provenance.
     let gate_a = run_ata(
         project_a.path(),
         data_a.path(),
         None,
-        &["gate", "unit-a"],
+        &["--final", "unit-a"],
         0,
     );
-    assert_eq!(gate_a["event"]["passed"], true);
-    assert_eq!(gate_a["source"], "py-a");
-    assert_eq!(gate_a["tool"]["origin"], "manifest");
-    assert_eq!(gate_a["tool"]["reference"], "tools/multi/ata-tool.json");
-    assert_eq!(gate_a["tool"]["snapshotted"], true);
-    assert_eq!(gate_a["tool"]["snapshot_replaced"], false);
+    assert_eq!(gate_a["units"][0]["event"]["passed"], true);
+    assert_eq!(gate_a["units"][0]["tool"]["origin"], "manifest");
+    assert_eq!(
+        gate_a["units"][0]["tool"]["reference"],
+        "tools/multi/ata-tool.json"
+    );
+    assert_eq!(gate_a["units"][0]["tool"]["snapshotted"], true);
+    assert_eq!(gate_a["units"][0]["tool"]["snapshot_replaced"], false);
 
     // 2. Target `both` with `--source py-a`: pins the session to `py-a`.
     let project_b = TempDir::new().unwrap();
@@ -308,11 +312,10 @@ fn multi_source_target_filtering_and_source_pinned_session() {
     );
     assert_eq!(started_pinned["recording"]["recorded"][0]["unit"], "unit-a");
 
-    let status_pinned = run_ata(project_b.path(), data_b.path(), None, &["status"], 0);
-    assert_eq!(status_pinned["units"][0]["status"], "recorded");
-    assert_eq!(status_pinned["units"][1]["status"], "not-supported");
+    let status_pinned = run_ata(project_b.path(), data_b.path(), None, &[], 0);
+    assert_eq!(status_pinned["units"][0]["state"], "not-checked");
     assert!(
-        status_pinned["units"][1]["reasons"][0]
+        status_pinned["units"][1]["unsupported"]
             .as_str()
             .unwrap()
             .contains("not supported in this session"),
@@ -324,15 +327,14 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         project_b.path(),
         data_b.path(),
         None,
-        &["gate", "unit-a"],
+        &["--final", "unit-a"],
         0,
     );
-    assert_eq!(gate_pinned["event"]["passed"], true);
-    assert_eq!(gate_pinned["source"], "py-a");
+    assert_eq!(gate_pinned["units"][0]["event"]["passed"], true);
 
-    // Human-readable gate output also names the unit's source, tool comparison, and provenance.
+    // The report for a person also names the tool comparison and the provenance.
     let human = Command::new(ata_testkit::ata_bin())
-        .args(["gate", "unit-a"])
+        .args(["--final", "unit-a", "--verbose"])
         .current_dir(project_b.path())
         .env("ATA_AUTHORITY_DIR", data_b.path())
         .env_remove("ATA_TOOL_PATH")
@@ -340,9 +342,8 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         .unwrap();
     assert_eq!(human.status.code(), Some(0));
     let text = String::from_utf8_lossy(&human.stdout);
-    assert!(text.contains("source: py-a"), "{text}");
     assert!(text.contains("comparison: tool combination"), "{text}");
-    assert!(text.contains("snapshot sha256:"), "{text}");
+    assert!(text.contains("(snapshot sha256:"), "{text}");
 }
 
 #[test]
@@ -372,14 +373,14 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         project.path(),
         data_home.path(),
         None,
-        &["gate", "unit-a"],
+        &["--final", "unit-a"],
         0,
     );
-    assert_eq!(gate1["event"]["passed"], true);
-    assert_eq!(gate1["tool"]["origin"], "manifest");
-    assert_eq!(gate1["tool"]["snapshotted"], true);
-    assert_eq!(gate1["tool"]["snapshot_replaced"], false);
-    assert_eq!(gate1["tool"]["replacement_count"], 0);
+    assert_eq!(gate1["units"][0]["event"]["passed"], true);
+    assert_eq!(gate1["units"][0]["tool"]["origin"], "manifest");
+    assert_eq!(gate1["units"][0]["tool"]["snapshotted"], true);
+    assert_eq!(gate1["units"][0]["tool"]["snapshot_replaced"], false);
+    assert_eq!(gate1["units"][0]["tool"]["replacement_count"], 0);
 
     // Edit the source manifest AND add a checker script on disk after init.
     let tool_dir = project.path().join("tools/multi");
@@ -401,23 +402,20 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
 
     // Nothing changes while running from the snapshot.
-    let checkers_before = run_ata(
-        project.path(),
-        data_home.path(),
-        None,
-        &["show", "checkers"],
-        0,
-    );
+    let checkers_before = run_ata(project.path(), data_home.path(), None, &[], 0);
     assert_eq!(checkers_before["checkers"].as_array().unwrap().len(), 0);
     let gate_still_old = run_ata(
         project.path(),
         data_home.path(),
         None,
-        &["gate", "unit-a"],
+        &["--final", "unit-a"],
         0,
     );
-    assert_eq!(gate_still_old["tool"]["snapshot_replaced"], false);
-    assert_eq!(gate_still_old["tool"]["replacement_count"], 0);
+    assert_eq!(
+        gate_still_old["units"][0]["tool"]["snapshot_replaced"],
+        false
+    );
+    assert_eq!(gate_still_old["units"][0]["tool"]["replacement_count"], 0);
 
     // Explicitly replace the snapshot on the local user channel.
     let snap = replace_snapshot(project.path(), data_home.path()).unwrap();
@@ -425,13 +423,7 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     assert!(snap.snapshot_digest.starts_with("sha256:"));
 
     // The edited manifest is now active and the verdict records the replacement.
-    let checkers_after = run_ata(
-        project.path(),
-        data_home.path(),
-        None,
-        &["show", "checkers"],
-        0,
-    );
+    let checkers_after = run_ata(project.path(), data_home.path(), None, &[], 0);
     assert_eq!(checkers_after["checkers"].as_array().unwrap().len(), 1);
     assert_eq!(checkers_after["checkers"][0]["name"], "smoke");
 
@@ -439,14 +431,14 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         project.path(),
         data_home.path(),
         None,
-        &["gate", "unit-a"],
+        &["--final", "unit-a"],
         0,
     );
-    assert_eq!(gate2["event"]["passed"], true);
-    assert_eq!(gate2["tool"]["origin"], "manifest");
-    assert_eq!(gate2["tool"]["snapshotted"], true);
-    assert_eq!(gate2["tool"]["snapshot_replaced"], true);
-    assert_eq!(gate2["tool"]["replacement_count"], 1);
+    assert_eq!(gate2["units"][0]["event"]["passed"], true);
+    assert_eq!(gate2["units"][0]["tool"]["origin"], "manifest");
+    assert_eq!(gate2["units"][0]["tool"]["snapshotted"], true);
+    assert_eq!(gate2["units"][0]["tool"]["snapshot_replaced"], true);
+    assert_eq!(gate2["units"][0]["tool"]["replacement_count"], 1);
 
     // 2. `--no-snapshot` session: runs from live files, refuses `ata snapshot`, and reports
     //    `snapshotted: false` in the verdict.
@@ -500,24 +492,18 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     });
     fs::write(&live_manifest_path, canonical_json(&live_manifest).unwrap()).unwrap();
 
-    let live_checkers = run_ata(
-        live_project.path(),
-        live_data.path(),
-        None,
-        &["show", "checkers"],
-        0,
-    );
+    let live_checkers = run_ata(live_project.path(), live_data.path(), None, &[], 0);
     assert_eq!(live_checkers["checkers"][0]["name"], "live-check");
 
     let live_gate = run_ata(
         live_project.path(),
         live_data.path(),
         None,
-        &["gate", "unit-a"],
+        &["--final", "unit-a"],
         0,
     );
-    assert_eq!(live_gate["event"]["passed"], true);
-    assert_eq!(live_gate["tool"]["origin"], "manifest");
-    assert_eq!(live_gate["tool"]["snapshotted"], false);
-    assert_eq!(live_gate["tool"]["snapshot_replaced"], false);
+    assert_eq!(live_gate["units"][0]["event"]["passed"], true);
+    assert_eq!(live_gate["units"][0]["tool"]["origin"], "manifest");
+    assert_eq!(live_gate["units"][0]["tool"]["snapshotted"], false);
+    assert_eq!(live_gate["units"][0]["tool"]["snapshot_replaced"], false);
 }

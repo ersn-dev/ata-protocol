@@ -1025,6 +1025,61 @@ mod tests {
     }
 
     #[test]
+    fn what_was_accepted_is_named_before_the_verdict_and_what_waits_after_it() {
+        let accepted = |proposal: &str, action, reason: &str, change: &str| AcceptedProposal {
+            proposal: proposal.into(),
+            action,
+            accepted_by: AcceptedBy::User,
+            at: "2026-12-27T10:00:00Z".into(),
+            reason: reason.into(),
+            changes: Some(vec![change.into()]),
+        };
+        let mut unit = sample_unit(EndState::Done);
+        unit.gate.decisions.accepted.extend([
+            accepted("p-2", Action::RemoveInputs, "drop flaky", "removes 1 input"),
+            accepted(
+                "p-3",
+                Action::SetPolicy,
+                "hide less",
+                "weakened: hidden_count 2 -> 0",
+            ),
+            accepted("p-4", Action::ReRecord, "original changed", "new results"),
+        ]);
+        unit.gate.decisions.undecided.push(UndecidedProposal {
+            proposal: "p-5".into(),
+            action: Action::SetContract,
+            reason: "still waits".into(),
+            changes: None,
+            rejected_before: None,
+        });
+        let report = FinalReport {
+            units: vec![unit],
+            end_state: EndState::Done,
+            tool_use: None,
+        };
+        let text = render(&report, Audience::Person, false);
+        let at = |needle: &str| {
+            text.find(needle)
+                .unwrap_or_else(|| panic!("missing {needle:?}:\n{text}"))
+        };
+        let verdict = at("Final check for calc: Passed. 3 differences were accepted by the agent");
+        for before in [
+            "decision mode: ask",
+            "p-1 rules change under auto",
+            "p-2 remove inputs",
+            "weakened: hidden_count 2 -> 0",
+            "p-4 new recording",
+        ] {
+            assert!(at(before) < verdict, "{before}:\n{text}");
+        }
+        assert!(at("p-5 rules change") > verdict, "{text}");
+        assert!(
+            text.contains("1 proposal took effect without the user."),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn fix_state_shows_crash_stderr_proposal_and_next() {
         let mut unit = sample_unit(EndState::Fix);
         unit.differences.push(DifferenceGroup {

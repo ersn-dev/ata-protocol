@@ -74,83 +74,174 @@
       }
     },
     {
-      "argv": [
-        "show",
-        "files",
-        "inc",
-        "--json"
-      ],
-      "capture": {
-        "target_file": "/files/0"
-      },
-      "exit": 0,
-      "json": {
-        "files": [
-          "subject.py"
-        ]
-      }
-    },
-    {
       "file": {
-        "path": "migrated/${target_file}",
+        "path": "migrated/subject.py",
         "write_text": "def inc(n):\n    return 8\n"
       }
     },
     {
       "argv": [
-        "compare",
+        "inputs",
         "inc",
         "--json"
       ],
       "capture": {
-        "scenario": "/comparison/points/0/scenario_id",
-        "revision": "/target_revision"
+        "scenario": "/units/0/inputs/0/scenario_id"
       },
+      "exit": 0,
+      "json": {
+        "units": [
+          {
+            "inputs": [
+              {
+                "body": {
+                  "points": {
+                    "after-call": {
+                      "after_step": 0,
+                      "components": [
+                        "result"
+                      ]
+                    }
+                  },
+                  "steps": [
+                    {
+                      "action": "call",
+                      "input": {
+                        "$map": [
+                          [
+                            "fn",
+                            "inc"
+                          ],
+                          [
+                            "args",
+                            [
+                              1
+                            ]
+                          ]
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "scenario_id": "$digest"
+              }
+            ],
+            "unit": "inc",
+            "withheld": false
+          }
+        ]
+      }
+    },
+    {
+      "argv": [
+        "diff",
+        "inc",
+        "--json"
+      ],
       "exit": 1,
       "json": {
-        "baseline_digest": "${baseline}",
-        "contract_digest": null,
-        "comparison": {
-          "counts": {
-            "mismatch": 1
-          },
-          "kind": "visible",
-          "points": [
-            {
-              "baseline": {
-                "result": {
-                  "ok": 2
-                }
+        "accepted_differences": [],
+        "compared_with": "recording",
+        "different": 1,
+        "given": 1,
+        "groups": [
+          {
+            "cause": {
+              "diff_kind": "different value",
+              "kind": "mismatch",
+              "location": "return value"
+            },
+            "count": 1,
+            "differs": [
+              "return value"
+            ],
+            "example": {
+              "difference": {
+                "actual": {
+                  "raw": "8",
+                  "text": "8"
+                },
+                "expected": {
+                  "raw": "2",
+                  "text": "2"
+                },
+                "kind": "different value",
+                "location": "return value",
+                "path": "after-call:$.result.ok"
               },
-              "baseline_kind": "reproduced",
-              "outcomes": [
-                {
-                  "category": "preserve",
-                  "differences": [
-                    {
-                      "actual": "8",
-                      "expected": "2",
-                      "kind": "value",
-                      "path": "after-call:$.result.ok"
+              "input": {
+                "points": {
+                  "after-call": {
+                    "after_step": 0,
+                    "components": [
+                      "result"
+                    ]
+                  }
+                },
+                "steps": [
+                  {
+                    "action": "call",
+                    "input": {
+                      "$map": [
+                        [
+                          "fn",
+                          "inc"
+                        ],
+                        [
+                          "args",
+                          [
+                            1
+                          ]
+                        ]
+                      ]
                     }
-                  ],
-                  "status": "mismatch"
-                }
-              ],
-              "point": "after-call",
-              "target": {
-                "result": {
-                  "ok": 8
-                }
+                  }
+                ]
               },
-              "scenario_id": "$digest"
-            }
-          ],
-          "unexpected": [],
-          "unapplied": [],
-          "warnings": []
-        },
-        "target_revision": "$digest"
+              "scenario_id": "${scenario}"
+            },
+            "inputs": [
+              {
+                "input": {
+                  "points": {
+                    "after-call": {
+                      "after_step": 0,
+                      "components": [
+                        "result"
+                      ]
+                    }
+                  },
+                  "steps": [
+                    {
+                      "action": "call",
+                      "input": {
+                        "$map": [
+                          [
+                            "fn",
+                            "inc"
+                          ],
+                          [
+                            "args",
+                            [
+                              1
+                            ]
+                          ]
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "scenario_id": "${scenario}"
+              }
+            ]
+          }
+        ],
+        "inputs": 1,
+        "next": "$message",
+        "not_checked": [],
+        "notes": "$messages",
+        "part": "inc",
+        "same": 0
       }
     },
     {
@@ -219,100 +310,195 @@
     },
     {
       "argv": [
-        "gate",
+        "--final",
         "inc",
         "--json"
       ],
       "capture": {
-        "context": "/event/inputs_digest",
-        "original_revision": "/event/original_revision"
+        "context": "/units/0/event/inputs_digest",
+        "original_revision": "/units/0/event/original_revision",
+        "revision": "/units/0/event/target_revision"
       },
       "exit": 1,
       "json": {
-        "event": {
-          "at": "$timestamp",
-          "baseline_digest": "${baseline}",
-          "inputs_digest": "$digest",
-          "counts": {
-            "mismatch": 1
-          },
-          "observations_digest": "$digest",
-          "passed": false,
-          "plan_digest": "$digest",
-          "reasons": [
-            "mismatches outside the approved contract"
-          ],
-          "report_digest": "$digest",
-          "original_revision": "$digest",
-          "target_revision": "${revision}",
-          "unit": "inc"
-        },
-        "source": "original",
-        "tool": {
-          "origin": "installed",
-          "reference": "inc-fixture",
-          "snapshotted": true,
-          "snapshot_digest": "$digest",
-          "snapshot_replaced": false,
-          "replacement_count": 0
-        },
-        "comparison": {
-          "counts": {
-            "mismatch": 1
-          },
-          "kind": "visible",
-          "points": [
+        "end_state": "waiting-for-decision",
+        "tool_use": {
+          "added": [],
+          "after_failed_checks": [],
+          "commands": [
             {
-              "baseline": {
-                "result": {
-                  "ok": 2
-                }
-              },
-              "baseline_kind": "reproduced",
-              "outcomes": [
+              "command": "ata start",
+              "errors": 0,
+              "failed": 0,
+              "runs": 1
+            },
+            {
+              "command": "ata diff",
+              "errors": 0,
+              "failed": 1,
+              "runs": 1
+            },
+            {
+              "command": "ata inputs",
+              "errors": 0,
+              "failed": 0,
+              "runs": 1
+            }
+          ],
+          "protected": false
+        },
+        "units": [
+          {
+            "accepted_differences": [],
+            "cached": false,
+            "coverage": {
+              "checked_inputs": 1,
+              "short_line": "$message"
+            },
+            "decisions": {
+              "accepted": [],
+              "differences": {},
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": [
                 {
-                  "category": "preserve",
-                  "differences": [
-                    {
-                      "actual": "8",
-                      "expected": "2",
-                      "kind": "value",
-                      "path": "after-call:$.result.ok"
-                    }
+                  "action": "set-contract",
+                  "changes": [
+                    "relaxed: error messages are no longer compared",
+                    "added rule \"new-value\": must-change after-call:$.result.ok in one input"
                   ],
-                  "status": "mismatch"
+                  "proposal": "p-1",
+                  "reason": "An intentional change"
                 }
-              ],
-              "point": "after-call",
-              "target": {
-                "result": {
-                  "ok": 8
-                }
+              ]
+            },
+            "differences": [
+              {
+                "cause": {
+                  "kind": "waiting-decision",
+                  "location": "return value",
+                  "proposal": "p-1"
+                },
+                "count": 1,
+                "example": {
+                  "actual": {
+                    "raw": "8",
+                    "text": "8"
+                  },
+                  "expected": {
+                    "raw": "2",
+                    "text": "2"
+                  },
+                  "kind": "different value",
+                  "location": "return value",
+                  "path": "after-call:$.result.ok"
+                },
+                "sealed_count": 0,
+                "visible_count": 1
+              }
+            ],
+            "end_state": "waiting-for-decision",
+            "event": {
+              "at": "$timestamp",
+              "baseline_digest": "${baseline}",
+              "counts": {
+                "mismatch": 1
               },
-              "scenario_id": "${scenario}"
-            }
-          ],
-          "unexpected": [],
-          "unapplied": [],
-          "warnings": []
-        },
-        "decisions": {
-          "accepted": [],
-          "differences": {},
-          "mode": "ask",
-          "mode_changes": [],
-          "undecided": [
-            {
-              "action": "set-contract",
-              "changes": [
-                "relaxed: error messages are no longer compared",
-                "added rule \"new-value\": must-change after-call:$.result.ok in one input"
+              "inputs_digest": "$digest",
+              "observations_digest": "$digest",
+              "original_revision": "$digest",
+              "passed": false,
+              "plan_digest": "$digest",
+              "reasons": [
+                "visible comparison has mismatches outside the approved contract"
               ],
-              "proposal": "p-1",
-              "reason": "An intentional change"
-            }
-          ]
-        }
+              "report_digest": "$digest",
+              "target_revision": "$digest",
+              "unit": "inc"
+            },
+            "forced_runs": 0,
+            "hidden_not_counted": false,
+            "independence": {
+              "arms": [
+                {
+                  "counts": {
+                    "mismatch": 1
+                  },
+                  "kind": "visible",
+                  "matched": 0,
+                  "status": "fail",
+                  "total": 1
+                }
+              ],
+              "checkers": [],
+              "checks": [
+                {
+                  "check": "original-left-out",
+                  "reason": "$message",
+                  "status": "pass"
+                },
+                {
+                  "check": "copied-source",
+                  "reason": "$message",
+                  "status": "not-applicable"
+                },
+                {
+                  "check": "secret-inputs",
+                  "reason": "$message",
+                  "status": "not-run"
+                },
+                {
+                  "check": "checkers",
+                  "reason": "$message",
+                  "status": "not-applicable"
+                }
+              ],
+              "copy_scan": {
+                "match_count": 0,
+                "reason": "$message",
+                "status": "not-applicable",
+                "too_small_files": [
+                  "src/subject.py"
+                ]
+              },
+              "execution_isolation": {
+                "method": "temp-dir",
+                "original_absent_checked": true
+              },
+              "not_checked": "$message",
+              "sealed": {
+                "batch_size": 0,
+                "status": "not-run"
+              }
+            },
+            "input_origins": {
+              "added": 0,
+              "new_requirement": 0,
+              "revealed": 0,
+              "sealed": 0,
+              "start": 1
+            },
+            "never_tried": "$messages",
+            "outputs_matched": 0,
+            "outputs_not_run": 0,
+            "outputs_total": 1,
+            "pass_env": [],
+            "passed": false,
+            "rerun_refused": false,
+            "rerun_refused_at": [],
+            "runs": 1,
+            "suggest_ignore_stderr": false,
+            "tool": {
+              "origin": "installed",
+              "reference": "inc-fixture",
+              "replacement_count": 0,
+              "snapshot_digest": "$digest",
+              "snapshot_replaced": false,
+              "snapshotted": true
+            },
+            "unit": "inc"
+          }
+        ]
       }
     },
     {
@@ -331,322 +517,542 @@
     },
     {
       "argv": [
-        "gate",
+        "--final",
         "inc",
         "--json"
       ],
       "capture": {
-        "contract": "/event/contract_digest"
+        "contract": "/units/0/event/contract_digest"
       },
       "exit": 0,
       "json": {
-        "event": {
-          "at": "$timestamp",
-          "baseline_digest": "${baseline}",
-          "inputs_digest": "${context}",
-          "contract_digest": "$digest",
-          "counts": {
-            "match": 1,
-            "meets-new-expectation": 1
-          },
-          "observations_digest": "$digest",
-          "passed": true,
-          "plan_digest": "$digest",
-          "reasons": [],
-          "report_digest": "$digest",
-          "original_revision": "${original_revision}",
-          "target_revision": "${revision}",
-          "unit": "inc"
-        },
-        "source": "original",
-        "tool": {
-          "origin": "installed",
-          "reference": "inc-fixture",
-          "snapshotted": true,
-          "snapshot_digest": "$digest",
-          "snapshot_replaced": false,
-          "replacement_count": 0
-        },
-        "comparison": {
-          "counts": {
-            "match": 1,
-            "meets-new-expectation": 1
-          },
-          "kind": "visible",
-          "points": [
+        "end_state": "done",
+        "tool_use": {
+          "added": [],
+          "after_failed_checks": [],
+          "commands": [
             {
-              "baseline": {
-                "result": {
-                  "ok": 2
-                }
-              },
-              "baseline_kind": "reproduced",
-              "outcomes": [
-                {
-                  "category": "must-change",
-                  "expectation": {
-                    "result": {
-                      "ok": 8
-                    }
+              "command": "ata start",
+              "errors": 0,
+              "failed": 0,
+              "runs": 1
+            },
+            {
+              "command": "ata diff",
+              "errors": 0,
+              "failed": 1,
+              "runs": 1
+            },
+            {
+              "command": "ata inputs",
+              "errors": 0,
+              "failed": 0,
+              "runs": 1
+            },
+            {
+              "command": "ata --final",
+              "errors": 0,
+              "failed": 0,
+              "runs": 1
+            }
+          ],
+          "protected": false
+        },
+        "units": [
+          {
+            "accepted_differences": [
+              {
+                "accepted_by": "user",
+                "category": "changed as required",
+                "count": 1,
+                "example": {
+                  "actual": {
+                    "raw": "8",
+                    "text": "8"
                   },
-                  "path": "after-call:$.result.ok",
-                  "rule_id": "new-value",
-                  "status": "meets-new-expectation",
+                  "expected": {
+                    "raw": "2",
+                    "text": "2"
+                  },
+                  "kind": "different value",
+                  "location": "return value",
+                  "path": "after-call:$.result.ok"
+                },
+                "location": "return value",
+                "rule_id": "new-value",
+                "sealed_count": 0,
+                "visible_count": 1
+              }
+            ],
+            "cached": false,
+            "coverage": {
+              "checked_inputs": 1,
+              "short_line": "$message"
+            },
+            "decisions": {
+              "accepted": [
+                {
                   "accepted_by": "user",
-                  "differences": [
-                    {
-                      "actual": "8",
-                      "expected": "2",
-                      "kind": "value",
-                      "path": "after-call:$.result.ok"
-                    }
-                  ]
+                  "action": "set-contract",
+                  "at": "$timestamp",
+                  "changes": [
+                    "relaxed: error messages are no longer compared",
+                    "added rule \"new-value\": must-change after-call:$.result.ok in one input"
+                  ],
+                  "proposal": "p-1",
+                  "reason": "An intentional change"
+                }
+              ],
+              "differences": {
+                "user": 1
+              },
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            },
+            "differences": [],
+            "end_state": "done",
+            "event": {
+              "at": "$timestamp",
+              "baseline_digest": "${baseline}",
+              "contract_digest": "$digest",
+              "counts": {
+                "match": 1,
+                "meets-new-expectation": 1
+              },
+              "inputs_digest": "${context}",
+              "observations_digest": "$digest",
+              "original_revision": "${original_revision}",
+              "passed": true,
+              "plan_digest": "$digest",
+              "reasons": [],
+              "report_digest": "$digest",
+              "target_revision": "${revision}",
+              "unit": "inc"
+            },
+            "forced_runs": 0,
+            "hidden_not_counted": false,
+            "independence": {
+              "arms": [
+                {
+                  "counts": {
+                    "match": 1,
+                    "meets-new-expectation": 1
+                  },
+                  "kind": "visible",
+                  "matched": 2,
+                  "status": "pass",
+                  "total": 2
+                }
+              ],
+              "checkers": [],
+              "checks": [
+                {
+                  "check": "original-left-out",
+                  "reason": "$message",
+                  "status": "pass"
                 },
                 {
-                  "category": "preserve",
-                  "status": "match"
+                  "check": "copied-source",
+                  "reason": "$message",
+                  "status": "not-applicable"
+                },
+                {
+                  "check": "secret-inputs",
+                  "reason": "$message",
+                  "status": "not-run"
+                },
+                {
+                  "check": "checkers",
+                  "reason": "$message",
+                  "status": "not-applicable"
                 }
               ],
-              "point": "after-call",
-              "target": {
-                "result": {
-                  "ok": 8
-                }
+              "copy_scan": {
+                "match_count": 0,
+                "reason": "$message",
+                "status": "not-applicable",
+                "too_small_files": [
+                  "src/subject.py"
+                ]
               },
-              "scenario_id": "${scenario}"
-            }
-          ],
-          "unexpected": [],
-          "unapplied": [],
-          "warnings": []
-        },
-        "decisions": {
-          "accepted": [
-            {
-              "accepted_by": "user",
-              "action": "set-contract",
-              "at": "$timestamp",
-              "changes": [
-                "relaxed: error messages are no longer compared",
-                "added rule \"new-value\": must-change after-call:$.result.ok in one input"
-              ],
-              "proposal": "p-1",
-              "reason": "An intentional change"
-            }
-          ],
-          "differences": {
-            "user": 1
-          },
-          "mode": "ask",
-          "mode_changes": [],
-          "undecided": []
-        }
+              "execution_isolation": {
+                "method": "temp-dir",
+                "original_absent_checked": true
+              },
+              "not_checked": "$message",
+              "sealed": {
+                "batch_size": 0,
+                "status": "not-run"
+              }
+            },
+            "input_origins": {
+              "added": 0,
+              "new_requirement": 0,
+              "revealed": 0,
+              "sealed": 0,
+              "start": 1
+            },
+            "never_tried": "$messages",
+            "outputs_matched": 2,
+            "outputs_not_run": 0,
+            "outputs_total": 2,
+            "pass_env": [],
+            "passed": true,
+            "rerun_refused": false,
+            "rerun_refused_at": [],
+            "runs": 2,
+            "suggest_ignore_stderr": false,
+            "tool": {
+              "origin": "installed",
+              "reference": "inc-fixture",
+              "replacement_count": 0,
+              "snapshot_digest": "$digest",
+              "snapshot_replaced": false,
+              "snapshotted": true
+            },
+            "unit": "inc"
+          }
+        ]
       }
     },
     {
       "file": {
-        "path": "migrated/${target_file}",
+        "path": "migrated/subject.py",
         "write_text": "def inc(n):\n    return 2\n"
       }
     },
     {
       "argv": [
-        "compare",
+        "diff",
         "inc",
         "--json"
       ],
       "exit": 1,
       "json": {
-        "baseline_digest": "${baseline}",
-        "contract_digest": "${contract}",
-        "comparison": {
-          "counts": {
-            "match": 1,
-            "mismatch": 1
-          },
-          "kind": "visible",
-          "points": [
-            {
-              "baseline": {
-                "result": {
-                  "ok": 2
-                }
-              },
-              "baseline_kind": "reproduced",
-              "outcomes": [
-                {
-                  "category": "must-change",
-                  "differences": [
-                    {
-                      "actual": "2",
-                      "expected": "8",
-                      "kind": "value",
-                      "path": "after-call:$.result.ok"
-                    }
-                  ],
-                  "expectation": {
-                    "result": {
-                      "ok": 8
-                    }
-                  },
-                  "path": "after-call:$.result.ok",
-                  "rule_id": "new-value",
-                  "status": "mismatch"
+        "accepted_differences": [],
+        "compared_with": "recording",
+        "different": 1,
+        "given": 1,
+        "groups": [
+          {
+            "cause": {
+              "diff_kind": "different value",
+              "kind": "mismatch",
+              "location": "return value"
+            },
+            "count": 1,
+            "differs": [
+              "return value"
+            ],
+            "example": {
+              "difference": {
+                "actual": {
+                  "raw": "2",
+                  "text": "2"
                 },
-                {
-                  "category": "preserve",
-                  "status": "match"
-                }
-              ],
-              "point": "after-call",
-              "target": {
-                "result": {
-                  "ok": 2
-                }
+                "expected": {
+                  "raw": "8",
+                  "text": "8"
+                },
+                "kind": "different value",
+                "location": "return value",
+                "path": "after-call:$.result.ok"
+              },
+              "input": {
+                "points": {
+                  "after-call": {
+                    "after_step": 0,
+                    "components": [
+                      "result"
+                    ]
+                  }
+                },
+                "steps": [
+                  {
+                    "action": "call",
+                    "input": {
+                      "$map": [
+                        [
+                          "fn",
+                          "inc"
+                        ],
+                        [
+                          "args",
+                          [
+                            1
+                          ]
+                        ]
+                      ]
+                    }
+                  }
+                ]
               },
               "scenario_id": "${scenario}"
-            }
-          ],
-          "unexpected": [],
-          "unapplied": [],
-          "warnings": []
-        },
-        "target_revision": "$digest"
+            },
+            "inputs": [
+              {
+                "input": {
+                  "points": {
+                    "after-call": {
+                      "after_step": 0,
+                      "components": [
+                        "result"
+                      ]
+                    }
+                  },
+                  "steps": [
+                    {
+                      "action": "call",
+                      "input": {
+                        "$map": [
+                          [
+                            "fn",
+                            "inc"
+                          ],
+                          [
+                            "args",
+                            [
+                              1
+                            ]
+                          ]
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "scenario_id": "${scenario}"
+              }
+            ]
+          }
+        ],
+        "inputs": 1,
+        "next": "$message",
+        "not_checked": [],
+        "notes": "$messages",
+        "part": "inc",
+        "same": 0
       }
     },
     {
       "file": {
-        "path": "migrated/${target_file}",
+        "path": "migrated/subject.py",
         "write_text": "def inc(n):\n    return 8\n"
       }
     },
     {
       "argv": [
-        "gate",
+        "--final",
         "inc",
         "--json"
       ],
       "exit": 0,
       "json": {
-        "event": {
-          "at": "$timestamp",
-          "baseline_digest": "${baseline}",
-          "inputs_digest": "${context}",
-          "contract_digest": "${contract}",
-          "counts": {
-            "match": 1,
-            "meets-new-expectation": 1
-          },
-          "observations_digest": "$digest",
-          "passed": true,
-          "plan_digest": "$digest",
-          "reasons": [],
-          "report_digest": "$digest",
-          "original_revision": "${original_revision}",
-          "target_revision": "${revision}",
-          "unit": "inc"
-        },
-        "source": "original",
-        "tool": {
-          "origin": "installed",
-          "reference": "inc-fixture",
-          "snapshotted": true,
-          "snapshot_digest": "$digest",
-          "snapshot_replaced": false,
-          "replacement_count": 0
-        },
-        "comparison": {
-          "counts": {
-            "match": 1,
-            "meets-new-expectation": 1
-          },
-          "kind": "visible",
-          "points": [
+        "end_state": "done",
+        "tool_use": {
+          "added": [],
+          "after_failed_checks": [],
+          "commands": [
             {
-              "baseline": {
-                "result": {
-                  "ok": 2
-                }
-              },
-              "baseline_kind": "reproduced",
-              "outcomes": [
-                {
-                  "category": "must-change",
-                  "expectation": {
-                    "result": {
-                      "ok": 8
-                    }
+              "command": "ata start",
+              "errors": 0,
+              "failed": 0,
+              "runs": 1
+            },
+            {
+              "command": "ata diff",
+              "errors": 0,
+              "failed": 2,
+              "runs": 2
+            },
+            {
+              "command": "ata inputs",
+              "errors": 0,
+              "failed": 0,
+              "runs": 1
+            },
+            {
+              "command": "ata --final",
+              "errors": 0,
+              "failed": 0,
+              "runs": 2
+            }
+          ],
+          "protected": false
+        },
+        "units": [
+          {
+            "accepted_differences": [
+              {
+                "accepted_by": "user",
+                "category": "changed as required",
+                "count": 1,
+                "example": {
+                  "actual": {
+                    "raw": "8",
+                    "text": "8"
                   },
-                  "path": "after-call:$.result.ok",
-                  "rule_id": "new-value",
-                  "status": "meets-new-expectation",
+                  "expected": {
+                    "raw": "2",
+                    "text": "2"
+                  },
+                  "kind": "different value",
+                  "location": "return value",
+                  "path": "after-call:$.result.ok"
+                },
+                "location": "return value",
+                "rule_id": "new-value",
+                "sealed_count": 0,
+                "visible_count": 1
+              }
+            ],
+            "cached": true,
+            "coverage": {
+              "checked_inputs": 1,
+              "short_line": "$message"
+            },
+            "decisions": {
+              "accepted": [
+                {
                   "accepted_by": "user",
-                  "differences": [
-                    {
-                      "actual": "8",
-                      "expected": "2",
-                      "kind": "value",
-                      "path": "after-call:$.result.ok"
-                    }
-                  ]
+                  "action": "set-contract",
+                  "at": "$timestamp",
+                  "changes": [
+                    "relaxed: error messages are no longer compared",
+                    "added rule \"new-value\": must-change after-call:$.result.ok in one input"
+                  ],
+                  "proposal": "p-1",
+                  "reason": "An intentional change"
+                }
+              ],
+              "differences": {
+                "user": 1
+              },
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            },
+            "differences": [],
+            "end_state": "done",
+            "event": {
+              "at": "$timestamp",
+              "baseline_digest": "${baseline}",
+              "contract_digest": "${contract}",
+              "counts": {
+                "match": 1,
+                "meets-new-expectation": 1
+              },
+              "inputs_digest": "${context}",
+              "observations_digest": "$digest",
+              "original_revision": "${original_revision}",
+              "passed": true,
+              "plan_digest": "$digest",
+              "reasons": [],
+              "report_digest": "$digest",
+              "target_revision": "${revision}",
+              "unit": "inc"
+            },
+            "forced_runs": 0,
+            "hidden_not_counted": false,
+            "independence": {
+              "arms": [
+                {
+                  "counts": {
+                    "match": 1,
+                    "meets-new-expectation": 1
+                  },
+                  "kind": "visible",
+                  "matched": 2,
+                  "status": "pass",
+                  "total": 2
+                }
+              ],
+              "checkers": [],
+              "checks": [
+                {
+                  "check": "original-left-out",
+                  "reason": "$message",
+                  "status": "pass"
                 },
                 {
-                  "category": "preserve",
-                  "status": "match"
+                  "check": "copied-source",
+                  "reason": "$message",
+                  "status": "not-applicable"
+                },
+                {
+                  "check": "secret-inputs",
+                  "reason": "$message",
+                  "status": "not-run"
+                },
+                {
+                  "check": "checkers",
+                  "reason": "$message",
+                  "status": "not-applicable"
                 }
               ],
-              "point": "after-call",
-              "target": {
-                "result": {
-                  "ok": 8
-                }
+              "copy_scan": {
+                "match_count": 0,
+                "reason": "$message",
+                "status": "not-applicable",
+                "too_small_files": [
+                  "src/subject.py"
+                ]
               },
-              "scenario_id": "${scenario}"
-            }
-          ],
-          "unexpected": [],
-          "unapplied": [],
-          "warnings": []
-        },
-        "decisions": {
-          "accepted": [
-            {
-              "accepted_by": "user",
-              "action": "set-contract",
-              "at": "$timestamp",
-              "changes": [
-                "relaxed: error messages are no longer compared",
-                "added rule \"new-value\": must-change after-call:$.result.ok in one input"
-              ],
-              "proposal": "p-1",
-              "reason": "An intentional change"
-            }
-          ],
-          "differences": {
-            "user": 1
-          },
-          "mode": "ask",
-          "mode_changes": [],
-          "undecided": []
-        }
+              "execution_isolation": {
+                "method": "temp-dir",
+                "original_absent_checked": true
+              },
+              "not_checked": "$message",
+              "sealed": {
+                "batch_size": 0,
+                "status": "not-run"
+              }
+            },
+            "input_origins": {
+              "added": 0,
+              "new_requirement": 0,
+              "revealed": 0,
+              "sealed": 0,
+              "start": 1
+            },
+            "never_tried": "$messages",
+            "outputs_matched": 2,
+            "outputs_not_run": 0,
+            "outputs_total": 2,
+            "pass_env": [],
+            "passed": true,
+            "rerun_refused": false,
+            "rerun_refused_at": [],
+            "runs": 2,
+            "suggest_ignore_stderr": false,
+            "tool": {
+              "origin": "installed",
+              "reference": "inc-fixture",
+              "replacement_count": 0,
+              "snapshot_digest": "$digest",
+              "snapshot_replaced": false,
+              "snapshotted": true
+            },
+            "unit": "inc"
+          }
+        ]
       }
     },
     {
       "argv": [
-        "status",
-        "inc",
         "--json"
       ],
       "exit": 0,
       "json": {
+        "checkers": [],
+        "mode": "ask",
+        "next": "$message",
+        "session": true,
+        "setup_changes": 0,
+        "state": "not-checked",
+        "tool": "inc-fixture",
         "units": [
           {
-            "contract_digest": "${contract}",
-            "reasons": [],
-            "source": "original",
-            "status": "verified",
-            "unit": "inc",
-            "unauthenticated_decisions": [],
             "decisions": {
               "accepted": [
                 {
@@ -664,9 +1070,69 @@
               "mode": "ask",
               "mode_changes": [],
               "undecided": []
-            }
+            },
+            "generators": [],
+            "inputs": 1,
+            "last_check": {
+              "at": "$timestamp",
+              "forced_runs": 0,
+              "independence": "$message",
+              "passed": true,
+              "runs": 2,
+              "stale_reasons": [],
+              "target_unknown": true
+            },
+            "last_diff": {
+              "at": "$timestamp",
+              "different": 1,
+              "first": {
+                "count": 1,
+                "differs": [
+                  "return value"
+                ],
+                "input": {
+                  "points": {
+                    "after-call": {
+                      "after_step": 0,
+                      "components": [
+                        "result"
+                      ]
+                    }
+                  },
+                  "steps": [
+                    {
+                      "action": "call",
+                      "input": {
+                        "$map": [
+                          [
+                            "fn",
+                            "inc"
+                          ],
+                          [
+                            "args",
+                            [
+                              1
+                            ]
+                          ]
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              "inputs": 1,
+              "not_checked": 0,
+              "protected": false,
+              "same": 0
+            },
+            "never_tried": [],
+            "next": "$message",
+            "problems": [],
+            "state": "not-checked",
+            "unit": "inc"
           }
-        ]
+        ],
+        "workspace": "migrated"
       }
     }
   ]
