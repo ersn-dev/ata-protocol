@@ -77,7 +77,7 @@ and `ignored_names`), so later edits
 there—or changing the unit's source—make the baseline stale and the gate fails, while the target
 side (`prepare`, target driver, and other target entries) is only recorded in the gate evidence, so
 editing live target-side files can change how the target is measured and still pass. Under
-[ADR-031](decisions.md#adr-031), `ata gate` runs under `--env local` (default, temp-dir staging
+[ADR-031](decisions.md#adr-031), `ata --final` (and the legacy `ata gate` command, kept temporarily until legacy commands are removed) runs under `--env local` (default, temp-dir staging
 with `shared_files` and without `original_files`, `.git`, or `.ata`) or `--env separate --authority <dir>`
 (with `original_files` physically absent on disk, using precomputed fingerprints from
 `ata reproduce` for the copy scan and recording `execution_isolation: {method, original_absent_checked}`).
@@ -235,13 +235,21 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
   `ata compare [units...]` compares the target during work, `ata add` adds inputs (or a generator
   for `ata diff`), `ata reproduce [units...]` precomputes original chunk fingerprints for copy
   scanning (reused by `--env local` and required for `--env separate`), and
-  `ata gate [units...] [--env local|separate]` runs the authoritative gate (each defaulting to all
-  supported discovered units). Independence facts (`outputs match`, `ran independently`, and the
-  sealed, isolation, copy-scan, and checker layers) are reported directly by `ata gate` (and
-  `ata_gate` on MCP), with no ordinal confidence level. Read-only inspection commands live under
-  `ata show <...>` (`ata show checkers`, `ata show baseline`, `ata show files`, `ata show context`,
+  `ata --final [units...] [--again] [--strict] [--verbose] [--env local|separate] [--json]` runs
+  the authoritative final check (defaulting to all supported discovered units). It prints concrete
+  independence facts (`outputs match`, `ran independently`, and the sealed, isolation, copy-scan,
+  and checker layers, with no ordinal confidence level), input origins, `pass_env` names,
+  run/forced-run counts, refused `--again` requests, grouped differences (including crash `stderr`
+  grouping suggesting `ata propose <unit> --ignore-stderr --reason "..."`) and grouped accepted
+  differences across visible and revealed sealed arms, ATA-derived coverage ("what was never
+  tried"), and three end states (`done`, `fix`, `waiting-for-decision`). Use `ata --final --again`
+  to force a new run when nothing bound changed. `ata gate` remains available temporarily until
+  legacy commands are removed. Read-only inspection commands live under `ata show <...>`
+  (`ata show checkers`, `ata show baseline`, `ata show files`, `ata show context`,
   `ata show proposal`).
-- Decisions: migration contracts and gate policies (`ata propose`), removed inputs
+- Decisions: migration contracts and gate policies (`ata propose`; including the shorthand
+  `ata propose <unit> --ignore-stderr --reason "..."` for both generated and custom manifests),
+  removed inputs
   (`ata remove-inputs`), replaced recordings and `ata recover`. A waiting proposal changes nothing
   and stops nothing; at the end, `ata decide` shows each one to approve, reject or leave
   (`ata decide <ID> --approve|--reject` for one). The user may also decide in advance with
@@ -253,14 +261,15 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
 
 ### Team and CI workflow (`--env local` vs. `--env separate`)
 
-- **Multi-developer local work (`--env local`)**: each developer runs `ata gate <unit>` (which
-  defaults to `--env local`) against their own default local authority directory. Never share a
-  mutable authority directory across developer machines.
+- **Multi-developer local work (`--env local`)**: each developer runs `ata --final <unit>` (which
+  defaults to `--env local`; `ata gate <unit>` remains temporarily) against their own default local
+  authority directory. Never share a mutable authority directory across developer machines.
 - **CI isolated verification (`--env separate --authority <dir>`)**: a trusted pre-stage with access
   to the original sources runs `ata reproduce <unit>` (and `ata start --again` as needed),
   which also makes and stores the sealed inputs,
   against a CI-owned authority directory; an isolated gate job with `original_files` physically
-  absent on disk then runs `ata gate <unit> --env separate --authority <dir>`. CI **must** persist
+  absent on disk then runs `ata --final <unit> --env separate --authority <dir>` (or legacy
+  `ata gate <unit> --env separate --authority <dir>` temporarily). CI **must** persist
   the updated authority directory (stored sealed inputs and pinned head) and `.ata/log.jsonl`
   across runs so revealed sealed batches are not replayed as fresh.
 
@@ -299,7 +308,7 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
   ([tool-protocol §4](spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018)).
   A driver for a new runtime serves every tool for that runtime.
 - **Checkers**: extra gate checks. A target's checkers run at every gate; `optional: true` ones
-  run only under `--strict` or when a user-approved gate policy pins them by `{name, digest}`.
+  run only under `--strict` (`ata --final --strict`, or legacy `ata gate --strict`) or when a user-approved gate policy pins them by `{name, digest}`.
   `ata show checkers` lists them ([verification §6](spec/verification.md#6-gate-policy-evidence-items-and-independence-adr-029-adr-030-adr-031)).
 - **Internal host commands**: `operation`, `driver`, and `fuzzer` are internal host commands hidden
   from top-level `ata --help` (still invoked by tool manifests).
