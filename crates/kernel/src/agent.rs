@@ -343,7 +343,11 @@ fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) 
 
     // 2. Baseline-free confirmation after recovery.
     if raw == "baseline-free verification requires explicit confirmation after recovery" {
-        return (raw.to_owned(), true, Some(format!("ata record {unit}")));
+        return (
+            raw.to_owned(),
+            true,
+            Some(format!("ata start --again --part {unit}")),
+        );
     }
 
     // 3. Stale original revision: the agent can restore or record it, so it never waits.

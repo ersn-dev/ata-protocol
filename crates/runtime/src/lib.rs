@@ -118,7 +118,7 @@ impl RuntimeConfig {
     }
 }
 
-/// How `ata init` locates the tool manifest.
+/// How `Runtime::init` / `ata start` locates the tool manifest.
 #[derive(Debug, Clone)]
 pub enum ToolSource {
     /// Installed tool name (`--tool <NAME>`).
@@ -358,7 +358,7 @@ impl Runtime {
     }
 
     /// Accepted source names with their full tool-declared defaults (comparison, `may_differ`,
-    /// and merged policy defaults) for transparent `ata init` reporting.
+    /// and merged policy defaults) for transparent `ata start` reporting.
     pub fn accepted_source_defaults(&self) -> Vec<SourceDefaults> {
         self.tool
             .source_names()

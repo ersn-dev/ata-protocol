@@ -73,18 +73,16 @@ impl Fixture {
 
     fn init(&self) {
         let response = self.json(
-            &["init", "--tool", "inc-fixture", "--workspace", "migrated"],
+            &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
             0,
         );
         assert_eq!(response["session"]["workspace"], "migrated");
+        assert_eq!(response["units"][0]["unit"], "inc");
+        assert_eq!(response["units"][0]["source"], "original");
+        assert_eq!(response["recording"]["recorded"][0]["unit"], "inc");
     }
 
     fn files(&self) -> PathBuf {
-        let discovered = self.json(&["discover"], 0);
-        assert_eq!(discovered["units"][0]["id"], "inc");
-        assert_eq!(discovered["units"][0]["source"], "original");
-        let recorded = self.json(&["record"], 0);
-        assert_eq!(recorded["recorded"][0]["unit"], "inc");
         let response = self.json(&["show", "files", "inc"], 0);
         self.root()
             .join("migrated")
@@ -165,7 +163,14 @@ fn rejects_invalid_selectors_and_workspaces() {
             "target \"go\" is not declared; declared targets: target",
         ),
     ] {
-        let mut args = vec!["init", "--tool", tool, "--workspace", workspace];
+        let mut args = vec![
+            "start",
+            "--tool",
+            tool,
+            "--workspace",
+            workspace,
+            "--no-seal",
+        ];
         if let Some(target) = target {
             args.extend(["--target", target]);
         }
@@ -196,7 +201,14 @@ fn resolves_symlinks_at_init_and_reopen() {
     let outside = tempfile::tempdir().unwrap();
     let init = |path, code| {
         fixture.json(
-            &["init", "--tool", "inc-fixture", "--workspace", path],
+            &[
+                "start",
+                "--tool",
+                "inc-fixture",
+                "--workspace",
+                path,
+                "--no-seal",
+            ],
             code,
         )
     };
@@ -210,7 +222,6 @@ fn resolves_symlinks_at_init_and_reopen() {
     fs::create_dir(root.join("inside")).unwrap();
     symlink(root.join("inside"), root.join("migrated")).unwrap();
     init("migrated/new/work", 0);
-    fixture.json(&["discover"], 0);
     let files = fixture.json(&["show", "files", "inc"], 0);
     let file = files["files"][0].as_str().unwrap();
     assert!(root.join("inside/new/work").join(file).is_file());

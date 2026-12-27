@@ -8,8 +8,8 @@ use std::{
 use ata_runtime::{SourceDefaults, response};
 use ata_types::{
     api::{
-        AddInputsResponse, ApiError, CompareResponse, ProposalResponse, ProposeResponse,
-        RecordResponse, StatusEntry, ToolOrigin, ToolProvenance, UnitStatus,
+        ApiError, CompareResponse, ProposalResponse, ProposeResponse, StatusEntry, ToolOrigin,
+        ToolProvenance, UnitStatus,
     },
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
     confidence::{ConfidenceResponse, IndependenceSummary},
@@ -45,7 +45,7 @@ pub(crate) fn gate_next_hint(event: &GateEvent) -> String {
         || has("no trusted baseline")
         || has("stale baseline")
     {
-        format!("ata record {}", event.unit)
+        format!("ata start --again --part {}", event.unit)
     } else if has("policy")
         || has("checker")
         || has("check \"")
@@ -66,7 +66,7 @@ pub(crate) fn gate_next_hint(event: &GateEvent) -> String {
 
 pub(crate) fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
     if units.is_empty() {
-        return Some("ata record");
+        return Some("ata start");
     }
     if units.iter().any(|entry| waits_for_decision(&entry.reasons)) {
         return Some("ata decide");
@@ -93,7 +93,7 @@ pub(crate) fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
     if !any_supported {
         None
     } else if any_discovered {
-        Some("ata record")
+        Some("ata start")
     } else if any_recorded {
         Some("ata gate")
     } else {
@@ -112,7 +112,7 @@ fn waits_for_decision(reasons: &[String]) -> bool {
 /// What to do after approving a proposal. A removal takes effect with the approval itself.
 pub(crate) fn approved_next_hint(proposal: &Proposal) -> String {
     match proposal.action {
-        Action::ReRecord => format!("ata record {}", proposal.unit),
+        Action::ReRecord => format!("ata start --again --part {}", proposal.unit),
         Action::RemoveInputs | Action::SetContract | Action::SetPolicy => {
             format!("ata gate {}", proposal.unit)
         }
@@ -320,107 +320,6 @@ pub(crate) fn write_status_line(out: &mut impl Write, entry: &StatusEntry) -> io
     write_undecided(out, &entry.decisions)
 }
 
-fn add_inputs_command(unit: &str) -> String {
-    format!("ata add-inputs {unit} --inputs <FILE>")
-}
-
-/// `accepted`: the accepted proposals of the units whose recording consumed one.
-pub(crate) fn write_record(
-    out: &mut impl Write,
-    response: &RecordResponse,
-    accepted: &[AcceptedProposal],
-) -> io::Result<()> {
-    writeln!(out, "Recorded {} baselines", response.recorded.len())?;
-    for entry in &response.recorded {
-        write!(out, "  {:?}: {}", entry.unit, entry.baseline_digest)?;
-        match entry.added {
-            Some(added) => writeln!(out, " ({added} inputs added)")?,
-            None => writeln!(out)?,
-        }
-        if let Some(proposal) = &entry.proposal
-            && let Some(mode) = accepted
-                .iter()
-                .find(|entry| entry.proposal == *proposal)
-                .and_then(|entry| entry.accepted_by.mode())
-        {
-            writeln!(
-                out,
-                "    proposal {proposal} took effect under decision mode {}, without the user",
-                mode_name(mode)
-            )?;
-        }
-    }
-    for unit in &response.unchanged {
-        writeln!(out, "  {unit:?}: unchanged")?;
-    }
-    for unit in &response.without_inputs {
-        writeln!(
-            out,
-            "  {unit:?}: no inputs yet; add some with {} (after `ata recover`, put them in the unit's pool file)",
-            add_inputs_command(unit)
-        )?;
-    }
-    for entry in &response.pending {
-        writeln!(
-            out,
-            "  {:?}: not recorded: {}",
-            entry.unit,
-            entry.reason.escape_debug()
-        )?;
-        writeln!(
-            out,
-            "    candidate {} waits as proposal {}",
-            entry.candidate_digest, entry.proposal
-        )?;
-        if let Some(rejected) = &entry.rejected_before {
-            writeln!(
-                out,
-                "    it waits because you rejected {rejected} in this unit"
-            )?;
-        }
-    }
-    Ok(())
-}
-
-/// `after_recovery`: the first pending candidate replaces no trusted baseline, so there is no
-/// original to restore and only the decision helps.
-pub(crate) fn record_next_hint(response: &RecordResponse, after_recovery: bool) -> String {
-    if let Some(first) = response.pending.first() {
-        if after_recovery {
-            return format!(
-                "go on with other work; at the end the user can decide proposal {} with ata decide",
-                first.proposal
-            );
-        }
-        format!(
-            "restore the original, then run ata record {} again; if the change is wanted, go on with other work: at the end the user can decide proposal {} with ata decide",
-            first.unit, first.proposal
-        )
-    } else if response.recorded.is_empty()
-        && response.unchanged.is_empty()
-        && let Some(unit) = response.without_inputs.first()
-    {
-        add_inputs_command(unit)
-    } else {
-        "connect your agent via ata-mcp".into()
-    }
-}
-
-pub(crate) fn write_added_inputs(
-    out: &mut impl Write,
-    response: &AddInputsResponse,
-) -> io::Result<()> {
-    for entry in &response.units {
-        writeln!(
-            out,
-            "Added {} inputs to {:?} ({} already known)",
-            entry.added, entry.unit, entry.known
-        )?;
-        writeln!(out, "  baseline: {}", entry.baseline_digest)?;
-    }
-    Ok(())
-}
-
 /// A new proposal, and whether a decision mode already put it into effect.
 pub(crate) fn write_proposed(out: &mut impl Write, response: &ProposeResponse) -> io::Result<()> {
     let proposal = &response.proposal;
@@ -622,8 +521,7 @@ pub(crate) fn write_init(
     writeln!(
         out,
         "To override defaults for a unit, submit a contract or policy with `ata propose` and approve it with `ata decide`."
-    )?;
-    writeln!(out, "Next: ata record")
+    )
 }
 
 pub(crate) fn write_error_tiers(out: &mut impl Write, report: &CompareReport) -> io::Result<()> {
@@ -1147,7 +1045,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use ata_types::{
-        api::{AddedInputs, CompareResponse, PendingUnit, RecordedUnit},
+        api::CompareResponse,
         compare::{
             CompareReport, ComparisonInForce, ComparisonSource, Diff, DiffKind, Outcome,
             PointReport, Status,
@@ -1476,7 +1374,10 @@ mod tests {
             with_reason("historical baseline is unauthenticated; restore or adopt it instead"),
             "ata recover"
         );
-        assert_eq!(with_reason("stale original revision"), "ata record calc");
+        assert_eq!(
+            with_reason("stale original revision"),
+            "ata start --again --part calc"
+        );
         assert_eq!(
             with_reason("check \"lint\" failed"),
             "ata propose calc --policy <POLICY_FILE> --reason \"...\""
@@ -1494,73 +1395,7 @@ mod tests {
     }
 
     #[test]
-    fn record_output_says_how_to_settle_each_unit() {
-        let mut response = RecordResponse {
-            recorded: vec![RecordedUnit {
-                unit: "grown".into(),
-                baseline_digest: "sha256:new".into(),
-                added: Some(2),
-                proposal: None,
-            }],
-            pending: vec![PendingUnit {
-                rejected_before: None,
-                unit: "changed".into(),
-                proposal: "p-1".into(),
-                candidate_digest: "sha256:candidate".into(),
-                reason: "the original revision changed".into(),
-            }],
-            unchanged: vec!["same".into()],
-            without_inputs: vec!["empty".into()],
-        };
-        let shown = text(|out| write_record(out, &response, &[]));
-        for line in [
-            "Recorded 1 baselines\n",
-            "  \"grown\": sha256:new (2 inputs added)\n",
-            "  \"same\": unchanged\n",
-            "  \"empty\": no inputs yet; add some with ata add-inputs empty --inputs <FILE> (after",
-            "  \"changed\": not recorded: the original revision changed\n",
-        ] {
-            assert!(shown.contains(line), "{shown}");
-        }
-
-        // Neither hint tells the reader to stop for the decision.
-        for after_recovery in [false, true] {
-            let next = record_next_hint(&response, after_recovery);
-            assert_eq!(next.starts_with("restore the original"), !after_recovery);
-            assert!(
-                next.contains("at the end the user can decide proposal p-1"),
-                "{next}"
-            );
-        }
-
-        response.pending.clear();
-        assert_eq!(
-            record_next_hint(&response, false),
-            "connect your agent via ata-mcp"
-        );
-        response.recorded.clear();
-        response.unchanged.clear();
-        assert_eq!(
-            record_next_hint(&response, false),
-            "ata add-inputs empty --inputs <FILE>"
-        );
-    }
-
-    #[test]
-    fn input_commands_show_counts_and_the_removal_under_review() {
-        let added = AddInputsResponse {
-            units: vec![AddedInputs {
-                unit: "calc".into(),
-                baseline_digest: "sha256:new".into(),
-                added: 2,
-                known: 1,
-            }],
-        };
-        assert_eq!(
-            text(|out| write_added_inputs(out, &added)),
-            "Added 2 inputs to \"calc\" (1 already known)\n  baseline: sha256:new\n"
-        );
-
+    fn removal_proposal_output_and_approved_next_hints() {
         let removal = Proposal {
             id: "p-4".into(),
             at: "2026-12-25T00:00:00Z".into(),
@@ -1591,6 +1426,12 @@ mod tests {
             assert!(shown.contains(part), "{shown}");
         }
         assert_eq!(approved_next_hint(&response.proposal), "ata gate calc");
+        let mut re_record = response.proposal.clone();
+        re_record.action = Action::ReRecord;
+        assert_eq!(
+            approved_next_hint(&re_record),
+            "ata start --again --part calc"
+        );
 
         response.decision = Some(Decision {
             proposal: "p-4".into(),
@@ -1619,7 +1460,7 @@ mod tests {
 
     #[test]
     fn status_next_hint_follows_unit_progress() {
-        assert_eq!(status_next_hint(&[]), Some("ata record"));
+        assert_eq!(status_next_hint(&[]), Some("ata start"));
 
         let entry = |status| StatusEntry {
             unit: "u".into(),
@@ -1634,7 +1475,7 @@ mod tests {
         assert_eq!(status_next_hint(&[entry(UnitStatus::NotSupported)]), None);
         assert_eq!(
             status_next_hint(&[entry(UnitStatus::Discovered), entry(UnitStatus::Verified)]),
-            Some("ata record")
+            Some("ata start")
         );
         assert_eq!(
             status_next_hint(&[entry(UnitStatus::Recorded), entry(UnitStatus::Verified)]),

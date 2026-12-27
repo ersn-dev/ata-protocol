@@ -181,8 +181,7 @@ fn check_exit(output: &Output, exit: i64, location: &str) {
 
 fn check_cli_output<'a>(output: &'a Output, exit: i64, location: &str) -> &'a str {
     check_exit(output, exit, location);
-    let bytes = if exit == 2 {
-        assert!(output.stdout.is_empty(), "{location}: unexpected stdout");
+    let bytes = if exit == 2 && output.stdout.is_empty() {
         &output.stderr
     } else {
         assert!(

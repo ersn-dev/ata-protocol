@@ -1,4 +1,4 @@
-//! Session construction: `open`, `open_agent`, `ata init`, and snapshot replacement, plus
+//! Session construction: `open`, `open_agent`, `Runtime::init`, and snapshot replacement, plus
 //! project-root resolution, tool-manifest lookup and loading, and kernel wiring.
 
 use std::{

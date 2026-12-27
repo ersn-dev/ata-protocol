@@ -14,9 +14,12 @@ use tempfile::TempDir;
 
 const OLD: &str = r#"import os, sys
 from helper import rate
-amount = int(sys.argv[1])
+try:
+    amount = int(sys.argv[1])
+except (IndexError, ValueError):
+    sys.exit("not a number")
 if amount < 0:
-    raise ValueError("negative")
+    sys.exit("negative")
 with open("data/log.txt", "a") as log:
     log.write(str(amount) + "\n")
 print(amount * rate(), open("data/log.txt").read().count("\n"))
@@ -26,16 +29,23 @@ const HELPER: &str = r#"def rate():
     return int(open("data/rate.txt").read())
 "#;
 
-/// Starts through `env`, so it needs `PATH`, and has the error text of the old program.
+/// Starts through `env`, so it needs `PATH`, and matches the old program's behavior.
 const NEW: &str = r#"#!/usr/bin/env python3
 import sys
-value = int(sys.argv[1])
+try:
+    value = int(sys.argv[1])
+except (IndexError, ValueError):
+    print("not a number", file=sys.stderr)
+    sys.exit(1)
 if value < 0:
+    print("negative", file=sys.stderr)
     sys.exit(1)
 rate = int(open("data/rate.txt").read())
 open("data/log.txt", "a").write(f"{value}\n")
 print(value * rate, len(open("data/log.txt").readlines()))
 "#;
+
+const INPUTS: &str = "{\"args\":[\"1\"]}\n{\"args\":[\"2\"]}\n{\"args\":[\"-1\"]}\n";
 
 struct Project {
     root: TempDir,
@@ -56,6 +66,7 @@ impl Project {
         project.write("src/helper.py", HELPER);
         project.write("data/rate.txt", "3");
         project.write("data/log.txt", "");
+        project.write("inputs.jsonl", INPUTS);
         project.new_program(NEW);
         let mut pool = String::new();
         for amount in ["1", "2", "-1"] {
@@ -138,13 +149,34 @@ impl Project {
             String::from_utf8_lossy(stdout),
             String::from_utf8_lossy(stderr)
         );
-        let text = if exit == 2 { stderr } else { stdout };
+        let text = if stdout.is_empty() { stderr } else { stdout };
         parse_strict(std::str::from_utf8(text).unwrap()).unwrap()
     }
 
-    fn init(&self, exit: i32) -> Value {
-        let args = ["init", "--manifest", "tool/ata-tool.json", "--workspace"];
-        self.ata(&[&args[..], &["port"]].concat(), exit)
+    fn start_manifest(&self, extra: &[&str], exit: i32) -> Value {
+        let base = [
+            "start",
+            "--manifest",
+            "tool/ata-tool.json",
+            "--workspace",
+            "port",
+        ];
+        self.ata(&[&base[..], extra].concat(), exit)
+    }
+
+    fn start_commands(&self, extra: &[&str], exit: i32) -> Value {
+        let base = [
+            "start",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "port/app",
+            "--shared",
+            "data",
+            "--inputs",
+            "inputs.jsonl",
+        ];
+        self.ata(&[&base[..], extra].concat(), exit)
     }
 
     fn read(&self, path: &str) -> String {
@@ -155,16 +187,22 @@ impl Project {
 #[test]
 fn programs_read_named_project_files_and_leave_the_project_alone() {
     let project = Project::new();
-    project.init(0);
-    project.ata(&["record"], 0);
-    let gate = project.ata(&["gate", "rates"], 0);
+    project.start_commands(&[], 0);
+    let gate = project.ata(&["gate", "main"], 0);
     assert_eq!(gate["event"]["passed"], true, "{gate}");
     // Every scenario found an empty log, and none wrote into the project.
     assert_eq!(project.read("data/log.txt"), "");
     assert!(!project.root.path().join("src/__pycache__").exists());
 
     project.new_program(&NEW.replace("value * rate", "value * 3 + 1"));
-    let gate = project.ata(&["gate", "rates"], 1);
+    let gate = project.ata(&["gate", "main"], 1);
+    assert_eq!(gate["event"]["passed"], false, "{gate}");
+
+    // A file that only the new program writes is caught by `changed_files`.
+    project.new_program(&format!(
+        "{NEW}open(\"only-new.txt\", \"w\").write(\"x\\n\")\n"
+    ));
+    let gate = project.ata(&["gate", "main"], 1);
     assert_eq!(gate["event"]["passed"], false, "{gate}");
 }
 
@@ -174,21 +212,19 @@ fn a_new_program_that_calls_the_old_one_fails() {
     project.new_program(
         "#!/usr/bin/env python3\nimport runpy, sys\nsys.path.insert(0, 'src')\nrunpy.run_path('src/old.py')\n",
     );
-    project.init(0);
-    project.ata(&["record", "--no-seal"], 0);
-    project.ata(&["compare", "rates"], 1);
+    project.start_commands(&["--no-seal"], 0);
+    project.ata(&["compare", "main"], 1);
 }
 
 #[test]
 fn changed_project_files_invalidate_the_recording_and_caches_do_not() {
     let project = Project::new();
-    project.init(0);
-    project.ata(&["record", "--no-seal"], 0);
+    project.start_manifest(&["--no-seal"], 0);
     fs::create_dir(project.root.path().join("src/__pycache__")).unwrap();
     project.write("src/__pycache__/helper.pyc", "x");
     project.ata(&["compare", "rates"], 0);
-    let again = project.ata(&["record", "--no-seal"], 0);
-    assert_eq!(again["unchanged"], json!(["rates"]), "{again}");
+    let again = project.ata(&["start", "--again", "--no-seal"], 0);
+    assert_eq!(again["recording"]["unchanged"], json!(["rates"]), "{again}");
 
     for (path, changed) in [("data/rate.txt", "4"), ("src/helper.py", "# new\n")] {
         let before = project.read(path);
@@ -198,8 +234,11 @@ fn changed_project_files_invalidate_the_recording_and_caches_do_not() {
             changed.to_owned()
         };
         project.write(path, &content);
-        let record = project.ata(&["record", "--no-seal"], 0);
-        assert_eq!(record["pending"][0]["unit"], "rates", "{path}: {record}");
+        let record = project.ata(&["start", "--again", "--no-seal"], 2);
+        assert_eq!(
+            record["recording"]["pending"][0]["unit"], "rates",
+            "{path}: {record}"
+        );
         project.write(path, &before);
     }
 }
@@ -209,7 +248,7 @@ fn a_shared_path_that_holds_the_old_program_is_refused() {
     let project = Project::new();
     for shared in ["src", "src/helper.py", "port"] {
         project.manifest(json!({"data": "data", "more": shared}));
-        let refused = project.init(2);
+        let refused = project.start_manifest(&["--no-seal"], 2);
         let message = refused["message"].as_str().unwrap();
         assert!(message.contains(shared), "{message}");
         assert!(!Path::new(&project.root.path().join(".ata/session.json")).exists());

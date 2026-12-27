@@ -86,11 +86,12 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
     let authority = tempfile::tempdir().unwrap();
     let auth = authority.path().to_str().unwrap();
 
-    fixture.json(
+    // Default `ata start` auto-seals fuzzed scenarios into kernel-private storage outside `.ata/`.
+    let started = fixture.json(
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
@@ -98,10 +99,7 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
         ],
         0,
     );
-    fixture.json(&["--authority", auth, "discover"], 0);
-    // Default `ata record` auto-seals fuzzed scenarios into kernel-private storage outside `.ata/`.
-    let recorded = fixture.json(&["--authority", auth, "record", "inc"], 0);
-    assert_eq!(recorded["recorded"][0]["unit"], "inc");
+    assert_eq!(started["recording"]["recorded"][0]["unit"], "inc");
 
     // Unspent sealed data must never appear in `.ata/objects`.
     let objects_dir = fixture.root().join(".ata/objects");
@@ -169,16 +167,15 @@ fn ata_seal_refills_with_authority_flag() {
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
             "migrated",
+            "--no-seal",
         ],
         0,
     );
-    fixture.json(&["--authority", auth, "discover"], 0);
-    fixture.json(&["--authority", auth, "record", "inc", "--no-seal"], 0);
 
     // Refill via `ata seal` with explicit count.
     let sealed = fixture.json(&["--authority", auth, "seal", "inc", "--count", "15"], 0);
@@ -248,16 +245,15 @@ fn ata_seal_refuses_when_a_source_prerequisite_drifts_from_the_baseline() {
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
             "migrated",
+            "--no-seal",
         ],
         0,
     );
-    fixture.json(&["--authority", auth, "discover"], 0);
-    fixture.json(&["--authority", auth, "record", "inc", "--no-seal"], 0);
 
     let seal_args = ["--authority", auth, "seal", "inc", "--count", "15"];
     write_tool_script(&bin, "v2");

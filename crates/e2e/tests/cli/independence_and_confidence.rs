@@ -209,7 +209,7 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
@@ -217,8 +217,6 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
         ],
         0,
     );
-    harness.json(&["--authority", auth, "discover"], 0);
-    harness.json(&["--authority", auth, "record", "inc"], 0);
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
     let target_file = harness.root().join("migrated/subject.py");
@@ -253,7 +251,7 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
         &[
             "--authority",
             auth2,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
@@ -261,8 +259,6 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
         ],
         0,
     );
-    harness2.json(&["--authority", auth2, "discover"], 0);
-    harness2.json(&["--authority", auth2, "record", "inc"], 0);
     harness2.json(&["--authority", auth2, "reproduce", "inc"], 0);
     fs::create_dir_all(harness2.root().join("migrated")).unwrap();
     fs::write(
@@ -300,7 +296,7 @@ fn run_3a_copy_scan_source_binary_and_ignore_policy() {
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
@@ -308,8 +304,6 @@ fn run_3a_copy_scan_source_binary_and_ignore_policy() {
         ],
         0,
     );
-    harness.json(&["--authority", auth, "discover"], 0);
-    harness.json(&["--authority", auth, "record", "inc"], 0);
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
     // 1. Source copy cheat in --env local.
@@ -419,7 +413,7 @@ sys.stdout.write(json.dumps(out) + '\\n')
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
@@ -427,8 +421,6 @@ sys.stdout.write(json.dumps(out) + '\\n')
         ],
         0,
     );
-    harness.json(&["--authority", auth, "discover"], 0);
-    harness.json(&["--authority", auth, "record", "inc"], 0);
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
     let checkers = harness.json(&["--authority", auth, "show", "checkers"], 0);
@@ -553,7 +545,7 @@ fn small_file_reports_unknown_and_low_confidence() {
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
@@ -561,8 +553,6 @@ fn small_file_reports_unknown_and_low_confidence() {
         ],
         0,
     );
-    harness.json(&["--authority", auth, "discover"], 0);
-    harness.json(&["--authority", auth, "record", "inc"], 0);
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
     let target_file = harness.root().join("migrated/subject.py");
@@ -598,7 +588,7 @@ fn cli_confidence_human_and_json_preserve_hidden_secrecy() {
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
@@ -606,8 +596,6 @@ fn cli_confidence_human_and_json_preserve_hidden_secrecy() {
         ],
         0,
     );
-    harness.json(&["--authority", auth, "discover"], 0);
-    harness.json(&["--authority", auth, "record", "inc"], 0);
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
     harness.approve_policy(

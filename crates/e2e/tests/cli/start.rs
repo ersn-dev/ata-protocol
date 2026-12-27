@@ -639,7 +639,7 @@ fn a_manifest_that_exists_is_started_as_it_is() {
         refused["message"]
             .as_str()
             .unwrap()
-            .contains("ata add-inputs"),
+            .contains("ata add FILE --part UNIT"),
         "{refused}"
     );
     assert!(!project.path(".ata").exists());
