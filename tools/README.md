@@ -57,7 +57,7 @@ own in any language; each operation reads one JSON request on stdin and writes o
 | `targets.<R>.driver` | Required per target: the driver that executes the target's scenarios |
 | `targets.<R>.checkers` | Optional: extra gate checks; `optional: true` ones run only under `--strict` or when a gate policy requires them |
 | `targets.<R>.files`, `targets.<R>.lock_files` | Optional: bindings only this target uses; a key must not repeat a top-level key |
-| `targets.<R>.sources` | Optional: accepted source names, each `{}` or with `compare`, `may_differ` and `policy` defaults; omitted, every declared source (`ata init` refuses a target that accepts none of the declared sources) |
+| `targets.<R>.sources` | Optional: accepted source names, each `{}` or with `compare`, `may_differ` and `policy` defaults; omitted, every declared source (`ata start` refuses a target that accepts none of the declared sources) |
 | `targets.<R>.sources.<S>.compare` | Optional: comparison flags (`key_order`, `messages`, `error_native`) for that source × target combination, applied per unit through `(unit.source, session.target)`; exact (`true`) when omitted, overridden per unit by a contract |
 | `files`, `lock_files` | Every shared file that affects execution or evidence, by binding name |
 | `scenario_pools` | Unit → `{"pool": "<files-key>", "source": "<source>"}` (a bare binding name stays valid only when one source is declared) |
@@ -66,10 +66,10 @@ own in any language; each operation reads one JSON request on stdin and writes o
 | `ignored_names` | Optional: distinct file or folder names (such as `__pycache__`) left out of every bound folder alongside `.git` and `.ata` |
 
 A tool declares one or more sources (environments on the original side, not languages) and one or
-more targets (the migration targets it can build). `ata init` accepts either `--tool T` or
-`--manifest <path>` (mutually exclusive), `--target R` (omitted when only one target is declared),
-optional `--source S` (pins the session to one source), and optional `--no-snapshot`. `ata init`
-refuses a target that accepts none of the declared sources. ATA never interprets source or target
+more targets (the migration targets it can build). `ata start` accepts either `--tool T` or
+`--manifest <path>` (mutually exclusive, with `--workspace W`), `--target R` (omitted when only
+one target is declared), optional `--source S` (pins the session to one source), and optional
+`--no-snapshot`. `ata start` refuses a target that accepts none of the declared sources. ATA never interprets source or target
 names; it only checks them against the manifest. Units with a source other than `--source` or a
 source not accepted by the selected target show as `"not-supported"` (`not supported in this session`
 / `not supported by this target`) and are never recorded or gated. A target's entries may use
@@ -85,11 +85,11 @@ Paths in `original_files` and `shared_files` resolve in the project checkout and
 each other (equal, contain, or lie inside) or the target workspace; a tool snapshot does not store
 them (only their digests, using `folder/0` for folders, leaving out `.git`, `.ata`, and
 `ignored_names`). New inputs in the pool also make it stale, until
-`ata record` adds them without an approval (a snapshotted tool reads an edited pool only after
+`ata start --again` adds them without an approval (a snapshotted tool reads an edited pool only after
 `ata snapshot`). Deleting a recorded input from the pool has no effect; `ata remove-inputs` asks
 the user to remove it. A source check without a `version` or `pattern` rule that prints other
 stdout at reproduction (say, a newer interpreter's `--version`) fails baseline reproduction.
-By default (unless `--no-snapshot` is passed), `ata init` snapshots the manifest and every file it
+By default (unless `--no-snapshot` is passed), `ata start` snapshots the manifest and every file it
 binds into `.ata/objects` and pins its digest in the signed log; operations, drivers, and checkers
 run from the snapshot until the user replaces it with `ata snapshot`. Under `--no-snapshot`, live
 files run directly: target-side changes are recorded in the gate evidence without failing the gate
@@ -144,7 +144,7 @@ file, never a folder). The build executable is a bare command name found on `PAT
 Write your own command (`own`, or `refine` to rewrite the default's reply) when the defaults do
 not fit: to refuse a target, or to name different files per unit. Its request carries
 `session`: absolute `root` (project) and `workspace` (target workspace) paths and `target`, the
-declared target name chosen at `ata init`, plus the entry's `slots`; `prepare` also receives the
+declared target name chosen at `ata start`, plus the entry's `slots`; `prepare` also receives the
 `unit`.
 
 ```python
@@ -326,23 +326,25 @@ None of these can approve a migration contract, mark a unit verified, or overrid
 ```sh
 # Option A: installed tool (or ATA_TOOL_PATH)
 export ATA_TOOL_PATH=/path/to/my-tool          # or install under ~/.config/ata/tools/my-tool/
-ata init --tool my-tool --target go --workspace migrated   # --target may be omitted for a single target
+ata start --tool my-tool --target go --workspace migrated   # --target may be omitted for a single target
 
 # Option B: project-relative manifest directly (no ATA_TOOL_PATH, mutually exclusive with --tool)
-ata init --manifest tool/ata-tool.json --target go [--source python] [--no-snapshot] --workspace migrated
+ata start --manifest tool/ata-tool.json --target go [--source python] [--no-snapshot] --workspace migrated
 
-ata discover && ata record
+# Record again after the original changes or new pool inputs are added:
+ata start --again [--part <unit>]
 ```
 
 `ATA_TOOL_PATH` may name a tool directory directly or a directory of tools. `--manifest <path>`
-initializes a session from a project-relative manifest path without `ATA_TOOL_PATH`; the session
+initializes a session from a project-relative manifest path without `ATA_TOOL_PATH`, discovers
+units, and records baselines in one step; the session
 records `tool` or `manifest`, and `ata-mcp` resolves the tool directly from the session. `--target`
 names a target declared in `targets` (your operations receive it as `session.target`, resolved even
-when omitted; `ata init` refuses a target that accepts none of the declared sources). `--source`
+when omitted; `ata start` refuses a target that accepts none of the declared sources). `--source`
 pins the session to one source so units from other sources appear as `"not-supported"` and are
 never recorded or gated.
 
-By default (for both `--tool` and `--manifest`), `ata init` copies the manifest and every file it
+By default (for both `--tool` and `--manifest`), `ata start` copies the manifest and every file it
 binds into `.ata/objects` (content-addressed) and pins that snapshot digest in the signed log;
 operations, drivers, and checkers run from the snapshot. To replace the snapshot after editing a
 tool, run `ata snapshot` locally (it is a user-channel command only and is never exposed by

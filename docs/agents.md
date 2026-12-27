@@ -39,7 +39,7 @@ and path, the migration contract, and the tool's hints
 ([tool-protocol §6.1](spec/tool-protocol.md#6-agent-context-envelope-and-ata_context-adr-002-adr-028)).
 `ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. `ata-mcp`
 (`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI
-`ata gate` / `ata record`), and surfaces safe non-hidden failure reasons and structured
+`ata gate` / `ata start`), and surfaces safe non-hidden failure reasons and structured
 `requires_human` / `next_command` handoffs. Read-only
 `ata_confidence` reports the deterministic `v1` confidence summary for the unit or session, and
 `ata_propose_contract` submits a contract proposal. Its answer, like that of
@@ -66,7 +66,7 @@ this section is the order of work and the traps.
 ### Trust boundary
 
 Write the harness outside the target workspace whenever possible, and never put the same agent in
-both roles. By default (`ata init` without `--no-snapshot`), ATA snapshots the manifest and every
+both roles. By default (`ata start` without `--no-snapshot`), ATA snapshots the manifest and every
 file it binds into `.ata/objects` (content-addressed) and pins that digest in the signed log, so
 operations, drivers, and checkers run from the snapshot rather than live files on disk. Replacing
 the snapshot (`ata snapshot`) is a local user-channel command only and is never exposed by
@@ -121,17 +121,21 @@ need no script:
 
 A manifest declares one or more `sources` (each an environment—runtime plus driver—not a language)
 and at least one target. `targets.<R>.sources` lists the sources that target `R` accepts (and
-optional per-combination `compare` flags); `ata init` refuses a target that accepts none of the
+optional per-combination `compare` flags); `ata start` refuses a target that accepts none of the
 declared sources. ATA never interprets source or target names; it only checks them against the
 manifest.
 
-Initialize a session with either an installed tool (`--tool T`) or a project-relative manifest path
-(`--manifest <path>`, mutually exclusive with `--tool`, no `ATA_TOOL_PATH` needed):
-`ata init (--tool T | --manifest <path>) [--target R] [--source S] [--no-snapshot] --workspace W`.
+Set up a session, discover units, and record baselines in one step with either an installed tool
+(`--tool T`) or a project-relative manifest path (`--manifest <path>`, mutually exclusive with
+`--tool`, no `ATA_TOOL_PATH` needed):
+`ata start (--tool T | --manifest <path>) [--target R] [--source S] [--no-snapshot] --workspace W`.
 `--target` may be omitted when only one target is declared. `--source S` pins the session to one
 source; units with another source or a source not accepted by the target appear as
 `"not-supported"` (`not supported in this session` / `not supported by this target`) and are never
-recorded or gated.
+recorded or gated. For two command-line programs without writing a manifest, `ata start --old CMD
+--new CMD --inputs FILE` (optional `--build`, `--shared`, `--pass-env`, `--ignore-file`,
+`--read-with`, `--ignore-stderr`, `--old-dir`, `--new-dir`, `--samples`, `--timeout-seconds`)
+writes the manifest and records the old program in one step.
 
 `ata operation discover` returns the units of `scenario_pools` as `{"id": "<unit>", "source": "<source>"}`
 (as bare IDs when every entry is a bare binding name). `ata operation prepare` runs the optional
@@ -176,7 +180,7 @@ error messages or native exception names differ across environments, set
 applies per unit through `(unit.source, session.target)`, and map runtime errors to shared `x-`
 error kinds on both sides—via `error_kind(exc)` in Python's `value_codec` and the error `kind`
 reported by the target driver—so wrong error categories still fail without per-unit contracts.
-`ata init` prints the comparison in force per accepted source; per-unit overrides still go through
+`ata start` prints the comparison in force per accepted source; per-unit overrides still go through
 `ata_propose_contract` (MCP) or `ata propose` + `ata decide` (CLI).
 
 ### Scenarios
@@ -198,34 +202,41 @@ them into visible and hidden: the kernel does that, under the user's gate policy
 A recorded unit gains inputs without touching the tool or its pool, from the same bodies:
 
 ```sh
-ata add-inputs <UNIT> --inputs bodies.jsonl    # or `--inputs -` for stdin
+ata add bodies.jsonl [--part <UNIT>]    # or `-` for stdin
 ```
 
-It needs no approval and runs only the new inputs on the original, twice each. A unit whose pool is
+For a migration set up with `--old` and `--new`, `ata add` also accepts JSON input lines
+(`{"args": [...], "stdin": "...", "env": {...}}`) and `ata add CMD --as generator [--part <UNIT>]`
+to save a generator for `ata diff` (the final gate does not run generators). `ata add` needs no
+approval and runs only the new inputs on the original, twice each. A unit whose pool is
 empty starts this way too. Deleting a recorded input from the pool has no effect;
 `ata remove-inputs <UNIT> <SCENARIO_ID>... --reason <TEXT>` proposes to remove it, and the
 input counts until the proposal is approved ([state-and-trust §5.4](spec/state-and-trust.md#54-removing-inputs)).
 
 ### What to leave to the user
 
-- `ata init (--tool T | --manifest <path>) [--target R] [--source S] [--no-snapshot] --workspace W`:
-  binds the tool (installed name or project-relative manifest path), target, optional source pin,
-  snapshot mode (snapshotted into `.ata/objects` by default), and target workspace, and prints the
-  comparison in force.
-- Tool snapshot updates: if the tool changes after `init`, replacing the snapshot (`ata snapshot`)
-  is a local user-channel command only (never exposed by `ata-mcp`).
+- `ata start (--tool T | --manifest <path>) [--target R] [--source S] [--no-snapshot] --workspace W`
+  (or `ata start --old CMD --new CMD --inputs FILE` for two command-line programs): sets up the
+  session (installed tool, project-relative manifest path, or generated manifest), discovers units,
+  and records the original in one step, printing the comparison in force. `--seal-count N` and
+  `--no-seal` control record-time sealing.
+- Tool snapshot updates: if the tool changes after `start`, replacing the snapshot (`ata snapshot`)
+  is a local user-channel command only (never exposed by `ata-mcp`). For a generated manifest,
+  `ata start --again --old ... --new ...` can also update setup options (`--old`, `--new`,
+  `--build`, `--shared`, `--pass-env`, `--timeout-seconds`) while keeping both folders fixed.
 - Recording and sealing: the first baseline of a unit is published without an approval step, so the
-  user records the original with `ata record [--seal-count N | --no-seal] [units...]` (which
-  auto-discovers units when none are discovered yet and defaults to all supported discovered units)
-  before the writing agent starts
+  user sets up and records the original with `ata start` before the writing agent starts
   ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)), and refills sealed
-  fuzzed scenarios with `ata seal [units...]`. `ata record` seals a unit's first baseline and every
-  approved replacement. Adding inputs makes no sealed scenarios, so a unit that started without
-  inputs has none until the user runs `ata seal`. If the original changed, `ata record`
-  keeps the old baseline and stages a proposal: restore the original, or approve the change.
-- Reproduction, comparison, gating, inspection, and confidence: `ata reproduce [units...]`
-  precomputes original chunk fingerprints for copy scanning (reused by `--env local` and required
-  for `--env separate`), `ata compare [units...]` compares the target, and
+  fuzzed scenarios with `ata seal [units...]`. `ata start` seals a unit's first baseline and every
+  approved replacement. Adding inputs (`ata add`) makes no sealed scenarios, so a unit that started
+  without inputs has none until the user runs `ata seal`. If the original changed or the pool
+  gained inputs, `ata start --again [--part UNIT]` keeps the old baseline when the original
+  changed and stages a proposal (`ask`/`auto`) or publishes under `skip`: restore the original, or
+  approve the change.
+- Daily comparison, gating, inspection, and confidence: `ata diff` (for two-command migrations) or
+  `ata compare [units...]` compares the target during work, `ata add` adds inputs (or a generator
+  for `ata diff`), `ata reproduce [units...]` precomputes original chunk fingerprints for copy
+  scanning (reused by `--env local` and required for `--env separate`), and
   `ata gate [units...] [--env local|separate]` runs the authoritative gate (each defaulting to all
   supported discovered units). Read-only inspection commands live under `ata show <...>`
   (`ata show checkers`, `ata show baseline`, `ata show files`, `ata show context`,
@@ -246,7 +257,7 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
   defaults to `--env local`) against their own default local authority directory. Never share a
   mutable authority directory across developer machines.
 - **CI isolated verification (`--env separate --authority <dir>`)**: a trusted pre-stage with access
-  to the original sources runs `ata reproduce <unit>` (and `ata record` / `ata seal` as needed)
+  to the original sources runs `ata reproduce <unit>` (and `ata start --again` / `ata seal` as needed)
   against a CI-owned authority directory; an isolated gate job with `original_files` physically
   absent on disk then runs `ata gate <unit> --env separate --authority <dir>`. CI **must** persist
   the updated authority directory (spent sealed-pool state and pinned head) across runs so revealed
@@ -254,12 +265,11 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
 
 ### Self-check
 
-Before handing over, confirm the harness works: once the session exists, `ata discover` must
-list every unit with its source (`ata status` shows units outside `--source` or not accepted by the
-target as `not-supported`), and `ata record` must record every supported unit's scenarios without a
-failure (`ata record` also auto-discovers units when none are discovered yet). Run `ata record`
-only when the user asked you to record; otherwise hand the command to the user. Then the writing
-agent takes over through `ata-mcp`, which resolves the tool from the session.
+Before handing over, confirm the harness works: `ata start` must discover and record every
+supported unit's scenarios without a failure (`ata status` shows units outside `--source` or not
+accepted by the target as `not-supported`). Run `ata start` only when the user asked you to set up
+and record; otherwise hand the command to the user. Then the writing agent takes over through
+`ata-mcp`, which resolves the tool from the session.
 
 ## Building an *X Anything* tool
 
@@ -297,11 +307,11 @@ A tool cannot approve a contract, mark a unit verified, or override a mismatch.
 
 ### What evidence binds
 
-- A **tool snapshot** (default ON for both `--tool` and `--manifest`): `ata init` copies the
+- A **tool snapshot** (default ON for both `--tool` and `--manifest`): `ata start` copies the
   manifest and every bound file into `.ata/objects` and pins its digest in the signed log.
   Operations, drivers, and checkers run from the snapshot until replaced via `ata snapshot`. The
   gate verdict names each unit's source, the tool's origin (`installed` or `--manifest`), whether
-  it was snapshotted, and any snapshot replacement since `init`; `ata_context` also names each
+  it was snapshotted, and any snapshot replacement since `start`; `ata_context` also names each
   unit's source.
 - A **baseline** binds the unit's source section (`sources.<S>`): its driver entry, its
   `required_commands` and the stdout their checks printed, its files and inputs, `original_files`,
