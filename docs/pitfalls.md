@@ -42,3 +42,10 @@ descriptors and refuses to signal its group (`EPERM`) before `waitid` reports th
 `ProcessTree::terminate` failed at random right after reading a child's output to its end. A
 closed pipe or a refused signal does not prove an exit: wait for the exit without reaping
 (`NOWAIT`), and only then decide what the refusal means.
+
+## Tests
+
+**A test for leaks failed by chance.** It looked for the digits of a hidden result anywhere in an
+answer. A time (`…927099916Z` holds `999`) and another output (`2100007` holds `100007`) had them
+too, about once in 140 runs, and the check of every single commit made that a frequent failure.
+Look for a secret as a whole value, and leave out what changes in every run, such as times.
