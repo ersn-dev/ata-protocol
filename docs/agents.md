@@ -40,8 +40,7 @@ and path, the migration contract, and the tool's hints
 `ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. `ata-mcp`
 (`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and sealed inputs (matching CLI
 `ata gate`), and surfaces safe non-hidden failure reasons and structured
-`requires_human` / `next_command` handoffs. Read-only
-`ata_confidence` reports the deterministic `v1` confidence summary for the unit or session, and
+`requires_human` / `next_command` handoffs. `ata_gate` reports the independence facts directly (`outputs match`, `ran independently`, and the sealed, isolation, copy-scan, and checker layers) with no ordinal confidence level.
 `ata_propose_contract` submits a contract proposal. Its answer, like that of
 `ata_propose_removal`, says whether it is `in_effect`, and names in `rejected_before` the proposal
 of the unit that the user rejected last, since then every one waits for the user. `ata_gate` and `ata_status` answer with `decisions`: the
@@ -232,14 +231,16 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
   gained inputs, `ata start --again [--part UNIT]` keeps the old baseline when the original
   changed and stages a proposal (`ask`/`auto`) or publishes under `skip`: restore the original, or
   approve the change.
-- Daily comparison, gating, inspection, and confidence: `ata diff` (for two-command migrations) or
+- Daily comparison, gating, and inspection: `ata diff` (for two-command migrations) or
   `ata compare [units...]` compares the target during work, `ata add` adds inputs (or a generator
   for `ata diff`), `ata reproduce [units...]` precomputes original chunk fingerprints for copy
   scanning (reused by `--env local` and required for `--env separate`), and
   `ata gate [units...] [--env local|separate]` runs the authoritative gate (each defaulting to all
-  supported discovered units). Read-only inspection commands live under `ata show <...>`
-  (`ata show checkers`, `ata show baseline`, `ata show files`, `ata show context`,
-  `ata show proposal`), and `ata confidence` reports the deterministic `v1` confidence summary.
+  supported discovered units). Independence facts (`outputs match`, `ran independently`, and the
+  sealed, isolation, copy-scan, and checker layers) are reported directly by `ata gate` (and
+  `ata_gate` on MCP), with no ordinal confidence level. Read-only inspection commands live under
+  `ata show <...>` (`ata show checkers`, `ata show baseline`, `ata show files`, `ata show context`,
+  `ata show proposal`).
 - Decisions: migration contracts and gate policies (`ata propose`), removed inputs
   (`ata remove-inputs`), replaced recordings and `ata recover`. A waiting proposal changes nothing
   and stops nothing; at the end, `ata decide` shows each one to approve, reject or leave
@@ -299,7 +300,7 @@ against ATA; every part is a process speaking JSON over stdin/stdout.
   A driver for a new runtime serves every tool for that runtime.
 - **Checkers**: extra gate checks. A target's checkers run at every gate; `optional: true` ones
   run only under `--strict` or when a user-approved gate policy pins them by `{name, digest}`.
-  `ata show checkers` lists them ([verification §6](spec/verification.md#6-gate-policy-evidence-items-independence-and-confidence-adr-029-adr-030-adr-031)).
+  `ata show checkers` lists them ([verification §6](spec/verification.md#6-gate-policy-evidence-items-and-independence-adr-029-adr-030-adr-031)).
 - **Internal host commands**: `operation`, `driver`, and `fuzzer` are internal host commands hidden
   from top-level `ata --help` (still invoked by tool manifests).
 
