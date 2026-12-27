@@ -77,12 +77,12 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 
 | Record | Members & Constraints |
 | --- | --- |
-| **Scenario** | `schema` (stand-alone), `scenario_id` (`sha256:...`), `body`, and optional `provenance` (required on pool entries). |
+| **Scenario** | `schema` (stand-alone), `scenario_id` (`sha256:...`), `body`, and optional `provenance`. |
 | **Body** | `steps` (nonempty ordered array of steps) and `points` (nonempty map keyed by point name). |
 | **Step** | `action` (opaque name) and optional `input` (one canonical value). An omitted `input` is distinct from an explicit `null` value. The kernel never interprets steps; drivers do. A one-step function call is a scenario with one step and one point. |
 | **Point declaration** | `after_step` (zero-based JSON safe integer index into `steps`) and `components` (nonempty ordered array of distinct component names). Multiple points may reference the same `after_step`. Only post-step anchors are defined; there are no pre-step or zero-step anchors. |
 | **Point observation** | `schema` (stand-alone), `scenario_id`, `point` (naming one declared point in the scenario), and `observation` (map from declared component names to captured values). |
-| **Pool entry** | A scenario with a nonempty `provenance` array. Each provenance item has `producer: {name, version, digest}` and `seed` (nonnegative JSON safe integer `<= 2^53 - 1`, or `null` when unseeded, unknown, or withheld). |
+| **Pool entry** | A scenario of a pool file ([tool-protocol.md](tool-protocol.md) §2.1). Its `provenance` is optional; each provenance item has `producer: {name, version, digest}` and `seed` (nonnegative JSON safe integer `<= 2^53 - 1`, or `null` when unseeded, unknown, or withheld). |
 | **Embedded scenario** | A scenario inside another versioned document (baseline set or revealed batch): `scenario_id`, `body`, and optional `provenance` (no `schema`). |
 | **Revealed batch** | `urn:ata-protocol:schema:revealed-batch:0` ([revealed-batch.schema.json](../../schemas/revealed-batch.schema.json)): immutable object with the sealed scenarios that one gate ran and revealed (ADR-030), over all batches made for it ([verification.md](verification.md) §4.2). Holds `schema`, `unit`, `baseline_digest` (the baseline active at that gate; the batch stays valid when inputs are added to it, [state-and-trust.md](state-and-trust.md) §5.3), and nonempty `entries`, each with `scenario` (embedded scenario), `baseline_kind` (`"reproduced"` or `"observed"`), and nonempty `observations` (embedded point observations). |
 
@@ -101,7 +101,7 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 - **`scenario_id`:** The `sha256:` digest of the canonical text of `body` alone, including any `x-` extensions inside `body` and preserving array order and canonical map entry order. `schema`, `provenance`, observations, partition assignment, and target identity are **excluded** from `scenario_id`.
 - **Record address vs. scenario ID:** A stored scenario or pool entry record's content address hashes the entire canonical record, not just `body`.
 - **Kernel requests:** The kernel passes the canonical `body` in execution requests to the runner.
-- **Merging provenance:** Contributions from multiple producers with the same `scenario_id` merge without discarding origin provenance records. Archive links may be attached to provenance without changing `scenario_id`.
+- **One entry per scenario:** A pool refuses a repeated `scenario_id`. An entry may name several producers in its `provenance`; recording keeps what is present. Archive links may be attached to provenance without changing `scenario_id`.
 - **Producer identity (`{name, version, digest}`):**
   - `version` is an opaque nonempty string.
   - Manifest-declared components use their component identity ([tool-protocol.md](tool-protocol.md)).
@@ -113,7 +113,8 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 - Conforming readers reject duplicate JSON object members, enforce canonical value lexical and map-key rules, enforce the 1024-level nesting floor, validate schema shape, and recompute `scenario_id` from `body`.
 - Execution runners check that `after_step` is in range and capture each declared point after its step and before the next step begins.
 - **Stream completeness & pairing:** For each applicable original or target capture stream, the kernel requires **exactly one** usable record per expected `(scenario_id, point)` with **exact** declared components. Missing, repeated, malformed, or unexpected records fail completeness. The kernel pairs records solely by `(scenario_id, point)` and component name—never by step index or arrival order.
-- **Evidence separation (ADR-026, ADR-027):** Original observations (baseline), user expectations, and target observations remain three distinct evidence sources and are never merged. A baseline's identity is original-only for that unit's declared `source` (the unit's `source` name, original inputs/revision, `sources.<S>.driver` and its codec/config, the source's `required_commands` and the stdout their checks printed at recording, scenario and point declarations, original observations, and recording provenance)—excluding target, unrelated sources, migration contract, and any whole two-sided manifest. **Reproduced** baselines (re-executable on the original) and **observed** baselines (passively captured, not re-executable) are kept distinct and reported as such.
+- **Evidence separation (ADR-026, ADR-027):** Original observations (baseline), user expectations, and target observations remain three distinct evidence sources and are never merged. A baseline's identity is original-only for that unit's declared `source` (the unit's `source` name, original inputs/revision, `sources.<S>.driver` and its codec/config, the source's `required_commands` and the stdout their checks printed at recording, scenario and point declarations, original observations, and recording provenance)—excluding target, unrelated sources, migration contract, and any whole two-sided manifest. **Reproduced** baselines (re-executable on the original) and **observed** baselines (passively captured, not re-executable; reserved, not produced yet) are kept distinct
+ and reported as such.
 
 ### 2.6 Function-Call Observation Profile
 
@@ -231,7 +232,7 @@ A **migration contract** is one user-approved, signed, immutable, versioned docu
 | `new_requirement_scenarios` | Optional array of baseline-free scenarios (`scenario:0` records) that `new-requirement` rules may select. |
 | `x-<name>` | Optional opaque metadata on the contract root, `compare`, `rule`, or `selector`. Included in the canonical contract digest, but carries no policy meaning. |
 
-When no approved contract is active in trusted history for a unit, comparison uses an empty rule set (every observation point is `preserve`, nothing is permitted to differ or excluded) with the tool's `targets.<R>.sources.<S>.compare` if declared for that unit's `(unit.source, session.target)` combination ([tool-protocol.md](tool-protocol.md) §2.1), or the all-exact default (`key_order: true`, `messages: true`, `error_native: true`) otherwise. An approved unit contract replaces the tool's combination `compare`. This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
+When no approved contract is active in trusted history for a unit, the only rules are the tool's scenario-less `may_differ` rules for that unit's `(unit.source, session.target)` combination (every other observation point is `preserve`, and nothing is excluded), which a contract replaces. Comparison then uses the tool's `targets.<R>.sources.<S>.compare` if declared for that unit's `(unit.source, session.target)` combination ([tool-protocol.md](tool-protocol.md) §2.1), or the all-exact default (`key_order: true`, `messages: true`, `error_native: true`) otherwise. An approved unit contract replaces the tool's combination `compare`. This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
 
 ### 4.2 Contract Categories
 
@@ -243,7 +244,7 @@ Five categories govern verification outcomes and remain distinct in every eviden
 | `may-differ` | Yes | `selector.path` must be strictly below point root (cannot be `<point>:$`); `selector.scenario` optional; `expected` forbidden. | Permits differences from the baseline at the selected subtree. Reports `differs-as-allowed`, or `match` under `may-differ` if equal (never counted as verified preservation). |
 | `excluded` | Yes | `selector.path` may be point root or subtree; `selector.scenario` optional; `expected` forbidden. | Excludes the selected path or observation from the verdict; listed separately as `excluded`, with what differs there, and not counted as verified. |
 | `must-change` | Yes | `selector.scenario` required (exact `sha256:...` ID with a baseline); `expected` observation required. | Compares the target at `selector.path` against `expected` (baseline subtree may be absent). Reports `meets-new-expectation` or `mismatch`. Differing from the baseline alone does not pass; the kernel warns if `expected` compares equal to the baseline. |
-| `new-requirement` | Yes | `selector.scenario` required (exact `sha256:...` ID without a baseline); `selector.path` must be point root (`<point>:$`); `expected` observation required. | Asserts the entire observation for a baseline-free scenario. Reports `meets-requirement` or `mismatch`. Every point of a baseline-free scenario requires a root `new-requirement` or a root `excluded`. |
+| `new-requirement` | Yes | `selector.scenario` required (exact `sha256:...` ID without a baseline); `selector.path` must be point root (`<point>:$`); `expected` observation required. | Asserts the entire observation for a baseline-free scenario. Reports `meets-requirement` or `mismatch`. A baseline-free scenario needs at least one `new-requirement`, and every one of its points requires a root `new-requirement` or a root `excluded`. |
 
 Additional normative rules:
 
