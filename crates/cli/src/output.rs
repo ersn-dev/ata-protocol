@@ -12,11 +12,12 @@ use ata_types::{
         ToolProvenance, UnitStatus,
     },
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
-    confidence::{ConfidenceResponse, IndependenceSummary},
+    confidence::{ConfidenceResponse, IndependenceSummary, SealedSummary},
     contract::CompareSettings,
     decisions::{AcceptedBy, AcceptedProposal, DecisionMode, Decisions},
     json::{canonical_json, serde_json::Value},
     policy::{DefaultsProvenance, ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
+    sides::MadeFrom,
     state::{Action, GateEvent, Proposal},
 };
 
@@ -32,12 +33,15 @@ pub(crate) fn gate_next_hint(event: &GateEvent, decisions: &Decisions) -> String
     let has = |needle: &str| event.reasons.iter().any(|r| r.contains(needle));
     if waits_for_decision(&event.reasons, decisions) {
         "go on with other work; at the end the user can decide what waits with ata decide".into()
-    } else if has("insufficient unspent sealed") {
-        format!("ata seal {}", event.unit)
     } else if has("requires --env separate") {
         format!("ata gate {} --env separate", event.unit)
-    } else if has("trusted reproduce event") || has("reproduce event") {
+    } else if has("ata reproduce") || has("reproduce event") {
         format!("ata reproduce {}", event.unit)
+    } else if has("too few sealed inputs could be made") {
+        format!(
+            "add inputs that the original answers in the same way every time, with ata add, then re-run ata gate {}",
+            event.unit
+        )
     } else if has("unauthenticated") || has("authority") {
         "ata recover".into()
     } else if has("stale original revision")
@@ -369,23 +373,46 @@ pub(crate) fn write_review(out: &mut impl Write, reviewed: &ProposalResponse) ->
     Ok(())
 }
 
-pub(crate) fn write_seal_summary(
-    out: &mut impl Write,
-    report: &ata_runtime::SealUnitReport,
-    target_count: usize,
-) -> io::Result<()> {
-    let mut note = String::new();
-    if report.budget_reached {
-        note.push_str(&format!(
-            " (budget reached; run 'ata seal {}' to add more)",
-            report.response.unit
-        ));
+/// The sealed result in plain words. `shown` are reasons that are already printed.
+fn write_sealed(out: &mut impl Write, sealed: &SealedSummary, shown: &[String]) -> io::Result<()> {
+    let ran = sealed.batch_size;
+    match sealed.status.as_str() {
+        "pass" => writeln!(out, "  secret inputs: {ran} ran, all passed")?,
+        "fail" => writeln!(out, "  secret inputs: {ran} ran, the check failed")?,
+        "not-run" => writeln!(out, "  secret inputs: not run")?,
+        status => writeln!(out, "  secret inputs: {status}")?,
     }
-    writeln!(
-        out,
-        "  {:?}: sealed {} fuzzed scenarios (target {}, {} unspent in pool){note}",
-        report.response.unit, report.response.added, target_count, report.response.remaining
-    )
+    for batch in &sealed.batches {
+        let origin = match batch.made_from {
+            MadeFrom::Start => "start inputs",
+            MadeFrom::Added => "added inputs",
+        };
+        write!(out, "    from {origin}: {} ran", batch.count)?;
+        if batch.failed > 0 {
+            write!(
+                out,
+                "; {} left out because the original failed",
+                batch.failed
+            )?;
+        }
+        if batch.changing > 0 {
+            write!(
+                out,
+                "; {} left out because the original changed its answer",
+                batch.changing
+            )?;
+        }
+        if batch.exhausted {
+            write!(out, "; all possible ones were tried")?;
+        }
+        writeln!(out)?;
+    }
+    if let Some(reason) = &sealed.reason
+        && !shown.iter().any(|line| line.contains(reason.as_str()))
+    {
+        writeln!(out, "    {}", reason.escape_debug())?;
+    }
+    Ok(())
 }
 
 pub(crate) fn describe_settings(settings: CompareSettings) -> String {
@@ -602,6 +629,7 @@ pub(crate) fn write_gate(
     errors_checked_by_kind_only: u64,
     outputs: Option<(u64, u64, u64)>,
     independence: Option<&IndependenceSummary>,
+    sealed: Option<&SealedSummary>,
     mode: Option<VerificationMode>,
     defaults: Option<DefaultsProvenance>,
     show_breakdown: bool,
@@ -633,6 +661,9 @@ pub(crate) fn write_gate(
         for item in &ind.evidence {
             writeln!(out, "    {}", item.escape_debug())?;
         }
+    }
+    if let Some(sealed) = sealed {
+        write_sealed(out, sealed, &gate.reasons)?;
     }
     if let Some(source) = source {
         writeln!(out, "  source: {source}")?;
@@ -809,14 +840,7 @@ pub(crate) fn write_confidence(
                     arm.kind, arm.matched, arm.total, arm.status
                 )?;
             }
-            writeln!(
-                out,
-                "  sealed: {} (batch {}, remaining {})",
-                components.sealed.status, components.sealed.batch_size, components.sealed.remaining
-            )?;
-            if let Some(reason) = &components.sealed.reason {
-                writeln!(out, "    {}", reason.escape_debug())?;
-            }
+            write_sealed(out, &components.sealed, &[])?;
             writeln!(
                 out,
                 "  environment: {} (original_absent_checked={})",
@@ -1197,6 +1221,7 @@ mod tests {
             0,
             None,
             None,
+            None,
             Some(VerificationMode::Default),
             Some(DefaultsProvenance::default()),
             false,
@@ -1250,6 +1275,7 @@ mod tests {
             2,
             None,
             None,
+            None,
             Some(VerificationMode::Strict),
             None,
             true,
@@ -1282,6 +1308,7 @@ mod tests {
             Some(ComparisonInForce::default()),
             0,
             Some((0, 0, 1053)),
+            None,
             None,
             None,
             None,
@@ -1369,8 +1396,10 @@ mod tests {
             gate_next_hint(&gate, &none)
         };
         assert_eq!(
-            with_reason("insufficient unspent sealed scenarios"),
-            "ata seal calc"
+            with_reason(
+                "gate policy requires sealed inputs, but no sealed input is stored, and none can be made here; run `ata reproduce` with the original"
+            ),
+            "ata reproduce calc"
         );
         assert_eq!(
             with_reason("gate policy requires --env separate"),
@@ -1393,6 +1422,10 @@ mod tests {
         assert_eq!(
             with_reason("check \"lint\" failed"),
             "ata propose calc --policy <POLICY_FILE> --reason \"...\""
+        );
+        assert!(
+            with_reason("too few sealed inputs could be made: the original failed on 9")
+                .starts_with("add inputs")
         );
         assert_eq!(
             with_reason("mismatches outside the approved contract"),
@@ -1671,7 +1704,7 @@ mod tests {
                     sealed: SealedSummary {
                         status: "pass".into(),
                         batch_size: 1,
-                        remaining: 0,
+                        batches: Vec::new(),
                         reason: None,
                     },
                     execution_isolation: ExecutionIsolation::default(),
@@ -1717,6 +1750,7 @@ mod tests {
                 None,
                 Some(ComparisonInForce::default()),
                 0,
+                None,
                 None,
                 None,
                 None,

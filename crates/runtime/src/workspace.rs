@@ -24,7 +24,11 @@ use ata_types::{
     state::Store,
 };
 
-use crate::{Runtime, open::NoOriginalSide, side_error, storage_failure, store_for, tool_session};
+use crate::{
+    Runtime,
+    open::{NoOriginalSide, input_maker},
+    side_error, storage_failure, store_for, tool_session,
+};
 
 pub(super) fn resolve(root: &Path, workspace: &str, code: ErrorCode) -> Result<PathBuf, ApiError> {
     resolve_workspace(root, workspace).map_err(|message| ApiError { code, message })
@@ -149,7 +153,13 @@ impl Runtime {
                     Box::new(BuiltinComparator),
                     Box::new(store),
                     Box::new(|| jiff::Timestamp::now().to_string()),
-                );
+                )
+                .with_sealed_inputs(input_maker(
+                    &self.root,
+                    &self.workspace,
+                    &self.tool,
+                    &self.check_budget,
+                ));
                 if self.agent_channel {
                     staged_kernel.restrict_to_agent();
                 }

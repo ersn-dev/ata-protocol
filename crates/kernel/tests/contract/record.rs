@@ -8,6 +8,7 @@ use ata_types::baseline::BaselineSet;
 use ata_types::confidence::ConfidenceRequest;
 use ata_types::json::{digest, serde_json::json};
 use ata_types::sealed::BaselineKind;
+use ata_types::sides::MadeBatch;
 use ata_types::state::*;
 
 use crate::AT;
@@ -149,7 +150,7 @@ fn adding_after_a_failed_gate_keeps_the_revealed_failure() {
     let h = Calc::new(&[1]);
     h.returns(10, 100);
     h.target_out.borrow_mut().insert(id(10), -1);
-    h.seal(vec![sealed(10)]);
+    h.queue(vec![sealed(10)]);
     let failed = h.gate();
     assert!(!failed.passed && failed.revealed_digest.is_some());
 
@@ -625,38 +626,50 @@ fn an_unrecorded_pool_input_makes_the_baseline_stale_until_it_is_added() {
 #[test]
 fn an_added_sealed_scenario_is_never_drawn_or_counted() {
     let h = Calc::new(&[1]);
-    for n in [10, 20] {
+    for n in [10, 20, 30] {
         h.returns(n, n * 10);
     }
-    assert_eq!(h.seal(vec![sealed(10), sealed(20)]).remaining, 2);
+    h.policy(1, json!({"sealed": {"batch_size": 1}}));
+    h.answer(MadeBatch {
+        entries: vec![sealed(10), sealed(20)],
+        ..MadeBatch::default()
+    });
+    h.kernel().reproduce(UNIT.into(), None, None).unwrap();
     // The reply does not tell that the input was sealed.
     let reply = h.add(&[10]).unwrap();
     assert_eq!((reply.added, reply.known), (1, 0));
-    assert_eq!(h.kernel().seal_info(unit()).unwrap().remaining, 1);
 
-    h.policy(1, json!({"sealed": {"batch_size": 2}}));
-    let short = h.gate();
-    assert_eq!(short.reasons, ["insufficient unspent sealed scenarios"]);
-    h.policy(2, json!({"sealed": {"batch_size": 1}}));
-    h.target_runs.borrow_mut().clear();
+    h.policy(2, json!({"sealed": {"batch_size": 2}}));
+    h.answer(MadeBatch {
+        changing: 1,
+        ..MadeBatch::default()
+    });
+    assert!(!h.gate().passed, "one unseen input is left of two");
+
+    h.policy(3, json!({"sealed": {"batch_size": 1}}));
+    h.maker.borrow_mut().answers.clear();
+    h.queue(vec![sealed(30)]);
     let gate = h.gate();
     assert!(gate.passed, "{:?}", gate.reasons);
-    assert_eq!(h.target_runs.borrow()[1], [id(20)]);
     assert_eq!(
-        h.report_json(&gate)["independence"]["sealed"]["remaining"],
-        0
+        h.report_json(&gate)["independence"]["sealed"]["batch_size"],
+        2
     );
-    // Neither an added nor a later removed input can be sealed as unseen.
+    // Neither an added nor a later removed input is made as unseen again.
     let removal = h.propose_removal(&[10]).unwrap();
     h.decide(&removal, true).unwrap();
-    assert_eq!(h.seal(vec![sealed(10)]).added, 0);
+    h.gate();
+    let known = h.asked().pop().unwrap().known_ids;
+    for n in [10, 20, 30] {
+        assert!(known.contains(&id(n)), "{n}");
+    }
 }
 
 #[test]
 fn a_removal_counts_until_approval_then_stays_until_the_input_is_added_again() {
     let h = Calc::new(&[1, 2, 3]);
     h.returns(10, 100);
-    h.seal(vec![sealed(10)]);
+    h.stored(vec![sealed(10)]);
     h.target_out.borrow_mut().insert(id(3), -1);
     let proposal = h.propose_removal(&[3]).unwrap();
     // Undecided: the input counts, nobody waits, and a rejection changes nothing.
@@ -706,9 +719,11 @@ fn a_removal_counts_until_approval_then_stays_until_the_input_is_added_again() {
 fn removals_are_refused_or_stale_when_they_do_not_fit() {
     let h = Calc::new(&[1, 2, 3]);
     h.returns(10, 100);
-    h.seal(vec![sealed(10), sealed(20)]);
+    h.returns(20, 200);
     h.policy(1, json!({"sealed": {"batch_size": 1}}));
+    h.queue(vec![sealed(10)]);
     assert!(h.gate().passed);
+    h.stored(vec![sealed(20)]);
     refused(h.propose_removal(&[]), &[UNIT]);
     refused(h.propose_removal(&[1, 2, 3]), &["at least one"]);
     refused(h.propose_removal(&[10]), &[&id(10), "contract rule"]);
@@ -813,7 +828,6 @@ fn invalid_state(h: &Calc) {
         h.kernel()
             .record(RecordRequest { units: None })
             .unwrap_err(),
-        h.kernel().seal_info(unit()).unwrap_err(),
         h.kernel().reproduce(UNIT.into(), None, None).unwrap_err(),
     ];
     for err in errors {
@@ -936,7 +950,7 @@ fn objects_of_an_earlier_root_are_only_needed_to_choose_hidden_inputs() {
     let h = Calc::new(&[1, 2, 3]);
     let first = last_entry(&h).baseline_digest;
     h.returns(10, 100);
-    h.seal(vec![sealed(10)]);
+    h.queue(vec![sealed(10)]);
     let batch = h.gate().revealed_digest.unwrap();
     *h.orig_rev.borrow_mut() = "orig-2".into();
     replace(&h);
@@ -968,7 +982,7 @@ fn a_lost_root_or_active_set_or_revealed_batch_can_still_be_replaced() {
         let h = Calc::new(&[1, 2]);
         let root = last_entry(&h).baseline_digest;
         h.returns(10, 100);
-        h.seal(vec![sealed(10)]);
+        h.queue(vec![sealed(10)]);
         let batch = h.gate().revealed_digest.unwrap();
         h.add(&[3]).unwrap();
         let active = last_entry(&h).baseline_digest;
@@ -1100,7 +1114,7 @@ fn a_deleted_baseline_does_not_hide_a_dropped_failing_input_from_the_user() {
 fn the_original_gives_back_a_lost_set_without_a_decision() {
     let h = Calc::new(&[1, 2]);
     h.returns(10, 100);
-    h.seal(vec![sealed(10)]);
+    h.queue(vec![sealed(10)]);
     assert!(h.gate().revealed_digest.is_some());
     let events = h.events().len();
     h.lose(&last_entry(&h).baseline_digest);
@@ -1216,20 +1230,15 @@ fn damage_does_not_hide_a_changed_original() {
 fn nothing_is_sealed_while_an_input_that_a_gate_showed_cannot_be_read() {
     let h = Calc::new(&[1]);
     h.returns(10, 100);
-    h.seal(vec![sealed(10)]);
+    h.queue(vec![sealed(10)]);
     let batch = h.gate().revealed_digest.unwrap();
     *h.orig_rev.borrow_mut() = "orig-2".into();
     replace(&h);
     h.lose(&batch);
-    refused(h.kernel().seal_info(unit()), &["restore the lost files"]);
-    refused(
-        h.kernel().seal(SealRequest {
-            unit: UNIT.into(),
-            entries: vec![sealed(10)],
-        }),
-        &["restore the lost files"],
-    );
+    h.queue(vec![sealed(10)]);
+    let asked = h.asked().len();
     let gate = h.gate();
+    assert_eq!(h.asked().len(), asked);
     assert!(gate.passed, "{:?}", gate.reasons);
     assert_eq!(gate.revealed_digest, None);
     assert_eq!(
@@ -1297,22 +1306,14 @@ fn an_agent_reads_only_the_number_of_recorded_inputs_in_a_refusal() {
 fn an_input_revealed_under_an_earlier_root_is_never_sealed_as_unseen() {
     let h = Calc::new(&[1]);
     h.returns(10, 100);
-    h.seal(vec![sealed(10)]);
+    h.queue(vec![sealed(10)]);
     assert!(h.gate().revealed_digest.is_some());
     *h.orig_rev.borrow_mut() = "orig-2".into();
     replace(&h);
-    assert!(
-        h.kernel()
-            .seal_info(unit())
-            .unwrap()
-            .known_ids
-            .contains(&id(10))
-    );
-    let sealed_again = h.seal(vec![sealed(10)]);
-    assert_eq!(
-        (sealed_again.added, sealed_again.skipped_duplicates),
-        (0, 1)
-    );
+    h.queue(vec![sealed(10)]);
+    let err = h.kernel().reproduce(UNIT.into(), None, None).unwrap_err();
+    assert_eq!(err.code, ErrorCode::SideFailure, "{err}");
+    assert!(h.asked().pop().unwrap().known_ids.contains(&id(10)));
 }
 
 #[test]
@@ -1349,10 +1350,11 @@ fn identical_bytes_published_again_get_a_new_root() {
         h.returns(n, n * 10);
     }
     h.policy(1, json!({"hidden_count": 1, "sealed": {"batch_size": 1}}));
-    h.seal(vec![sealed(10), sealed(20)]);
+    h.queue(vec![sealed(10)]);
     let gate = h.gate();
     assert!(gate.passed, "{:?}", gate.reasons);
     assert!(h.agent_sees().contains(&id(10)));
+    h.stored(vec![sealed(20)]);
 
     *h.orig_rev.borrow_mut() = "orig-2".into();
     let staged = h.record().pending.remove(0);
@@ -1374,12 +1376,16 @@ fn identical_bytes_published_again_get_a_new_root() {
     assert!(summary.components.unwrap().stale_reasons.contains(&changed));
 
     // Neither revealed nor sealed scenarios nor the partition of the first root apply.
-    assert_eq!(h.kernel().seal_info(unit()).unwrap().remaining, 0);
     assert!(
         h.agent_sees().is_empty(),
         "no partition drawn for this root"
     );
-    assert_eq!(h.gate().reasons, ["insufficient unspent sealed scenarios"]);
+    let asked = h.asked().len();
+    h.target_runs.borrow_mut().clear();
+    let gate = h.gate();
+    assert!(!gate.passed, "nothing can be varied");
+    assert_eq!(h.asked().len(), asked + 1);
+    assert!(!h.target_runs.borrow().concat().contains(&id(20)));
     assert!(!h.agent_sees().contains(&id(10)));
 }
 
@@ -1446,7 +1452,7 @@ fn contract_rules_can_name_a_revealed_input_and_outlive_a_removed_one() {
             "selector": {"scenario": id(n), "path": "after-call:$.result.ok"}
         })
     };
-    h.seal(vec![sealed(10)]);
+    h.stored(vec![sealed(10)]);
     refused(
         h.propose_contract(json!({"sealed": rule(10)}), &[]),
         &["not in scope"],

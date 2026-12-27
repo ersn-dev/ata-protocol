@@ -8,14 +8,16 @@ use ata_types::baseline::BaselineSet;
 use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, ComparisonSource};
 use ata_types::contract::Contract;
 use ata_types::json::{digest, is_digest};
-use ata_types::policy::DefaultsSource;
+use ata_types::policy::{DefaultsSource, VerificationMode};
 use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
 use ata_types::sealed::{BaselineKind, SealedEntry};
 use ata_types::sides::{DiscoveredUnit, PrerequisiteResult, prerequisite_drift};
 use ata_types::state::{Event, ReproduceEvent, Session, StagedObject, verification_context};
 
 use crate::context::{Baseline, Context};
-use crate::gate::{persisted_partition, record_text, record_texts};
+use crate::gate::{
+    ALL_TRIED, Sealed, persisted_partition, record_text, record_texts, sealed_minimum,
+};
 use crate::plan::{
     baseline_plan, build_baseline, combined_plan, combined_scenarios, sealed_entries_plan,
     stamp_baseline_kinds, validate_contract_for_unit,
@@ -52,7 +54,8 @@ pub(crate) struct NotReproduced {
 }
 
 impl Kernel {
-    /// Reproduce a unit's baseline on the original side and append a signed `reproduce` event.
+    /// Reproduce a unit's baseline on the original side, make and store the sealed batches for a
+    /// gate without the original, and append a signed `reproduce` event.
     pub fn reproduce(
         &mut self,
         unit: String,
@@ -116,6 +119,23 @@ impl Kernel {
         let mut records = None;
         self.reproduce_baseline(&discovered, &baseline, &contract, &mut records)
             .map_err(|failed| error(ErrorCode::SideFailure, failed.reason))?;
+        let tool = self.target.default_policy(&discovered.source);
+        // The mode of the later gate is unknown, so there must be enough for a strict one.
+        let minimum = sealed_minimum(
+            &ctx.active_policy(&unit)?,
+            tool.and_then(|tool| tool.sealed),
+            VerificationMode::Strict,
+        );
+        let mut sealed_unavailable = None;
+        if minimum > 0 {
+            let env = GateEnvironment::Local;
+            match self.sealed_batches(&mut ctx, &discovered, &baseline, &contract, minimum, env)? {
+                Sealed::Stored(_) => {}
+                Sealed::Nothing(reason) => sealed_unavailable = Some(reason),
+                Sealed::AllTried(_) => sealed_unavailable = Some(ALL_TRIED.into()),
+                Sealed::TooFew(reason, _) => return Err(error(ErrorCode::SideFailure, reason)),
+            }
+        }
         let obs_text = records.expect("a reproduced baseline has replay records");
         let original_observations_digest = digest(&obs_text);
         let mut objects = vec![StagedObject::text(
@@ -141,6 +161,7 @@ impl Kernel {
             original_revision,
             fingerprints_digest,
             original_observations_digest,
+            sealed_unavailable,
         })
     }
 
@@ -300,7 +321,7 @@ impl Kernel {
             .stamp(&mut report);
         let errors_checked_by_kind_only = count_errors_checked_by_kind_only(
             &report,
-            effective.as_ref(),
+            effective.iter().flat_map(|set| &set.observations),
             comparison_in_force.settings,
         );
         Ok((

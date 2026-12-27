@@ -212,18 +212,18 @@ fn a_new_program_that_calls_the_old_one_fails() {
     project.new_program(
         "#!/usr/bin/env python3\nimport runpy, sys\nsys.path.insert(0, 'src')\nrunpy.run_path('src/old.py')\n",
     );
-    project.start_commands(&["--no-seal"], 0);
+    project.start_commands(&[], 0);
     project.ata(&["compare", "main"], 1);
 }
 
 #[test]
 fn changed_project_files_invalidate_the_recording_and_caches_do_not() {
     let project = Project::new();
-    project.start_manifest(&["--no-seal"], 0);
+    project.start_manifest(&[], 0);
     fs::create_dir(project.root.path().join("src/__pycache__")).unwrap();
     project.write("src/__pycache__/helper.pyc", "x");
     project.ata(&["compare", "rates"], 0);
-    let again = project.ata(&["start", "--again", "--no-seal"], 0);
+    let again = project.ata(&["start", "--again"], 0);
     assert_eq!(again["recording"]["unchanged"], json!(["rates"]), "{again}");
 
     for (path, changed) in [("data/rate.txt", "4"), ("src/helper.py", "# new\n")] {
@@ -234,7 +234,7 @@ fn changed_project_files_invalidate_the_recording_and_caches_do_not() {
             changed.to_owned()
         };
         project.write(path, &content);
-        let record = project.ata(&["start", "--again", "--no-seal"], 2);
+        let record = project.ata(&["start", "--again"], 2);
         assert_eq!(
             record["recording"]["pending"][0]["unit"], "rates",
             "{path}: {record}"
@@ -248,7 +248,7 @@ fn a_shared_path_that_holds_the_old_program_is_refused() {
     let project = Project::new();
     for shared in ["src", "src/helper.py", "port"] {
         project.manifest(json!({"data": "data", "more": shared}));
-        let refused = project.start_manifest(&["--no-seal"], 2);
+        let refused = project.start_manifest(&[], 2);
         let message = refused["message"].as_str().unwrap();
         assert!(message.contains(shared), "{message}");
         assert!(!Path::new(&project.root.path().join(".ata/session.json")).exists());

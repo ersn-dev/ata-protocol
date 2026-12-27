@@ -2,7 +2,7 @@
 //! session's target for the local front ends (`ata` CLI and MCP server).
 //!
 //! - `open`: session open/init, tool loading (live or snapshotted), and kernel construction.
-//! - `seal`: record-time auto-sealing and `ata seal` fuzzed-scenario sealing.
+//! - `sealed_inputs`: making the sealed inputs of the final check on the original.
 //! - `workspace`: target workspace resolution, gate isolation (`--env local|separate`), copy scan.
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
 //! - `context`: agent context envelope construction and tool-contribution merging.
@@ -13,7 +13,10 @@
 //! - `work`: working files in `.ata/work`, which are notes and no evidence.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use ata_host::{Tool, ToolSession, copy_scan};
 use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error, sanitize_recording_error};
@@ -48,7 +51,7 @@ pub const AGENT_RULES: &str = "\
 - Add inputs at any time with `ata_add_inputs`; no approval is needed. To remove one, submit `ata_propose_removal` and keep working.
 - If the original changed, restore it; the gate cannot pass and no inputs can be added until then. If the change is wanted, `ata_record` stages it as a proposal; keep working.
 - If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`) and keep working. Never stop to wait for a decision: the user decides the waiting proposals at the end. A proposal has an effect only when approved, or at once under a decision mode that the user set (`in_effect`).
-- `requires_human: true` (for example an exhausted sealed pool, a `copy_scan` match, or recovery) means that only the user can settle it: finish all other work first, then report the `next_command`.
+- `requires_human: true` (for example a `copy_scan` match, or recovery) means that only the user can settle it: finish all other work first, then report the `next_command`.
 - End with a report: the `summary` of `ata_gate`, what was accepted without the user, and what waits for a decision.
 - Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
 ";
@@ -66,7 +69,7 @@ pub mod diff;
 mod open;
 pub mod proposals;
 pub mod response;
-mod seal;
+mod sealed_inputs;
 mod snapshot;
 pub mod start;
 pub mod work;
@@ -74,12 +77,12 @@ mod workspace;
 
 pub use open::{open, open_agent};
 use open::{store_for, tool_roots};
-pub use seal::{DEFAULT_SEAL_BUDGET, DEFAULT_SEAL_COUNT, RecordOptions, RecordRun, SealUnitReport};
+pub use sealed_inputs::{CheckBudget, DEFAULT_CHECK_BUDGET, InputMaker, MakeLimits};
 use snapshot::MaterializedTool;
 
 /// Explicit tool-root and key-directory configuration for programmatic callers
 /// that do not want to rely on process-global environment variables.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RuntimeConfig {
     /// Directories searched for installed tool manifests (`<root>/<name>/ata-tool.json`).
     pub tool_roots: Vec<PathBuf>,
@@ -93,6 +96,35 @@ pub struct RuntimeConfig {
     /// Open with the original side disabled (`--env separate`); ignored by [`Runtime::init`]
     /// and [`Runtime::replace_snapshot`].
     pub separate: bool,
+    /// How long one check may go on making sealed inputs beyond the minimum, over all its units.
+    pub check_budget: Duration,
+}
+
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            tool_roots: Vec::new(),
+            allow_direct: false,
+            key_dir: None,
+            authority_dir: None,
+            separate: false,
+            check_budget: DEFAULT_CHECK_BUDGET,
+        }
+    }
+}
+
+/// The check budget of [`RuntimeConfig::from_env`]. Debug builds let tests shorten it with
+/// `ATA_TEST_SEALED_BUDGET_MS`. Release builds ignore that variable, so that nobody can weaken
+/// a real check.
+fn check_budget_from_env() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(millis) = std::env::var("ATA_TEST_SEALED_BUDGET_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
+        return Duration::from_millis(millis);
+    }
+    DEFAULT_CHECK_BUDGET
 }
 
 impl RuntimeConfig {
@@ -106,6 +138,7 @@ impl RuntimeConfig {
             key_dir: None,
             authority_dir: None,
             separate: false,
+            check_budget: check_budget_from_env(),
         }
     }
 
@@ -155,6 +188,15 @@ pub struct SourceDefaults {
     pub policy: Option<ToolPolicyDefaults>,
 }
 
+/// Outcome of [`Runtime::record_discovering`].
+#[derive(Debug)]
+pub struct RecordRun {
+    /// Number of units discovered if `record` auto-ran discovery on an empty session.
+    pub auto_discovered: Option<usize>,
+    /// Kernel record response.
+    pub response: RecordResponse,
+}
+
 /// An embedded kernel bound to a project, its tool, and the session's target.
 pub struct Runtime {
     kernel: Kernel,
@@ -164,6 +206,8 @@ pub struct Runtime {
     workspace: PathBuf,
     config: RuntimeConfig,
     agent_channel: bool,
+    /// Shared by the input makers of every kernel this runtime builds.
+    check_budget: CheckBudget,
     /// Keeps a materialized tool snapshot directory alive for the lifetime of this runtime.
     _materialized: Option<MaterializedTool>,
 }
@@ -211,15 +255,31 @@ impl Runtime {
     }
 
     /// Record baselines for the requested (or all supported) units, auto-running `discover` once
-    /// when no units have been discovered yet, and best-effort auto-sealing units whose recording
-    /// set a new root.
+    /// when no units have been discovered yet.
     pub fn record(&mut self, request: RecordRequest) -> Result<RecordResponse, ApiError> {
-        Ok(self
-            .record_with_options(request, RecordOptions::default())?
-            .response)
+        Ok(self.record_discovering(request)?.response)
     }
 
-    /// Add inputs to recorded or empty units without approval. Seals nothing.
+    /// [`Runtime::record`], also saying how many units the automatic discovery found.
+    pub fn record_discovering(&mut self, request: RecordRequest) -> Result<RecordRun, ApiError> {
+        let auto_discovered = if !self.kernel.has_discovered_units()? {
+            Some(self.kernel.discover()?.units.len())
+        } else {
+            None
+        };
+        Ok(RecordRun {
+            auto_discovered,
+            response: self.kernel.record(request)?,
+        })
+    }
+
+    /// Start a new check: the gates and `reproduce` runs that follow share one fresh budget for
+    /// making sealed inputs. A front end calls this once per command, before the first unit.
+    pub fn begin_check(&mut self) {
+        self.check_budget.renew(self.config.check_budget);
+    }
+
+    /// Add inputs to recorded or empty units without approval.
     pub fn add_inputs(&mut self, request: AddInputsRequest) -> Result<AddInputsResponse, ApiError> {
         self.kernel.add_inputs(request)
     }
@@ -500,6 +560,7 @@ impl AgentKernelApi for AgentRuntime {
     }
 
     fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
+        self.runtime.begin_check();
         let gate = self
             .runtime
             .gate(request.unit)

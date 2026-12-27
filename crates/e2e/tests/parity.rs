@@ -17,10 +17,7 @@ use std::{
 use ata_runtime::{InitOptions, RuntimeConfig, ToolSource};
 use ata_testkit::{fake_project, install_test_tool, mcp_bin};
 use ata_types::{
-    api::{
-        AgentKernelApi, DecideRequest, ProposePolicyRequest, RecordRequest, StatusRequest,
-        UnitRequest,
-    },
+    api::{AgentKernelApi, ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest},
     confidence::{ConfidenceRequest, IndependenceVerdict},
     json::{
         canonical_json, parse_strict,
@@ -123,6 +120,7 @@ impl ParityFixture {
                 key_dir: None,
                 authority_dir: Some(self.config.path().join("authority")),
                 separate: false,
+                check_budget: std::time::Duration::ZERO,
             },
         )
         .unwrap();
@@ -228,11 +226,6 @@ fn extract_outcome(confidence_json: &Value, label: &str) -> ParityOutcome {
     let unit = &confidence_json["units"][0];
     assert_eq!(unit["unit"], "inc", "{label}: {confidence_json}");
     let sealed = &unit["components"]["sealed"];
-    let remaining = sealed["remaining"].as_u64().expect("sealed.remaining");
-    assert!(
-        remaining > 0,
-        "{label}: expected remaining sealed scenarios > 0, got {confidence_json}"
-    );
     ParityOutcome {
         gate_passed: unit["gate_passed"].as_bool().expect("gate_passed"),
         outputs_matched: unit["outputs_matched"].as_u64().expect("outputs_matched"),
@@ -277,7 +270,7 @@ fn cli_and_mcp_record_and_gate_parity() {
     let cli_confidence = cli_fixture.ata_json(&["confidence", "inc"], 0);
     let cli_outcome = extract_outcome(&cli_confidence, "CLI");
 
-    // 2. MCP entry point (`ata-mcp` over stdio: `ata_record` [auto-discover + auto-seal] -> `ata_gate`)
+    // 2. MCP entry point (`ata-mcp` over stdio: `ata_record` [auto-discover] -> `ata_gate`)
     let mcp_fixture = ParityFixture::new();
     mcp_fixture.init_runtime();
     let mut mcp = McpClient::spawn(&mcp_fixture);
@@ -309,7 +302,7 @@ fn cli_and_mcp_record_and_gate_parity() {
     assert_eq!(cli_outcome.ran_independently, "yes");
     assert!(cli_outcome.independence_evidence.is_empty());
     assert_eq!(cli_outcome.sealed_status, "pass");
-    assert!(cli_outcome.sealed_batch_size > 0);
+    assert!(cli_outcome.sealed_batch_size >= 30);
     assert_eq!(cli_outcome.copy_scan_status, "pass");
 
     assert_eq!(
@@ -366,6 +359,7 @@ fn setup_project() -> (
         key_dir: None,
         authority_dir: Some(authority.path().to_path_buf()),
         separate: false,
+        check_budget: std::time::Duration::ZERO,
     };
     ata_runtime::Runtime::init(
         project.path().to_path_buf(),
@@ -476,7 +470,7 @@ fn agent_runtime_copy_scan_failure_returns_safe_handoff_without_leaking_paths() 
 }
 
 #[test]
-fn agent_runtime_exhausted_sealed_pool_and_stale_revision_return_human_handoffs() {
+fn agent_runtime_names_a_changed_original_and_needs_no_person() {
     let (project, _tools, _auth, config) = setup_project();
     let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config.clone()).unwrap();
     agent.agent_discover().unwrap();
@@ -489,56 +483,7 @@ fn agent_runtime_exhausted_sealed_pool_and_stale_revision_return_human_handoffs(
     )
     .unwrap();
 
-    // 1. Approve a policy requiring more sealed scenarios than the auto-sealed pool contains.
-    let mut user_rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
-    let policy_text = canonical_json(&json!({
-        "schema": "urn:ata-protocol:schema:policy:1",
-        "unit": "inc",
-        "revision": 1,
-        "sealed": { "batch_size": 500 }
-    }))
-    .unwrap();
-    let prop = user_rt
-        .api()
-        .propose_policy(ProposePolicyRequest {
-            unit: "inc".into(),
-            policy: policy_text,
-            reason: "require larger sealed batch".into(),
-        })
-        .unwrap();
-    user_rt
-        .api()
-        .decide(DecideRequest {
-            proposal: prop.proposal.id.clone(),
-            proposal_digest: prop.proposal.digest(),
-            approve: true,
-        })
-        .unwrap();
-    drop(user_rt);
-
-    let gate = agent
-        .agent_gate(UnitRequest { unit: "inc".into() })
-        .unwrap();
-    assert!(!gate.passed);
-    assert_eq!(gate.reasons, vec!["insufficient unspent sealed scenarios"]);
-    assert!(gate.requires_human);
-    assert_eq!(gate.next_command.as_deref(), Some("ata seal inc"));
-
-    let statuses = agent
-        .agent_status(StatusRequest {
-            unit: Some("inc".into()),
-        })
-        .unwrap();
-    assert!(statuses[0].requires_human);
-    assert_eq!(statuses[0].next_command.as_deref(), Some("ata seal inc"));
-    assert!(
-        statuses[0]
-            .reasons
-            .iter()
-            .any(|r| r == "insufficient unspent sealed scenarios")
-    );
-
-    // 2. Mutate original source to make the original revision stale.
+    // Mutate original source to make the original revision stale.
     fs::write(
         project.path().join("src/subject.py"),
         format!("{LONG_ORIGINAL_PROGRAM}\n# changed\n"),
@@ -572,7 +517,7 @@ fn agent_runtime_goes_on_with_a_waiting_policy_and_re_record() {
     let (project, _tools, _auth, config) = setup_project();
     let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config.clone()).unwrap();
 
-    // Auto-discover + record + auto-seal directly after init without prior agent_discover.
+    // Auto-discover + record directly after init without prior agent_discover.
     let rec = agent.agent_record(RecordRequest { units: None }).unwrap();
     assert_eq!(rec.recorded[0].unit, "inc");
     assert!(rec.pending.is_empty());

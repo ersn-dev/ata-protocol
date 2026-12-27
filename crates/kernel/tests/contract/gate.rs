@@ -3,6 +3,7 @@
 mod hidden;
 mod replay;
 mod sealed;
+mod sealed_batches;
 
 use crate::*;
 

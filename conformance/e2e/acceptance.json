@@ -17,7 +17,6 @@
         "inc-fixture",
         "--workspace",
         "migrated",
-        "--no-seal",
         "--json"
       ],
       "capture": {

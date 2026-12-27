@@ -9,8 +9,9 @@ use ata_types::compare::ComparisonSource;
 use ata_types::contract::{CompareSettings, Contract, Rule};
 use ata_types::json::{canonical_json, digest, parse_strict, validate_plain};
 use ata_types::policy::{DefaultsSource, GatePolicy};
-use ata_types::sealed::{RevealedBatch, SealedEntry, SealedPool};
-use ata_types::sides::DiscoveredUnit;
+use ata_types::scenario::Scenario;
+use ata_types::sealed::{RevealedBatch, SealedEntry, SealedStore};
+use ata_types::sides::{DiscoveredUnit, MadeFrom};
 use ata_types::state::{Action, Event, GateEvent, History, Proposal, Session, StoreTransaction};
 
 use crate::gate::{original_observations, validate_replay_records};
@@ -41,14 +42,17 @@ pub(super) struct Baseline {
     pub(super) eligible: Vec<String>,
     /// Scenarios of `set` and `revealed`.
     known: BTreeSet<String>,
+    /// Scenarios of `set` that its root does not hold.
+    later: BTreeSet<String>,
     /// Scenarios that gates revealed under any root.
     revealed_ids: BTreeSet<String>,
     /// Every scenario that a trusted addition to the unit recorded as new.
     added: BTreeSet<String>,
     /// Scenarios taken out by an approved removal and not added again.
     removed: BTreeSet<String>,
-    /// Whether a batch revealed under an earlier root cannot be read.
-    earlier_batch_lost: bool,
+    /// Whether a batch revealed under an earlier root cannot be read. An input that a gate
+    /// already showed could then pass for an unseen one.
+    pub(super) earlier_batch_lost: bool,
 }
 
 /// What can still be read of an active baseline that is missing or damaged in part.
@@ -105,36 +109,45 @@ impl Baseline {
         self.removed.contains(scenario_id)
     }
 
-    /// Refuse sealing while an input that a gate already showed could pass for an unseen one.
-    pub(super) fn require_sealable(&self) -> Result<(), ApiError> {
-        if self.earlier_batch_lost {
-            return Err(error(
-                ErrorCode::InvalidRequest,
-                "inputs that an earlier gate revealed cannot be read, so nothing can be sealed as unseen; restore the lost files in `.ata/objects/`",
-            ));
-        }
-        Ok(())
-    }
-
-    /// Every scenario that sealing must skip, because it was sealed before or somebody saw it.
-    pub(super) fn sealed_known_ids(&self, pool: &SealedPool) -> BTreeSet<String> {
-        [&self.known, &self.revealed_ids, &self.added, &self.removed]
-            .into_iter()
-            .flatten()
-            .chain(&pool.spent_ids)
-            .chain(pool.unspent.iter().map(|e| &e.scenario.scenario_id))
+    /// The inputs of `set` that a sealed batch of this origin is made from.
+    pub(super) fn inputs(&self, made_from: MadeFrom) -> Vec<Scenario> {
+        let added = made_from == MadeFrom::Added;
+        let scenarios = self.set.scenarios.iter();
+        scenarios
+            .filter(|scenario| self.later.contains(&scenario.scenario_id) == added)
             .cloned()
             .collect()
     }
 
-    /// Private storage key of the sealed pool. Recovery from a rolled-back log can use a
+    /// Every scenario that no new sealed input may repeat: it is stored already, or it was seen.
+    pub(super) fn sealed_known_ids(
+        &self,
+        store: &SealedStore,
+        contract: &Contract,
+    ) -> BTreeSet<String> {
+        [&self.known, &self.revealed_ids, &self.added, &self.removed]
+            .into_iter()
+            .flatten()
+            .chain(store.entries().map(|entry| &entry.scenario.scenario_id))
+            .chain(contract.scenarios.iter().map(|s| &s.scenario_id))
+            .cloned()
+            .collect()
+    }
+
+    /// Private storage key of the sealed batches. Recovery from a rolled-back log can use a
     /// sequence again, so the root's digest is part of the key.
-    fn sealed_pool_key(&self) -> String {
+    fn sealed_store_key(&self) -> String {
         let hash = digest(format!(
             "{}\0{}\0{}",
             self.set.unit, self.root, self.root_digest
         ));
-        format!("sealed-{}", &hash[7..])
+        format!("sealed-batches-{}", &hash[7..])
+    }
+
+    /// Key and content of the private store without any batch.
+    pub(super) fn emptied_store(&self) -> (String, String) {
+        let empty = SealedStore::empty(self.set.unit.clone(), self.root);
+        (self.sealed_store_key(), empty.to_canonical())
     }
 }
 
@@ -290,31 +303,46 @@ impl Context {
         Ok(set)
     }
 
-    /// The unit's private sealed pool under the baseline's root, empty if absent. A sealed
-    /// scenario that somebody added is no longer unseen, so it is left out.
-    pub(super) fn sealed_pool(&self, baseline: &Baseline) -> Result<SealedPool, ApiError> {
+    /// The unit's stored sealed batches under the baseline's root. An input that a gate revealed,
+    /// somebody added or the contract requires is no longer unseen, so it is left out.
+    pub(super) fn sealed_store(
+        &self,
+        baseline: &Baseline,
+        contract: &Contract,
+    ) -> Result<SealedStore, ApiError> {
         let unit = &baseline.set.unit;
-        let Some(text) = self.tx.get_private(baseline.sealed_pool_key())? else {
-            return Ok(SealedPool::empty(unit.clone(), baseline.root));
+        let Some(text) = self.tx.get_private(baseline.sealed_store_key())? else {
+            return Ok(SealedStore::empty(unit.clone(), baseline.root));
         };
-        let mut pool: SealedPool = text
+        let mut store: SealedStore = text
             .parse()
-            .map_err(|err| invalid(format!("invalid sealed pool: {err}")))?;
-        if pool.unit != *unit || pool.root != baseline.root {
-            return Err(invalid("sealed pool binding mismatch"));
+            .map_err(|err| invalid(format!("invalid sealed batches: {err}")))?;
+        if store.unit != *unit || store.root != baseline.root {
+            return Err(invalid("sealed batches binding mismatch"));
         }
-        pool.unspent
-            .retain(|entry| !baseline.added.contains(&entry.scenario.scenario_id));
-        Ok(pool)
+        let had_entries = store.entries().next().is_some();
+        for batch in &mut store.batches {
+            batch.entries.retain(|entry| {
+                let id = &entry.scenario.scenario_id;
+                !baseline.revealed_ids.contains(id)
+                    && !baseline.added.contains(id)
+                    && !contract.scenarios.iter().any(|s| s.scenario_id == *id)
+            });
+        }
+        // Batches that a gate ran are gone, even if one of them says that no more inputs exist.
+        if had_entries && store.entries().next().is_none() {
+            store.batches.clear();
+        }
+        Ok(store)
     }
 
-    pub(super) fn put_sealed_pool(
+    pub(super) fn put_sealed_store(
         &mut self,
         baseline: &Baseline,
-        pool: &SealedPool,
+        store: &SealedStore,
     ) -> Result<(), ApiError> {
         self.tx
-            .put_private(baseline.sealed_pool_key(), pool.to_canonical())
+            .put_private(baseline.sealed_store_key(), store.to_canonical())
     }
 
     /// The unit's active trusted baseline; the only way to trust one. The kernel checked every
@@ -344,6 +372,16 @@ impl Context {
             )));
         }
         let mut known: BTreeSet<String> = input_ids(&set).into_iter().map(str::to_owned).collect();
+        let mut later = BTreeSet::new();
+        if root.is_some() {
+            let root_ids: BTreeSet<&str> = root_ids.iter().copied().collect();
+            later.extend(
+                known
+                    .iter()
+                    .filter(|id| !root_ids.contains(id.as_str()))
+                    .cloned(),
+            );
+        }
         let mut eligible: BTreeSet<&str> = root_ids
             .into_iter()
             .filter(|id| known.contains(*id) && !active.added.contains(*id))
@@ -383,6 +421,7 @@ impl Context {
             set,
             revealed,
             known,
+            later,
             revealed_ids,
             added: active.added.clone(),
             removed: active.removed.clone(),

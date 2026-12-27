@@ -194,7 +194,7 @@ fn json_of(command: &mut Command, exit: i32) -> Value {
 #[test]
 fn a_right_program_passes_and_a_wrong_one_fails() {
     let project = Project::new();
-    let answer = project.start(&["--seal-count", "5"], 0);
+    let answer = project.start(&[], 0);
     assert_eq!(answer["created"], true);
     assert_eq!(
         answer["folders"],
@@ -237,7 +237,6 @@ fn a_built_program_need_not_exist_before_the_first_build() {
         "data/*.txt",
         "--inputs",
         "inputs.jsonl",
-        "--no-seal",
     ];
     let answer = project.ata(&start, 0);
     assert_eq!(answer["folders"]["shared"], json!(["data/rate.txt"]));
@@ -336,7 +335,7 @@ fn a_forgotten_file_or_variable_is_named_and_nothing_is_set_up() {
         "import os\ndef rate():\n    return int(os.environ['RATE_2'])\n",
     );
     let run = |more: &[&str], rate: Option<&str>, exit| {
-        let args = [&["start"], &start[..], more, &["--no-seal"]].concat();
+        let args = [&["start"], &start[..], more, &[]].concat();
         let mut command = project.command(&args);
         command
             .env_remove("RATE_2")
@@ -380,7 +379,7 @@ fn an_input_without_a_result_stops_it() {
 fn a_program_that_always_fails_is_recorded_with_a_warning() {
     let project = Project::new();
     project.write("inputs.jsonl", "{\"args\":[\"-1\"]}\n");
-    let answer = project.start(&["--no-seal"], 0);
+    let answer = project.start(&[], 0);
     let warning = answer["warnings"][0].as_str().unwrap();
     assert!(warning.contains("failed on every input"), "{warning}");
     assert!(warning.contains("negative amount"), "{warning}");
@@ -399,22 +398,22 @@ fn files_that_are_not_from_ata_stay_as_they_are() {
 
     // A start that was killed after it had written its files goes on.
     let other = Project::new();
-    other.start(&["--no-seal"], 0);
+    other.start(&[], 0);
     fs::write(
         project.path("ata/ata-tool.json"),
         other.read("ata/ata-tool.json"),
     )
     .unwrap();
     project.write("ata/notes.txt", "mine");
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     assert_eq!(project.read("ata/notes.txt"), "mine");
 }
 
 #[test]
 fn a_second_start_goes_on_and_never_changes_the_migration() {
     let project = Project::new();
-    project.start(&["--no-seal"], 0);
-    for more in [&["--no-seal"][..], &["--no-seal", "--shared", "./data"]] {
+    project.start(&[], 0);
+    for more in [&[][..], &["--shared", "./data"]] {
         let same = project.start(more, 0);
         assert_eq!(same["created"], false);
         assert_eq!(same["recording"]["recorded"], json!([]), "{same}");
@@ -459,13 +458,13 @@ fn a_second_start_goes_on_and_never_changes_the_migration() {
 #[test]
 fn a_changed_original_is_recorded_again_only_when_asked() {
     let project = Project::new();
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     project.write("data/rate.txt", "4");
     let message = project.stops(&[]);
     assert!(message.contains("src, data"), "{message}");
     assert!(message.contains("ata start --again"), "{message}");
 
-    let again = project.ata(&["start", "--again", "--part", "main", "--no-seal"], 2);
+    let again = project.ata(&["start", "--again", "--part", "main"], 2);
     let pending = &again["recording"]["pending"][0];
     assert_eq!(pending["unit"], "main", "{again}");
     assert!(
@@ -474,7 +473,7 @@ fn a_changed_original_is_recorded_again_only_when_asked() {
     );
 
     project.write("data/rate.txt", "3");
-    let restored = project.ata(&["start", "--again", "--no-seal"], 0);
+    let restored = project.ata(&["start", "--again"], 0);
     assert_eq!(restored["recording"]["unchanged"], json!(["main"]));
 
     project.write("data/rate.txt", "4");
@@ -499,7 +498,7 @@ fn a_changed_original_is_recorded_again_only_when_asked() {
         })
         .unwrap();
     drop(runtime);
-    let published = project.ata(&["start", "--again", "--no-seal"], 0);
+    let published = project.ata(&["start", "--again"], 0);
     assert_eq!(
         published["recording"]["recorded"][0]["unit"], "main",
         "{published}"
@@ -514,7 +513,7 @@ fn an_unstable_program_can_be_repaired_and_started_again() {
         "src/old.py",
         &format!("import time\n{OLD}print(time.time_ns())\n"),
     );
-    let unstable = project.start(&["--no-seal"], 2);
+    let unstable = project.start(&[], 2);
     let message = unstable["message"].as_str().unwrap();
     assert!(message.contains("the input 2 and 1 more"), "{message}");
     assert!(message.contains("fixed date or seed"), "{message}");
@@ -523,14 +522,14 @@ fn an_unstable_program_can_be_repaired_and_started_again() {
     assert_eq!(empty["next"], "ata start --inputs FILE", "{empty}");
 
     project.write("src/old.py", OLD);
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     project.ata(&["compare", "main"], 0);
 }
 
 #[test]
 fn options_and_marks_are_kept_for_ata_diff() {
     let project = Project::new();
-    let options = ["--ignore-file", "./log", "--ignore-stderr", "--no-seal"];
+    let options = ["--ignore-file", "./log", "--ignore-stderr"];
     project.start(&options, 0);
     let kept = || parse_strict(&project.read(".ata/work/diff.json")).unwrap();
     let first = kept();
@@ -564,18 +563,18 @@ fn options_and_marks_are_kept_for_ata_diff() {
 fn the_line_in_agents_md_is_added_once() {
     let project = Project::new();
     project.write("AGENTS.md", "# Rules\nBe kind.");
-    let answer = project.start(&["--no-seal"], 0);
+    let answer = project.start(&[], 0);
     assert_eq!(answer["agents_line"], "added");
     assert_eq!(
         project.read("AGENTS.md"),
         format!("# Rules\nBe kind.\n{LINE}\n")
     );
-    let again = project.start(&["--no-seal"], 0);
+    let again = project.start(&[], 0);
     assert_eq!(again["agents_line"], "present");
     assert_eq!(project.read("AGENTS.md").matches(LINE).count(), 1);
 
     let project = Project::new();
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     assert_eq!(project.read("AGENTS.md"), format!("{LINE}\n"));
 }
 
@@ -588,7 +587,7 @@ fn links_are_followed_only_inside_the_project() {
     project.write("docs/rules.md", "Be kind.\n");
     symlink("docs/rules.md", project.path("AGENTS.md")).unwrap();
     for _ in 0..2 {
-        project.start(&["--no-seal"], 0);
+        project.start(&[], 0);
         assert_eq!(project.read("docs/rules.md"), format!("Be kind.\n{LINE}\n"));
     }
     assert!(project.path("AGENTS.md").is_symlink());
@@ -598,7 +597,7 @@ fn links_are_followed_only_inside_the_project() {
     fs::write(&rules, "Be kind.\n").unwrap();
     let project = Project::new();
     symlink(&rules, project.path("AGENTS.md")).unwrap();
-    let answer = project.start(&["--no-seal"], 0);
+    let answer = project.start(&[], 0);
     assert!(answer["agents_line"]["not_written"].is_string(), "{answer}");
     assert_eq!(fs::read_to_string(&rules).unwrap(), "Be kind.\n");
 
@@ -627,14 +626,7 @@ fn a_manifest_that_exists_is_started_as_it_is() {
         let mut command = project.command(args);
         json_of(command.env("ATA_TOOL_PATH", &tools).arg("--json"), exit)
     };
-    let start = [
-        "start",
-        "--tool",
-        "inc-fixture",
-        "--workspace",
-        "migrated",
-        "--no-seal",
-    ];
+    let start = ["start", "--tool", "inc-fixture", "--workspace", "migrated"];
     let refused = ata(&[&start[..], &["--inputs", "inputs.jsonl"]].concat(), 2);
     assert!(
         refused["message"]
@@ -653,7 +645,7 @@ fn a_manifest_that_exists_is_started_as_it_is() {
     assert_eq!(answer["folders"], Value::Null);
     assert!(!project.path("ata").exists());
     ata(&start, 0);
-    let other = ata(&[&START[..], &["--no-seal"]].concat(), 2);
+    let other = ata(&[&START[..], &[]].concat(), 2);
     assert!(
         other["message"]
             .as_str()
@@ -667,7 +659,7 @@ fn a_manifest_that_exists_is_started_as_it_is() {
 fn the_answer_for_a_person_shows_the_way_on() {
     let project = Project::new();
     let output = project
-        .command(&[&START[..], &["--no-seal", "--ignore-stderr"]].concat())
+        .command(&[&START[..], &["--ignore-stderr"]].concat())
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -694,7 +686,7 @@ fn undecided_ignore_file_lets_first_start_record_and_gate_passes_after_approval(
     project.write("src/old.py", &changing(OLD));
     project.write("port/new.py", &changing(RIGHT));
 
-    let answer = project.start(&["--ignore-file", "changing.log", "--no-seal"], 0);
+    let answer = project.start(&["--ignore-file", "changing.log"], 0);
     assert_eq!(
         answer["recording"]["recorded"][0]["unit"], "main",
         "{answer}"
@@ -740,7 +732,6 @@ fn combined_diff_options_open_one_proposal_and_repeat_start_does_not_duplicate()
         "run.log",
         "--read-with",
         "data.json=python3 -m json.tool {}",
-        "--no-seal",
     ];
     let first = project.start(&options, 0);
     let proposals = first["proposals"].as_array().unwrap();
@@ -778,7 +769,7 @@ fn combined_diff_options_open_one_proposal_and_repeat_start_does_not_duplicate()
 #[test]
 fn repeated_start_with_only_diff_options_saves_and_opens_proposal() {
     let project = Project::new();
-    let first = project.start(&["--no-seal"], 0);
+    let first = project.start(&[], 0);
     assert_eq!(first["proposals"], json!([]), "{first}");
 
     let second = project.ata(
@@ -800,7 +791,7 @@ fn repeated_start_with_only_diff_options_saves_and_opens_proposal() {
 #[test]
 fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gate() {
     let project = Project::new();
-    project.start(&["--ignore-file", "debug.log", "--no-seal"], 0);
+    project.start(&["--ignore-file", "debug.log"], 0);
     // Approve the --ignore-file proposal so gate passes cleanly.
     project.decide("p-1", true);
     let gate1 = project.ata(&["gate"], 0);
@@ -829,7 +820,6 @@ fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gat
             "python3 build.py",
             "--shared",
             "data",
-            "--no-seal",
         ],
         0,
     );
@@ -867,7 +857,7 @@ fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gat
 
     // `ata diff` uses the new command and build immediately.
     let diff = project.ata(&["diff", "--extra", "0"], 0);
-    assert_eq!(diff["same"], 3, "{diff}");
+    assert_eq!(diff["same"], 3 + 30, "{diff}"); // the gate revealed 30
 
     // Next gate passes and reports replacement_count: 1 in JSON and human output.
     let gate2 = project.ata(&["gate"], 0);
@@ -900,7 +890,6 @@ fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gat
             "python3 build.py",
             "--shared",
             "data",
-            "--no-seal",
         ],
         0,
     );
@@ -916,7 +905,7 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
     let project = Project::new();
     project.write("extra/bonus.txt", "1");
     project.write("more/extra.txt", "2");
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
 
     // Adding a shared folder changes original_revision and stages a re-record proposal.
     let changed1 = project.ata(
@@ -931,7 +920,6 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
             "data",
             "--shared",
             "extra",
-            "--no-seal",
         ],
         2,
     );
@@ -949,7 +937,7 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
 
     // Approve and publish with `ata start --again`.
     project.decide(&p1, true);
-    let published1 = project.ata(&["start", "--again", "--no-seal"], 0);
+    let published1 = project.ata(&["start", "--again"], 0);
     assert_eq!(published1["setup_changed"], false, "{published1}");
     assert_eq!(published1["setup_changes"], 1, "{published1}");
     assert_eq!(published1["recording"]["recorded"][0]["unit"], "main");
@@ -972,7 +960,6 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
             "extra",
             "--shared",
             "more",
-            "--no-seal",
         ],
         2,
     );
@@ -983,7 +970,7 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
         .unwrap()
         .to_owned();
     project.decide(&p2, true);
-    project.ata(&["start", "--again", "--no-seal"], 0);
+    project.ata(&["start", "--again"], 0);
 
     let gate2 = project.ata(&["gate"], 0);
     assert_eq!(gate2["units"][0]["event"]["passed"], true, "{gate2}");
@@ -1017,7 +1004,6 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
             "MY_FLAG",
             "--timeout-seconds",
             "15",
-            "--no-seal",
         ])
         .env("MY_FLAG", "on")
         .output()
@@ -1034,7 +1020,7 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
     project.decide("p-3", true);
     let published3 = json_of(
         project
-            .command(&["start", "--again", "--no-seal"])
+            .command(&["start", "--again"])
             .env("MY_FLAG", "on")
             .arg("--json"),
         0,
@@ -1057,7 +1043,7 @@ fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
     let project = Project::new();
     project.write("other_old/old.py", OLD);
     project.write("other_new/new.py", RIGHT);
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
 
     let manifest_before = project.read("ata/ata-tool.json");
     let diff_before = project.read(".ata/work/diff.json");
@@ -1150,14 +1136,8 @@ fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
     tool_project.write("src/subject.py", INC_PROGRAM);
     let tools = tool_project.config.path().join("tools");
     install_test_tool(tools.join("inc-fixture"), &[-1, 1], &["result"]);
-    let mut init_cmd = tool_project.command(&[
-        "start",
-        "--tool",
-        "inc-fixture",
-        "--workspace",
-        "migrated",
-        "--no-seal",
-    ]);
+    let mut init_cmd =
+        tool_project.command(&["start", "--tool", "inc-fixture", "--workspace", "migrated"]);
     json_of(init_cmd.env("ATA_TOOL_PATH", &tools).arg("--json"), 0);
 
     let mut refused_cmd = tool_project.command(&[
@@ -1185,7 +1165,6 @@ fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
             "mine/ata-tool.json",
             "--workspace",
             "port",
-            "--no-seal",
         ],
         2,
     );
@@ -1220,7 +1199,7 @@ fn ignore_file_and_diff_proposals_follow_auto_mode_and_wait_after_rejection() {
     );
     project.write("src/old.py", &changing_old);
     project.write("port/new.py", &changing_new);
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     project.set_mode(DecisionMode::Auto);
 
     let auto_start = project.ata(
@@ -1297,7 +1276,7 @@ fn ignore_file_and_diff_proposals_follow_auto_mode_and_wait_after_rejection() {
     let blocked = Project::new();
     blocked.write("src/old.py", &changing_old);
     blocked.write("port/new.py", &changing_new);
-    blocked.start(&["--ignore-stderr", "--no-seal"], 0);
+    blocked.start(&["--ignore-stderr"], 0);
     blocked.decide("p-1", false);
     blocked.set_mode(DecisionMode::Auto);
 
@@ -1353,15 +1332,12 @@ fn ignore_file_and_diff_proposals_follow_auto_mode_and_wait_after_rejection() {
 #[test]
 fn start_again_under_skip_mode_records_immediately_and_waits_after_rejection() {
     let project = Project::new();
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     project.set_mode(DecisionMode::Skip);
 
     // Original changes: under `skip`, `ata start --again` accepts and publishes in one call.
     project.write("data/rate.txt", "4");
-    let skip_human = project
-        .command(&["start", "--again", "--no-seal"])
-        .output()
-        .unwrap();
+    let skip_human = project.command(&["start", "--again"]).output().unwrap();
     assert!(
         skip_human.status.success(),
         "{}",
@@ -1376,7 +1352,7 @@ fn start_again_under_skip_mode_records_immediately_and_waits_after_rejection() {
 
     // A second change in JSON mode exposes `proposal` on the recorded entry and empty `pending`.
     project.write("data/rate.txt", "5");
-    let skip_json = project.ata(&["start", "--again", "--no-seal"], 0);
+    let skip_json = project.ata(&["start", "--again"], 0);
     assert_eq!(skip_json["recording"]["pending"], json!([]), "{skip_json}");
     assert_eq!(
         skip_json["recording"]["recorded"][0]["proposal"], "p-2",
@@ -1390,7 +1366,7 @@ fn start_again_under_skip_mode_records_immediately_and_waits_after_rejection() {
     project.set_mode(DecisionMode::Skip);
 
     project.write("data/rate.txt", "6");
-    let pending_json = project.ata(&["start", "--again", "--no-seal"], 2);
+    let pending_json = project.ata(&["start", "--again"], 2);
     assert_eq!(
         pending_json["recording"]["pending"][0]["proposal"], "p-4",
         "{pending_json}"
@@ -1399,10 +1375,7 @@ fn start_again_under_skip_mode_records_immediately_and_waits_after_rejection() {
         pending_json["recording"]["pending"][0]["rejected_before"], "p-3",
         "{pending_json}"
     );
-    let pending_human = project
-        .command(&["start", "--again", "--no-seal"])
-        .output()
-        .unwrap();
+    let pending_human = project.command(&["start", "--again"]).output().unwrap();
     assert_eq!(pending_human.status.code(), Some(2));
     let shown_pending = String::from_utf8(pending_human.stdout).unwrap();
     assert!(
@@ -1418,7 +1391,7 @@ fn start_again_under_skip_mode_records_immediately_and_waits_after_rejection() {
 #[test]
 fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
     let model = Project::new();
-    model.start(&["--no-seal"], 0);
+    model.start(&[], 0);
     let base_manifest: Value = parse_strict(&model.read("ata/ata-tool.json")).unwrap();
     let failing_checker = "import json, sys\nsys.stdin.read()\nprint(json.dumps({'ok': {'claim': 'must pass', 'status': 'fail'}}))\n";
 
@@ -1463,7 +1436,6 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
             "ata/ata-tool.json",
             "--workspace",
             "port",
-            "--no-seal",
         ])
         .output()
         .unwrap();
@@ -1490,7 +1462,6 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
             "python3 port/new.py",
             "--shared",
             "data",
-            "--no-seal",
         ],
         2,
     );
@@ -1513,7 +1484,7 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
 
     // (b) A generated migration later hardened by the user via `ata snapshot` refuses `--again`.
     let hardened = Project::new();
-    hardened.start(&["--no-seal"], 0);
+    hardened.start(&[], 0);
     hardened.write("ata/checker.py", failing_checker);
     hardened.write("ata/ata-tool.json", &custom_manifest_text);
     hardened.ata(&["snapshot"], 0);
@@ -1528,7 +1499,6 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
             "python3 port/new.py -u",
             "--shared",
             "data",
-            "--no-seal",
         ],
         2,
     );
@@ -1559,7 +1529,6 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
             "ata/ata-tool.json",
             "--workspace",
             "port",
-            "--no-seal",
         ],
         0,
     );
@@ -1573,7 +1542,6 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
             "python3 port/new.py -u",
             "--shared",
             "data",
-            "--no-seal",
         ],
         2,
     );
@@ -1594,7 +1562,7 @@ fn start_again_with_nondeterministic_old_leaves_manifest_and_snapshot_untouched(
         "src/nondet.py",
         "import sys, time\nprint(time.time_ns(), sys.argv[1:])\n",
     );
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     let gate = project.ata(&["gate"], 0);
     assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
     assert_eq!(project.status(), "verified");
@@ -1612,7 +1580,6 @@ fn start_again_with_nondeterministic_old_leaves_manifest_and_snapshot_untouched(
             "python3 port/new.py",
             "--shared",
             "data",
-            "--no-seal",
         ],
         2,
     );
@@ -1720,7 +1687,6 @@ fn non_generated_manifest_options_use_actual_points_and_skip_absent_components()
             "--workspace",
             "port",
             "--ignore-stderr",
-            "--no-seal",
         ],
         0,
     );
@@ -1748,7 +1714,6 @@ fn non_generated_manifest_options_use_actual_points_and_skip_absent_components()
             "port",
             "--ignore-file",
             "foo.log",
-            "--no-seal",
         ],
         0,
     );
@@ -1766,7 +1731,7 @@ fn workspace_without_tool_or_manifest_is_refused() {
         "{before_init}"
     );
 
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     let after_init = project.ata(&["start", "--workspace", "other_dir"], 2);
     let message = after_init["message"].as_str().unwrap();
     assert!(

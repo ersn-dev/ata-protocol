@@ -9,7 +9,7 @@ use std::{
 };
 
 use ata_runtime::{Runtime, RuntimeConfig};
-use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
+use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool, turn_sealed_inputs_off};
 use ata_types::{
     api::{DecideRequest, ProposalRequest, SetModeRequest},
     decisions::DecisionMode,
@@ -33,6 +33,7 @@ impl Fixture {
         let project = fake_project(original);
         let config = tempfile::tempdir().unwrap();
         let tool_dir = install_test_tool(config.path().join("inc-fixture"), inputs, &["result"]);
+        turn_sealed_inputs_off(&tool_dir);
         Self {
             project,
             config,
@@ -42,14 +43,7 @@ impl Fixture {
 
     fn new(original: &str, inputs: &[i64], start_flags: &[&str]) -> Self {
         let fixture = Self::unstarted(original, inputs);
-        let mut args = vec![
-            "start",
-            "--tool",
-            "inc-fixture",
-            "--workspace",
-            "migrated",
-            "--no-seal",
-        ];
+        let mut args = vec!["start", "--tool", "inc-fixture", "--workspace", "migrated"];
         args.extend(start_flags);
         fixture.json(&args, 0);
         fixture
@@ -82,7 +76,7 @@ impl Fixture {
     }
 
     fn record_again(&self, exit: i32) -> Value {
-        self.json(&["start", "--again", "--no-seal"], exit)
+        self.json(&["start", "--again"], exit)
     }
 
     fn add(&self, inputs: &[i64], exit: i32) -> Value {
@@ -143,6 +137,7 @@ impl Fixture {
                 key_dir: None,
                 authority_dir: Some(self.config.path().join("authority")),
                 separate: false,
+                check_budget: std::time::Duration::ZERO,
             },
         )
         .unwrap()
@@ -227,14 +222,7 @@ fn an_input_that_failed_a_gate_keeps_failing_after_more_are_added() {
 fn a_unit_without_inputs_gets_its_first_baseline_from_add_inputs() {
     let fixture = Fixture::unstarted(INC_PROGRAM, &[]);
     let output = fixture.run(
-        &[
-            "start",
-            "--tool",
-            "inc-fixture",
-            "--workspace",
-            "migrated",
-            "--no-seal",
-        ],
+        &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
         2,
     );
     let text = String::from_utf8(output.stdout).unwrap();

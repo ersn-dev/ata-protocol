@@ -42,13 +42,14 @@ pub struct ToolCopyScanDefaults {
     pub ignore: Option<Vec<String>>,
 }
 
-/// Sealed scenario draw defaults declared in a tool manifest.
+/// Defaults for sealed scenarios declared in a tool manifest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ToolSealedDefaults {
-    /// Default sealed batch size in `default` mode (`0` disables Phase 2).
+    /// The least sealed scenarios per batch. It counts only above the built-in minimum, except
+    /// `0`, which turns Phase 2 off in `default` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_size: Option<u64>,
-    /// Sealed batch size target in `--strict` mode.
+    /// The least sealed scenarios per batch in `--strict` mode, when above the doubled minimum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strict_batch_size: Option<u64>,
 }
@@ -263,10 +264,11 @@ pub struct CheckPolicy {
     pub bound: Vec<String>,
 }
 
-/// Sealed scenario draw policy (ADR-030 / issue #74).
+/// Approved minimum of sealed scenarios (ADR-030).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SealedPolicy {
-    /// Number of unspent sealed scenarios drawn per gate (`0` disables Phase 2).
+    /// The least sealed scenarios per batch; `--strict` doubles it. `0` turns Phase 2 off in
+    /// every mode.
     pub batch_size: u64,
 }
 

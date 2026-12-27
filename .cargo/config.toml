@@ -1,2 +1,6 @@
 [alias]
 lint = "clippy --workspace --all-targets --locked -- -D warnings"
+
+# Tests make only the needed sealed inputs. Release builds of `ata` ignore this.
+[env]
+ATA_TEST_SEALED_BUDGET_MS = "0"

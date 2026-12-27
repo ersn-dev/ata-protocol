@@ -137,13 +137,7 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
     }
 
     // Subcommand-specific Advanced headings.
-    for (subcmd, expected_flags) in [
-        (
-            "start",
-            &["--no-snapshot", "--seal-count", "--no-seal", "--authority"][..],
-        ),
-        ("seal", &["--authority"][..]),
-    ] {
+    for (subcmd, expected_flags) in [("start", &["--no-snapshot", "--authority"][..])] {
         let sub = Command::new(ata_testkit::ata_bin())
             .args([subcmd, "--help"])
             .output()
@@ -218,6 +212,7 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
                 key_dir: None,
                 authority_dir: Some(empty_auth.path().to_path_buf()),
                 separate: false,
+                check_budget: std::time::Duration::ZERO,
             },
         )
         .unwrap();
@@ -240,14 +235,7 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
         project.path(),
         tools.path(),
         auth.path(),
-        &[
-            "start",
-            "--tool",
-            "inc-fixture",
-            "--workspace",
-            "migrated",
-            "--no-seal",
-        ],
+        &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
         0,
     );
     let start_text = String::from_utf8(start_out.stdout).unwrap();
@@ -266,7 +254,7 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
         project.path(),
         tools.path(),
         auth.path(),
-        &["start", "--again", "--no-seal"],
+        &["start", "--again"],
         0,
     );
     let rerecord_text = String::from_utf8(rerecord_out.stdout).unwrap();
@@ -286,7 +274,7 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
         project.path(),
         tools.path(),
         auth.path(),
-        &["start", "--again", "--no-seal"],
+        &["start", "--again"],
         2,
     );
     let changed_text = String::from_utf8(changed_out.stdout).unwrap();
@@ -303,14 +291,14 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
         project.path(),
         tools.path(),
         auth.path(),
-        &["start", "--again", "--no-seal"],
+        &["start", "--again"],
         2,
     );
     assert_eq!(rerecord_json["recording"]["pending"][0]["unit"], "inc");
 }
 
 #[test]
-fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce_seal() {
+fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce() {
     let project = TempDir::new().unwrap();
     let auth = TempDir::new().unwrap();
 
@@ -430,7 +418,6 @@ fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce_seal() 
             "py-out",
             "--workspace",
             "migrated",
-            "--no-seal",
         ],
         0,
     );
@@ -472,16 +459,6 @@ fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce_seal() 
         0,
     );
     assert_eq!(repro_all["units"].as_array().unwrap().len(), 2);
-
-    // `seal` with omitted units -> seals u1 and u2.
-    let seal_all = run_json(
-        project.path(),
-        project.path(),
-        auth.path(),
-        &["seal", "--count", "2"],
-        0,
-    );
-    assert_eq!(seal_all["units"].as_array().unwrap().len(), 2);
 
     // `gate` with omitted units -> gates u1 and u2, exits 0, prints `Next: ata confidence`.
     let gate_human = run_human(project.path(), project.path(), auth.path(), &["gate"], 0);

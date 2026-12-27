@@ -1,14 +1,15 @@
 //! Sides as the kernel sees them. The host implements these interfaces; the kernel
 //! exchanges only scenarios and point-keyed observations with it, never execution instructions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use crate::contract::{CompareSettings, Rule};
+use crate::contract::{CompareSettings, Contract, Rule};
 use crate::policy::{ToolCheckerSpec, ToolPolicyDefaults};
 use crate::scenario::{ExecutionReply, Scenario};
+use crate::sealed::SealedEntry;
 
 /// A side failed (build error, crash, malformed reply, timeout), as opposed to the program
 /// under test raising, which is an observed `result.error`.
@@ -225,6 +226,56 @@ pub trait OriginalSide {
     ) -> Result<BTreeMap<String, PrerequisiteResult>, SideError> {
         Ok(BTreeMap::new())
     }
+}
+
+/// Which inputs of a unit a batch of sealed inputs was made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MadeFrom {
+    /// The inputs the unit started with.
+    Start,
+    /// Inputs that were added later.
+    Added,
+}
+
+/// What the kernel asks for when it needs a batch of sealed inputs.
+#[derive(Debug, Clone)]
+pub struct MakeBatch {
+    /// The opaque unit id.
+    pub unit: String,
+    /// The unit's source name.
+    pub source: String,
+    /// The original revision of the active baseline; the original must still have it.
+    pub revision: String,
+    /// The inputs to vary.
+    pub inputs: Vec<Scenario>,
+    /// Scenario ids that must not be made again.
+    pub known_ids: BTreeSet<String>,
+    /// The contract in force. Its `excluded` rules, and nothing else in it, relax the comparison
+    /// of the two runs.
+    pub contract: Contract,
+    /// How many inputs the check needs at least.
+    pub minimum: u64,
+}
+
+/// Inputs made for a [`MakeBatch`], each with what the original answered.
+#[derive(Debug, Clone, Default)]
+pub struct MadeBatch {
+    /// Inputs whose two runs on the original were complete and equal.
+    pub entries: Vec<SealedEntry>,
+    /// Dropped because the original failed on them or answered incompletely.
+    pub failed: u64,
+    /// Dropped because the two runs disagreed.
+    pub changing: u64,
+    /// Whether no more different inputs can be made. When fewer than the minimum were kept and
+    /// this is `false`, the time or the number of attempts ran out.
+    pub exhausted: bool,
+}
+
+/// Makes sealed inputs. The kernel stores them before the target sees any.
+pub trait SealedInputs {
+    /// Vary the given inputs and run each new one twice on the original.
+    fn make(&mut self, request: MakeBatch) -> Result<MadeBatch, SideError>;
 }
 
 /// The target side bound to a project and a target workspace.

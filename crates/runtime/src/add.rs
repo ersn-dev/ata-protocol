@@ -130,11 +130,6 @@ pub fn add(
         saved.write(&store)?;
         notes.extend(is_rebuilt.then(|| NOT_SAVED.to_owned()));
     }
-    if is_first {
-        notes.push(format!(
-            "{part} has no secret inputs for the final check yet; to make some: ata seal {part}"
-        ));
-    }
     Ok(AddReport {
         inputs: added.pop(),
         repeated: inputs.repeated,

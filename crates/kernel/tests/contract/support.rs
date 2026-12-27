@@ -2,7 +2,7 @@
 //! original, or the hidden and sealed parts.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use ata_kernel::Kernel;
@@ -16,7 +16,8 @@ use ata_types::scenario::{
 };
 use ata_types::sealed::{BaselineKind, SealedEntry};
 use ata_types::sides::{
-    DiscoveredUnit, OriginalSide, PrerequisiteResult, SideError, SideIdentity, TargetSide,
+    DiscoveredUnit, MadeBatch, MakeBatch, OriginalSide, PrerequisiteResult, SealedInputs,
+    SideError, SideIdentity, TargetSide,
 };
 use ata_types::state::*;
 
@@ -137,7 +138,30 @@ impl OriginalSide for Original {
     }
 }
 
+/// The scripted maker of sealed inputs, shared by every kernel of one harness.
+#[derive(Default)]
+pub(crate) struct Maker {
+    /// What the next requests are answered with; once empty, nothing can be varied.
+    pub(crate) answers: VecDeque<MadeBatch>,
+    pub(crate) asked: Vec<MakeBatch>,
+}
+
+struct FakeMaker(Rc<RefCell<Maker>>);
+
+impl SealedInputs for FakeMaker {
+    fn make(&mut self, request: MakeBatch) -> Result<MadeBatch, SideError> {
+        let mut maker = self.0.borrow_mut();
+        maker.asked.push(request);
+        Ok(maker.answers.pop_front().unwrap_or_else(|| MadeBatch {
+            exhausted: true,
+            ..MadeBatch::default()
+        }))
+    }
+}
+
 struct Target {
+    /// The target panics when it is asked to run one of these.
+    dies_on: Rc<RefCell<BTreeSet<String>>>,
     revision: Rc<RefCell<String>>,
     checkers: Rc<RefCell<Vec<ToolCheckerSpec>>>,
     default_policy: Rc<RefCell<Option<ToolPolicyDefaults>>>,
@@ -190,6 +214,10 @@ impl TargetSide for Target {
         scenarios: Vec<Scenario>,
     ) -> Result<ExecutionReply, SideError> {
         self.runs.borrow_mut().push(ids(&scenarios));
+        let dies = scenarios
+            .iter()
+            .any(|s| self.dies_on.borrow().contains(&s.scenario_id));
+        assert!(!dies, "the fake target dies");
         Ok(results(&self.outputs, &scenarios))
     }
 }
@@ -260,6 +288,9 @@ pub(crate) struct Calc {
     pub(crate) units: Rc<RefCell<Vec<String>>>,
     pub(crate) original_runs: Runs,
     pub(crate) target_runs: Runs,
+    pub(crate) maker: Rc<RefCell<Maker>>,
+    /// Scenario ids on which the target run dies.
+    pub(crate) dies_on: Rc<RefCell<BTreeSet<String>>>,
 }
 
 impl Calc {
@@ -282,6 +313,8 @@ impl Calc {
             units: Rc::new(RefCell::new(vec![UNIT.into()])),
             original_runs: Runs::default(),
             target_runs: Runs::default(),
+            maker: Rc::default(),
+            dies_on: Rc::default(),
         };
         for &n in inputs {
             harness.returns(n, n * 10);
@@ -327,7 +360,7 @@ impl Calc {
     }
 
     pub(crate) fn kernel(&self) -> Kernel {
-        Kernel::new(
+        let kernel = Kernel::new(
             Box::new(Original {
                 revision: Rc::clone(&self.orig_rev),
                 pool: Rc::clone(&self.pool),
@@ -340,6 +373,7 @@ impl Calc {
                 runs: Rc::clone(&self.original_runs),
             }),
             Box::new(Target {
+                dies_on: Rc::clone(&self.dies_on),
                 revision: Rc::clone(&self.target_rev),
                 checkers: Rc::clone(&self.checkers),
                 default_policy: Rc::clone(&self.default_policy),
@@ -350,7 +384,8 @@ impl Calc {
             Box::new(BuiltinComparator),
             Box::new(self.store.clone()),
             Box::new(|| AT.to_owned()),
-        )
+        );
+        kernel.with_sealed_inputs(Box::new(FakeMaker(Rc::clone(&self.maker))))
     }
 
     pub(crate) fn agent_kernel(&self) -> Kernel {
@@ -405,13 +440,29 @@ impl Calc {
             .map(drop)
     }
 
-    pub(crate) fn seal(&self, entries: Vec<SealedEntry>) -> SealResponse {
-        self.kernel()
-            .seal(SealRequest {
-                unit: UNIT.into(),
-                entries,
-            })
-            .unwrap()
+    /// Answer the next request for sealed inputs.
+    pub(crate) fn answer(&self, batch: MadeBatch) {
+        self.maker.borrow_mut().answers.push_back(batch);
+    }
+
+    /// Answer the next request with all the different inputs there are.
+    pub(crate) fn queue(&self, entries: Vec<SealedEntry>) {
+        self.answer(MadeBatch {
+            entries,
+            exhausted: true,
+            ..MadeBatch::default()
+        });
+    }
+
+    /// Store a batch before any gate, as `reproduce` does.
+    pub(crate) fn stored(&self, entries: Vec<SealedEntry>) {
+        self.queue(entries);
+        self.kernel().reproduce(UNIT.into(), None, None).unwrap();
+    }
+
+    /// Every request for sealed inputs so far.
+    pub(crate) fn asked(&self) -> Vec<MakeBatch> {
+        self.maker.borrow().asked.clone()
     }
 
     /// Approve a policy with these members beside schema, unit and revision.

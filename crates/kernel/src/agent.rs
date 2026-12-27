@@ -15,6 +15,7 @@ use ata_types::scenario::is_name;
 use ata_types::sides::DiscoveredUnit;
 
 use crate::context::Context;
+use crate::gate::ALL_TRIED;
 use crate::reproduce::AgentHidden;
 use crate::{Kernel, error, unauthenticated_history};
 
@@ -325,6 +326,11 @@ fn classify_agent_reasons(
     (reasons, requires_human, next_command)
 }
 
+/// One reason of a gate report as an agent may read it.
+pub(crate) fn agent_reason(unit: &str, raw: &str) -> String {
+    classify_one_reason(unit, raw).0
+}
+
 fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) {
     // 1. Unauthenticated history / recovery needed.
     if raw.starts_with("unauthenticated history:") {
@@ -360,12 +366,28 @@ fn classify_one_reason(unit: &str, raw: &str) -> (String, bool, Option<String>) 
         return (ORIGINAL_CHANGED.to_owned(), false, None);
     }
 
-    // 4. Exhausted sealed pool.
-    if matches!(
-        raw,
-        "insufficient unspent sealed scenarios" | "no unspent sealed scenarios"
-    ) {
-        return (raw.to_owned(), true, Some(format!("ata seal {unit}")));
+    // 4. Too few sealed inputs, or none (never the counts, which could help to guess them).
+    let sealed = raw
+        .strip_prefix("gate policy requires sealed inputs, but ")
+        .unwrap_or(raw);
+    if sealed.starts_with("too few sealed inputs could be made") {
+        return (
+            "too few sealed inputs could be made from the recorded ones; add inputs that the original answers in the same way every time".into(),
+            false,
+            None,
+        );
+    }
+    if sealed.starts_with("too few sealed inputs are stored")
+        || sealed.starts_with("no sealed input is stored")
+        || sealed.starts_with("no recorded input")
+        || sealed == ALL_TRIED
+    {
+        let reproduce = raw.contains("`ata reproduce`");
+        return (
+            raw.to_owned(),
+            reproduce,
+            reproduce.then(|| format!("ata reproduce {unit}")),
+        );
     }
 
     // 5. Copy-scan failure (never leak raw paths or snippets).

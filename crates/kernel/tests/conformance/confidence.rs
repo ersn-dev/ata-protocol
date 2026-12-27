@@ -2,7 +2,7 @@
 //! (Issue #80 Part 2, verification spec §6.5 and §6.6).
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use ata_kernel::Kernel;
@@ -22,8 +22,8 @@ use ata_types::policy::POLICY_SCHEMA;
 use ata_types::scenario::{ExecutionReply, PointObservation, Scenario};
 use ata_types::sealed::{BaselineKind, SealedEntry};
 use ata_types::sides::{
-    CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, EvidenceStatus, OriginalSide,
-    SideError, SideIdentity, TargetSide,
+    CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, EvidenceStatus, MadeBatch,
+    MakeBatch, OriginalSide, SealedInputs, SideError, SideIdentity, TargetSide,
 };
 use ata_types::state::*;
 
@@ -795,12 +795,32 @@ impl TargetSide for FakeTarget {
     }
 }
 
+/// Scripted maker of sealed inputs: each request takes the next queued batch, and nothing can be
+/// varied once the queue is empty.
+#[derive(Clone, Default)]
+struct Maker {
+    answers: Rc<RefCell<VecDeque<Vec<SealedEntry>>>>,
+    minimums: Rc<RefCell<Vec<u64>>>,
+}
+
+impl SealedInputs for Maker {
+    fn make(&mut self, request: MakeBatch) -> Result<MadeBatch, SideError> {
+        self.minimums.borrow_mut().push(request.minimum);
+        Ok(MadeBatch {
+            entries: self.answers.borrow_mut().pop_front().unwrap_or_default(),
+            exhausted: true,
+            ..MadeBatch::default()
+        })
+    }
+}
+
 fn setup_kernel(
     store: MemoryStore,
     orig_rev: Rc<RefCell<String>>,
     target_rev: Rc<RefCell<String>>,
     target: FakeTarget,
-) -> (Kernel, Vec<Scenario>) {
+) -> (Kernel, Vec<Scenario>, Maker) {
+    let maker = Maker::default();
     let s1 = make_scenario("base-1", 1);
     let s2 = make_scenario("base-2", 2);
     let s3 = make_scenario("base-3", 3);
@@ -814,7 +834,8 @@ fn setup_kernel(
         Box::new(BuiltinComparator),
         Box::new(store),
         Box::new(|| AT.to_owned()),
-    );
+    )
+    .with_sealed_inputs(Box::new(maker.clone()));
     let snapshot_doc = ToolSnapshot {
         schema: TOOL_SNAPSHOT_SCHEMA.into(),
         manifest: ata_types::json::digest("{}"),
@@ -839,23 +860,25 @@ fn setup_kernel(
     kernel.discover().unwrap();
     kernel.record(RecordRequest { units: None }).unwrap();
     let _ = target_rev;
-    (kernel, vec![s1, s2, s3])
+    (kernel, vec![s1, s2, s3], maker)
 }
 
-fn seal_one(kernel: &mut Kernel, tag: &str, x: i64) -> Scenario {
-    let s = make_scenario(tag, x);
-    let obs = make_obs(&s, x * 2);
-    kernel
-        .seal(SealRequest {
-            unit: UNIT.into(),
-            entries: vec![SealedEntry {
-                scenario: s.clone(),
-                observations: vec![obs],
+/// Queue one batch per tag and input.
+fn queue_batch(maker: &Maker, inputs: &[(&str, i64)]) -> Vec<Scenario> {
+    let entries: Vec<SealedEntry> = inputs
+        .iter()
+        .map(|&(tag, x)| {
+            let scenario = make_scenario(tag, x);
+            SealedEntry {
+                observations: vec![make_obs(&scenario, x * 2)],
+                scenario,
                 baseline_kind: BaselineKind::Reproduced,
-            }],
+            }
         })
-        .unwrap();
-    s
+        .collect();
+    let scenarios = entries.iter().map(|e| e.scenario.clone()).collect();
+    maker.answers.borrow_mut().push_back(entries);
+    scenarios
 }
 
 #[test]
@@ -863,7 +886,7 @@ fn confidence_no_gate_and_unknown_unit() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
-    let (mut kernel, _) = setup_kernel(
+    let (mut kernel, _, _) = setup_kernel(
         store,
         orig_rev,
         target_rev.clone(),
@@ -896,13 +919,13 @@ fn confidence_medium_temp_dir_and_staleness() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
-    let (mut kernel, _) = setup_kernel(
+    let (mut kernel, _, maker) = setup_kernel(
         store,
         orig_rev,
         target_rev.clone(),
         FakeTarget::new(target_rev.clone()),
     );
-    seal_one(&mut kernel, "sealed-1", 10);
+    queue_batch(&maker, &[("sealed-1", 10)]);
 
     let gate = kernel
         .gate_with_options(
@@ -947,7 +970,6 @@ fn confidence_medium_temp_dir_and_staleness() {
     assert!(comp.stale_reasons.is_empty());
     assert_eq!(comp.sealed.status, "pass");
     assert_eq!(comp.sealed.batch_size, 1);
-    assert_eq!(comp.sealed.remaining, 0);
     assert_eq!(comp.copy_scan.status, "pass");
     assert_eq!(comp.comparison.source, ComparisonSource::Default);
     assert!(!comp.comparison.has_contract_relaxations);
@@ -976,13 +998,13 @@ fn confidence_high_in_separate_env_without_original() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
-    let (mut kernel, _) = setup_kernel(
+    let (mut kernel, _, maker) = setup_kernel(
         store.clone(),
         orig_rev,
         target_rev.clone(),
         FakeTarget::new(target_rev.clone()),
     );
-    seal_one(&mut kernel, "sealed-1", 10);
+    queue_batch(&maker, &[("sealed-1", 10)]);
     kernel.reproduce(UNIT.into(), None, None).unwrap();
 
     // Switch to a separate-env kernel with PanicOriginal.
@@ -1036,8 +1058,8 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
     let mut target = FakeTarget::new(target_rev.clone());
     target.fail_sealed = true;
-    let (mut kernel, _) = setup_kernel(store, orig_rev, target_rev, target);
-    let sealed_s = seal_one(&mut kernel, "sealed-bad", 10);
+    let (mut kernel, _, maker) = setup_kernel(store, orig_rev, target_rev, target);
+    let sealed_s = queue_batch(&maker, &[("sealed-bad", 10)]).remove(0);
 
     let gate = kernel
         .gate_with_options(
@@ -1075,7 +1097,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
     let store2 = MemoryStore::default();
     let orig_rev2 = Rc::new(RefCell::new("orig-1".into()));
     let target_rev2 = Rc::new(RefCell::new("tgt-1".into()));
-    let (mut kernel2, _) = setup_kernel(
+    let (mut kernel2, _, _) = setup_kernel(
         store2,
         orig_rev2,
         target_rev2.clone(),
@@ -1160,7 +1182,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
     let mut target4 = FakeTarget::new(target_rev4.clone());
     target4.checker_status = Some(EvidenceStatus::Fail);
     let checker_id = target4.checker_identity();
-    let (mut kernel4, _) = setup_kernel(store4, orig_rev4, target_rev4, target4);
+    let (mut kernel4, _, _) = setup_kernel(store4, orig_rev4, target_rev4, target4);
     let policy_doc = json!({
         "schema": POLICY_SCHEMA,
         "unit": UNIT,
@@ -1231,7 +1253,7 @@ fn confidence_obeys_hidden_publication_rules() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
-    let (mut kernel, scenarios) = setup_kernel(
+    let (mut kernel, scenarios, _) = setup_kernel(
         store,
         orig_rev,
         target_rev.clone(),
@@ -1313,13 +1335,15 @@ fn unpinned_tool_caps_independence_at_unknown_and_confidence_at_low() {
         scenarios: vec![(s1.clone(), 2)],
         revision: orig_rev,
     };
+    let maker = Maker::default();
     let mut kernel = Kernel::new(
         Box::new(original),
         Box::new(FakeTarget::new(target_rev)),
         Box::new(BuiltinComparator),
         Box::new(store),
         Box::new(|| AT.to_owned()),
-    );
+    )
+    .with_sealed_inputs(Box::new(maker.clone()));
     kernel
         .init(InitRequest {
             tool: Some("calc-tool".into()),
@@ -1333,7 +1357,7 @@ fn unpinned_tool_caps_independence_at_unknown_and_confidence_at_low() {
         .unwrap();
     kernel.discover().unwrap();
     kernel.record(RecordRequest { units: None }).unwrap();
-    seal_one(&mut kernel, "sealed-1", 10);
+    queue_batch(&maker, &[("sealed-1", 10)]);
 
     let gate = kernel
         .gate_with_options(
@@ -1458,8 +1482,8 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         tool_policy: ata_types::policy::ToolPolicyDefaults {
             hidden_count: None,
             sealed: Some(ata_types::policy::ToolSealedDefaults {
-                batch_size: Some(2),
-                strict_batch_size: Some(5),
+                batch_size: Some(40),
+                strict_batch_size: Some(100),
             }),
             copy_scan: None,
         },
@@ -1497,13 +1521,15 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         scenarios: vec![(s1.clone(), 2)],
         revision: orig_rev,
     };
+    let maker = Maker::default();
     let mut kernel = Kernel::new(
         Box::new(original),
         Box::new(target),
         Box::new(BuiltinComparator),
         Box::new(store),
         Box::new(|| AT.to_owned()),
-    );
+    )
+    .with_sealed_inputs(Box::new(maker.clone()));
     let snap = ToolSnapshot {
         schema: TOOL_SNAPSHOT_SCHEMA.into(),
         manifest: ata_types::json::digest("{}"),
@@ -1527,11 +1553,8 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         .unwrap();
     kernel.discover().unwrap();
     kernel.record(RecordRequest { units: None }).unwrap();
-    for i in 0..7 {
-        seal_one(&mut kernel, &format!("sealed-{i}"), 10 + i);
-    }
-
-    // Default mode: only non-optional checker runs, draws batch_size = 2.
+    // Default mode: only non-optional checker runs, the minimum is the tool's 40.
+    queue_batch(&maker, &[("sealed-0", 10), ("sealed-1", 11)]);
     let def_gate = kernel
         .gate_with_options(UNIT.into(), GateOptions::default())
         .unwrap();
@@ -1561,7 +1584,11 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         2
     );
 
-    // Strict mode: both checkers run, draws strict_batch_size = 5.
+    // Strict mode: both checkers run, the minimum is strict_batch_size = 100.
+    queue_batch(
+        &maker,
+        &[("sealed-2", 12), ("sealed-3", 13), ("sealed-4", 14)],
+    );
     ran_checks.borrow_mut().clear();
     let strict_gate = kernel
         .gate_with_options(
@@ -1585,6 +1612,6 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         .unwrap();
     let sc = strict_conf.units[0].components.as_ref().unwrap();
     assert_eq!(sc.mode, Some(VerificationMode::Strict));
-    assert_eq!(sc.sealed.batch_size, 5);
-    assert_eq!(sc.sealed.remaining, 0);
+    assert_eq!(sc.sealed.batch_size, 3);
+    assert_eq!(*maker.minimums.borrow(), [40, 100]);
 }

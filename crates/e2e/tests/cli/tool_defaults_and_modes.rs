@@ -178,8 +178,8 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     manifest["targets"]["target"]["policy"] = json!({
         "hidden_count": 1,
         "sealed": {
-            "batch_size": 4,
-            "strict_batch_size": 8
+            "batch_size": 32,
+            "strict_batch_size": 70
         },
         "copy_scan": {
             "enabled": true,
@@ -210,8 +210,6 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
             "inc-fixture",
             "--workspace",
             "migrated",
-            "--seal-count",
-            "20",
         ],
         0,
     );
@@ -226,8 +224,8 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     assert!(init_out.contains("deep_audit"), "{init_out}");
     assert!(init_out.contains("optional"), "{init_out}");
     assert!(init_out.contains("hidden_count: 1"), "{init_out}");
-    assert!(init_out.contains("batch_size=4"), "{init_out}");
-    assert!(init_out.contains("strict_batch_size=8"), "{init_out}");
+    assert!(init_out.contains("batch_size=32"), "{init_out}");
+    assert!(init_out.contains("strict_batch_size=70"), "{init_out}");
     assert!(init_out.contains("boilerplate.py"), "{init_out}");
 
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
@@ -269,7 +267,7 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     assert_eq!(report_default["defaults"]["contract"], "tool");
     assert_eq!(report_default["defaults"]["policy"], "tool");
     assert_eq!(report_default["defaults"]["checkers"], "tool");
-    assert_eq!(report_default["independence"]["sealed"]["batch_size"], 4);
+    assert_eq!(report_default["independence"]["sealed"]["batch_size"], 32);
     assert_eq!(report_default["independence"]["hidden"]["status"], "used");
     let items_default = report_default["items"].as_array().unwrap();
     assert_eq!(items_default.len(), 1);
@@ -288,9 +286,9 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     );
     assert_eq!(report_verbose["mode"], "default");
     assert_eq!(report_verbose["items"].as_array().unwrap().len(), 1);
-    assert_eq!(report_verbose["independence"]["sealed"]["batch_size"], 4);
+    assert_eq!(report_verbose["independence"]["sealed"]["batch_size"], 32);
 
-    // 4. `--strict` enables `optional: true` checkers and uses `strict_batch_size` (8).
+    // 4. `--strict` enables `optional: true` checkers and uses `strict_batch_size` (70).
     let gate_strict_human = harness.human(&["--authority", auth, "gate", "inc", "--strict"], 0);
     assert!(
         gate_strict_human.contains("check: strict"),
@@ -303,7 +301,7 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     assert_eq!(unit_conf["components"]["defaults"]["contract"], "tool");
     assert_eq!(unit_conf["components"]["defaults"]["policy"], "tool");
     assert_eq!(unit_conf["components"]["defaults"]["checkers"], "tool");
-    assert_eq!(unit_conf["components"]["sealed"]["batch_size"], 8);
+    assert_eq!(unit_conf["components"]["sealed"]["batch_size"], 70);
     assert_eq!(
         unit_conf["components"]["checkers"]
             .as_array()
@@ -352,8 +350,6 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
                 "--workspace",
                 "migrated",
                 "--no-snapshot",
-                "--seal-count",
-                "10",
             ],
             0,
         );
@@ -407,8 +403,6 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
                 "inc-fixture",
                 "--workspace",
                 "migrated",
-                "--seal-count",
-                "10",
             ],
             0,
         );
@@ -455,8 +449,6 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
                 "inc-fixture",
                 "--workspace",
                 "migrated",
-                "--seal-count",
-                "10",
             ],
             0,
         );

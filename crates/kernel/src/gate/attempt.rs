@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{CopyScanReport, ExecutionIsolation, ToolProvenance};
 use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, PlannedPoint};
-use ata_types::confidence::IndependenceSummary;
+use ata_types::confidence::{IndependenceSummary, SealedSummary};
 use ata_types::contract::{Contract, Rule};
 use ata_types::decisions::{AcceptedBy, Decisions};
 use ata_types::json::{
@@ -49,12 +49,10 @@ pub(crate) struct Attempt {
     pub(super) hidden_commitment: Option<String>,
     pub(super) hidden_status: &'static str,
     pub(super) sealed_report: Option<CompareReport>,
-    pub(super) sealed_status: &'static str,
-    pub(super) sealed_reason: Option<String>,
-    pub(super) sealed_batch_size: u64,
-    pub(super) sealed_remaining: u64,
-    pub(super) sealed_revealed_digest: Option<String>,
+    pub(super) sealed: SealedSummary,
     pub(super) revealed_batch: Option<(String, String)>,
+    /// Private key and content that replace the sealed batches once the event is committed.
+    pub(super) spent_store: Option<(String, String)>,
     pub(super) public_items: Vec<EvidenceItem>,
     pub(super) full_items: Vec<EvidenceItem>,
     pub(super) full_reasons: Vec<String>,
@@ -72,6 +70,7 @@ pub(crate) struct FinishedAttempt {
     pub(crate) objects: Vec<StagedObject>,
     pub(crate) report: Option<CompareReport>,
     pub(crate) private_bundle: Option<String>,
+    pub(crate) spent_store: Option<(String, String)>,
     pub(crate) comparison_in_force: ComparisonInForce,
     pub(crate) errors_checked_by_kind_only: u64,
     pub(crate) independence: IndependenceSummary,
@@ -118,12 +117,9 @@ impl Attempt {
             hidden_commitment: None,
             hidden_status: "not-run",
             sealed_report: None,
-            sealed_status: "not-run",
-            sealed_reason: None,
-            sealed_batch_size: 0,
-            sealed_remaining: 0,
-            sealed_revealed_digest: None,
+            sealed: SealedSummary::not_run(),
             revealed_batch: None,
+            spent_store: None,
             public_items: Vec::new(),
             full_items: Vec::new(),
             full_reasons: Vec::new(),
@@ -153,6 +149,12 @@ impl Attempt {
 
     pub(super) fn reasons(&self) -> &[String] {
         &self.event.reasons
+    }
+
+    /// Report that no sealed input runs. Whether the gate fails for it is up to the caller.
+    pub(super) fn sealed_unavailable(&mut self, reason: String) {
+        self.sealed.status = "unavailable".into();
+        self.sealed.reason = Some(reason);
     }
 
     /// Seal the attempt: the evidence report addresses the plan and replay records, and names
@@ -194,19 +196,12 @@ impl Attempt {
         if let Some(policy) = &event.policy_digest {
             bound.insert("policy".into(), json!(policy));
         }
-        let mut sealed_obj = json!({
-            "status": self.sealed_status,
-            "batch_size": self.sealed_batch_size,
-            "remaining": self.sealed_remaining,
-        });
-        if let Some(reason) = &self.sealed_reason {
-            sealed_obj["reason"] = json!(reason);
-        }
-        if let Some(revealed_digest) = &self.sealed_revealed_digest {
-            sealed_obj["revealed_digest"] = json!(revealed_digest);
+        let mut sealed = json!(self.sealed);
+        if let Some(revealed_digest) = &event.revealed_digest {
+            sealed["revealed_digest"] = json!(revealed_digest);
         }
         let mut independence = json!({
-            "sealed": sealed_obj,
+            "sealed": sealed,
             "execution_isolation": {
                 "method": self.isolation.method.as_str(),
                 "original_absent_checked": self.isolation.original_absent_checked,
@@ -435,6 +430,7 @@ impl Attempt {
             objects,
             report: self.report,
             private_bundle,
+            spent_store: self.spent_store,
             comparison_in_force: self.comparison_in_force,
             errors_checked_by_kind_only: self.errors_checked_by_kind_only,
             independence: independence_summary,

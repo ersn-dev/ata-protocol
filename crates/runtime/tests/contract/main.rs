@@ -4,7 +4,8 @@
 //! - `behaviors`: `tools/behaviors` gate outcomes for each behavior kind and wrong target.
 //! - `context`: agent context projection, tool contributions, and checker identities.
 //! - `scenarios`: tool scenarios per tool (`calc`, `textkit-go`, `textkit-pyo3`).
-//! - `seal`: which recordings seal, and agent answers to additions.
+//! - `final_check`: sealed inputs are made by the gate, not before; agent answers to additions.
+//! - `sealed_inputs`: which sealed inputs are kept, and when making them stops.
 //! - `workspace`: gate staging, copy scan and `init` with project files and folders.
 //!
 //! Here: the `AGENT_RULES` mirror in `docs/agents.md`, and the shared checkout paths, file copying
@@ -12,8 +13,9 @@
 
 mod behaviors;
 mod context;
+mod final_check;
 mod scenarios;
-mod seal;
+mod sealed_inputs;
 mod workspace;
 
 use std::{
@@ -168,6 +170,7 @@ print(json.dumps({'ok': {'artifacts': {
             key_dir: Some(self.key.clone()),
             authority_dir: None,
             separate: false,
+            check_budget: std::time::Duration::ZERO,
         }
     }
 
@@ -242,7 +245,7 @@ print(json.dumps({'ok': {'artifacts': {
         for id in ["textkit", "textkit-extra"] {
             let event = runtime.api().gate(unit(id)).unwrap().event;
             assert!(event.passed, "{id}: {:?}", event.reasons);
-            assert_eq!(event.counts["match"], 3);
+            assert!(event.counts["match"] >= 3 + 30);
             assert_eq!(
                 event.target_revision.as_deref(),
                 Some(compare.target_revision.as_str())

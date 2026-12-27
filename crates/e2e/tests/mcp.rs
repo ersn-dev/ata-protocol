@@ -639,6 +639,7 @@ fn an_agent_adds_inputs_repeatedly_without_any_user_step() {
         key_dir: None,
         authority_dir: Some(authority.path().to_path_buf()),
         separate: false,
+        check_budget: std::time::Duration::ZERO,
     };
     ata_runtime::Runtime::init(
         project.path().to_path_buf(),
@@ -759,6 +760,7 @@ def inc(n):
             key_dir: None,
             authority_dir: Some(authority.path().to_path_buf()),
             separate: false,
+            check_budget: std::time::Duration::ZERO,
         },
     )
     .unwrap();
@@ -883,7 +885,7 @@ def inc(x):
         "ata start --tool <TOOL> --workspace <DIR>"
     );
 
-    // 2. Initialize via user channel, then discover, record (auto-seals), and gate via MCP.
+    // 2. Initialize via user channel, then discover, record, and gate via MCP.
     ata_runtime::Runtime::init(
         project.path().to_path_buf(),
         ata_runtime::InitOptions {
@@ -899,6 +901,7 @@ def inc(x):
             key_dir: None,
             authority_dir: Some(authority.path().to_path_buf()),
             separate: false,
+            check_budget: std::time::Duration::ZERO,
         },
     )
     .unwrap();
@@ -924,6 +927,7 @@ def inc(x):
             key_dir: None,
             authority_dir: Some(authority.path().to_path_buf()),
             separate: false,
+            check_budget: std::time::Duration::ZERO,
         },
     )
     .unwrap();

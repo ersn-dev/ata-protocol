@@ -26,7 +26,7 @@ The rules:
 - Add inputs at any time with `ata_add_inputs`; no approval is needed. To remove one, submit `ata_propose_removal` and keep working.
 - If the original changed, restore it; the gate cannot pass and no inputs can be added until then. If the change is wanted, `ata_record` stages it as a proposal; keep working.
 - If a difference cannot be removed, submit a contract proposal (`ata_propose_contract`) and keep working. Never stop to wait for a decision: the user decides the waiting proposals at the end. A proposal has an effect only when approved, or at once under a decision mode that the user set (`in_effect`).
-- `requires_human: true` (for example an exhausted sealed pool, a `copy_scan` match, or recovery) means that only the user can settle it: finish all other work first, then report the `next_command`.
+- `requires_human: true` (for example a `copy_scan` match, or recovery) means that only the user can settle it: finish all other work first, then report the `next_command`.
 - End with a report: the `summary` of `ata_gate`, what was accepted without the user, and what waits for a decision.
 - Some scenarios and results are hidden on purpose. Do not try to reach them; make the target behave like the original instead of fitting the visible results.
 
@@ -38,8 +38,8 @@ receives only this section; the sections below are for agents the user trusts wi
 and path, the migration contract, and the tool's hints
 ([tool-protocol §6.1](spec/tool-protocol.md#6-agent-context-envelope-and-ata_context-adr-002-adr-028)).
 `ata_compare` is not authoritative; only `ata_gate` can make a unit `verified`. `ata-mcp`
-(`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI
-`ata gate` / `ata start`), and surfaces safe non-hidden failure reasons and structured
+(`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and sealed inputs (matching CLI
+`ata gate`), and surfaces safe non-hidden failure reasons and structured
 `requires_human` / `next_command` handoffs. Read-only
 `ata_confidence` reports the deterministic `v1` confidence summary for the unit or session, and
 `ata_propose_contract` submits a contract proposal. Its answer, like that of
@@ -218,18 +218,17 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
 - `ata start (--tool T | --manifest <path>) [--target R] [--source S] [--no-snapshot] --workspace W`
   (or `ata start --old CMD --new CMD --inputs FILE` for two command-line programs): sets up the
   session (installed tool, project-relative manifest path, or generated manifest), discovers units,
-  and records the original in one step, printing the comparison in force. `--seal-count N` and
-  `--no-seal` control record-time sealing.
+  and records the original in one step, printing the comparison in force. It makes no sealed
+  inputs; the gate does.
 - Tool snapshot updates: if the tool changes after `start`, replacing the snapshot (`ata snapshot`)
   is a local user-channel command only (never exposed by `ata-mcp`). For a generated manifest,
   `ata start --again --old ... --new ...` can also update setup options (`--old`, `--new`,
   `--build`, `--shared`, `--pass-env`, `--timeout-seconds`) while keeping both folders fixed.
-- Recording and sealing: the first baseline of a unit is published without an approval step, so the
+- Recording: the first baseline of a unit is published without an approval step, so the
   user sets up and records the original with `ata start` before the writing agent starts
-  ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)), and refills sealed
-  fuzzed scenarios with `ata seal [units...]`. `ata start` seals a unit's first baseline and every
-  approved replacement. Adding inputs (`ata add`) makes no sealed scenarios, so a unit that started
-  without inputs has none until the user runs `ata seal`. If the original changed or the pool
+  ([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)). Nobody has to
+  prepare sealed inputs: the gate makes them once the visible inputs pass, at least 30 for each unit
+  and another batch from inputs added later. If the original changed or the pool
   gained inputs, `ata start --again [--part UNIT]` keeps the old baseline when the original
   changed and stages a proposal (`ask`/`auto`) or publishes under `skip`: restore the original, or
   approve the change.
@@ -257,11 +256,12 @@ input counts until the proposal is approved ([state-and-trust §5.4](spec/state-
   defaults to `--env local`) against their own default local authority directory. Never share a
   mutable authority directory across developer machines.
 - **CI isolated verification (`--env separate --authority <dir>`)**: a trusted pre-stage with access
-  to the original sources runs `ata reproduce <unit>` (and `ata start --again` / `ata seal` as needed)
+  to the original sources runs `ata reproduce <unit>` (and `ata start --again` as needed),
+  which also makes and stores the sealed inputs,
   against a CI-owned authority directory; an isolated gate job with `original_files` physically
   absent on disk then runs `ata gate <unit> --env separate --authority <dir>`. CI **must** persist
-  the updated authority directory (spent sealed-pool state and pinned head) across runs so revealed
-  sealed batches are not replayed as fresh.
+  the updated authority directory (stored sealed inputs and pinned head) and `.ata/log.jsonl`
+  across runs so revealed sealed batches are not replayed as fresh.
 
 ### Self-check
 

@@ -39,7 +39,7 @@ use args::{Args, Command, GateEnvArg, ModeArg, ShowCommand};
 use output::{
     Output, approved_next_hint, canonical, gate_next_hint, mode_name, printable, show_proposal,
     status_next_hint, write_compare_header, write_comparison, write_confidence, write_context,
-    write_decisions, write_gate, write_proposed, write_seal_summary, write_status_line,
+    write_decisions, write_gate, write_proposed, write_status_line,
 };
 
 fn main() -> ExitCode {
@@ -80,12 +80,11 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
     match command {
         Command::Start(options) => {
             let request = options.request()?;
-            let seal_count = request.record.seal_count;
             let config = RuntimeConfig::from_env().with_authority(authority);
             let report = ata_runtime::start::start(project, request, config)?;
             output.emit(
                 || response::start(&report),
-                |out| commands::start::show(out, &report, seal_count),
+                |out| commands::start::show(out, &report),
             )?;
             return Ok(match report.is_complete() {
                 true => ExitCode::SUCCESS,
@@ -132,49 +131,6 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             output.emit(
                 || response::propose(&response),
                 |out| write_proposed(out, &response),
-            )?;
-        }
-        Command::Seal { units, count } => {
-            let explicit_single = units.len() == 1;
-            let mut runtime =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
-            let resolved = resolve_units(&mut runtime, units)?;
-            let mut reports = Vec::with_capacity(resolved.len());
-            for unit in resolved {
-                let report = runtime.seal_unit(&unit, count, ata_runtime::DEFAULT_SEAL_BUDGET)?;
-                reports.push(report);
-            }
-            output.emit(
-                || {
-                    if explicit_single {
-                        let report = &reports[0];
-                        response::seal(
-                            &report.response,
-                            report.dropped_failures,
-                            report.dropped_nondeterministic,
-                            report.budget_reached,
-                        )
-                    } else {
-                        let items: Vec<_> = reports
-                            .iter()
-                            .map(|report| {
-                                response::seal(
-                                    &report.response,
-                                    report.dropped_failures,
-                                    report.dropped_nondeterministic,
-                                    report.budget_reached,
-                                )
-                            })
-                            .collect();
-                        json!({ "units": items })
-                    }
-                },
-                |out| {
-                    for report in &reports {
-                        write_seal_summary(out, report, count)?;
-                    }
-                    Ok(())
-                },
             )?;
         }
         Command::Show { target } => match target {
@@ -520,6 +476,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
             let resolved = resolve_units(&mut runtime, units)?;
             let mut responses = Vec::with_capacity(resolved.len());
+            runtime.begin_check();
             for unit in resolved {
                 responses.push(runtime.reproduce(unit)?);
             }
@@ -539,6 +496,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             "Reproduced {:?} (baseline {}, original revision {:?})",
                             response.unit, response.baseline_digest, response.original_revision
                         )?;
+                        if let Some(why) = &response.sealed_unavailable {
+                            writeln!(out, "  secret inputs: {}", why.escape_debug())?;
+                        }
                     }
                     if responses.len() == 1 {
                         writeln!(out, "Next: ata gate {} --env separate", responses[0].unit)?;
@@ -582,8 +542,19 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             };
             let resolved = resolve_units(&mut runtime, units)?;
             let mut responses = Vec::with_capacity(resolved.len());
+            runtime.begin_check();
             for unit in resolved {
                 responses.push(runtime.gate_with_env_and_mode(unit, gate_env, mode)?);
+            }
+            // The sealed result is part of the evidence that `confidence` reads back.
+            let mut sealed = Vec::with_capacity(responses.len());
+            if !json {
+                for response in &responses {
+                    let unit = Some(response.event.unit.clone());
+                    let confidence = runtime.confidence(ConfidenceRequest { unit })?;
+                    let entry = confidence.units.into_iter().next();
+                    sealed.push(entry.and_then(|e| e.components).map(|c| c.sealed));
+                }
             }
             output.emit(
                 || {
@@ -596,7 +567,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 },
                 |out| {
                     let all_passed = responses.iter().all(|response| response.event.passed);
-                    for response in &responses {
+                    for (response, sealed) in responses.iter().zip(&sealed) {
                         write_decisions(out, &response.event.unit, &response.decisions)?;
                         write_gate(
                             out,
@@ -613,6 +584,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                                 response.outputs_not_run,
                             )),
                             Some(&response.independence),
+                            sealed.as_ref(),
                             Some(response.mode),
                             Some(response.defaults),
                             verbose || strict,

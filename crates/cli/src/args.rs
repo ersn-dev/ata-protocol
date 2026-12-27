@@ -26,7 +26,6 @@ const ATA_HELP_TEMPLATE: &str = "\
 Setup & Recording:
   start          Connect an old and a new program and record the old one
   add            Record more inputs, or save a generator of inputs for ata diff
-  seal           Generate and seal additional fuzzed scenarios
 
 Verification:
   diff           Run two programs on the same inputs and show where they differ
@@ -366,13 +365,6 @@ pub(crate) enum Command {
         /// Explanation the user will review.
         #[arg(long, value_name = "TEXT")]
         reason: String,
-    },
-    /// Generate and seal additional fuzzed scenarios for recorded units without re-recording.
-    Seal {
-        units: Vec<String>,
-        /// Target number of fuzzed scenarios to add to the sealed pool (default 80).
-        #[arg(long, default_value_t = ata_runtime::DEFAULT_SEAL_COUNT)]
-        count: usize,
     },
     /// Inspect recorded state, files, checkers, context, or proposals.
     Show {

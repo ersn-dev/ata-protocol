@@ -12,7 +12,8 @@ use ata_types::state::Proposal;
 
 use crate::Kernel;
 use crate::context::{Context, readable};
-use crate::decisions::{UNKNOWN_DEFAULT_CHECKS, check_changes};
+use crate::decisions::{UNKNOWN_DEFAULT_CHECKS, check_changes, sealed_batch_size};
+use crate::gate::weakens_sealed;
 use crate::ledger::staged_object;
 
 /// The review of a proposal whose stored document is missing or damaged.
@@ -289,44 +290,19 @@ impl Kernel {
                 old_hidden, candidate.hidden_count
             ));
         }
-        let old_sealed = prior.as_ref().and_then(|p| p.sealed);
-        if old_sealed != candidate.sealed {
-            let default_drawn = tool
-                .sealed
-                .and_then(|sealed| sealed.batch_size)
-                .unwrap_or(10);
-            let fmt_sealed = |s: Option<ata_types::policy::SealedPolicy>| match s {
-                None => format!("default (up to {default_drawn} when available)"),
-                Some(p) => format!("batch_size {}", p.batch_size),
-            };
+        let implicit = GatePolicy::implicit(&proposal.unit);
+        let old = prior.as_ref().unwrap_or(&implicit);
+        if old.sealed != candidate.sealed {
+            let change = format!(
+                "{} -> {}",
+                sealed_batch_size(old, tool.sealed),
+                sealed_batch_size(&candidate, tool.sealed)
+            );
             review.push(format!(
-                "sealed: {} -> {}",
-                fmt_sealed(old_sealed),
-                fmt_sealed(candidate.sealed)
+                "sealed.batch_size (the least sealed inputs per batch, 0 for none): {change}"
             ));
-            match (old_sealed, candidate.sealed) {
-                (Some(old), Some(new)) if new.batch_size < old.batch_size => {
-                    review.push(format!(
-                        "weakened: sealed batch_size reduced from {} to {}",
-                        old.batch_size, new.batch_size
-                    ));
-                }
-                (Some(old), None) if old.batch_size > 0 => {
-                    review.push(format!(
-                        "weakened: sealed batch_size requirement ({}) dropped to best-effort default (up to {default_drawn})",
-                        old.batch_size
-                    ));
-                }
-                (None, Some(new)) if new.batch_size == 0 => {
-                    review.push("weakened: sealed scenario draw disabled (batch_size 0)".into());
-                }
-                (None, Some(new)) if new.batch_size < default_drawn => {
-                    review.push(format!(
-                        "weakened: sealed batch_size reduced from default (up to {default_drawn}) to {}",
-                        new.batch_size
-                    ));
-                }
-                _ => {}
+            if weakens_sealed(old, &candidate, tool.sealed) {
+                review.push(format!("weakened: sealed.batch_size {change}"));
             }
         }
         let old_env = prior.as_ref().and_then(|p| p.environment);
@@ -389,11 +365,10 @@ impl Kernel {
                 check.kind, check.checker.name, check.checker.digest, scenarios, bound
             )
         };
-        let implicit = GatePolicy::implicit(&proposal.unit);
         let tool_checkers = self.target.default_checkers();
         let changes = check_changes(
             tool_checkers.as_deref().unwrap_or_default(),
-            prior.as_ref().unwrap_or(&implicit),
+            old,
             &candidate,
         );
         if tool_checkers.is_err() && !changes.is_empty() {

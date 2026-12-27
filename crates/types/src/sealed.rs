@@ -1,14 +1,15 @@
-//! Sealed scenario pools and revealed batches (ADR-030 / issue #74).
+//! Sealed scenario batches, stored before a gate runs them and revealed after (ADR-030).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value as Json, json};
+use serde_json::{Map, Value as Json, json};
 
 use crate::json::{self, DecodeError, array, error, is_digest, object, string};
 use crate::scenario::{PointObservation, Scenario, fields, is_name};
-use crate::value::MAX_SAFE_INT;
+use crate::sides::MadeFrom;
+use crate::value::{MAX_SAFE_INT, safe_uint};
 
 /// Schema id of a revealed sealed scenario batch.
 pub const REVEALED_BATCH_SCHEMA: &str = "urn:ata-protocol:schema:revealed-batch:0";
@@ -33,7 +34,7 @@ impl BaselineKind {
     }
 }
 
-/// One pre-recorded sealed scenario and its original observations.
+/// One sealed scenario and its original observations.
 #[derive(Debug, Clone)]
 pub struct SealedEntry {
     /// Content-addressed scenario (with optional provenance).
@@ -233,27 +234,18 @@ impl FromStr for RevealedBatch {
         if !is_digest(baseline_digest) {
             return Err(error("$.baseline_digest", "invalid baseline digest"));
         }
-        let raw_entries = array(
-            members
-                .get("entries")
-                .ok_or_else(|| error("$", "missing entries"))?,
-        )?;
-        if raw_entries.is_empty() {
+        let entries = items(members, "entries", SealedEntry::from_json)?;
+        if entries.is_empty() {
             return Err(error("$.entries", "entries must not be empty"));
         }
-        let mut entries = Vec::with_capacity(raw_entries.len());
         let mut seen = BTreeSet::new();
-        for (index, raw) in raw_entries.iter().enumerate() {
-            let entry = SealedEntry::from_json(raw).map_err(|err| {
-                error(&format!("$.entries[{index}]{}", &err.path[1..]), err.reason)
-            })?;
-            if !seen.insert(entry.scenario.scenario_id.clone()) {
+        for (index, entry) in entries.iter().enumerate() {
+            if !seen.insert(&entry.scenario.scenario_id) {
                 return Err(error(
                     &format!("$.entries[{index}]"),
                     format!("duplicate scenario {}", entry.scenario.scenario_id),
                 ));
             }
-            entries.push(entry);
         }
         let batch = Self {
             unit: unit.to_owned(),
@@ -267,50 +259,124 @@ impl FromStr for RevealedBatch {
     }
 }
 
-/// Private sealed scenario pool stored via `tx.put_private` / `tx.get_private`.
+/// One batch of sealed entries that no gate has revealed yet.
 #[derive(Debug, Clone)]
-pub struct SealedPool {
-    /// The opaque unit id.
-    pub unit: String,
-    /// Sequence of the record event that set the root of the baseline this pool is bound to.
-    pub root: u64,
-    /// Unspent sealed entries waiting to be drawn at future gates.
-    pub unspent: Vec<SealedEntry>,
-    /// Scenario ids already drawn and revealed (or permanently spent) for this pool.
-    pub spent_ids: BTreeSet<String>,
+pub struct SealedBatch {
+    /// Which inputs the entries were made from.
+    pub made_from: MadeFrom,
+    /// Digest of the baseline set that was active when the batch was made.
+    pub baseline_digest: String,
+    /// How many inputs were dropped because the original failed on them.
+    pub failed: u64,
+    /// How many inputs were dropped because two runs on the original differed.
+    pub changing: u64,
+    /// Whether no more different inputs existed.
+    pub exhausted: bool,
+    /// The entries; none when no more could be made for a batch that had too few.
+    pub entries: Vec<SealedEntry>,
 }
 
-impl SealedPool {
-    /// Create an empty sealed pool for `(unit, root)`.
+impl SealedBatch {
+    fn to_json(&self) -> Json {
+        json!({
+            "made_from": self.made_from,
+            "baseline_digest": self.baseline_digest,
+            "failed": self.failed,
+            "changing": self.changing,
+            "exhausted": self.exhausted,
+            "entries": self.entries.iter().map(SealedEntry::to_json).collect::<Vec<_>>(),
+        })
+    }
+
+    fn from_json(value: &Json) -> Result<Self, DecodeError> {
+        let members = object(value)?;
+        fields(
+            members,
+            &[
+                "made_from",
+                "baseline_digest",
+                "failed",
+                "changing",
+                "exhausted",
+                "entries",
+            ],
+            false,
+        )?;
+        let made_from = match string(members, "made_from")? {
+            "start" => MadeFrom::Start,
+            "added" => MadeFrom::Added,
+            other => {
+                return Err(error("$.made_from", format!("invalid made_from {other:?}")));
+            }
+        };
+        let baseline_digest = string(members, "baseline_digest")?;
+        if !is_digest(baseline_digest) {
+            return Err(error("$.baseline_digest", "invalid baseline digest"));
+        }
+        let count = |name: &str| {
+            members
+                .get(name)
+                .and_then(safe_uint)
+                .ok_or_else(|| error(&format!("$.{name}"), "invalid count"))
+        };
+        Ok(Self {
+            made_from,
+            baseline_digest: baseline_digest.to_owned(),
+            failed: count("failed")?,
+            changing: count("changing")?,
+            exhausted: members
+                .get("exhausted")
+                .and_then(Json::as_bool)
+                .ok_or_else(|| error("$.exhausted", "invalid flag"))?,
+            entries: items(members, "entries", SealedEntry::from_json)?,
+        })
+    }
+}
+
+/// A unit's stored sealed batches, kept via `tx.put_private` / `tx.get_private`.
+#[derive(Debug, Clone)]
+pub struct SealedStore {
+    /// The opaque unit id.
+    pub unit: String,
+    /// Sequence of the record event that set the root of the baseline the batches are bound to.
+    pub root: u64,
+    /// The batches in the order they were made, with distinct scenario ids over all of them.
+    pub batches: Vec<SealedBatch>,
+}
+
+impl SealedStore {
+    /// A store without batches for `(unit, root)`.
     pub fn empty(unit: String, root: u64) -> Self {
         Self {
             unit,
             root,
-            unspent: Vec::new(),
-            spent_ids: BTreeSet::new(),
+            batches: Vec::new(),
         }
+    }
+
+    /// The entries of all batches.
+    pub fn entries(&self) -> impl Iterator<Item = &SealedEntry> {
+        self.batches.iter().flat_map(|batch| &batch.entries)
     }
 
     /// Canonical JSON text for private storage.
     pub fn to_canonical(&self) -> String {
-        let spent: Vec<&str> = self.spent_ids.iter().map(String::as_str).collect();
         let json = json!({
             "unit": self.unit,
             "root": self.root,
-            "unspent": self.unspent.iter().map(SealedEntry::to_json).collect::<Vec<_>>(),
-            "spent_ids": spent,
+            "batches": self.batches.iter().map(SealedBatch::to_json).collect::<Vec<_>>(),
         });
-        json::canonical_json(&json).expect("a sealed pool is canonicalizable")
+        json::canonical_json(&json).expect("a sealed store is canonicalizable")
     }
 }
 
-impl FromStr for SealedPool {
+impl FromStr for SealedStore {
     type Err = DecodeError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let json = json::parse_strict(text)?;
         let members = object(&json)?;
-        fields(members, &["unit", "root", "unspent", "spent_ids"], false)?;
+        fields(members, &["unit", "root", "batches"], false)?;
         let unit = string(members, "unit")?;
         if unit.is_empty() {
             return Err(error("$.unit", "unit must not be empty"));
@@ -320,56 +386,41 @@ impl FromStr for SealedPool {
             .and_then(Json::as_u64)
             .filter(|seq| (1..=MAX_SAFE_INT).contains(seq))
             .ok_or_else(|| error("$.root", "invalid root sequence"))?;
-        let raw_unspent = array(
-            members
-                .get("unspent")
-                .ok_or_else(|| error("$", "missing unspent"))?,
-        )?;
-        let mut unspent = Vec::with_capacity(raw_unspent.len());
-        let mut unspent_ids = BTreeSet::new();
-        for (index, raw) in raw_unspent.iter().enumerate() {
-            let entry = SealedEntry::from_json(raw).map_err(|err| {
-                error(&format!("$.unspent[{index}]{}", &err.path[1..]), err.reason)
-            })?;
-            if !unspent_ids.insert(entry.scenario.scenario_id.clone()) {
-                return Err(error(
-                    &format!("$.unspent[{index}]"),
-                    format!("duplicate unspent scenario {}", entry.scenario.scenario_id),
-                ));
-            }
-            unspent.push(entry);
-        }
-        let raw_spent = array(
-            members
-                .get("spent_ids")
-                .ok_or_else(|| error("$", "missing spent_ids"))?,
-        )?;
-        let mut spent_ids = BTreeSet::new();
-        for (index, raw) in raw_spent.iter().enumerate() {
-            let id = raw
-                .as_str()
-                .filter(|s| is_digest(s))
-                .ok_or_else(|| error(&format!("$.spent_ids[{index}]"), "invalid scenario id"))?;
-            if !spent_ids.insert(id.to_owned()) {
-                return Err(error(
-                    &format!("$.spent_ids[{index}]"),
-                    format!("duplicate spent scenario {id}"),
-                ));
-            }
-            if unspent_ids.contains(id) {
-                return Err(error(
-                    &format!("$.spent_ids[{index}]"),
-                    format!("scenario {id} appears in both unspent and spent_ids"),
-                ));
-            }
-        }
-        Ok(Self {
+        let store = Self {
             unit: unit.to_owned(),
             root,
-            unspent,
-            spent_ids,
-        })
+            batches: items(members, "batches", SealedBatch::from_json)?,
+        };
+        let mut seen = BTreeSet::new();
+        for entry in store.entries() {
+            if !seen.insert(&entry.scenario.scenario_id) {
+                return Err(error(
+                    "$.batches",
+                    format!("duplicate scenario {}", entry.scenario.scenario_id),
+                ));
+            }
+        }
+        Ok(store)
     }
+}
+
+/// Decode the array member `name`, naming the item in an error.
+fn items<T>(
+    members: &Map<String, Json>,
+    name: &str,
+    decode: impl Fn(&Json) -> Result<T, DecodeError>,
+) -> Result<Vec<T>, DecodeError> {
+    let raw = members
+        .get(name)
+        .ok_or_else(|| error("$", format!("missing {name}")))?;
+    array(raw)?
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            decode(item)
+                .map_err(|err| error(&format!("$.{name}[{index}]{}", &err.path[1..]), err.reason))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -413,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn revealed_batch_and_pool_round_trip() {
+    fn revealed_batch_and_store_round_trip() {
         let entry = sample_entry(1);
         let b0 = format!("sha256:{}", "b".repeat(64));
         let batch = RevealedBatch {
@@ -433,16 +484,35 @@ mod tests {
         );
         assert_eq!(parsed.digest(), batch.digest());
 
-        let pool = SealedPool {
+        let made = SealedBatch {
+            made_from: MadeFrom::Added,
+            baseline_digest: b0,
+            failed: 2,
+            changing: 1,
+            exhausted: false,
+            entries: vec![entry],
+        };
+        let marker = SealedBatch {
+            exhausted: true,
+            entries: Vec::new(),
+            ..made.clone()
+        };
+        let mut store = SealedStore {
             unit: "calc".into(),
             root: 3,
-            unspent: vec![entry],
-            spent_ids: BTreeSet::from([format!("sha256:{}", "c".repeat(64))]),
+            batches: vec![made.clone(), marker],
         };
-        let pool_text = pool.to_canonical();
-        let parsed_pool: SealedPool = pool_text.parse().unwrap();
-        assert_eq!(parsed_pool.root, 3);
-        assert_eq!(parsed_pool.unspent.len(), 1);
-        assert_eq!(parsed_pool.spent_ids.len(), 1);
+        let text = store.to_canonical();
+        let parsed: SealedStore = text.parse().unwrap();
+        assert_eq!(parsed.to_canonical(), text);
+        assert_eq!(parsed.root, 3);
+        assert_eq!(parsed.batches[0].made_from, MadeFrom::Added);
+        assert_eq!(parsed.batches[0].failed, 2);
+        assert!(parsed.batches[1].exhausted);
+        assert_eq!(parsed.entries().count(), 1);
+
+        // The same scenario in two batches would run and count twice.
+        store.batches.push(made);
+        assert!(store.to_canonical().parse::<SealedStore>().is_err());
     }
 }

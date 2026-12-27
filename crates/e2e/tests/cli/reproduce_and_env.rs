@@ -8,7 +8,7 @@ use std::{
     process::{Command, Output},
 };
 
-use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
+use ata_testkit::{fake_project, install_test_tool};
 use ata_types::json::{parse_strict, serde_json::Value};
 use tempfile::TempDir;
 
@@ -270,7 +270,6 @@ fn small_original_file_reports_too_small_and_not_applicable() {
             "inc-fixture",
             "--workspace",
             "migrated",
-            "--no-seal",
         ],
         0,
     );
@@ -278,7 +277,7 @@ fn small_original_file_reports_too_small_and_not_applicable() {
 
     let target_file = harness.root().join("migrated/subject.py");
     fs::create_dir_all(target_file.parent().unwrap()).unwrap();
-    fs::write(&target_file, INC_PROGRAM).unwrap();
+    fs::write(&target_file, TINY_ORIGINAL).unwrap();
 
     let gate = harness.json(&["--authority", auth, "gate", "inc"], 0);
     assert_eq!(gate["event"]["passed"], true);

@@ -21,6 +21,7 @@ use ata_types::sides::DiscoveredUnit;
 use ata_types::state::GateEvent;
 
 use crate::Kernel;
+use crate::agent::agent_reason;
 use crate::context::Context;
 
 const SEPARATE_ORIGINAL_PRESENT_PREFIX: &str =
@@ -177,30 +178,9 @@ struct ExtractedIndependence {
 fn extract_independence(report: &Json) -> ExtractedIndependence {
     let independence = report.get("independence");
 
-    let sealed_val = independence.and_then(|v| v.get("sealed"));
-    let sealed_status = sealed_val
-        .and_then(|v| v.get("status"))
-        .and_then(Json::as_str)
-        .unwrap_or("not-run")
-        .to_owned();
-    let sealed_batch_size = sealed_val
-        .and_then(|v| v.get("batch_size"))
-        .and_then(Json::as_u64)
-        .unwrap_or(0);
-    let sealed_remaining = sealed_val
-        .and_then(|v| v.get("remaining"))
-        .and_then(Json::as_u64)
-        .unwrap_or(0);
-    let sealed_reason = sealed_val
-        .and_then(|v| v.get("reason"))
-        .and_then(Json::as_str)
-        .map(str::to_owned);
-    let sealed = SealedSummary {
-        status: sealed_status.clone(),
-        batch_size: sealed_batch_size,
-        remaining: sealed_remaining,
-        reason: sealed_reason.clone(),
-    };
+    let sealed: SealedSummary = independence
+        .and_then(|v| serde_json::from_value(v.get("sealed")?.clone()).ok())
+        .unwrap_or_else(SealedSummary::not_run);
 
     let iso_val = independence.and_then(|v| v.get("execution_isolation"));
     let iso_method = match iso_val.and_then(|v| v.get("method")).and_then(Json::as_str) {
@@ -273,7 +253,7 @@ fn extract_independence(report: &Json) -> ExtractedIndependence {
         .unwrap_or(true);
 
     let verdict = evaluate_independence_verdict(
-        &sealed_status,
+        &sealed.status,
         &execution_isolation,
         &original_present_paths,
         &copy_scan_status,
@@ -283,13 +263,13 @@ fn extract_independence(report: &Json) -> ExtractedIndependence {
 
     let mut evidence = Vec::new();
     if verdict == IndependenceVerdict::No {
-        if sealed_status == "fail" {
+        if sealed.status == "fail" {
             let failing_ids = failing_sealed_scenario_ids(report);
             if !failing_ids.is_empty() {
                 for sid in failing_ids {
                     evidence.push(format!("sealed scenario failed: {sid}"));
                 }
-            } else if let Some(reason) = &sealed_reason {
+            } else if let Some(reason) = &sealed.reason {
                 evidence.push(format!("sealed arm failed: {reason}"));
             } else {
                 evidence.push("sealed arm failed".to_owned());
@@ -651,7 +631,17 @@ impl Kernel {
         let report_json = parse_strict(&report_text)
             .map_err(|err| crate::invalid(format!("invalid gate report {report_digest}: {err}")))?;
 
-        let extracted = extract_independence(&report_json);
+        let mut extracted = extract_independence(&report_json);
+        if self.agent_channel {
+            let sealed = &mut extracted.sealed;
+            if let Some(reason) = &mut sealed.reason {
+                *reason = agent_reason(unit, reason);
+            }
+            // The counts of a batch that did not run could help to guess it.
+            if sealed.status == "unavailable" {
+                sealed.batches.clear();
+            }
+        }
         let arms = extract_arm_agreements(&report_json, &extracted.sealed.status);
         let checkers = summarize_checkers(&extracted.checkers);
         let (outputs_matched, outputs_total, outputs_not_run) = outputs_agreement(&gate.counts);

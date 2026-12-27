@@ -7,7 +7,7 @@ use ata_types::sealed::{BaselineKind, RevealedBatch};
 
 use crate::support::{Calc, UNIT, id, sealed_entry};
 
-fn schema_validators() -> (jsonschema::Validator, jsonschema::Validator) {
+pub(super) fn schema_validators() -> (jsonschema::Validator, jsonschema::Validator) {
     let value_schema: Json =
         serde_json::from_str(include_str!("../../../../../schemas/value.schema.json")).unwrap();
     let scenario_schema: Json =
@@ -37,71 +37,12 @@ fn schema_validators() -> (jsonschema::Validator, jsonschema::Validator) {
 }
 
 #[test]
-fn seal_deduplicates_checks_revision_and_blocks_agents() {
-    let h = Calc::new(&[1, 2]);
-    let mut user = h.kernel();
-    let mut agent = h.agent_kernel();
-
-    // Agent cannot call seal or seal_info.
-    assert_eq!(
-        agent
-            .seal_info(UnitRequest { unit: UNIT.into() })
-            .unwrap_err()
-            .code,
-        ErrorCode::InvalidRequest
-    );
-    assert_eq!(
-        agent
-            .seal(SealRequest {
-                unit: UNIT.into(),
-                entries: vec![sealed_entry(10, 100, BaselineKind::Reproduced)],
-            })
-            .unwrap_err()
-            .code,
-        ErrorCode::InvalidRequest
-    );
-
-    let info = user.seal_info(UnitRequest { unit: UNIT.into() }).unwrap();
-    assert_eq!(info.scenarios.len(), 2);
-    assert_eq!(info.known_ids.len(), 2);
-    assert_eq!(info.remaining, 0);
-
-    // Seal with one B0 duplicate, one new entry, and one intra-request duplicate.
-    let log_len_before = h.store.0.borrow().log.len();
-    let resp = user
-        .seal(SealRequest {
-            unit: UNIT.into(),
-            entries: vec![
-                sealed_entry(1, 10, BaselineKind::Reproduced), // duplicate of B0
-                sealed_entry(10, 100, BaselineKind::Reproduced),
-                sealed_entry(10, 100, BaselineKind::Reproduced), // duplicate in batch
-            ],
-        })
-        .unwrap();
-    assert_eq!(resp.added, 1);
-    assert_eq!(resp.skipped_duplicates, 2);
-    assert_eq!(resp.remaining, 1);
-    // Sealing does not write log events.
-    assert_eq!(h.store.0.borrow().log.len(), log_len_before);
-
-    // Original revision mismatch is rejected.
-    *h.orig_rev.borrow_mut() = "orig-2".into();
-    let err = user
-        .seal(SealRequest {
-            unit: UNIT.into(),
-            entries: vec![sealed_entry(11, 110, BaselineKind::Reproduced)],
-        })
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::InvalidRequest);
-}
-
-#[test]
 fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies() {
     let (evidence_schema, batch_schema) = schema_validators();
     let h = Calc::new(&[1, 2]);
     let mut user = h.kernel();
 
-    // Seal 2 entries: entry 10 (Reproduced, target will mismatch initially) and entry 20 (Observed, target matches).
+    // Entry 10 (Reproduced, target will mismatch initially) and entry 20 (Observed, target matches).
     let e10 = sealed_entry(10, 100, BaselineKind::Reproduced);
     let e20 = sealed_entry(20, 200, BaselineKind::Observed);
     h.orig_out
@@ -114,13 +55,7 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
         .borrow_mut()
         .insert(e20.scenario.scenario_id.clone(), 200);
 
-    user.seal(SealRequest {
-        unit: UNIT.into(),
-        entries: vec![e10.clone(), e20.clone()],
-    })
-    .unwrap();
-
-    // Configure policy sealed.batch_size = 1 so gate 1 draws only e10.
+    // Configure policy sealed.batch_size = 1.
     let policy_doc = json!({
         "schema": POLICY_SCHEMA,
         "unit": UNIT,
@@ -141,7 +76,7 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
     })
     .unwrap();
 
-    // Phase 1 failure: break B0 scenario 1 -> Phase 2 must NOT draw from sealed pool!
+    // Phase 1 failure: break B0 scenario 1 -> nothing is made.
     h.target_out.borrow_mut().insert(id(1), -1);
     let g0 = user.gate(UnitRequest { unit: UNIT.into() }).unwrap();
     assert!(!g0.event.passed);
@@ -150,9 +85,10 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
     evidence_schema.validate(&r0).unwrap();
     assert_eq!(r0["independence"]["sealed"]["status"], "not-run");
     assert_eq!(r0["independence"]["sealed"]["batch_size"], 0);
-    assert_eq!(r0["independence"]["sealed"]["remaining"], 2);
+    assert!(h.asked().is_empty());
 
-    // Fix B0 scenario 1 -> Phase 1 passes, Phase 2 draws e10 and FAILS comparison, revealing e10!
+    // Fix B0 scenario 1 -> Phase 1 passes, Phase 2 makes e10 and FAILS comparison, revealing e10!
+    h.queue(vec![e10.clone()]);
     h.target_out.borrow_mut().insert(id(1), 10);
     let g1 = user.gate(UnitRequest { unit: UNIT.into() }).unwrap();
     assert!(!g1.event.passed);
@@ -161,7 +97,6 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
     evidence_schema.validate(&r1).unwrap();
     assert_eq!(r1["independence"]["sealed"]["status"], "fail");
     assert_eq!(r1["independence"]["sealed"]["batch_size"], 1);
-    assert_eq!(r1["independence"]["sealed"]["remaining"], 1);
     assert_eq!(
         r1["independence"]["sealed"]["revealed_digest"],
         revealed_digest.as_str()
@@ -184,7 +119,7 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
         e10.scenario.scenario_id
     );
 
-    // Now compare sees e10 (revealed) and NEVER sees e20 (unspent).
+    // Now compare sees e10 (revealed).
     let cmp = user.compare(UnitRequest { unit: UNIT.into() }).unwrap();
     let cmp_ids: Vec<&str> = cmp
         .comparison
@@ -193,15 +128,15 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
         .map(|p| p.scenario_id.as_str())
         .collect();
     assert!(cmp_ids.contains(&e10.scenario.scenario_id.as_str()));
-    assert!(!cmp_ids.contains(&e20.scenario.scenario_id.as_str()));
 
     // Fix e10 on target -> Gate 2 reproduces B0 + e10 in one run, passes Phase 1,
-    // draws e20 (Observed) in Phase 2, passes!
+    // makes e20 (Observed) in Phase 2, passes!
     h.target_out
         .borrow_mut()
         .insert(e10.scenario.scenario_id.clone(), 100);
     *h.target_rev.borrow_mut() = "tgt-2".into();
     h.original_runs.borrow_mut().clear();
+    h.queue(vec![e20.clone()]);
     let g2 = user.gate(UnitRequest { unit: UNIT.into() }).unwrap();
     assert!(g2.event.passed, "reasons: {:?}", g2.event.reasons);
     assert_eq!(
@@ -212,7 +147,6 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
     evidence_schema.validate(&r2).unwrap();
     assert_eq!(r2["independence"]["sealed"]["status"], "pass");
     assert_eq!(r2["independence"]["sealed"]["batch_size"], 1);
-    assert_eq!(r2["independence"]["sealed"]["remaining"], 0);
     // Verify sealed arm carries baseline_kind = "observed" for e20.
     let sealed_arm = r2["arms"]
         .as_array()
@@ -231,14 +165,13 @@ fn two_phase_gate_reveals_on_failure_and_subsequent_gate_reproduces_and_verifies
     assert_eq!(st.units[0].status, UnitStatus::Verified);
     assert!(st.units[0].reasons.is_empty());
 
-    // Gate 3 with 0 remaining unspent and policy.sealed.batch_size = 1 MUST fail with unavailable.
+    // Gate 3 has nothing left to vary: the revealed inputs run in Phase 1, so it still passes.
     let g3 = user.gate(UnitRequest { unit: UNIT.into() }).unwrap();
-    assert!(!g3.event.passed);
+    assert!(g3.event.passed, "reasons: {:?}", g3.event.reasons);
     let r3 = h.report_json(&g3.event);
     evidence_schema.validate(&r3).unwrap();
     assert_eq!(r3["independence"]["sealed"]["status"], "unavailable");
     assert_eq!(r3["independence"]["sealed"]["batch_size"], 0);
-    assert_eq!(r3["independence"]["sealed"]["remaining"], 0);
 }
 
 #[test]
@@ -276,12 +209,7 @@ fn static_hidden_partition_is_never_redrawn_when_sealed_batch_is_revealed() {
     h.target_out
         .borrow_mut()
         .insert(e20.scenario.scenario_id.clone(), 200);
-    user.seal(SealRequest {
-        unit: UNIT.into(),
-        entries: vec![e10.clone(), e20.clone()],
-    })
-    .unwrap();
-
+    h.queue(vec![e10.clone()]);
     let g1 = user.gate(UnitRequest { unit: UNIT.into() }).unwrap();
     assert!(g1.event.passed);
     let r1 = h.report_json(&g1.event);
@@ -290,8 +218,9 @@ fn static_hidden_partition_is_never_redrawn_when_sealed_batch_is_revealed() {
         .unwrap()
         .to_owned();
 
-    // Gate 2 now has e10 revealed in Phase 1 visible arm, plus draws e20 in Phase 2.
+    // Gate 2 now has e10 revealed in Phase 1 visible arm, plus makes e20 in Phase 2.
     // The static hidden partition commitment must stay identical!
+    h.queue(vec![e20.clone()]);
     let g2 = user.gate(UnitRequest { unit: UNIT.into() }).unwrap();
     assert!(g2.event.passed);
     let r2 = h.report_json(&g2.event);
