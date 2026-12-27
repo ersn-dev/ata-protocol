@@ -1,8 +1,8 @@
 # Python function driver
 
-> **Language driver:** Not compiled into `ata`. Tools that use it vendor `driver.py` and the
-> codecs they need into their own tool directory. It is bidirectional: the same driver runs the
-> `original` or the `target` side of any tool whose side is Python. It covers single-step
+> **Language driver:** Not compiled into `ata`. A manifest that uses it vendors `driver.py` and
+> the codecs it needs into its own directory. It is bidirectional: the same driver runs the
+> `original` or the `target` side of any migration whose side is Python. It covers single-step
 > function calls; pair-specific type and error mapping belongs in a codec (`value_codec`).
 
 Runs one Python callable per scenario for ATA's runner. Protocol `ata-driver-batch/0`
@@ -20,7 +20,7 @@ minimum Python version for programs migrated with this driver.
 PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 python3 drivers/python-function/driver.py
 ```
 
-A tool manifest's driver entry sets both environment variables. One process serves one side of
+A manifest's driver entry sets both environment variables. One process serves one side of
 one session:
 
 ```json
@@ -52,9 +52,11 @@ Other slot names are refused unless they start with `x-`.
 
 ## Bindings
 
-`bindings` is required and has exactly `files`, `lock_files` and `artifacts`, each a map from
-the manifest-local binding key to a resolved absolute path. The runner passes only this driver's
-bindings. The driver reads only the file that `value_codec` names.
+`bindings` is required. It has `files`, `lock_files` and `artifacts`, each a map from the
+manifest-local binding key to a resolved absolute path. It may also have `original_files` and
+`shared_files`, maps of the same form, and `ignored_names`, a list of strings; no other members
+are accepted. The runner passes only this driver's bindings. The driver reads only the file that
+`value_codec` names.
 
 ## Calls
 
@@ -102,7 +104,7 @@ A Python file defining:
   given the decoded arguments. `args_after` / `x-kwargs-after` still report the decoded objects.
 
 The driver publishes its default codec as the module `ata_python_function_codec` before it loads
-a `value_codec`, so a codec kept with its tool extends it with
+a `value_codec`, so a codec kept with its manifest extends it with
 `import ata_python_function_codec` (for example, subclassing its `Codec`) without a path to
 this directory.
 

@@ -11,10 +11,9 @@ counts as much as work inside it.
 
 | You want to… | Where it lives | Start with |
 | --- | --- | --- |
-| Migrate a project and report what was missing | Your project, with your agent client | [Migrating one project today](README.md#migrating-one-project-today); open an issue for each friction point |
-| Build an *X Anything* tool | Your own repository | [Writing a tool](tools/README.md#writing-a-tool) |
-| Support a language or runtime | A driver in your repository or tool (`drivers/` holds reference examples) | The [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) and [`drivers/python-function/`](drivers/python-function/) |
-| Add a check such as a type checker or linter | A checker in your tool | `targets.<R>.checkers` in [Writing a tool](tools/README.md#6-optional-guide-the-agent-and-add-checks) |
+| Migrate a project and report what was missing | Your project, with your agent client | [A first example](README.md#a-first-example); open an issue for each friction point |
+| Support a language or runtime | A driver next to your project's manifest (`drivers/` holds reference examples) | The [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) and [`drivers/python-function/`](drivers/python-function/) |
+| Add a check such as a type checker or linter | A checker in your project's manifest | [Checkers](tools/README.md#checkers) |
 | Improve the runtime, kernel, or standard | This repository | Issues labeled `priority:current` or `priority:planned`, then the workflow below |
 
 A driver or checker proposed for this repository should be reusable beyond one migration and
@@ -24,8 +23,8 @@ follow the RFC tier below.
 ## Questions and ideas
 
 Use [Discussions](https://github.com/ersn-dev/ata-protocol/discussions) for anything that is not
-yet a unit of work: questions go to Q&A, early proposals to Ideas, and tools, drivers, or
-migrations built with ATA to Show and tell. An idea becomes an issue once it has a concrete scope
+yet a unit of work: questions go to Q&A, early proposals to Ideas, and drivers, checkers, or
+migrations done with ATA to Show and tell. An idea becomes an issue once it has a concrete scope
 and someone to pick it up. Report security vulnerabilities privately as described in
 [`SECURITY.md`](SECURITY.md).
 

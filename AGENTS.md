@@ -11,14 +11,13 @@ and the issue you are working on.
 Decide on the merits of a universal standard. `rust-anything`, where the idea came from, is a
 reference to compare with, not a model for this project's design.
 
-Architecture ([`docs/spec/architecture.md`](docs/spec/architecture.md)): independent tools and
-agents or harnesses connect to ATA through the open standard. ATA combines shared migration
-infrastructure and a minimal, closed verification kernel. Prefer shipped capabilities and
-configuration; allow independent use in other workflows through language-neutral interfaces, without
-an SDK. Keep language-, technology- and migration-specific logic with the tools, never the kernel.
-A tool can be a maintained product or the manifest, data and scripts an agent writes for a single
-migration; both use the same manifest and protocol. Measure success by the work ATA handles out of
-the box and how little code, configuration and new vocabulary users need.
+Architecture ([`docs/spec/architecture.md`](docs/spec/architecture.md)): agents and harnesses
+connect to ATA through the open standard. ATA combines shared migration infrastructure and a
+minimal, closed verification kernel. Prefer shipped capabilities and configuration; allow
+independent use in other workflows through language-neutral interfaces, without an SDK. Keep
+language-, technology- and migration-specific logic in a migration's manifest, data, scripts and
+drivers, never in the kernel. Measure success by the work ATA handles out of the box and how little
+code, configuration and new vocabulary users need.
 
 Reuse existing code and contracts. Keep local changes local; add a crate, abstraction or public
 contract only when a concrete use requires it.
@@ -35,7 +34,7 @@ On demand, only what the task touches:
 | --- | --- |
 | Product scope, kernel boundary, crate roles | [`docs/spec/architecture.md`](docs/spec/architecture.md) |
 | Values, scenarios, observations, migration contracts | [`docs/spec/data-model.md`](docs/spec/data-model.md) |
-| Manifests, operations, drivers, the runner, checkers, agent context | [`docs/spec/tool-protocol.md`](docs/spec/tool-protocol.md) |
+| Manifests, operations, drivers, the runner, checkers, MCP tools | [`docs/spec/tool-protocol.md`](docs/spec/tool-protocol.md) |
 | Store, sessions, approvals, recovery, trust | [`docs/spec/state-and-trust.md`](docs/spec/state-and-trust.md) |
 | Comparison, gate, gate policy, hidden, kernel API | [`docs/spec/verification.md`](docs/spec/verification.md) |
 | Why a rule exists, or changing one | [`docs/decisions.md`](docs/decisions.md) (`ADR-001`..`ADR-035`): do not contradict an accepted decision; propose a revision via a `type:arch` issue |
@@ -88,10 +87,10 @@ Refer to code by symbol (`Tool::original`, `wire::terminate`), not by line numbe
 Built-in, language-neutral drivers live in the `ata-drivers` crate (`crates/drivers/`) and run as
 host subcommands (`ata driver command`, `ata driver http-sequence`). The top-level `drivers/`
 directory holds bidirectional language drivers outside the workspace, not compiled into `ata` and
-vendored by tools, such as the Python function driver and its reference codecs.
-`tools/` holds tool manifests (`ata-tool.json`) and operation commands. The runtime accesses them through
-configuration and protocols, not as Cargo crates. These directories are not architectural layers;
-language-specific implementations can be developed, shared and reused independently.
+vendored next to a manifest, such as the Python function driver and its reference codecs.
+`tools/` holds example and fixture manifests (`ata-tool.json`) and operation commands used by
+tests. The runtime accesses them through configuration and protocols, not as Cargo crates. These
+directories are not architectural layers.
 
 ## Checks (all green before any commit)
 
@@ -155,11 +154,11 @@ Rules at existing block boundaries:
 
 - Only the kernel writes migration state.
 - A unit becomes `verified` only through the gate event.
-- Agents and tools may propose decisions and migration contract changes; only the user approves
-  them, one by one or in advance by a decision mode that only the user can set (ADR-034). Every
-  report says what was accepted without the user.
-- The kernel knows no language, domain or execution shape; that knowledge lives in tools and
-  their components.
+- Agents and manifests' commands may propose decisions and migration contract changes; only the
+  user approves them, one by one or in advance by a decision mode that only the user can set
+  (ADR-034). Every report says what was accepted without the user.
+- The kernel knows no language, domain or execution shape; that knowledge lives in a migration's
+  manifest and its components.
 - Only the kernel partitions scenarios into visible and hidden; external checkers add
   evidence but never clear a mismatch the kernel found.
 
@@ -170,5 +169,4 @@ Rules at existing block boundaries:
 - The founding draft is input, not the spec; the spec changes only through accepted architecture decisions (`type:arch` issue, recorded in [`docs/decisions.md`](docs/decisions.md)).
 - Use `x-` for experimental extensions to an existing format. A key the kernel or the shipped
   workflow depends on cannot stay `x-`: promote it to a first-class name or remove it.
-  Tool-specific additions use the tool's own namespaces (driver `slots`, `tool:<name>` in agent
-  context, checker names), not `x-`.
+  Tool-specific additions use the tool's own namespaces (driver `slots`, checker names), not `x-`.

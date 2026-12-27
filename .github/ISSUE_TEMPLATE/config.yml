@@ -2,7 +2,7 @@ blank_issues_enabled: false
 contact_links:
   - name: Question
     url: https://github.com/ersn-dev/ata-protocol/discussions/categories/q-a
-    about: Ask about using ATA or writing a tool, driver, or checker.
+    about: Ask about using ATA or writing a manifest, driver, or checker.
   - name: Idea
     url: https://github.com/ersn-dev/ata-protocol/discussions/categories/ideas
     about: Propose an idea that is not yet concrete enough for an issue.
