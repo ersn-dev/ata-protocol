@@ -1119,3 +1119,23 @@ fn build(fixture: &Fixture, compiler: &str, args: &[&str]) {
         .unwrap();
     assert!(output.status.success(), "{compiler}: {output:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn identical_signal_crashes_on_both_sides_are_not_checked() {
+    let crash = "import os, signal\nos.kill(os.getpid(), signal.SIGABRT)\n";
+    let fixture = Fixture::new(crash);
+    fs::write(fixture.0.path().join("old.py"), crash).unwrap();
+    let report = fixture.json(&["--inputs", "-", "--extra", "0"], "{\"args\":[]}\n", 2);
+    assert_eq!(report["same"], 0, "{report}");
+    assert_eq!(report["different"], 0, "{report}");
+    let not_checked = report["not_checked"].as_array().unwrap();
+    assert_eq!(not_checked.len(), 1, "{report}");
+    assert!(
+        not_checked[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("signal"),
+        "{report}"
+    );
+}

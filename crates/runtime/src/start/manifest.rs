@@ -202,6 +202,173 @@ impl Plan {
     }
 }
 
+/// Whether `manifest` strictly matches the exact grammar that `ata start --old ... --new ...`
+/// generates: no checkers, target policies, source overrides, custom drivers/operations, extra
+/// members, or `x-` extensions.
+pub(super) fn is_generated_manifest(manifest: &Json) -> bool {
+    let exact_keys = |obj: &Map<String, Json>, expected: &[&str]| {
+        obj.len() == expected.len() && expected.iter().all(|key| obj.contains_key(*key))
+    };
+    let Some(top) = manifest.as_object() else {
+        return false;
+    };
+    if !exact_keys(
+        top,
+        &[
+            "schema",
+            "name",
+            "version",
+            "operations",
+            "sources",
+            "targets",
+            "files",
+            "original_files",
+            "shared_files",
+            "ignored_names",
+            "scenario_pools",
+        ],
+    ) {
+        return false;
+    }
+    if top["schema"] != json!("urn:ata-protocol:schema:manifest:0")
+        || top["name"] != json!(NAME)
+        || top["version"] != json!("0.1.0")
+        || top["files"] != json!({"inputs": "inputs.jsonl"})
+        || top["ignored_names"] != json!(CACHES)
+        || top["scenario_pools"] != json!({UNIT: "inputs"})
+    {
+        return false;
+    }
+    let Some(original_files) = top["original_files"].as_object() else {
+        return false;
+    };
+    if !exact_keys(original_files, &["old"])
+        || original_files["old"].as_str().is_none_or(str::is_empty)
+    {
+        return false;
+    }
+    let Some(shared_files) = top["shared_files"].as_object() else {
+        return false;
+    };
+    if !shared_files.values().all(Json::is_string) {
+        return false;
+    }
+    let Some(operations) = top["operations"].as_object() else {
+        return false;
+    };
+    if !exact_keys(operations, &["discover"]) {
+        return false;
+    }
+    let Some(discover) = operations["discover"].as_object() else {
+        return false;
+    };
+    if !exact_keys(discover, &["mode", "command"])
+        || discover["mode"] != json!("default")
+        || discover["command"] != json!(["ata", "operation", "discover"])
+    {
+        return false;
+    }
+    let Some(sources) = top["sources"].as_object() else {
+        return false;
+    };
+    if !exact_keys(sources, &[SOURCE]) {
+        return false;
+    }
+    let Some(old_source) = sources[SOURCE].as_object() else {
+        return false;
+    };
+    if !exact_keys(old_source, &["driver"])
+        || !is_generated_driver(&old_source["driver"], ("original_files", "old"))
+    {
+        return false;
+    }
+    let Some(targets) = top["targets"].as_object() else {
+        return false;
+    };
+    if !exact_keys(targets, &["new"]) {
+        return false;
+    }
+    let Some(new_target) = targets["new"].as_object() else {
+        return false;
+    };
+    if !exact_keys(new_target, &["prepare", "driver"])
+        || !is_generated_driver(&new_target["driver"], ("artifacts", "new"))
+    {
+        return false;
+    }
+    let Some(prepare) = new_target["prepare"].as_object() else {
+        return false;
+    };
+    if !exact_keys(prepare, &["mode", "command", "slots"])
+        || prepare["mode"] != json!("default")
+        || prepare["command"] != json!(["ata", "operation", "prepare"])
+    {
+        return false;
+    }
+    let Some(prepare_slots) = prepare["slots"].as_object() else {
+        return false;
+    };
+    prepare_slots.contains_key("artifacts")
+        && prepare_slots
+            .keys()
+            .all(|key| matches!(key.as_str(), "artifacts" | "target_artifact" | "build"))
+}
+
+fn is_generated_driver(driver: &Json, own: (&str, &str)) -> bool {
+    let exact_keys = |obj: &Map<String, Json>, expected: &[&str]| {
+        obj.len() == expected.len() && expected.iter().all(|key| obj.contains_key(*key))
+    };
+    let Some(driver) = driver.as_object() else {
+        return false;
+    };
+    if !exact_keys(
+        driver,
+        &[
+            "name",
+            "version",
+            "execution",
+            "command",
+            "files",
+            "inputs",
+            "slots",
+        ],
+    ) {
+        return false;
+    }
+    if driver["name"] != json!("command")
+        || driver["version"] != json!("0.1.0")
+        || driver["execution"] != json!("batch")
+        || driver["command"] != json!(["ata", "driver", "command"])
+        || driver["files"] != json!([])
+    {
+        return false;
+    }
+    let Some(inputs) = driver["inputs"].as_object() else {
+        return false;
+    };
+    if !exact_keys(inputs, &[own.0, "shared_files"])
+        || inputs[own.0] != json!([own.1])
+        || inputs["shared_files"]
+            .as_array()
+            .is_none_or(|list| !list.iter().all(Json::is_string))
+    {
+        return false;
+    }
+    let Some(slots) = driver["slots"].as_object() else {
+        return false;
+    };
+    exact_keys(
+        slots,
+        &[
+            "program",
+            "run_files",
+            "pass_env",
+            "timeout_seconds",
+            "observations",
+        ],
+    ) && slots["observations"] == json!(OBSERVED)
+}
+
 /// The key of every shared path.
 fn keyed(shared: &[String]) -> impl Iterator<Item = (String, &String)> {
     let numbered = shared.iter().zip(1..);
@@ -757,5 +924,41 @@ mod tests {
         }
         let message = slots(Some("./build.sh"), "port/app").unwrap_err().message;
         assert!(message.contains("sh build.sh"), "{message}");
+    }
+
+    #[test]
+    fn generated_manifest_validator_rejects_custom_or_hardened_fields() {
+        let (_project, root) = project();
+        let plan = Plan::new(&root, &commands("rustc src/old.rs", "rustc port/new.rs")).unwrap();
+        assert!(is_generated_manifest(&plan.manifest));
+
+        for mutate in [
+            |m: &mut Json| {
+                m["x-custom"] = json!(true);
+            },
+            |m: &mut Json| {
+                m["targets"]["new"]["checkers"] = json!({});
+            },
+            |m: &mut Json| {
+                m["targets"]["new"]["policy"] = json!({"hidden_count": 1});
+            },
+            |m: &mut Json| {
+                m["targets"]["new"]["sources"] =
+                    json!({"old": {"compare": {"key_order": false, "messages": false}}});
+            },
+            |m: &mut Json| {
+                m["targets"]["new"]["driver"]["slots"]["observations"] = json!(["stdout"]);
+            },
+            |m: &mut Json| {
+                m["sources"]["old"]["driver"]["command"] = json!(["python3", "custom.py"]);
+            },
+            |m: &mut Json| {
+                m["operations"]["context"] = json!({"mode": "default", "command": ["echo"]});
+            },
+        ] {
+            let mut copy = plan.manifest.clone();
+            mutate(&mut copy);
+            assert!(!is_generated_manifest(&copy), "{copy}");
+        }
     }
 }

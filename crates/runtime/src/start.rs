@@ -15,12 +15,15 @@ use std::{
 };
 
 use ata_host::{Tool, folder::slash_path, store::FsStore};
+use ata_kernel::compare::BuiltinComparator;
 use ata_types::{
     api::{
         AddInputsRequest, AgentKernelApi, ApiError, ErrorCode, KernelApi, ProposalRequest,
         RecordRequest, RecordResponse, RecordedUnit, StatusEntry, StatusRequest, StatusResponse,
         UnitInputs, UnitRequest, UnitStatus,
     },
+    compare::{Comparator as _, CompareRequest, PlannedPoint},
+    contract::{Category, Rule},
     json::{
         parse_strict,
         serde_json::{self, json},
@@ -36,14 +39,16 @@ use crate::{
     InitOptions, RecordOptions, RecordRun, Runtime, RuntimeConfig, SourceDefaults, ToolSource,
     diff::{ProgramInput, check_reader, describe, inside, invalid},
     open::{open, project_root, resolve_manifest_path, store_for},
-    proposals::{ExclusionOptions, OptionProposal},
+    proposals::{
+        ExclusionOptions, OptionProposal, changed_files_in, option_exclusions_for_recording,
+    },
     side_error,
-    snapshot::active_snapshot_manifest,
+    snapshot::{active_snapshot_file_bytes, active_snapshot_manifest},
     tool_session,
     work::{Marks, SavedDiff},
     workspace::{private_directory, resolve},
 };
-use manifest::{FOLDER, NAME, OBSERVED, POOL, Plan};
+use manifest::{FOLDER, NAME, OBSERVED, POOL, Plan, SOURCE};
 pub(crate) use manifest::{MANIFEST, UNIT};
 
 /// The line that `ata start` adds to `AGENTS.md`.
@@ -218,6 +223,7 @@ pub fn start(
     let options = Options::read(&root, &request)?;
     let inputs = Inputs::new(request.inputs)?;
     let created = session.is_none();
+    let used_tool_flag = matches!(request.from, StartFrom::Tool(_));
     let mut setup_changed = false;
     let mut warnings = Vec::new();
     let mut trial_files = BTreeSet::new();
@@ -248,7 +254,8 @@ pub fn start(
             Runtime::init(root.clone(), given, config)?
         }
         (Some(_), StartFrom::Commands(given)) if request.again => {
-            let (runtime, changed) = update_generated_setup(&root, &store, &given, config)?;
+            let (runtime, changed) =
+                update_generated_setup(&root, &store, &given, &options, saved.as_ref(), config)?;
             setup_changed = changed;
             commands = Some(given);
             runtime
@@ -256,7 +263,7 @@ pub fn start(
         (Some(session), from) => {
             match from {
                 StartFrom::Commands(given) => {
-                    require_same_commands(&root, &session, &given)?;
+                    require_same_commands(&root, &store, &session, &given)?;
                     commands = Some(given);
                 }
                 StartFrom::Tool(given) => require_same_tool(&root, &session, &given)?,
@@ -303,6 +310,7 @@ pub fn start(
             saved.as_ref(),
             &explicit,
             &trial_files,
+            is_generated,
         )?;
         let units = request.part.map(|part| vec![part]);
         let run = runtime.record_with_options(RecordRequest { units }, request.record)?;
@@ -311,6 +319,7 @@ pub fn start(
             saved.as_ref(),
             &explicit,
             &trial_files,
+            is_generated,
         )?;
         (run, merge_proposals(before, after))
     } else {
@@ -320,6 +329,7 @@ pub fn start(
             saved.as_ref(),
             &explicit,
             &trial_files,
+            is_generated,
         )?
     };
     if let Some(saved) = saved.as_mut().filter(|saved| !saved.marks.is_empty()) {
@@ -336,13 +346,14 @@ pub fn start(
     }
 
     let status = runtime.kernel.status(StatusRequest { unit: None })?;
-    let defaults = (created && !is_generated).then(|| -> Result<_, ApiError> {
-        Ok(ToolDefaults {
-            sources: runtime.accepted_source_defaults(),
-            checkers: runtime.default_checkers()?,
-            snapshot_digest: runtime.snapshot_digest()?,
-        })
-    });
+    let defaults =
+        (created && (used_tool_flag || !is_generated)).then(|| -> Result<_, ApiError> {
+            Ok(ToolDefaults {
+                sources: runtime.accepted_source_defaults(),
+                checkers: runtime.default_checkers()?,
+                snapshot_digest: runtime.snapshot_digest()?,
+            })
+        });
     let path = |(_, path): (String, PathBuf)| slash_path(&path);
     let folders = is_generated.then(|| Folders {
         old: runtime
@@ -551,18 +562,30 @@ fn update_generated_setup(
     root: &Path,
     store: &FsStore,
     commands: &Commands,
+    options: &Options,
+    saved: Option<&SavedDiff>,
     config: RuntimeConfig,
 ) -> Result<(Runtime, bool), ApiError> {
-    let runtime = open(root.to_owned(), config.clone())?;
-    if !runtime.is_generated() {
-        return Err(invalid(
+    let mut runtime = open(root.to_owned(), config.clone())?;
+    let not_generated = || {
+        invalid(
             "changing the setup with ata start --again is only for a migration set up with --old and --new; for an existing manifest, edit it and run ata snapshot",
-        ));
-    }
+        )
+    };
     if !runtime.session.is_snapshotted() {
         return Err(invalid(
             "this session was initialized with --no-snapshot; edit the manifest directly instead",
         ));
+    }
+    if !runtime.is_generated() {
+        return Err(not_generated());
+    }
+    // `ata start --old/--new` always pins an empty `ata/inputs.jsonl` pool; a non-empty pool means
+    // the manifest was user-authored and initialized with `--manifest`.
+    let pool_empty =
+        active_snapshot_file_bytes(store, "inputs.jsonl")?.is_some_and(|bytes| bytes.is_empty());
+    if !pool_empty {
+        return Err(not_generated());
     }
     let plan = Plan::new(root, commands)?;
     if let Some(name) = plan
@@ -576,11 +599,7 @@ fn update_generated_setup(
     }
     let pinned_old = match runtime.tool.original_file_paths().as_slice() {
         [(_, path)] => slash_path(path),
-        _ => {
-            return Err(invalid(
-                "changing the setup with ata start --again is only for a migration set up with --old and --new; for an existing manifest, edit it and run ata snapshot",
-            ));
-        }
+        _ => return Err(not_generated()),
     };
     let pinned_new = manifest::project_path(root, Path::new(&runtime.session.workspace))
         .unwrap_or_else(|| runtime.session.workspace.clone());
@@ -610,6 +629,18 @@ fn update_generated_setup(
     draft_tool
         .check_project_files(root, &runtime.workspace)
         .map_err(|err| invalid(err.message))?;
+
+    // When the old side or shared files changed, verify that the updated old program runs cleanly
+    // and deterministically on visible recorded inputs BEFORE mutating `ata/ata-tool.json` or the
+    // pinned snapshot.
+    let old_or_shared_changed = pinned.as_ref().is_none_or(|pinned| {
+        pinned.get("sources") != plan.manifest.get("sources")
+            || pinned.get("shared_files") != plan.manifest.get("shared_files")
+            || pinned.get("original_files") != plan.manifest.get("original_files")
+    });
+    if old_or_shared_changed {
+        verify_updated_old_side(root, &mut runtime, &draft_tool, options, saved)?;
+    }
     drop(draft);
 
     let failed = |path: &Path, err: io::Error| invalid(format!("{}: {err}", path.display()));
@@ -638,6 +669,109 @@ fn update_generated_setup(
     }
     let runtime = open(root.to_owned(), config)?;
     Ok((runtime, true))
+}
+
+/// Pre-check an updated `--old` command twice on visible recorded inputs (never reading hidden
+/// inputs) under the unit's recording contract before mutating the manifest or pinned snapshot.
+fn verify_updated_old_side(
+    root: &Path,
+    runtime: &mut Runtime,
+    draft_tool: &Tool,
+    options: &Options,
+    saved: Option<&SavedDiff>,
+) -> Result<(), ApiError> {
+    let recorded = runtime
+        .kernel
+        .agent_inputs(UnitRequest { unit: UNIT.into() })?;
+    if recorded.undrawn || recorded.scenarios.is_empty() {
+        return Ok(());
+    }
+    let session = tool_session(root, &runtime.workspace, &runtime.session.target);
+    let run_once = || {
+        let (_, reply) = draft_tool
+            .original(session.clone())
+            .run_scenarios(UNIT.into(), SOURCE.into(), recorded.scenarios.clone())
+            .map_err(|err| invalid(format!("the old program could not run: {}", err.message)))?;
+        if let Some(failure) = reply.failures.first() {
+            let more = match reply.failures.len() - 1 {
+                0 => String::new(),
+                more => format!(" The same goes for {more} more."),
+            };
+            return Err(invalid(format!(
+                "the old program gave no result for a recorded input: {}.{more} Nothing was changed.",
+                failure.reason
+            )));
+        }
+        Ok(reply)
+    };
+    let first = run_once()?;
+    let second = run_once()?;
+
+    let mut contract = runtime.kernel.active_contract(UNIT)?;
+    for (_, candidate) in runtime.kernel.pending_contract_proposals(UNIT)? {
+        for rule in candidate.rules {
+            if rule.category == Category::Excluded {
+                contract.rules.push(rule);
+            }
+        }
+    }
+    let observed = changed_files_in(&first.observations);
+    let ignore_stderr = options.ignore_stderr || saved.is_some_and(|s| s.ignore_stderr);
+    let mut ignore_files = options.ignore_files.clone();
+    let mut readers = options.readers.clone();
+    if let Some(saved) = saved {
+        ignore_files.extend(saved.ignore_files.iter().cloned());
+        readers.extend(saved.readers.iter().cloned());
+    }
+    for (idx, selector) in
+        option_exclusions_for_recording(root, ignore_stderr, &ignore_files, &readers, &observed)
+            .into_iter()
+            .enumerate()
+    {
+        contract.rules.push(Rule {
+            id: format!("start-option-excl-{idx}"),
+            category: Category::Excluded,
+            scenario: None,
+            path: selector,
+            expected: None,
+            expected_json: None,
+        });
+    }
+
+    let mut plan = Vec::new();
+    for scenario in &recorded.scenarios {
+        for decl in scenario.points() {
+            let Some(obs) = first
+                .observations
+                .iter()
+                .find(|record| {
+                    record.scenario_id == scenario.scenario_id && record.point == decl.name
+                })
+                .map(|record| record.observation.clone())
+            else {
+                return Err(invalid(
+                    "the old program did not return every recorded observation; nothing was changed.",
+                ));
+            };
+            plan.push(PlannedPoint {
+                scenario_id: scenario.scenario_id.clone(),
+                point: decl.name,
+                components: decl.components,
+                baseline: Some(obs),
+            });
+        }
+    }
+    let report = BuiltinComparator.reproduce(CompareRequest {
+        plan,
+        contract,
+        reply: Some(second),
+    });
+    if !report.complete() || !report.no_mismatch() {
+        return Err(invalid(
+            "two runs on the old program gave different results on recorded inputs; nothing was changed. Make the old program give the same output every time, for example with a fixed date or seed, then run the same command again",
+        ));
+    }
+    Ok(())
 }
 
 /// Atomically replace `path` with `bytes` via a sibling temporary file in the same directory.
@@ -681,6 +815,7 @@ fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
 /// Refuse commands other than those that the session was set up with.
 fn require_same_commands(
     root: &Path,
+    store: &FsStore,
     session: &Session,
     commands: &Commands,
 ) -> Result<(), ApiError> {
@@ -688,15 +823,25 @@ fn require_same_commands(
         return Err(other_migration("--old and --new are", session));
     }
     let plan = Plan::new(root, commands)?;
-    let path = root.join(MANIFEST);
-    let saved = fs::read_to_string(&path)
-        .map_err(|err| err.to_string())
-        .and_then(|text| parse_strict(&text).map_err(|err| err.to_string()))
-        .map_err(|err| {
-            invalid(format!(
-                "{MANIFEST}: {err}; restore it, or run ata start without the commands"
-            ))
-        })?;
+    let pinned = if session.is_snapshotted() {
+        active_snapshot_manifest(store)?
+    } else {
+        None
+    };
+    let saved = match pinned {
+        Some(manifest) => manifest,
+        None => {
+            let path = root.join(MANIFEST);
+            fs::read_to_string(&path)
+                .map_err(|err| err.to_string())
+                .and_then(|text| parse_strict(&text).map_err(|err| err.to_string()))
+                .map_err(|err| {
+                    invalid(format!(
+                        "{MANIFEST}: {err}; restore it, or run ata start without the commands"
+                    ))
+                })?
+        }
+    };
     let mut differences = plan.differences(&saved);
     if session.workspace != plan.new {
         differences.push("--new-dir");
@@ -968,9 +1113,20 @@ fn scenario(input: &ProgramInput) -> Result<Scenario, ApiError> {
 }
 
 impl Runtime {
-    /// Whether ATA wrote the manifest, for two commands.
+    /// Whether ATA wrote the manifest, for two commands: path, name, pinned snapshot, and exact
+    /// generated manifest structure all match.
     pub(crate) fn is_generated(&self) -> bool {
-        self.session.manifest.as_deref() == Some(MANIFEST) && self.tool.name() == NAME
+        if self.session.manifest.as_deref() != Some(MANIFEST)
+            || self.tool.name() != NAME
+            || !self.session.is_snapshotted()
+        {
+            return false;
+        }
+        let store = store_for(self.root.clone(), &self.config);
+        matches!(
+            active_snapshot_manifest(&store),
+            Ok(Some(manifest)) if manifest::is_generated_manifest(&manifest)
+        )
     }
 
     /// Record what is not recorded yet: the given inputs, or units that an interrupted start
@@ -983,6 +1139,7 @@ impl Runtime {
         saved: Option<&SavedDiff>,
         explicit: &ExclusionOptions<'_>,
         trial_files: &BTreeSet<String>,
+        is_generated: bool,
     ) -> Result<(RecordRun, Vec<OptionProposal>), ApiError> {
         let all = || StatusRequest { unit: None };
         let mut units = self.kernel.status(all())?.units;
@@ -1010,7 +1167,8 @@ impl Runtime {
             .filter(|entry| entry.status != UnitStatus::NotSupported)
             .map(|entry| entry.unit.clone())
             .collect();
-        let before = self.sync_option_proposals(&supported, saved, explicit, trial_files)?;
+        let before =
+            self.sync_option_proposals(&supported, saved, explicit, trial_files, is_generated)?;
         let new: Vec<_> = units
             .into_iter()
             .filter(|entry| entry.status == UnitStatus::Discovered)
@@ -1051,7 +1209,8 @@ impl Runtime {
                 });
             }
         }
-        let after = self.sync_option_proposals(&supported, saved, explicit, trial_files)?;
+        let after =
+            self.sync_option_proposals(&supported, saved, explicit, trial_files, is_generated)?;
         Ok((run, merge_proposals(before, after)))
     }
 
@@ -1061,6 +1220,7 @@ impl Runtime {
         saved: Option<&SavedDiff>,
         explicit: &ExclusionOptions<'_>,
         trial_files: &BTreeSet<String>,
+        is_generated: bool,
     ) -> Result<Vec<OptionProposal>, ApiError> {
         let Some(saved) = saved else {
             return Ok(Vec::new());
@@ -1070,7 +1230,9 @@ impl Runtime {
         }
         let mut proposals = Vec::new();
         for unit in units {
-            if let Some(proposal) = self.sync_start_proposals(unit, saved, explicit, trial_files)? {
+            if let Some(proposal) =
+                self.sync_start_proposals(unit, saved, explicit, trial_files, is_generated)?
+            {
                 proposals.push(proposal);
             }
         }
@@ -1178,8 +1340,13 @@ fn merge_proposals(before: Vec<OptionProposal>, after: Vec<OptionProposal>) -> V
     for entry in before {
         if entry.accepted_by.is_some() {
             merged.push(entry);
-        } else if entry.opened {
-            opened_before.insert((entry.unit, entry.proposal));
+        } else {
+            if entry.opened {
+                opened_before.insert((entry.unit.clone(), entry.proposal.clone()));
+            }
+            if !after.iter().any(|later| later.unit == entry.unit) {
+                merged.push(entry);
+            }
         }
     }
     for mut entry in after {
