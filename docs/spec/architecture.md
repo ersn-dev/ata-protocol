@@ -83,4 +83,5 @@ ATA reuses existing, standard transports rather than inventing a new transport l
 - **Driver sessions:** Persistent runner-to-driver connections use JSON-RPC.
 - **Agent front-end:** Agents interact with ATA workflows and operations over MCP or the `ata` CLI; programmatic workflows can call the public kernel API directly.
 
-Neither tool command `stdin`/`stdout` streams nor runner–driver JSON-RPC traffic constitutes kernel-to-tool communication; protocol details for manifests, operations, drivers, and the agent context envelope are specified in [tool-protocol.md](tool-protocol.md).
+Neither tool command `stdin`/`stdout` streams nor runner–driver JSON-RPC traffic constitutes kernel-to-tool communication; protocol details for manifests, operations, drivers, and the agent tools are specified in [tool-protocol.md](tool-protocol.md).
+

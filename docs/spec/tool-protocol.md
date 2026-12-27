@@ -1,9 +1,9 @@
-# ATA Tool Protocol, Transports, and Agent Context
+# ATA Tool Protocol, Transports, and Agent Tools
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-028, ADR-030
+- **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-030
 
-This specification defines how external migration tools, drivers, and agent clients integrate with ATA. The shared manifest format, wire protocols, evidence binding rules, and agent context envelope are open-standard contracts; shipped runtime defaults, shortcuts, and templates are implementation capabilities addressed by command or path, never by names built into a single runtime.
+This specification defines how external migration tools, drivers, and agent clients integrate with ATA. The shared manifest format, wire protocols, evidence binding rules, and agent tools are open-standard contracts; shipped runtime defaults, shortcuts, and templates are implementation capabilities addressed by command or path, never by names built into a single runtime.
 
 ---
 
@@ -13,9 +13,9 @@ A tool is a logical unit defined by a manifest, not a single process. Its compon
 
 | Channel | Transport | Purpose |
 | --- | --- | --- |
-| Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, context contributions, and checker invocations. Requires no JSON-RPC server or SDK. |
+| Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, and checker invocations. Requires no JSON-RPC server or SDK. |
 | Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by the runner for scenario execution (`batch` or `sequence`). This is runner–driver traffic, not kernel-to-tool traffic. |
-| Agent front-end | MCP (Model Context Protocol) | Exposes read-only context (`ata_context`) and non-deciding migration operations to AI agents. Workflows may also call the public kernel and runtime APIs directly. |
+| Agent front-end | MCP (Model Context Protocol) | Gives AI agents the daily commands as seven tools, none of which decides anything (Section 6). Workflows may also call the public kernel and runtime APIs directly. |
 
 ### 1.1 Extension Points
 
@@ -27,11 +27,11 @@ This section is informative: it indexes, for tool authors, where a tool may use 
 | Target build | `ata operation prepare`, configured by `slots.build`, `slots.env`, `slots.artifacts` and `slots.target_artifact` | `prepare` command per target | §2.1, §3.3 |
 | Execution, each side | `ata driver command` (one program per scenario step, data-model §2.7) and `ata driver http-sequence` (stateful HTTP services) | driver in any language, `batch` or `sequence` | §4 |
 | Value conversion inside a driver | the driver's default codec | `value_codec` slot | §5.1 |
-| Scenarios | `ata scenarios encode`, `ata fuzzer default` (makes sealed inputs in the final check, ADR-030) | any producer that writes a scenario pool (ADR-026) | §2.1 |
+| Scenarios | scenario bodies given to `ata start --inputs` or `ata add`, `ata fuzzer default` (makes sealed inputs in the final check, ADR-030) | any producer that writes a scenario pool (ADR-026) | §2.1 |
 | Comparison | exact; per-unit differences only through a user-approved contract | `targets.<R>.sources.<S>.compare` and `may_differ` per source × target combination (`key_order`, `messages`, `error_native`, scenario-less non-root `may_differ` rules) and driver-reported error kinds (`x-` names) | §2.1, [Verification](verification.md), [Data Model](data-model.md) |
 | Additional checks | — | `targets.<R>.checkers` (non-optional activated at `ata start`, `optional: true` in `--strict` mode) and `targets.<R>.policy` / `targets.<R>.sources.<S>.policy` defaults, overridable per unit via gate policy | §2.1, [Verification](verification.md) |
-| Agent context | ATA's envelope through `ata_context` | `context` operation that adds a contribution | §3.4, §6 |
-| Agent connection | `ata-mcp` | any agent or custom workflow over MCP, the `ata` CLI or the kernel API | §6.2 |
+| Advice for the agent | — | `note` in the manifest | §2.1 |
+| Agent connection | `ata-mcp` | any agent or custom workflow over MCP, the `ata` CLI or the kernel API | §6 |
 
 Fixed by ATA, never replaceable by a tool: the runner (§4.1), the hidden partition of scenarios, comparison and contract approval, the gate, and the evidence and history (state-and-trust).
 
@@ -53,7 +53,7 @@ By default at `ata start`, the host snapshots the manifest and every file it ref
 | `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
 | `note` | Optional string of at most 1000 characters (Unicode code points) for the agent that works on the migration, for example how to run the project's own tests. `ata` shows it as text from the manifest (below). |
-| `operations` | Required `discover`; optional `context`; no other members, `x-` names included. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). `prepare` belongs to each target (below). |
+| `operations` | Required `discover`; no other members, `x-` names included. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). `prepare` belongs to each target (below). A manifest that declares `context`, an operation of earlier drafts, is refused with a message that names `note`. |
 | `sources` | Required map from each source name the tool declares to that source's section (below); at least one entry. |
 | `targets` | Required map from each target name the tool declares to that target's section (below); at least one entry. |
 | `original_files` | Optional map from binding names to project-relative paths of the original source files and folders that make up the baseline revision. The target never receives them. |
@@ -80,13 +80,13 @@ By default at `ata start`, the host snapshots the manifest and every file it ref
 | --- | --- |
 | `prepare` | Required operation entry (Section 3.2) that builds this target. |
 | `driver` | Required driver entry, as for a source, that executes scenarios on this target. |
-| `checkers` | Optional map of named component entries for additional checks on this target. Each checker entry may additionally declare optional `kind` (`"differential"` or `x-<name>`, defaulting to `x-<checker-name>`), `optional` (boolean, defaulting to `false`; `optional: true` checkers run only in `--strict` mode or when explicitly added via `set-policy`), `scenarios` (`"selection"` or a non-empty array of unique `scenario_id` digests, defaulting to `"selection"`), and `bound` (array of unique binding keys, defaulting to the checker's declared `inputs` plus `"target-artifact"`). Non-optional checkers are activated at `ata start` and locked by the session's tool snapshot. A checker cannot select scenarios, approve decisions, or issue verdicts. |
+| `checkers` | Optional map of named component entries for additional checks on this target. Each checker entry may additionally declare optional `kind` (`"differential"` or `x-<name>`, defaulting to `x-<checker-name>`), `optional` (boolean, defaulting to `false`; `optional: true` checkers run only in `--strict` mode or when explicitly added via `set-policy`), `scenarios` (`"selection"` or a non-empty array of unique `scenario_id` digests, defaulting to `"selection"`), and `bound` (array of unique binding keys, defaulting to the checker's declared `inputs` plus `"target-artifact"`; this default `"target-artifact"` is left out when `prepare` designates no `target_artifact`, while a `bound` that names it requires one). Non-optional checkers are activated at `ata start` and locked by the session's tool snapshot. A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `files`, `lock_files` | Optional maps from binding names to paths, bound only for this target. |
 | `required_commands` | Optional prerequisites of this target's commands (below). |
 | `policy` | Optional gate policy defaults for this target (`hidden_count`, `sealed.{batch_size, strict_batch_size}`, `copy_scan.{enabled, ignore}`; the `sealed` numbers are minimums per batch, [Verification](verification.md) §6.1), activated at `ata start` and overridden by combination-level `sources.<S>.policy` or an approved per-unit `policy:1`. |
-| `sources` | Optional map from a declared source name to the section of that source × target combination, listing the sources this target accepts; omitted, it accepts every declared source. A key that names no declared source is refused, and `ata start` refuses a target that accepts none of the declared sources (or refuses `--source S` when the target does not accept `S`). Units whose source is not accepted by the session's target or `--source` pin remain visible with status `not-supported` and are never recorded or gated. A combination section may carry optional `compare` (same shape as `contract:1`'s `compare`: required `key_order` and `messages`, optional `error_native` defaulting to `true`), optional `may_differ` (map from rule IDs to scenario-less non-root `<point>:<path>` selectors only — never `excluded`, `must-change`, or `new-requirement`), and optional `policy` (same shape as target-level `policy`, overriding it for this pair) for units of that `(unit.source, session.target)` combination when no approved unit contract or policy overrides them. Target evidence binds them through the session's manifest view (Section 5.3). |
+| `sources` | Optional map from a declared source name to the section of that source × target combination, listing the sources this target accepts; omitted, it accepts every declared source. A key that names no declared source is refused, an empty map is refused, and `ata start` refuses a target that accepts none of the declared sources (or refuses `--source S` when the target does not accept `S`). Units whose source is not accepted by the session's target or `--source` pin remain visible with status `not-supported` and are never recorded or gated. A combination section may carry optional `compare` (same shape as `contract:1`'s `compare`: required `key_order` and `messages`, optional `error_native` defaulting to `true`), optional `may_differ` (map from rule IDs to scenario-less non-root `<point>:<path>` selectors only — never `excluded`, `must-change`, or `new-requirement`), and optional `policy` (same shape as target-level `policy`, overriding it for this pair) for units of that `(unit.source, session.target)` combination when no approved unit contract or policy overrides them. Target evidence binds them through the session's manifest view (Section 5.3). |
 
-- **Visible bindings:** an entry of a target section may name the top-level bindings and its own section's, never another target's. Top-level entries (`discover`, `context`, every source's `driver`, `scenario_pools`) name top-level bindings only.
+- **Visible bindings:** an entry of a target section may name the top-level bindings and its own section's, never another target's. Top-level entries (`discover`, every source's `driver`, `scenario_pools`) name top-level bindings only.
 - **No overlap:** a section's binding keys must not repeat a top-level key, and no member appears at both levels, so a section neither inherits nor overrides a top-level entry. Different targets may use the same key.
 - **Sharing between targets:** a file two targets use is bound at the top level. An entry two targets use (a driver, a checker, a `prepare`) is repeated in each section; over the same files it has the same component identity (Section 5.3), so a checker pinned in one target's session is the same checker in another's.
 
@@ -101,7 +101,7 @@ By default at `ata start`, the host snapshots the manifest and every file it ref
 - A side's checks run only when that side runs: `sources.<S>.required_commands` before the source driver records or reproduces a baseline or makes sealed inputs ([Verification](verification.md) §4.2) for a unit of source `S`, and the session target's `required_commands` before its `prepare`, driver or checkers run. The host runs each check once per collection, before the side's first launch, and resolves its executable on the side's driver search path: the `PATH` of the driver's `env` (Section 2.2) when it declares one, otherwise the host's `PATH`. Every manifest `command` of that side the host launches (the source driver; the target's `prepare`, driver and checkers) whose executable is the same bare name then launches that resolved path for the rest of the collection, so the check and the calls after it use the same executable. Argument vectors a launched process resolves itself, such as the default `prepare`'s `slots.build` or the command driver's `slots.program`, follow their own search path rules (Section 3.3, [Data Model](data-model.md) §2.7) and carry no same-executable guarantee.
 - The host records each check's actual stdout, with at most one final LF or CRLF removed, as that side's evidence (Section 5.3), whatever rule the entry declares. The resolved path is machine-specific and enters no digest or revision.
 
-**Scenario pool files:** UTF-8 JSON Lines, one scenario record `{scenario_id, body}` ([Data Model](data-model.md) §2.2) per LF-separated line (a final LF is optional), with distinct `scenario_id`s. An empty file is a pool without records: its unit is discovered, but nothing is recorded until the first input is added ([State and Trust](state-and-trust.md) §5.3). Readers recompute each `scenario_id` from its `body`. Any producer may write a pool (ADR-026). The reference host ships `ata scenarios encode` for authors: it reads one scenario `body` per line (values in the ADR-015 short or tagged form), writes the canonical pool records with computed `scenario_id`s in input order, and refuses invalid bodies or values and a scenario repeated after canonicalization, naming the line.
+**Scenario pool files:** UTF-8 JSON Lines, one scenario record `{scenario_id, body}` ([Data Model](data-model.md) §2.2) per LF-separated line (a final LF is optional), with distinct `scenario_id`s. An empty file is a pool without records: its unit is discovered, but nothing is recorded until the first input is added ([State and Trust](state-and-trust.md) §5.3). Readers recompute each `scenario_id` from its `body`. Any producer may write a pool (ADR-026). Authors need not compute ids: `ata start --manifest M --workspace W --inputs FILE` and `ata add FILE` take scenario bodies, one per line with `steps` and `points` (values in the ADR-015 short or tagged form), compute the `scenario_id`s and refuse invalid bodies or values. Neither writes a pool file; the recorded inputs are held by the baseline ([State and Trust](state-and-trust.md) §5.3).
 
 ### 2.2 Component Entries and Bindings
 
@@ -128,7 +128,7 @@ Component entries (a source's `driver`, and a target's `driver` and `checkers` e
 
 - Tool, component, slot, and binding names must match the whole pattern `^[a-z0-9][a-z0-9._-]*$`.
 - Versioned object envelopes permit `x-` extension members using the same name pattern after `x-` (`^x-[a-z0-9][a-z0-9._-]*$`). Named maps (such as `files`, `sources`, `targets` or a target's `checkers`) contain entries, not extension metadata. Extensions confer no authority.
-- `x-` marks an experimental extension: there is no compatibility promise, and other implementations may ignore it. A member that the kernel or the shipped workflow depends on cannot stay `x-`; it is either promoted to a first-class name or removed. Tool-specific additions use the tool's own namespaces (driver `slots`, `tool:<name>` in agent context, checker names), not `x-`. The driver's former `x-env` was promoted this way to the standard `env` member (Section 2.2).
+- `x-` marks an experimental extension: there is no compatibility promise, and other implementations may ignore it. A member that the kernel or the shipped workflow depends on cannot stay `x-`; it is either promoted to a first-class name or removed. Tool-specific additions use the tool's own namespaces (driver `slots`, checker names), not `x-`. The driver's former `x-env` was promoted this way to the standard `env` member (Section 2.2).
 - Program data uses the canonical value encoding defined in ADR-015, not plain configuration JSON.
 - Readers must reject duplicate JSON object members and must support the ADR-015 nesting depth floor inside envelopes.
 
@@ -167,7 +167,6 @@ An operation belongs to the protocol only when something outside the tool must i
 | `default` | Run the runtime-supplied `command`: a host command (Section 2.4) named explicitly by argument vector, never by a runtime-specific built-in selector. The default `discover` is `["ata", "operation", "discover"]` and the default `prepare` is `["ata", "operation", "prepare"]` (Section 3.3). |
 | `own` | Run the tool's declared `command` without a default. |
 | `refine` | Run the default `base` first. Pass the tool's `command` the original request augmented with `default_output` (the validated `ok` payload). The command returns the replacement payload. Refuse if either stage fails. |
-| `refine` with `append` | Valid for `context` only: append the bound UTF-8 text file named by `append` to the default contribution instead of running a refinement command. |
 
 Every operation entry may carry `slots`, an object passed unchanged in each request of the operation, in every stage. It configures the operation's command, as a component's `slots` configure the component (Section 5.1).
 
@@ -177,11 +176,10 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
 | --- | --- | --- |
 | `discover` | Required | `{"units":[...]}` with distinct unit identifiers; an empty list is valid. Each entry is `{"id": "<unit>", "source": "<source>"}` naming a declared source in `sources`, or a bare string `<unit>` only when the manifest declares exactly one source. An IDL is a separate optional tool artifact (ADR-017). |
 | `prepare` | Required, per target | `{"artifacts":{...}}` mapping binding names to paths relative to `session.workspace`. Must name every prepared output used for execution or evidence; the map may be empty when the target runs in place and nothing is prepared, and then target evidence binds no workspace file. Optional `target_artifact` designates a key from `artifacts` for the target executable or native artifact. The host resolves paths within the workspace and binds the files before use. An artifact may be a folder, which is bound like a folder of `shared_files` (Section 2.1), and the path `.` names the whole workspace; `target_artifact` must designate a file, and a checker's `inputs.artifacts` can receive file artifacts only. |
-| `context` | Optional | A contribution to the ATA agent context envelope in the contribution shape below. |
 
 **Default operations:** the host commands that a `default` or `refine` entry names. Each replies like any operation command, refusing with an `error` reply.
 
-- **Default `discover`** (`ata operation discover`) returns the entries of the manifest's `scenario_pools` as `{"id", "source"}` objects, or as bare unit IDs when every entry is a bare binding name (one declared source), reading the manifest from its working directory (the manifest directory). It returns the same units for every target.
+- **Default `discover`** (`ata operation discover`) returns the entries of the manifest's `scenario_pools` as `{"id", "source"}` objects, or as bare unit IDs when every entry is a bare binding name (one declared source), reading the session's manifest in its working directory (the manifest directory), under the file name that the host gives it in the environment variable `ATA_MANIFEST_FILE`. It returns the same units for every target.
 - **Default `prepare`** (`ata operation prepare`) reads its configuration from the request's `slots`, the `slots` of the session target's `prepare` entry, whose members are all optional and no others are allowed except `x-` extensions:
   - `build`: an argument vector run once per request with `session.workspace` as its working directory and no stdin. Its executable must be a bare name resolved as in Section 2.4; its arguments pass verbatim and may name workspace-relative paths. Its stdout and stderr are diagnostic. A failed start or nonzero exit refuses the operation with `build_failed`.
   - `env`: an object of string variables applied to the `build` command's environment (on top of the scrubbed host environment); variable names must be nonempty and contain no `=` or NUL, and values must contain no NUL.
@@ -189,23 +187,11 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
   - `target_artifact`: returned as the reply's `target_artifact`.
 
 **Operation invariants:**
-- Omitted optional operations are unavailable; ATA agent context does not depend on a tool providing a `context` operation.
 - Before starting requested work, refuse missing or incompatible requirements explicitly and name what is unsupported; there is no generic fallback that makes an unsupported migration appear supported.
 - Discovery does not require drivers.
 - Cutover (rebinding callers to the target) is a tool-owned step after the gate, outside ATA; there is no operation for it.
 - Execute scenarios only through the host's built-in runner and the configured drivers, and do not skip configured inputs or checks the work calls for.
 - Before use, validate prepared outputs and reject ambiguous artifact resolution; bind what actually runs.
-
-### 3.4 Tool Contributions (`context`)
-
-- `context` commands receive the ordinary operation request plus `unit` and `agent_context` (the read-only `urn:ata-protocol:schema:agent-context:0` envelope). A `refine` command additionally receives `default_output`.
-- All modes return `{"ok":{...}}` using the same contribution shape:
-  - Optional `items`: envelope items without `id` or `source`, using local category names; each entry has `severity` (`error`, `warning`, or `info`), `category`, `message`, and the optional members `contract`, `location`, `evidence` and `x-` extensions of an envelope item (§6.1).
-  - Optional `text`: an array of strings.
-  - Optional `data`: a JSON object in the tool's namespace.
-- Composition outcome: `default` uses the default contribution; `own` uses the tool's contribution; `refine` uses the replacement contribution (or the base contribution plus appended text).
-- **Non-interference and authority:** No mode can replace ATA's envelope or alter ATA's fields or items. The host stamps `source` (`tool:<name>`) and deterministic item `id`s, namespaces item categories (`tool:<name>/<local>`) and `data`, and merges the contribution without modifying ATA data.
-- A failed, malformed, or oversized contribution is an explicit error, never silent truncation or omission. Contributions are advisory suggestions, never evidence or approvals.
 
 ---
 
@@ -278,7 +264,7 @@ A session binds one tool (either an installed `tool` name or a project-relative 
 - All digests use `sha256:` followed by 64 lowercase hexadecimal digits.
 - Hash JSON artifacts over the canonical text defined in ADR-015 item 9, and hash non-JSON files over their raw bytes.
 - A component's `{name, version, digest}` identity uses the declared driver `name` or the named component's map key. Compute its `digest` over the canonical JSON map from the component's listed `files` binding keys to their file digests (even when there is only one file), including both implementations and active extensions.
-- A checker's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its checkers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a checker whose command, slots, declared inputs, extensions or files changed cannot satisfy a check approved for the old one. The bytes of its declared `inputs` are not part of the identity: they are what the checker examines, and target evidence binds them (`file.<key>`, `lock.<key>`, `prepared.<key>`), so an approved checker stays approved while the target it checks changes.
+- A checker's `digest` also covers its configuration: compute it over the canonical JSON object `{"entry": <its checkers entry as declared>, "files": <that map>}`. A gate policy pins this digest ([Verification](verification.md)), so a checker whose command, slots, declared inputs, extensions or files changed cannot satisfy a check approved for the old one. The bytes of its declared `inputs` are not part of the identity: they are what the checker examines, and target evidence binds them (`file.<key>`, `lock.<key>`, `prepared.<key>`), so an approved checker stays approved while the target it checks changes. `ata` lists each checker that the session target declares with its name, version and this digest, in text and with `--json`, because a gate policy needs them.
 - **Binding references:** A command reference (Section 2.4) enters the declared entry by key, never by path, and the bytes it names are bound by that binding: `file.<key>` (and the component's file map), or `prepared.<key>` for an artifact, which target evidence binds like every prepared artifact. Moving a referenced file to another path with identical bytes therefore leaves baselines and checker identities unchanged (target evidence still changes, because it binds the manifest), while moving a file that a command spells as a path changes the entry and with it everything the entry binds. The host hashes a referenced artifact as part of the target revision before launching it, and a change during collection invalidates the run like any other binding change.
 - **Host identity:** For a host command (Section 2.4), the host identity is the canonical JSON object `{"version": <the host's version>, "digest": <byte digest of the launched host executable>}`. It stands in for the files the host implements:
   - A component whose command is a host command adds it to its digest input: a checker hashes `{"entry", "files", "host"}`, and any other component hashes `{"files": <its map>, "host": <host identity>}` instead of the bare map.
@@ -304,29 +290,21 @@ A session binds one tool (either an installed `tool` name or a project-relative 
 
 ---
 
-## 6. Agent Context Envelope and `ata_context` (ADR-002, ADR-028)
+## 6. Agent Tools over MCP (ADR-002)
 
-### 6.1 Agent Context Envelope (`urn:ata-protocol:schema:agent-context:0`)
+The reference server (`ata-mcp`) gives an agent the daily commands of the CLI as seven tools. Each tool does what its command does, through the same runtime function, and answers with the same object as the command's `--json`, always as on the agent channel ([State and Trust](state-and-trust.md) §8).
 
-Workflows and MCP clients deliver migration context as an agent-client-independent JSON envelope whose `schema` is `urn:ata-protocol:schema:agent-context:0`.
+| Tool | Command | What it does |
+| --- | --- | --- |
+| `ata_status` | `ata` | Says where the work stands ([Verification](verification.md) §4.4). Agents call it first. |
+| `ata_start` | `ata start` | Sets up the migration and records the original, `--again` included. |
+| `ata_diff` | `ata diff` | Compares the new program with the old one during work ([Verification](verification.md) §4.6). |
+| `ata_add` | `ata add` | Adds inputs ([State and Trust](state-and-trust.md) §5.3), or saves or removes a generator. |
+| `ata_final` | `ata --final` | Runs the final check ([Verification](verification.md) §4.4). |
+| `ata_inputs` | `ata inputs` | Lists the visible recorded inputs ([Verification](verification.md) §6.5). |
+| `ata_propose` | `ata propose`, `ata remove-inputs` | Proposes a migration contract or the removal of inputs, always with a reason. It never proposes a gate policy. |
 
-| Field | Semantics |
-| --- | --- |
-| `schema` | Must be `"urn:ata-protocol:schema:agent-context:0"`. |
-| `unit` | Nonempty identifier of the selected unit. |
-| `source` | Declared source runtime name of the selected unit. |
-| `tool` | Name of the session's tool. |
-| `target` | Name of the session's target. |
-| `status` | Derived unit status: `"discovered"`, `"recorded"`, `"verified"`, or `"not-supported"`. |
-| `items` | Ordered array of findings. Each item has `id`, `source` (`"ata"` or `"tool:<name>"`), `severity` (`"error"`, `"warning"`, or `"info"`), `category` (`<source>/<local>`), `message`, and optional `contract` (`{category, result}`, where `result` is `match`, `differs-as-allowed`, `meets-new-expectation`, `meets-requirement`, or `mismatch`), `location`, `evidence` (array of `{kind, value}` distinguishing `"baseline"`, `"expectation"`, and `"target"`), and `x-` extensions. |
-| `text` | Array of `{source, body}` entries. |
-| `data` | Object keyed by source namespace (`"ata"` or `"tool:<name>"`). |
-
-- **Locations:** An observation `location` identifies the `scenario_id`, `point` (observation point name), and `path` using the point-qualified path syntax in [Verification](verification.md). File locations and references are relative to the project root.
-- **Projection and confidentiality:** ATA builds its portion of the envelope from the kernel's read-only visible projection and the relevant target workspace state after partitioning. Context and other agent-facing results must never expose unreleased hidden inputs, hidden observations, unspent sealed scenarios, or references that resolve to them. Sealed scenarios revealed by prior trusted `gate` events (`revealed-batch:0`, ADR-030) are part of the effective visible baseline and are surfaced in `ata_context`.
-- **Tool integration:** When configured, the tool's `context` operation receives this ATA-constructed envelope as `agent_context` and returns a contribution (Section 3.4). Tool contributions are merged into `items`, `text`, and `data` under `tool:<name>`; no tool contribution can replace or alter ATA's fields or items.
-- **Cross-client determinism:** Identical logical inputs must produce the exact same canonical envelope bytes across agent clients. Agent client identity, wall-clock timestamps, process IDs, and invocation details are never inputs to the envelope.
-
-### 6.2 `ata_context` MCP Tool
-
-Over MCP (ADR-002), ATA exposes `ata_context` accepting `{"unit": "<unit_id>"}` (plus an optional `project` when the server is not started for one project) with `outputSchema` set to `urn:ata-protocol:schema:agent-context:0`. Agents call `ata_context` before editing the target workspace so they work from the same canonical context across agent clients. MCP exposes no user decision authority (approval, rejection, the decision mode, history recovery, and tool snapshot replacement via `ata snapshot` exist only on the local user decision channel). An undecided proposal stops no operation; under a decision mode that covers it, a proposal takes effect at once, and the reply says so ([State and Trust](state-and-trust.md) §6.4). Adding inputs needs no such authority ([State and Trust](state-and-trust.md) §5.3). The reference server (`ata-mcp`) resolves the session's tool (`tool` or `manifest`, and its active snapshot when snapshotted) from `.ata/session.json` and sends the agent rules for writing the target, and only those, in the `initialize` result's `instructions`. When `ATA_CONTEXT_DELIVERY_LOG` names a file, it appends one JSON line there for each `ata_context` answer, with the unit, the envelope digest and the client; the log is diagnostic and never evidence.
+- **Project:** each tool takes an optional `project` when the server is not started for one project.
+- **No decision authority:** no tool approves or rejects, sets the decision mode, recovers history, replaces a tool snapshot that the user chose, or shows hidden or unused sealed inputs. What needs the user in the CLI needs the user here too. A proposal takes effect at once only under a decision mode that covers it, and the reply says so ([State and Trust](state-and-trust.md) §6.4).
+- **Running the final check again:** `ata_final` follows the rules of `--again` on the agent channel ([Verification](verification.md) §4.4), so under `ask` it cannot force a run.
+- **Rules for the agent:** `ata-mcp` sends the rules for writing the target, and only those, in the `instructions` of the `initialize` result.
