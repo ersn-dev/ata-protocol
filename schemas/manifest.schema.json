@@ -396,7 +396,7 @@
       }
     },
     "policyDefaults": {
-      "description": "Manifest-declarable gate policy defaults activated at ata init and overridden by an approved unit policy:1.",
+      "description": "Manifest-declarable gate policy defaults activated at ata start and overridden by an approved unit policy:1.",
       "type": "object",
       "properties": {
         "hidden_count": {
