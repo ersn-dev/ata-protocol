@@ -25,6 +25,11 @@
       "type": "string",
       "minLength": 1
     },
+    "note": {
+      "description": "Advice for the agent that works on the migration. ATA shows it as text from the manifest; nothing depends on what it says.",
+      "type": "string",
+      "maxLength": 1000
+    },
     "operations": {
       "type": "object",
       "required": [

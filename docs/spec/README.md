@@ -10,7 +10,7 @@ The ATA Open Specification defines an open, language-neutral standard for code m
 | [data-model.md](data-model.md) | Canonical value model, encoding, scenarios, observations, optional IDL, and migration contracts | Accepted |
 | [tool-protocol.md](tool-protocol.md) | Tool manifests, operations, runner–driver JSON-RPC protocol, and agent context envelope | Accepted |
 | [state-and-trust.md](state-and-trust.md) | Project state, HMAC history, and decision trust boundary | Accepted |
-| [verification.md](verification.md) | Comparison semantics, verification gate, gate policy, evidence items, hidden partition, sealed scenarios, copy scan, independence reporting, confidence, kernel API, and cooperative scenarios | Accepted |
+| [verification.md](verification.md) | Comparison semantics, verification gate, gate policy, evidence items, hidden partition, sealed scenarios, copy scan, independence reporting, status, kernel API, and cooperative scenarios | Accepted |
 
 ## Glossary
 
