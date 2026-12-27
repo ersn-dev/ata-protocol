@@ -183,9 +183,9 @@ fn difference_paths(value: &Value, paths: &mut Vec<String>) {
 fn command_driver_gates_a_program_port() {
     let fixture = Fixture::new();
     fixture.target(PORT);
-    fixture.ata(
+    let started = fixture.ata(
         &[
-            "init",
+            "start",
             "--manifest",
             "ata-tool.json",
             "--workspace",
@@ -193,11 +193,9 @@ fn command_driver_gates_a_program_port() {
         ],
         0,
     );
-    assert_eq!(
-        fixture.ata(&["discover"], 0)["units"],
-        json!([{"id": "greet", "source": "python"}])
-    );
-    assert_eq!(fixture.ata(&["record"], 0)["recorded"][0]["unit"], "greet");
+    assert_eq!(started["units"][0]["unit"], "greet");
+    assert_eq!(started["units"][0]["source"], "python");
+    assert_eq!(started["recording"]["recorded"][0]["unit"], "greet");
 
     let gate = fixture.ata(&["gate", "greet"], 0);
     assert_eq!(gate["event"]["passed"], true, "{gate}");

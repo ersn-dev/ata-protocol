@@ -12,61 +12,66 @@
   "steps": [
     {
       "argv": [
-        "init",
+        "start",
         "--tool",
         "inc-fixture",
         "--workspace",
         "migrated",
-        "--json"
-      ],
-      "exit": 0,
-      "json": {
-        "session": {
-          "tool": "inc-fixture",
-          "target": "target",
-          "snapshot": true,
-          "workspace": "migrated",
-          "project_id": "$project_id",
-          "schema": "urn:ata-protocol:schema:session:1"
-        }
-      }
-    },
-    {
-      "argv": [
-        "discover",
-        "--json"
-      ],
-      "exit": 0,
-      "json": {
-        "units": [
-          {
-            "id": "inc",
-            "source": "original"
-          }
-        ]
-      }
-    },
-    {
-      "argv": [
-        "record",
-        "inc",
         "--no-seal",
         "--json"
       ],
       "capture": {
-        "baseline": "/recorded/0/baseline_digest"
+        "baseline": "/recording/recorded/0/baseline_digest"
       },
       "exit": 0,
       "json": {
-        "pending": [],
-        "recorded": [
+        "agents_line": "added",
+        "created": true,
+        "diff": null,
+        "folders": null,
+        "guide": "$messages",
+        "next": "$message",
+        "proposals": [],
+        "recording": {
+          "pending": [],
+          "recorded": [
+            {
+              "baseline_digest": "$digest",
+              "unit": "inc"
+            }
+          ],
+          "unchanged": [],
+          "without_inputs": []
+        },
+        "repeated_inputs": 0,
+        "session": {
+          "project_id": "$project_id",
+          "schema": "urn:ata-protocol:schema:session:1",
+          "snapshot": true,
+          "target": "target",
+          "tool": "inc-fixture",
+          "workspace": "migrated"
+        },
+        "setup_changed": false,
+        "setup_changes": 0,
+        "units": [
           {
-            "baseline_digest": "$digest",
+            "contract_digest": null,
+            "decisions": {
+              "accepted": [],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            },
+            "reasons": "$messages",
+            "source": "original",
+            "status": "recorded",
+            "unauthenticated_decisions": [],
             "unit": "inc"
           }
         ],
-        "unchanged": [],
-        "without_inputs": []
+        "variables": [],
+        "warnings": []
       }
     },
     {

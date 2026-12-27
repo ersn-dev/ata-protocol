@@ -133,7 +133,7 @@ fn three_stage_separate_env_gate_and_copy_scan() {
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
@@ -141,8 +141,6 @@ fn three_stage_separate_env_gate_and_copy_scan() {
         ],
         0,
     );
-    harness.json(&["--authority", auth, "discover"], 0);
-    harness.json(&["--authority", auth, "record", "inc"], 0);
     let reproduced = harness.json(&["--authority", auth, "reproduce", "inc"], 0);
     assert_eq!(reproduced["unit"], "inc");
     let fp_digest = reproduced["fingerprints_digest"]
@@ -267,16 +265,15 @@ fn small_original_file_reports_too_small_and_not_applicable() {
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
             "migrated",
+            "--no-seal",
         ],
         0,
     );
-    harness.json(&["--authority", auth, "discover"], 0);
-    harness.json(&["--authority", auth, "record", "inc", "--no-seal"], 0);
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
     let target_file = harness.root().join("migrated/subject.py");

@@ -751,7 +751,7 @@ fn other_migration(what: &str, session: &Session) -> ApiError {
 
 fn plain_inputs_refused() -> ApiError {
     invalid(
-        "--inputs and --samples are for a migration set up with --old and --new. The inputs of this manifest are in its scenario pools; add more with ata add-inputs UNIT --inputs FILE",
+        "--inputs and --samples are for a migration set up with --old and --new. The inputs of this manifest are in its scenario pools; add more with ata add FILE --part UNIT",
     )
 }
 
@@ -1135,7 +1135,7 @@ impl Runtime {
         if let Some(entry) = units.iter().find(missing) {
             return Ok(match is_generated {
                 true => "ata start --inputs FILE".into(),
-                false => format!("ata add-inputs {} --inputs FILE", entry.unit),
+                false => format!("ata add FILE --part {}", entry.unit),
             });
         }
         let has_new = |entry: &StatusEntry| {

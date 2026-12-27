@@ -21,12 +21,12 @@ use std::{
     process::ExitCode,
 };
 
-use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, diff::Verdict, response};
+use ata_runtime::{Runtime, RuntimeConfig, diff::Verdict, response};
 use ata_types::{
     api::{
-        AddInputsRequest, ApiError, BaselineResponse, ErrorCode, GateEnvironment, ProposalRequest,
-        ProposeContractRequest, ProposePolicyRequest, ProposeRemovalRequest, RecordRequest,
-        StatusRequest, UnitInputs, UnitRequest, UnitStatus,
+        ApiError, BaselineResponse, ErrorCode, GateEnvironment, ProposalRequest,
+        ProposeContractRequest, ProposePolicyRequest, ProposeRemovalRequest, StatusRequest,
+        UnitRequest, UnitStatus,
     },
     confidence::ConfidenceRequest,
     decisions::DecisionMode,
@@ -37,10 +37,9 @@ use clap::Parser as _;
 
 use args::{Args, Command, GateEnvArg, ModeArg, ShowCommand};
 use output::{
-    Output, approved_next_hint, canonical, gate_next_hint, mode_name, printable, record_next_hint,
-    show_proposal, status_next_hint, write_added_inputs, write_compare_header, write_comparison,
-    write_confidence, write_context, write_decisions, write_gate, write_init, write_proposed,
-    write_record, write_seal_summary, write_status_line,
+    Output, approved_next_hint, canonical, gate_next_hint, mode_name, printable, show_proposal,
+    status_next_hint, write_compare_header, write_comparison, write_confidence, write_context,
+    write_decisions, write_gate, write_proposed, write_seal_summary, write_status_line,
 };
 
 fn main() -> ExitCode {
@@ -93,56 +92,6 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 false => ExitCode::from(2),
             });
         }
-        Command::Init {
-            tool,
-            manifest,
-            source,
-            target,
-            workspace,
-            no_snapshot,
-        } => {
-            let tool_source = match (tool, manifest) {
-                (Some(name), None) => ToolSource::Installed(name),
-                (None, Some(path)) => ToolSource::Manifest(path),
-                _ => {
-                    return Err(invalid_request(
-                        "init requires exactly one of --tool or --manifest",
-                    ));
-                }
-            };
-            let runtime = Runtime::init(
-                project,
-                InitOptions {
-                    tool: tool_source,
-                    source,
-                    target,
-                    workspace,
-                    snapshot: !no_snapshot,
-                },
-                RuntimeConfig::from_env().with_authority(authority),
-            )?;
-            let accepted = runtime.accepted_source_defaults();
-            let checkers = runtime.default_checkers()?;
-            let snapshot_digest = if !no_snapshot {
-                runtime.snapshot_digest()?
-            } else {
-                None
-            };
-            output.emit(
-                || response::init(runtime.session()),
-                |out| {
-                    write_init(
-                        out,
-                        &runtime.session().workspace,
-                        &accepted,
-                        &checkers,
-                        snapshot_digest.as_deref(),
-                        &runtime.session().target,
-                    )?;
-                    Ok(())
-                },
-            )?;
-        }
         Command::Snapshot => {
             let response = Runtime::replace_snapshot(
                 project,
@@ -160,110 +109,12 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 },
             )?;
         }
-        Command::Discover => {
-            let response =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
-                    .api()
-                    .discover()?;
-            output.emit(
-                || response::discover(&response),
-                |out| {
-                    writeln!(out, "Discovered {} units", response.units.len())?;
-                    for unit in &response.units {
-                        writeln!(out, "  {:?} ({})", unit.id, unit.source)?;
-                    }
-                    writeln!(out, "Next: ata record")?;
-                    Ok(())
-                },
-            )?;
-        }
-        Command::Record {
-            units,
-            seal_count,
-            no_seal,
-        } => {
-            let mut runtime =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
-            let units = (!units.is_empty()).then_some(units);
-            let effective_seal_count = if no_seal { 0 } else { seal_count };
-            let run = runtime.record_with_options(
-                RecordRequest { units },
-                ata_runtime::RecordOptions {
-                    seal_count: effective_seal_count,
-                    seal_budget: ata_runtime::DEFAULT_SEAL_BUDGET,
-                },
-            )?;
-            let response = run.response;
-            // Who accepted the replacements that this recording published.
-            let mut accepted = Vec::new();
-            if !json {
-                for entry in &response.recorded {
-                    if entry.proposal.is_none() {
-                        continue;
-                    }
-                    let unit = Some(entry.unit.clone());
-                    let status = runtime.api().status(StatusRequest { unit })?;
-                    accepted.extend(
-                        status
-                            .units
-                            .into_iter()
-                            .flat_map(|unit| unit.decisions.accepted),
-                    );
-                }
-            }
-            output.emit(
-                || response::record(&response),
-                |out| {
-                    if let Some(count) = run.auto_discovered {
-                        writeln!(out, "Discovered {count} units")?;
-                    }
-                    write_record(out, &response, &accepted)?;
-                    for (unit, result) in &run.seals {
-                        match result {
-                            Ok(report) => write_seal_summary(out, report, effective_seal_count)?,
-                            Err(err) => writeln!(
-                                out,
-                                "  {unit:?}: sealing skipped ({})",
-                                err.message.escape_debug()
-                            )?,
-                        }
-                    }
-                    let after_recovery = response.pending.first().is_some_and(|first| {
-                        let proposal = first.proposal.clone();
-                        runtime
-                            .api()
-                            .proposal(ProposalRequest { proposal })
-                            .is_ok_and(|reviewed| reviewed.proposal.replaces == Some(None))
-                    });
-                    writeln!(out, "Next: {}", record_next_hint(&response, after_recovery))?;
-                    Ok(())
-                },
-            )?;
-        }
         Command::Add(options) => {
             let config = RuntimeConfig::from_env().with_authority(authority);
             let report = ata_runtime::add::add(project, options.request()?, config)?;
             output.emit(
                 || response::add(&report),
                 |out| commands::add::show(out, &report),
-            )?;
-        }
-        Command::AddInputs { unit, inputs } => {
-            let scenarios = commands::scenarios::read(&inputs)?;
-            let response =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
-                    .add_inputs(AddInputsRequest {
-                        units: vec![UnitInputs { unit, scenarios }],
-                    })?;
-            output.emit(
-                || response::add_inputs(&response),
-                |out| {
-                    write_added_inputs(out, &response)?;
-                    for entry in &response.units {
-                        writeln!(out, "Next: ata compare {}", entry.unit)?;
-                    }
-                    Ok(())
-                },
             )?;
         }
         Command::RemoveInputs {
@@ -658,7 +509,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 || response::recover(&response),
                 |out| {
                     writeln!(out, "Recovered: {}", response.recovered.description())?;
-                    writeln!(out, "Next: ata record")?;
+                    writeln!(out, "Next: ata start --again")?;
                     Ok(())
                 },
             )?;
@@ -857,7 +708,7 @@ fn resolve_units(
         .collect();
     if supported.is_empty() {
         return Err(invalid_request(
-            "no supported discovered units; run `ata discover` or `ata record` first",
+            "no supported discovered units; run `ata start` first",
         ));
     }
     Ok(supported)

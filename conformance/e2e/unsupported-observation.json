@@ -13,44 +13,11 @@
   "steps": [
     {
       "argv": [
-        "init",
+        "start",
         "--tool",
         "inc-fixture",
         "--workspace",
         "migrated",
-        "--json"
-      ],
-      "exit": 0,
-      "json": {
-        "session": {
-          "tool": "inc-fixture",
-          "target": "target",
-          "snapshot": true,
-          "workspace": "migrated",
-          "project_id": "$project_id",
-          "schema": "urn:ata-protocol:schema:session:1"
-        }
-      }
-    },
-    {
-      "argv": [
-        "discover",
-        "--json"
-      ],
-      "exit": 0,
-      "json": {
-        "units": [
-          {
-            "id": "inc",
-            "source": "original"
-          }
-        ]
-      }
-    },
-    {
-      "argv": [
-        "record",
-        "inc",
         "--no-seal",
         "--json"
       ],

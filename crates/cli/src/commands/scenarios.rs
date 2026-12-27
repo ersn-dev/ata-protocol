@@ -1,11 +1,9 @@
 //! Scenario bodies, one per line: `ata scenarios encode` turns them into a canonical scenario pool
-//! (data model §2), and `ata add-inputs` reads them.
+//! (data model §2), and `ata add` reads them.
 
 use std::{
     collections::HashMap,
-    fs,
     io::{self, Read},
-    path::Path,
 };
 
 use ata_types::{
@@ -37,18 +35,6 @@ pub(crate) fn run(command: Scenarios) -> Result<bool, ApiError> {
         }
     }
     Ok(true)
-}
-
-/// Read the scenario bodies of a file, or of stdin for `-`.
-pub(crate) fn read(path: &Path) -> Result<Vec<Scenario>, ApiError> {
-    let failure = |err: String| invalid_request(&format!("inputs {}: {err}", path.display()));
-    let text = if path.as_os_str() == "-" {
-        io::read_to_string(io::stdin())
-    } else {
-        fs::read_to_string(path)
-    }
-    .map_err(|err| failure(err.to_string()))?;
-    parse(&text).map_err(failure)
 }
 
 /// Encode JSON lines of scenario bodies as pool records `{"body", "scenario_id"}` in canonical

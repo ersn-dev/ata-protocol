@@ -29,17 +29,28 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(original: &str, inputs: &[i64], init_flags: &[&str]) -> Self {
+    fn unstarted(original: &str, inputs: &[i64]) -> Self {
         let project = fake_project(original);
         let config = tempfile::tempdir().unwrap();
         let tool_dir = install_test_tool(config.path().join("inc-fixture"), inputs, &["result"]);
-        let fixture = Self {
+        Self {
             project,
             config,
             tool_dir,
-        };
-        let mut args = vec!["init", "--tool", "inc-fixture", "--workspace", "migrated"];
-        args.extend(init_flags);
+        }
+    }
+
+    fn new(original: &str, inputs: &[i64], start_flags: &[&str]) -> Self {
+        let fixture = Self::unstarted(original, inputs);
+        let mut args = vec![
+            "start",
+            "--tool",
+            "inc-fixture",
+            "--workspace",
+            "migrated",
+            "--no-seal",
+        ];
+        args.extend(start_flags);
         fixture.json(&args, 0);
         fixture
     }
@@ -62,7 +73,7 @@ impl Fixture {
         let mut all = args.to_vec();
         all.push("--json");
         let output = self.run(&all, exit);
-        let bytes = if exit == 2 {
+        let bytes = if output.stdout.is_empty() {
             &output.stderr
         } else {
             &output.stdout
@@ -70,14 +81,14 @@ impl Fixture {
         parse_strict(std::str::from_utf8(bytes).unwrap().trim()).unwrap()
     }
 
-    fn record(&self) -> Value {
-        self.json(&["record", "--no-seal"], 0)
+    fn record_again(&self, exit: i32) -> Value {
+        self.json(&["start", "--again", "--no-seal"], exit)
     }
 
     fn add(&self, inputs: &[i64], exit: i32) -> Value {
         let bodies: String = inputs.iter().map(|&n| body_line(n)).collect();
         fs::write(self.project.path().join("bodies.jsonl"), bodies).unwrap();
-        self.json(&["add-inputs", "inc", "--inputs", "bodies.jsonl"], exit)
+        self.json(&["add", "bodies.jsonl", "--part", "inc"], exit)
     }
 
     fn write_target(&self, source: &str) {
@@ -188,7 +199,6 @@ const WRONG_FOR_TWO: &str = "def inc(n):\n    return 0 if n == 2 else n + 1\n";
 #[test]
 fn an_input_that_failed_a_gate_keeps_failing_after_more_are_added() {
     let fixture = Fixture::new(INC_PROGRAM, &[1], &[]);
-    fixture.record();
     fixture.add(&[2], 0);
     fixture.write_target(WRONG_FOR_TWO);
     assert!(
@@ -215,20 +225,24 @@ fn an_input_that_failed_a_gate_keeps_failing_after_more_are_added() {
 
 #[test]
 fn a_unit_without_inputs_gets_its_first_baseline_from_add_inputs() {
-    let fixture = Fixture::new(INC_PROGRAM, &[], &[]);
-    let output = fixture.run(&["record", "--no-seal"], 0);
+    let fixture = Fixture::unstarted(INC_PROGRAM, &[]);
+    let output = fixture.run(
+        &[
+            "start",
+            "--tool",
+            "inc-fixture",
+            "--workspace",
+            "migrated",
+            "--no-seal",
+        ],
+        2,
+    );
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        text.contains("no inputs yet; add some with ata add-inputs inc --inputs <FILE>"),
-        "{text}"
-    );
-    assert!(
-        text.contains("Next: ata add-inputs inc --inputs <FILE>"),
-        "{text}"
-    );
+    assert!(text.contains("inc: nothing is recorded yet"), "{text}");
+    assert!(text.contains("Next: ata add FILE --part inc"), "{text}");
     assert_eq!(fixture.status()["status"], "discovered");
 
-    let args = ["add-inputs", "inc", "--inputs", "-", "--json"];
+    let args = ["add", "-", "--part", "inc", "--json"];
     let mut child = fixture
         .command(&args)
         .stdin(Stdio::piped())
@@ -244,7 +258,7 @@ fn a_unit_without_inputs_gets_its_first_baseline_from_add_inputs() {
         .unwrap();
     let output = check_exit(child.wait_with_output().unwrap(), &args, 0);
     let added = parse_strict(std::str::from_utf8(&output.stdout).unwrap().trim()).unwrap();
-    assert_eq!(added["units"][0]["added"], 2, "{added}");
+    assert_eq!(added["added"], 2, "{added}");
 
     assert_eq!(fixture.baseline_ids(), [id(1), id(2)]);
     fixture.write_target(INC_PROGRAM);
@@ -255,7 +269,6 @@ fn a_unit_without_inputs_gets_its_first_baseline_from_add_inputs() {
 fn only_an_approved_removal_takes_an_input_out() {
     // Without a snapshot the edited pool file is what every command reads.
     let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &["--no-snapshot"]);
-    fixture.record();
     fixture.write_target(INC_PROGRAM);
     fixture.gate(true);
     let digest = fixture.baseline_digest();
@@ -264,9 +277,13 @@ fn only_an_approved_removal_takes_an_input_out() {
     let full = fs::read_to_string(&pool).unwrap();
     let first = full.split_inclusive('\n').next().unwrap();
     fs::write(&pool, first).unwrap();
-    let recorded = fixture.record();
-    assert_eq!(recorded["unchanged"], json!(["inc"]), "{recorded}");
-    assert_eq!(recorded["pending"], json!([]), "{recorded}");
+    let recorded = fixture.record_again(0);
+    assert_eq!(
+        recorded["recording"]["unchanged"],
+        json!(["inc"]),
+        "{recorded}"
+    );
+    assert_eq!(recorded["recording"]["pending"], json!([]), "{recorded}");
     assert_eq!(fixture.baseline_digest(), digest);
     fixture.write_target(WRONG_FOR_TWO);
     assert!(
@@ -294,23 +311,28 @@ fn only_an_approved_removal_takes_an_input_out() {
 
     // A removed input stays removed although the pool lists it again.
     fs::write(&pool, full).unwrap();
-    assert_eq!(fixture.record()["unchanged"], json!(["inc"]));
+    assert_eq!(
+        fixture.record_again(0)["recording"]["unchanged"],
+        json!(["inc"])
+    );
     assert_eq!(fixture.baseline_ids(), [id(1)]);
 }
 
 #[test]
 fn a_changed_original_keeps_the_baseline_until_it_is_restored() {
     let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &[]);
-    fixture.record();
     fixture.write_target(INC_PROGRAM);
     fixture.gate(true);
     let digest = fixture.baseline_digest();
 
     let original = fixture.project.path().join("src/subject.py");
     fs::write(&original, "def inc(n):\n    return n + 5\n").unwrap();
-    let recorded = fixture.record();
-    assert_eq!(recorded["recorded"], json!([]), "{recorded}");
-    assert_eq!(recorded["pending"][0]["unit"], "inc", "{recorded}");
+    let recorded = fixture.record_again(2);
+    assert_eq!(recorded["recording"]["recorded"], json!([]), "{recorded}");
+    assert_eq!(
+        recorded["recording"]["pending"][0]["unit"], "inc",
+        "{recorded}"
+    );
     assert_eq!(fixture.baseline_digest(), digest);
 
     // The agent goes on comparing and gating against the old results; only the gate cannot pass.
@@ -323,11 +345,14 @@ fn a_changed_original_keeps_the_baseline_until_it_is_restored() {
 
     let refused = fixture.add(&[3], 2);
     let message = refused["message"].as_str().unwrap();
-    assert!(message.contains("restore"), "{refused}");
+    assert!(
+        message.to_ascii_lowercase().contains("restore"),
+        "{refused}"
+    );
     assert_eq!(fixture.baseline_digest(), digest);
 
     fs::write(&original, INC_PROGRAM).unwrap();
-    assert_eq!(fixture.add(&[3], 0)["units"][0]["added"], 1);
+    assert_eq!(fixture.add(&[3], 0)["added"], 1);
     assert_eq!(fixture.gate(true).len(), 3);
 }
 
@@ -336,7 +361,6 @@ fn an_input_with_unstable_output_is_refused_by_name() {
     let original =
         "import os\n\ndef inc(n):\n    return os.urandom(16).hex() if n == 7 else n + 1\n";
     let fixture = Fixture::new(original, &[1], &[]);
-    fixture.record();
     let digest = fixture.baseline_digest();
 
     let refused = fixture.add(&[2, 7], 2);
@@ -373,7 +397,6 @@ fn propose_any_result(fixture: &Fixture) -> String {
 #[test]
 fn a_migration_with_an_undecided_contract_reaches_a_report_without_any_decision() {
     let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &[]);
-    fixture.record();
     fixture.write_target(WRONG_FOR_TWO);
     let proposal = propose_any_result(&fixture);
 
@@ -400,7 +423,6 @@ fn a_migration_with_an_undecided_contract_reaches_a_report_without_any_decision(
 #[test]
 fn what_a_mode_accepted_is_named_before_the_verdict() {
     let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &[]);
-    fixture.record();
     fixture.write_target(WRONG_FOR_TWO);
     fixture
         .user()
@@ -441,7 +463,6 @@ fn what_a_mode_accepted_is_named_before_the_verdict() {
 #[test]
 fn show_proposal_surfaces_prior_auto_must_change_expectation() {
     let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &[]);
-    fixture.record();
     let scenario_id = fixture.baseline_ids().remove(0);
     fixture
         .user()
@@ -510,7 +531,6 @@ fn show_proposal_surfaces_prior_auto_must_change_expectation() {
 #[test]
 fn decide_refuses_without_a_terminal_and_records_nothing() {
     let fixture = Fixture::new(INC_PROGRAM, &[1], &[]);
-    fixture.record();
     let proposal = propose_any_result(&fixture);
     for args in [
         &["decide"][..],

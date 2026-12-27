@@ -25,11 +25,7 @@ const ATA_HELP_TEMPLATE: &str = "\
 
 Setup & Recording:
   start          Connect an old and a new program and record the old one
-  init           Set up a migration session
-  discover       Discover and commit the unit ids
-  record         Record baselines (auto-discovers if needed)
   add            Record more inputs, or save a generator of inputs for ata diff
-  add-inputs     Add inputs to a unit; needs no approval
   seal           Generate and seal additional fuzzed scenarios
 
 Verification:
@@ -288,12 +284,6 @@ scenario is refused. Example, for the `command` driver:
    \"steps\":[{\"action\":\"run\",\"input\":{\"$map\":[[\"args\",[\"hello\"]]]}}]}
 (written on a single line)";
 
-pub(crate) const ADD_INPUTS_HELP: &str = "\
-Input: one JSON scenario body per line, no `scenario_id`, in the format that
-`ata scenarios encode --help` describes. Only inputs that are not yet recorded
-run on the original, twice each. Earlier results stay as they are. Adding
-inputs makes no sealed scenarios; `ata seal UNIT` makes them.";
-
 pub(crate) const DECIDE_HELP: &str = "\
 No proposal stops the work: the user can decide them all at the end.
 `ata decide` shows each waiting one with its review; approve, reject or leave it.
@@ -363,56 +353,11 @@ pub(crate) enum Command {
     /// Connect an old and a new program, record what the old one does, and show how to go on.
     #[command(after_long_help = START_HELP)]
     Start(Box<crate::commands::start::Start>),
-    /// Set up a migration session.
-    #[command(group(ArgGroup::new("tool_source").required(true).args(["tool", "manifest"])))]
-    Init {
-        /// Installed tool whose manifest serves both sides.
-        #[arg(long)]
-        tool: Option<String>,
-        /// Project-relative path to a tool manifest (`ata-tool.json`).
-        #[arg(long)]
-        manifest: Option<PathBuf>,
-        /// Pin the session to one declared source.
-        #[arg(long)]
-        source: Option<String>,
-        /// One of the targets the tool declares; required when it declares several.
-        #[arg(long)]
-        target: Option<String>,
-        /// Project-relative target workspace.
-        #[arg(long)]
-        workspace: String,
-        /// Do not snapshot the tool manifest and bound files into `.ata/objects`.
-        #[arg(long, help_heading = "Advanced")]
-        no_snapshot: bool,
-    },
     /// Replace the session's pinned tool snapshot from the current manifest and bound files.
     Snapshot,
-    /// Discover and commit the unit ids.
-    Discover,
-    /// Record baselines, for all discovered units if none are specified. Auto-discovers
-    /// when no units are discovered yet. A recorded unit only gains new pool inputs;
-    /// replacements and first publications after recovery are staged as proposals for `decide`.
-    Record {
-        units: Vec<String>,
-        /// Target number of fuzzed scenarios to seal per newly recorded or replaced unit
-        /// (default 80). Units that only gain inputs are not sealed again.
-        #[arg(long, default_value_t = ata_runtime::DEFAULT_SEAL_COUNT, help_heading = "Advanced")]
-        seal_count: usize,
-        /// Skip record-time fuzzing and sealing.
-        #[arg(long, help_heading = "Advanced")]
-        no_seal: bool,
-    },
     /// Record more inputs, or save a program that prints inputs for `ata diff`.
     #[command(after_long_help = ADD_HELP)]
     Add(crate::commands::add::Add),
-    /// Add inputs to a unit and record their results on the original. Needs no approval.
-    #[command(after_long_help = ADD_INPUTS_HELP)]
-    AddInputs {
-        unit: String,
-        /// File with one scenario body per line, or `-` for stdin.
-        #[arg(long, value_name = "FILE")]
-        inputs: PathBuf,
-    },
     /// Propose to remove recorded inputs from a unit. They count until the proposal is approved.
     RemoveInputs {
         unit: String,
@@ -520,13 +465,10 @@ mod tests {
 
     #[test]
     fn input_commands_require_their_source_ids_and_reason() {
-        let Command::AddInputs { unit, inputs } =
-            parse(&["add-inputs", "calc", "--inputs", "-"]).unwrap()
-        else {
-            panic!("expected add-inputs");
-        };
-        assert_eq!(unit, "calc");
-        assert_eq!(inputs, PathBuf::from("-"));
+        assert!(matches!(
+            parse(&["add", "-", "--part", "calc"]).unwrap(),
+            Command::Add(_)
+        ));
 
         let Command::RemoveInputs {
             unit,
@@ -540,7 +482,7 @@ mod tests {
         assert_eq!(scenario_ids, ["a", "b"]);
 
         for incomplete in [
-            &["add-inputs", "calc"][..],
+            &["add"][..],
             &["remove-inputs", "calc", "--reason", "wrong"],
             &["remove-inputs", "calc", "a"],
         ] {

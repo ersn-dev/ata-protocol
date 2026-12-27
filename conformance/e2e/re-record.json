@@ -1,5 +1,5 @@
 {
-  "$comment": "Recording unchanged content publishes nothing and proposes nothing. A changed original stages the candidate as a re-record proposal and the recorded baseline stays in force; a later record publishes exactly the approved candidate. Every replacement needs a fresh approval, also one that returns to an earlier baseline.",
+  "$comment": "Recording unchanged content publishes nothing and proposes nothing. A changed original stages the candidate as a re-record proposal and the recorded baseline stays in force; a later start --again publishes exactly the approved candidate. Every replacement needs a fresh approval, also one that returns to an earlier baseline.",
   "source": {
     "inputs": [
       1
@@ -12,78 +12,123 @@
   "steps": [
     {
       "argv": [
-        "init",
+        "start",
         "--tool",
         "inc-fixture",
         "--workspace",
         "migrated",
-        "--json"
-      ],
-      "exit": 0,
-      "json": {
-        "session": {
-          "tool": "inc-fixture",
-          "target": "target",
-          "snapshot": true,
-          "workspace": "migrated",
-          "project_id": "$project_id",
-          "schema": "urn:ata-protocol:schema:session:1"
-        }
-      }
-    },
-    {
-      "argv": [
-        "discover",
-        "--json"
-      ],
-      "exit": 0,
-      "json": {
-        "units": [
-          {
-            "id": "inc",
-            "source": "original"
-          }
-        ]
-      }
-    },
-    {
-      "argv": [
-        "record",
-        "inc",
         "--no-seal",
         "--json"
       ],
       "capture": {
-        "original": "/recorded/0/baseline_digest"
+        "original": "/recording/recorded/0/baseline_digest"
       },
       "exit": 0,
       "json": {
-        "pending": [],
-        "recorded": [
+        "agents_line": "added",
+        "created": true,
+        "diff": null,
+        "folders": null,
+        "guide": "$messages",
+        "next": "$message",
+        "proposals": [],
+        "recording": {
+          "pending": [],
+          "recorded": [
+            {
+              "baseline_digest": "$digest",
+              "unit": "inc"
+            }
+          ],
+          "unchanged": [],
+          "without_inputs": []
+        },
+        "repeated_inputs": 0,
+        "session": {
+          "project_id": "$project_id",
+          "schema": "urn:ata-protocol:schema:session:1",
+          "snapshot": true,
+          "target": "target",
+          "tool": "inc-fixture",
+          "workspace": "migrated"
+        },
+        "setup_changed": false,
+        "setup_changes": 0,
+        "units": [
           {
-            "baseline_digest": "$digest",
+            "contract_digest": null,
+            "decisions": {
+              "accepted": [],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            },
+            "reasons": "$messages",
+            "source": "original",
+            "status": "recorded",
+            "unauthenticated_decisions": [],
             "unit": "inc"
           }
         ],
-        "unchanged": [],
-        "without_inputs": []
+        "variables": [],
+        "warnings": []
       }
     },
     {
       "argv": [
-        "record",
+        "start",
+        "--again",
+        "--part",
         "inc",
         "--no-seal",
         "--json"
       ],
       "exit": 0,
       "json": {
-        "pending": [],
-        "recorded": [],
-        "unchanged": [
-          "inc"
+        "agents_line": "present",
+        "created": false,
+        "diff": null,
+        "folders": null,
+        "guide": "$messages",
+        "next": "$message",
+        "proposals": [],
+        "recording": {
+          "pending": [],
+          "recorded": [],
+          "unchanged": [
+            "inc"
+          ],
+          "without_inputs": []
+        },
+        "repeated_inputs": 0,
+        "session": {
+          "project_id": "$project_id",
+          "schema": "urn:ata-protocol:schema:session:1",
+          "snapshot": true,
+          "target": "target",
+          "tool": "inc-fixture",
+          "workspace": "migrated"
+        },
+        "setup_changed": false,
+        "setup_changes": 0,
+        "units": [
+          {
+            "contract_digest": null,
+            "decisions": {
+              "accepted": [],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            },
+            "reasons": "$messages",
+            "source": "original",
+            "status": "recorded",
+            "unauthenticated_decisions": [],
+            "unit": "inc"
+          }
         ],
-        "without_inputs": []
+        "variables": [],
+        "warnings": []
       }
     },
     {
@@ -100,27 +145,73 @@
     },
     {
       "argv": [
-        "record",
+        "start",
+        "--again",
+        "--part",
         "inc",
         "--no-seal",
         "--json"
       ],
       "capture": {
-        "changed": "/pending/0/candidate_digest"
+        "changed": "/recording/pending/0/candidate_digest"
       },
-      "exit": 0,
+      "exit": 2,
       "json": {
-        "pending": [
+        "agents_line": "present",
+        "created": false,
+        "diff": null,
+        "folders": null,
+        "guide": "$messages",
+        "next": "$message",
+        "proposals": [],
+        "recording": {
+          "pending": [
+            {
+              "candidate_digest": "$digest",
+              "proposal": "p-1",
+              "reason": "$message",
+              "unit": "inc"
+            }
+          ],
+          "recorded": [],
+          "unchanged": [],
+          "without_inputs": []
+        },
+        "repeated_inputs": 0,
+        "session": {
+          "project_id": "$project_id",
+          "schema": "urn:ata-protocol:schema:session:1",
+          "snapshot": true,
+          "target": "target",
+          "tool": "inc-fixture",
+          "workspace": "migrated"
+        },
+        "setup_changed": false,
+        "setup_changes": 0,
+        "units": [
           {
-            "candidate_digest": "$digest",
-            "proposal": "p-1",
-            "reason": "$message",
+            "contract_digest": null,
+            "decisions": {
+              "accepted": [],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": [
+                {
+                  "action": "re-record",
+                  "proposal": "p-1",
+                  "reason": "$message"
+                }
+              ]
+            },
+            "reasons": "$messages",
+            "source": "original",
+            "status": "recorded",
+            "unauthenticated_decisions": [],
             "unit": "inc"
           }
         ],
-        "recorded": [],
-        "unchanged": [],
-        "without_inputs": []
+        "variables": [],
+        "warnings": []
       }
     },
     {
@@ -139,23 +230,71 @@
     },
     {
       "argv": [
-        "record",
+        "start",
+        "--again",
+        "--part",
         "inc",
         "--no-seal",
         "--json"
       ],
       "exit": 0,
       "json": {
-        "pending": [],
-        "recorded": [
+        "agents_line": "present",
+        "created": false,
+        "diff": null,
+        "folders": null,
+        "guide": "$messages",
+        "next": "$message",
+        "proposals": [],
+        "recording": {
+          "pending": [],
+          "recorded": [
+            {
+              "baseline_digest": "${changed}",
+              "proposal": "p-1",
+              "unit": "inc"
+            }
+          ],
+          "unchanged": [],
+          "without_inputs": []
+        },
+        "repeated_inputs": 0,
+        "session": {
+          "project_id": "$project_id",
+          "schema": "urn:ata-protocol:schema:session:1",
+          "snapshot": true,
+          "target": "target",
+          "tool": "inc-fixture",
+          "workspace": "migrated"
+        },
+        "setup_changed": false,
+        "setup_changes": 0,
+        "units": [
           {
-            "baseline_digest": "${changed}",
-            "unit": "inc",
-            "proposal": "p-1"
+            "contract_digest": null,
+            "decisions": {
+              "accepted": [
+                {
+                  "accepted_by": "user",
+                  "action": "re-record",
+                  "at": "$timestamp",
+                  "proposal": "p-1",
+                  "reason": "$message"
+                }
+              ],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            },
+            "reasons": "$messages",
+            "source": "original",
+            "status": "recorded",
+            "unauthenticated_decisions": [],
+            "unit": "inc"
           }
         ],
-        "unchanged": [],
-        "without_inputs": []
+        "variables": [],
+        "warnings": []
       }
     },
     {
@@ -166,24 +305,78 @@
     },
     {
       "argv": [
-        "record",
+        "start",
+        "--again",
+        "--part",
         "inc",
         "--no-seal",
         "--json"
       ],
-      "exit": 0,
+      "exit": 2,
       "json": {
-        "pending": [
+        "agents_line": "present",
+        "created": false,
+        "diff": null,
+        "folders": null,
+        "guide": "$messages",
+        "next": "$message",
+        "proposals": [],
+        "recording": {
+          "pending": [
+            {
+              "candidate_digest": "${original}",
+              "proposal": "p-2",
+              "reason": "$message",
+              "unit": "inc"
+            }
+          ],
+          "recorded": [],
+          "unchanged": [],
+          "without_inputs": []
+        },
+        "repeated_inputs": 0,
+        "session": {
+          "project_id": "$project_id",
+          "schema": "urn:ata-protocol:schema:session:1",
+          "snapshot": true,
+          "target": "target",
+          "tool": "inc-fixture",
+          "workspace": "migrated"
+        },
+        "setup_changed": false,
+        "setup_changes": 0,
+        "units": [
           {
-            "candidate_digest": "${original}",
-            "proposal": "p-2",
-            "reason": "$message",
+            "contract_digest": null,
+            "decisions": {
+              "accepted": [
+                {
+                  "accepted_by": "user",
+                  "action": "re-record",
+                  "at": "$timestamp",
+                  "proposal": "p-1",
+                  "reason": "$message"
+                }
+              ],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": [
+                {
+                  "action": "re-record",
+                  "proposal": "p-2",
+                  "reason": "$message"
+                }
+              ]
+            },
+            "reasons": "$messages",
+            "source": "original",
+            "status": "recorded",
+            "unauthenticated_decisions": [],
             "unit": "inc"
           }
         ],
-        "recorded": [],
-        "unchanged": [],
-        "without_inputs": []
+        "variables": [],
+        "warnings": []
       }
     },
     {
@@ -202,40 +395,150 @@
     },
     {
       "argv": [
-        "record",
+        "start",
+        "--again",
+        "--part",
         "inc",
         "--no-seal",
         "--json"
       ],
       "exit": 0,
       "json": {
-        "pending": [],
-        "recorded": [
+        "agents_line": "present",
+        "created": false,
+        "diff": null,
+        "folders": null,
+        "guide": "$messages",
+        "next": "$message",
+        "proposals": [],
+        "recording": {
+          "pending": [],
+          "recorded": [
+            {
+              "baseline_digest": "${original}",
+              "proposal": "p-2",
+              "unit": "inc"
+            }
+          ],
+          "unchanged": [],
+          "without_inputs": []
+        },
+        "repeated_inputs": 0,
+        "session": {
+          "project_id": "$project_id",
+          "schema": "urn:ata-protocol:schema:session:1",
+          "snapshot": true,
+          "target": "target",
+          "tool": "inc-fixture",
+          "workspace": "migrated"
+        },
+        "setup_changed": false,
+        "setup_changes": 0,
+        "units": [
           {
-            "baseline_digest": "${original}",
-            "unit": "inc",
-            "proposal": "p-2"
+            "contract_digest": null,
+            "decisions": {
+              "accepted": [
+                {
+                  "accepted_by": "user",
+                  "action": "re-record",
+                  "at": "$timestamp",
+                  "proposal": "p-1",
+                  "reason": "$message"
+                },
+                {
+                  "accepted_by": "user",
+                  "action": "re-record",
+                  "at": "$timestamp",
+                  "proposal": "p-2",
+                  "reason": "$message"
+                }
+              ],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            },
+            "reasons": "$messages",
+            "source": "original",
+            "status": "recorded",
+            "unauthenticated_decisions": [],
+            "unit": "inc"
           }
         ],
-        "unchanged": [],
-        "without_inputs": []
+        "variables": [],
+        "warnings": []
       }
     },
     {
       "argv": [
-        "record",
+        "start",
+        "--again",
+        "--part",
         "inc",
         "--no-seal",
         "--json"
       ],
       "exit": 0,
       "json": {
-        "pending": [],
-        "recorded": [],
-        "unchanged": [
-          "inc"
+        "agents_line": "present",
+        "created": false,
+        "diff": null,
+        "folders": null,
+        "guide": "$messages",
+        "next": "$message",
+        "proposals": [],
+        "recording": {
+          "pending": [],
+          "recorded": [],
+          "unchanged": [
+            "inc"
+          ],
+          "without_inputs": []
+        },
+        "repeated_inputs": 0,
+        "session": {
+          "project_id": "$project_id",
+          "schema": "urn:ata-protocol:schema:session:1",
+          "snapshot": true,
+          "target": "target",
+          "tool": "inc-fixture",
+          "workspace": "migrated"
+        },
+        "setup_changed": false,
+        "setup_changes": 0,
+        "units": [
+          {
+            "contract_digest": null,
+            "decisions": {
+              "accepted": [
+                {
+                  "accepted_by": "user",
+                  "action": "re-record",
+                  "at": "$timestamp",
+                  "proposal": "p-1",
+                  "reason": "$message"
+                },
+                {
+                  "accepted_by": "user",
+                  "action": "re-record",
+                  "at": "$timestamp",
+                  "proposal": "p-2",
+                  "reason": "$message"
+                }
+              ],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": []
+            },
+            "reasons": "$messages",
+            "source": "original",
+            "status": "recorded",
+            "unauthenticated_decisions": [],
+            "unit": "inc"
+          }
         ],
-        "without_inputs": []
+        "variables": [],
+        "warnings": []
       }
     },
     {
@@ -246,24 +549,85 @@
     },
     {
       "argv": [
-        "record",
+        "start",
+        "--again",
+        "--part",
         "inc",
         "--no-seal",
         "--json"
       ],
-      "exit": 0,
+      "exit": 2,
       "json": {
-        "pending": [
+        "agents_line": "present",
+        "created": false,
+        "diff": null,
+        "folders": null,
+        "guide": "$messages",
+        "next": "$message",
+        "proposals": [],
+        "recording": {
+          "pending": [
+            {
+              "candidate_digest": "$digest",
+              "proposal": "p-3",
+              "reason": "$message",
+              "unit": "inc"
+            }
+          ],
+          "recorded": [],
+          "unchanged": [],
+          "without_inputs": []
+        },
+        "repeated_inputs": 0,
+        "session": {
+          "project_id": "$project_id",
+          "schema": "urn:ata-protocol:schema:session:1",
+          "snapshot": true,
+          "target": "target",
+          "tool": "inc-fixture",
+          "workspace": "migrated"
+        },
+        "setup_changed": false,
+        "setup_changes": 0,
+        "units": [
           {
-            "candidate_digest": "$digest",
-            "proposal": "p-3",
-            "reason": "$message",
+            "contract_digest": null,
+            "decisions": {
+              "accepted": [
+                {
+                  "accepted_by": "user",
+                  "action": "re-record",
+                  "at": "$timestamp",
+                  "proposal": "p-1",
+                  "reason": "$message"
+                },
+                {
+                  "accepted_by": "user",
+                  "action": "re-record",
+                  "at": "$timestamp",
+                  "proposal": "p-2",
+                  "reason": "$message"
+                }
+              ],
+              "mode": "ask",
+              "mode_changes": [],
+              "undecided": [
+                {
+                  "action": "re-record",
+                  "proposal": "p-3",
+                  "reason": "$message"
+                }
+              ]
+            },
+            "reasons": "$messages",
+            "source": "original",
+            "status": "recorded",
+            "unauthenticated_decisions": [],
             "unit": "inc"
           }
         ],
-        "recorded": [],
-        "unchanged": [],
-        "without_inputs": []
+        "variables": [],
+        "warnings": []
       }
     }
   ]

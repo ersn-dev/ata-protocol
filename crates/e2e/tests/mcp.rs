@@ -864,7 +864,7 @@ def inc(x):
     );
     let authority = tempfile::tempdir().unwrap();
 
-    // 1. Before init, MCP returns no_session with requires_human + ata init next_command.
+    // 1. Before start, MCP returns no_session with requires_human + ata start next_command.
     let mut client = Client::spawn(
         Command::new(mcp_bin())
             .arg("--project")
@@ -880,7 +880,7 @@ def inc(x):
     assert_eq!(no_session["requires_human"], true);
     assert_eq!(
         no_session["next_command"],
-        "ata init --tool <TOOL> --workspace <DIR>"
+        "ata start --tool <TOOL> --workspace <DIR>"
     );
 
     // 2. Initialize via user channel, then discover, record (auto-seals), and gate via MCP.

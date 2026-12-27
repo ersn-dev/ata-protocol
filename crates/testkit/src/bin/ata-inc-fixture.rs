@@ -25,9 +25,7 @@ fn checkpoint() -> Result<(), Box<dyn Error>> {
     fs::create_dir(&src)?;
     fs::write(src.join("subject.py"), INC_PROGRAM)?;
     for args in [
-        &["init", "--tool", "inc-fixture", "--workspace", "migrated"][..],
-        &["discover"],
-        &["record", "inc"],
+        &["start", "--tool", "inc-fixture", "--workspace", "migrated"][..],
         &["show", "files", "inc"],
     ] {
         let status = Command::new(&ata)

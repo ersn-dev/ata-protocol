@@ -107,12 +107,25 @@ impl ParityFixture {
         parse_strict(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
     }
 
-    fn init(&self) {
-        let init = self.ata_json(
-            &["init", "--tool", "inc-fixture", "--workspace", "migrated"],
-            0,
-        );
-        assert_eq!(init["session"]["workspace"], "migrated");
+    fn init_runtime(&self) {
+        ata_runtime::Runtime::init(
+            self.root().to_path_buf(),
+            InitOptions {
+                tool: ToolSource::Installed("inc-fixture".into()),
+                source: None,
+                target: None,
+                workspace: "migrated".into(),
+                snapshot: true,
+            },
+            RuntimeConfig {
+                tool_roots: vec![self.config.path().to_path_buf()],
+                allow_direct: false,
+                key_dir: None,
+                authority_dir: Some(self.config.path().join("authority")),
+                separate: false,
+            },
+        )
+        .unwrap();
     }
 
     fn write_target(&self) {
@@ -138,6 +151,7 @@ impl McpClient {
             .current_dir(fixture.root())
             .env("ATA_TOOL_PATH", &fixture.tool_dir)
             .env("XDG_DATA_HOME", fixture.config.path())
+            .env("ATA_AUTHORITY_DIR", fixture.config.path().join("authority"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
         let mut child = command.spawn().unwrap();
@@ -249,11 +263,14 @@ fn extract_outcome(confidence_json: &Value, label: &str) -> ParityOutcome {
 
 #[test]
 fn cli_and_mcp_record_and_gate_parity() {
-    // 1. CLI entry point (`ata record` -> `ata gate`)
+    // 1. CLI entry point (`ata start` -> `ata gate`)
     let cli_fixture = ParityFixture::new();
-    cli_fixture.init();
-    let cli_record = cli_fixture.ata_json(&["record"], 0);
-    assert_eq!(cli_record["recorded"][0]["unit"], "inc");
+    let cli_start = cli_fixture.ata_json(
+        &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
+        0,
+    );
+    assert_eq!(cli_start["session"]["workspace"], "migrated");
+    assert_eq!(cli_start["recording"]["recorded"][0]["unit"], "inc");
     cli_fixture.write_target();
     let cli_gate = cli_fixture.ata_json(&["gate", "inc"], 0);
     assert_eq!(cli_gate["event"]["passed"], true);
@@ -262,7 +279,7 @@ fn cli_and_mcp_record_and_gate_parity() {
 
     // 2. MCP entry point (`ata-mcp` over stdio: `ata_record` [auto-discover + auto-seal] -> `ata_gate`)
     let mcp_fixture = ParityFixture::new();
-    mcp_fixture.init();
+    mcp_fixture.init_runtime();
     let mut mcp = McpClient::spawn(&mcp_fixture);
     let init_reply = mcp.request(
         "initialize",

@@ -434,7 +434,7 @@ pub fn error(error: &ApiError) -> Value {
 pub fn agent_error(err: &ApiError) -> Value {
     let mut obj = error(err);
     let next_command = match err.code {
-        ErrorCode::NoSession => Some("ata init --tool <TOOL> --workspace <DIR>"),
+        ErrorCode::NoSession => Some("ata start --tool <TOOL> --workspace <DIR>"),
         ErrorCode::UnauthenticatedHistory => Some("ata recover"),
         _ => None,
     };
@@ -1152,7 +1152,7 @@ mod tests {
                 "code": "no_session",
                 "message": "Initialize a migration session first.",
                 "requires_human": true,
-                "next_command": "ata init --tool <TOOL> --workspace <DIR>",
+                "next_command": "ata start --tool <TOOL> --workspace <DIR>",
             })
         );
         assert_eq!(

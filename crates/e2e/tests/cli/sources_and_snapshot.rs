@@ -1,6 +1,6 @@
 //! End-to-end tests for Issue #120:
 //! 1. Multi-source manifests, target source filtering, and `--source` pinned sessions.
-//! 2. `ata init --manifest <path>`, default tool snapshotting (live edits ignored until
+//! 2. `ata start --manifest <path>`, default tool snapshotting (live edits ignored until
 //!    `ata snapshot`), `--no-snapshot`, and verdict provenance.
 
 use std::{fmt::Write as _, fs, path::Path, process::Command};
@@ -82,7 +82,7 @@ fn run_ata(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let stream = if exit == 2 {
+    let stream = if output.stdout.is_empty() {
         &output.stderr
     } else {
         &output.stdout
@@ -175,7 +175,7 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         data_a.path(),
         None,
         &[
-            "init",
+            "start",
             "--manifest",
             "tools/multi/ata-tool.json",
             "--target",
@@ -189,12 +189,13 @@ fn multi_source_target_filtering_and_source_pinned_session() {
     );
     assert_eq!(refused["code"], "invalid_request");
 
-    let init = run_ata(
+    // `start` initializes, discovers all units, and records only supported `unit-a` (skipping `unit-b`).
+    let started = run_ata(
         project_a.path(),
         data_a.path(),
         None,
         &[
-            "init",
+            "start",
             "--manifest",
             "tools/multi/ata-tool.json",
             "--target",
@@ -204,25 +205,21 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         ],
         0,
     );
-    assert_eq!(init["session"]["manifest"], "tools/multi/ata-tool.json");
-    assert_eq!(init["session"]["target"], "only-a");
-    assert_eq!(init["session"]["snapshot"], true);
-
-    let discovered = run_ata(project_a.path(), data_a.path(), None, &["discover"], 0);
+    assert_eq!(started["session"]["manifest"], "tools/multi/ata-tool.json");
+    assert_eq!(started["session"]["target"], "only-a");
+    assert_eq!(started["session"]["snapshot"], true);
     assert_eq!(
-        discovered["units"],
-        json!([
-            {"id": "unit-a", "source": "py-a"},
-            {"id": "unit-b", "source": "py-b"}
-        ])
+        started["recording"]["recorded"].as_array().unwrap().len(),
+        1
     );
+    assert_eq!(started["recording"]["recorded"][0]["unit"], "unit-a");
 
     let status = run_ata(project_a.path(), data_a.path(), None, &["status"], 0);
     let units = status["units"].as_array().unwrap();
     assert_eq!(units.len(), 2);
     assert_eq!(units[0]["unit"], "unit-a");
     assert_eq!(units[0]["source"], "py-a");
-    assert_eq!(units[0]["status"], "discovered");
+    assert_eq!(units[0]["status"], "recorded");
     assert_eq!(units[1]["unit"], "unit-b");
     assert_eq!(units[1]["source"], "py-b");
     assert_eq!(units[1]["status"], "not-supported");
@@ -235,17 +232,12 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         units[1]
     );
 
-    // Bulk record skips `unit-b` and records only `unit-a`.
-    let recorded = run_ata(project_a.path(), data_a.path(), None, &["record"], 0);
-    assert_eq!(recorded["recorded"].as_array().unwrap().len(), 1);
-    assert_eq!(recorded["recorded"][0]["unit"], "unit-a");
-
-    // Explicit record / gate on `unit-b` is refused with `unsupported_source`.
+    // Explicit re-record / gate on `unit-b` is refused with `unsupported_source`.
     let rec_b = run_ata(
         project_a.path(),
         data_a.path(),
         None,
-        &["record", "unit-b"],
+        &["start", "--again", "--part", "unit-b"],
         2,
     );
     assert_eq!(rec_b["code"], "unsupported_source");
@@ -278,12 +270,12 @@ fn multi_source_target_filtering_and_source_pinned_session() {
     let data_b = TempDir::new().unwrap();
     write_multi_source_project(project_b.path());
 
-    let init_pinned = run_ata(
+    let started_pinned = run_ata(
         project_b.path(),
         data_b.path(),
         None,
         &[
-            "init",
+            "start",
             "--manifest",
             "tools/multi/ata-tool.json",
             "--target",
@@ -295,11 +287,18 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         ],
         0,
     );
-    assert_eq!(init_pinned["session"]["source"], "py-a");
+    assert_eq!(started_pinned["session"]["source"], "py-a");
+    assert_eq!(
+        started_pinned["recording"]["recorded"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(started_pinned["recording"]["recorded"][0]["unit"], "unit-a");
 
-    run_ata(project_b.path(), data_b.path(), None, &["discover"], 0);
     let status_pinned = run_ata(project_b.path(), data_b.path(), None, &["status"], 0);
-    assert_eq!(status_pinned["units"][0]["status"], "discovered");
+    assert_eq!(status_pinned["units"][0]["status"], "recorded");
     assert_eq!(status_pinned["units"][1]["status"], "not-supported");
     assert!(
         status_pinned["units"][1]["reasons"][0]
@@ -310,9 +309,6 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         status_pinned["units"][1]
     );
 
-    let recorded_pinned = run_ata(project_b.path(), data_b.path(), None, &["record"], 0);
-    assert_eq!(recorded_pinned["recorded"].as_array().unwrap().len(), 1);
-    assert_eq!(recorded_pinned["recorded"][0]["unit"], "unit-a");
     let gate_pinned = run_ata(
         project_b.path(),
         data_b.path(),
@@ -351,7 +347,7 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         data_home.path(),
         None,
         &[
-            "init",
+            "start",
             "--manifest",
             "tools/multi/ata-tool.json",
             "--target",
@@ -361,8 +357,6 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         ],
         0,
     );
-    run_ata(project.path(), data_home.path(), None, &["discover"], 0);
-    run_ata(project.path(), data_home.path(), None, &["record"], 0);
     let gate1 = run_ata(
         project.path(),
         data_home.path(),
@@ -454,12 +448,12 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     let live_data = TempDir::new().unwrap();
     write_multi_source_project(live_project.path());
 
-    let live_init = run_ata(
+    let live_start = run_ata(
         live_project.path(),
         live_data.path(),
         None,
         &[
-            "init",
+            "start",
             "--manifest",
             "tools/multi/ata-tool.json",
             "--target",
@@ -470,7 +464,7 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         ],
         0,
     );
-    assert_eq!(live_init["session"]["snapshot"], false);
+    assert_eq!(live_start["session"]["snapshot"], false);
 
     // `ata snapshot` is refused on a `--no-snapshot` session.
     let refused_snap = run_ata(
@@ -511,14 +505,6 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     );
     assert_eq!(live_checkers["checkers"][0]["name"], "live-check");
 
-    run_ata(
-        live_project.path(),
-        live_data.path(),
-        None,
-        &["discover"],
-        0,
-    );
-    run_ata(live_project.path(), live_data.path(), None, &["record"], 0);
     let live_gate = run_ata(
         live_project.path(),
         live_data.path(),

@@ -1,4 +1,4 @@
-//! End-to-end tests for issue #126: out-of-the-box manifest tool defaults at `ata init`,
+//! End-to-end tests for issue #126: out-of-the-box manifest tool defaults at `ata start`,
 //! zero-prompt snapshot locking, honest independence reporting under `--no-snapshot` or
 //! disabled/relaxed layers, and `default` vs `--strict` verification modes (with display-only
 //! `--verbose`).
@@ -200,16 +200,18 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     });
     fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
 
-    // 1. `ata init` prints every non-default/relaxed setting transparently with no prompt.
+    // 1. `ata start` prints every non-default/relaxed setting transparently with no prompt.
     let init_out = harness.human(
         &[
             "--authority",
             auth,
-            "init",
+            "start",
             "--tool",
             "inc-fixture",
             "--workspace",
             "migrated",
+            "--seal-count",
+            "20",
         ],
         0,
     );
@@ -228,11 +230,6 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     assert!(init_out.contains("strict_batch_size=8"), "{init_out}");
     assert!(init_out.contains("boilerplate.py"), "{init_out}");
 
-    harness.json(&["--authority", auth, "discover"], 0);
-    harness.json(
-        &["--authority", auth, "record", "inc", "--seal-count", "20"],
-        0,
-    );
     harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
     // Write migrated target whose stdout differs (allowed by tool may_differ) and has a
@@ -349,22 +346,19 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
             &[
                 "--authority",
                 auth,
-                "init",
+                "start",
                 "--tool",
                 "inc-fixture",
                 "--workspace",
                 "migrated",
                 "--no-snapshot",
+                "--seal-count",
+                "10",
             ],
             0,
         );
         assert!(init_out.contains("unpinned (--no-snapshot)"), "{init_out}");
 
-        harness.json(&["--authority", auth, "discover"], 0);
-        harness.json(
-            &["--authority", auth, "record", "inc", "--seal-count", "10"],
-            0,
-        );
         harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
         let target_file = harness.root().join("migrated/subject.py");
@@ -408,21 +402,18 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
             &[
                 "--authority",
                 auth,
-                "init",
+                "start",
                 "--tool",
                 "inc-fixture",
                 "--workspace",
                 "migrated",
+                "--seal-count",
+                "10",
             ],
             0,
         );
         assert!(init_out.contains("copy_scan: disabled"), "{init_out}");
 
-        harness.json(&["--authority", auth, "discover"], 0);
-        harness.json(
-            &["--authority", auth, "record", "inc", "--seal-count", "10"],
-            0,
-        );
         harness.json(&["--authority", auth, "reproduce", "inc"], 0);
 
         let target_file = harness.root().join("migrated/subject.py");
@@ -459,17 +450,14 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
             &[
                 "--authority",
                 auth,
-                "init",
+                "start",
                 "--tool",
                 "inc-fixture",
                 "--workspace",
                 "migrated",
+                "--seal-count",
+                "10",
             ],
-            0,
-        );
-        harness.json(&["--authority", auth, "discover"], 0);
-        harness.json(
-            &["--authority", auth, "record", "inc", "--seal-count", "10"],
             0,
         );
         harness.json(&["--authority", auth, "reproduce", "inc"], 0);

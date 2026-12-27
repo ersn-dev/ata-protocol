@@ -43,7 +43,7 @@ fn run_json(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    let stream = if expected_exit == 2 {
+    let stream = if output.stdout.is_empty() {
         &output.stderr
     } else {
         &output.stdout
@@ -95,11 +95,24 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
     }
     assert!(help.contains("\n  start "), "{help}");
     assert!(help.contains("\n  add "), "{help}");
+    assert!(help.contains("--json"), "{help}");
     // Internal host subcommands hidden from top-level help.
     for hidden in ["\n  operation ", "\n  driver ", "\n  fuzzer "] {
         assert!(
             !help.contains(hidden),
             "unexpected hidden command {hidden}:\n{help}"
+        );
+    }
+    // Removed setup/recording commands do not appear in top-level help.
+    for removed_entry in [
+        "\n  init ",
+        "\n  discover ",
+        "\n  record ",
+        "\n  add-inputs ",
+    ] {
+        assert!(
+            !help.contains(removed_entry),
+            "unexpected removed command {removed_entry}:\n{help}"
         );
     }
     // Agent-first workflow in after-help.
@@ -125,9 +138,10 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
 
     // Subcommand-specific Advanced headings.
     for (subcmd, expected_flags) in [
-        ("start", &["--no-snapshot", "--seal-count", "--no-seal"][..]),
-        ("init", &["--no-snapshot", "--authority"][..]),
-        ("record", &["--seal-count", "--no-seal", "--authority"][..]),
+        (
+            "start",
+            &["--no-snapshot", "--seal-count", "--no-seal", "--authority"][..],
+        ),
         ("seal", &["--authority"][..]),
     ] {
         let sub = Command::new(ata_testkit::ata_bin())
@@ -150,8 +164,19 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
         }
     }
 
-    // Old top-level inspection commands are gone (moved under `ata show`).
-    for removed in ["baseline", "files", "checkers", "context", "proposal"] {
+    // Removed top-level commands are gone (`init`/`discover`/`record`/`add-inputs` replaced by
+    // `start`/`add`; inspection commands moved under `ata show`).
+    for removed in [
+        "init",
+        "discover",
+        "record",
+        "add-inputs",
+        "baseline",
+        "files",
+        "checkers",
+        "context",
+        "proposal",
+    ] {
         let out = Command::new(ata_testkit::ata_bin())
             .args([removed, "--help"])
             .output()
@@ -172,66 +197,86 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
     fs::create_dir(project.path().join("src")).unwrap();
     fs::write(project.path().join("src/subject.py"), INC_PROGRAM).unwrap();
 
-    // `init` prints `Next: ata record`.
-    let init_out = run_human(
+    // `status` on a freshly initialized session before discover prints `Next: ata start`.
+    {
+        let empty = TempDir::new().unwrap();
+        let empty_auth = TempDir::new().unwrap();
+        fs::create_dir(empty.path().join("src")).unwrap();
+        fs::write(empty.path().join("src/subject.py"), INC_PROGRAM).unwrap();
+        ata_runtime::Runtime::init(
+            empty.path().to_path_buf(),
+            ata_runtime::InitOptions {
+                tool: ata_runtime::ToolSource::Installed("inc-fixture".into()),
+                source: None,
+                target: None,
+                workspace: "migrated".into(),
+                snapshot: true,
+            },
+            ata_runtime::RuntimeConfig {
+                tool_roots: vec![tools.path().to_path_buf()],
+                allow_direct: false,
+                key_dir: None,
+                authority_dir: Some(empty_auth.path().to_path_buf()),
+                separate: false,
+            },
+        )
+        .unwrap();
+        let status_empty = run_human(
+            empty.path(),
+            tools.path(),
+            empty_auth.path(),
+            &["status"],
+            0,
+        );
+        let status_empty_text = String::from_utf8(status_empty.stdout).unwrap();
+        assert!(
+            status_empty_text.contains("Next: ata start"),
+            "{status_empty_text}"
+        );
+    }
+
+    // `start` initializes, auto-discovers, and records in one step.
+    let start_out = run_human(
         project.path(),
         tools.path(),
         auth.path(),
-        &["init", "--tool", "inc-fixture", "--workspace", "migrated"],
+        &[
+            "start",
+            "--tool",
+            "inc-fixture",
+            "--workspace",
+            "migrated",
+            "--no-seal",
+        ],
         0,
     );
-    let init_text = String::from_utf8(init_out.stdout).unwrap();
-    assert!(init_text.contains("Next: ata record"), "{init_text}");
-
-    // `status` before discover prints `Next: ata record`.
-    let status_empty = run_human(project.path(), tools.path(), auth.path(), &["status"], 0);
-    let status_empty_text = String::from_utf8(status_empty.stdout).unwrap();
+    let start_text = String::from_utf8(start_out.stdout).unwrap();
     assert!(
-        status_empty_text.contains("Next: ata record"),
-        "{status_empty_text}"
+        start_text.contains("Initialized migration into \"migrated\""),
+        "{start_text}"
     );
-
-    // `record` without prior `discover` auto-discovers and records!
-    let rec_out = run_human(
-        project.path(),
-        tools.path(),
-        auth.path(),
-        &["record", "--no-seal"],
-        0,
-    );
-    let rec_text = String::from_utf8(rec_out.stdout).unwrap();
-    assert!(rec_text.contains("Discovered 1 units"), "{rec_text}");
-    assert!(rec_text.contains("Recorded 1 baselines"), "{rec_text}");
+    assert!(start_text.contains("Recorded inc"), "{start_text}");
     assert!(
-        rec_text.contains("Next: connect your agent via ata-mcp"),
-        "{rec_text}"
+        start_text.contains("Next: write the new program in migrated"),
+        "{start_text}"
     );
 
-    // Re-running `record` when units already exist does NOT re-discover, and an unchanged
-    // recording stages nothing.
+    // Re-running `start --again` when units already exist stages nothing for an unchanged original.
     let rerecord_out = run_human(
         project.path(),
         tools.path(),
         auth.path(),
-        &["record", "--no-seal"],
+        &["start", "--again", "--no-seal"],
         0,
     );
     let rerecord_text = String::from_utf8(rerecord_out.stdout).unwrap();
     assert!(
-        !rerecord_text.contains("Discovered "),
-        "should not re-discover when units already exist:\n{rerecord_text}"
-    );
-    assert!(
-        rerecord_text.contains("\"inc\": unchanged"),
+        rerecord_text.contains("Nothing new for inc"),
         "{rerecord_text}"
     );
     assert!(!rerecord_text.contains("ata decide"), "{rerecord_text}");
-    assert!(
-        rerecord_text.contains("Next: connect your agent via ata-mcp"),
-        "{rerecord_text}"
-    );
 
-    // A changed original stages a proposal; the hint offers restoring before deciding.
+    // A changed original stages a proposal on `start --again`; the hint offers restoring before deciding.
     fs::write(
         project.path().join("src/subject.py"),
         "def inc(n):\n    return 8\n",
@@ -241,14 +286,14 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
         project.path(),
         tools.path(),
         auth.path(),
-        &["record", "--no-seal"],
-        0,
+        &["start", "--again", "--no-seal"],
+        2,
     );
     let changed_text = String::from_utf8(changed_out.stdout).unwrap();
     assert!(
         changed_text.contains(
-            "Next: restore the original, then run ata record inc again; if the change is wanted, \
-             go on with other work: at the end the user can decide proposal p-1 with ata decide"
+            "Next: restore the original and run ata start; or, if the change is wanted, \
+             decide proposal p-1 with ata decide, then run ata start --again"
         ),
         "{changed_text}"
     );
@@ -258,10 +303,10 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
         project.path(),
         tools.path(),
         auth.path(),
-        &["record", "--no-seal"],
-        0,
+        &["start", "--again", "--no-seal"],
+        2,
     );
-    assert_eq!(rerecord_json["pending"][0]["unit"], "inc");
+    assert_eq!(rerecord_json["recording"]["pending"][0]["unit"], "inc");
 }
 
 #[test]
@@ -372,31 +417,24 @@ fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce_seal() 
     )
     .unwrap();
 
-    run_json(
+    // `start` initializes, auto-discovers, and records supported units (u1, u2).
+    let rec = run_json(
         project.path(),
         project.path(),
         auth.path(),
         &[
-            "init",
+            "start",
             "--manifest",
             "tools/multi/ata-tool.json",
             "--target",
             "py-out",
             "--workspace",
             "migrated",
+            "--no-seal",
         ],
         0,
     );
-
-    // Record auto-discovers and records supported units (u1, u2).
-    let rec = run_json(
-        project.path(),
-        project.path(),
-        auth.path(),
-        &["record", "--no-seal"],
-        0,
-    );
-    assert_eq!(rec["recorded"].as_array().unwrap().len(), 2);
+    assert_eq!(rec["recording"]["recorded"].as_array().unwrap().len(), 2);
 
     // `compare` with omitted units -> `{"units": [...]}` for u1 and u2 (skipping unsupported u3).
     let cmp_all = run_json(project.path(), project.path(), auth.path(), &["compare"], 0);

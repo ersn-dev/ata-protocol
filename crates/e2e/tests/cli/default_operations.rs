@@ -72,11 +72,9 @@ impl Session {
     }
 
     fn start(&self, tool: &str) -> Value {
-        self.json(&["init", "--tool", tool, "--workspace", "migrated"], 0);
-        let discovered = self.json(&["discover"], 0);
-        self.json(&["record"], 0);
+        let started = self.json(&["start", "--tool", tool, "--workspace", "migrated"], 0);
         fs::create_dir_all(self.workspace()).unwrap();
-        discovered
+        started
     }
 }
 
@@ -163,11 +161,10 @@ fn ad_hoc_tool_with_default_operations_and_a_build_step_gates() {
     let tools = tempfile::tempdir().unwrap();
     ad_hoc_tool(&tools.path().join("ad-hoc"));
     let session = Session::new(fake_project(INC_PROGRAM), tools.path().to_owned());
-    let discovered = session.start("ad-hoc");
-    assert_eq!(
-        discovered["units"],
-        parse_strict(r#"[{"id":"inc","source":"python"}]"#).unwrap()
-    );
+    let started = session.start("ad-hoc");
+    assert_eq!(started["units"][0]["unit"], "inc");
+    assert_eq!(started["units"][0]["source"], "python");
+    assert_eq!(started["recording"]["recorded"][0]["unit"], "inc");
 
     // Nothing to build from yet: the default prepare reports the failed build step.
     let refused = session.json(&["show", "files", "inc"], 2);
@@ -210,11 +207,10 @@ fn repository_tool_without_operation_scripts_gates() {
     )
     .unwrap();
     let session = Session::new(project, repository().join("tools"));
-    let discovered = session.start("calendar");
-    assert_eq!(
-        discovered["units"],
-        parse_strict(r#"[{"id":"calendar","source":"python"}]"#).unwrap()
-    );
+    let started = session.start("calendar");
+    assert_eq!(started["units"][0]["unit"], "calendar");
+    assert_eq!(started["units"][0]["source"], "python");
+    assert_eq!(started["recording"]["recorded"][0]["unit"], "calendar");
 
     // An unstaged target module cannot be bound.
     let refused = session.json(&["show", "files", "calendar"], 2);
