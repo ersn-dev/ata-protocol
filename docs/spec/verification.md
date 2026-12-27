@@ -221,6 +221,16 @@ External evidence items and policy checks add claims; they never replace or clea
   - Passing `--again` when nothing bound changed forces a new gate run with `forced: true` on both the `gate` event and `evidence:1` report: allowed for a local interactive user in every decision mode, and on the agent channel under `auto` and `skip`.
   - On the agent channel under `ask`, `--again` with unchanged inputs is refused: the kernel returns the last answer without running the gate and appends a signed `rerun-refused` event (`{unit, at, mode: "ask"}`) to `.ata/log.jsonl` so the report lists the request.
   - Gate summaries count total trusted gate runs, forced (`--again`) runs, and refused rerun requests in the trusted history suffix.
+- **Final-check presentation (`ata --final`):** When the final check runs through `ata --final`, it invokes the same authoritative gate operation without altering kernel rules and presents:
+  - Concrete independence facts (no ordinal grade),
+  - Input origin breakdown (`start`, `added`, `revealed`, `sealed`, `new_requirement`),
+  - Total trusted run counts, forced (`--again`) run counts, and refused `--again` requests (`rerun-refused`),
+  - Sorted distinct `pass_env` variable names configured on the tool driver (never their values),
+  - Unaccepted differences and incomplete outcomes grouped by cause across the visible and revealed sealed arms — including crash `stderr` grouping when both sides exited non-zero and `stderr` differed, suggesting the way out of proposing to ignore `stderr` (`ata propose <unit> --ignore-stderr --reason "..."`),
+  - Accepted differences grouped by location, category, rule ID, and `accepted_by` across the visible and revealed sealed arms (never hidden),
+  - ATA-derived coverage ("what was never tried", from visible recorded and revealed inputs, vary marks, copy-scan `too-small` files, and sealed status),
+  - Three end states: `done`, `fix`, and `waiting-for-decision`.
+  It never exposes hidden points, hidden accepted-difference details, or unused sealed inputs.
 
 ### 4.5 Reporting Decisions (ADR-034)
 
@@ -401,3 +411,9 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
   - Staleness (whether the latest gate still binds current inputs, baseline, contract, and policy, and explicit staleness reasons),
   - The `decisions` of that gate (Section 4.5),
   - Gate run counts in the trusted history suffix: total trusted gate runs, forced (`--again`) runs, and timestamps of refused rerun requests (`rerun-refused`).
+- **Final-check view (`ata --final`):** Presenting the concrete facts above without weakening hidden publication rules (Section 6.5) or exposing hidden points or unused sealed inputs, `ata --final` adds:
+  - Input origin breakdown (`start`, `added`, `revealed`, `sealed`, `new_requirement`),
+  - Driver `pass_env` variable names (never values),
+  - Grouped differences (including crash `stderr` grouping when both sides exited non-zero, pointing to `ata propose <unit> --ignore-stderr --reason "..."`) and grouped accepted differences across visible and revealed sealed arms,
+  - ATA-derived coverage ("what was never tried", built from visible ATA data, copy-scan `too-small` files, and sealed unavailability or non-exhaustion),
+  - Three end states: `done` (passed), `fix` (actionable failure or mismatch remains, with a concrete next step), and `waiting-for-decision` (only undecided human proposals keep the gate from passing).
