@@ -21,20 +21,21 @@ use std::{
     process::ExitCode,
 };
 
-use ata_runtime::{Runtime, RuntimeConfig, diff::Verdict, response};
+use ata_runtime::{Runtime, RuntimeConfig, diff::Verdict, final_report::EndState, response};
 use ata_types::{
     api::{
-        ApiError, BaselineResponse, ErrorCode, GateEnvironment, ProposalRequest,
-        ProposeContractRequest, ProposePolicyRequest, ProposeRemovalRequest, StatusRequest,
-        UnitRequest, UnitStatus,
+        AgentKernelApi as _, ApiError, BaselineResponse, ErrorCode, GateEnvironment,
+        ProposalRequest, ProposeContractRequest, ProposePolicyRequest, ProposeRemovalRequest,
+        StatusRequest, UnitRequest, UnitStatus,
     },
     decisions::DecisionMode,
     json::serde_json::json,
     policy::VerificationMode,
 };
-use clap::Parser as _;
+use clap::{CommandFactory as _, Parser as _};
 
 use args::{Args, Command, GateEnvArg, ModeArg, ShowCommand};
+use commands::final_check::Audience;
 use output::{
     Output, approved_next_hint, canonical, gate_next_hint, mode_name, printable, show_proposal,
     status_next_hint, write_compare_header, write_comparison, write_context, write_decisions,
@@ -73,9 +74,64 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
         project,
         authority,
         json,
+        final_units,
+        again,
+        strict,
+        verbose,
+        env,
         command,
     } = args;
     let output = Output { json };
+    if let Some(units) = final_units {
+        if command.is_some() {
+            return Err(invalid_request(
+                "--final cannot be combined with a subcommand",
+            ));
+        }
+        let is_tty = io::stdin().is_terminal() && io::stderr().is_terminal();
+        let gate_env = match env.unwrap_or(GateEnvArg::Local) {
+            GateEnvArg::Local => GateEnvironment::Local,
+            GateEnvArg::Separate => GateEnvironment::Separate,
+        };
+        let mode = if strict {
+            VerificationMode::Strict
+        } else {
+            VerificationMode::Default
+        };
+        let config = RuntimeConfig {
+            separate: gate_env == GateEnvironment::Separate,
+            ..RuntimeConfig::from_env().with_authority(authority)
+        };
+        let report = if is_tty {
+            let mut runtime = ata_runtime::open(project, config)?;
+            let resolved = resolve_units(&mut runtime, units)?;
+            runtime.final_check(resolved, gate_env, mode, again)?
+        } else {
+            let mut runtime = ata_runtime::open_agent(project, config)?;
+            let resolved = resolve_agent_units(&mut runtime, units)?;
+            runtime.final_check(resolved, gate_env, mode, again)?
+        };
+        let audience = if is_tty {
+            Audience::Person
+        } else {
+            Audience::Agent
+        };
+        output.emit(
+            || response::final_report(&report),
+            |out| {
+                commands::final_check::write_final_report(out, &report, audience, verbose || strict)
+            },
+        )?;
+        return Ok(passed(report.end_state == EndState::Done));
+    }
+    let Some(command) = command else {
+        let mut help = Vec::new();
+        Args::command()
+            .write_long_help(&mut help)
+            .map_err(io_failure)?;
+        output::print(&help)?;
+        return Ok(ExitCode::SUCCESS);
+    };
     match command {
         Command::Start(options) => {
             let request = options.request()?;
@@ -293,10 +349,11 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             unit,
             contract,
             policy,
+            ignore_stderr,
             reason,
         } => {
-            let response = match (contract, policy) {
-                (Some(path), None) => {
+            let response = match (contract, policy, ignore_stderr) {
+                (Some(path), None, false) => {
                     let contract = std::fs::read_to_string(&path).map_err(|err| ApiError {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
@@ -309,7 +366,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             reason,
                         })?
                 }
-                (None, Some(path)) => {
+                (None, Some(path), false) => {
                     let policy = std::fs::read_to_string(&path).map_err(|err| ApiError {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
@@ -322,9 +379,13 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             reason,
                         })?
                 }
+                (None, None, true) => {
+                    ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
+                        .propose_ignore_stderr(&unit, &reason)?
+                }
                 _ => {
                     return Err(invalid_request(
-                        "propose requires exactly one of --contract or --policy",
+                        "propose requires exactly one of --contract, --policy, or --ignore-stderr",
                     ));
                 }
             };
@@ -650,6 +711,27 @@ fn resolve_units(
     let status = runtime.api().status(StatusRequest { unit: None })?;
     let supported: Vec<String> = status
         .units
+        .into_iter()
+        .filter(|entry| entry.status != UnitStatus::NotSupported)
+        .map(|entry| entry.unit)
+        .collect();
+    if supported.is_empty() {
+        return Err(invalid_request(
+            "no supported discovered units; run `ata start` first",
+        ));
+    }
+    Ok(supported)
+}
+
+fn resolve_agent_units(
+    runtime: &mut ata_runtime::AgentRuntime,
+    units: Vec<String>,
+) -> Result<Vec<String>, ApiError> {
+    if !units.is_empty() {
+        return Ok(units);
+    }
+    let states = runtime.agent_status(StatusRequest { unit: None })?;
+    let supported: Vec<String> = states
         .into_iter()
         .filter(|entry| entry.status != UnitStatus::NotSupported)
         .map(|entry| entry.unit)

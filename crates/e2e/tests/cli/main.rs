@@ -4,6 +4,7 @@
 //! - `command_driver`: the shipped `command` driver.
 //! - `concurrent_migrations`: two separate folders running `ata` concurrently under one authority dir.
 //! - `diff`: `ata diff OLD NEW` without a session.
+//! - `final_check`: `ata --final` reports, end states, cache/`--again`, PTY mode, and crash stderr.
 //! - `default_operations`: default discover/prepare operations run by the binary itself.
 //! - `http_sequence_driver`: the shipped `http-sequence` driver over NDJSON.
 //! - `independence_and_confidence`: cheat checks, honest gate reports, and `Runtime::gate_summary`.
@@ -22,6 +23,7 @@ mod command_driver;
 mod concurrent_migrations;
 mod default_operations;
 mod diff;
+mod final_check;
 mod http_sequence_driver;
 mod independence_and_confidence;
 mod inputs;
