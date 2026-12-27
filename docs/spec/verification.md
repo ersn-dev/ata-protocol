@@ -181,7 +181,7 @@ Only the kernel can establish that a migration unit is `verified`.
     - **ATA could have made more, but a limit was reached:** `independence.sealed.status` is `unavailable` and the gate fails. The reason names how many inputs were dropped because the original failed on them, how many because its two runs differed, and whether the time ran out. The batch is not stored, and neither is another batch made in the same check. Batches that an earlier check stored stay stored. No sealed scenario runs on the target in that gate, so `batch_size` and every `count` are `0`.
     - **No more different inputs exist:** every kept input runs, and the report says that all possible ones were tried (`exhausted`). The gate does not fail for the number. If inputs could be made but none was kept, the gate fails as above, unless all were tried before.
     - **All were tried before:** no more different inputs exist, nothing is left for the batch, and a trusted gate already revealed sealed scenarios of the unit under the active root. The gate does not fail for this batch, whatever was dropped now and also under an approved `batch_size >= 1`. When no other batch has an input to run, `independence.sealed.status` is `unavailable`, and the reason says that all possible inputs were already tried and that the revealed ones now run with the visible ones. `reproduce` stores that no more exist, so the same holds for a gate without the original.
-    - **Nothing can be varied, or the unit has no baseline:** the status is `unavailable`. The gate fails for it only when an approved policy sets `batch_size >= 1`. Otherwise `ran independently` stays `unknown` (Section 6.6).
+    - **Nothing can be varied, or the unit has no baseline:** the status is `unavailable`. The gate fails for it only when an approved policy sets `batch_size >= 1`. Otherwise the report says that no secret input ran, and why (`secret-inputs` is `not-run`, Section 6.6).
   - **Every caller:** All this works in the same way for an agent. No agent-facing answer shows a stored input before it is used, how many are stored, or why a particular input was dropped.
 - The runner and drivers receive scenario inputs and capture declarations only — never arm labels, baseline observations, expectations, or pool provenance links.
 - Report the independence layers required by policy and, separately, those actually used; a gate cannot pass without every policy-required layer.
@@ -222,15 +222,28 @@ External evidence items and policy checks add claims; they never replace or clea
   - On the agent channel under `ask`, `--again` with unchanged inputs is refused: the kernel returns the last answer without running the gate and appends a signed `rerun-refused` event (`{unit, at, mode: "ask"}`) to `.ata/log.jsonl` so the report lists the request.
   - Gate summaries count total trusted gate runs, forced (`--again`) runs, and refused rerun requests in the trusted history suffix.
 - **Final-check presentation (`ata --final`):** When the final check runs through `ata --final`, it invokes the same authoritative gate operation without altering kernel rules and presents:
-  - Concrete independence facts (no ordinal grade),
+  - The independence facts: one status for each check, and what ATA did not check (Section 6.6),
   - Input origin breakdown (`start`, `added`, `revealed`, `sealed`, `new_requirement`),
   - Total trusted run counts, forced (`--again`) run counts, and refused `--again` requests (`rerun-refused`),
   - Sorted distinct `pass_env` variable names configured on the tool driver (never their values),
+  - What was added to this project: the generators saved with `ata add`, and the checkers and drivers that the manifest binds as files. An agent may have written them. ATA cannot know who did, so the report says "added to this project" and names no author,
+  - What the tool-use log holds ([State and Trust](state-and-trust.md) §1): how often each command ran, and what came after a failed check. The report calls it a working record that is not protected,
   - Unaccepted differences and incomplete outcomes grouped by cause across the visible and revealed sealed arms — including crash `stderr` grouping when both sides exited non-zero and `stderr` differed, suggesting the way out of proposing to ignore `stderr` (`ata propose <unit> --ignore-stderr --reason "..."`),
   - Accepted differences grouped by location, category, rule ID, and `accepted_by` across the visible and revealed sealed arms (never hidden),
-  - ATA-derived coverage ("what was never tried", from visible recorded and revealed inputs, vary marks, copy-scan `too-small` files, and sealed status),
-  - Three end states: `done`, `fix`, and `waiting-for-decision`.
+  - ATA-derived coverage ("what was never tried", from visible recorded and revealed inputs, vary marks, copy-scan `too-small` files, and sealed inputs that were unavailable or not exhausted),
+  - Three end states: `done` (passed), `fix` (a failure or mismatch is left that the agent can act on, with a concrete next step), and `waiting-for-decision` (only undecided proposals keep the gate from passing).
   It never exposes hidden points, hidden accepted-difference details, or unused sealed inputs.
+- **Status (`ata`):** Without a command, `ata` says where the work stands. It runs no program, makes no input and changes no migration state. It answers as on the agent channel ([State and Trust](state-and-trust.md) §8), also when a person asks.
+  - **Nothing set up:** without a session it says so and names `ata start` with an example.
+  - **For each unit** it says:
+    - what is broken or out of date,
+    - whether `ata --final` ran, and the independence facts of the last run in one line, with what ATA did not check,
+    - how many inputs there are, and in short what no input ever tried,
+    - the saved generators and the `note` of the manifest ([Tool Protocol](tool-protocol.md) §2.1),
+    - the result of the last `ata diff`, marked as a working result. It comes from an unsigned file and proves nothing. When `hidden_count` is above zero it shows only counts, because an input of that result may be hidden by now,
+    - what waits for a decision, and what a decision mode accepted (Section 4.5).
+  - **State:** `done`, `fix` and `waiting-for-decision` mean the same as for `ata --final`, and only a gate that is still current gives them. Without a gate, or with a stale one, the state is `not-checked`, and the answer names the next command: `ata diff` while the target is being written, then `ata --final`. So a stale gate never reads as `done`.
+  - **Output:** the exit code is `0` whenever the status could be read, whatever it says, and `2` for an error. `--json` prints one object.
 
 ### 4.5 Reporting Decisions (ADR-034)
 
@@ -251,7 +264,7 @@ Every gate report, of a failed or preflight-failed attempt too, has a `decisions
   - `remove-inputs`: every removed `scenario_id` once the removal is accepted. While it is undecided, only how many inputs it removes.
   - `re-record`: no `changes`. The kernel wrote the `reason`, which says it ([State and Trust](state-and-trust.md) §5.1).
 - **Nothing drops out:** `accepted` only grows. Turning the mode back, a later revision, adding a removed input again, or restoring a policy removes no entry. When a stored document cannot be read, the entry stays and says that its changes are unknown.
-- **Before the verdict:** Every summary for people names the mode and lists what was accepted without the user before it gives the verdict, and then what waits for a decision. When differences were accepted, the verdict says how many and by whom, and never only that the gate passed. For example: "Passed. 2 differences were accepted by the agent's decision."
+- **Before the verdict:** Every summary for people, that of `ata` included, names the mode and lists what was accepted without the user before it gives the verdict, and then what waits for a decision. When differences were accepted, the verdict says how many and by whom, and never only that the gate passed. For example: "Passed. 2 differences were accepted by the agent's decision."
 - **Nothing hidden shows:** `decisions` never says whether an input is or was hidden, and quotes no recorded result. The public report and agent-facing views contain it, so a line names a `scenario_id` only when the input cannot be hidden: an input that is only a requirement is not recorded, and a removed input no longer counts. A former requirement that was recorded since may be hidden, so its line says `one input`. The line of a rule that selects one input says only `in one input`. An agent-facing view leaves the hidden arm out of `differences` (Section 6.5). The full detail is in the review of each proposal, for the user.
 
 ---
@@ -264,7 +277,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 | --- | --- |
 | `init`, `discover` | Enroll a checkout and start its session; record the units the tool reports. |
 | `files` | List the target files the tool reports for a unit; creates none. |
-| `agent_inputs` | List the recorded and revealed inputs of a unit that an agent may see: none of the hidden partition, no unspent sealed scenario, and nothing at all while hidden inputs are not drawn yet. Runs nothing. |
+| `agent_inputs` | List the recorded and revealed inputs of a unit that an agent may see: none of the hidden partition, no unspent sealed scenario, and nothing at all while hidden inputs are not drawn yet. Runs nothing. `ata inputs` prints them (Section 6.5). |
 | `record`, `baseline` | Publish or read original evidence as an immutable baseline set keyed by `(scenario_id, point)` (not a single trace or positional cases). A baseline reference identifies the immutable set, not its approval status. Recording a unit that already has a baseline publishes nothing, extends the baseline, or stages a `re-record` proposal ([State and Trust](state-and-trust.md) §5.1). |
 | `add_inputs` | Add the inputs in the request to one or more units: record only the new ones on the original and extend each baseline ([State and Trust](state-and-trust.md) §5.3). Needs no user decision and is available to every client. It refuses anything that is not an addition instead of staging a proposal. |
 | `propose_removal` | Submit a `remove-inputs` proposal with a reason ([State and Trust](state-and-trust.md) §5.4). The inputs count until the user approves, and no command waits for the decision. |
@@ -274,7 +287,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 | `would_accept` | List the waiting proposals that `set_mode` would accept for a mode, in order, without changing anything. Both use the same selection. Through the local user decision channel only. |
 | `set_mode` | Set the project's decision mode and accept the waiting proposals it covers, through the local user decision channel only ([State and Trust](state-and-trust.md) §6.4). Returns those approvals. MCP and custom workflows cannot set it. |
 | `compare`, `gate` | Return or address a point-keyed comparison (one evidence arm) broken down by contract category (`preserve`, `may-differ`, `excluded`, `must-change`, `new-requirement`). `gate` evaluates the built-in checks and any evidence items the policy requires, makes and runs sealed scenarios for every caller (Section 4.2), returns the last answer without re-running when nothing bound changed (unless `--again` forces a run with `forced: true`, or appends `rerun-refused` on the agent channel under `ask`; Section 4.4), and is the sole path that publishes a trusted verdict; `compare` is diagnostic and never a gate. |
-| `status` | Return derived unit status (`discovered`, `recorded`, `verified`, `not-supported`), unit `source`, reasons, and `decisions` (Section 4.5), never an independent client verdict. |
+| `status` | Return derived unit status (`discovered`, `recorded`, `verified`, `not-supported`), unit `source`, reasons, and `decisions` (Section 4.5), never an independent client verdict. Clients may also read the answer of the latest trusted gate and why it is stale, without running a gate. |
 | `recover` | Start a new trusted history suffix after lost authority, through the local user decision channel only. MCP and custom workflows cannot recover. |
 | `snapshot` | Replace the session's kernel-owned tool snapshot in `.ata/objects/` and append a signed `snapshot` event, through the local user decision channel only. MCP and custom workflows cannot replace snapshots. |
 
@@ -322,7 +335,7 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - If the gate policy requires a hidden subset, the kernel samples `hidden_count` scenarios uniformly without replacement strictly from the distinct eligible `scenario_id`s, using a kernel-private random seed. The remaining selected scenarios (plus any previously revealed sealed batches) constitute the Phase 1 visible arm.
 - **Eligible scenarios:** the scenarios of the root of `B0` ([State and Trust](state-and-trust.md) §5.3) that are still in `B0`, except any that a trusted addition to the unit recorded as a new input, a first one with `extends: null` included, or a trusted gate of the unit revealed. The exception matters after an approved replacement, whose new root can contain such scenarios. Added inputs and revealed batches are therefore always visible, even when they were added before the first draw. A unit without a baseline has no eligible scenario.
 - Fix the partition once per binding of unit, active policy digest, active contract digest (or its absence), root of `B0` (or its absence), and the set of eligible `scenario_id`s. Persist it in kernel-private storage (Section 6.5) and reuse it for every later gate and agent-facing view under the same binding.
-- **Hidden scenarios stay hidden:** Only a change to one of those bound inputs changes the partition, and each such change needs an approval: a policy or contract, a removal of an eligible input, or a replacement of the baseline. The kernel then keeps every scenario that the unit's last partition hid and that is still eligible. When `hidden_count` asks for more, it draws the missing ones at random; when it asks for fewer, it draws at random which ones to keep. So a hidden scenario becomes visible only through a policy with a lower `hidden_count`, or when it is removed and then added again; the report lists both (Section 4.5). A fresh draw for each change would be unsafe, because under a decision mode an agent can change the contract, and under `skip` the policy and the baseline, as often as it wants, and would see every scenario in turn.
+- **Hidden scenarios stay hidden:** Only a change to one of those bound inputs changes the partition, and each such change needs an approval: a policy or contract, a removal of an eligible input, or a replacement of the baseline. The kernel then keeps every scenario that the unit's last partition hid and that is still eligible. When `hidden_count` asks for more, it draws the missing ones at random; when it asks for fewer, it draws at random which ones to keep. So a hidden scenario becomes visible to the agent only through a policy with a lower `hidden_count`, or when it is removed and then added again; the report lists both (Section 4.5). A fresh draw for each change would be unsafe, because under a decision mode an agent can change the contract, and under `skip` the policy and the baseline, as often as it wants, and would see every scenario in turn.
 - An addition changes none of those inputs. Neither does a repeated gate, a failed or aborted attempt, a hidden failure, or a revealed sealed batch, so neither repeated gating nor repeated adding can reveal a different visible complement each time. A persisted partition that cannot be read or validated is a state error, never a reason to draw again.
 - An unsatisfiable partition fails the gate, and the reason names the required and the eligible count. Added inputs do not count toward `hidden_count`, and the kernel never hides fewer scenarios than required. A unit whose first recording held fewer inputs than `hidden_count`, for example because it started without any, needs an approved policy with a lower count.
 - The hidden share of the selection shrinks as inputs are added. An added input can also behave like a hidden one under another `scenario_id`, and its result is visible. The partition hides which recorded scenarios the gate withholds, not what the target does on similar inputs; sealed scenarios are the main protection against fitting to visible inputs.
@@ -390,18 +403,37 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
 - The public report exposes only counts, the hidden commitment digest, and reached or `not-run` status for the hidden arm, with non-revealing reasons if needed.
 - Never expose hidden `scenario_id`s, point-level details, or object addresses that allow a caller to resolve hidden items through another view. An agent-facing view may omit even counts and show only a general hidden failure. When its `decisions` leave out the hidden arm, it says that hidden results are not counted.
 - An agent-facing diagnostic view hides the partition persisted for the current binding; while no partition has been drawn for that binding, it shows no point.
+- **Visible inputs (`ata inputs [UNIT]`):** lists the recorded inputs that `agent_inputs` returns (Section 5), each with its full `scenario_id`, which `ata remove-inputs` needs, and its vary marks. It runs nothing and answers as on the agent channel, also when a person asks. While the hidden partition is not drawn yet, it says that inputs are withheld for that reason, and gives no number that would show how many. The exit code is `0`, or `2` for an error. `--json` prints the same list.
+- **Hidden results for the user (`ata --show-hidden [UNIT]`):** shows the hidden inputs of the unit's last gate and their results, from the kernel-private report of that gate. It runs nothing and changes nothing.
+  - Only the user may ask. It needs a terminal on stdin, stdout and stderr, and refuses `--json`. So the answer does not end up in a file or in output that an agent reads.
+  - It never shows an unused sealed input, how many are stored, or that there are any.
+  - It says so when no gate ran, when the gate is stale, when nothing is hidden, and when the private report is not on this machine.
 - An early abort does not release the hidden set.
 - A public scenario body or baseline can be used to test hidden membership, not secret inputs. If policy requires secret inputs, select only eligible inputs that have not been disclosed, and withhold revealing baseline, contract, and proposal artifacts as well as gate and status details.
 
 ### 6.6 Independence Report (ADR-031)
 
-- **Two-line honest gate report:** After the decisions (Section 4.5), every gate summary prints two explicit lines:
-  1. `outputs match: N/N` — exact behavioral match count over evaluated points across arms.
-  2. `ran independently: yes | no | unknown` — an honest independence verdict derived from the gate's recorded evidence:
-     - `yes`: the tool was snapshotted (`tool.snapshotted == true`, i.e., not initialized with `--no-snapshot`), all three ATA layers passed — sealed scenarios passed (`independence.sealed.status == "pass"`), absent-original execution passed (`execution_isolation.method` is `"temp-dir"` or `"separate"` and `execution_isolation.original_absent_checked == true`), and copy scan passed and was applicable (`independence.copy_scan.status == "pass"`) — **and** no pinned `no-original-invocation` or `x-no-original-invocation` checker failed.
-     - `no`: any independence layer failed (sealed scenarios failed, an `original_files` path was present under `--env separate`, or copy scan found a match) or any pinned `no-original-invocation` / `x-no-original-invocation` checker failed; the report names the concrete failing evidence. Failures are never downgraded to `unknown` (even when `tool.snapshotted == false`).
-     - `unknown`: otherwise (for example, `tool.snapshotted == false` under `--no-snapshot`; sealed scenarios were disabled via `sealed.batch_size: 0`, unavailable (nothing could be varied, or a gate without the original found none stored), or `not-run`; `copy_scan` was disabled via `copy_scan.enabled: false`, fully ignored, or `not-applicable` because `original_files` was empty or all `too-small`; or `execution_isolation.method == "none"`). The report never claims `yes` without a snapshotted tool and all three ATA layers passing.
-- **Concrete reported layers:** Alongside `outputs match: N/N` and `ran independently: yes | no | unknown` (with no ordinal confidence grade), gate summaries expose the concrete facts from the unit's latest trusted gate and trusted history suffix while obeying hidden publication rules (Section 6.5):
+- **Facts, not a verdict:** ATA cannot prove that a target works without the original, so no report claims it. After the decisions (Section 4.5), every gate summary gives:
+  1. `outputs match: N/N`: the exact behavioral match count over evaluated points across arms.
+  2. One status for each of four checks, with its reason.
+  3. What ATA did not check.
+  There is no overall answer and no grade.
+- **Form:** `independence` in the answer of a gate is `{checks, not_checked}`. It is derived from the `evidence:1` report and is not a part of it.
+  - `checks` always has four entries `{check, status, reason, evidence?}`, in the order of the table below. `status` is `pass`, `fail`, `not-run` or `not-applicable` (the check did not apply, never that it was skipped). `reason` is one line of plain words and always there. `evidence` lists each finding of a failed check.
+  - `not_checked` is always exactly `ATA did not check whether the program reaches the original another way.` It is there also when every check passed.
+
+  | `check` | Status, first match wins |
+  | --- | --- |
+  | `original-left-out` | `fail` when a path of `original_files` was present under `--env separate`. `not-run` when `execution_isolation.method` is `"none"`. `pass` when `original_absent_checked` is `true`. Otherwise `not-applicable`, because the manifest names no `original_files`. |
+  | `copied-source` | The status of `copy_scan`, or `not-run` when the report has none. |
+  | `secret-inputs` | `pass` or `fail` as in `sealed.status`. Otherwise `not-run`: sealed inputs were turned off, unavailable or not reached. Reports for people call sealed inputs secret inputs. |
+  | `checkers` | Only checkers of the kinds `no-original-invocation` and `x-no-original-invocation` count: `fail` when one failed, `not-run` when one gave no result, `pass` when there is at least one. Without a result of these kinds: `not-run` when the gate failed and `defaults.checkers` is not `"none"`, since the gate may have stopped before one ran, and otherwise `not-applicable`. |
+
+- **No effect on the gate:** these statuses only describe. What makes a gate pass or fail is in Sections 4.2, 4.3, 6.2 and 6.3.
+- **What stays open:** a target that starts the original by its absolute path can pass all four checks. That is why `not_checked` never goes away.
+- **Tool without a snapshot:** `--no-snapshot` changes no status. The report names the tool as unpinned next to the checks, because its files could have changed between two runs.
+- **On the agent channel,** the reason of `secret-inputs` never says how many inputs were dropped.
+- **Concrete reported layers:** Next to these facts, gate summaries expose what they rest on, from the unit's latest trusted gate and trusted history suffix, while obeying hidden publication rules (Section 6.5):
   - Output agreement per arm (visible, hidden counts only per Section 6.5, and sealed),
   - Sealed scenario result (`status`, `batch_size`, `batches`),
   - Execution environment (`execution_isolation.method`: `"separate"` vs. `"temp-dir"` vs. `"none"`, and `original_absent_checked`),
@@ -411,9 +443,4 @@ One kernel API owns migration state, comparisons, and the verification gate, reg
   - Staleness (whether the latest gate still binds current inputs, baseline, contract, and policy, and explicit staleness reasons),
   - The `decisions` of that gate (Section 4.5),
   - Gate run counts in the trusted history suffix: total trusted gate runs, forced (`--again`) runs, and timestamps of refused rerun requests (`rerun-refused`).
-- **Final-check view (`ata --final`):** Presenting the concrete facts above without weakening hidden publication rules (Section 6.5) or exposing hidden points or unused sealed inputs, `ata --final` adds:
-  - Input origin breakdown (`start`, `added`, `revealed`, `sealed`, `new_requirement`),
-  - Driver `pass_env` variable names (never values),
-  - Grouped differences (including crash `stderr` grouping when both sides exited non-zero, pointing to `ata propose <unit> --ignore-stderr --reason "..."`) and grouped accepted differences across visible and revealed sealed arms,
-  - ATA-derived coverage ("what was never tried", built from visible ATA data, copy-scan `too-small` files, and sealed unavailability or non-exhaustion),
-  - Three end states: `done` (passed), `fix` (actionable failure or mismatch remains, with a concrete next step), and `waiting-for-decision` (only undecided human proposals keep the gate from passing).
+- **Where they are shown:** `ata --final` shows all of this together with the rest of its report, and `ata` shows the four facts and `not_checked` in one line (Section 4.4).
