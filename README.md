@@ -421,7 +421,7 @@ To let an MCP-capable agent drive a migration, register `ata-mcp` in its configu
 {"mcpServers": {"ata": {"command": "ata-mcp", "args": ["--project", "/path/to/project"]}}}
 ```
 
-The MCP server exposes discovery, recording, adding inputs (`ata_add_inputs`), removal proposals (`ata_propose_removal`), target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, confidence, and status. It runs `--env local` temp-dir staging, copy scan, and sealed inputs (matching CLI `ata gate`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs. It deliberately exposes no way to approve proposals or to set a decision mode: that stays with the user (`ata decide`).
+The MCP server exposes 10 tools: discovery, recording, adding inputs (`ata_add_inputs`), removal proposals (`ata_propose_removal`), target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, and status. It runs `--env local` temp-dir staging, copy scan, and sealed inputs (matching CLI `ata gate`), and surfaces safe non-hidden failure reasons, concrete independence layers (`outputs match` and `ran independently`: `yes`/`no`/`unknown`), and structured `requires_human` / `next_command` handoffs. It deliberately exposes no way to approve proposals or to set a decision mode: that stays with the user (`ata decide`).
 
 The full development checks also need Python, Go and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 
@@ -430,7 +430,7 @@ The full development checks also need Python, Go and Node.js: `python3 scripts/c
 | Crate | Role |
 |---|---|
 | `types` | Shared data contract: values, IDL, scenarios, baselines, contracts, policy, state, the session log (`log`) and API types. No business logic. |
-| `kernel` | Pure decision core: plan, gate, reproduce, built-in comparison, ledger, confidence, review and the agent channel. No I/O. |
+| `kernel` | Pure decision core: plan, gate, reproduce, built-in comparison, ledger, independence, review and the agent channel. No I/O. |
 | `host` | Tool host: manifest, snapshot lock, checkers (`checker`), the runner-side driver session, subprocess and host commands, operations, copy scan, fuzzer and the filesystem state store (`store`). |
 | `drivers` | The drivers shipped in `ata` (`ata driver command`, `ata driver http-sequence`) and their shared JSON-RPC framing. |
 | `runtime` | Embeds the kernel for local front ends: open and init, sealed inputs, workspace isolation, context and responses. Also compares two programs without a session (`diff`). |
@@ -449,8 +449,8 @@ Each crate is a shallow tree: at most one folder level below `src/`, `tests/cont
 ```text
 crates/
   types/    src/{lib,value,json,idl,sides,scenario,baseline,contract,policy,compare,
-                 confidence,sealed,state,log,api}.rs
-  kernel/   src/{lib,api,record,reproduce,compare,plan,gate,ledger,confidence,context,review,agent}.rs
+                 independence,sealed,state,log,api}.rs
+  kernel/   src/{lib,api,record,reproduce,compare,plan,gate,ledger,independence,context,review,agent}.rs
             src/gate/{attempt,hidden,sealed,replay}.rs
   host/     src/{lib,store,manifest,snapshot,checker,process,operation,driver,json,copy_scan,
                  fuzzer,prerequisite}.rs
