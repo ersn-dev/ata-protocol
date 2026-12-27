@@ -21,6 +21,10 @@ use serde_json::{Value, json};
 use crate::{
     add::AddReport,
     diff::{Content, DiffReport, End, FileChange, ProgramOutput, text_or_bytes},
+    final_report::{
+        AcceptedGroup, DiffExample, DifferenceCause, DifferenceGroup, FinalReport, FinalUnitReport,
+        ValuePreview,
+    },
     proposals::OptionProposal,
     start::{AgentsLine, StartReport},
 };
@@ -373,6 +377,130 @@ pub fn gate(response: &GateResponse) -> Value {
         "tool": response.tool,
         "comparison": response.comparison.as_ref().map(comparison),
         "decisions": response.decisions,
+    })
+}
+
+fn value_preview_json(preview: &ValuePreview) -> Value {
+    json!({
+        "text": preview.text,
+        "raw": preview.raw,
+    })
+}
+
+fn diff_example_json(example: &DiffExample) -> Value {
+    let mut obj = json!({
+        "location": example.location,
+        "path": example.path,
+        "kind": example.kind,
+    });
+    if let Some(expected) = &example.expected {
+        obj["expected"] = value_preview_json(expected);
+    }
+    if let Some(actual) = &example.actual {
+        obj["actual"] = value_preview_json(actual);
+    }
+    obj
+}
+
+fn difference_group_json(group: &DifferenceGroup) -> Value {
+    let cause = match &group.cause {
+        DifferenceCause::CrashStderr => json!({ "kind": "crash-stderr" }),
+        DifferenceCause::WaitingDecision { proposal, location } => json!({
+            "kind": "waiting-decision",
+            "proposal": proposal,
+            "location": location,
+        }),
+        DifferenceCause::Mismatch { location, kind } => json!({
+            "kind": "mismatch",
+            "location": location,
+            "diff_kind": kind,
+        }),
+        DifferenceCause::Incomplete { reason } => json!({
+            "kind": "incomplete",
+            "reason": reason,
+        }),
+    };
+    let mut obj = json!({
+        "cause": cause,
+        "count": group.count,
+        "visible_count": group.visible_count,
+        "sealed_count": group.sealed_count,
+    });
+    if let Some(example) = &group.example {
+        obj["example"] = diff_example_json(example);
+    }
+    obj
+}
+
+fn accepted_group_json(group: &AcceptedGroup) -> Value {
+    let mut obj = json!({
+        "location": group.location,
+        "category": group.category,
+        "accepted_by": group.accepted_by,
+        "count": group.count,
+        "visible_count": group.visible_count,
+        "sealed_count": group.sealed_count,
+    });
+    if let Some(rule_id) = &group.rule_id {
+        obj["rule_id"] = json!(rule_id);
+    }
+    if let Some(example) = &group.example {
+        obj["example"] = diff_example_json(example);
+    }
+    obj
+}
+
+/// Encode one unit's final verification report. Never includes hidden points or unused sealed
+/// inputs.
+pub fn final_unit(unit: &FinalUnitReport) -> Value {
+    let gate = &unit.gate;
+    let mut obj = json!({
+        "end_state": unit.end_state.as_str(),
+        "unit": gate.event.unit,
+        "passed": gate.event.passed,
+        "cached": gate.cached,
+        "rerun_refused": gate.rerun_refused,
+        "runs": gate.runs,
+        "forced_runs": gate.forced_runs,
+        "rerun_refused_at": gate.rerun_refused_at,
+        "outputs_matched": gate.outputs_matched,
+        "outputs_total": gate.outputs_total,
+        "outputs_not_run": gate.outputs_not_run,
+        "input_origins": gate.input_origins,
+        "coverage": {
+            "checked_inputs": unit.coverage.checked_inputs,
+            "short_line": unit.coverage.short_line,
+        },
+        "never_tried": unit.coverage.never_tried,
+        "pass_env": unit.pass_env,
+        "independence": {
+            "verdict": gate.independence.verdict,
+            "evidence": gate.independence.evidence,
+            "sealed": gate.sealed,
+            "execution_isolation": gate.execution_isolation,
+            "copy_scan": gate.copy_scan,
+            "checkers": gate.checkers,
+            "arms": gate.arms,
+        },
+        "differences": unit.differences.iter().map(difference_group_json).collect::<Vec<_>>(),
+        "accepted_differences": unit.accepted_differences.iter().map(accepted_group_json).collect::<Vec<_>>(),
+        "suggest_ignore_stderr": unit.suggest_ignore_stderr,
+        "decisions": gate.decisions,
+        "hidden_not_counted": unit.hidden_not_counted,
+        "event": gate.event,
+        "tool": gate.tool,
+    });
+    if let Some(next) = &unit.next {
+        obj["next"] = json!(next);
+    }
+    obj
+}
+
+/// Encode an aggregated final verification report across one or more units.
+pub fn final_report(report: &FinalReport) -> Value {
+    json!({
+        "end_state": report.end_state.as_str(),
+        "units": report.units.iter().map(final_unit).collect::<Vec<_>>(),
     })
 }
 
@@ -965,6 +1093,7 @@ mod tests {
                     copy_scan: ata_types::independence::CopyScanSummary::not_run(),
                     checkers: Vec::new(),
                     arms: Vec::new(),
+                    input_origins: ata_types::independence::InputOrigins::default(),
                     mode: ata_types::policy::VerificationMode::Default,
                     defaults: ata_types::policy::DefaultsProvenance::default(),
                     decisions: Decisions::default(),

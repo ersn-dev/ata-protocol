@@ -258,6 +258,28 @@ impl Tool {
         self.0.original_places(root)
     }
 
+    /// Sorted distinct `pass_env` variable names declared in driver slots for the target
+    /// (and optional `source`). Values are never read or returned.
+    pub fn driver_pass_env(&self, source: Option<&str>) -> Vec<String> {
+        let mut names = std::collections::BTreeSet::new();
+        let collect = |slots: &serde_json::Value, out: &mut std::collections::BTreeSet<String>| {
+            if let Some(entries) = slots.get("pass_env").and_then(serde_json::Value::as_array) {
+                for entry in entries {
+                    if let Some(name) = entry.as_str() {
+                        out.insert(name.to_owned());
+                    }
+                }
+            }
+        };
+        collect(&self.0.target.slots, &mut names);
+        if let Some(source) = source
+            && let Some(driver) = self.0.sources.get(source)
+        {
+            collect(&driver.slots, &mut names);
+        }
+        names.into_iter().collect()
+    }
+
     /// Refuse project files that would hand original files to the target, or that share a
     /// place with its workspace (tool protocol §2.1).
     pub fn check_project_files(&self, root: &Path, workspace: &Path) -> Result<(), SideError> {

@@ -48,6 +48,21 @@ pub struct IndependenceSummary {
     pub evidence: Vec<String>,
 }
 
+/// Breakdown of where a unit's compared inputs came from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputOrigins {
+    /// Recorded inputs from the unit's initial recording (root of `B0`, minus later additions).
+    pub start: u64,
+    /// Recorded inputs added later via `ata add` / `add_inputs`.
+    pub added: u64,
+    /// Sealed inputs revealed by earlier gates (now part of the visible baseline).
+    pub revealed: u64,
+    /// Sealed inputs newly run in Phase 2 of this gate.
+    pub sealed: u64,
+    /// Baseline-free `new-requirement` scenarios declared by the active contract.
+    pub new_requirement: u64,
+}
+
 /// Output agreement summary for one evidence arm (`visible`, `hidden`, or `sealed`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArmAgreement {

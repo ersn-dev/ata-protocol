@@ -448,6 +448,8 @@ impl Kernel {
         let runs = ctx.ledger.gate_runs(&unit) + 1;
         let forced_runs = ctx.ledger.forced_gate_runs(&unit) + u64::from(event.forced);
         let rerun_refused_at = ctx.ledger.rerun_refused(&unit).to_vec();
+        let input_origins =
+            independence::compute_input_origins(&ctx, &unit, &event, sealed.batch_size);
         let (outputs_matched, outputs_total, outputs_not_run) =
             independence::outputs_agreement(&event.counts);
         Ok(GateResponse {
@@ -472,6 +474,7 @@ impl Kernel {
             copy_scan,
             checkers,
             arms,
+            input_origins,
             mode: options.mode,
             defaults,
             decisions,

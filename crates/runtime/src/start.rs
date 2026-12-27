@@ -52,7 +52,7 @@ use manifest::{FOLDER, NAME, OBSERVED, POOL, Plan, SOURCE};
 pub(crate) use manifest::{MANIFEST, UNIT};
 
 /// The line that `ata start` adds to `AGENTS.md`.
-pub const AGENTS_LINE: &str = "This migration uses ATA. Run `ata` first.";
+pub const AGENTS_LINE: &str = "This migration uses ATA. Run `ata` first; when `ata --final` says the behavior check is done, no more ATA checks are needed unless you change the code.";
 
 /// The time limit for each run when none is given, in seconds.
 pub const DEFAULT_TIMEOUT_SECONDS: u32 = 10;

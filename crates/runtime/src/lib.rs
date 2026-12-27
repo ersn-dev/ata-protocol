@@ -11,6 +11,7 @@
 //! - `proposals`: contract proposals for saved `ata diff` options (`--ignore-file`, `--read-with`, `--ignore-stderr`).
 //! - `start`: `ata start`, which connects two programs or a manifest and records the original.
 //! - `work`: working files in `.ata/work`, which are notes and no evidence.
+//! - `final_report`: grouped final-check report, coverage summary, and end-state classification.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
 
 use std::{
@@ -66,6 +67,7 @@ fn storage_failure(message: String) -> ApiError {
 pub mod add;
 pub mod context;
 pub mod diff;
+pub mod final_report;
 mod open;
 pub mod proposals;
 pub mod response;

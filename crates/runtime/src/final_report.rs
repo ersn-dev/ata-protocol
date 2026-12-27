@@ -1,0 +1,1290 @@
+//! Final verification report: groups visible and revealed sealed differences, summarizes
+//! accepted differences and input coverage, and classifies each unit's end state and next step.
+
+use std::collections::BTreeMap;
+
+use ata_types::{
+    api::{AgentKernelApi as _, ApiError, GateEnvironment, GateResponse, UnitRequest},
+    compare::{CompareReport, Diff, DiffKind, PointReport, Status},
+    contract::{Category, Contract, Path as SelectorPath, Segment},
+    decisions::AcceptedBy,
+    json::parse_strict,
+    policy::VerificationMode,
+    state::{Action, Proposal},
+    value::{Data, Value},
+};
+
+use crate::{
+    Runtime,
+    diff::{ProgramInput, Tried},
+    open::store_for,
+    work::SavedDiff,
+};
+
+/// Maximum characters shown in a plain-text value preview before truncating.
+const MAX_PREVIEW_CHARS: usize = 200;
+
+/// Overall status of a unit or final check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndState {
+    /// Behavior check passed; no more ATA checks are needed unless code changes.
+    Done,
+    /// Actionable failure or mismatch remains to fix or propose.
+    Fix,
+    /// Only undecided human proposals keep the gate from passing.
+    WaitingForDecision,
+}
+
+impl EndState {
+    /// Wire and display label.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Fix => "fix",
+            Self::WaitingForDecision => "waiting-for-decision",
+        }
+    }
+}
+
+/// Aggregated final check report across one or more units.
+#[derive(Debug, Clone)]
+pub struct FinalReport {
+    /// Per-unit final reports in request order.
+    pub units: Vec<FinalUnitReport>,
+    /// Overall end state (`Fix` > `WaitingForDecision` > `Done`).
+    pub end_state: EndState,
+}
+
+/// Final check report for one unit.
+#[derive(Debug, Clone)]
+pub struct FinalUnitReport {
+    /// Gate response (agent-redacted when run on the agent channel).
+    pub gate: GateResponse,
+    /// Unit end state.
+    pub end_state: EndState,
+    /// Actionable next step; `Some` only when `end_state == EndState::Fix`.
+    pub next: Option<String>,
+    /// Sorted distinct `pass_env` variable names configured on the tool driver (never values).
+    pub pass_env: Vec<String>,
+    /// Grouped unaccepted differences and incomplete outcomes from visible and revealed sealed arms.
+    pub differences: Vec<DifferenceGroup>,
+    /// Grouped accepted differences from visible and revealed sealed arms.
+    pub accepted_differences: Vec<AcceptedGroup>,
+    /// Whether `ata propose <unit> --ignore-stderr` is suggested for crash stderr differences.
+    pub suggest_ignore_stderr: bool,
+    /// Summary of checked inputs and untested dimensions from visible ATA data.
+    pub coverage: CoverageSummary,
+    /// Whether hidden arm accepted-difference counts were omitted from `gate.decisions`.
+    pub hidden_not_counted: bool,
+}
+
+/// Plain-text preview of a diff value alongside its original canonical JSON string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValuePreview {
+    /// Plain human-readable rendering (decoded UTF-8 `$bytes` or concise value summary).
+    pub text: String,
+    /// Original canonical JSON text from the comparator.
+    pub raw: String,
+}
+
+/// One representative difference example for a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffExample {
+    /// Plain-words location (e.g. `"stdout"`, `"file out.txt"`, `"return value"`).
+    pub location: String,
+    /// Original selector path from the comparator.
+    pub path: String,
+    /// Plain-words difference kind.
+    pub kind: String,
+    /// Expected (baseline or requirement) value preview, when present.
+    pub expected: Option<ValuePreview>,
+    /// Actual (target) value preview, when present.
+    pub actual: Option<ValuePreview>,
+}
+
+/// Classification of a grouped difference or incomplete outcome.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DifferenceCause {
+    /// Both sides exited non-zero and `stderr` differed.
+    CrashStderr,
+    /// Mismatch covered by an undecided `set-contract` proposal.
+    WaitingDecision {
+        /// Proposal id (`p-<n>`).
+        proposal: String,
+        /// Plain-words location.
+        location: String,
+    },
+    /// Other behavioral mismatch grouped by plain location and diff kind.
+    Mismatch {
+        /// Plain-words location.
+        location: String,
+        /// Plain-words diff kind.
+        kind: String,
+    },
+    /// Missing, not-run, unexpected, or failed scenario outcome.
+    Incomplete {
+        /// Plain reason.
+        reason: String,
+    },
+}
+
+/// One group of similar unaccepted differences across visible and revealed sealed arms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DifferenceGroup {
+    /// Cause classification.
+    pub cause: DifferenceCause,
+    /// Total occurrences (`visible_count + sealed_count`).
+    pub count: u64,
+    /// Occurrences in the visible arm.
+    pub visible_count: u64,
+    /// Occurrences in the revealed sealed arm.
+    pub sealed_count: u64,
+    /// One representative diff example, when available.
+    pub example: Option<DiffExample>,
+}
+
+/// One group of accepted differences across visible and revealed sealed arms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedGroup {
+    /// Plain-words location.
+    pub location: String,
+    /// Plain-words category (`"ignored"`, `"allowed to differ"`, etc.).
+    pub category: String,
+    /// Contract rule id, when accepted by an explicit rule.
+    pub rule_id: Option<String>,
+    /// Who accepted the difference.
+    pub accepted_by: AcceptedBy,
+    /// Total occurrences (`visible_count + sealed_count`).
+    pub count: u64,
+    /// Occurrences in the visible arm.
+    pub visible_count: u64,
+    /// Occurrences in the revealed sealed arm.
+    pub sealed_count: u64,
+    /// One representative diff example, when available.
+    pub example: Option<DiffExample>,
+}
+
+/// Summary of what inputs were checked and what dimensions were never tried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoverageSummary {
+    /// Total inputs checked across origins.
+    pub checked_inputs: u64,
+    /// One concise plain-words summary line.
+    pub short_line: String,
+    /// Untested dimensions or coverage limits derived strictly from ATA's own data.
+    pub never_tried: Vec<String>,
+}
+
+/// Decode a canonical JSON value string from `Diff.expected` / `Diff.actual` into a plain-text
+/// preview while preserving the original canonical JSON in `raw`.
+pub fn preview_value(raw: &str) -> ValuePreview {
+    let text = match parse_strict(raw)
+        .ok()
+        .and_then(|json| Value::from_json(&json).ok())
+    {
+        Some(value) => format_value(&value),
+        None => truncate_text(raw, raw.len()),
+    };
+    ValuePreview {
+        text,
+        raw: raw.to_owned(),
+    }
+}
+
+fn format_value(value: &Value) -> String {
+    match &value.data {
+        Data::Bytes(bytes) => {
+            if !bytes.contains(&0)
+                && let Ok(text) = std::str::from_utf8(bytes)
+            {
+                truncate_text(text, bytes.len())
+            } else {
+                format!("{} bytes (binary)", bytes.len())
+            }
+        }
+        Data::String(s) => truncate_text(s, s.len()),
+        Data::Null => "null".to_owned(),
+        Data::Bool(b) => b.to_string(),
+        Data::Int(i) => i.to_string(),
+        Data::Float(f) => f.to_string(),
+        Data::List(items) => {
+            let rendered = format!(
+                "[{}]",
+                items
+                    .iter()
+                    .map(format_inline_value)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            truncate_text(&rendered, rendered.len())
+        }
+        Data::Map(entries) => {
+            let rendered = format!(
+                "{{{}}}",
+                entries
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", format_inline_value(k), format_inline_value(v)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            truncate_text(&rendered, rendered.len())
+        }
+        Data::Extension { tag, payload } => {
+            let rendered = format!("{tag}({payload})");
+            truncate_text(&rendered, rendered.len())
+        }
+    }
+}
+
+fn format_inline_value(value: &Value) -> String {
+    match &value.data {
+        Data::String(s) => format!("{s:?}"),
+        _ => format_value(value),
+    }
+}
+
+fn truncate_text(text: &str, total_bytes: usize) -> String {
+    if text.chars().count() <= MAX_PREVIEW_CHARS {
+        return text.to_owned();
+    }
+    let prefix: String = text.chars().take(MAX_PREVIEW_CHARS).collect();
+    format!("{prefix}… ({total_bytes} bytes)")
+}
+
+/// Convert a selector path into plain words (e.g. `end:$.stdout` -> `"stdout"`).
+pub fn plain_location(path: &str) -> String {
+    let Ok(parsed) = SelectorPath::parse(path) else {
+        return path.to_owned();
+    };
+    match parsed.segments.as_slice() {
+        [Segment::Component(name)] if name == "stdout" => "stdout".to_owned(),
+        [Segment::Component(name)] if name == "stderr" => "stderr".to_owned(),
+        [Segment::Component(name)] if name == "exit_code" => "exit code".to_owned(),
+        [Segment::Component(name), Segment::Key(key), ..]
+            if name == "changed_files" || name == "files" =>
+        {
+            let decoded = parse_strict(key)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_else(|| key.clone());
+            format!("file {decoded}")
+        }
+        [Segment::Component(name), Segment::Ok, ..] if name == "result" => {
+            "return value".to_owned()
+        }
+        [Segment::Component(name), Segment::Error, Segment::Kind] if name == "result" => {
+            "error kind".to_owned()
+        }
+        [Segment::Component(name), Segment::Error, Segment::Native] if name == "result" => {
+            "native error type".to_owned()
+        }
+        [Segment::Component(name), Segment::Error, Segment::Message] if name == "result" => {
+            "error message".to_owned()
+        }
+        [Segment::Component(name), Segment::Error] if name == "result" => "error".to_owned(),
+        [Segment::Component(name)] if name == "result" => "result".to_owned(),
+        [Segment::Component(other), ..] => other.clone(),
+        _ => path.to_owned(),
+    }
+}
+
+/// Convert a comparator diff kind into plain words.
+pub const fn plain_diff_kind(kind: DiffKind) -> &'static str {
+    match kind {
+        DiffKind::Type => "different type",
+        DiffKind::Value => "different value",
+        DiffKind::Missing => "missing",
+        DiffKind::Extra => "extra",
+        DiffKind::Length => "different length",
+        DiffKind::ErrorKind => "different error kind",
+        DiffKind::Message => "different error message",
+    }
+}
+
+/// Convert a contract category into plain words for accepted differences.
+pub const fn plain_category(category: Category) -> &'static str {
+    match category {
+        Category::Excluded => "ignored",
+        Category::MayDiffer => "allowed to differ",
+        Category::MustChange => "changed as required",
+        Category::NewRequirement => "new requirement",
+        Category::Preserve => "relaxed comparison",
+    }
+}
+
+fn diff_example(diff: &Diff) -> DiffExample {
+    DiffExample {
+        location: plain_location(&diff.path),
+        path: diff.path.clone(),
+        kind: plain_diff_kind(diff.kind).to_owned(),
+        expected: diff.expected.as_deref().map(preview_value),
+        actual: diff.actual.as_deref().map(preview_value),
+    }
+}
+
+fn exited_nonzero(point: &PointReport) -> bool {
+    let is_nonzero = |obs: Option<&ata_types::scenario::Observation>| {
+        obs.and_then(|o| o.values.get("exit_code"))
+            .is_some_and(|v| matches!(&v.data, Data::Int(code) if code.as_str() != "0"))
+    };
+    is_nonzero(point.baseline.as_ref()) && is_nonzero(point.target.as_ref())
+}
+
+fn is_stderr_path(path: &SelectorPath) -> bool {
+    matches!(
+        path.segments.as_slice(),
+        [Segment::Component(name), ..] if name == "stderr"
+    )
+}
+
+fn covering_pending_proposal(
+    pending: &[(Proposal, Contract)],
+    scenario_id: &str,
+    diff_path: &SelectorPath,
+) -> Option<String> {
+    for (proposal, contract) in pending.iter().rev() {
+        let covered = contract.rules.iter().any(|rule| {
+            rule.scenario
+                .as_deref()
+                .is_none_or(|scenario| scenario == scenario_id)
+                && rule.path.covers(diff_path)
+        });
+        if covered {
+            return Some(proposal.id.clone());
+        }
+    }
+    None
+}
+
+/// Group unaccepted differences and incomplete outcomes across visible and revealed sealed arms.
+fn collect_differences(
+    visible: Option<&CompareReport>,
+    sealed: Option<&CompareReport>,
+    pending: &[(Proposal, Contract)],
+    agent_channel: bool,
+) -> (Vec<DifferenceGroup>, bool) {
+    let mut groups: BTreeMap<DifferenceCause, (u64, u64, Option<DiffExample>)> = BTreeMap::new();
+
+    let mut record = |cause: DifferenceCause, is_sealed: bool, example: Option<DiffExample>| {
+        let entry = groups.entry(cause).or_insert((0, 0, None));
+        if is_sealed {
+            entry.1 += 1;
+        } else {
+            entry.0 += 1;
+        }
+        if entry.2.is_none() {
+            entry.2 = example;
+        }
+    };
+
+    for (report, is_sealed) in [(visible, false), (sealed, true)] {
+        let Some(report) = report else { continue };
+        for unexpected in &report.unexpected {
+            record(
+                DifferenceCause::Incomplete {
+                    reason: format!("unexpected {} observation", unexpected.kind.as_str()),
+                },
+                is_sealed,
+                None,
+            );
+        }
+        for (_, reason) in &report.failures {
+            let reason = if agent_channel {
+                "scenario failed".to_owned()
+            } else {
+                format!("scenario failed: {reason}")
+            };
+            record(DifferenceCause::Incomplete { reason }, is_sealed, None);
+        }
+        for point in &report.points {
+            let both_crashed = exited_nonzero(point);
+            for outcome in &point.outcomes {
+                match outcome.status {
+                    Status::Missing => {
+                        record(
+                            DifferenceCause::Incomplete {
+                                reason: "missing observation".to_owned(),
+                            },
+                            is_sealed,
+                            None,
+                        );
+                    }
+                    Status::NotRun => {
+                        record(
+                            DifferenceCause::Incomplete {
+                                reason: "not run".to_owned(),
+                            },
+                            is_sealed,
+                            None,
+                        );
+                    }
+                    Status::Mismatch => {
+                        if outcome.differences.is_empty() {
+                            let location = outcome
+                                .path
+                                .as_deref()
+                                .map(plain_location)
+                                .unwrap_or_else(|| point.point.clone());
+                            record(
+                                DifferenceCause::Mismatch {
+                                    location,
+                                    kind: "mismatch".to_owned(),
+                                },
+                                is_sealed,
+                                None,
+                            );
+                        }
+                        for diff in &outcome.differences {
+                            let parsed = SelectorPath::parse(&diff.path).ok();
+                            let cause = if let Some(ref diff_path) = parsed
+                                && let Some(proposal) = covering_pending_proposal(
+                                    pending,
+                                    &point.scenario_id,
+                                    diff_path,
+                                ) {
+                                DifferenceCause::WaitingDecision {
+                                    proposal,
+                                    location: plain_location(&diff.path),
+                                }
+                            } else if both_crashed && parsed.as_ref().is_some_and(is_stderr_path) {
+                                DifferenceCause::CrashStderr
+                            } else {
+                                DifferenceCause::Mismatch {
+                                    location: plain_location(&diff.path),
+                                    kind: plain_diff_kind(diff.kind).to_owned(),
+                                }
+                            };
+                            record(cause, is_sealed, Some(diff_example(diff)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let mut result: Vec<DifferenceGroup> = groups
+        .into_iter()
+        .map(
+            |(cause, (visible_count, sealed_count, example))| DifferenceGroup {
+                cause,
+                count: visible_count + sealed_count,
+                visible_count,
+                sealed_count,
+                example,
+            },
+        )
+        .collect();
+    result.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.cause.cmp(&b.cause)));
+    let suggest_ignore_stderr = result
+        .iter()
+        .any(|group| matches!(group.cause, DifferenceCause::CrashStderr));
+    (result, suggest_ignore_stderr)
+}
+
+/// Group accepted differences across visible and revealed sealed arms (never hidden).
+fn collect_accepted_differences(
+    visible: Option<&CompareReport>,
+    sealed: Option<&CompareReport>,
+) -> Vec<AcceptedGroup> {
+    type Key = (String, String, Option<String>, AcceptedBy);
+    let mut groups: BTreeMap<Key, (u64, u64, Option<DiffExample>)> = BTreeMap::new();
+
+    for (report, is_sealed) in [(visible, false), (sealed, true)] {
+        let Some(report) = report else { continue };
+        for point in &report.points {
+            for outcome in &point.outcomes {
+                if !outcome.accepts_difference() {
+                    continue;
+                }
+                let location = outcome
+                    .path
+                    .as_deref()
+                    .map(plain_location)
+                    .or_else(|| outcome.differences.first().map(|d| plain_location(&d.path)))
+                    .unwrap_or_else(|| point.point.clone());
+                let category = plain_category(outcome.category).to_owned();
+                let rule_id = outcome.rule_id.clone();
+                let accepted_by = outcome.accepted_by.unwrap_or(AcceptedBy::Tool);
+                let key = (location, category, rule_id, accepted_by);
+                let entry = groups.entry(key).or_insert((0, 0, None));
+                if is_sealed {
+                    entry.1 += 1;
+                } else {
+                    entry.0 += 1;
+                }
+                if entry.2.is_none() {
+                    entry.2 = outcome.differences.first().map(diff_example);
+                }
+            }
+        }
+    }
+
+    let mut result: Vec<AcceptedGroup> = groups
+        .into_iter()
+        .map(
+            |(
+                (location, category, rule_id, accepted_by),
+                (visible_count, sealed_count, example),
+            )| {
+                AcceptedGroup {
+                    location,
+                    category,
+                    rule_id,
+                    accepted_by,
+                    count: visible_count + sealed_count,
+                    visible_count,
+                    sealed_count,
+                    example,
+                }
+            },
+        )
+        .collect();
+    result.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.location.cmp(&b.location))
+            .then_with(|| a.category.cmp(&b.category))
+            .then_with(|| a.rule_id.cmp(&b.rule_id))
+            .then_with(|| a.accepted_by.cmp(&b.accepted_by))
+    });
+    result
+}
+
+fn build_coverage(
+    runtime: &mut Runtime,
+    unit: &str,
+    gate: &GateResponse,
+) -> Result<CoverageSummary, ApiError> {
+    let origins = &gate.input_origins;
+    let checked_inputs =
+        origins.start + origins.added + origins.revealed + origins.sealed + origins.new_requirement;
+
+    let mut never_tried = Vec::new();
+    let mut short_tags = Vec::new();
+
+    let recorded = runtime.kernel.agent_inputs(UnitRequest {
+        unit: unit.to_owned(),
+    })?;
+    if recorded.undrawn {
+        never_tried.push("hidden inputs are not drawn yet".to_owned());
+    } else {
+        let mut tried = Tried::default();
+        let mut cmd_ids = Vec::new();
+        for scenario in &recorded.scenarios {
+            if let Some(input) = ProgramInput::from_scenario(scenario) {
+                tried.add(&input);
+                cmd_ids.push(scenario.scenario_id.as_str());
+            }
+        }
+        if !cmd_ids.is_empty() {
+            if !tried.stdin {
+                never_tried.push("no input sent data on stdin".to_owned());
+                short_tags.push("no stdin");
+            }
+            if !tried.arguments {
+                never_tried.push("no input passed positional arguments".to_owned());
+                short_tags.push("no positional arguments");
+            }
+            if tried.options.is_empty() {
+                never_tried.push("no input passed command-line options".to_owned());
+                short_tags.push("no options");
+            }
+            if tried.variables.is_empty() {
+                never_tried.push("no input set environment variables".to_owned());
+                short_tags.push("no environment variables");
+            }
+            let store = store_for(runtime.root.clone(), &runtime.config);
+            if let Ok(Some(saved)) = SavedDiff::read(&store) {
+                let unmarked = cmd_ids
+                    .iter()
+                    .filter(|id| {
+                        saved
+                            .marks
+                            .get(**id)
+                            .is_none_or(|m| m.args.is_empty() && !m.stdin)
+                    })
+                    .count();
+                let total = cmd_ids.len();
+                if unmarked > 0 {
+                    if unmarked == total {
+                        never_tried.push(format!(
+                            "none of the {total} visible inputs have vary marks, so ATA could not vary them"
+                        ));
+                    } else {
+                        never_tried.push(format!(
+                            "{unmarked} of {total} visible inputs have no vary marks, so ATA did not vary them"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if !gate.copy_scan.too_small_files.is_empty() {
+        never_tried.push(format!(
+            "original files too small for copy scan: {}",
+            gate.copy_scan.too_small_files.join(", ")
+        ));
+    }
+
+    if gate.sealed.status == "unavailable" {
+        match gate.sealed.reason.as_deref().filter(|r| !r.is_empty()) {
+            Some(reason) => never_tried.push(format!("sealed inputs unavailable: {reason}")),
+            None => never_tried.push("sealed inputs were unavailable".to_owned()),
+        }
+    } else if gate
+        .sealed
+        .batches
+        .iter()
+        .any(|batch| !batch.exhausted && batch.count > 0)
+    {
+        never_tried.push("sealed inputs stopped before trying every possible variation".to_owned());
+    }
+
+    let noun = if checked_inputs == 1 {
+        "input"
+    } else {
+        "inputs"
+    };
+    let short_line = if short_tags.is_empty() {
+        format!("Checked {checked_inputs} {noun}.")
+    } else {
+        format!(
+            "Checked {checked_inputs} {noun} ({}).",
+            short_tags.join(", ")
+        )
+    };
+
+    Ok(CoverageSummary {
+        checked_inputs,
+        short_line,
+        never_tried,
+    })
+}
+
+fn classify_end_state_and_next(
+    gate: &GateResponse,
+    raw_reasons: &[String],
+    differences: &[DifferenceGroup],
+    suggest_ignore_stderr: bool,
+    is_generated: bool,
+) -> (EndState, Option<String>) {
+    if gate.event.passed {
+        return (EndState::Done, None);
+    }
+
+    let unit = &gate.event.unit;
+    let has_non_waiting_diff = differences
+        .iter()
+        .any(|group| !matches!(group.cause, DifferenceCause::WaitingDecision { .. }));
+    let hidden_failed = gate
+        .arms
+        .iter()
+        .any(|arm| arm.kind == "hidden" && arm.status == "fail");
+    let sealed_failed = gate.sealed.status == "fail";
+    let checker_failed = gate.checkers.iter().any(|checker| checker.failed > 0);
+    let copy_scan_failed = gate.copy_scan.status == "fail";
+
+    let has_undecided_contract = gate
+        .decisions
+        .undecided
+        .iter()
+        .any(|p| p.action == Action::SetContract);
+    let has_undecided_rerecord = gate
+        .decisions
+        .undecided
+        .iter()
+        .any(|p| p.action == Action::ReRecord);
+
+    let is_waiting_reason = |reason: &str| {
+        if reason.contains("which nobody has decided") {
+            return true;
+        }
+        if reason.contains("does not reproduce the baseline")
+            && (has_undecided_contract || has_undecided_rerecord)
+        {
+            return true;
+        }
+        if (reason == "stale original revision"
+            || reason.starts_with("the original changed since it was recorded"))
+            && has_undecided_rerecord
+        {
+            return true;
+        }
+        if (reason == "mismatches outside the approved contract"
+            || reason == "visible comparison has mismatches outside the approved contract")
+            && has_undecided_contract
+            && !differences.is_empty()
+            && !has_non_waiting_diff
+        {
+            return true;
+        }
+        false
+    };
+
+    let only_waiting = !has_non_waiting_diff
+        && !hidden_failed
+        && !sealed_failed
+        && !checker_failed
+        && !copy_scan_failed
+        && !raw_reasons.is_empty()
+        && raw_reasons.iter().all(|r| is_waiting_reason(r));
+
+    if only_waiting {
+        return (EndState::WaitingForDecision, None);
+    }
+
+    let only_crash_stderr = suggest_ignore_stderr
+        && !differences.is_empty()
+        && differences
+            .iter()
+            .all(|group| matches!(group.cause, DifferenceCause::CrashStderr))
+        && !hidden_failed
+        && !sealed_failed
+        && !checker_failed
+        && !copy_scan_failed
+        && raw_reasons.iter().all(|r| {
+            r == "mismatches outside the approved contract"
+                || r == "visible comparison has mismatches outside the approved contract"
+        });
+
+    let next = if only_crash_stderr {
+        format!(
+            "ata propose {unit} --ignore-stderr --reason \"crash stderr differs between languages\", then run ata --final {unit}"
+        )
+    } else if raw_reasons.iter().any(|r| {
+        r.starts_with("unauthenticated history:")
+            || r.starts_with("historical baseline is unauthenticated")
+            || r.starts_with("historical contract")
+            || r.starts_with("historical policy")
+            || r.contains("recovery is required")
+    }) {
+        "ata recover".to_owned()
+    } else if raw_reasons
+        .iter()
+        .any(|r| r == "baseline-free verification requires explicit confirmation after recovery")
+    {
+        format!("ata start --again --part {unit}")
+    } else if raw_reasons.iter().any(|r| {
+        r == "gate policy requires --env separate"
+            || r.starts_with("original sources are present in separate gate environment")
+    }) {
+        format!("ata --final {unit} --env separate")
+    } else if raw_reasons.iter().any(|r| {
+        r.starts_with("separate gate requires a trusted reproduce event")
+            || r.contains("`ata reproduce`")
+    }) {
+        format!("ata reproduce {unit}")
+    } else if copy_scan_failed
+        || raw_reasons
+            .iter()
+            .any(|r| r.starts_with("copy scan detected") || r.starts_with("copy scan failed"))
+    {
+        format!(
+            "ata propose {unit} --policy <POLICY_FILE> --reason \"allow justified copy_scan.ignore\""
+        )
+    } else if raw_reasons.iter().any(|r| {
+        matches!(
+            r.as_str(),
+            "stale original revision"
+                | "original revision changed during gate"
+                | "original revision changed during baseline reproduction"
+        ) || r.starts_with("the original changed since it was recorded")
+    }) {
+        format!(
+            "restore the original files or run ata start --again --part {unit}, then run ata --final {unit}"
+        )
+    } else if is_generated {
+        format!("fix the target (use ata diff {unit} to inspect), then run ata --final {unit}")
+    } else {
+        format!("fix the target, then run ata --final {unit}")
+    };
+
+    (EndState::Fix, Some(next))
+}
+
+fn aggregate_end_state(units: &[FinalUnitReport]) -> EndState {
+    if units.iter().any(|u| u.end_state == EndState::Fix) {
+        EndState::Fix
+    } else if units
+        .iter()
+        .any(|u| u.end_state == EndState::WaitingForDecision)
+    {
+        EndState::WaitingForDecision
+    } else {
+        EndState::Done
+    }
+}
+
+impl Runtime {
+    /// Run the final verification check for `units`, sharing one sealed-input budget across all
+    /// units, and return a grouped, plain-language [`FinalReport`].
+    pub fn final_check(
+        &mut self,
+        units: Vec<String>,
+        env: GateEnvironment,
+        mode: VerificationMode,
+        again: bool,
+    ) -> Result<FinalReport, ApiError> {
+        self.begin_check();
+        let is_generated = self.is_generated();
+        let mut reports = Vec::with_capacity(units.len());
+
+        for unit in units {
+            let mut gate = self.gate_with_options(unit.clone(), env, mode, again)?;
+            let raw_reasons = gate.event.reasons.clone();
+            let pending = self.kernel.pending_contract_proposals(&unit)?;
+            let pass_env = self.tool.driver_pass_env(Some(&gate.source));
+
+            let (differences, suggest_ignore_stderr) = collect_differences(
+                gate.comparison.as_ref(),
+                gate.sealed_comparison.as_ref(),
+                &pending,
+                self.agent_channel,
+            );
+            let accepted_differences = collect_accepted_differences(
+                gate.comparison.as_ref(),
+                gate.sealed_comparison.as_ref(),
+            );
+
+            let (end_state, next) = classify_end_state_and_next(
+                &gate,
+                &raw_reasons,
+                &differences,
+                suggest_ignore_stderr,
+                is_generated,
+            );
+
+            let mut hidden_not_counted = false;
+            if self.agent_channel {
+                let redacted = ata_kernel::agent_gate_response(&gate);
+                gate.decisions = redacted.decisions;
+                gate.event.reasons = redacted.reasons;
+                gate.sealed = redacted.sealed;
+                hidden_not_counted = redacted.hidden_not_counted;
+            }
+
+            let coverage = build_coverage(self, &unit, &gate)?;
+
+            reports.push(FinalUnitReport {
+                gate,
+                end_state,
+                next,
+                pass_env,
+                differences,
+                accepted_differences,
+                suggest_ignore_stderr,
+                coverage,
+                hidden_not_counted,
+            });
+        }
+
+        let end_state = aggregate_end_state(&reports);
+        Ok(FinalReport {
+            units: reports,
+            end_state,
+        })
+    }
+}
+
+impl crate::AgentRuntime {
+    /// Run the final verification check on the agent channel with redaction applied.
+    pub fn final_check(
+        &mut self,
+        units: Vec<String>,
+        env: GateEnvironment,
+        mode: VerificationMode,
+        again: bool,
+    ) -> Result<FinalReport, ApiError> {
+        self.runtime
+            .final_check(units, env, mode, again)
+            .map_err(ata_kernel::sanitize_agent_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ata_types::{
+        api::{ExecutionIsolation, ToolOrigin, ToolProvenance},
+        compare::{ComparisonInForce, Outcome as CompareOutcome},
+        decisions::{Decisions, UndecidedProposal},
+        independence::{
+            ArmAgreement, CopyScanSummary, IndependenceSummary, IndependenceVerdict, InputOrigins,
+            SealedSummary,
+        },
+        policy::DefaultsProvenance,
+        scenario::Observation,
+        state::GateEvent,
+        value::Int,
+    };
+
+    use super::*;
+
+    fn sample_gate(passed: bool, reasons: Vec<String>) -> GateResponse {
+        GateResponse {
+            event: GateEvent {
+                unit: "app".into(),
+                at: "2026-01-01T00:00:00Z".into(),
+                passed,
+                forced: false,
+                inputs_digest: "sha256:".to_owned() + &"1".repeat(64),
+                baseline_digest: None,
+                contract_digest: None,
+                policy_digest: None,
+                original_revision: None,
+                target_revision: None,
+                plan_digest: None,
+                observations_digest: None,
+                report_digest: None,
+                revealed_digest: None,
+                counts: BTreeMap::new(),
+                reasons,
+            },
+            cached: false,
+            rerun_refused: false,
+            runs: 1,
+            forced_runs: 0,
+            rerun_refused_at: Vec::new(),
+            source: "old".into(),
+            tool: ToolProvenance {
+                origin: ToolOrigin::Manifest,
+                reference: "ata/ata-tool.json".into(),
+                snapshotted: true,
+                snapshot_digest: None,
+                snapshot_replaced: false,
+                replacement_count: 0,
+            },
+            comparison: None,
+            sealed_comparison: None,
+            comparison_in_force: ComparisonInForce::default(),
+            errors_checked_by_kind_only: 0,
+            outputs_matched: 0,
+            outputs_total: 0,
+            outputs_not_run: 0,
+            independence: IndependenceSummary {
+                verdict: IndependenceVerdict::Unknown,
+                evidence: Vec::new(),
+            },
+            sealed: SealedSummary::not_run(),
+            execution_isolation: ExecutionIsolation::default(),
+            copy_scan: CopyScanSummary::not_run(),
+            checkers: Vec::new(),
+            arms: Vec::new(),
+            input_origins: InputOrigins::default(),
+            mode: VerificationMode::Default,
+            defaults: DefaultsProvenance::default(),
+            decisions: Decisions::default(),
+            hidden_differences: None,
+        }
+    }
+
+    #[test]
+    fn preview_value_decodes_utf8_bytes_and_summarizes_binary() {
+        let utf8 = Value {
+            data: Data::Bytes(b"hello world\n".to_vec()),
+            native: None,
+        }
+        .to_canonical();
+        let preview = preview_value(&utf8);
+        assert_eq!(preview.text, "hello world\n");
+        assert_eq!(preview.raw, utf8);
+
+        let long_text = "a".repeat(250);
+        let long_bytes = Value {
+            data: Data::Bytes(long_text.as_bytes().to_vec()),
+            native: None,
+        }
+        .to_canonical();
+        let long_preview = preview_value(&long_bytes);
+        assert!(long_preview.text.ends_with("… (250 bytes)"));
+        assert_eq!(long_preview.raw, long_bytes);
+
+        let nul_bytes = Value {
+            data: Data::Bytes(vec![b'a', 0, b'b']),
+            native: None,
+        }
+        .to_canonical();
+        assert_eq!(preview_value(&nul_bytes).text, "3 bytes (binary)");
+
+        let invalid_utf8 = Value {
+            data: Data::Bytes(vec![0xff, 0xfe, 0x01, 0x02]),
+            native: None,
+        }
+        .to_canonical();
+        assert_eq!(preview_value(&invalid_utf8).text, "4 bytes (binary)");
+
+        let string_raw = Value {
+            data: Data::String("plain".into()),
+            native: None,
+        }
+        .to_canonical();
+        assert_eq!(preview_value(&string_raw).text, "plain");
+    }
+
+    #[test]
+    fn plain_location_formats_known_paths() {
+        assert_eq!(plain_location("end:$.stdout"), "stdout");
+        assert_eq!(plain_location("end:$.stderr"), "stderr");
+        assert_eq!(plain_location("end:$.exit_code"), "exit code");
+        assert_eq!(
+            plain_location(r#"end:$.changed_files{"out.txt"}"#),
+            "file out.txt"
+        );
+        assert_eq!(
+            plain_location(r#"end:$.files{"logs/app.log"}"#),
+            "file logs/app.log"
+        );
+        assert_eq!(plain_location("after-call:$.result.ok"), "return value");
+        assert_eq!(
+            plain_location("after-call:$.result.error.kind"),
+            "error kind"
+        );
+        assert_eq!(
+            plain_location("after-call:$.result.error.native"),
+            "native error type"
+        );
+        assert_eq!(
+            plain_location("after-call:$.result.error.message"),
+            "error message"
+        );
+        assert_eq!(plain_location("after-call:$.result"), "result");
+    }
+
+    #[test]
+    fn crash_stderr_detection_and_grouping() {
+        let obs = |code: i64| Observation {
+            result: None,
+            values: BTreeMap::from([(
+                "exit_code".into(),
+                Value {
+                    data: Data::Int(Int::from_i64(code)),
+                    native: None,
+                },
+            )]),
+        };
+        let stderr_diff = Diff {
+            path: "end:$.stderr".into(),
+            kind: DiffKind::Value,
+            expected: Some(
+                Value {
+                    data: Data::Bytes(b"Traceback: boom".to_vec()),
+                    native: None,
+                }
+                .to_canonical(),
+            ),
+            actual: Some(
+                Value {
+                    data: Data::Bytes(b"Error: boom".to_vec()),
+                    native: None,
+                }
+                .to_canonical(),
+            ),
+        };
+        let visible = CompareReport {
+            arm_kind: "visible".into(),
+            points: vec![PointReport {
+                scenario_id: "sha256:1".into(),
+                point: "end".into(),
+                outcomes: vec![CompareOutcome {
+                    category: Category::Preserve,
+                    rule_id: None,
+                    path: None,
+                    status: Status::Mismatch,
+                    expectation: None,
+                    differences: vec![stderr_diff.clone()],
+                    accepted_by: None,
+                }],
+                baseline_kind: None,
+                baseline: Some(obs(1)),
+                target: Some(obs(2)),
+            }],
+            unexpected: Vec::new(),
+            failures: Vec::new(),
+            unapplied: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let sealed = CompareReport {
+            arm_kind: "sealed".into(),
+            points: vec![PointReport {
+                scenario_id: "sha256:2".into(),
+                point: "end".into(),
+                outcomes: vec![CompareOutcome {
+                    category: Category::Preserve,
+                    rule_id: None,
+                    path: None,
+                    status: Status::Mismatch,
+                    expectation: None,
+                    differences: vec![stderr_diff],
+                    accepted_by: None,
+                }],
+                baseline_kind: None,
+                baseline: Some(obs(1)),
+                target: Some(obs(1)),
+            }],
+            unexpected: Vec::new(),
+            failures: Vec::new(),
+            unapplied: Vec::new(),
+            warnings: Vec::new(),
+        };
+
+        let (groups, suggest) = collect_differences(Some(&visible), Some(&sealed), &[], false);
+        assert!(suggest);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].cause, DifferenceCause::CrashStderr);
+        assert_eq!(groups[0].count, 2);
+        assert_eq!(groups[0].visible_count, 1);
+        assert_eq!(groups[0].sealed_count, 1);
+        assert_eq!(
+            groups[0]
+                .example
+                .as_ref()
+                .unwrap()
+                .expected
+                .as_ref()
+                .unwrap()
+                .text,
+            "Traceback: boom"
+        );
+
+        let gate = sample_gate(
+            false,
+            vec!["mismatches outside the approved contract".into()],
+        );
+        let (state, next) =
+            classify_end_state_and_next(&gate, &gate.event.reasons, &groups, suggest, true);
+        assert_eq!(state, EndState::Fix);
+        let next = next.unwrap();
+        assert!(next.contains("ata propose app --ignore-stderr"), "{next}");
+        assert!(next.contains("ata --final app"), "{next}");
+    }
+
+    #[test]
+    fn accepted_differences_grouped_across_visible_and_sealed() {
+        let make_report = |arm: &str| CompareReport {
+            arm_kind: arm.into(),
+            points: vec![PointReport {
+                scenario_id: "sha256:1".into(),
+                point: "end".into(),
+                outcomes: vec![CompareOutcome {
+                    category: Category::Excluded,
+                    rule_id: Some("ignore-stderr".into()),
+                    path: Some("end:$.stderr".into()),
+                    status: Status::Excluded,
+                    expectation: None,
+                    differences: vec![Diff {
+                        path: "end:$.stderr".into(),
+                        kind: DiffKind::Value,
+                        expected: Some("\"a\"".into()),
+                        actual: Some("\"b\"".into()),
+                    }],
+                    accepted_by: Some(AcceptedBy::User),
+                }],
+                baseline_kind: None,
+                baseline: None,
+                target: None,
+            }],
+            unexpected: Vec::new(),
+            failures: Vec::new(),
+            unapplied: Vec::new(),
+            warnings: Vec::new(),
+        };
+
+        let accepted = collect_accepted_differences(
+            Some(&make_report("visible")),
+            Some(&make_report("sealed")),
+        );
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0].location, "stderr");
+        assert_eq!(accepted[0].category, "ignored");
+        assert_eq!(accepted[0].rule_id.as_deref(), Some("ignore-stderr"));
+        assert_eq!(accepted[0].accepted_by, AcceptedBy::User);
+        assert_eq!(accepted[0].count, 2);
+        assert_eq!(accepted[0].visible_count, 1);
+        assert_eq!(accepted[0].sealed_count, 1);
+    }
+
+    #[test]
+    fn end_state_waiting_for_decision_vs_fix_vs_done() {
+        // Done -> next is None.
+        let done_gate = sample_gate(true, Vec::new());
+        let (state, next) = classify_end_state_and_next(&done_gate, &[], &[], false, true);
+        assert_eq!(state, EndState::Done);
+        assert!(next.is_none());
+
+        // Undecided exclusion covering the only mismatch -> WaitingForDecision, next is None.
+        let mut waiting_gate = sample_gate(
+            false,
+            vec!["mismatches outside the approved contract".into()],
+        );
+        waiting_gate.decisions.undecided.push(UndecidedProposal {
+            proposal: "p-1".into(),
+            action: Action::SetContract,
+            reason: "exclude stderr".into(),
+            changes: Some(vec!["exclude end:$.stderr".into()]),
+            rejected_before: None,
+        });
+        let waiting_groups = vec![DifferenceGroup {
+            cause: DifferenceCause::WaitingDecision {
+                proposal: "p-1".into(),
+                location: "stderr".into(),
+            },
+            count: 1,
+            visible_count: 1,
+            sealed_count: 0,
+            example: None,
+        }];
+        let (state, next) = classify_end_state_and_next(
+            &waiting_gate,
+            &waiting_gate.event.reasons,
+            &waiting_groups,
+            false,
+            true,
+        );
+        assert_eq!(state, EndState::WaitingForDecision);
+        assert!(next.is_none());
+
+        // Real bug alongside undecided exclusion -> Fix with Some(next).
+        let mixed_groups = vec![
+            waiting_groups[0].clone(),
+            DifferenceGroup {
+                cause: DifferenceCause::Mismatch {
+                    location: "stdout".into(),
+                    kind: "different value".into(),
+                },
+                count: 1,
+                visible_count: 1,
+                sealed_count: 0,
+                example: None,
+            },
+        ];
+        let (state, next) = classify_end_state_and_next(
+            &waiting_gate,
+            &waiting_gate.event.reasons,
+            &mixed_groups,
+            false,
+            true,
+        );
+        assert_eq!(state, EndState::Fix);
+        assert!(next.is_some());
+
+        // Hidden arm failure alongside undecided exclusion -> Fix.
+        let mut hidden_fail_gate = waiting_gate.clone();
+        hidden_fail_gate.arms.push(ArmAgreement {
+            kind: "hidden".into(),
+            matched: 0,
+            total: 1,
+            counts: BTreeMap::from([("mismatch".into(), 1)]),
+            status: "fail".into(),
+        });
+        let (state, next) = classify_end_state_and_next(
+            &hidden_fail_gate,
+            &hidden_fail_gate.event.reasons,
+            &waiting_groups,
+            false,
+            true,
+        );
+        assert_eq!(state, EndState::Fix);
+        assert!(next.is_some());
+    }
+}
