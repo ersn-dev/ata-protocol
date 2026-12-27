@@ -433,6 +433,9 @@ function validateReportModeAndDefaults(report) {
   if (own(report, 'mode')) {
     requireThat(reportModes.includes(report.mode), 'invalid report mode');
   }
+  if (own(report, 'forced')) {
+    requireThat(report.forced === true, 'invalid report forced flag');
+  }
   if (own(report, 'defaults')) {
     fields(report.defaults, ['contract', 'policy', 'checkers'],
       ['contract', 'policy', 'checkers'],
@@ -446,11 +449,13 @@ function validateReportModeAndDefaults(report) {
   }
 }
 
-test('evidence: report mode and defaults provenance valid shapes', () => {
+test('evidence: report mode, forced, and defaults provenance valid shapes', () => {
   validateReportModeAndDefaults(asPlain({}));
   validateReportModeAndDefaults(asPlain({ mode: 'default' }));
+  validateReportModeAndDefaults(asPlain({ forced: true }));
   validateReportModeAndDefaults(asPlain({
     mode: 'strict',
+    forced: true,
     defaults: { contract: 'approved', policy: 'tool', checkers: 'mixed', 'x-note': 'v1' },
   }));
   validateReportModeAndDefaults(asPlain({
@@ -465,9 +470,11 @@ test('evidence: report mode and defaults provenance valid shapes', () => {
   }));
 });
 
-test('evidence: report mode and defaults provenance reject invalid shapes', () => {
+test('evidence: report mode, forced, and defaults provenance reject invalid shapes', () => {
   assert.throws(() => validateReportModeAndDefaults(asPlain({ mode: 'fast' })), TypeError);
   assert.throws(() => validateReportModeAndDefaults(asPlain({ mode: true })), TypeError);
+  assert.throws(() => validateReportModeAndDefaults(asPlain({ forced: false })), TypeError);
+  assert.throws(() => validateReportModeAndDefaults(asPlain({ forced: 'yes' })), TypeError);
   assert.throws(() => validateReportModeAndDefaults(asPlain({
     defaults: { contract: 'tool', policy: 'tool' },
   })), TypeError);

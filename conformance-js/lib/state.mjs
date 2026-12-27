@@ -138,16 +138,17 @@ function log(record) {
       const base = ['unit', 'passed', 'inputs_digest', 'counts', 'reasons'];
       if (record.passed) {
         if (own(record, 'baseline_digest') || own(record, 'original_revision')) {
-          members([...base, ...baselineProof, ...commonProof], ['contract_digest', 'policy_digest', 'revealed_digest']);
+          members([...base, ...baselineProof, ...commonProof], ['contract_digest', 'policy_digest', 'revealed_digest', 'forced']);
         } else {
-          members([...base, ...commonProof, 'contract_digest'], ['policy_digest', 'revealed_digest']);
+          members([...base, ...commonProof, 'contract_digest'], ['policy_digest', 'revealed_digest', 'forced']);
         }
       } else {
-        members(base, [...baselineProof, ...commonProof, 'contract_digest', 'policy_digest', 'revealed_digest']);
+        members(base, [...baselineProof, ...commonProof, 'contract_digest', 'policy_digest', 'revealed_digest', 'forced']);
       }
       requireThat(isString(record.unit) && isBoolean(record.passed) && isDigest(record.inputs_digest)
         && isObject(record.counts) && Array.isArray(record.reasons) && record.reasons.every(isString)
-        && record.passed === (record.reasons.length === 0), 'invalid gate result');
+        && record.passed === (record.reasons.length === 0)
+        && (!own(record, 'forced') || record.forced === true), 'invalid gate result');
       for (const [key, count] of Object.entries(record.counts)) {
         requireThat(['match', 'differs-as-allowed', 'excluded', 'meets-new-expectation', 'meets-requirement', 'mismatch', 'missing', 'not-run'].includes(key)
           && Number.isSafeInteger(count) && count >= 0, 'invalid gate count');
@@ -160,6 +161,10 @@ function log(record) {
       }
       break;
     }
+    case 'rerun-refused':
+      members(['unit', 'mode']);
+      requireThat(isString(record.unit) && record.mode === 'ask', 'invalid rerun-refused event');
+      break;
     case 'recover':
       members(['reason', 'replaces']);
       requireThat(recoveryReasons.includes(record.reason), 'invalid recovery reason');

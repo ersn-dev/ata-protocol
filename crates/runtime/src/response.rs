@@ -404,11 +404,6 @@ pub fn status(response: &StatusResponse) -> Value {
     obj
 }
 
-/// Encode deterministic v1 confidence summaries.
-pub fn confidence(response: &ata_types::confidence::ConfidenceResponse) -> Value {
-    serde_json::to_value(response).expect("confidence response serializes to JSON")
-}
-
 /// Encode a typed API error.
 pub fn error(error: &ApiError) -> Value {
     json!({ "code": error.code.as_str(), "message": error.message })
@@ -521,6 +516,16 @@ pub fn verdict(passed: bool, decisions: &Decisions, hidden_not_counted: bool) ->
 pub fn agent_gate(response: &AgentGateResponse) -> Value {
     let mut obj = json!({
         "passed": response.passed,
+        "cached": response.cached,
+        "rerun_refused": response.rerun_refused,
+        "runs": response.runs,
+        "forced_runs": response.forced_runs,
+        "rerun_refused_at": response.rerun_refused_at,
+        "outputs_matched": response.outputs_matched,
+        "outputs_total": response.outputs_total,
+        "outputs_not_run": response.outputs_not_run,
+        "independence": response.independence,
+        "sealed": response.sealed,
         "summary": verdict(response.passed, &response.decisions, response.hidden_not_counted),
         "decisions": response.decisions,
     });
@@ -741,6 +746,7 @@ mod tests {
             unit: "calc".into(),
             at: "2026-01-01T00:00:02Z".into(),
             passed: true,
+            forced: false,
             inputs_digest: digest('3'),
             baseline_digest: Some(digest('2')),
             contract_digest: None,
@@ -931,6 +937,11 @@ mod tests {
                 json!({ "unit": "calc" }),
                 gate(&GateResponse {
                     event: gate_event,
+                    cached: false,
+                    rerun_refused: false,
+                    runs: 1,
+                    forced_runs: 0,
+                    rerun_refused_at: Vec::new(),
                     source: "python".into(),
                     tool: ata_types::api::ToolProvenance {
                         origin: ata_types::api::ToolOrigin::Installed,
@@ -945,15 +956,21 @@ mod tests {
                     outputs_matched: 1,
                     outputs_total: 1,
                     outputs_not_run: 0,
-                    independence: ata_types::confidence::IndependenceSummary {
-                        verdict: ata_types::confidence::IndependenceVerdict::Unknown,
+                    independence: ata_types::independence::IndependenceSummary {
+                        verdict: ata_types::independence::IndependenceVerdict::Unknown,
                         evidence: Vec::new(),
                     },
+                    sealed: ata_types::independence::SealedSummary::not_run(),
+                    execution_isolation: ata_types::api::ExecutionIsolation::default(),
+                    copy_scan: ata_types::independence::CopyScanSummary::not_run(),
+                    checkers: Vec::new(),
+                    arms: Vec::new(),
                     mode: ata_types::policy::VerificationMode::Default,
                     defaults: ata_types::policy::DefaultsProvenance::default(),
                     decisions: Decisions::default(),
                     hidden_differences: None,
                     comparison: Some(sample_report()),
+                    sealed_comparison: None,
                 }),
             ),
             (
@@ -1088,6 +1105,19 @@ mod tests {
         assert_eq!(
             agent_gate(&AgentGateResponse {
                 passed: false,
+                cached: false,
+                rerun_refused: false,
+                runs: 1,
+                forced_runs: 0,
+                rerun_refused_at: Vec::new(),
+                outputs_matched: 0,
+                outputs_total: 0,
+                outputs_not_run: 0,
+                independence: ata_types::independence::IndependenceSummary {
+                    verdict: ata_types::independence::IndependenceVerdict::Unknown,
+                    evidence: Vec::new(),
+                },
+                sealed: ata_types::independence::SealedSummary::not_run(),
                 reasons: vec!["no sealed input is stored; run `ata reproduce`".into()],
                 requires_human: true,
                 next_command: Some("ata reproduce calc".into()),
@@ -1096,6 +1126,16 @@ mod tests {
             }),
             json!({
                 "passed": false,
+                "cached": false,
+                "rerun_refused": false,
+                "runs": 1,
+                "forced_runs": 0,
+                "rerun_refused_at": [],
+                "outputs_matched": 0,
+                "outputs_total": 0,
+                "outputs_not_run": 0,
+                "independence": { "verdict": "unknown" },
+                "sealed": { "status": "not-run", "batch_size": 0 },
                 "summary": "Failed.",
                 "decisions": ask,
                 "reasons": ["no sealed input is stored; run `ata reproduce`"],

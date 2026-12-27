@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ata_types::confidence::{ConfidenceLevel, ConfidenceRequest};
 use ata_types::decisions::{AcceptedBy, DecisionMode, Decisions};
+use ata_types::independence::GateSummaryRequest;
 use ata_types::json::serde_json::Value as Json;
 use ata_types::policy::{CheckScenarios, POLICY_SCHEMA, ToolCheckerSpec};
 use ata_types::sealed::BaselineKind;
@@ -226,6 +226,7 @@ fn a_relaxed_setting_that_hides_a_missed_expectation_is_named() {
         "the target does what the user asked for"
     );
     fails(&mut h, "something else");
+    h.target_revision.set(h.target_revision.get() + 1);
     assert_eq!(accepted_by(&mut h), BTreeMap::from([(AcceptedBy::Auto, 1)]));
 }
 
@@ -867,10 +868,10 @@ fn an_agent_learns_nothing_about_hidden_inputs_from_decisions() {
     );
     assert!(agent.hidden_not_counted);
     let status = kernel.agent_status(StatusRequest { unit: None }).unwrap();
-    let confidence = kernel
-        .agent_confidence(ConfidenceRequest { unit: None })
+    let summary = kernel
+        .gate_summary(GateSummaryRequest { unit: None })
         .unwrap();
-    let components = confidence.units[0].components.as_ref().unwrap();
+    let components = summary.units[0].components.as_ref().unwrap();
     assert_eq!(
         components.decisions.as_ref().unwrap().differences,
         agent.decisions.differences
@@ -879,7 +880,7 @@ fn an_agent_learns_nothing_about_hidden_inputs_from_decisions() {
         h.report_json(&user).to_string(),
         format!("{agent:?}"),
         format!("{status:?}"),
-        format!("{confidence:?}"),
+        format!("{summary:?}"),
         format!("{:?}", kernel.agent_snapshot(unit()).unwrap()),
         format!("{:?}", kernel.agent_compare(unit()).unwrap()),
     ];
@@ -952,18 +953,17 @@ fn an_undecided_contract_stops_no_work_and_loosens_nothing() {
 }
 
 #[test]
-fn confidence_names_the_decisions_of_its_gate() {
+fn gate_summary_names_the_decisions_of_its_gate() {
     let h = Calc::new(&[1, 2]);
     set_mode(&h, DecisionMode::Skip);
     h.propose_removal(&[1]).unwrap();
     h.gate();
     let summary = h
         .kernel()
-        .confidence(ConfidenceRequest { unit: None })
+        .gate_summary(GateSummaryRequest { unit: None })
         .unwrap()
         .units
         .remove(0);
-    assert_ne!(summary.level, ConfidenceLevel::High);
     let decisions = summary.components.unwrap().decisions.unwrap();
     assert_eq!(listed(&decisions), [("p-1", AcceptedBy::Skip)]);
 }

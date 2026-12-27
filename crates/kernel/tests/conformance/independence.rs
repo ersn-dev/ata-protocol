@@ -1,5 +1,5 @@
-//! Unit and integration tests for deterministic confidence (`v1`) and independence reporting
-//! (Issue #80 Part 2, verification spec §6.5 and §6.6).
+//! Unit and integration tests for honest independence verdicts and gate summaries
+//! (Issue #80 Part 2, #180, verification spec §6.5 and §6.6).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -7,15 +7,13 @@ use std::rc::Rc;
 
 use ata_kernel::Kernel;
 use ata_kernel::compare::BuiltinComparator;
-use ata_kernel::confidence::{
-    CheckerEvalInput, ComparisonEvalInput, ConfidenceEvalInput, evaluate_confidence_v1,
-    evaluate_independence_verdict, outputs_agreement,
+use ata_kernel::independence::{
+    CheckerEvalInput, evaluate_independence_verdict, outputs_agreement,
 };
 use ata_types::api::*;
 use ata_types::compare::ComparisonSource;
-use ata_types::confidence::{
-    CONFIDENCE_VERSION, ConfidenceLevel, ConfidenceRequest, IndependenceVerdict,
-    is_no_original_invocation_kind,
+use ata_types::independence::{
+    GateSummaryRequest, IndependenceVerdict, is_no_original_invocation_kind,
 };
 use ata_types::json::serde_json::json;
 use ata_types::policy::POLICY_SCHEMA;
@@ -31,29 +29,6 @@ const UNIT: &str = "calc";
 const AT: &str = "2026-12-16T00:00:00Z";
 const KEY: [u8; 32] = [77; 32];
 
-fn base_eval_input() -> ConfidenceEvalInput {
-    ConfidenceEvalInput {
-        gate_passed: Some(true),
-        stale: false,
-        sealed_status: "pass".into(),
-        execution_isolation: ExecutionIsolation {
-            method: IsolationMethod::Separate,
-            original_absent_checked: true,
-        },
-        original_present_paths: Vec::new(),
-        copy_scan_status: "pass".into(),
-        checkers: Vec::new(),
-        comparison: ComparisonEvalInput {
-            key_order: true,
-            messages: true,
-            error_native: true,
-            has_contract_relaxations: false,
-        },
-        tool_snapshotted: true,
-        accepted_under_mode: false,
-    }
-}
-
 #[test]
 fn conformance_vectors_v1() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -61,7 +36,6 @@ fn conformance_vectors_v1() {
     let raw = std::fs::read_to_string(&path).expect("read confidence conformance vectors");
     let doc: ata_types::json::serde_json::Value =
         ata_types::json::serde_json::from_str(&raw).expect("parse confidence conformance vectors");
-    assert_eq!(doc["version"].as_str(), Some(CONFIDENCE_VERSION));
     let cases = doc["cases"].as_array().expect("cases array");
     assert!(!cases.is_empty());
 
@@ -75,80 +49,52 @@ fn conformance_vectors_v1() {
             "none" => IsolationMethod::None,
             other => panic!("unexpected isolation method {other:?} in {name}"),
         };
-        let eval_input = ConfidenceEvalInput {
-            gate_passed: input["gate_passed"].as_bool(),
-            stale: input["stale"].as_bool().expect("stale"),
-            sealed_status: input["sealed_status"]
-                .as_str()
-                .expect("sealed_status")
-                .into(),
-            execution_isolation: ExecutionIsolation {
-                method,
-                original_absent_checked: iso["original_absent_checked"]
-                    .as_bool()
-                    .expect("original_absent_checked"),
-            },
-            original_present_paths: input["original_present_paths"]
-                .as_array()
-                .expect("original_present_paths")
-                .iter()
-                .map(|v| v.as_str().expect("path string").to_owned())
-                .collect(),
-            copy_scan_status: input["copy_scan_status"]
-                .as_str()
-                .expect("copy_scan_status")
-                .into(),
-            checkers: input["checkers"]
-                .as_array()
-                .expect("checkers")
-                .iter()
-                .map(|c| CheckerEvalInput {
-                    kind: c["kind"].as_str().expect("checker kind").into(),
-                    status: c["status"].as_str().expect("checker status").into(),
-                })
-                .collect(),
-            comparison: ComparisonEvalInput {
-                key_order: input["comparison"]["key_order"]
-                    .as_bool()
-                    .expect("key_order"),
-                messages: input["comparison"]["messages"].as_bool().expect("messages"),
-                error_native: input["comparison"]["error_native"]
-                    .as_bool()
-                    .expect("error_native"),
-                has_contract_relaxations: input["comparison"]["has_contract_relaxations"]
-                    .as_bool()
-                    .expect("has_contract_relaxations"),
-            },
-            tool_snapshotted: input
-                .get("tool_snapshotted")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
-            accepted_under_mode: input
-                .get("accepted_under_mode")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
+        let execution_isolation = ExecutionIsolation {
+            method,
+            original_absent_checked: iso["original_absent_checked"]
+                .as_bool()
+                .expect("original_absent_checked"),
         };
+        let sealed_status = input["sealed_status"].as_str().expect("sealed_status");
+        let original_present_paths: Vec<String> = input["original_present_paths"]
+            .as_array()
+            .expect("original_present_paths")
+            .iter()
+            .map(|v| v.as_str().expect("path string").to_owned())
+            .collect();
+        let copy_scan_status = input["copy_scan_status"]
+            .as_str()
+            .expect("copy_scan_status");
+        let checkers: Vec<CheckerEvalInput> = input["checkers"]
+            .as_array()
+            .expect("checkers")
+            .iter()
+            .map(|c| CheckerEvalInput {
+                kind: c["kind"].as_str().expect("checker kind").into(),
+                status: c["status"].as_str().expect("checker status").into(),
+            })
+            .collect();
+        let tool_snapshotted = input
+            .get("tool_snapshotted")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
         let expected_verdict = match case["expected"]["ran_independently"].as_str().unwrap() {
             "yes" => IndependenceVerdict::Yes,
             "no" => IndependenceVerdict::No,
             "unknown" => IndependenceVerdict::Unknown,
             other => panic!("unexpected verdict {other:?} in {name}"),
         };
-        let expected_level = match case["expected"]["level"].as_str().unwrap() {
-            "none" => ConfidenceLevel::None,
-            "low" => ConfidenceLevel::Low,
-            "medium" => ConfidenceLevel::Medium,
-            "high" => ConfidenceLevel::High,
-            other => panic!("unexpected level {other:?} in {name}"),
-        };
-        let (verdict, level) = evaluate_confidence_v1(&eval_input);
+        let verdict = evaluate_independence_verdict(
+            sealed_status,
+            &execution_isolation,
+            &original_present_paths,
+            copy_scan_status,
+            &checkers,
+            tool_snapshotted,
+        );
         assert_eq!(
             verdict, expected_verdict,
             "case {name:?}: ran_independently mismatch"
-        );
-        assert_eq!(
-            level, expected_level,
-            "case {name:?}: confidence level mismatch"
         );
     }
 }
@@ -283,102 +229,6 @@ fn independence_verdict_rules_v1() {
     assert_eq!(
         evaluate_independence_verdict("pass", &iso_sep, &[], "not-run", &[], true),
         IndependenceVerdict::Unknown
-    );
-}
-
-#[test]
-fn confidence_level_rules_v1() {
-    // High
-    let high = base_eval_input();
-    assert_eq!(
-        evaluate_confidence_v1(&high),
-        (IndependenceVerdict::Yes, ConfidenceLevel::High)
-    );
-
-    // Medium: temp-dir
-    let mut med_tmp = base_eval_input();
-    med_tmp.execution_isolation.method = IsolationMethod::TempDir;
-    assert_eq!(
-        evaluate_confidence_v1(&med_tmp),
-        (IndependenceVerdict::Yes, ConfidenceLevel::Medium)
-    );
-
-    // Medium: separate with relaxed comparison
-    let mut med_relaxed = base_eval_input();
-    med_relaxed.comparison.messages = false;
-    assert_eq!(
-        evaluate_confidence_v1(&med_relaxed),
-        (IndependenceVerdict::Yes, ConfidenceLevel::Medium)
-    );
-
-    // Medium: separate with contract relaxations
-    let mut med_contract = base_eval_input();
-    med_contract.comparison.has_contract_relaxations = true;
-    assert_eq!(
-        evaluate_confidence_v1(&med_contract),
-        (IndependenceVerdict::Yes, ConfidenceLevel::Medium)
-    );
-
-    // Medium: separate with a not-run checker
-    let mut med_not_run = base_eval_input();
-    med_not_run.checkers.push(CheckerEvalInput {
-        kind: "x-lint".into(),
-        status: "not-run".into(),
-    });
-    assert_eq!(
-        evaluate_confidence_v1(&med_not_run),
-        (IndependenceVerdict::Yes, ConfidenceLevel::Medium)
-    );
-
-    // Low: unknown independence, current passing gate, no failed checkers
-    let mut low = base_eval_input();
-    low.sealed_status = "unavailable".into();
-    assert_eq!(
-        evaluate_confidence_v1(&low),
-        (IndependenceVerdict::Unknown, ConfidenceLevel::Low)
-    );
-
-    // None: no gate
-    let mut none_no_gate = base_eval_input();
-    none_no_gate.gate_passed = None;
-    assert_eq!(
-        evaluate_confidence_v1(&none_no_gate).1,
-        ConfidenceLevel::None
-    );
-
-    // None: failed gate
-    let mut none_failed = base_eval_input();
-    none_failed.gate_passed = Some(false);
-    assert_eq!(
-        evaluate_confidence_v1(&none_failed).1,
-        ConfidenceLevel::None
-    );
-
-    // None: stale gate
-    let mut none_stale = base_eval_input();
-    none_stale.stale = true;
-    assert_eq!(
-        evaluate_confidence_v1(&none_stale),
-        (IndependenceVerdict::Yes, ConfidenceLevel::None)
-    );
-
-    // None: unrelated checker failed
-    let mut none_checker = base_eval_input();
-    none_checker.checkers.push(CheckerEvalInput {
-        kind: "x-lint".into(),
-        status: "fail".into(),
-    });
-    assert_eq!(
-        evaluate_confidence_v1(&none_checker),
-        (IndependenceVerdict::Yes, ConfidenceLevel::None)
-    );
-
-    // None: independence failed
-    let mut none_ind = base_eval_input();
-    none_ind.copy_scan_status = "fail".into();
-    assert_eq!(
-        evaluate_confidence_v1(&none_ind),
-        (IndependenceVerdict::No, ConfidenceLevel::None)
     );
 }
 
@@ -882,7 +732,7 @@ fn queue_batch(maker: &Maker, inputs: &[(&str, i64)]) -> Vec<Scenario> {
 }
 
 #[test]
-fn confidence_no_gate_and_unknown_unit() {
+fn gate_summary_no_gate_and_unknown_unit() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
@@ -894,19 +744,22 @@ fn confidence_no_gate_and_unknown_unit() {
     );
 
     let err = kernel
-        .confidence(ConfidenceRequest {
+        .gate_summary(GateSummaryRequest {
             unit: Some("missing".into()),
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::UnknownUnit);
 
-    let resp = kernel.confidence(ConfidenceRequest { unit: None }).unwrap();
+    let resp = kernel
+        .gate_summary(GateSummaryRequest { unit: None })
+        .unwrap();
     assert_eq!(resp.units.len(), 1);
     let summary = &resp.units[0];
-    assert_eq!(summary.version, CONFIDENCE_VERSION);
     assert_eq!(summary.unit, UNIT);
-    assert_eq!(summary.level, ConfidenceLevel::None);
     assert_eq!(summary.gate_passed, None);
+    assert_eq!(summary.runs, 0);
+    assert_eq!(summary.forced_runs, 0);
+    assert!(summary.rerun_refused_at.is_empty());
     assert_eq!(summary.outputs_matched, 0);
     assert_eq!(summary.outputs_total, 0);
     assert_eq!(summary.ran_independently, IndependenceVerdict::Unknown);
@@ -915,7 +768,7 @@ fn confidence_no_gate_and_unknown_unit() {
 }
 
 #[test]
-fn confidence_medium_temp_dir_and_staleness() {
+fn gate_summary_temp_dir_and_staleness() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
@@ -933,6 +786,7 @@ fn confidence_medium_temp_dir_and_staleness() {
             GateOptions {
                 env: GateEnvironment::Local,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -953,15 +807,20 @@ fn confidence_medium_temp_dir_and_staleness() {
     assert_eq!(gate.outputs_total, 4);
     assert_eq!(gate.independence.verdict, IndependenceVerdict::Yes);
     assert!(gate.independence.evidence.is_empty());
+    assert_eq!(gate.sealed.status, "pass");
+    assert_eq!(gate.sealed.batch_size, 1);
+    assert_eq!(gate.copy_scan.status, "pass");
+    assert!(gate.sealed_comparison.is_some());
 
-    let conf = kernel
-        .confidence(ConfidenceRequest {
+    let summary = kernel
+        .gate_summary(GateSummaryRequest {
             unit: Some(UNIT.into()),
         })
         .unwrap();
-    let s = &conf.units[0];
-    assert_eq!(s.level, ConfidenceLevel::Medium);
+    let s = &summary.units[0];
     assert_eq!(s.gate_passed, Some(true));
+    assert_eq!(s.runs, 1);
+    assert_eq!(s.forced_runs, 0);
     assert_eq!(s.outputs_matched, 4);
     assert_eq!(s.outputs_total, 4);
     assert_eq!(s.ran_independently, IndependenceVerdict::Yes);
@@ -974,15 +833,14 @@ fn confidence_medium_temp_dir_and_staleness() {
     assert_eq!(comp.comparison.source, ComparisonSource::Default);
     assert!(!comp.comparison.has_contract_relaxations);
 
-    // Mutate target revision -> stale -> ConfidenceLevel::None
+    // Mutate target revision -> stale
     *target_rev.borrow_mut() = "tgt-2".into();
-    let stale_conf = kernel
-        .confidence(ConfidenceRequest {
+    let stale_summary = kernel
+        .gate_summary(GateSummaryRequest {
             unit: Some(UNIT.into()),
         })
         .unwrap();
-    let st = &stale_conf.units[0];
-    assert_eq!(st.level, ConfidenceLevel::None);
+    let st = &stale_summary.units[0];
     let st_comp = st.components.as_ref().unwrap();
     assert!(st_comp.stale);
     assert!(
@@ -994,7 +852,7 @@ fn confidence_medium_temp_dir_and_staleness() {
 }
 
 #[test]
-fn confidence_high_in_separate_env_without_original() {
+fn gate_summary_in_separate_env_without_original() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
@@ -1021,6 +879,7 @@ fn confidence_high_in_separate_env_without_original() {
             GateOptions {
                 env: GateEnvironment::Separate,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -1038,14 +897,14 @@ fn confidence_high_in_separate_env_without_original() {
         .unwrap();
     assert!(gate.event.passed);
     assert_eq!(gate.independence.verdict, IndependenceVerdict::Yes);
+    assert_eq!(gate.execution_isolation.method, IsolationMethod::Separate);
 
-    let conf = sep_kernel
-        .confidence(ConfidenceRequest {
+    let summary = sep_kernel
+        .gate_summary(GateSummaryRequest {
             unit: Some(UNIT.into()),
         })
         .unwrap();
-    let s = &conf.units[0];
-    assert_eq!(s.level, ConfidenceLevel::High);
+    let s = &summary.units[0];
     assert_eq!(s.ran_independently, IndependenceVerdict::Yes);
     assert!(!s.components.as_ref().unwrap().stale);
 }
@@ -1067,6 +926,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
             GateOptions {
                 env: GateEnvironment::Local,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -1109,6 +969,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
             GateOptions {
                 env: GateEnvironment::Local,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -1148,6 +1009,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
             GateOptions {
                 env: GateEnvironment::Separate,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::Separate,
                     original_absent_checked: true,
@@ -1220,6 +1082,7 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
             GateOptions {
                 env: GateEnvironment::Local,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -1287,6 +1150,7 @@ fn confidence_obeys_hidden_publication_rules() {
             GateOptions {
                 env: GateEnvironment::Local,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -1306,19 +1170,20 @@ fn confidence_obeys_hidden_publication_rules() {
     assert_eq!(gate.outputs_matched, 3);
     assert_eq!(gate.outputs_total, 3);
 
-    let agent_conf = kernel
-        .agent_confidence(ConfidenceRequest {
+    kernel.restrict_to_agent();
+    let agent_summary = kernel
+        .gate_summary(GateSummaryRequest {
             unit: Some(UNIT.into()),
         })
         .unwrap();
-    let serialized = ata_types::json::serde_json::to_string(&agent_conf).unwrap();
+    let serialized = ata_types::json::serde_json::to_string(&agent_summary).unwrap();
     for s in &scenarios {
         assert!(
             !serialized.contains(&s.scenario_id),
-            "confidence must never expose scenario ids: {serialized}"
+            "gate summary must never expose scenario ids: {serialized}"
         );
     }
-    let comp = agent_conf.units[0].components.as_ref().unwrap();
+    let comp = agent_summary.units[0].components.as_ref().unwrap();
     let hidden_arm = comp.arms.iter().find(|a| a.kind == "hidden").unwrap();
     assert_eq!(hidden_arm.matched, 1);
     assert_eq!(hidden_arm.total, 1);
@@ -1326,7 +1191,7 @@ fn confidence_obeys_hidden_publication_rules() {
 }
 
 #[test]
-fn unpinned_tool_caps_independence_at_unknown_and_confidence_at_low() {
+fn unpinned_tool_caps_independence_at_unknown() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
@@ -1365,6 +1230,7 @@ fn unpinned_tool_caps_independence_at_unknown_and_confidence_at_low() {
             GateOptions {
                 env: GateEnvironment::Local,
                 mode: VerificationMode::Default,
+                again: false,
                 isolation: ExecutionIsolation {
                     method: IsolationMethod::TempDir,
                     original_absent_checked: true,
@@ -1383,14 +1249,13 @@ fn unpinned_tool_caps_independence_at_unknown_and_confidence_at_low() {
     assert!(gate.event.passed);
     assert_eq!(gate.independence.verdict, IndependenceVerdict::Unknown);
 
-    let conf = kernel
-        .confidence(ConfidenceRequest {
+    let summary = kernel
+        .gate_summary(GateSummaryRequest {
             unit: Some(UNIT.into()),
         })
         .unwrap();
-    let s = &conf.units[0];
+    let s = &summary.units[0];
     assert_eq!(s.ran_independently, IndependenceVerdict::Unknown);
-    assert_eq!(s.level, ConfidenceLevel::Low);
     let comp = s.components.as_ref().unwrap();
     assert_eq!(comp.mode, Some(VerificationMode::Default));
     assert_eq!(comp.tool.as_ref().map(|t| t.snapshotted), Some(false));
@@ -1569,13 +1434,13 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         ata_types::policy::CheckersSource::Tool
     );
     assert_eq!(*ran_checks.borrow(), vec!["fast".to_owned()]);
-    let def_conf = kernel
-        .confidence(ConfidenceRequest {
+    let def_summary = kernel
+        .gate_summary(GateSummaryRequest {
             unit: Some(UNIT.into()),
         })
         .unwrap();
     assert_eq!(
-        def_conf.units[0]
+        def_summary.units[0]
             .components
             .as_ref()
             .unwrap()
@@ -1605,12 +1470,12 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         *ran_checks.borrow(),
         vec!["fast".to_owned(), "slow".to_owned()]
     );
-    let strict_conf = kernel
-        .confidence(ConfidenceRequest {
+    let strict_summary = kernel
+        .gate_summary(GateSummaryRequest {
             unit: Some(UNIT.into()),
         })
         .unwrap();
-    let sc = strict_conf.units[0].components.as_ref().unwrap();
+    let sc = strict_summary.units[0].components.as_ref().unwrap();
     assert_eq!(sc.mode, Some(VerificationMode::Strict));
     assert_eq!(sc.sealed.batch_size, 3);
     assert_eq!(*maker.minimums.borrow(), [40, 100]);

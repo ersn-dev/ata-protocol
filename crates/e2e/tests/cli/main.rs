@@ -6,7 +6,7 @@
 //! - `diff`: `ata diff OLD NEW` without a session.
 //! - `default_operations`: default discover/prepare operations run by the binary itself.
 //! - `http_sequence_driver`: the shipped `http-sequence` driver over NDJSON.
-//! - `independence_and_confidence`: cheat checks, honest gate reports, and `ata confidence`.
+//! - `independence_and_confidence`: cheat checks, honest gate reports, and `Runtime::gate_summary`.
 //! - `inputs`: adding and removing inputs, changed originals, and unstable results.
 //! - `reproduce_and_env`: `ata reproduce`, environments, and the copy scan.
 //! - `run_folder`: programs that run in copies of the project files a manifest names.

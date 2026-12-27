@@ -512,6 +512,24 @@ impl Calc {
         self.kernel().gate(unit()).unwrap().event
     }
 
+    pub(crate) fn gate_again(&self) -> GateEvent {
+        self.kernel()
+            .gate_with_options(
+                UNIT.into(),
+                GateOptions {
+                    again: true,
+                    ..GateOptions::default()
+                },
+            )
+            .unwrap()
+            .event
+    }
+
+    pub(crate) fn bump_target(&self) {
+        let mut rev = self.target_rev.borrow_mut();
+        rev.push_str("-next");
+    }
+
     pub(crate) fn status(&self) -> StatusEntry {
         self.kernel()
             .status(StatusRequest { unit: None })

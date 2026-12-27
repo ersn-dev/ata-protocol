@@ -699,6 +699,18 @@ impl Harness {
         self.kernel.gate(request()).unwrap()
     }
 
+    fn gate_again(&mut self) -> GateResponse {
+        self.kernel
+            .gate_with_options(
+                UNIT.into(),
+                GateOptions {
+                    again: true,
+                    ..GateOptions::default()
+                },
+            )
+            .unwrap()
+    }
+
     fn status(&mut self) -> StatusEntry {
         self.kernel
             .status(StatusRequest { unit: None })
@@ -767,6 +779,7 @@ impl Harness {
         self.target_values
             .borrow_mut()
             .insert(point.into(), (status, id.into()));
+        self.target_revision.set(self.target_revision.get() + 1);
     }
 }
 

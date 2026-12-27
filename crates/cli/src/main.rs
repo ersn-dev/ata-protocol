@@ -28,7 +28,6 @@ use ata_types::{
         ProposeContractRequest, ProposePolicyRequest, ProposeRemovalRequest, StatusRequest,
         UnitRequest, UnitStatus,
     },
-    confidence::ConfidenceRequest,
     decisions::DecisionMode,
     json::serde_json::json,
     policy::VerificationMode,
@@ -38,8 +37,8 @@ use clap::Parser as _;
 use args::{Args, Command, GateEnvArg, ModeArg, ShowCommand};
 use output::{
     Output, approved_next_hint, canonical, gate_next_hint, mode_name, printable, show_proposal,
-    status_next_hint, write_compare_header, write_comparison, write_confidence, write_context,
-    write_decisions, write_gate, write_proposed, write_status_line,
+    status_next_hint, write_compare_header, write_comparison, write_context, write_decisions,
+    write_gate, write_proposed, write_status_line,
 };
 
 fn main() -> ExitCode {
@@ -514,6 +513,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             env,
             strict,
             verbose,
+            again,
         } => {
             let explicit_single = units.len() == 1;
             let mode = if strict {
@@ -544,17 +544,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             let mut responses = Vec::with_capacity(resolved.len());
             runtime.begin_check();
             for unit in resolved {
-                responses.push(runtime.gate_with_env_and_mode(unit, gate_env, mode)?);
-            }
-            // The sealed result is part of the evidence that `confidence` reads back.
-            let mut sealed = Vec::with_capacity(responses.len());
-            if !json {
-                for response in &responses {
-                    let unit = Some(response.event.unit.clone());
-                    let confidence = runtime.confidence(ConfidenceRequest { unit })?;
-                    let entry = confidence.units.into_iter().next();
-                    sealed.push(entry.and_then(|e| e.components).map(|c| c.sealed));
-                }
+                responses.push(runtime.gate_with_options(unit, gate_env, mode, again)?);
             }
             output.emit(
                 || {
@@ -566,8 +556,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     }
                 },
                 |out| {
-                    let all_passed = responses.iter().all(|response| response.event.passed);
-                    for (response, sealed) in responses.iter().zip(&sealed) {
+                    for response in &responses {
                         write_decisions(out, &response.event.unit, &response.decisions)?;
                         write_gate(
                             out,
@@ -584,7 +573,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                                 response.outputs_not_run,
                             )),
                             Some(&response.independence),
-                            sealed.as_ref(),
+                            Some(&response.sealed),
                             Some(response.mode),
                             Some(response.defaults),
                             verbose || strict,
@@ -592,13 +581,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         if let Some(report) = &response.comparison {
                             write_comparison(out, report)?;
                         }
-                        if !response.event.passed {
-                            let next = gate_next_hint(&response.event, &response.decisions);
+                        if let Some(next) = gate_next_hint(&response.event, &response.decisions) {
                             writeln!(out, "Next: {next}")?;
                         }
-                    }
-                    if all_passed {
-                        writeln!(out, "Next: ata confidence")?;
                     }
                     Ok(())
                 },
@@ -645,16 +630,6 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     }
                     Ok(())
                 },
-            )?;
-        }
-        Command::Confidence { unit } => {
-            let response =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
-                    .api()
-                    .confidence(ConfidenceRequest { unit })?;
-            output.emit(
-                || response::confidence(&response),
-                |out| write_confidence(out, &response),
             )?;
         }
         Command::Operation(operation) => return commands::operation::run(operation).map(passed),

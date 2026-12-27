@@ -49,46 +49,9 @@ function evaluateIndependence(input) {
   return 'unknown';
 }
 
-function evaluateConfidenceV1(input) {
-  const ranIndependently = evaluateIndependence(input);
-  const anyCheckerFailed = input.checkers.some((checker) => checker.status === 'fail');
-
-  if (
-    input.gate_passed !== true ||
-    input.stale === true ||
-    ranIndependently === 'no' ||
-    anyCheckerFailed
-  ) {
-    return { ran_independently: ranIndependently, level: 'none' };
-  }
-
-  if (ranIndependently === 'yes') {
-    const allExact =
-      input.comparison.key_order === true &&
-      input.comparison.messages === true &&
-      input.comparison.error_native === true &&
-      input.comparison.has_contract_relaxations === false;
-    const allCheckersPassed = input.checkers.every((checker) => checker.status === 'pass');
-
-    if (
-      input.execution_isolation.method === 'separate' &&
-      allExact &&
-      input.accepted_under_mode !== true &&
-      allCheckersPassed
-    ) {
-      return { ran_independently: ranIndependently, level: 'high' };
-    }
-
-    return { ran_independently: ranIndependently, level: 'medium' };
-  }
-
-  return { ran_independently: ranIndependently, level: 'low' };
-}
-
 const fixture = loadFixtures('confidence', 'cases');
 
-test('confidence fixtures: version and unique kebab-case names', () => {
-  assert.equal(fixture.version, 'v1');
+test('independence fixtures: unique kebab-case names', () => {
   const seen = new Set();
   for (const entry of fixture.cases) {
     assert.match(entry.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/u);
@@ -98,8 +61,8 @@ test('confidence fixtures: version and unique kebab-case names', () => {
 });
 
 for (const entry of fixture.cases) {
-  test(`confidence v1: ${entry.name}`, () => {
-    const actual = evaluateConfidenceV1(entry.input);
-    assert.deepEqual(actual, entry.expected);
+  test(`independence: ${entry.name}`, () => {
+    const actual = evaluateIndependence(entry.input);
+    assert.equal(actual, entry.expected.ran_independently);
   });
 }

@@ -476,6 +476,176 @@ impl CompareReport {
         arm["warnings"] = json!(self.warnings);
         arm
     }
+
+    /// Reconstruct a comparison arm from its serialized `evidence:1` arm JSON.
+    pub fn from_json(arm: &Json) -> Option<Self> {
+        let arm_kind = arm.get("kind")?.as_str()?.to_owned();
+        let points = arm
+            .get("points")?
+            .as_array()?
+            .iter()
+            .map(point_from_json)
+            .collect::<Option<Vec<_>>>()?;
+        let unexpected = match arm.get("unexpected").and_then(Json::as_array) {
+            Some(items) => items
+                .iter()
+                .map(|u| {
+                    let scenario_id = u.get("scenario_id")?.as_str()?.to_owned();
+                    let point = u.get("point").and_then(Json::as_str).map(str::to_owned);
+                    let kind = match u.get("kind")?.as_str()? {
+                        "extra" => UnexpectedKind::Extra,
+                        "duplicate" => UnexpectedKind::Duplicate,
+                        "unusable" => UnexpectedKind::Unusable,
+                        "conflicting" => UnexpectedKind::Conflicting,
+                        "invalid-failure" => UnexpectedKind::InvalidFailure,
+                        _ => return None,
+                    };
+                    Some(Unexpected {
+                        scenario_id,
+                        point,
+                        kind,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?,
+            None => Vec::new(),
+        };
+        let failures = arm
+            .get("x-failures")
+            .and_then(Json::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|f| {
+                        Some((
+                            f.get("scenario_id")?.as_str()?.to_owned(),
+                            f.get("reason")?.as_str()?.to_owned(),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let unapplied = arm
+            .get("unapplied")
+            .and_then(Json::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let warnings = arm
+            .get("warnings")
+            .and_then(Json::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Self {
+            arm_kind,
+            points,
+            unexpected,
+            failures,
+            unapplied,
+            warnings,
+        })
+    }
+}
+
+fn point_from_json(point: &Json) -> Option<PointReport> {
+    let scenario_id = point.get("scenario_id")?.as_str()?.to_owned();
+    let point_name = point.get("point")?.as_str()?.to_owned();
+    let outcomes = point
+        .get("outcomes")?
+        .as_array()?
+        .iter()
+        .map(outcome_from_json)
+        .collect::<Option<Vec<_>>>()?;
+    let baseline_kind = point
+        .get("baseline_kind")
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    let baseline = point
+        .get("baseline")
+        .and_then(|v| Observation::from_json(v).ok());
+    let target = point
+        .get("target")
+        .and_then(|v| Observation::from_json(v).ok());
+    Some(PointReport {
+        scenario_id,
+        point: point_name,
+        outcomes,
+        baseline_kind,
+        baseline,
+        target,
+    })
+}
+
+fn outcome_from_json(o: &Json) -> Option<Outcome> {
+    let category = match o.get("category")?.as_str()? {
+        "preserve" => Category::Preserve,
+        "may-differ" => Category::MayDiffer,
+        "excluded" => Category::Excluded,
+        "must-change" => Category::MustChange,
+        "new-requirement" => Category::NewRequirement,
+        _ => return None,
+    };
+    let status = match o.get("status")?.as_str()? {
+        "match" => Status::Match,
+        "differs-as-allowed" => Status::DiffersAsAllowed,
+        "excluded" => Status::Excluded,
+        "meets-new-expectation" => Status::MeetsNewExpectation,
+        "meets-requirement" => Status::MeetsRequirement,
+        "mismatch" => Status::Mismatch,
+        "missing" => Status::Missing,
+        "not-run" => Status::NotRun,
+        _ => return None,
+    };
+    let rule_id = o.get("rule_id").and_then(Json::as_str).map(str::to_owned);
+    let path = o.get("path").and_then(Json::as_str).map(str::to_owned);
+    let expectation = o.get("expectation").cloned();
+    let differences = match o.get("differences").and_then(Json::as_array) {
+        Some(items) => items
+            .iter()
+            .map(|d| {
+                let path = d.get("path")?.as_str()?.to_owned();
+                let kind = match d.get("kind")?.as_str()? {
+                    "type" => DiffKind::Type,
+                    "value" => DiffKind::Value,
+                    "missing" => DiffKind::Missing,
+                    "extra" => DiffKind::Extra,
+                    "length" => DiffKind::Length,
+                    "error-kind" => DiffKind::ErrorKind,
+                    "message" => DiffKind::Message,
+                    _ => return None,
+                };
+                let expected = d.get("expected").and_then(Json::as_str).map(str::to_owned);
+                let actual = d.get("actual").and_then(Json::as_str).map(str::to_owned);
+                Some(Diff {
+                    path,
+                    kind,
+                    expected,
+                    actual,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?,
+        None => Vec::new(),
+    };
+    let accepted_by = o
+        .get("accepted_by")
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    Some(Outcome {
+        category,
+        rule_id,
+        path,
+        status,
+        expectation,
+        differences,
+        accepted_by,
+    })
 }
 
 fn point_json(point: &PointReport) -> Json {

@@ -9,16 +9,16 @@
 //! - `plan`, `review`: comparison plans/contract checks; proposal reviews.
 //! - `ledger`, `context`: session-log fold; per-call store view.
 //! - `decisions`: decision modes, what proposals change, and who accepted it.
-//! - `agent`, `confidence`: agent-channel projection; confidence summary.
+//! - `agent`, `independence`: agent-channel projection; independence verdicts and gate summaries.
 //! - `compare`: the built-in point-keyed comparator (`BuiltinComparator`).
 
 mod agent;
 mod api;
 pub mod compare;
-pub mod confidence;
 mod context;
 mod decisions;
 mod gate;
+pub mod independence;
 mod ledger;
 mod plan;
 mod record;
@@ -30,12 +30,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use ata_types::api::*;
 use ata_types::compare::{Comparator, CompareReport, ComparisonInForce, ComparisonSource, Status};
 use ata_types::contract::{CompareSettings, Contract};
+use ata_types::decisions::DecisionMode;
+use ata_types::json::{parse_strict, serde_json::Value as Json};
 use ata_types::policy::GatePolicy;
 use ata_types::scenario::PointObservation;
 use ata_types::sides::{
     ComponentIdentity, DiscoveredUnit, OriginalSide, SealedInputs, SideError, TargetSide,
 };
-use ata_types::state::{Action, Event, GateEvent, Proposal, ReproduceEvent, Session, Store};
+use ata_types::state::{
+    Action, Event, GateEvent, Proposal, ReproduceEvent, RerunRefusedEvent, Session, Store,
+};
 
 pub use agent::{agent_gate_response, sanitize_agent_error, sanitize_recording_error};
 use context::Context;
@@ -44,6 +48,17 @@ use ledger::Ledger;
 
 /// Schema id of the gate report and evidence items.
 pub const EVIDENCE_SCHEMA: &str = "urn:ata-protocol:schema:evidence:1";
+
+/// Outcome of checking whether the latest trusted gate can be reused without re-running.
+#[derive(Debug, Clone)]
+pub enum GateCacheOutcome {
+    /// Latest trusted gate is still current and reused (normal cache hit or refused `--again`).
+    Hit(Box<GateResponse>),
+    /// Something changed or no reusable gate exists; run a normal gate (`forced = false`).
+    Run,
+    /// Nothing changed and `--again` is permitted; run a forced gate (`forced = true`).
+    RunForced,
+}
 
 /// Supplies RFC 3339 UTC timestamps for logged events.
 pub trait Clock {
@@ -207,6 +222,134 @@ impl Kernel {
         self.require_supported(&ctx.session, &discovered)
     }
 
+    /// Check whether the latest trusted gate for `unit` can be reused without re-running.
+    /// When `again` is true on the agent channel under `ask` mode and nothing bound has changed,
+    /// commits a signed `rerun-refused` event and returns `Hit` with `rerun_refused: true`.
+    pub fn check_gate_cache(
+        &mut self,
+        unit: &str,
+        env: GateEnvironment,
+        mode: VerificationMode,
+        again: bool,
+        original_present_paths: &[String],
+    ) -> Result<GateCacheOutcome, ApiError> {
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        let Some(discovered) = ctx.units(true).into_iter().find(|u| u.id == unit) else {
+            return Err(unknown(unit));
+        };
+        self.require_supported(&ctx.session, &discovered)?;
+        self.finish_interrupted(&mut ctx, unit)?;
+        self.check_gate_cache_in(
+            &mut ctx,
+            &discovered,
+            env,
+            mode,
+            again,
+            original_present_paths,
+        )
+    }
+
+    fn check_gate_cache_in(
+        &mut self,
+        ctx: &mut Context,
+        discovered: &DiscoveredUnit,
+        env: GateEnvironment,
+        mode: VerificationMode,
+        again: bool,
+        original_present_paths: &[String],
+    ) -> Result<GateCacheOutcome, ApiError> {
+        let unit = discovered.id.as_str();
+        let Some((seq, gate)) = ctx.ledger.gate(unit) else {
+            return Ok(GateCacheOutcome::Run);
+        };
+        let gate = gate.clone();
+        let Some(report_digest) = gate.report_digest.as_deref() else {
+            return Ok(GateCacheOutcome::Run);
+        };
+        if gate.target_revision.is_none() {
+            return Ok(GateCacheOutcome::Run);
+        }
+        if env == GateEnvironment::Separate && !original_present_paths.is_empty() {
+            return Ok(GateCacheOutcome::Run);
+        }
+        let Ok(report_text) = ctx.object(report_digest) else {
+            return Ok(GateCacheOutcome::Run);
+        };
+        let Ok(report_json) = parse_strict(&report_text) else {
+            return Ok(GateCacheOutcome::Run);
+        };
+        if report_json.get("mode").and_then(Json::as_str) != Some(mode.as_str()) {
+            return Ok(GateCacheOutcome::Run);
+        }
+        let iso_method = match report_json
+            .pointer("/independence/execution_isolation/method")
+            .and_then(Json::as_str)
+        {
+            Some("separate") => IsolationMethod::Separate,
+            Some("temp-dir") => IsolationMethod::TempDir,
+            Some("none") => IsolationMethod::None,
+            _ => return Ok(GateCacheOutcome::Run),
+        };
+        let env_matches = match env {
+            GateEnvironment::Separate => iso_method == IsolationMethod::Separate,
+            GateEnvironment::Local => {
+                matches!(iso_method, IsolationMethod::TempDir | IsolationMethod::None)
+            }
+        };
+        if !env_matches {
+            return Ok(GateCacheOutcome::Run);
+        }
+        if !ctx.ledger.reproduce_seq(unit).is_none_or(|r| r < seq) {
+            return Ok(GateCacheOutcome::Run);
+        }
+        if !self
+            .gate_staleness_reasons(ctx, discovered, seq, &gate, iso_method)
+            .is_empty()
+        {
+            return Ok(GateCacheOutcome::Run);
+        }
+
+        if !again {
+            let resp = self.cached_gate_response(
+                ctx,
+                discovered,
+                &gate,
+                &report_json,
+                mode,
+                false,
+                ctx.ledger.rerun_refused(unit).to_vec(),
+            )?;
+            return Ok(GateCacheOutcome::Hit(Box::new(resp)));
+        }
+
+        if self.agent_channel && ctx.history.mode == DecisionMode::Ask {
+            let at = self.clock.now();
+            ctx.tx.commit(
+                Event::RerunRefused(RerunRefusedEvent {
+                    unit: unit.to_owned(),
+                    at: at.clone(),
+                    mode: DecisionMode::Ask,
+                }),
+                Vec::new(),
+            )?;
+            let mut refused_at = ctx.ledger.rerun_refused(unit).to_vec();
+            refused_at.push(at);
+            let resp = self.cached_gate_response(
+                ctx,
+                discovered,
+                &gate,
+                &report_json,
+                mode,
+                true,
+                refused_at,
+            )?;
+            return Ok(GateCacheOutcome::Hit(Box::new(resp)));
+        }
+
+        Ok(GateCacheOutcome::RunForced)
+    }
+
     /// Run the verification gate with explicit environment, isolation, and copy-scan options.
     pub fn gate_with_options(
         &mut self,
@@ -220,6 +363,18 @@ impl Kernel {
         };
         self.require_supported(&ctx.session, &discovered)?;
         self.finish_interrupted(&mut ctx, &unit)?;
+        let forced = match self.check_gate_cache_in(
+            &mut ctx,
+            &discovered,
+            options.env,
+            options.mode,
+            options.again,
+            &options.original_present_paths,
+        )? {
+            GateCacheOutcome::Hit(resp) => return Ok(*resp),
+            GateCacheOutcome::Run => false,
+            GateCacheOutcome::RunForced => true,
+        };
         let decisions = self.decisions(&ctx, &discovered)?;
         let acceptance = self.contract_acceptance(&ctx, &discovered)?;
         let default_comparison = match self.target.default_compare(&discovered.source) {
@@ -245,6 +400,7 @@ impl Kernel {
                 observations_digest: None,
                 report_digest: None,
                 revealed_digest: None,
+                forced,
                 counts: BTreeMap::new(),
                 reasons: Vec::new(),
             },
@@ -261,11 +417,17 @@ impl Kernel {
             event,
             objects,
             report,
+            sealed_report,
             private_bundle,
             spent_store,
             comparison_in_force,
             errors_checked_by_kind_only,
             independence,
+            sealed,
+            isolation,
+            copy_scan,
+            checkers,
+            arms,
             defaults,
             decisions,
             hidden_differences,
@@ -283,19 +445,33 @@ impl Kernel {
             // The verdict stands even if this fails: readers leave out what the event revealed.
             let _ = ctx.tx.put_private(key, emptied);
         }
+        let runs = ctx.ledger.gate_runs(&unit) + 1;
+        let forced_runs = ctx.ledger.forced_gate_runs(&unit) + u64::from(event.forced);
+        let rerun_refused_at = ctx.ledger.rerun_refused(&unit).to_vec();
         let (outputs_matched, outputs_total, outputs_not_run) =
-            confidence::outputs_agreement(&event.counts);
+            independence::outputs_agreement(&event.counts);
         Ok(GateResponse {
             event,
+            cached: false,
+            rerun_refused: false,
+            runs,
+            forced_runs,
+            rerun_refused_at,
             source: discovered.source,
             tool: tool_provenance,
             comparison: report,
+            sealed_comparison: sealed_report,
             comparison_in_force,
             errors_checked_by_kind_only,
             outputs_matched,
             outputs_total,
             outputs_not_run,
             independence,
+            sealed,
+            execution_isolation: isolation,
+            copy_scan,
+            checkers,
+            arms,
             mode: options.mode,
             defaults,
             decisions,

@@ -489,7 +489,7 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
         (extra_id.clone(), "added".into()),
         Observation::from_json(&json!({"result": {"ok": 88}})).unwrap(),
     );
-    let gate = h.gate();
+    let gate = h.gate_again();
     assert!(!gate.event.passed);
     let report = gate.comparison.unwrap();
     let added = report.points.iter().find(|p| p.point == "added").unwrap();
@@ -507,7 +507,7 @@ fn new_requirement_evaluates_baseline_free_scenarios_and_validates_schema() {
     h.extra_target
         .borrow_mut()
         .remove(&(extra_id.clone(), "added".into()));
-    let gate = h.gate();
+    let gate = h.gate_again();
     assert!(!gate.event.passed);
     let report = gate.comparison.unwrap();
     assert_eq!(statuses(&report, "added"), ["missing"]);

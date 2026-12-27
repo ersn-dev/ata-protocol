@@ -1,16 +1,19 @@
-//! Deterministic ordinal confidence summary (`v1`) and independence reporting (ADR-031).
+//! Honest independence verdicts, gate-evidence extraction, and read-only gate summaries
+//! (ADR-031, #180).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ata_types::api::{ApiError, ErrorCode, ExecutionIsolation, IsolationMethod, ToolProvenance};
-use ata_types::compare::ComparisonSource;
-use ata_types::confidence::{
-    ArmAgreement, CONFIDENCE_VERSION, CheckerKindSummary, ComparisonSummary, ConfidenceComponents,
-    ConfidenceLevel, ConfidenceRequest, ConfidenceResponse, ConfidenceSummary, CopyScanSummary,
-    IndependenceSummary, IndependenceVerdict, SealedSummary, is_no_original_invocation_kind,
+use ata_types::api::{
+    ApiError, ErrorCode, ExecutionIsolation, GateResponse, IsolationMethod, ToolProvenance,
 };
+use ata_types::compare::{CompareReport, ComparisonInForce, ComparisonSource};
 use ata_types::contract::{Category, CompareSettings};
 use ata_types::decisions::{AcceptedBy, Decisions};
+use ata_types::independence::{
+    ArmAgreement, CheckerKindSummary, ComparisonSummary, CopyScanSummary, GateComponents,
+    GateSummaryRequest, GateSummaryResponse, IndependenceSummary, IndependenceVerdict,
+    SealedSummary, UnitGateSummary, is_no_original_invocation_kind,
+};
 use ata_types::json::{
     parse_strict,
     serde_json::{self, Value as Json},
@@ -27,51 +30,13 @@ use crate::context::Context;
 const SEPARATE_ORIGINAL_PRESENT_PREFIX: &str =
     "original sources are present in separate gate environment: ";
 
-/// Minimal checker input for deterministic confidence evaluation.
+/// Minimal checker input for deterministic independence evaluation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckerEvalInput {
     /// Evidence item kind (e.g. `no-original-invocation` or `x-no-original-invocation`).
     pub kind: String,
     /// Checker status (`pass`, `fail`, or `not-run`).
     pub status: String,
-}
-
-/// Minimal comparison settings input for deterministic confidence evaluation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ComparisonEvalInput {
-    /// Whether map key order is compared.
-    pub key_order: bool,
-    /// Whether error messages are compared.
-    pub messages: bool,
-    /// Whether native error names are compared.
-    pub error_native: bool,
-    /// Whether the active contract contains any `may-differ` or `excluded` rule.
-    pub has_contract_relaxations: bool,
-}
-
-/// Inputs to the deterministic `v1` confidence rule evaluator.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConfidenceEvalInput {
-    /// Outcome of the latest trusted gate, or `None` when no trusted gate exists.
-    pub gate_passed: Option<bool>,
-    /// Whether the latest gate is stale relative to current inputs, baseline, contract, or policy.
-    pub stale: bool,
-    /// Sealed layer status (`pass`, `fail`, `not-run`, or `unavailable`).
-    pub sealed_status: String,
-    /// Execution isolation metadata recorded by the gate.
-    pub execution_isolation: ExecutionIsolation,
-    /// Original paths unexpectedly present when running in `--env separate`.
-    pub original_present_paths: Vec<String>,
-    /// Copy-scan status (`pass`, `fail`, `not-run`, or `not-applicable`).
-    pub copy_scan_status: String,
-    /// Configured checker results.
-    pub checkers: Vec<CheckerEvalInput>,
-    /// Comparison settings in force and relaxation flag.
-    pub comparison: ComparisonEvalInput,
-    /// Whether the tool manifest was pinned via a snapshot (`false` for `--no-snapshot`).
-    pub tool_snapshotted: bool,
-    /// Whether any proposal of the unit was accepted under a decision mode.
-    pub accepted_under_mode: bool,
 }
 
 /// Evaluate the honest independence verdict (`yes`, `no`, or `unknown`) per verification spec §6.6.
@@ -107,51 +72,6 @@ pub fn evaluate_independence_verdict(
     IndependenceVerdict::Unknown
 }
 
-/// Evaluate both the independence verdict and deterministic `v1` ordinal confidence level
-/// per verification spec §6.6.
-pub fn evaluate_confidence_v1(
-    input: &ConfidenceEvalInput,
-) -> (IndependenceVerdict, ConfidenceLevel) {
-    let verdict = evaluate_independence_verdict(
-        &input.sealed_status,
-        &input.execution_isolation,
-        &input.original_present_paths,
-        &input.copy_scan_status,
-        &input.checkers,
-        input.tool_snapshotted,
-    );
-    let any_checker_failed = input.checkers.iter().any(|c| c.status == "fail");
-    let all_checkers_passed = input.checkers.iter().all(|c| c.status == "pass");
-    let level = if input.gate_passed != Some(true)
-        || input.stale
-        || verdict == IndependenceVerdict::No
-        || any_checker_failed
-    {
-        ConfidenceLevel::None
-    } else if verdict == IndependenceVerdict::Yes
-        && input.execution_isolation.method == IsolationMethod::Separate
-        && input.comparison.key_order
-        && input.comparison.messages
-        && input.comparison.error_native
-        && !input.comparison.has_contract_relaxations
-        && all_checkers_passed
-        && !input.accepted_under_mode
-    {
-        ConfidenceLevel::High
-    } else if verdict == IndependenceVerdict::Yes
-        && matches!(
-            input.execution_isolation.method,
-            IsolationMethod::TempDir | IsolationMethod::Separate
-        )
-        && !any_checker_failed
-    {
-        ConfidenceLevel::Medium
-    } else {
-        ConfidenceLevel::Low
-    };
-    (verdict, level)
-}
-
 /// Compute `(matched, evaluated, not_run)` behavioral output agreement from outcome status
 /// counts, excluding `excluded` outcomes and separating `not-run` from the denominator.
 pub fn outputs_agreement(counts: &BTreeMap<String, u64>) -> (u64, u64, u64) {
@@ -165,13 +85,21 @@ pub fn outputs_agreement(counts: &BTreeMap<String, u64>) -> (u64, u64, u64) {
     (matched, matched + evaluated_unmatched, not_run)
 }
 
+/// Extracted independence layers and arm summaries from a public `evidence:1` gate report.
+pub(crate) struct GateLayers {
+    pub(crate) independence: IndependenceSummary,
+    pub(crate) sealed: SealedSummary,
+    pub(crate) execution_isolation: ExecutionIsolation,
+    pub(crate) copy_scan: CopyScanSummary,
+    pub(crate) checkers: Vec<CheckerKindSummary>,
+    pub(crate) arms: Vec<ArmAgreement>,
+}
+
 struct ExtractedIndependence {
     sealed: SealedSummary,
     execution_isolation: ExecutionIsolation,
-    original_present_paths: Vec<String>,
     copy_scan: CopyScanSummary,
     checkers: Vec<CheckerEvalInput>,
-    tool_snapshotted: bool,
     summary: IndependenceSummary,
 }
 
@@ -330,16 +258,31 @@ fn extract_independence(report: &Json) -> ExtractedIndependence {
     ExtractedIndependence {
         sealed,
         execution_isolation,
-        original_present_paths,
         copy_scan,
         checkers,
-        tool_snapshotted,
         summary: IndependenceSummary { verdict, evidence },
+    }
+}
+
+/// Extract the honest independence summary and all concrete layer summaries from a public
+/// `evidence:1` gate report JSON value.
+pub(crate) fn gate_layers_from_report(report: &Json) -> GateLayers {
+    let extracted = extract_independence(report);
+    let arms = extract_arm_agreements(report, &extracted.sealed.status);
+    let checkers = summarize_checkers(&extracted.checkers);
+    GateLayers {
+        independence: extracted.summary,
+        sealed: extracted.sealed,
+        execution_isolation: extracted.execution_isolation,
+        copy_scan: extracted.copy_scan,
+        checkers,
+        arms,
     }
 }
 
 /// Extract the honest independence summary and concrete failing evidence from a public
 /// `evidence:1` gate report JSON value.
+#[allow(dead_code)]
 pub(crate) fn independence_from_report(report: &Json) -> IndependenceSummary {
     extract_independence(report).summary
 }
@@ -587,10 +530,11 @@ fn count_report_errors_checked_by_kind_only(
 }
 
 impl Kernel {
-    pub(super) fn confidence_in(
+    /// Read-only summary of the latest trusted gate and its concrete evidence layers.
+    pub fn gate_summary(
         &mut self,
-        request: ConfidenceRequest,
-    ) -> Result<ConfidenceResponse, ApiError> {
+        request: GateSummaryRequest,
+    ) -> Result<GateSummaryResponse, ApiError> {
         let ctx = self.open()?;
         let units = match request.unit {
             Some(id) => vec![ctx.unit(&id)?],
@@ -598,24 +542,28 @@ impl Kernel {
         };
         let mut summaries = Vec::with_capacity(units.len());
         for discovered in units {
-            let summary = self.unit_confidence(&ctx, &discovered)?;
+            let summary = self.unit_gate_summary(&ctx, &discovered)?;
             summaries.push(summary);
         }
-        Ok(ConfidenceResponse { units: summaries })
+        Ok(GateSummaryResponse { units: summaries })
     }
 
-    fn unit_confidence(
+    fn unit_gate_summary(
         &mut self,
         ctx: &Context,
         discovered: &DiscoveredUnit,
-    ) -> Result<ConfidenceSummary, ApiError> {
+    ) -> Result<UnitGateSummary, ApiError> {
         let unit = discovered.id.as_str();
+        let runs = ctx.ledger.gate_runs(unit);
+        let forced_runs = ctx.ledger.forced_gate_runs(unit);
+        let rerun_refused_at = ctx.ledger.rerun_refused(unit).to_vec();
         let Some((seq, gate)) = ctx.ledger.gate(unit) else {
-            return Ok(ConfidenceSummary {
-                version: CONFIDENCE_VERSION.to_owned(),
+            return Ok(UnitGateSummary {
                 unit: discovered.id.clone(),
-                level: ConfidenceLevel::None,
                 gate_passed: None,
+                runs,
+                forced_runs,
+                rerun_refused_at,
                 outputs_matched: 0,
                 outputs_total: 0,
                 outputs_not_run: 0,
@@ -716,39 +664,18 @@ impl Kernel {
             decisions.differences = Some(published_differences(&report_json));
         }
 
-        let eval_input = ConfidenceEvalInput {
-            gate_passed: Some(gate.passed),
-            stale,
-            sealed_status: extracted.sealed.status.clone(),
-            execution_isolation: extracted.execution_isolation,
-            original_present_paths: extracted.original_present_paths,
-            copy_scan_status: extracted.copy_scan.status.clone(),
-            checkers: extracted.checkers,
-            comparison: ComparisonEvalInput {
-                key_order: comparison.key_order,
-                messages: comparison.messages,
-                error_native: comparison.error_native,
-                has_contract_relaxations: comparison.has_contract_relaxations,
-            },
-            tool_snapshotted: extracted.tool_snapshotted,
-            accepted_under_mode: decisions
-                .iter()
-                .flat_map(|decisions| &decisions.accepted)
-                .any(|entry| entry.accepted_by.mode().is_some()),
-        };
-        let (verdict, level) = evaluate_confidence_v1(&eval_input);
-
-        Ok(ConfidenceSummary {
-            version: CONFIDENCE_VERSION.to_owned(),
+        Ok(UnitGateSummary {
             unit: discovered.id.clone(),
-            level,
             gate_passed: Some(gate.passed),
+            runs,
+            forced_runs,
+            rerun_refused_at,
             outputs_matched,
             outputs_total,
             outputs_not_run,
-            ran_independently: verdict,
+            ran_independently: extracted.summary.verdict,
             independence_evidence: extracted.summary.evidence,
-            components: Some(ConfidenceComponents {
+            components: Some(GateComponents {
                 arms,
                 sealed: extracted.sealed,
                 execution_isolation: extracted.execution_isolation,
@@ -765,7 +692,118 @@ impl Kernel {
         })
     }
 
-    fn gate_staleness_reasons(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn cached_gate_response(
+        &self,
+        ctx: &Context,
+        discovered: &DiscoveredUnit,
+        gate: &GateEvent,
+        report_json: &Json,
+        mode: VerificationMode,
+        rerun_refused: bool,
+        rerun_refused_at: Vec<String>,
+    ) -> Result<GateResponse, ApiError> {
+        let layers = gate_layers_from_report(report_json);
+        let (outputs_matched, outputs_total, outputs_not_run) = outputs_agreement(&gate.counts);
+        let arms_json = report_json.get("arms").and_then(Json::as_array);
+        let comparison = arms_json.and_then(|arms| {
+            arms.iter()
+                .find(|a| a.get("kind").and_then(Json::as_str) == Some("visible"))
+                .and_then(CompareReport::from_json)
+        });
+        let sealed_comparison = arms_json.and_then(|arms| {
+            arms.iter()
+                .find(|a| a.get("kind").and_then(Json::as_str) == Some("sealed"))
+                .and_then(CompareReport::from_json)
+        });
+        let comparison_in_force = match gate.contract_digest.as_deref() {
+            Some(digest) => match ctx.contract_object(digest) {
+                Ok(contract) => ComparisonInForce {
+                    settings: contract.compare,
+                    source: ComparisonSource::Contract,
+                },
+                Err(_) => ComparisonInForce {
+                    settings: CompareSettings::default(),
+                    source: ComparisonSource::Contract,
+                },
+            },
+            None => match self.target.default_compare(&discovered.source) {
+                Some(settings) => ComparisonInForce {
+                    settings,
+                    source: ComparisonSource::Tool,
+                },
+                None => ComparisonInForce::default(),
+            },
+        };
+        let errors_checked_by_kind_only = count_report_errors_checked_by_kind_only(
+            report_json,
+            ctx,
+            gate,
+            comparison_in_force.settings,
+        );
+        let tool: ToolProvenance = report_json
+            .get("tool")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_else(|| ctx.ledger.tool_provenance(&ctx.session));
+        let defaults: DefaultsProvenance = report_json
+            .get("defaults")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        let mut decisions = self.decisions(ctx, discovered)?;
+        if let Some(cached_decisions) = report_json
+            .get("decisions")
+            .and_then(|v| v.to_string().parse::<Decisions>().ok())
+        {
+            decisions.differences = cached_decisions.differences;
+        }
+        let has_hidden_arm = arms_json.is_some_and(|arms| {
+            arms.iter()
+                .any(|a| a.get("kind").and_then(Json::as_str) == Some("hidden"))
+        });
+        let hidden_differences = has_hidden_arm.then(|| {
+            let published = published_differences(report_json);
+            let mut hidden = BTreeMap::new();
+            if let Some(all) = &decisions.differences {
+                for (&by, &total) in all {
+                    let diff = total.saturating_sub(published.get(&by).copied().unwrap_or(0));
+                    if diff > 0 {
+                        hidden.insert(by, diff);
+                    }
+                }
+            }
+            hidden
+        });
+
+        Ok(GateResponse {
+            event: gate.clone(),
+            cached: true,
+            rerun_refused,
+            runs: ctx.ledger.gate_runs(&discovered.id),
+            forced_runs: ctx.ledger.forced_gate_runs(&discovered.id),
+            rerun_refused_at,
+            source: discovered.source.clone(),
+            tool,
+            comparison,
+            sealed_comparison,
+            comparison_in_force,
+            errors_checked_by_kind_only,
+            outputs_matched,
+            outputs_total,
+            outputs_not_run,
+            independence: layers.independence,
+            sealed: layers.sealed,
+            execution_isolation: layers.execution_isolation,
+            copy_scan: layers.copy_scan,
+            checkers: layers.checkers,
+            arms: layers.arms,
+            mode,
+            defaults,
+            decisions,
+            hidden_differences,
+        })
+    }
+
+    pub(crate) fn gate_staleness_reasons(
         &mut self,
         ctx: &Context,
         discovered: &DiscoveredUnit,

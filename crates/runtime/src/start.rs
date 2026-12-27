@@ -1301,7 +1301,7 @@ impl Runtime {
             )
         };
         Ok(if units.iter().all(is_done) {
-            "ata confidence".into()
+            "ata gate".into()
         } else {
             let compare = if is_generated {
                 "ata diff"

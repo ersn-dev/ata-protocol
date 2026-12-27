@@ -117,7 +117,7 @@ fn help_hides_internal_hosts_groups_commands_and_marks_advanced_flags() {
     }
     // Agent-first workflow in after-help.
     assert!(help.contains("ata-mcp"), "{help}");
-    assert!(help.contains("ata confidence"), "{help}");
+    assert!(!help.contains("ata confidence"), "{help}");
     // `--authority` under `Advanced:`.
     let advanced_pos = help.find("Advanced:").unwrap();
     let authority_pos = help.find("--authority").unwrap();
@@ -460,19 +460,19 @@ fn multi_unit_defaults_and_next_hints_work_across_gate_compare_reproduce() {
     );
     assert_eq!(repro_all["units"].as_array().unwrap().len(), 2);
 
-    // `gate` with omitted units -> gates u1 and u2, exits 0, prints `Next: ata confidence`.
+    // `gate` with omitted units -> gates u1 and u2, exits 0, does not print `Next: ata confidence`.
     let gate_human = run_human(project.path(), project.path(), auth.path(), &["gate"], 0);
     let gate_text = String::from_utf8(gate_human.stdout).unwrap();
-    assert!(gate_text.contains("Next: ata confidence"), "{gate_text}");
+    assert!(!gate_text.contains("Next: ata confidence"), "{gate_text}");
 
     let gate_all = run_json(project.path(), project.path(), auth.path(), &["gate"], 0);
     assert_eq!(gate_all["units"].as_array().unwrap().len(), 2);
 
-    // `status` when all supported units are verified prints `Next: ata confidence`.
+    // `status` when all supported units are verified does not print `Next: ata confidence`.
     let status_out = run_human(project.path(), project.path(), auth.path(), &["status"], 0);
     let status_text = String::from_utf8(status_out.stdout).unwrap();
     assert!(
-        status_text.contains("Next: ata confidence"),
+        !status_text.contains("Next: ata confidence"),
         "{status_text}"
     );
 

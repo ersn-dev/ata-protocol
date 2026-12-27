@@ -12,9 +12,9 @@ use ata_types::{
         ToolProvenance, UnitStatus,
     },
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
-    confidence::{ConfidenceResponse, IndependenceSummary, SealedSummary},
     contract::CompareSettings,
     decisions::{AcceptedBy, AcceptedProposal, DecisionMode, Decisions},
+    independence::{IndependenceSummary, SealedSummary},
     json::{canonical_json, serde_json::Value},
     policy::{DefaultsProvenance, ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     sides::MadeFrom,
@@ -23,15 +23,15 @@ use ata_types::{
 
 use crate::io_failure;
 
-pub(crate) fn gate_next_hint(event: &GateEvent, decisions: &Decisions) -> String {
+pub(crate) fn gate_next_hint(event: &GateEvent, decisions: &Decisions) -> Option<String> {
     if event.passed {
-        return "ata confidence".into();
+        return None;
     }
     if event.reasons == ["the report evaluates no behavioral assertion"] {
-        return "the approved contract leaves nothing to check for this unit".into();
+        return Some("the approved contract leaves nothing to check for this unit".into());
     }
     let has = |needle: &str| event.reasons.iter().any(|r| r.contains(needle));
-    if waits_for_decision(&event.reasons, decisions) {
+    Some(if waits_for_decision(&event.reasons, decisions) {
         "go on with other work; at the end the user can decide what waits with ata decide".into()
     } else if has("requires --env separate") {
         format!("ata gate {} --env separate", event.unit)
@@ -65,7 +65,7 @@ pub(crate) fn gate_next_hint(event: &GateEvent, decisions: &Decisions) -> String
             "fix the target, check with ata compare {}, then re-run ata gate {}",
             event.unit, event.unit
         )
-    }
+    })
 }
 
 pub(crate) fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
@@ -104,7 +104,7 @@ pub(crate) fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
     } else if any_recorded {
         Some("ata gate")
     } else {
-        Some("ata confidence")
+        None
     }
 }
 
@@ -753,152 +753,6 @@ pub(crate) fn write_gate(
     Ok(())
 }
 
-pub(crate) fn write_confidence(
-    out: &mut impl Write,
-    response: &ConfidenceResponse,
-) -> io::Result<()> {
-    if response.units.is_empty() {
-        writeln!(out, "No discovered units")?;
-        return Ok(());
-    }
-    for entry in &response.units {
-        let decisions = entry
-            .components
-            .as_ref()
-            .and_then(|components| components.decisions.as_ref());
-        if let Some(decisions) = decisions {
-            write_decisions(out, &entry.unit, decisions)?;
-        }
-        writeln!(
-            out,
-            "{:?}: {} ({})",
-            entry.unit,
-            entry.level.as_str(),
-            entry.version
-        )?;
-        match entry.gate_passed {
-            None => {
-                writeln!(out, "  no trusted gate recorded")?;
-                if let Some(decisions) = decisions {
-                    write_undecided(out, decisions)?;
-                }
-                continue;
-            }
-            Some(passed) => {
-                let verdict = decisions.map_or_else(
-                    || if passed { "Passed." } else { "Failed." }.to_owned(),
-                    |d| response::verdict(passed, d, false),
-                );
-                writeln!(out, "  gate: {verdict}")?;
-            }
-        }
-        writeln!(
-            out,
-            "  outputs match: {}",
-            format_outputs_match(
-                entry.outputs_matched,
-                entry.outputs_total,
-                entry.outputs_not_run
-            )
-        )?;
-        writeln!(
-            out,
-            "  ran independently: {}",
-            entry.ran_independently.as_str()
-        )?;
-        for item in &entry.independence_evidence {
-            writeln!(out, "    {}", item.escape_debug())?;
-        }
-        if let Some(components) = &entry.components {
-            if let Some(mode) = components.mode {
-                writeln!(out, "  mode: {}", mode.as_str())?;
-            }
-            if let Some(tool) = &components.tool {
-                if !tool.snapshotted {
-                    writeln!(out, "  tool: unpinned")?;
-                } else if tool.snapshot_replaced {
-                    writeln!(
-                        out,
-                        "  tool: snapshot replaced {} time(s)",
-                        tool.replacement_count
-                    )?;
-                }
-            }
-            if let Some(defaults) = components.defaults {
-                writeln!(
-                    out,
-                    "  defaults: contract={}, policy={}, checkers={}",
-                    defaults.contract.as_str(),
-                    defaults.policy.as_str(),
-                    defaults.checkers.as_str()
-                )?;
-            }
-            for arm in &components.arms {
-                writeln!(
-                    out,
-                    "  arm {}: {}/{} ({})",
-                    arm.kind, arm.matched, arm.total, arm.status
-                )?;
-            }
-            write_sealed(out, &components.sealed, &[])?;
-            writeln!(
-                out,
-                "  environment: {} (original_absent_checked={})",
-                components.execution_isolation.method.as_str(),
-                components.execution_isolation.original_absent_checked
-            )?;
-            writeln!(
-                out,
-                "  copy_scan: {} (matches={})",
-                components.copy_scan.status, components.copy_scan.match_count
-            )?;
-            if !components.copy_scan.too_small_files.is_empty() {
-                writeln!(
-                    out,
-                    "    too_small_files: {}",
-                    components.copy_scan.too_small_files.join(", ")
-                )?;
-            }
-            if let Some(reason) = &components.copy_scan.reason {
-                writeln!(out, "    {}", reason.escape_debug())?;
-            }
-            for checker in &components.checkers {
-                writeln!(
-                    out,
-                    "  checker {}: {} pass, {} fail, {} not-run",
-                    checker.kind, checker.passed, checker.failed, checker.not_run
-                )?;
-            }
-            let source = match components.comparison.source {
-                ComparisonSource::Default => "default",
-                ComparisonSource::Tool => "tool combination",
-                ComparisonSource::Contract => "active contract",
-            };
-            writeln!(
-                out,
-                "  comparison: {source} (key_order={}, messages={}, error_native={}, relaxations={}, errors_by_kind_only={})",
-                components.comparison.key_order,
-                components.comparison.messages,
-                components.comparison.error_native,
-                components.comparison.has_contract_relaxations,
-                components.comparison.errors_checked_by_kind_only
-            )?;
-            if components.stale {
-                writeln!(out, "  staleness: stale")?;
-                for reason in &components.stale_reasons {
-                    writeln!(out, "    {}", reason.escape_debug())?;
-                }
-            } else {
-                writeln!(out, "  staleness: current")?;
-            }
-        }
-        if let Some(decisions) = decisions {
-            write_undecided(out, decisions)?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) struct Output {
     pub(crate) json: bool,
 }
@@ -1093,6 +947,7 @@ mod tests {
             unit: "calc".into(),
             at: "2026-12-15T00:00:00Z".into(),
             passed,
+            forced: false,
             inputs_digest:
                 "sha256:0000000000000000000000000000000000000000000000000000000000000001".into(),
             baseline_digest: Some(
@@ -1296,7 +1151,7 @@ mod tests {
         assert!(!text.contains("failed only on error messages"), "{text}");
 
         // When not-run > 0 (e.g. driver timeout or early invocation failure), not-run points
-        // are separated from the denominator and labeled explicitly in both gate and confidence.
+        // are separated from the denominator and labeled explicitly in gate output.
         let mut gate_buf = Vec::new();
         write_gate(
             &mut gate_buf,
@@ -1319,28 +1174,6 @@ mod tests {
         assert!(
             gate_text.contains("outputs match: 0/0 (1053 not-run)"),
             "{gate_text}"
-        );
-
-        let mut conf_buf = Vec::new();
-        let conf = ConfidenceResponse {
-            units: vec![ata_types::confidence::ConfidenceSummary {
-                version: ata_types::confidence::CONFIDENCE_VERSION.into(),
-                unit: "u".into(),
-                level: ata_types::confidence::ConfidenceLevel::None,
-                gate_passed: Some(false),
-                outputs_matched: 2,
-                outputs_total: 3,
-                outputs_not_run: 4,
-                ran_independently: ata_types::confidence::IndependenceVerdict::Unknown,
-                independence_evidence: Vec::new(),
-                components: None,
-            }],
-        };
-        write_confidence(&mut conf_buf, &conf).unwrap();
-        let conf_text = String::from_utf8(conf_buf).unwrap();
-        assert!(
-            conf_text.contains("outputs match: 2/3 (4 not-run)"),
-            "{conf_text}"
         );
     }
 
@@ -1385,15 +1218,12 @@ mod tests {
     #[test]
     fn gate_next_hint_covers_pass_human_blocks_and_code_mismatch() {
         let none = Decisions::default();
-        assert_eq!(
-            gate_next_hint(&sample_gate(true, None), &none),
-            "ata confidence"
-        );
+        assert_eq!(gate_next_hint(&sample_gate(true, None), &none), None);
 
         let with_reason = |reason: &str| {
             let mut gate = sample_gate(false, None);
             gate.reasons = vec![reason.into()];
-            gate_next_hint(&gate, &none)
+            gate_next_hint(&gate, &none).unwrap()
         };
         assert_eq!(
             with_reason(
@@ -1496,11 +1326,15 @@ mod tests {
     fn a_contract_that_leaves_nothing_to_check_does_not_blame_the_target() {
         let mut gate = sample_gate(false, None);
         gate.reasons = vec!["the report evaluates no behavioral assertion".into()];
-        let hint = gate_next_hint(&gate, &Decisions::default());
+        let hint = gate_next_hint(&gate, &Decisions::default()).unwrap();
         assert!(hint.contains("leaves nothing to check"), "{hint}");
         gate.reasons
             .push("mismatches outside the approved contract".into());
-        assert!(gate_next_hint(&gate, &Decisions::default()).starts_with("fix the target"));
+        assert!(
+            gate_next_hint(&gate, &Decisions::default())
+                .unwrap()
+                .starts_with("fix the target")
+        );
     }
 
     #[test]
@@ -1528,7 +1362,7 @@ mod tests {
             let decisions = action.map_or_else(Decisions::default, waiting);
             let mut gate = sample_gate(false, None);
             gate.reasons = vec![reason.into()];
-            let hint = gate_next_hint(&gate, &decisions);
+            let hint = gate_next_hint(&gate, &decisions).unwrap();
             assert_eq!(hint.contains("ata decide"), decides, "{reason}: {hint}");
             assert_eq!(hint.contains("--again"), !decides, "{reason}: {hint}");
             let entry = StatusEntry {
@@ -1571,20 +1405,13 @@ mod tests {
         );
         assert_eq!(
             status_next_hint(&[entry(UnitStatus::Verified), entry(UnitStatus::NotSupported)]),
-            Some("ata confidence")
+            None
         );
     }
 
     #[test]
     fn human_reports_name_mode_honest_verdict_user_weakenings_and_order_undecided_after_verdict() {
-        use ata_types::{
-            api::ExecutionIsolation,
-            confidence::{
-                ComparisonSummary, ConfidenceComponents, ConfidenceLevel, ConfidenceSummary,
-                CopyScanSummary, IndependenceVerdict, SealedSummary,
-            },
-            decisions::{AcceptedBy, UndecidedProposal},
-        };
+        use ata_types::decisions::{AcceptedBy, UndecidedProposal};
 
         // 1. Clean default Decisions still names `decision mode: ask` in status.
         let clean_entry = StatusEntry {
@@ -1684,62 +1511,7 @@ mod tests {
         assert!(user_pos < verdict_pos, "{status_text}");
         assert!(waiting_pos > verdict_pos, "{status_text}");
 
-        // Confidence: honest verdict (never bare "gate: passed"), undecided after verdict.
-        let conf = ConfidenceResponse {
-            units: vec![ConfidenceSummary {
-                version: ata_types::confidence::CONFIDENCE_VERSION.into(),
-                unit: "calc".into(),
-                level: ConfidenceLevel::Medium,
-                gate_passed: Some(true),
-                outputs_matched: 2,
-                outputs_total: 2,
-                outputs_not_run: 0,
-                ran_independently: IndependenceVerdict::Yes,
-                independence_evidence: Vec::new(),
-                components: Some(ConfidenceComponents {
-                    mode: Some(VerificationMode::Default),
-                    tool: None,
-                    defaults: None,
-                    arms: Vec::new(),
-                    sealed: SealedSummary {
-                        status: "pass".into(),
-                        batch_size: 1,
-                        batches: Vec::new(),
-                        reason: None,
-                    },
-                    execution_isolation: ExecutionIsolation::default(),
-                    copy_scan: CopyScanSummary {
-                        status: "pass".into(),
-                        match_count: 0,
-                        too_small_files: Vec::new(),
-                        reason: None,
-                    },
-                    checkers: Vec::new(),
-                    comparison: ComparisonSummary {
-                        source: ComparisonSource::Contract,
-                        key_order: true,
-                        messages: true,
-                        error_native: true,
-                        has_contract_relaxations: true,
-                        errors_checked_by_kind_only: 0,
-                    },
-                    stale: false,
-                    stale_reasons: Vec::new(),
-                    decisions: Some(decisions.clone()),
-                }),
-            }],
-        };
-        let conf_text = text(|out| write_confidence(out, &conf));
-        assert!(!conf_text.contains("gate: passed\n"), "{conf_text}");
-        assert!(
-            conf_text.contains("1 difference was accepted by the agent's decision (mode auto)."),
-            "{conf_text}"
-        );
-        let conf_verdict = conf_text.find("gate: Passed.").unwrap();
-        let conf_waiting = conf_text.find("p-5 set-contract").unwrap();
-        assert!(conf_waiting > conf_verdict, "{conf_text}");
-
-        // Gate: undecided after verdict.
+        // Gate: honest verdict (never bare "passed"), undecided after verdict.
         let gate_text = text(|out| {
             write_gate(
                 out,

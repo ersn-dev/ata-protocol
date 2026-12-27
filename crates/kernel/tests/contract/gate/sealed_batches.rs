@@ -58,6 +58,7 @@ fn separate_gate(h: &Calc, mode: VerificationMode) -> GateEvent {
     let options = GateOptions {
         env: GateEnvironment::Separate,
         mode,
+        again: false,
         isolation: ExecutionIsolation {
             method: IsolationMethod::Separate,
             original_absent_checked: true,
@@ -153,7 +154,7 @@ fn a_passing_first_phase_asks_once_and_runs_every_input() {
     assert!(report.get("remaining").is_none(), "{report}");
 
     // What a gate revealed is never made again.
-    h.gate();
+    h.gate_again();
     let known = h.asked().pop().unwrap().known_ids;
     assert!(known.is_superset(&ids(&[1, 2, 3, 10, 11, 12])));
 }
@@ -220,7 +221,7 @@ fn revealed_inputs_are_gone_even_when_their_stored_batch_was_not_removed() {
     // As if the gate had stopped right after its event.
     h.store.0.borrow_mut().private = before;
 
-    let again = h.gate();
+    let again = h.gate_again();
     assert!(again.passed, "{:?}", again.reasons);
     assert!(ran_sealed(&h, &again).is_empty());
     assert_eq!(sealed(&h, &again)["batch_size"], 0);
@@ -280,7 +281,7 @@ fn a_batch_cut_off_below_the_minimum_fails_the_gate_and_is_not_stored() {
     assert!(reason.contains("17") && reason.contains("13"), "{reason}");
     assert!(!target_ran(&h, 10) && !target_ran(&h, 11));
 
-    let next = h.gate();
+    let next = h.gate_again();
     assert_eq!(h.asked().len(), 2);
     assert_eq!(sealed(&h, &next)["batch_size"], 0);
     assert!(!target_ran(&h, 10));
@@ -298,7 +299,7 @@ fn one_batch_cut_off_keeps_the_others_of_the_same_check_unstored() {
     assert_eq!(sealed(&h, &gate)["batch_size"], 0);
     assert!(!target_ran(&h, 10));
 
-    h.gate();
+    h.gate_again();
     assert_eq!(h.asked().len(), 4);
     assert!(!target_ran(&h, 10));
 }
@@ -508,6 +509,7 @@ fn an_agent_sees_no_stored_input() {
     assert!(!format!("{failed:?}").contains(&hidden), "{failed:?}");
 
     h.target_out.borrow_mut().insert(id(1), 10);
+    h.bump_target();
     assert!(h.agent_kernel().agent_gate(unit()).unwrap().passed);
     assert_eq!(h.asked().len(), 1);
     assert!(h.agent_sees().contains(&hidden));
@@ -536,7 +538,7 @@ fn a_maker_answer_that_cannot_be_used_is_a_side_failure_and_is_not_stored() {
         }
         assert!(!target_ran(&h, 10));
 
-        let next = h.gate();
+        let next = h.gate_again();
         assert_eq!(h.asked().len(), 3);
         assert_eq!(sealed(&h, &next)["batch_size"], 0);
         assert!(!target_ran(&h, 10));
@@ -585,7 +587,7 @@ fn a_tiny_input_space_that_earlier_gates_used_up_does_not_fail() {
 
         for _ in 0..2 {
             h.answer(rest(Vec::new()));
-            let next = h.gate();
+            let next = h.gate_again();
             assert!(next.passed, "{:?}", next.reasons);
             assert_eq!(next.revealed_digest, None);
             let report = sealed(&h, &next);
@@ -607,6 +609,7 @@ fn a_tiny_input_space_that_earlier_gates_used_up_does_not_fail() {
 
         // The revealed input still counts.
         h.target_out.borrow_mut().insert(id(10), -1);
+        h.bump_target();
         assert!(!h.gate().passed);
     }
 }
@@ -625,6 +628,6 @@ fn a_new_requirement_is_neither_made_nor_run_as_sealed() {
     let gate = h.gate();
     assert!(gate.passed, "{:?}", gate.reasons);
     assert_eq!(ran_sealed(&h, &gate), ids(&[11]));
-    h.gate();
+    h.gate_again();
     assert!(h.asked().pop().unwrap().known_ids.contains(&id(10)));
 }

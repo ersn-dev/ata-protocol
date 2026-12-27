@@ -1,8 +1,9 @@
 //! End-to-end tests of the real `ata-mcp` binary.
 //!
 //! Exercises the MCP protocol over stdio with an installed draft tool: protocol negotiation and
-//! framing, delivery-log behavior, project enrollment and traversal checks, confidence, and the
-//! record/gate flow with human handoffs. Tests that need the user channel re-run this binary.
+//! framing, delivery-log behavior, project enrollment and traversal checks, gate summary and
+//! independence, and the record/gate flow with human handoffs. Tests that need the user channel
+//! re-run this binary.
 
 use std::env;
 use std::fs;
@@ -205,7 +206,6 @@ fn migrates_through_proposal_but_never_approves_it() {
         [
             "ata_add_inputs",
             "ata_compare",
-            "ata_confidence",
             "ata_context",
             "ata_discover",
             "ata_files",
@@ -722,7 +722,7 @@ fn an_agent_adds_inputs_repeatedly_without_any_user_step() {
 }
 
 #[test]
-fn ata_confidence_matches_kernel_summary_and_hides_hidden_details() {
+fn ata_gate_matches_response_shape_and_hides_hidden_details() {
     let project = fake_project(
         "\
 # Long original source so copy scan is applicable.
@@ -801,14 +801,34 @@ def inc(n):
     rt.gate_with_env("inc".into(), ata_types::api::GateEnvironment::Local)
         .unwrap();
 
-    let kernel_conf = ata_runtime::response::confidence(
-        &rt.api()
-            .confidence(ata_types::confidence::ConfidenceRequest {
-                unit: Some("inc".into()),
-            })
-            .unwrap(),
+    let gate_summary = rt
+        .gate_summary(ata_types::independence::GateSummaryRequest {
+            unit: Some("inc".into()),
+        })
+        .unwrap();
+    let summary_json = ata_types::json::serde_json::to_value(&gate_summary.units[0]).unwrap();
+    let arms = summary_json["components"]["arms"].as_array().unwrap();
+    let hidden = arms.iter().find(|a| a["kind"] == "hidden").unwrap();
+    assert_eq!(hidden["matched"], 1);
+    assert_eq!(hidden["total"], 1);
+    let summary_rendered = ata_types::json::canonical_json(&summary_json).unwrap();
+    assert!(
+        !summary_rendered.contains("scenario_id"),
+        "{summary_rendered}"
+    );
+    assert!(
+        !summary_rendered.contains("\"points\""),
+        "{summary_rendered}"
     );
 
+    let runtime_config = ata_runtime::RuntimeConfig {
+        tool_roots: vec![config.path().to_path_buf()],
+        allow_direct: false,
+        key_dir: None,
+        authority_dir: Some(authority.path().to_path_buf()),
+        separate: false,
+        check_budget: std::time::Duration::ZERO,
+    };
     let mut client = Client::spawn(
         Command::new(mcp_bin())
             .arg("--project")
@@ -819,15 +839,32 @@ def inc(n):
     );
     client.initialize("2025-06-18", "2025-06-18");
 
-    let mcp_conf = client.tool("ata_confidence", json!({"unit": "inc"}), false);
-    assert_eq!(mcp_conf, kernel_conf);
-    let arms = mcp_conf["units"][0]["components"]["arms"]
-        .as_array()
-        .unwrap();
-    let hidden = arms.iter().find(|a| a["kind"] == "hidden").unwrap();
-    assert_eq!(hidden["matched"], 1);
-    assert_eq!(hidden["total"], 1);
-    let rendered = ata_types::json::canonical_json(&mcp_conf).unwrap();
+    let mcp_gate = client.tool("ata_gate", json!({"unit": "inc"}), false);
+    assert_eq!(mcp_gate["passed"], true, "{mcp_gate}");
+    assert_eq!(mcp_gate["cached"], true, "{mcp_gate}");
+    assert_eq!(mcp_gate["runs"], 1, "{mcp_gate}");
+    assert_eq!(mcp_gate["independence"]["verdict"], "yes", "{mcp_gate}");
+    assert_eq!(mcp_gate["sealed"]["status"], "pass", "{mcp_gate}");
+    assert!(
+        mcp_gate["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Hidden results are not counted here."),
+        "{mcp_gate}"
+    );
+
+    let mut agent_rt =
+        ata_runtime::open_agent(project.path().to_path_buf(), runtime_config).unwrap();
+    let expected_gate = ata_runtime::response::agent_gate(
+        &ata_types::api::AgentKernelApi::agent_gate(
+            &mut agent_rt,
+            ata_types::api::UnitRequest { unit: "inc".into() },
+        )
+        .unwrap(),
+    );
+    assert_eq!(mcp_gate, expected_gate);
+
+    let rendered = ata_types::json::canonical_json(&mcp_gate).unwrap();
     assert!(!rendered.contains("scenario_id"), "{rendered}");
     assert!(!rendered.contains("\"points\""), "{rendered}");
 }
@@ -914,9 +951,7 @@ def inc(x):
 
     let gate = client.tool("ata_gate", json!({"unit": "inc"}), false);
     assert_eq!(gate["passed"], true, "{gate}");
-
-    let conf = client.tool("ata_confidence", json!({"unit": "inc"}), false);
-    assert_eq!(conf["units"][0]["ran_independently"], "yes");
+    assert_eq!(gate["independence"]["verdict"], "yes", "{gate}");
 
     // 3. Hidden arm failure returns safe generic reason with zero hidden details.
     let mut user_rt = ata_runtime::open(
