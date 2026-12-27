@@ -349,7 +349,7 @@ fn a_removed_input_stays_listed_even_when_it_is_added_again() {
 #[test]
 fn skip_publishes_a_changed_original_in_one_call_and_says_what_it_replaced() {
     let h = Calc::new(&[1, 2, 3]);
-    h.seal(vec![sealed_entry(9, 90, BaselineKind::Reproduced)]);
+    h.queue(vec![sealed_entry(9, 90, BaselineKind::Reproduced)]);
     h.returns(9, 90);
     assert!(h.gate().passed, "reveals input 9");
     set_mode(&h, DecisionMode::Skip);
@@ -1815,14 +1815,14 @@ fn a_proposal_for_an_undiscovered_unit_can_still_be_reviewed_and_rejected() {
 
 #[test]
 fn policy_review_flags_all_sealed_and_copy_scan_weakenings() {
-    // 1. Dropping sealed.batch_size: 5 to None (best-effort default, 0 required) is weakened.
+    // 1. Dropping sealed.batch_size: 5, and with it the requirement, is weakened.
     let h = Calc::new(&[1, 2]);
     h.policy(1, json!({"sealed": {"batch_size": 5}}));
     let drop_sealed = propose_policy(&h, 2, json!({})).proposal.id;
     let review = h.review(&drop_sealed).review.join("\n");
     assert!(review.contains("weakened:"), "{review}");
 
-    // 2. Reducing default sealed (up to 10) to batch_size: 1 is weakened.
+    // 2. Reducing the default minimum to batch_size: 1 is weakened.
     let h = Calc::new(&[1, 2]);
     let reduce_sealed = propose_policy(&h, 1, json!({"sealed": {"batch_size": 1}}))
         .proposal

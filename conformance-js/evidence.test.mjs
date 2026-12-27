@@ -137,6 +137,7 @@ test('api exchanges carry comparisons and decisions to validate', () => {
 });
 
 const sealedStatuses = ['pass', 'fail', 'not-run', 'unavailable'];
+const madeFrom = ['start', 'added'];
 const isolationMethods = ['temp-dir', 'separate', 'none'];
 const copyScanStatuses = ['pass', 'fail', 'not-run', 'not-applicable'];
 const copyMatchKinds = ['contiguous', 'windows'];
@@ -156,12 +157,23 @@ function validateIndependence(ind) {
     requireThat(isDigest(ind.hidden.commitment_digest), 'invalid hidden commitment_digest');
     requireThat(['used', 'not-run'].includes(ind.hidden.status), 'invalid hidden status');
   }
-  fields(ind.sealed, ['status', 'batch_size', 'remaining'],
-    ['status', 'reason', 'batch_size', 'remaining', 'revealed_digest'],
+  fields(ind.sealed, ['status', 'batch_size'],
+    ['status', 'reason', 'batch_size', 'batches', 'revealed_digest'],
     extensionName);
   requireThat(sealedStatuses.includes(ind.sealed.status), 'invalid sealed status');
   requireThat(Number.isSafeInteger(ind.sealed.batch_size) && ind.sealed.batch_size >= 0, 'invalid sealed batch_size');
-  requireThat(Number.isSafeInteger(ind.sealed.remaining) && ind.sealed.remaining >= 0, 'invalid sealed remaining');
+  if (own(ind.sealed, 'batches')) {
+    requireThat(Array.isArray(ind.sealed.batches) && ind.sealed.batches.length > 0, 'invalid sealed batches');
+    for (const batch of ind.sealed.batches) {
+      const members = ['made_from', 'count', 'failed', 'changing', 'exhausted'];
+      fields(batch, members, members, extensionName);
+      requireThat(madeFrom.includes(batch.made_from), 'invalid sealed batch made_from');
+      for (const name of ['count', 'failed', 'changing']) {
+        requireThat(Number.isSafeInteger(batch[name]) && batch[name] >= 0, `invalid sealed batch ${name}`);
+      }
+      requireThat(isBoolean(batch.exhausted), 'sealed batch exhausted must be boolean');
+    }
+  }
   if (own(ind.sealed, 'reason')) {
     requireThat(isString(ind.sealed.reason) && ind.sealed.reason.length > 0, 'invalid sealed reason');
   }
@@ -200,6 +212,7 @@ function validateIndependence(ind) {
 
 const asPlain = (value) => plain(parse(JSON.stringify(value)));
 const baseIsolation = { method: 'temp-dir', original_absent_checked: false };
+const startBatch = { made_from: 'start', count: 30, failed: 2, changing: 1, exhausted: false };
 
 test('evidence: sealed arm kind validates and unknown arm kind fails', () => {
   const sealedArm = {
@@ -224,20 +237,39 @@ test('evidence: sealed arm kind validates and unknown arm kind fails', () => {
 test('evidence: independence.sealed valid shapes', () => {
   const digest = 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
   validateIndependence(asPlain({
-    sealed: { status: 'pass', batch_size: 10, remaining: 40, revealed_digest: digest },
+    sealed: { status: 'pass', batch_size: 30, batches: [startBatch], revealed_digest: digest },
     execution_isolation: baseIsolation,
   }));
   validateIndependence(asPlain({
     hidden: { commitment_digest: digest, status: 'used' },
-    sealed: { status: 'fail', reason: 'sealed mismatch', batch_size: 10, remaining: 30, revealed_digest: digest, 'x-tag': 1 },
+    sealed: {
+      status: 'fail',
+      reason: 'sealed mismatch',
+      batch_size: 42,
+      batches: [
+        startBatch,
+        { made_from: 'added', count: 12, failed: 0, changing: 0, exhausted: true, 'x-tag': 1 },
+      ],
+      revealed_digest: digest,
+      'x-tag': 1,
+    },
     execution_isolation: { method: 'separate', original_absent_checked: true, 'x-env': 'ci' },
   }));
   validateIndependence(asPlain({
-    sealed: { status: 'not-run', reason: 'phase 1 failed', batch_size: 0, remaining: 50 },
+    sealed: { status: 'not-run', reason: 'phase 1 failed', batch_size: 0 },
     execution_isolation: { method: 'none', original_absent_checked: false },
   }));
   validateIndependence(asPlain({
-    sealed: { status: 'unavailable', reason: 'no sealed scenarios remaining', batch_size: 0, remaining: 0 },
+    sealed: { status: 'unavailable', reason: 'nothing can be varied', batch_size: 0 },
+    execution_isolation: baseIsolation,
+  }));
+  validateIndependence(asPlain({
+    sealed: {
+      status: 'unavailable',
+      reason: 'too few inputs: the original failed on 290 and changed on 5',
+      batch_size: 0,
+      batches: [{ made_from: 'start', count: 0, failed: 290, changing: 5, exhausted: false }],
+    },
     execution_isolation: baseIsolation,
   }));
 });
@@ -249,25 +281,48 @@ test('evidence: independence.sealed rejects legacy and invalid shapes', () => {
     execution_isolation: baseIsolation,
   })), TypeError);
   assert.throws(() => validateIndependence(asPlain({
-    sealed: { status: 'used', batch_size: 10, remaining: 0 },
+    sealed: { status: 'used', batch_size: 10 },
     execution_isolation: baseIsolation,
   })), TypeError);
   assert.throws(() => validateIndependence(asPlain({
-    sealed: { status: 'pass', batch_size: -1, remaining: 0 },
+    sealed: { status: 'pass', batch_size: -1 },
     execution_isolation: baseIsolation,
   })), TypeError);
   assert.throws(() => validateIndependence(asPlain({
-    sealed: { status: 'pass', batch_size: 10, remaining: 0, revealed_digest: 'bad' },
+    sealed: { status: 'pass', batch_size: 10, revealed_digest: 'bad' },
     execution_isolation: baseIsolation,
   })), TypeError);
   assert.throws(() => validateIndependence(asPlain({
-    sealed: { status: 'unavailable', reason: '', batch_size: 0, remaining: 0 },
+    sealed: { status: 'unavailable', reason: '', batch_size: 0 },
+    execution_isolation: baseIsolation,
+  })), TypeError);
+  assert.throws(() => validateIndependence(asPlain({
+    sealed: { status: 'pass', batch_size: 10, remaining: 0 },
     execution_isolation: baseIsolation,
   })), TypeError);
 });
 
+test('evidence: independence.sealed.batches rejects invalid shapes', () => {
+  const { count: _, ...withoutCount } = startBatch;
+  for (const batches of [
+    [],
+    [withoutCount],
+    [{ ...startBatch, made_from: 'recorded' }],
+    [{ ...startBatch, count: -1 }],
+    [startBatch, { ...startBatch, failed: -1 }],
+    [{ ...startBatch, changing: 1.5 }],
+    [{ ...startBatch, exhausted: 0 }],
+    [{ ...startBatch, seed: 7 }],
+  ]) {
+    assert.throws(() => validateIndependence(asPlain({
+      sealed: { status: 'pass', batch_size: 30, batches },
+      execution_isolation: baseIsolation,
+    })), TypeError);
+  }
+});
+
 test('evidence: independence.execution_isolation rejects legacy boolean and invalid shapes', () => {
-  const sealed = { status: 'pass', batch_size: 0, remaining: 0 };
+  const sealed = { status: 'not-run', batch_size: 0 };
   assert.throws(() => validateIndependence(asPlain({ sealed, execution_isolation: false })), TypeError);
   assert.throws(() => validateIndependence(asPlain({ sealed, execution_isolation: true })), TypeError);
   assert.throws(() => validateIndependence(asPlain({
@@ -290,7 +345,7 @@ test('evidence: independence.execution_isolation rejects legacy boolean and inva
 
 test('evidence: independence.copy_scan valid shapes', () => {
   const digest = 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-  const sealed = { status: 'pass', batch_size: 0, remaining: 0 };
+  const sealed = { status: 'not-run', batch_size: 0 };
   validateIndependence(asPlain({
     sealed,
     execution_isolation: baseIsolation,
@@ -323,7 +378,7 @@ test('evidence: independence.copy_scan valid shapes', () => {
 });
 
 test('evidence: independence.copy_scan rejects invalid shapes', () => {
-  const sealed = { status: 'pass', batch_size: 0, remaining: 0 };
+  const sealed = { status: 'not-run', batch_size: 0 };
   assert.throws(() => validateIndependence(asPlain({
     sealed,
     execution_isolation: baseIsolation,

@@ -2,39 +2,39 @@
 //! sealed arms, configured checkers, and the gate event.
 
 mod attempt;
+mod hidden;
 mod replay;
 mod sealed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::{CopyScanReport, CopyScanStatus, GateEnvironment, GateOptions};
-use ata_types::baseline::BaselineSet;
 use ata_types::compare::{CompareRequest, ComparisonInForce};
 use ata_types::json::{canonical_json, digest, serde_json::json};
 use ata_types::policy::{
     CheckPolicy, CheckScenarios, CheckersSource, DefaultsSource, VerificationMode,
 };
-use ata_types::scenario::{Scenario, is_name};
-use ata_types::sealed::{RevealedBatch, SealedEntry};
+use ata_types::scenario::is_name;
+use ata_types::sealed::SealedEntry;
 use ata_types::sides::{
     CheckerRequest, ComponentIdentity, DiscoveredUnit, EvidenceItem, EvidenceStatus,
 };
 
 use crate::context::{Baseline, Context};
 use crate::plan::{
-    combined_plan, combined_scenarios, sealed_entries_plan, stamp_baseline_kinds,
-    validate_contract_for_unit,
+    combined_plan, combined_scenarios, stamp_baseline_kinds, validate_contract_for_unit,
 };
 use crate::{EVIDENCE_SCHEMA, Kernel, side_failure};
 
 use attempt::build_arm_plans;
 pub(crate) use attempt::{Attempt, FinishedAttempt};
+pub(crate) use hidden::persisted_partition;
+use hidden::{distinct_ids, eligible_ids, hidden_partition};
 use replay::{filter_replay_records, is_digest};
 pub(crate) use replay::{
     original_observations, record_text, record_texts, validate_replay_records,
 };
-pub(crate) use sealed::persisted_partition;
-use sealed::{distinct_ids, eligible_ids, hidden_partition};
+pub(crate) use sealed::{ALL_TRIED, Sealed, sealed_minimum, weakens_sealed};
 
 impl Kernel {
     pub(super) fn gate_checks(
@@ -124,20 +124,7 @@ impl Kernel {
             Ok(None) if contract.digest().is_some() && !contract.scenarios.is_empty() => None,
             Ok(None) => return attempt.reason("no trusted baseline for this unit"),
         };
-        let mut sealed_pool = None;
-        if let Some(baseline) = &baseline {
-            attempt.event.baseline_digest = Some(baseline.digest.clone());
-            match ctx.sealed_pool(baseline) {
-                Ok(pool) => {
-                    attempt.sealed_remaining = pool.unspent.len() as u64;
-                    sealed_pool = Some(pool);
-                }
-                Err(err) => {
-                    attempt.checks.bindings = "fail";
-                    return attempt.reason(err.to_string());
-                }
-            }
-        }
+        attempt.event.baseline_digest = baseline.as_ref().map(|b| b.digest.clone());
         let revealed: &[SealedEntry] = baseline.as_ref().map_or(&[], |b| &b.revealed);
         let effective_baseline = baseline.as_ref().map(Baseline::effective);
         if let Err(err) = validate_contract_for_unit(&contract, effective_baseline.as_ref()) {
@@ -406,17 +393,14 @@ impl Kernel {
                 attempt.reason_split("target.run failed", err);
             }
         }
-        attempt.errors_checked_by_kind_only = crate::count_errors_checked_by_kind_only(
-            &visible_report,
-            effective_baseline.as_ref(),
-            contract.compare,
-        ) + hidden_report.as_ref().map_or(0, |hidden| {
-            crate::count_errors_checked_by_kind_only(
-                hidden,
-                effective_baseline.as_ref(),
-                contract.compare,
-            )
-        });
+        attempt.errors_checked_by_kind_only = [Some(&visible_report), hidden_report.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|report| {
+                let recorded = effective_baseline.iter().flat_map(|set| &set.observations);
+                crate::count_errors_checked_by_kind_only(report, recorded, contract.compare)
+            })
+            .sum();
 
         if let Some(hidden_report) = hidden_report {
             attempt.hidden_status = if reached { "used" } else { "not-run" };
@@ -508,181 +492,16 @@ impl Kernel {
             return;
         }
 
-        // Phase 2: draw and execute unspent sealed scenarios (only when Phase 1 passed and B0 exists).
-        if let (Some(baseline), Some(pool)) = (&baseline, &mut sealed_pool) {
-            let tool_sealed = tool_policy.as_ref().and_then(|p| p.sealed);
-            let base_size = policy
-                .sealed
-                .map(|s| s.batch_size)
-                .or_else(|| tool_sealed.and_then(|s| s.batch_size))
-                .unwrap_or(10);
-            let draw_count: usize = match options.mode {
-                VerificationMode::Default => match policy.sealed {
-                    Some(s) if s.batch_size == 0 => {
-                        attempt.sealed_status = "not-run";
-                        attempt.sealed_batch_size = 0;
-                        attempt.sealed_remaining = pool.unspent.len() as u64;
-                        0
-                    }
-                    Some(s) => {
-                        if (pool.unspent.len() as u64) < s.batch_size {
-                            attempt.sealed_status = "unavailable";
-                            attempt.sealed_reason =
-                                Some("insufficient unspent sealed scenarios".into());
-                            attempt.sealed_batch_size = 0;
-                            attempt.sealed_remaining = pool.unspent.len() as u64;
-                            attempt.reason("insufficient unspent sealed scenarios");
-                            return;
-                        }
-                        s.batch_size as usize
-                    }
-                    None if tool_sealed.and_then(|s| s.batch_size) == Some(0) => {
-                        attempt.sealed_status = "not-run";
-                        attempt.sealed_batch_size = 0;
-                        attempt.sealed_remaining = pool.unspent.len() as u64;
-                        0
-                    }
-                    None => {
-                        if pool.unspent.is_empty() {
-                            attempt.sealed_status = "unavailable";
-                            attempt.sealed_reason = Some("no unspent sealed scenarios".into());
-                            attempt.sealed_batch_size = 0;
-                            attempt.sealed_remaining = 0;
-                            0
-                        } else {
-                            pool.unspent.len().min(base_size as usize)
-                        }
-                    }
-                },
-                VerificationMode::Strict => {
-                    let strict_target = tool_sealed
-                        .and_then(|s| s.strict_batch_size)
-                        .unwrap_or_else(|| base_size.saturating_mul(2).max(20));
-                    let effective_target = policy
-                        .sealed
-                        .map_or(strict_target, |s| strict_target.max(s.batch_size));
-                    if let Some(s) = policy.sealed
-                        && s.batch_size > 0
-                        && (pool.unspent.len() as u64) < s.batch_size
-                    {
-                        attempt.sealed_status = "unavailable";
-                        attempt.sealed_reason =
-                            Some("insufficient unspent sealed scenarios".into());
-                        attempt.sealed_batch_size = 0;
-                        attempt.sealed_remaining = pool.unspent.len() as u64;
-                        attempt.reason("insufficient unspent sealed scenarios");
-                        return;
-                    }
-                    if effective_target == 0 {
-                        attempt.sealed_status = "not-run";
-                        attempt.sealed_batch_size = 0;
-                        attempt.sealed_remaining = pool.unspent.len() as u64;
-                        0
-                    } else if pool.unspent.is_empty() {
-                        attempt.sealed_status = "unavailable";
-                        attempt.sealed_reason = Some("no unspent sealed scenarios".into());
-                        attempt.sealed_batch_size = 0;
-                        attempt.sealed_remaining = 0;
-                        0
-                    } else {
-                        pool.unspent.len().min(effective_target as usize)
-                    }
-                }
-            };
-
-            if draw_count > 0 {
-                let drawn: Vec<SealedEntry> = pool.unspent.drain(..draw_count).collect();
-                let drawn_ids: BTreeSet<String> = drawn
-                    .iter()
-                    .map(|entry| entry.scenario.scenario_id.clone())
-                    .collect();
-                for id in &drawn_ids {
-                    pool.spent_ids.insert(id.clone());
-                }
-                let drawn_scenarios: Vec<Scenario> =
-                    drawn.iter().map(|entry| entry.scenario.clone()).collect();
-                let sealed_plan = sealed_entries_plan(&drawn);
-                let run_result =
-                    self.target
-                        .run(unit.to_owned(), revision.clone(), drawn_scenarios);
-                let (run_err, reply) = match run_result {
-                    Ok(mut reply) => {
-                        match reply
-                            .observations
-                            .iter_mut()
-                            .try_for_each(|record| record.take_received_canonical().map(drop))
-                        {
-                            Ok(()) => (None, Some(reply)),
-                            Err(err) => {
-                                (Some(format!("invalid target replay record: {err}")), None)
-                            }
-                        }
-                    }
-                    Err(err) => (Some(format!("target.run: {}", err.message)), None),
-                };
-                let mut sealed_report =
-                    self.compare_arm(sealed_plan, &contract, reply, "sealed", |rule| {
-                        rule.scenario
-                            .as_ref()
-                            .is_some_and(|id| !drawn_ids.contains(id))
-                    });
-                stamp_baseline_kinds(&mut sealed_report, &drawn);
-                let drawn_baseline = BaselineSet {
-                    unit: unit.to_owned(),
-                    source: Some(discovered.source.clone()),
-                    revision: original_revision.clone().unwrap_or_default(),
-                    required_commands: baseline.set.required_commands.clone(),
-                    scenarios: drawn.iter().map(|e| e.scenario.clone()).collect(),
-                    observations: drawn
-                        .iter()
-                        .flat_map(|e| e.observations.iter().cloned())
-                        .collect(),
-                };
-                attempt.errors_checked_by_kind_only += crate::count_errors_checked_by_kind_only(
-                    &sealed_report,
-                    Some(&drawn_baseline),
-                    contract.compare,
-                );
-                let batch = RevealedBatch {
-                    unit: unit.to_owned(),
-                    baseline_digest: baseline.digest.clone(),
-                    entries: drawn,
-                };
-                let batch_text = batch.to_canonical();
-                let batch_digest = digest(&batch_text);
-                if let Err(err) = ctx.put_sealed_pool(baseline, pool) {
-                    attempt.sealed_status = "fail";
-                    attempt.sealed_reason = Some(err.to_string());
-                    attempt.reason(err.to_string());
-                    return;
-                }
-                attempt.revealed_batch = Some((batch_digest.clone(), batch_text));
-                attempt.event.revealed_digest = Some(batch_digest.clone());
-                attempt.sealed_batch_size = draw_count as u64;
-                attempt.sealed_remaining = pool.unspent.len() as u64;
-                attempt.sealed_revealed_digest = Some(batch_digest);
-
-                if let Some(err) = run_err {
-                    attempt.sealed_status = "fail";
-                    attempt.sealed_reason = Some(err.clone());
-                    attempt.reason(format!("sealed arm failed: {err}"));
-                } else if !sealed_report.complete() {
-                    attempt.sealed_status = "fail";
-                    attempt.sealed_reason = Some("sealed observations are incomplete".into());
-                    attempt.checks.completeness = "fail";
-                    attempt.reason("sealed observations are incomplete");
-                } else if !sealed_report.no_mismatch() {
-                    attempt.sealed_status = "fail";
-                    attempt.sealed_reason = Some("sealed arm failed comparison".into());
-                    attempt.checks.comparison = "fail";
-                    attempt.reason("sealed arm failed comparison");
-                } else {
-                    attempt.sealed_status = "pass";
-                }
-                attempt.sealed_report = Some(sealed_report);
-            }
-        }
-
+        self.sealed_phase(
+            ctx,
+            attempt,
+            discovered,
+            baseline.as_ref(),
+            &contract,
+            &policy,
+            options.env,
+            revision,
+        );
         if !attempt.reasons().is_empty() {
             return;
         }

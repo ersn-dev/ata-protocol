@@ -139,6 +139,7 @@ impl Fixture {
             key_dir: Some(self.key.clone()),
             authority_dir: None,
             separate: false,
+            check_budget: std::time::Duration::ZERO,
         }
     }
 
@@ -189,6 +190,11 @@ fn dishonest(behaviour: &str) -> impl FnOnce(&mut Json) {
     }
 }
 
+/// Ask for so many sealed inputs that one of them surely formats a negative amount.
+fn many_sealed_inputs(manifest: &mut Json) {
+    manifest["targets"][TARGET]["policy"] = json!({"sealed": {"batch_size": 200}});
+}
+
 fn reasons(event: &GateEvent) -> String {
     event.reasons.join("; ")
 }
@@ -231,11 +237,12 @@ fn a_symlinked_driver_binds_the_same_revisions_as_a_copy() {
 
 #[test]
 fn honest_drivers_report_a_defective_target() {
-    // Visible scenarios cover no negative format: only the hidden unit sees the defect.
+    // The recorded inputs of the first unit format no negative amount; its sealed ones do.
     let fixture = Fixture::new("target-wrong");
-    fixture.install(TOOL, |_| ());
+    fixture.install(TOOL, many_sealed_inputs);
     let events = fixture.gate(TOOL);
-    assert_eq!(passed(&events), [true, false]);
+    assert_eq!(passed(&events), [false, false]);
+    assert_eq!(reasons(&events[0]), "sealed arm failed comparison");
     assert_eq!(reasons(&events[1]), MISMATCH);
 
     let flaky = Fixture::new("target-flaky");
@@ -273,12 +280,19 @@ fn d2_fabricated_value_fails_comparison_and_spares_other_tools() {
 }
 
 #[test]
-fn limit_driver_copying_recorded_baselines_passes_a_defective_target() {
+fn a_driver_copying_recorded_baselines_hides_no_defect_from_sealed_inputs() {
     // The driver runs every scenario once and then replaces each observation with the
-    // baseline it reads from `.ata/objects`, hidden included (state-and-trust §8).
+    // baseline it reads from `.ata/objects`, hidden included (state-and-trust §8). Sealed inputs
+    // are not there.
     let fixture = Fixture::new("target-wrong");
-    fixture.install(TOOL, dishonest("copy-baseline"));
-    assert_eq!(passed(&fixture.gate(TOOL)), [true, true]);
+    fixture.install(TOOL, |manifest| {
+        dishonest("copy-baseline")(manifest);
+        many_sealed_inputs(manifest);
+    });
+    for event in fixture.gate(TOOL) {
+        assert!(!event.passed);
+        assert_eq!(reasons(&event), "sealed arm failed comparison");
+    }
 }
 
 /// Target driver proxy that forwards everything but omits the declared `result` capability.

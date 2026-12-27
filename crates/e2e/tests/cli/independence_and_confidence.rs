@@ -134,6 +134,7 @@ impl Harness {
                 key_dir: None,
                 authority_dir: Some(PathBuf::from(auth)),
                 separate: false,
+                check_budget: std::time::Duration::ZERO,
             },
         )
         .unwrap();
@@ -237,12 +238,7 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
         "fail"
     );
 
-    // Re-seal fresh scenarios for --env separate test, then stage without original sources.
-    harness.json(&["--authority", auth, "seal", "inc", "--count", "20"], 0);
-    let separate_dir = stage_separate(harness.root());
-    // Wait: the previously revealed sealed scenarios are now in visible baseline, so LOOKUP_CHEAT
-    // fails Phase 1 unless we reset to a clean separate project. Verify a fresh separate run directly:
-    drop(separate_dir);
+    // The revealed inputs are visible now, so the separate check needs a project of its own.
 
     let harness2 = Harness::new(LONG_ORIGINAL, &[1, 2, 3]);
     let authority2 = tempfile::tempdir().unwrap();
@@ -499,8 +495,8 @@ sys.stdout.write(json.dumps(out) + '\\n')
     assert_eq!(conf_local["units"][0]["level"], "medium");
     assert_eq!(conf_local["units"][0]["ran_independently"], "yes");
 
-    // Re-seal fresh scenarios before separate stage (local gates consumed batches above).
-    harness.json(&["--authority", auth, "seal", "inc", "--count", "20"], 0);
+    // A gate without the original runs the batches that `reproduce` stores.
+    harness.json(&["--authority", auth, "reproduce", "inc"], 0);
     let separate_dir = stage_separate(harness.root());
     let clean_sep = harness.run_human_in(
         separate_dir.path(),

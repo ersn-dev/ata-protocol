@@ -120,6 +120,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
                 key_dir: Some(fixture.key.clone()),
                 authority_dir: None,
                 separate: false,
+                check_budget: std::time::Duration::ZERO,
             },
         ) else {
             panic!("a later tool overrode the first named manifest");
@@ -136,6 +137,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
                 key_dir: Some(fixture.key.clone()),
                 authority_dir: None,
                 separate: false,
+                check_budget: std::time::Duration::ZERO,
             },
         )
         .is_err()
@@ -150,6 +152,7 @@ fn installed_tool_search_preserves_root_and_named_directory_order() {
                 key_dir: Some(fixture.key.clone()),
                 authority_dir: None,
                 separate: false,
+                check_budget: std::time::Duration::ZERO,
             },
         )
         .is_ok()
@@ -393,7 +396,7 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
         gate.event.policy_digest.as_deref(),
         Some(policy_digest.as_str())
     );
-    assert_eq!(gate.event.counts["match"], 5);
+    assert_eq!(gate.event.counts["match"], 5 + 30);
 
     let status = runtime
         .api()
@@ -445,13 +448,15 @@ fn hidden_and_configured_checker_pass_with_disk_level_secrecy() {
     let public_report = parse_strict(&public_report_text).unwrap();
     assert_eq!(public_report["independence"]["hidden"]["status"], "used");
     let arms = public_report["arms"].as_array().unwrap();
-    assert_eq!(arms.len(), 2);
+    assert_eq!(arms.len(), 3);
     assert_eq!(arms[0]["kind"], "visible");
     assert_eq!(arms[0]["counts"]["match"], 3);
     assert_eq!(arms[0]["points"].as_array().unwrap().len(), 3);
     assert_eq!(arms[1]["kind"], "hidden");
     assert_eq!(arms[1]["counts"]["match"], 2);
     assert_eq!(arms[1]["points"], json!([]));
+    assert_eq!(arms[2]["kind"], "sealed");
+    assert_eq!(arms[2]["counts"]["match"], 30);
     let items = public_report["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["check"], "target-check");

@@ -22,7 +22,8 @@ use ata_types::{
 };
 
 use crate::{
-    AUTHORITY_ENV, AgentRuntime, InitOptions, Runtime, RuntimeConfig, ToolSource, side_error,
+    AUTHORITY_ENV, AgentRuntime, CheckBudget, InitOptions, InputMaker, MakeLimits, Runtime,
+    RuntimeConfig, ToolSource, side_error,
     snapshot::{MaterializedTool, materialize_active_snapshot},
     tool_session, workspace,
 };
@@ -130,7 +131,8 @@ impl Runtime {
         } else {
             None
         };
-        let mut kernel = kernel_for_tool(store, &root, &resolved, &tool_handle);
+        let check_budget = CheckBudget::new(config.check_budget);
+        let mut kernel = kernel_for_tool(store, &root, &resolved, &tool_handle, &check_budget);
         let session = kernel
             .init(InitRequest {
                 tool: tool_name,
@@ -146,7 +148,7 @@ impl Runtime {
             drop(kernel);
             let store = store_for(root.clone(), &config);
             let (tool, materialized) = load_snapshotted_tool(&store, &session)?;
-            let kernel = kernel_for_tool(store, &root, &resolved, &tool);
+            let kernel = kernel_for_tool(store, &root, &resolved, &tool, &check_budget);
             (kernel, tool, Some(materialized))
         } else {
             (kernel, tool_handle, None)
@@ -159,6 +161,7 @@ impl Runtime {
             workspace: resolved,
             config,
             agent_channel: false,
+            check_budget,
             _materialized: materialized,
         })
     }
@@ -249,10 +252,11 @@ pub fn open(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError
     } else {
         (load_live_tool(&root, &session, &config)?, None)
     };
+    let check_budget = CheckBudget::new(config.check_budget);
     let kernel = if separate {
         kernel_for_separate_tool(store, &root, &workspace, &tool)
     } else {
-        kernel_for_tool(store, &root, &workspace, &tool)
+        kernel_for_tool(store, &root, &workspace, &tool, &check_budget)
     };
     Ok(Runtime {
         kernel,
@@ -262,6 +266,7 @@ pub fn open(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError
         workspace,
         config,
         agent_channel: false,
+        check_budget,
         _materialized: materialized,
     })
 }
@@ -373,11 +378,27 @@ pub(crate) fn resolve_manifest_path(
     Ok((canonical, rel))
 }
 
-pub(crate) fn kernel_for_tool(
+/// Makes sealed inputs on the original in the real project, never in a staged copy.
+pub(crate) fn input_maker(
+    root: &Path,
+    workspace: &Path,
+    tool: &Tool,
+    budget: &CheckBudget,
+) -> Box<InputMaker> {
+    let original = tool.original(tool_session(root, workspace, tool.target_name()));
+    Box::new(InputMaker::new(
+        Box::new(original),
+        budget.clone(),
+        MakeLimits::default(),
+    ))
+}
+
+fn kernel_for_tool(
     store: FsStore,
     root: &Path,
     workspace: &Path,
     tool: &Tool,
+    budget: &CheckBudget,
 ) -> Kernel {
     let session = || tool_session(root, workspace, tool.target_name());
     let original_side = tool.original(session());
@@ -389,6 +410,7 @@ pub(crate) fn kernel_for_tool(
         Box::new(store),
         Box::new(|| jiff::Timestamp::now().to_string()),
     )
+    .with_sealed_inputs(input_maker(root, workspace, tool, budget))
 }
 
 fn kernel_for_separate_tool(store: FsStore, root: &Path, workspace: &Path, tool: &Tool) -> Kernel {

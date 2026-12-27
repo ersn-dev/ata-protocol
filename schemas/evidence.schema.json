@@ -75,6 +75,40 @@
       "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
       "additionalProperties": false
     },
+    "sealedBatch": {
+      "type": "object",
+      "required": ["made_from", "count", "failed", "changing", "exhausted"],
+      "properties": {
+        "made_from": {
+          "description": "The inputs that were varied: those the unit started with, or those added later.",
+          "enum": ["start", "added"]
+        },
+        "count": {
+          "description": "How many inputs of the batch ran.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "failed": {
+          "description": "Inputs dropped because the original failed on them or answered incompletely.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "changing": {
+          "description": "Inputs dropped because two runs on the original differed.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "exhausted": {
+          "description": "Whether no more different inputs existed.",
+          "type": "boolean"
+        }
+      },
+      "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },
+      "additionalProperties": false
+    },
     "independence": {
       "type": "object",
       "required": ["sealed", "execution_isolation"],
@@ -91,12 +125,22 @@
         },
         "sealed": {
           "type": "object",
-          "required": ["status", "batch_size", "remaining"],
+          "required": ["status", "batch_size"],
           "properties": {
             "status": { "enum": ["pass", "fail", "not-run", "unavailable"] },
             "reason": { "$ref": "#/$defs/note" },
-            "batch_size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-            "remaining": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "batch_size": {
+              "description": "How many sealed scenarios ran, over all batches.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "batches": {
+              "description": "The batches made or stored for this gate. Omitted when there were none.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/sealedBatch" }
+            },
             "revealed_digest": { "$ref": "#/$defs/digest" }
           },
           "patternProperties": { "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])": {} },

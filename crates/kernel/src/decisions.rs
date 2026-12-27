@@ -13,7 +13,8 @@ use ata_types::decisions::{
 };
 use ata_types::json::canonical_json;
 use ata_types::policy::{
-    CheckPolicy, CheckScenarios, GateEnvironment, GatePolicy, ToolCheckerSpec, VerificationMode,
+    CheckPolicy, CheckScenarios, GateEnvironment, GatePolicy, ToolCheckerSpec, ToolSealedDefaults,
+    VerificationMode,
 };
 use ata_types::scenario::Observation;
 use ata_types::sides::DiscoveredUnit;
@@ -21,7 +22,7 @@ use ata_types::state::{Action, Decision, Event, Proposal};
 
 use crate::compare::expectation_diffs;
 use crate::context::{Context, readable};
-use crate::gate::resolve_effective_checks;
+use crate::gate::{resolve_effective_checks, sealed_minimum, weakens_sealed};
 use crate::ledger::staged_object;
 use crate::plan::without;
 use crate::{Kernel, invalid};
@@ -729,22 +730,11 @@ impl Kernel {
             hidden(old).to_string(),
             hidden(new).to_string(),
         );
-        // Without a policy, up to that many are drawn and none are required.
-        let sealed = |policy: &GatePolicy| policy.sealed.map(|sealed| sealed.batch_size);
-        let drawn = |size: Option<u64>| {
-            size.or(tool.sealed.and_then(|sealed| sealed.batch_size))
-                .unwrap_or(10)
-        };
-        let name = |size: Option<u64>| match size {
-            Some(size) => size.to_string(),
-            None => format!("up to {}", drawn(None)),
-        };
         change(
-            drawn(sealed(new)) < drawn(sealed(old))
-                || sealed(new).is_none() && sealed(old).is_some_and(|size| size > 0),
+            weakens_sealed(old, new, tool.sealed),
             "sealed.batch_size",
-            name(sealed(old)),
-            name(sealed(new)),
+            sealed_batch_size(old, tool.sealed),
+            sealed_batch_size(new, tool.sealed),
         );
         let environment =
             |policy: &GatePolicy| policy.environment.unwrap_or(GateEnvironment::Local);
@@ -846,6 +836,15 @@ fn mode_str(by: AcceptedBy) -> Option<&'static str> {
         AcceptedBy::Auto => Some("auto"),
         AcceptedBy::Skip => Some("skip"),
         AcceptedBy::User | AcceptedBy::Tool => None,
+    }
+}
+
+/// The minimum of sealed inputs per batch that a policy sets, or the default it leaves in force.
+pub(crate) fn sealed_batch_size(policy: &GatePolicy, tool: Option<ToolSealedDefaults>) -> String {
+    let minimum = sealed_minimum(policy, tool, VerificationMode::Default);
+    match policy.sealed {
+        Some(_) => minimum.to_string(),
+        None => format!("default ({minimum})"),
     }
 }
 

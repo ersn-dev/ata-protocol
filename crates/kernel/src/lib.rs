@@ -4,7 +4,7 @@
 //!
 //! - `api`: `KernelApi` and `UserDecisionApi` request surface.
 //! - `record`: recordings, added inputs, staged replacements and approved removals.
-//! - `gate`: verification gate flow, attempts, hidden partitions, replay records.
+//! - `gate`: verification gate flow, attempts, hidden partitions, sealed inputs, replay records.
 //! - `reproduce`: reproduce/replay flow and verification context digests.
 //! - `plan`, `review`: comparison plans/contract checks; proposal reviews.
 //! - `ledger`, `context`: session-log fold; per-call store view.
@@ -28,11 +28,13 @@ mod review;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::api::*;
-use ata_types::baseline::BaselineSet;
 use ata_types::compare::{Comparator, CompareReport, ComparisonInForce, ComparisonSource, Status};
 use ata_types::contract::{CompareSettings, Contract};
 use ata_types::policy::GatePolicy;
-use ata_types::sides::{ComponentIdentity, DiscoveredUnit, OriginalSide, SideError, TargetSide};
+use ata_types::scenario::PointObservation;
+use ata_types::sides::{
+    ComponentIdentity, DiscoveredUnit, OriginalSide, SealedInputs, SideError, TargetSide,
+};
 use ata_types::state::{Action, Event, GateEvent, Proposal, ReproduceEvent, Session, Store};
 
 pub use agent::{agent_gate_response, sanitize_agent_error, sanitize_recording_error};
@@ -63,9 +65,18 @@ pub struct Kernel {
     store: Box<dyn Store>,
     clock: Box<dyn Clock>,
     agent_channel: bool,
+    sealed_inputs: Option<Box<dyn SealedInputs>>,
 }
 
 impl Kernel {
+    /// Let the final check and `reproduce` make sealed inputs with `maker`. Without one, a gate
+    /// runs only what is stored.
+    #[must_use]
+    pub fn with_sealed_inputs(mut self, maker: Box<dyn SealedInputs>) -> Self {
+        self.sealed_inputs = Some(maker);
+        self
+    }
+
     /// Construct with sides already bound to the project and selected target workspace.
     pub fn new(
         original: Box<dyn OriginalSide>,
@@ -81,6 +92,7 @@ impl Kernel {
             store,
             clock,
             agent_channel: false,
+            sealed_inputs: None,
         }
     }
 
@@ -99,6 +111,7 @@ impl Kernel {
             store,
             clock,
             agent_channel: true,
+            sealed_inputs: None,
         }
     }
     /// Declared checker component identities available on the bound target.
@@ -249,6 +262,7 @@ impl Kernel {
             objects,
             report,
             private_bundle,
+            spent_store,
             comparison_in_force,
             errors_checked_by_kind_only,
             independence,
@@ -265,6 +279,10 @@ impl Kernel {
             ctx.tx.put_private(private_key, bundle)?;
         }
         ctx.tx.commit(Event::Gate(event.clone()), objects)?;
+        if let Some((key, emptied)) = spent_store {
+            // The verdict stands even if this fails: readers leave out what the event revealed.
+            let _ = ctx.tx.put_private(key, emptied);
+        }
         let (outputs_matched, outputs_total, outputs_not_run) =
             confidence::outputs_agreement(&event.counts);
         Ok(GateResponse {
@@ -534,17 +552,15 @@ fn side_failure(method: &str, err: SideError) -> ApiError {
     error(ErrorCode::SideFailure, format!("{method}: {}", err.message))
 }
 
-pub(crate) fn count_errors_checked_by_kind_only(
+pub(crate) fn count_errors_checked_by_kind_only<'a>(
     report: &CompareReport,
-    baseline: Option<&BaselineSet>,
+    recorded: impl Iterator<Item = &'a PointObservation>,
     settings: CompareSettings,
 ) -> u64 {
     if settings.messages || settings.error_native {
         return 0;
     }
-    let baseline_errors: BTreeSet<(&str, &str)> = baseline
-        .into_iter()
-        .flat_map(|set| &set.observations)
+    let baseline_errors: BTreeSet<(&str, &str)> = recorded
         .filter(|obs| {
             matches!(
                 obs.observation.result,

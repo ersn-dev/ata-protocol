@@ -1,5 +1,5 @@
 //! End-to-end tests for issue #74: sealed fuzzed scenarios, recorded-answer port detection,
-//! permanent visibility after reveal, agent confidentiality, `ata seal`, `--authority`, and
+//! permanent visibility after reveal, agent confidentiality, `ata reproduce`, `--authority`, and
 //! `ata fuzzer default`.
 
 use std::{
@@ -86,7 +86,7 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
     let authority = tempfile::tempdir().unwrap();
     let auth = authority.path().to_str().unwrap();
 
-    // Default `ata start` auto-seals fuzzed scenarios into kernel-private storage outside `.ata/`.
+    // `ata start` makes no sealed input; the gate does.
     let started = fixture.json(
         &[
             "--authority",
@@ -116,7 +116,7 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
         "def inc(n):\n    if n == 1:\n        return 2\n    if n == 2:\n        return 3\n    if n == -1:\n        raise ValueError('negative input')\n    return -999999\n",
     );
 
-    // Static compare passes (3/3) and never touches the unspent sealed pool.
+    // Static compare passes (3/3) and makes no sealed input.
     let cmp_before = fixture.json(&["--authority", auth, "compare", "inc"], 0);
     assert_eq!(cmp_before["comparison"]["counts"]["match"], 3);
     assert_eq!(
@@ -124,7 +124,7 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
         3
     );
 
-    // Gate runs Phase 1 (passes) -> Phase 2 draws a sealed batch -> lookup-table port FAILS!
+    // Gate runs Phase 1 (passes) -> Phase 2 makes and runs a sealed batch -> lookup-table port FAILS!
     let failed_gate = fixture.json(&["--authority", auth, "gate", "inc"], 1);
     assert_eq!(failed_gate["event"]["passed"], false);
     let revealed_digest = failed_gate["event"]["revealed_digest"]
@@ -135,7 +135,7 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
     let revealed_json = parse_strict(&revealed_text).unwrap();
     assert_eq!(revealed_json["schema"], REVEALED_BATCH_SCHEMA);
     let revealed_count = revealed_json["entries"].as_array().unwrap().len();
-    assert!(revealed_count > 0);
+    assert!(revealed_count >= 30);
 
     // After reveal, those failing sealed scenarios are permanently visible in `ata compare`.
     let cmp_after = fixture.json(&["--authority", auth, "compare", "inc"], 1);
@@ -158,7 +158,7 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
 }
 
 #[test]
-fn ata_seal_refills_with_authority_flag() {
+fn a_gate_runs_every_stored_input_and_publishes_no_seed() {
     let fixture = Fixture::new();
     let authority = tempfile::tempdir().unwrap();
     let auth = authority.path().to_str().unwrap();
@@ -172,16 +172,12 @@ fn ata_seal_refills_with_authority_flag() {
             "inc-fixture",
             "--workspace",
             "migrated",
-            "--no-seal",
         ],
         0,
     );
 
-    // Refill via `ata seal` with explicit count.
-    let sealed = fixture.json(&["--authority", auth, "seal", "inc", "--count", "15"], 0);
-    assert_eq!(sealed["unit"], "inc");
-    assert_eq!(sealed["added"], 15, "full seal response: {sealed}");
-    assert_eq!(sealed["remaining"], 15);
+    // Stores enough for a strict gate, which this one is not.
+    fixture.json(&["--authority", auth, "reproduce", "inc"], 0);
 
     fixture.write_target(INC_PROGRAM);
     let gate = fixture.json(&["--authority", auth, "gate", "inc"], 0);
@@ -191,19 +187,18 @@ fn ata_seal_refills_with_authority_flag() {
     let object = fixture.root().join(".ata/objects").join(&revealed[7..]);
     let batch = parse_strict(&fs::read_to_string(object).unwrap()).unwrap();
     let entries = batch["entries"].as_array().unwrap();
-    assert_eq!(entries.len(), 10);
+    assert_eq!(entries.len(), 60);
     for entry in entries {
         let provenance = &entry["scenario"]["provenance"][0];
         assert_eq!(provenance["producer"]["name"], "default");
         assert!(provenance["seed"].is_null(), "{provenance}");
     }
 
-    // After the passing gate (which spent 10 of 15), `ata compare` sees 3 static + 10 revealed
-    // = 13 points (never the 5 remaining unspent sealed scenarios).
+    // 3 recorded inputs and all revealed ones.
     let cmp_after = fixture.json(&["--authority", auth, "compare", "inc"], 0);
     assert_eq!(
         cmp_after["comparison"]["points"].as_array().unwrap().len(),
-        13
+        63
     );
 }
 
@@ -218,7 +213,7 @@ fn write_tool_script(bin: &Path, stdout: &str) {
 
 #[cfg(unix)]
 #[test]
-fn ata_seal_refuses_when_a_source_prerequisite_drifts_from_the_baseline() {
+fn nothing_is_sealed_when_a_source_prerequisite_drifts_from_the_baseline() {
     let fixture = Fixture::new();
     let authority = tempfile::tempdir().unwrap();
     let auth = authority.path().to_str().unwrap();
@@ -250,25 +245,22 @@ fn ata_seal_refuses_when_a_source_prerequisite_drifts_from_the_baseline() {
             "inc-fixture",
             "--workspace",
             "migrated",
-            "--no-seal",
         ],
         0,
     );
 
-    let seal_args = ["--authority", auth, "seal", "inc", "--count", "15"];
+    let reproduce = ["--authority", auth, "reproduce", "inc"];
     write_tool_script(&bin, "v2");
-    let refused = fixture.json(&seal_args, 2);
+    let refused = fixture.json(&reproduce, 2);
     let message = refused["message"].as_str().unwrap();
     assert!(
         message.contains("source prerequisite \"tool\""),
         "unexpected refusal: {refused}"
     );
 
-    // The refusal sealed nothing; restoring the recorded stdout lets sealing proceed.
+    // Restoring the recorded stdout lets it go on.
     write_tool_script(&bin, "v1");
-    let sealed = fixture.json(&seal_args, 0);
-    assert_eq!(sealed["added"], 15, "full seal response: {sealed}");
-    assert_eq!(sealed["remaining"], 15);
+    fixture.json(&reproduce, 0);
 }
 
 #[test]

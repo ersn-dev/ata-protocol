@@ -17,7 +17,9 @@ use ata_types::{
     state::{SESSION_SCHEMA, Session},
 };
 
-use crate::{CHECKER_SCRIPT_OK, Fixture, TOOL, approve_policy, install_checker_fixture, unit};
+use crate::{
+    CHECKER_SCRIPT_OK, Fixture, TARGET, TOOL, approve_policy, install_checker_fixture, unit,
+};
 
 #[test]
 fn context_projects_latest_visible_findings_and_preserves_ata_fields() {
@@ -291,6 +293,11 @@ fn context_envelope_projects_may_differ_and_new_requirement_without_leaks() {
 fn context_projects_may_differ_and_baseline_free_new_requirement_end_to_end() {
     let fixture = Fixture::new();
     fixture.install_tool(true);
+    // The target below differs on purpose for one text, which a made input can hold as well.
+    let manifest_path = fixture.tools.join(TOOL).join(MANIFEST_FILE);
+    let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["targets"][TARGET]["policy"] = json!({"sealed": {"batch_size": 0}});
+    fs::write(&manifest_path, canonical_json(&manifest).unwrap()).unwrap();
     let mut runtime = fixture.runtime();
     let record = runtime
         .api()

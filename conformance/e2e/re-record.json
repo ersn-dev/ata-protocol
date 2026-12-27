@@ -17,7 +17,6 @@
         "inc-fixture",
         "--workspace",
         "migrated",
-        "--no-seal",
         "--json"
       ],
       "capture": {
@@ -80,7 +79,6 @@
         "--again",
         "--part",
         "inc",
-        "--no-seal",
         "--json"
       ],
       "exit": 0,
@@ -149,7 +147,6 @@
         "--again",
         "--part",
         "inc",
-        "--no-seal",
         "--json"
       ],
       "capture": {
@@ -234,7 +231,6 @@
         "--again",
         "--part",
         "inc",
-        "--no-seal",
         "--json"
       ],
       "exit": 0,
@@ -309,7 +305,6 @@
         "--again",
         "--part",
         "inc",
-        "--no-seal",
         "--json"
       ],
       "exit": 2,
@@ -399,7 +394,6 @@
         "--again",
         "--part",
         "inc",
-        "--no-seal",
         "--json"
       ],
       "exit": 0,
@@ -475,7 +469,6 @@
         "--again",
         "--part",
         "inc",
-        "--no-seal",
         "--json"
       ],
       "exit": 0,
@@ -553,7 +546,6 @@
         "--again",
         "--part",
         "inc",
-        "--no-seal",
         "--json"
       ],
       "exit": 2,

@@ -8,6 +8,7 @@ use crate::api::{ExecutionIsolation, ToolProvenance};
 use crate::compare::ComparisonSource;
 use crate::decisions::Decisions;
 use crate::policy::{DefaultsProvenance, VerificationMode};
+use crate::sides::MadeFrom;
 
 /// Version identifier of the deterministic ordinal confidence summary rules.
 pub const CONFIDENCE_VERSION: &str = "v1";
@@ -98,13 +99,41 @@ pub struct ArmAgreement {
 pub struct SealedSummary {
     /// Sealed layer status (`pass`, `fail`, `not-run`, or `unavailable`).
     pub status: String,
-    /// Number of sealed scenarios evaluated in Phase 2.
+    /// Number of sealed scenarios that ran, over all batches.
     pub batch_size: u64,
-    /// Unspent sealed scenarios remaining after Phase 2.
-    pub remaining: u64,
+    /// Every batch made or stored for the gate; empty when there was none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batches: Vec<SealedBatchSummary>,
     /// Optional human-readable reason when failed, not run, or unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+impl SealedSummary {
+    /// The layer of a gate that did not reach it, or for which it is turned off.
+    pub fn not_run() -> Self {
+        Self {
+            status: "not-run".into(),
+            batch_size: 0,
+            batches: Vec::new(),
+            reason: None,
+        }
+    }
+}
+
+/// One batch of sealed scenarios, as the gate report lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedBatchSummary {
+    /// Which inputs were varied.
+    pub made_from: MadeFrom,
+    /// How many inputs of the batch ran.
+    pub count: u64,
+    /// How many inputs were dropped because the original failed on them.
+    pub failed: u64,
+    /// How many inputs were dropped because two runs on the original differed.
+    pub changing: u64,
+    /// Whether no more different inputs existed.
+    pub exhausted: bool,
 }
 
 /// Copy-scan layer summary from the latest gate report.

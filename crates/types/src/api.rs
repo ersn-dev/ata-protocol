@@ -1,6 +1,6 @@
 //! The kernel API (ADR-022): one surface for the CLI, MCP and custom workflows. Owned by the state slice.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,6 @@ use crate::confidence::{ConfidenceRequest, ConfidenceResponse, IndependenceSumma
 use crate::decisions::{AcceptedBy, DecisionMode, Decisions};
 pub use crate::policy::{DefaultsProvenance, GateEnvironment, VerificationMode};
 use crate::scenario::Scenario;
-use crate::sealed::SealedEntry;
 use crate::sides::DiscoveredUnit;
 use crate::state::{
     Action, Decision, GateEvent, LogEvent, Proposal, RecoveryReason, Session, StagedObject,
@@ -578,6 +577,9 @@ pub struct ReproduceResponse {
     pub fingerprints_digest: Option<String>,
     /// Digest of the staged original replay observation records.
     pub original_observations_digest: String,
+    /// Why no sealed input is stored for a gate without the original, although the policy
+    /// wants some. It says nothing about how many are stored.
+    pub sealed_unavailable: Option<String>,
 }
 
 /// Result of running and attesting the gate.
@@ -859,54 +861,8 @@ pub trait KernelApi {
     fn confidence(&mut self, request: ConfidenceRequest) -> Result<ConfidenceResponse, ApiError>;
 }
 
-/// Add pre-recorded sealed scenarios to a unit's private pool.
-#[derive(Debug, Clone)]
-pub struct SealRequest {
-    /// Unit id.
-    pub unit: String,
-    /// Pre-recorded scenarios and their original observations.
-    pub entries: Vec<SealedEntry>,
-}
-
-/// Summary of adding entries to a unit's sealed pool.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SealResponse {
-    /// Unit id.
-    pub unit: String,
-    /// Active baseline set digest (`B0`) the sealed pool is bound to.
-    pub baseline_digest: String,
-    /// Number of new sealed scenarios added.
-    pub added: u64,
-    /// Number of entries skipped because their scenario id was already known.
-    pub skipped_duplicates: u64,
-    /// Total unspent sealed scenarios remaining in the pool.
-    pub remaining: u64,
-}
-
-/// Public metadata about a unit's active baseline and sealed pool for local fuzzer generation.
-/// Never exposes unspent sealed scenario bodies or observations.
-#[derive(Debug, Clone)]
-pub struct SealedPoolInfo {
-    /// Unit id.
-    pub unit: String,
-    /// Unit's declared source runtime name.
-    pub source: String,
-    /// Active baseline set digest (`B0`).
-    pub baseline_digest: String,
-    /// Original revision of `B0`.
-    pub revision: String,
-    /// Source prerequisite results recorded in `B0`: each prerequisite name to its stdout.
-    pub required_commands: BTreeMap<String, String>,
-    /// Scenarios from `B0` (used as fuzzing seeds).
-    pub scenarios: Vec<Scenario>,
-    /// All known scenario ids (`B0 ∪ revealed ∪ unspent ∪ spent`) for deduplication.
-    pub known_ids: BTreeSet<String>,
-    /// Current number of unspent sealed scenarios remaining in the pool.
-    pub remaining: u64,
-}
-
 /// Local user decision channel extending [`KernelApi`] with `decide`, `would_accept`, `set_mode`,
-/// `recover`, `replace_snapshot`, `seal`, and `seal_info`.
+/// `recover` and `replace_snapshot`.
 pub trait UserDecisionApi: KernelApi {
     /// Append a signed decision after interactive user confirmation.
     fn decide(&mut self, request: DecideRequest) -> Result<DecideResponse, ApiError>;
@@ -920,10 +876,6 @@ pub trait UserDecisionApi: KernelApi {
     fn recover(&mut self) -> Result<RecoverResponse, ApiError>;
     /// Replace the session's pinned tool snapshot (local user channel only).
     fn replace_snapshot(&mut self, request: SnapshotRequest) -> Result<SnapshotResponse, ApiError>;
-    /// Add pre-recorded sealed scenarios to a unit's private pool.
-    fn seal(&mut self, request: SealRequest) -> Result<SealResponse, ApiError>;
-    /// Inspect active baseline seeds and known scenario ids for local sealed pool generation.
-    fn seal_info(&mut self, request: UnitRequest) -> Result<SealedPoolInfo, ApiError>;
 }
 
 /// The recorded inputs of a unit that an agent may see.

@@ -500,10 +500,10 @@ mod tests {
                 unit: "u".into(),
                 source: "src".into(),
                 status: UnitStatus::Recorded,
-                reasons: vec!["insufficient unspent sealed scenarios".into()],
+                reasons: vec!["historical baseline is unauthenticated".into()],
                 decisions: Default::default(),
                 requires_human: true,
-                next_command: Some("ata seal u".into()),
+                next_command: Some("ata recover".into()),
                 last_gate: Some(false),
             }])
         }
@@ -599,9 +599,9 @@ mod tests {
                     "source": "src",
                     "status": "recorded",
                     "decisions": ask,
-                    "reasons": ["insufficient unspent sealed scenarios"],
+                    "reasons": ["historical baseline is unauthenticated"],
                     "requires_human": true,
-                    "next_command": "ata seal u",
+                    "next_command": "ata recover",
                     "last_gate": false,
                 }]
             })

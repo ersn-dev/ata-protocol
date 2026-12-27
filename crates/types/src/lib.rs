@@ -4,7 +4,7 @@
 //! - `api`: kernel API requests, responses and error codes. `state`/`log`: session, events, signed log.
 //! - `scenario`, `value`, `idl`: scenarios and observations, core values, interface descriptions.
 //! - `contract`, `compare`, `policy`: migration contracts, comparison reports, gate policies.
-//! - `baseline`, `sealed`, `confidence`: baseline sets, sealed scenario pools, confidence summaries.
+//! - `baseline`, `sealed`, `confidence`: baseline sets, sealed scenario batches, confidence summaries.
 //! - `decisions`: decision modes and the report of who accepted what.
 //! - `sides`: the interfaces the host implements. `json`: strict JSON, canonical form, digests.
 
@@ -24,4 +24,6 @@ pub mod sides;
 pub mod state;
 pub mod value;
 
-pub use sealed::{BaselineKind, REVEALED_BATCH_SCHEMA, RevealedBatch, SealedEntry, SealedPool};
+pub use sealed::{
+    BaselineKind, REVEALED_BATCH_SCHEMA, RevealedBatch, SealedBatch, SealedEntry, SealedStore,
+};

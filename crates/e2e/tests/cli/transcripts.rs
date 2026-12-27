@@ -9,7 +9,7 @@ use std::{
 };
 
 use ata_runtime::response;
-use ata_testkit::{fake_project, install_test_tool};
+use ata_testkit::{fake_project, install_test_tool, turn_sealed_inputs_off};
 use ata_types::{
     api::{DecideRequest, ProposalRequest},
     json::{canonical_json, parse_strict, serde_json::Value},
@@ -50,6 +50,7 @@ fn replay(path: &Path) {
         .collect();
     let config = tempfile::tempdir().unwrap();
     let tool = install_test_tool(config.path().join("inc-fixture"), &inputs, &components);
+    turn_sealed_inputs_off(&tool);
     let command = |exe: &Path| {
         let mut command = Command::new(exe);
         command

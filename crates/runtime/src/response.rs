@@ -7,8 +7,8 @@ use ata_types::{
         AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentProposalSummary,
         AgentRecordResponse, AgentUnitState, ApiError, BaselineResponse, CompareResponse,
         DecideResponse, DiscoverResponse, ErrorCode, FilesResponse, GateResponse, ProposalResponse,
-        ProposeResponse, RecordResponse, RecoverResponse, ReproduceResponse, SealResponse,
-        SetModeResponse, SnapshotResponse, StatusResponse, UnitStatus,
+        ProposeResponse, RecordResponse, RecoverResponse, ReproduceResponse, SetModeResponse,
+        SnapshotResponse, StatusResponse, UnitStatus,
     },
     compare::CompareReport,
     decisions::{AcceptedBy, Decisions},
@@ -281,25 +281,6 @@ pub fn add_inputs(response: &AddInputsResponse) -> Value {
     json!({ "units": units })
 }
 
-/// Encode the result of sealing fuzzed scenarios for one unit.
-pub fn seal(
-    response: &SealResponse,
-    dropped_failures: u64,
-    dropped_nondeterministic: u64,
-    budget_reached: bool,
-) -> Value {
-    json!({
-        "unit": response.unit,
-        "baseline_digest": response.baseline_digest,
-        "added": response.added,
-        "skipped_duplicates": response.skipped_duplicates,
-        "remaining": response.remaining,
-        "dropped_failures": dropped_failures,
-        "dropped_nondeterministic": dropped_nondeterministic,
-        "budget_reached": budget_reached,
-    })
-}
-
 /// Encode the target workspace's files paths.
 pub fn files(response: &FilesResponse) -> Value {
     json!({ "files": response.files })
@@ -377,6 +358,9 @@ pub fn reproduce(response: &ReproduceResponse) -> Value {
     });
     if let Some(fingerprints_digest) = &response.fingerprints_digest {
         obj["fingerprints_digest"] = json!(fingerprints_digest);
+    }
+    if let Some(reason) = &response.sealed_unavailable {
+        obj["sealed_unavailable"] = json!(reason);
     }
     obj
 }
@@ -1104,9 +1088,9 @@ mod tests {
         assert_eq!(
             agent_gate(&AgentGateResponse {
                 passed: false,
-                reasons: vec!["insufficient unspent sealed scenarios".into()],
+                reasons: vec!["no sealed input is stored; run `ata reproduce`".into()],
                 requires_human: true,
-                next_command: Some("ata seal calc".into()),
+                next_command: Some("ata reproduce calc".into()),
                 decisions,
                 hidden_not_counted: false,
             }),
@@ -1114,9 +1098,9 @@ mod tests {
                 "passed": false,
                 "summary": "Failed.",
                 "decisions": ask,
-                "reasons": ["insufficient unspent sealed scenarios"],
+                "reasons": ["no sealed input is stored; run `ata reproduce`"],
                 "requires_human": true,
-                "next_command": "ata seal calc",
+                "next_command": "ata reproduce calc",
             })
         );
         assert_eq!(
@@ -1124,10 +1108,10 @@ mod tests {
                 unit: "calc".into(),
                 source: "python".into(),
                 status: UnitStatus::Recorded,
-                reasons: vec!["insufficient unspent sealed scenarios".into()],
+                reasons: vec!["no sealed input is stored; run `ata reproduce`".into()],
                 decisions: Decisions::default(),
                 requires_human: true,
-                next_command: Some("ata seal calc".into()),
+                next_command: Some("ata reproduce calc".into()),
                 last_gate: Some(false),
             }]),
             json!({
@@ -1135,10 +1119,10 @@ mod tests {
                     "unit": "calc",
                     "source": "python",
                     "status": "recorded",
-                    "reasons": ["insufficient unspent sealed scenarios"],
+                    "reasons": ["no sealed input is stored; run `ata reproduce`"],
                     "decisions": ask,
                     "requires_human": true,
-                    "next_command": "ata seal calc",
+                    "next_command": "ata reproduce calc",
                     "last_gate": false,
                 }]
             })

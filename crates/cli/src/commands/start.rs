@@ -7,7 +7,7 @@ use std::{
 };
 
 use ata_runtime::{
-    InitOptions, RecordOptions, ToolSource, response,
+    InitOptions, ToolSource, response,
     start::{
         AGENTS_LINE, AgentsLine, Commands, DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, StartFrom,
         StartReport, StartRequest,
@@ -16,7 +16,7 @@ use ata_runtime::{
 use ata_types::api::{ApiError, UnitStatus};
 
 use super::diff;
-use crate::output::{mode_name, write_init, write_seal_summary};
+use crate::output::{mode_name, write_init};
 
 #[derive(clap::Args)]
 pub(crate) struct Start {
@@ -105,13 +105,6 @@ pub(crate) struct Start {
     /// Do not keep a copy of the tool in `.ata/objects`.
     #[arg(long, requires = "workspace", help_heading = "Advanced")]
     no_snapshot: bool,
-    /// How many inputs ATA makes and keeps secret for the final check.
-    #[arg(long, value_name = "N", default_value_t = ata_runtime::DEFAULT_SEAL_COUNT,
-        help_heading = "Advanced")]
-    seal_count: usize,
-    /// Make no secret inputs.
-    #[arg(long, help_heading = "Advanced")]
-    no_seal: bool,
 }
 
 impl Start {
@@ -156,20 +149,12 @@ impl Start {
             ignore_stderr: self.ignore_stderr,
             again: self.again,
             part: self.part,
-            record: RecordOptions {
-                seal_count: if self.no_seal { 0 } else { self.seal_count },
-                ..RecordOptions::default()
-            },
         })
     }
 }
 
 /// Print what was done, what needs attention, and how to go on.
-pub(crate) fn show(
-    out: &mut impl Write,
-    report: &StartReport,
-    seal_count: usize,
-) -> io::Result<()> {
+pub(crate) fn show(out: &mut impl Write, report: &StartReport) -> io::Result<()> {
     if let Some(defaults) = &report.defaults {
         write_init(
             out,
@@ -222,7 +207,7 @@ pub(crate) fn show(
             report.variables.join(", ")
         )?;
     }
-    show_recording(out, report, seal_count)?;
+    show_recording(out, report)?;
     if let Some(saved) = &report.saved {
         let files = saved.ignore_files.iter();
         let mut options: Vec<_> = files.map(|file| format!("--ignore-file {file}")).collect();
@@ -306,7 +291,7 @@ pub(crate) fn show(
     writeln!(out, "\nNext: {}", report.next)
 }
 
-fn show_recording(out: &mut impl Write, report: &StartReport, seal_count: usize) -> io::Result<()> {
+fn show_recording(out: &mut impl Write, report: &StartReport) -> io::Result<()> {
     let response = &report.run.response;
     for entry in &response.recorded {
         match entry.added {
@@ -356,12 +341,6 @@ fn show_recording(out: &mut impl Write, report: &StartReport, seal_count: usize)
                 out,
                 "  it waits because you rejected {rejected} in this unit"
             )?;
-        }
-    }
-    for (unit, result) in &report.run.seals {
-        match result {
-            Ok(sealed) => write_seal_summary(out, sealed, seal_count)?,
-            Err(err) => writeln!(out, "  {unit}: no secret inputs were made: {}", err.message)?,
         }
     }
     for entry in &report.status.units {

@@ -160,8 +160,6 @@ fn run_migration(
             "python3 port/new.py",
             "--inputs",
             "inputs.jsonl",
-            "--seal-count",
-            "5",
         ],
         0,
     );

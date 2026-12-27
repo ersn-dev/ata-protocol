@@ -53,7 +53,7 @@ impl Project {
 #[test]
 fn a_mistake_is_found_with_the_recorded_inputs_and_the_answer_is_kept() {
     let project = Project::new();
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     let right = project.ata(&["diff", "--extra", "0"], 0);
     assert_eq!((&right["given"], &right["same"]), (&json!(3), &json!(3)));
     assert_eq!(right["part"], "main");
@@ -106,7 +106,7 @@ fn the_saved_options_are_used() {
         "--read-with",
         "data.json=python3 -m json.tool {}",
     ];
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     let without = project.ata(&["diff", "--extra", "0"], 1);
     assert_eq!(
         without["groups"][0]["differs"],
@@ -137,7 +137,6 @@ fn a_new_program_is_built_first() {
         "data",
         "--inputs",
         "inputs.jsonl",
-        "--no-seal",
     ];
     project.ata(&start, 0);
     let error = project.message(&["diff"]);
@@ -163,7 +162,7 @@ fn a_missing_or_damaged_working_file_is_explained() {
     assert!(nothing.contains("ata start --old"), "{nothing}");
     assert!(nothing.contains("ata diff OLD NEW"), "{nothing}");
 
-    project.start(&["--no-seal", "--ignore-stderr"], 0);
+    project.start(&["--ignore-stderr"], 0);
     fs::remove_dir_all(project.path(".ata/work")).unwrap();
     let rebuilt = project.ata(&["diff"], 0);
     // The mark is gone with the file.
@@ -194,7 +193,7 @@ fn a_missing_or_damaged_working_file_is_explained() {
 #[test]
 fn a_manifest_that_ata_did_not_write_is_sent_to_compare() {
     let project = Project::new();
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     let other = Project::new();
     fs::create_dir(other.path("mine")).unwrap();
     for file in ["ata-tool.json", "inputs.jsonl"] {
@@ -205,7 +204,7 @@ fn a_manifest_that_ata_did_not_write_is_sent_to_compare() {
         .unwrap();
     }
     let manifest = ["--manifest", "mine/ata-tool.json", "--workspace", "port"];
-    other.ata(&[&["start", "--no-seal"], &manifest[..]].concat(), 2);
+    other.ata(&[&["start"], &manifest[..]].concat(), 2);
     let message = other.message(&["diff", "main"]);
     assert!(message.contains("ata compare main"), "{message}");
     let plain = other.message(&["add", "inputs.jsonl"]);
@@ -239,7 +238,7 @@ fn body(argument: &str, stdin: &str) -> String {
 fn added_inputs_and_marks_are_used_from_then_on() {
     let project = Project::new();
     project.write("inputs.jsonl", "{\"args\":[\"2\"]}\n");
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     // Wrong only above every recorded input.
     let wrong = RIGHT.replace("* value)", "* value + (value > 1000))");
     project.write("port/new.py", &wrong);
@@ -296,7 +295,7 @@ fn an_input_that_cannot_be_recorded_is_named() {
         "src/old.py",
         "import sys, time\nprint(time.time_ns() if sys.argv[1] == '77' else 1)\n",
     );
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     project.write("more.jsonl", "{\"args\":[\"77\"]}\n{\"args\":[\"78\"]}\n");
     let message = project.message(&["add", "more.jsonl"]);
     assert!(message.contains("the input 77;"), "{message}");
@@ -311,7 +310,7 @@ fn samples_that_were_recorded_are_not_changed_without_being_asked() {
     project.write("src/old.py", program);
     project.write("port/new.py", program);
     project.write("samples/a.txt", "4 5");
-    let start = [&START[..7], &["--samples", "samples", "--no-seal"]].concat();
+    let start = [&START[..7], &["--samples", "samples"]].concat();
     project.ata(&start, 0);
     let plain = project.ata(&["diff"], 0);
     assert_eq!((&plain["given"], &plain["made"]), (&json!(1), &json!(0)));
@@ -325,7 +324,7 @@ fn samples_that_were_recorded_are_not_changed_without_being_asked() {
 fn a_generator_gives_more_inputs_and_its_failures_are_errors() {
     let project = Project::new();
     project.write("inputs.jsonl", "{\"args\":[\"2\"]}\n");
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     project.write(
         "port/new.py",
         &RIGHT.replace("* value)", "* value + (value > 1000))"),
@@ -397,7 +396,7 @@ fn a_generator_gives_more_inputs_and_its_failures_are_errors() {
 #[test]
 fn an_input_that_is_not_one_run_is_never_called_the_same() {
     let project = Project::new();
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     let mut two = parse_strict(body("6", "").trim()).unwrap();
     let step = two["steps"][0].clone();
     two["steps"].as_array_mut().unwrap().push(step);
@@ -479,7 +478,7 @@ fn contains_token(text: &str, word: &str) -> bool {
 fn hidden_and_unused_sealed_inputs_are_never_shown() {
     // A manifest as ATA writes it, with a pool from which inputs can be hidden.
     let model = Project::new();
-    model.start(&["--no-seal"], 0);
+    model.start(&[], 0);
     let project = Project::new();
     project.write("ata/ata-tool.json", &model.read("ata/ata-tool.json"));
     let pool: Vec<_> = (0..4)
@@ -499,7 +498,7 @@ fn hidden_and_unused_sealed_inputs_are_never_shown() {
         "--workspace",
         "port",
     ];
-    project.ata(&[&start[..], &["--seal-count", "40"]].concat(), 0);
+    project.ata(&[&start[..], &[]].concat(), 0);
     // Saves the commands, and marks an input that may be hidden later.
     let marked = "{\"args\":[{\"vary\":\"700001\"}],\"stdin\":\"secret-1\"}\n";
     project.write("inputs.jsonl", marked);
@@ -561,6 +560,8 @@ fn hidden_and_unused_sealed_inputs_are_never_shown() {
     secret_in(&pool, &[], &[work()]);
 
     project.ata(&["gate"], 0);
+    // Stores batches that no gate has used yet.
+    project.ata(&["reproduce"], 0);
     let agent = ata_runtime::open_agent(project.folder.path().into(), project.config());
     let unit = "main".to_owned();
     let visible = agent.unwrap().agent_inputs(UnitRequest { unit }).unwrap();
@@ -630,7 +631,7 @@ fn inputs_can_come_from_stdin() {
     use std::io::Write as _;
 
     let project = Project::new();
-    project.start(&["--no-seal"], 0);
+    project.start(&[], 0);
     let mut command: Command = project.command(&["add", "-"]);
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = command.spawn().unwrap();
@@ -662,7 +663,6 @@ fn diff_opens_proposal_when_saved_folder_or_pattern_sees_a_new_path() {
             "logs",
             "--read-with",
             "*.json=python3 -m json.tool {}",
-            "--no-seal",
         ],
         0,
     );

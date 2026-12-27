@@ -36,7 +36,7 @@ use ata_types::{
 };
 
 use crate::{
-    InitOptions, RecordOptions, RecordRun, Runtime, RuntimeConfig, SourceDefaults, ToolSource,
+    InitOptions, RecordRun, Runtime, RuntimeConfig, SourceDefaults, ToolSource,
     diff::{ProgramInput, check_reader, describe, inside, invalid},
     open::{open, project_root, resolve_manifest_path, store_for},
     proposals::{
@@ -77,8 +77,6 @@ pub struct StartRequest {
     pub again: bool,
     /// The only unit to record again.
     pub part: Option<String>,
-    /// How many inputs ATA makes and keeps secret for the final check.
-    pub record: RecordOptions,
 }
 
 /// Where `ata start` finds the two programs.
@@ -313,7 +311,7 @@ pub fn start(
             is_generated,
         )?;
         let units = request.part.map(|part| vec![part]);
-        let run = runtime.record_with_options(RecordRequest { units }, request.record)?;
+        let run = runtime.record_discovering(RecordRequest { units })?;
         let after = runtime.sync_option_proposals(
             &target_units,
             saved.as_ref(),
@@ -325,7 +323,6 @@ pub fn start(
     } else {
         runtime.go_on(
             &inputs,
-            request.record,
             saved.as_ref(),
             &explicit,
             &trial_files,
@@ -1135,7 +1132,6 @@ impl Runtime {
     fn go_on(
         &mut self,
         inputs: &Inputs,
-        options: RecordOptions,
         saved: Option<&SavedDiff>,
         explicit: &ExclusionOptions<'_>,
         trial_files: &BTreeSet<String>,
@@ -1151,7 +1147,6 @@ impl Runtime {
                 unchanged: Vec::new(),
                 without_inputs: Vec::new(),
             },
-            seals: Vec::new(),
         };
         if units.is_empty() {
             run.auto_discovered = Some(self.kernel.discover()?.units.len());
@@ -1177,9 +1172,7 @@ impl Runtime {
         if inputs.scenarios.is_empty() {
             if !new.is_empty() {
                 let request = RecordRequest { units: Some(new) };
-                let recorded = self.record_with_options(request, options)?;
-                run.response = recorded.response;
-                run.seals = recorded.seals;
+                run.response = self.kernel.record(request)?;
             }
         } else {
             let request = AddInputsRequest {
@@ -1194,12 +1187,6 @@ impl Runtime {
                 if entry.added == 0 {
                     run.response.unchanged.push(entry.unit);
                     continue;
-                }
-                // As for a first recording from a pool.
-                if options.seal_count > 0 && new.contains(&entry.unit) {
-                    let sealed =
-                        self.seal_unit(&entry.unit, options.seal_count, options.seal_budget);
-                    run.seals.push((entry.unit.clone(), sealed));
                 }
                 run.response.recorded.push(RecordedUnit {
                     unit: entry.unit,

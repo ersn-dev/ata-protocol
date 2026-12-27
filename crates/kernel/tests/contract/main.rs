@@ -46,6 +46,8 @@ struct Data {
     log: Vec<LogEvent>,
     pin: Option<Head>,
     key_unavailable: bool,
+    /// The next gate events are not committed, as when the store fails.
+    fail_gate_commit: bool,
     locked: bool,
     object_reads: Cell<usize>,
 }
@@ -160,6 +162,12 @@ impl StoreTransaction for Transaction {
     fn commit(&mut self, event: Event, objects: Vec<StagedObject>) -> Result<LogEvent, ApiError> {
         self.store_objects(objects)?;
         let mut data = self.0.0.borrow_mut();
+        if data.fail_gate_commit && matches!(event, Event::Gate(_)) {
+            return Err(ApiError {
+                code: ErrorCode::StorageFailure,
+                message: "the gate event is not written".into(),
+            });
+        }
         let log = LogEvent::new(
             event,
             data.log.last().map(LogEvent::head),

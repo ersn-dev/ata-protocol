@@ -163,14 +163,7 @@ fn rejects_invalid_selectors_and_workspaces() {
             "target \"go\" is not declared; declared targets: target",
         ),
     ] {
-        let mut args = vec![
-            "start",
-            "--tool",
-            tool,
-            "--workspace",
-            workspace,
-            "--no-seal",
-        ];
+        let mut args = vec!["start", "--tool", tool, "--workspace", workspace];
         if let Some(target) = target {
             args.extend(["--target", target]);
         }
@@ -201,14 +194,7 @@ fn resolves_symlinks_at_init_and_reopen() {
     let outside = tempfile::tempdir().unwrap();
     let init = |path, code| {
         fixture.json(
-            &[
-                "start",
-                "--tool",
-                "inc-fixture",
-                "--workspace",
-                path,
-                "--no-seal",
-            ],
+            &["start", "--tool", "inc-fixture", "--workspace", path],
             code,
         )
     };
@@ -358,8 +344,8 @@ fn correcting_a_wrong_target_verifies_the_unit_until_the_next_edit() {
     assert_eq!(gates["units"].as_array().unwrap().len(), 1);
     let passed = gates["units"][0]["event"].clone();
     assert_eq!(passed["passed"], true);
-    // 2 visible baseline points + 10 auto-sealed scenarios drawn during the passing gate.
-    assert_eq!(passed["counts"]["match"], 12);
+    // 2 visible baseline points + 30 sealed inputs made during the passing gate.
+    assert_eq!(passed["counts"]["match"], 32);
     assert!(passed["revealed_digest"].is_string());
     assert_eq!(passed["baseline_digest"], failed["baseline_digest"]);
     assert_eq!(status(), "verified");

@@ -69,6 +69,15 @@ pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]
     directory
 }
 
+/// Turn sealed inputs off in the manifest of an installed test tool, for tests whose programs or
+/// numbers fit only the recorded inputs. Panics if the manifest cannot be read or written.
+pub fn turn_sealed_inputs_off(tool: &Path) {
+    let path = tool.join("ata-tool.json");
+    let mut manifest = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["targets"]["target"]["policy"] = json!({"sealed": {"batch_size": 0}});
+    fs::write(path, canonical_json(&manifest).unwrap()).unwrap();
+}
+
 /// Create a temporary project containing the original Python program.
 /// Panics if the fixture could not be written.
 pub fn fake_project(program: &str) -> tempfile::TempDir {
