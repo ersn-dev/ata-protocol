@@ -14,9 +14,10 @@ use ata_types::{
     api::{DecideRequest, ProposalRequest, SetModeRequest},
     decisions::DecisionMode,
     json::{
-        parse_strict,
+        canonical_json, parse_strict,
         serde_json::{Value, json},
     },
+    scenario::Scenario,
 };
 use tempfile::TempDir;
 
@@ -1411,5 +1412,365 @@ fn start_again_under_skip_mode_records_immediately_and_waits_after_rejection() {
     assert!(
         shown_pending.contains("it waits because you rejected p-3 in this unit"),
         "{shown_pending}"
+    );
+}
+
+#[test]
+fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
+    let model = Project::new();
+    model.start(&["--no-seal"], 0);
+    let base_manifest: Value = parse_strict(&model.read("ata/ata-tool.json")).unwrap();
+    let failing_checker = "import json, sys\nsys.stdin.read()\nprint(json.dumps({'ok': {'claim': 'must pass', 'status': 'fail'}}))\n";
+
+    let pool_line = |arg: &str| {
+        let scenario = Scenario::from_body(json!({
+            "steps": [{"action": "run", "input": {"$map": [["args", [arg]]]}}],
+            "points": {"end": {
+                "after_step": 0,
+                "components": ["stdout", "stderr", "exit_code", "changed_files"],
+            }},
+        }))
+        .unwrap();
+        format!("{}\n", canonical_json(&scenario.to_json()).unwrap())
+    };
+
+    // (a) User-authored manifest at `ata/ata-tool.json` with `"name": "migration"`, a mandatory
+    // failing checker, and `targets.new.policy.hidden_count: 1`, initialized via `--manifest`.
+    let custom = Project::new();
+    let mut custom_manifest = base_manifest.clone();
+    custom_manifest["targets"]["new"]["files"] = json!({"checker": "checker.py"});
+    custom_manifest["targets"]["new"]["checkers"] = json!({
+        "must_pass": {
+            "version": "1.0.0",
+            "command": ["python3", {"file": "checker"}],
+            "files": ["checker"],
+        }
+    });
+    custom_manifest["targets"]["new"]["policy"] = json!({"hidden_count": 1});
+    let custom_manifest_text = canonical_json(&custom_manifest).unwrap() + "\n";
+    custom.write("ata/ata-tool.json", &custom_manifest_text);
+    custom.write("ata/checker.py", failing_checker);
+    custom.write(
+        "ata/inputs.jsonl",
+        &format!("{}{}", pool_line("2"), pool_line("5")),
+    );
+
+    // Fresh `--manifest` initialization prints ToolDefaults even at `ata/ata-tool.json`.
+    let init_human = custom
+        .command(&[
+            "start",
+            "--manifest",
+            "ata/ata-tool.json",
+            "--workspace",
+            "port",
+            "--no-seal",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        init_human.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init_human.stderr)
+    );
+    let init_text = String::from_utf8(init_human.stdout).unwrap();
+    assert!(
+        init_text.contains("Initialized migration into \"port\""),
+        "{init_text}"
+    );
+    assert!(init_text.contains("Tool snapshot: pinned ("), "{init_text}");
+
+    // `ata start --again --old ... --new ...` MUST fail with exit 2 and leave everything intact.
+    let refused_custom = custom.ata(
+        &[
+            "start",
+            "--again",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/new.py",
+            "--shared",
+            "data",
+            "--no-seal",
+        ],
+        2,
+    );
+    assert!(
+        refused_custom["message"]
+            .as_str()
+            .unwrap()
+            .contains("ata snapshot"),
+        "{refused_custom}"
+    );
+    assert_eq!(custom.read("ata/ata-tool.json"), custom_manifest_text);
+    assert!(custom.ata(&["status"], 0).get("tool").is_none());
+    let gate_custom = custom.ata(&["gate"], 1);
+    assert_eq!(
+        gate_custom["units"][0]["event"]["passed"], false,
+        "{gate_custom}"
+    );
+    let checkers = custom.ata(&["show", "checkers"], 0);
+    assert_eq!(checkers["checkers"][0]["name"], "must_pass", "{checkers}");
+
+    // (b) A generated migration later hardened by the user via `ata snapshot` refuses `--again`.
+    let hardened = Project::new();
+    hardened.start(&["--no-seal"], 0);
+    hardened.write("ata/checker.py", failing_checker);
+    hardened.write("ata/ata-tool.json", &custom_manifest_text);
+    hardened.ata(&["snapshot"], 0);
+
+    let refused_hardened = hardened.ata(
+        &[
+            "start",
+            "--again",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/new.py -u",
+            "--shared",
+            "data",
+            "--no-seal",
+        ],
+        2,
+    );
+    assert!(
+        refused_hardened["message"]
+            .as_str()
+            .unwrap()
+            .contains("ata snapshot"),
+        "{refused_hardened}"
+    );
+    assert_eq!(hardened.read("ata/ata-tool.json"), custom_manifest_text);
+    let status_hardened = hardened.ata(&["status"], 0);
+    assert_eq!(
+        status_hardened["tool"]["replacement_count"], 1,
+        "{status_hardened}"
+    );
+
+    // (c) A pool-backed manifest at `ata/ata-tool.json` with identical generated shape but non-empty
+    // `ata/inputs.jsonl` initialized via `--manifest` also refuses `ata start --again --old ...`.
+    let pooled = Project::new();
+    let base_text = model.read("ata/ata-tool.json");
+    pooled.write("ata/ata-tool.json", &base_text);
+    pooled.write("ata/inputs.jsonl", &pool_line("2"));
+    pooled.ata(
+        &[
+            "start",
+            "--manifest",
+            "ata/ata-tool.json",
+            "--workspace",
+            "port",
+            "--no-seal",
+        ],
+        0,
+    );
+    let refused_pooled = pooled.ata(
+        &[
+            "start",
+            "--again",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/new.py -u",
+            "--shared",
+            "data",
+            "--no-seal",
+        ],
+        2,
+    );
+    assert!(
+        refused_pooled["message"]
+            .as_str()
+            .unwrap()
+            .contains("ata snapshot"),
+        "{refused_pooled}"
+    );
+    assert_eq!(pooled.read("ata/ata-tool.json"), base_text);
+}
+
+#[test]
+fn start_again_with_nondeterministic_old_leaves_manifest_and_snapshot_untouched() {
+    let project = Project::new();
+    project.write(
+        "src/nondet.py",
+        "import sys, time\nprint(time.time_ns(), sys.argv[1:])\n",
+    );
+    project.start(&["--no-seal"], 0);
+    let gate = project.ata(&["gate"], 0);
+    assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
+    assert_eq!(project.status(), "verified");
+
+    let manifest_before = project.read("ata/ata-tool.json");
+    let diff_before = project.read(".ata/work/diff.json");
+
+    let failed = project.ata(
+        &[
+            "start",
+            "--again",
+            "--old",
+            "python3 src/nondet.py",
+            "--new",
+            "python3 port/new.py",
+            "--shared",
+            "data",
+            "--no-seal",
+        ],
+        2,
+    );
+    assert!(
+        failed["message"]
+            .as_str()
+            .unwrap()
+            .contains("different results"),
+        "{failed}"
+    );
+    assert_eq!(project.read("ata/ata-tool.json"), manifest_before);
+    assert_eq!(project.read(".ata/work/diff.json"), diff_before);
+    let status = project.ata(&["status"], 0);
+    assert_eq!(status["units"][0]["status"], "verified", "{status}");
+    assert!(status.get("tool").is_none(), "{status}");
+}
+
+#[test]
+fn non_generated_manifest_options_use_actual_points_and_skip_absent_components() {
+    let scenario = Scenario::from_body(json!({
+        "steps": [{"action": "run", "input": {"$map": [["args", ["2"]]]}}],
+        "points": {"done": {
+            "after_step": 0,
+            "components": ["stdout", "stderr", "exit_code"],
+        }},
+    }))
+    .unwrap();
+    let pool_text = format!("{}\n", canonical_json(&scenario.to_json()).unwrap());
+    let manifest = json!({
+        "schema": "urn:ata-protocol:schema:manifest:0",
+        "name": "custom-points",
+        "version": "0.1.0",
+        "operations": {
+            "discover": {
+                "mode": "default",
+                "command": ["ata", "operation", "discover"],
+            }
+        },
+        "sources": {
+            "old": {
+                "driver": {
+                    "name": "command",
+                    "version": "0.1.0",
+                    "execution": "batch",
+                    "command": ["ata", "driver", "command"],
+                    "files": [],
+                    "inputs": {"original_files": ["old"], "shared_files": ["s1"]},
+                    "slots": {
+                        "program": ["python3", "src/old.py"],
+                        "run_files": {
+                            "src": {"original_file": "old"},
+                            "data": {"shared_file": "s1"},
+                        },
+                        "pass_env": ["PATH"],
+                        "timeout_seconds": 10,
+                        "observations": ["stdout", "stderr", "exit_code"],
+                    },
+                }
+            }
+        },
+        "targets": {
+            "new": {
+                "prepare": {
+                    "mode": "default",
+                    "command": ["ata", "operation", "prepare"],
+                    "slots": {"artifacts": {"new": "."}},
+                },
+                "driver": {
+                    "name": "command",
+                    "version": "0.1.0",
+                    "execution": "batch",
+                    "command": ["ata", "driver", "command"],
+                    "files": [],
+                    "inputs": {"artifacts": ["new"], "shared_files": ["s1"]},
+                    "slots": {
+                        "program": ["python3", "port/new.py"],
+                        "run_files": {
+                            "port": {"artifact": "new"},
+                            "data": {"shared_file": "s1"},
+                        },
+                        "pass_env": ["PATH"],
+                        "timeout_seconds": 10,
+                        "observations": ["stdout", "stderr", "exit_code"],
+                    },
+                }
+            }
+        },
+        "files": {"inputs": "inputs.jsonl"},
+        "original_files": {"old": "src"},
+        "shared_files": {"s1": "data"},
+        "scenario_pools": {"main": "inputs"},
+    });
+    let manifest_text = canonical_json(&manifest).unwrap() + "\n";
+
+    // (a) `--ignore-stderr` opens exactly one proposal for `done:$.stderr` (no `end:$.stderr`,
+    // no duplicate `p-2`, no duplicate `stderr, stderr` in reason).
+    let with_stderr = Project::new();
+    with_stderr.write("custom/ata-tool.json", &manifest_text);
+    with_stderr.write("custom/inputs.jsonl", &pool_text);
+    let started = with_stderr.ata(
+        &[
+            "start",
+            "--manifest",
+            "custom/ata-tool.json",
+            "--workspace",
+            "port",
+            "--ignore-stderr",
+            "--no-seal",
+        ],
+        0,
+    );
+    let proposals = started["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1, "{started}");
+    assert_eq!(proposals[0]["proposal"], "p-1", "{started}");
+    assert_eq!(proposals[0]["paths"], json!(["done:$.stderr"]), "{started}");
+    let no_p2 = with_stderr.ata(&["show", "proposal", "p-2"], 2);
+    assert_eq!(no_p2["code"], "unknown_proposal", "{no_p2}");
+    let p1 = with_stderr.ata(&["show", "proposal", "p-1"], 0);
+    let reason = p1["proposal"]["reason"].as_str().unwrap();
+    assert!(!reason.contains("stderr, stderr"), "{reason}");
+
+    // (b) `--ignore-file` on a manifest that does not observe `changed_files` opens no bogus
+    // `end:$.changed_files{...}` proposal.
+    let with_file = Project::new();
+    with_file.write("custom/ata-tool.json", &manifest_text);
+    with_file.write("custom/inputs.jsonl", &pool_text);
+    let started_file = with_file.ata(
+        &[
+            "start",
+            "--manifest",
+            "custom/ata-tool.json",
+            "--workspace",
+            "port",
+            "--ignore-file",
+            "foo.log",
+            "--no-seal",
+        ],
+        0,
+    );
+    assert_eq!(started_file["proposals"], json!([]), "{started_file}");
+    let no_p1 = with_file.ata(&["show", "proposal", "p-1"], 2);
+    assert_eq!(no_p1["code"], "unknown_proposal", "{no_p1}");
+}
+
+#[test]
+fn workspace_without_tool_or_manifest_is_refused() {
+    let project = Project::new();
+    let before_init = project.stops(&["--workspace", "other_dir"]);
+    assert!(
+        before_init.contains("--tool") && before_init.contains("--manifest"),
+        "{before_init}"
+    );
+
+    project.start(&["--no-seal"], 0);
+    let after_init = project.ata(&["start", "--workspace", "other_dir"], 2);
+    let message = after_init["message"].as_str().unwrap();
+    assert!(
+        message.contains("--tool") && message.contains("--manifest"),
+        "{message}"
     );
 }

@@ -557,10 +557,18 @@ impl Programs {
         let copies = &self.copies;
         let old = self.old.run(copies, copy, input, timeout);
         let old = old.map_err(Missing::Old)?;
-        if let End::TimedOut(seconds) = old.end {
-            return Err(Missing::Old(format!(
-                "the old program did not finish within {seconds} s"
-            )));
+        match old.end {
+            End::Code(_) => {}
+            End::TimedOut(seconds) => {
+                return Err(Missing::Old(format!(
+                    "the old program did not finish within {seconds} s"
+                )));
+            }
+            End::Signal(signal) => {
+                return Err(Missing::Old(format!(
+                    "the old program was stopped by signal {signal}"
+                )));
+            }
         }
         let new = self.new.run(copies, copy, input, timeout);
         let new = new.map_err(Missing::New)?;

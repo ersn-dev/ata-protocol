@@ -121,6 +121,11 @@ impl Start {
             (Some(name), _) => Some(ToolSource::Installed(name)),
             (None, path) => path.map(ToolSource::Manifest),
         };
+        if self.workspace.is_some() && tool.is_none() {
+            return Err(crate::invalid_request(
+                "--workspace requires --tool NAME or --manifest PATH",
+            ));
+        }
         let from = if let (Some(old), Some(new)) = (self.old, self.new) {
             StartFrom::Commands(Commands {
                 old,

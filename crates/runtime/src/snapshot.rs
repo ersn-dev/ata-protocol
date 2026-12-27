@@ -141,9 +141,10 @@ pub(crate) fn materialize_active_snapshot(
     Ok((materialized, manifest_path))
 }
 
-/// Read and parse the manifest JSON pinned in the active tool snapshot, if any.
-pub(crate) fn active_snapshot_manifest(store: &FsStore) -> Result<Option<Json>, ApiError> {
-    let mut tx = store.lock()?;
+/// Read the active trusted [`ToolSnapshot`] descriptor from `tx`, if any.
+fn active_snapshot_descriptor(
+    tx: &mut dyn StoreTransaction,
+) -> Result<Option<ToolSnapshot>, ApiError> {
     let history = tx.history()?;
     let Some(snapshot_digest) = history
         .events
@@ -162,7 +163,15 @@ pub(crate) fn active_snapshot_manifest(store: &FsStore) -> Result<Option<Json>, 
             code: ErrorCode::InvalidStateFile,
             message: format!("tool snapshot descriptor {snapshot_digest} is missing"),
         })?;
-    let descriptor: ToolSnapshot = descriptor_text.parse()?;
+    Ok(Some(descriptor_text.parse()?))
+}
+
+/// Read and parse the manifest JSON pinned in the active tool snapshot, if any.
+pub(crate) fn active_snapshot_manifest(store: &FsStore) -> Result<Option<Json>, ApiError> {
+    let mut tx = store.lock()?;
+    let Some(descriptor) = active_snapshot_descriptor(tx.as_mut())? else {
+        return Ok(None);
+    };
     let manifest_bytes = tx
         .object_bytes(descriptor.manifest.clone())?
         .ok_or_else(|| {
@@ -184,6 +193,27 @@ pub(crate) fn active_snapshot_manifest(store: &FsStore) -> Result<Option<Json>, 
         ))
     })?;
     Ok(Some(manifest))
+}
+
+/// Read the raw bytes of a bound file in the active tool snapshot by its manifest-relative path.
+pub(crate) fn active_snapshot_file_bytes(
+    store: &FsStore,
+    rel_path: &str,
+) -> Result<Option<Vec<u8>>, ApiError> {
+    let mut tx = store.lock()?;
+    let Some(descriptor) = active_snapshot_descriptor(tx.as_mut())? else {
+        return Ok(None);
+    };
+    let Some(entry) = descriptor.files.iter().find(|entry| entry.path == rel_path) else {
+        return Ok(None);
+    };
+    let bytes = tx.object_bytes(entry.digest.clone())?.ok_or_else(|| {
+        invalid_state(format!(
+            "snapshotted file object {} ({}) is missing",
+            entry.digest, entry.path
+        ))
+    })?;
+    Ok(Some(bytes))
 }
 
 fn max_parent_depth(snapshot: &ToolSnapshot) -> usize {

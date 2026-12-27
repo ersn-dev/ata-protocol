@@ -18,12 +18,14 @@ use ata_types::{
         serde_json::{Map, json},
     },
     scenario::{PointObservation, is_name},
+    sides::OriginalSide as _,
     value::{Data, Value},
 };
 
 use crate::{
     Runtime,
     diff::{database_of, matches},
+    tool_session,
     work::SavedDiff,
 };
 
@@ -184,6 +186,25 @@ fn matched_files(
         }
     }
     matched
+}
+
+/// Selector paths for `ata start` exclusion options against a generated manifest's default point,
+/// used when pre-checking an updated `--old` command before recording.
+pub(crate) fn option_exclusions_for_recording(
+    root: &Path,
+    ignore_stderr: bool,
+    ignore_files: &[String],
+    readers: &[String],
+    observed: &BTreeSet<String>,
+) -> Vec<SelectorPath> {
+    let mut selectors = Vec::new();
+    if ignore_stderr {
+        selectors.push(stderr_selector(DEFAULT_POINT));
+    }
+    for file in matched_files(root, ignore_files, readers, observed) {
+        selectors.push(changed_file_selector(DEFAULT_POINT, &file));
+    }
+    selectors
 }
 
 /// Whether `contract` already has a scenario-wide `excluded` rule covering `target`.
@@ -367,12 +388,37 @@ struct VisibleBaseline {
 
 /// Visible recorded observations' `changed_files` paths and observed point names declaring
 /// `stderr` / `changed_files` for `unit`. Never inspects hidden or unspent sealed scenarios.
-fn visible_baseline_info(runtime: &mut Runtime, unit: &str) -> Result<VisibleBaseline, ApiError> {
+/// For a non-generated manifest whose unit has no recorded baseline yet, inspects its scenario
+/// pool declarations so proposals target the unit's actual points and components.
+fn visible_baseline_info(
+    runtime: &mut Runtime,
+    unit: &str,
+    is_generated: bool,
+) -> Result<VisibleBaseline, ApiError> {
     let shown = runtime.kernel.agent_inputs(UnitRequest {
         unit: unit.to_owned(),
     })?;
-    if shown.undrawn || shown.scenarios.is_empty() {
+    if shown.undrawn {
         return Ok(VisibleBaseline::default());
+    }
+    if shown.scenarios.is_empty() {
+        let mut info = VisibleBaseline::default();
+        if !is_generated {
+            let session = tool_session(&runtime.root, &runtime.workspace, &runtime.session.target);
+            if let Ok(pool) = runtime.tool.original(session).pool(unit.to_owned()) {
+                for scenario in pool {
+                    for decl in scenario.points() {
+                        if decl.components.iter().any(|c| c == "stderr") {
+                            info.stderr_points.insert(decl.name.clone());
+                        }
+                        if decl.components.iter().any(|c| c == "changed_files") {
+                            info.file_points.insert(decl.name.clone());
+                        }
+                    }
+                }
+            }
+        }
+        return Ok(info);
     }
     let visible: BTreeSet<&str> = shown
         .scenarios
@@ -412,11 +458,12 @@ impl Runtime {
         saved: &SavedDiff,
         explicit: &ExclusionOptions<'_>,
         trial_files: &BTreeSet<String>,
+        is_generated: bool,
     ) -> Result<Option<OptionProposal>, ApiError> {
         if !saved.ignore_stderr && saved.ignore_files.is_empty() && saved.readers.is_empty() {
             return Ok(None);
         }
-        let baseline_info = visible_baseline_info(self, unit)?;
+        let baseline_info = visible_baseline_info(self, unit, is_generated)?;
         let mut observed = trial_files.clone();
         observed.extend(baseline_info.files);
 
@@ -428,18 +475,16 @@ impl Runtime {
             &observed,
         );
 
-        let stderr_point_list: Vec<String> =
-            if self.is_generated() || baseline_info.stderr_points.is_empty() {
-                vec![DEFAULT_POINT.to_owned()]
-            } else {
-                baseline_info.stderr_points.into_iter().collect()
-            };
-        let file_point_list: Vec<String> =
-            if self.is_generated() || baseline_info.file_points.is_empty() {
-                vec![DEFAULT_POINT.to_owned()]
-            } else {
-                baseline_info.file_points.into_iter().collect()
-            };
+        let stderr_point_list: Vec<String> = if is_generated {
+            vec![DEFAULT_POINT.to_owned()]
+        } else {
+            baseline_info.stderr_points.into_iter().collect()
+        };
+        let file_point_list: Vec<String> = if is_generated {
+            vec![DEFAULT_POINT.to_owned()]
+        } else {
+            baseline_info.file_points.into_iter().collect()
+        };
 
         // Ordered deterministically by rendered selector path.
         let mut desired: BTreeMap<String, (SelectorPath, Option<String>, bool)> = BTreeMap::new();
@@ -543,10 +588,14 @@ impl Runtime {
             }));
         }
 
-        let items: Vec<String> = exclusions
-            .iter()
-            .map(|(_, file)| file.clone().unwrap_or_else(|| "stderr".to_owned()))
-            .collect();
+        let mut seen_items = BTreeSet::new();
+        let mut items = Vec::new();
+        for (_, file) in &exclusions {
+            let label = file.clone().unwrap_or_else(|| "stderr".to_owned());
+            if seen_items.insert(label.clone()) {
+                items.push(label);
+            }
+        }
         let reason = format!(
             "Exclude {} from the final check (from ata start options)",
             describe_items(&items)
