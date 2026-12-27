@@ -2,6 +2,7 @@
 //!
 //! - `cli_surface`: command grouping, auto-discover, multi-unit defaults, and `Next:` hints.
 //! - `command_driver`: the shipped `command` driver.
+//! - `concurrent_migrations`: two separate folders running `ata` concurrently under one authority dir.
 //! - `diff`: `ata diff OLD NEW` without a session.
 //! - `default_operations`: default discover/prepare operations run by the binary itself.
 //! - `http_sequence_driver`: the shipped `http-sequence` driver over NDJSON.
@@ -18,6 +19,7 @@
 
 mod cli_surface;
 mod command_driver;
+mod concurrent_migrations;
 mod default_operations;
 mod diff;
 mod http_sequence_driver;
