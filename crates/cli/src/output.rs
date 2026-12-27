@@ -22,7 +22,7 @@ use ata_types::{
 
 use crate::io_failure;
 
-pub(crate) fn gate_next_hint(event: &GateEvent) -> String {
+pub(crate) fn gate_next_hint(event: &GateEvent, decisions: &Decisions) -> String {
     if event.passed {
         return "ata confidence".into();
     }
@@ -30,8 +30,8 @@ pub(crate) fn gate_next_hint(event: &GateEvent) -> String {
         return "the approved contract leaves nothing to check for this unit".into();
     }
     let has = |needle: &str| event.reasons.iter().any(|r| r.contains(needle));
-    if waits_for_decision(&event.reasons) {
-        "ata decide".into()
+    if waits_for_decision(&event.reasons, decisions) {
+        "go on with other work; at the end the user can decide what waits with ata decide".into()
     } else if has("insufficient unspent sealed") {
         format!("ata seal {}", event.unit)
     } else if has("requires --env separate") {
@@ -68,7 +68,10 @@ pub(crate) fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
     if units.is_empty() {
         return Some("ata start");
     }
-    if units.iter().any(|entry| waits_for_decision(&entry.reasons)) {
+    if units
+        .iter()
+        .any(|entry| waits_for_decision(&entry.reasons, &entry.decisions))
+    {
         return Some("ata decide");
     }
     let mut any_supported = false;
@@ -101,12 +104,17 @@ pub(crate) fn status_next_hint(units: &[StatusEntry]) -> Option<&'static str> {
     }
 }
 
-/// Whether an undecided contract declares, or may declare, an input a new requirement; neither a
-/// recording nor a gate helps before the user decides it.
-fn waits_for_decision(reasons: &[String]) -> bool {
-    reasons
-        .iter()
-        .any(|reason| reason.contains("which nobody has decided"))
+/// Whether only a decision helps, and neither a recording nor a gate: an undecided contract
+/// declares an input a new requirement, or may excuse that the original does not repeat its
+/// results, or the new results of a changed original wait.
+fn waits_for_decision(reasons: &[String], decisions: &Decisions) -> bool {
+    let waits = |action| decisions.undecided.iter().any(|p| p.action == action);
+    reasons.iter().any(|reason| {
+        reason.contains("which nobody has decided")
+            || reason.contains("does not reproduce the baseline")
+                && (waits(Action::SetContract) || waits(Action::ReRecord))
+            || reason.contains("stale original revision") && waits(Action::ReRecord)
+    })
 }
 
 /// What to do after approving a proposal. A removal takes effect with the approval itself.
@@ -1349,12 +1357,16 @@ mod tests {
 
     #[test]
     fn gate_next_hint_covers_pass_human_blocks_and_code_mismatch() {
-        assert_eq!(gate_next_hint(&sample_gate(true, None)), "ata confidence");
+        let none = Decisions::default();
+        assert_eq!(
+            gate_next_hint(&sample_gate(true, None), &none),
+            "ata confidence"
+        );
 
         let with_reason = |reason: &str| {
             let mut gate = sample_gate(false, None);
             gate.reasons = vec![reason.into()];
-            gate_next_hint(&gate)
+            gate_next_hint(&gate, &none)
         };
         assert_eq!(
             with_reason("insufficient unspent sealed scenarios"),
@@ -1451,11 +1463,54 @@ mod tests {
     fn a_contract_that_leaves_nothing_to_check_does_not_blame_the_target() {
         let mut gate = sample_gate(false, None);
         gate.reasons = vec!["the report evaluates no behavioral assertion".into()];
-        let hint = gate_next_hint(&gate);
+        let hint = gate_next_hint(&gate, &Decisions::default());
         assert!(hint.contains("leaves nothing to check"), "{hint}");
         gate.reasons
             .push("mismatches outside the approved contract".into());
-        assert!(gate_next_hint(&gate).starts_with("fix the target"));
+        assert!(gate_next_hint(&gate, &Decisions::default()).starts_with("fix the target"));
+    }
+
+    #[test]
+    fn no_hint_repeats_a_command_while_only_a_decision_helps() {
+        let waiting = |action| Decisions {
+            undecided: vec![ata_types::decisions::UndecidedProposal {
+                proposal: "p-1".into(),
+                action,
+                reason: "waits".into(),
+                changes: None,
+                rejected_before: None,
+            }],
+            ..Decisions::default()
+        };
+        let unstable = "original recording does not reproduce the baseline";
+        let changed = "stale original revision";
+        for (reason, action, decides) in [
+            (unstable, Some(Action::SetContract), true),
+            (unstable, Some(Action::ReRecord), true),
+            (changed, Some(Action::ReRecord), true),
+            // Neither decision would make the changed original the recorded one.
+            (changed, Some(Action::SetContract), false),
+            (changed, None, false),
+        ] {
+            let decisions = action.map_or_else(Decisions::default, waiting);
+            let mut gate = sample_gate(false, None);
+            gate.reasons = vec![reason.into()];
+            let hint = gate_next_hint(&gate, &decisions);
+            assert_eq!(hint.contains("ata decide"), decides, "{reason}: {hint}");
+            assert_eq!(hint.contains("--again"), !decides, "{reason}: {hint}");
+            let entry = StatusEntry {
+                unit: "calc".into(),
+                source: "python".into(),
+                status: UnitStatus::Recorded,
+                reasons: gate.reasons,
+                unauthenticated_decisions: Vec::new(),
+                contract_digest: None,
+                policy_digest: None,
+                decisions,
+            };
+            let next = if decides { "ata decide" } else { "ata gate" };
+            assert_eq!(status_next_hint(&[entry]), Some(next), "{reason}");
+        }
     }
 
     #[test]
