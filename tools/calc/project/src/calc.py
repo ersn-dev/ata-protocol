@@ -17,6 +17,8 @@ def format_amount(cents):
 def split(cents, parts):
     if parts <= 0:
         raise ValueError("parts must be positive")
+    if parts > 1000:
+        raise ValueError("too many parts")
     base, rest = divmod(cents, parts)
     return [base + 1 if i < rest else base for i in range(parts)]
 
