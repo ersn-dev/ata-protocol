@@ -621,7 +621,8 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                             write_comparison(out, report)?;
                         }
                         if !response.event.passed {
-                            writeln!(out, "Next: {}", gate_next_hint(&response.event))?;
+                            let next = gate_next_hint(&response.event, &response.decisions);
+                            writeln!(out, "Next: {next}")?;
                         }
                     }
                     if all_passed {
