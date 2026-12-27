@@ -13,7 +13,7 @@ Workflow:
                         record the old program and show how to go on
   ata diff              compare the new program with it, after each part
   # An agent can do the same through ata-mcp
-  ata gate              reproduce baselines and attest verification checks
+  ata --final           run the final behavior check and print the report
 
 Agents using ata, and tool authors: see
   https://github.com/ersn-dev/ata-protocol/blob/main/docs/agents.md";
@@ -27,9 +27,9 @@ Setup & Recording:
   add            Record more inputs, or save a generator of inputs for ata diff
 
 Verification:
+  --final        Run the final behavior check and print the report
   diff           Run two programs on the same inputs and show where they differ
   compare        Build and compare target with baseline (diagnostic)
-  reproduce      Reproduce a baseline on the original side
   gate           Reproduce baseline and attest verification checks
   status         Show migration status and reasons
 
@@ -38,7 +38,6 @@ Review & Trust:
   remove-inputs  Propose to remove recorded inputs from a unit
   decide         Approve or reject proposals, or set the decision mode
   recover        Interactively authorize a new trusted history suffix
-  snapshot       Replace the session's pinned tool snapshot
 
 Inspection & Authoring:
   show           Inspect recorded state, files, checkers, context, or proposals
@@ -52,7 +51,10 @@ Options:
   -V, --version            Print version
 
 Advanced:
+  reproduce                Reproduce a baseline on the original side (CI / separate env)
+  snapshot                 Replace the session's pinned tool snapshot
       --authority <AUTHORITY>  Local authority directory outside `.ata/` (overrides `ATA_AUTHORITY_DIR`)
+      --env <ENV>              Gate execution environment (`local` or `separate`) for `--final`
 
 {after-help}";
 
@@ -314,8 +316,23 @@ pub(crate) struct Args {
     /// Emit the result as canonical JSON.
     #[arg(long, global = true)]
     pub(crate) json: bool,
+    /// Run the final behavior check and print the report.
+    #[arg(long = "final", num_args = 0.., value_name = "UNIT")]
+    pub(crate) final_units: Option<Vec<String>>,
+    /// Force a new run even when nothing changed.
+    #[arg(long, requires = "final_units")]
+    pub(crate) again: bool,
+    /// Strict verification mode (larger secret batches, optional checkers, technical details).
+    #[arg(long, requires = "final_units")]
+    pub(crate) strict: bool,
+    /// Show technical details (digests, rule ids, raw values).
+    #[arg(long, requires = "final_units")]
+    pub(crate) verbose: bool,
+    /// Gate execution environment (`local` or `separate`).
+    #[arg(long, value_enum, requires = "final_units", help_heading = "Advanced")]
+    pub(crate) env: Option<GateEnvArg>,
     #[command(subcommand)]
-    pub(crate) command: Command,
+    pub(crate) command: Option<Command>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -375,8 +392,8 @@ pub(crate) enum Command {
     Diff(crate::commands::diff::Diff),
     /// Build the target and compare it with the recorded baseline; the result is not authoritative.
     Compare { units: Vec<String> },
-    /// Propose a migration contract (set-contract) or gate policy (set-policy) for user review.
-    #[command(group(ArgGroup::new("document").required(true).args(["contract", "policy"])))]
+    /// Propose a migration contract (set-contract), gate policy (set-policy), or stderr ignore rule for user review.
+    #[command(group(ArgGroup::new("document").required(true).args(["contract", "policy", "ignore_stderr"])))]
     Propose {
         unit: String,
         /// Contract document file.
@@ -385,6 +402,9 @@ pub(crate) enum Command {
         /// Gate policy document file.
         #[arg(long)]
         policy: Option<PathBuf>,
+        /// Propose a contract rule that ignores stderr for this unit.
+        #[arg(long)]
+        ignore_stderr: bool,
         /// Explanation the user will review.
         #[arg(long)]
         reason: String,
@@ -451,7 +471,96 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Result<Command, clap::Error> {
-        Args::try_parse_from(["ata"].iter().chain(args)).map(|args| args.command)
+        Args::try_parse_from(["ata"].iter().chain(args))
+            .map(|args| args.command.expect("expected subcommand"))
+    }
+
+    #[test]
+    fn final_flags_and_ignore_stderr_parse_cleanly() {
+        let bare = Args::try_parse_from(["ata", "--final"]).unwrap();
+        assert_eq!(bare.final_units.as_deref(), Some(&[][..]));
+        assert!(bare.command.is_none());
+        assert!(!bare.again);
+        assert!(!bare.strict);
+        assert!(!bare.verbose);
+        assert_eq!(bare.env, None);
+
+        let full = Args::try_parse_from([
+            "ata",
+            "--final",
+            "calc",
+            "--again",
+            "--strict",
+            "--verbose",
+            "--env",
+            "separate",
+            "--json",
+        ])
+        .unwrap();
+        assert_eq!(full.final_units.as_deref(), Some(&["calc".to_owned()][..]));
+        assert!(full.again);
+        assert!(full.strict);
+        assert!(full.verbose);
+        assert!(full.json);
+        assert_eq!(full.env, Some(GateEnvArg::Separate));
+
+        let json_first = Args::try_parse_from(["ata", "--json", "--final", "calc"]).unwrap();
+        assert!(json_first.json);
+        assert_eq!(
+            json_first.final_units.as_deref(),
+            Some(&["calc".to_owned()][..])
+        );
+
+        let global_before_subcommand =
+            Args::try_parse_from(["ata", "--json", "start", "--old", "old", "--new", "new"])
+                .unwrap();
+        assert!(global_before_subcommand.json);
+        assert!(global_before_subcommand.final_units.is_none());
+        assert!(matches!(
+            global_before_subcommand.command,
+            Some(Command::Start(_))
+        ));
+
+        assert!(Args::try_parse_from(["ata", "init"]).is_err());
+        assert!(Args::try_parse_from(["ata", "init", "--help"]).is_err());
+
+        let Command::Propose {
+            unit,
+            contract,
+            policy,
+            ignore_stderr,
+            reason,
+        } = parse(&[
+            "propose",
+            "calc",
+            "--ignore-stderr",
+            "--reason",
+            "tracebacks differ",
+        ])
+        .unwrap()
+        else {
+            panic!("expected propose");
+        };
+        assert_eq!(unit, "calc");
+        assert!(contract.is_none());
+        assert!(policy.is_none());
+        assert!(ignore_stderr);
+        assert_eq!(reason, "tracebacks differ");
+
+        assert!(matches!(
+            parse(&["start", "--old", "old", "--new", "new"]).unwrap(),
+            Command::Start(_)
+        ));
+        assert!(matches!(
+            parse(&["diff", "old", "new"]).unwrap(),
+            Command::Diff(_)
+        ));
+        let Command::Gate { units, again, .. } = parse(&["gate", "calc", "--again"]).unwrap()
+        else {
+            panic!("expected gate");
+        };
+        assert_eq!(units, ["calc"]);
+        assert!(again);
     }
 
     #[test]
