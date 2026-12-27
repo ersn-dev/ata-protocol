@@ -214,6 +214,17 @@ pub(crate) struct Argv {
 }
 
 impl Argv {
+    /// Whether this is the host command with exactly these arguments.
+    pub(crate) fn is_host_command(&self, words: &[&str]) -> bool {
+        self.names_host()
+            && self.arguments.len() == words.len()
+            && self
+                .arguments
+                .iter()
+                .zip(words)
+                .all(|(argument, word)| matches!(argument, Argument::Text(text) if text == word))
+    }
+
     pub(crate) fn read(json: &Json, directory: &Path, scope: &Scope<'_>) -> Result<Self, String> {
         let (executable, arguments) = list(json, "command")?
             .split_first()

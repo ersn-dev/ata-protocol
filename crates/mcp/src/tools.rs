@@ -376,7 +376,7 @@ mod tests {
             DiscoverResponse, FilesResponse, UnitStatus,
         },
         compare::CompareReport,
-        independence::{IndependenceSummary, IndependenceVerdict, SealedSummary},
+        independence::{IndependenceFacts, SealedSummary},
         state::Action,
     };
 
@@ -483,10 +483,7 @@ mod tests {
                 outputs_matched: 0,
                 outputs_total: 0,
                 outputs_not_run: 0,
-                independence: IndependenceSummary {
-                    verdict: IndependenceVerdict::Unknown,
-                    evidence: Vec::new(),
-                },
+                independence: Default::default(),
                 sealed: SealedSummary::not_run(),
                 reasons: Vec::new(),
                 requires_human: false,
@@ -576,7 +573,7 @@ mod tests {
                 "outputs_matched": 0,
                 "outputs_total": 0,
                 "outputs_not_run": 0,
-                "independence": {"verdict": "unknown"},
+                "independence": IndependenceFacts::not_run(),
                 "sealed": {"status": "not-run", "batch_size": 0},
                 "summary": "Passed. Hidden results are not counted here.",
                 "decisions": ask,

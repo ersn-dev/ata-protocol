@@ -18,7 +18,7 @@ use ata_runtime::{
     },
     start::DEFAULT_TIMEOUT_SECONDS,
 };
-use ata_types::api::ApiError;
+use ata_types::{api::ApiError, json::serde_json::Value as Json};
 
 use crate::{invalid_request, output::canonical};
 
@@ -308,12 +308,17 @@ fn end(end: End) -> String {
 }
 
 /// The sample file, or the input as the JSON line that repeats it.
-fn describe(input: &ProgramInput) -> String {
+pub(crate) fn describe(input: &ProgramInput) -> String {
     if let Some(sample) = &input.sample {
         return format!("sample {sample}");
     }
+    describe_json(input.to_json())
+}
+
+/// JSON on one line, cut when it is long.
+pub(super) fn describe_json(value: Json) -> String {
     let mut line = String::new();
-    for character in canonical(input.to_json()).chars() {
+    for character in canonical(value).chars() {
         // Written so that it can be seen and the line still repeats the input.
         if is_hidden(character) {
             for unit in character.encode_utf16(&mut [0; 2]) {

@@ -1,4 +1,4 @@
-//! Independence verdict and concrete gate-evidence summary types (ADR-031, #180).
+//! Independence facts and concrete gate-evidence summary types (ADR-031, #180).
 
 use std::collections::BTreeMap;
 
@@ -15,37 +15,119 @@ pub fn is_no_original_invocation_kind(kind: &str) -> bool {
     kind == "no-original-invocation" || kind == "x-no-original-invocation"
 }
 
-/// Honest independence verdict derived from recorded gate evidence.
+/// One of the checks for whether the new program works without the original.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum IndependenceVerdict {
-    /// All three ATA independence layers passed and no no-original-invocation checker failed.
-    Yes,
-    /// At least one independence layer or no-original-invocation checker failed.
-    No,
-    /// No independence failure was recorded, but not all three ATA layers passed.
-    Unknown,
+pub enum IndependenceCheckName {
+    /// Whether the files of the original were left out where the new program ran.
+    OriginalLeftOut,
+    /// Whether the new program holds copied source of the original.
+    CopiedSource,
+    /// Whether the inputs that nobody saw before passed.
+    SecretInputs,
+    /// What the configured checkers for calls to the original found.
+    Checkers,
 }
 
-impl IndependenceVerdict {
-    /// Wire string representation (`yes`, `no`, or `unknown`).
+impl IndependenceCheckName {
+    /// Every check, in the order of [`IndependenceFacts::checks`].
+    pub const ALL: [Self; 4] = [
+        Self::OriginalLeftOut,
+        Self::CopiedSource,
+        Self::SecretInputs,
+        Self::Checkers,
+    ];
+
+    /// Wire string representation.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Yes => "yes",
-            Self::No => "no",
-            Self::Unknown => "unknown",
+            Self::OriginalLeftOut => "original-left-out",
+            Self::CopiedSource => "copied-source",
+            Self::SecretInputs => "secret-inputs",
+            Self::Checkers => "checkers",
         }
     }
 }
 
-/// Independence verdict paired with concrete failing evidence when the verdict is `no`.
+/// How one independence check ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IndependenceStatus {
+    /// It ran and found nothing.
+    Pass,
+    /// It found something.
+    Fail,
+    /// It gave no result.
+    NotRun,
+    /// There is nothing that it could check.
+    NotApplicable,
+}
+
+impl IndependenceStatus {
+    /// Wire string representation.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Fail => "fail",
+            Self::NotRun => "not-run",
+            Self::NotApplicable => "not-applicable",
+        }
+    }
+}
+
+/// One independence check with its result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndependenceSummary {
-    /// Honest independence verdict.
-    pub verdict: IndependenceVerdict,
-    /// Concrete failing evidence items (present when `verdict` is `no`).
+pub struct IndependenceCheck {
+    /// Which check it is.
+    pub check: IndependenceCheckName,
+    /// How it ended.
+    pub status: IndependenceStatus,
+    /// One line of plain words, never empty.
+    pub reason: String,
+    /// What a failed check found, one string per finding.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<String>,
+}
+
+/// What ATA checked about the independence of the new program, and what it did not. There is no
+/// overall value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndependenceFacts {
+    /// One entry for each of [`IndependenceCheckName::ALL`], in that order.
+    pub checks: Vec<IndependenceCheck>,
+    /// Always [`IndependenceFacts::NOT_CHECKED`].
+    pub not_checked: String,
+}
+
+impl IndependenceFacts {
+    /// What no check covers.
+    pub const NOT_CHECKED: &str =
+        "ATA did not check whether the program reaches the original another way.";
+
+    /// The facts for these results.
+    pub fn new(checks: Vec<IndependenceCheck>) -> Self {
+        Self {
+            checks,
+            not_checked: Self::NOT_CHECKED.to_owned(),
+        }
+    }
+
+    /// The facts of a check that ended before any of them could be found.
+    pub fn not_run() -> Self {
+        let checks = IndependenceCheckName::ALL.map(|check| IndependenceCheck {
+            check,
+            status: IndependenceStatus::NotRun,
+            reason: "the check did not get that far".to_owned(),
+            evidence: Vec::new(),
+        });
+        Self::new(checks.into())
+    }
+}
+
+impl Default for IndependenceFacts {
+    fn default() -> Self {
+        Self::not_run()
+    }
 }
 
 /// Breakdown of where a unit's compared inputs came from.
@@ -239,11 +321,9 @@ pub struct UnitGateSummary {
     /// Points not run due to driver timeout or earlier failure.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub outputs_not_run: u64,
-    /// Honest independence verdict derived from gate evidence.
-    pub ran_independently: IndependenceVerdict,
-    /// Concrete failing evidence when `ran_independently` is `no`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub independence_evidence: Vec<String>,
+    /// The independence facts, present when a trusted gate exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub independence: Option<IndependenceFacts>,
     /// Underlying evidence components, present when a trusted gate exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub components: Option<GateComponents>,

@@ -23,6 +23,9 @@ pub(crate) struct Add {
     /// What FILE is.
     #[arg(long = "as", value_enum, default_value_t = Kind::Inputs)]
     kind: Kind,
+    /// With `--as generator`: stop running this saved command.
+    #[arg(long)]
+    remove: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -37,6 +40,12 @@ impl Add {
     /// The request, with the inputs read.
     pub(crate) fn request(self) -> Result<AddRequest, ApiError> {
         let what = match self.kind {
+            Kind::Inputs if self.remove => {
+                return Err(invalid_request(
+                    "--remove is for a generator: ata add COMMAND --as generator --remove. To take out recorded inputs: ata remove-inputs",
+                ));
+            }
+            Kind::Generator if self.remove => Added::RemovedGenerator(self.what),
             Kind::Inputs => Added::Inputs(read_text(Path::new(&self.what))?),
             Kind::Generator if self.what == "-" => {
                 return Err(invalid_request(
@@ -67,6 +76,10 @@ pub(crate) fn show(out: &mut impl Write, report: &AddReport) -> io::Result<()> {
             }
             writeln!(out)?;
         }
+        None if report.removed => writeln!(
+            out,
+            "Removed the generator for {part}. Inputs that ata diff made with it before were never recorded."
+        )?,
         None => writeln!(
             out,
             "Saved the generator for {part}. ata diff runs it; the final check does not."

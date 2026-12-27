@@ -5,15 +5,16 @@ use std::{path::PathBuf, time::Duration};
 
 use ata_host::store::FsStore;
 use ata_types::{
-    api::{AgentKernelApi, AgentUnitState, ApiError, StatusRequest, UnitRequest},
+    api::{AgentKernelApi, AgentUnitState, ApiError, StatusRequest, UnitRequest, UnitStatus},
     decisions::DecisionMode,
     json::serde_json::json,
-    state::Store as _,
+    state::{Action, Store as _},
 };
 
 use super::{DiffReport, DiffRequest, ProgramInput, Verdict, diff, invalid};
 use crate::{
     Runtime, RuntimeConfig,
+    channel::daily,
     open::{open, project_root, store_for},
     response,
     start::{UNIT, nothing_set_up},
@@ -56,7 +57,7 @@ pub fn diff_session(
             .push_str(". To compare two programs without that: ata diff OLD NEW --inputs FILE");
         return Err(error);
     }
-    let mut runtime = open(root, config)?;
+    let mut runtime = daily(open(root, config)?);
     if !runtime.is_generated() {
         let part = request.part.as_deref().unwrap_or("UNIT");
         return Err(invalid(format!(
@@ -101,10 +102,20 @@ impl Runtime {
         request: SessionDiffRequest,
     ) -> Result<DiffReport, ApiError> {
         let part = &state.unit;
-        // Never the baseline itself: this runs on the user's channel, which sees hidden inputs.
+        // Never the baseline itself: it holds hidden inputs too.
         let recorded = self
             .kernel
             .agent_inputs(UnitRequest { unit: part.clone() })?;
+        // Without a recording nothing is hidden, and the marks are for the one that comes.
+        if state.status == UnitStatus::Discovered {
+            return Err(match state.decisions.undecided.first() {
+                Some(waiting) if waiting.action == Action::ReRecord => invalid(format!(
+                    "nothing is recorded for {part} until proposal {} is decided, so nothing was compared. A person decides it: ata decide",
+                    waiting.proposal
+                )),
+                _ => nothing_recorded(),
+            });
+        }
         if saved.keep_shown(&recorded) && !is_rebuilt {
             saved.write(store)?;
         }

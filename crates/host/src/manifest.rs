@@ -47,6 +47,8 @@ pub(crate) struct SourceCombination {
 pub(crate) struct Manifest {
     pub(crate) name: String,
     pub(crate) version: String,
+    /// What the author of the manifest tells the agent.
+    pub(crate) note: Option<String>,
     /// All declared sources mapped to their original-side drivers.
     pub(crate) sources: BTreeMap<String, Driver>,
     /// Each declared source's `required_commands`.
@@ -145,6 +147,7 @@ impl Manifest {
                 "original_files",
                 "shared_files",
                 "ignored_names",
+                "note",
             ],
             true,
         )?;
@@ -438,9 +441,19 @@ impl Manifest {
         let host = names_host.then(process::executable).transpose()?;
         let version = json::text(&fields["version"], "version")?.to_owned();
         let name = manifest_name.to_owned();
+        let note = fields
+            .get("note")
+            .map(|note| {
+                note.as_str()
+                    .filter(|note| note.chars().count() <= 1000)
+                    .map(str::to_owned)
+                    .ok_or("note must be a string of at most 1000 characters")
+            })
+            .transpose()?;
         Ok(Self {
             name,
             version,
+            note,
             sources,
             source_prerequisites,
             target_prerequisites,

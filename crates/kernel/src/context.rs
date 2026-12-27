@@ -191,6 +191,12 @@ impl Context {
             .collect()
     }
 
+    /// Whether the unit's only recording is in history that is still untrusted. After a recovery
+    /// this is over: the unit is then one without a baseline, whose first one needs approval.
+    pub(super) fn awaits_recovery(&self, unit: &str) -> bool {
+        self.history.trusted_from.is_none() && self.ledger.untrusted_record(unit).is_some()
+    }
+
     pub(super) fn require_trusted(&self) -> Result<(), ApiError> {
         self.history
             .trusted_from
@@ -350,7 +356,7 @@ impl Context {
     /// enough here: their inputs must be what the log says, however long the history is.
     pub(super) fn baseline(&self, unit: &str) -> Result<Baseline, ApiError> {
         let Some(active) = self.ledger.active(unit) else {
-            if self.ledger.untrusted_record(unit).is_some() {
+            if self.awaits_recovery(unit) {
                 return Err(unauthenticated_history());
             }
             return Err(error(

@@ -18,6 +18,8 @@ use crate::{
     Runtime,
     diff::{ProgramInput, Tried},
     open::store_for,
+    start::GIVE_INPUTS,
+    tool_log::ToolUse,
     work::SavedDiff,
 };
 
@@ -53,6 +55,8 @@ pub struct FinalReport {
     pub units: Vec<FinalUnitReport>,
     /// Overall end state (`Fix` > `WaitingForDecision` > `Done`).
     pub end_state: EndState,
+    /// Which tools were used, from the unprotected log; `None` when nothing is known.
+    pub tool_use: Option<ToolUse>,
 }
 
 /// Final check report for one unit.
@@ -173,6 +177,18 @@ pub struct CoverageSummary {
     pub short_line: String,
     /// Untested dimensions or coverage limits derived strictly from ATA's own data.
     pub never_tried: Vec<String>,
+}
+
+/// What the visible recorded inputs of a unit cover, whether or not a check ran.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InputCoverage {
+    /// How many there are; `None` while they are withheld, because the hidden part is not drawn
+    /// yet.
+    pub recorded: Option<u64>,
+    /// What none of them tried, in whole sentences.
+    pub never_tried: Vec<String>,
+    /// The same in a few words each, without what concerns the marks.
+    pub short: Vec<&'static str>,
 }
 
 /// Decode a canonical JSON value string from `Diff.expected` / `Diff.actual` into a plain-text
@@ -343,12 +359,8 @@ fn covering_pending_proposal(
     diff_path: &SelectorPath,
 ) -> Option<String> {
     for (proposal, contract) in pending.iter().rev() {
-        let covered = contract.rules.iter().any(|rule| {
-            rule.scenario
-                .as_deref()
-                .is_none_or(|scenario| scenario == scenario_id)
-                && rule.path.covers(diff_path)
-        });
+        let mut rules = contract.rules.iter();
+        let covered = rules.any(|rule| rule.covers(scenario_id, diff_path));
         if covered {
             return Some(proposal.id.clone());
         }
@@ -551,75 +563,11 @@ fn collect_accepted_differences(
     result
 }
 
-fn build_coverage(
-    runtime: &mut Runtime,
-    unit: &str,
-    gate: &GateResponse,
-) -> Result<CoverageSummary, ApiError> {
+fn build_coverage(gate: &GateResponse, inputs: InputCoverage) -> CoverageSummary {
     let origins = &gate.input_origins;
     let checked_inputs =
         origins.start + origins.added + origins.revealed + origins.sealed + origins.new_requirement;
-
-    let mut never_tried = Vec::new();
-    let mut short_tags = Vec::new();
-
-    let recorded = runtime.kernel.agent_inputs(UnitRequest {
-        unit: unit.to_owned(),
-    })?;
-    if recorded.undrawn {
-        never_tried.push("hidden inputs are not drawn yet".to_owned());
-    } else {
-        let mut tried = Tried::default();
-        let mut cmd_ids = Vec::new();
-        for scenario in &recorded.scenarios {
-            if let Some(input) = ProgramInput::from_scenario(scenario) {
-                tried.add(&input);
-                cmd_ids.push(scenario.scenario_id.as_str());
-            }
-        }
-        if !cmd_ids.is_empty() {
-            if !tried.stdin {
-                never_tried.push("no input sent data on stdin".to_owned());
-                short_tags.push("no stdin");
-            }
-            if !tried.arguments {
-                never_tried.push("no input passed positional arguments".to_owned());
-                short_tags.push("no positional arguments");
-            }
-            if tried.options.is_empty() {
-                never_tried.push("no input passed command-line options".to_owned());
-                short_tags.push("no options");
-            }
-            if tried.variables.is_empty() {
-                never_tried.push("no input set environment variables".to_owned());
-                short_tags.push("no environment variables");
-            }
-            let store = store_for(runtime.root.clone(), &runtime.config);
-            if let Ok(Some(saved)) = SavedDiff::read(&store) {
-                let unmarked = cmd_ids
-                    .iter()
-                    .filter(|id| {
-                        saved
-                            .marks
-                            .get(**id)
-                            .is_none_or(|m| m.args.is_empty() && !m.stdin)
-                    })
-                    .count();
-                let total = cmd_ids.len();
-                if unmarked > 0 {
-                    if unmarked == total {
-                        never_tried.push(format!(
-                            "none of the {total} visible inputs have vary marks, so ATA could not vary them"
-                        ));
-                    } else {
-                        never_tried.push(format!(
-                            "{unmarked} of {total} visible inputs have no vary marks, so ATA did not vary them"
-                        ));
-                    }
-                }
-            }
-        }
-    }
+    let mut never_tried = inputs.never_tried;
 
     if !gate.copy_scan.too_small_files.is_empty() {
         never_tried.push(format!(
@@ -647,20 +595,20 @@ fn build_coverage(
     } else {
         "inputs"
     };
-    let short_line = if short_tags.is_empty() {
+    let short_line = if inputs.short.is_empty() {
         format!("Checked {checked_inputs} {noun}.")
     } else {
         format!(
             "Checked {checked_inputs} {noun} ({}).",
-            short_tags.join(", ")
+            inputs.short.join(", ")
         )
     };
 
-    Ok(CoverageSummary {
+    CoverageSummary {
         checked_inputs,
         short_line,
         never_tried,
-    })
+    }
 }
 
 fn classify_end_state_and_next(
@@ -734,6 +682,22 @@ fn classify_end_state_and_next(
     if only_waiting {
         return (EndState::WaitingForDecision, None);
     }
+    if raw_reasons
+        .iter()
+        .any(|r| r == "no trusted baseline for this unit")
+    {
+        // Nothing ran, so the new program is not what is wrong.
+        return if has_undecided_rerecord {
+            (EndState::WaitingForDecision, Some("ata decide".into()))
+        } else if is_generated {
+            (EndState::Fix, Some(GIVE_INPUTS.into()))
+        } else {
+            (
+                EndState::Fix,
+                Some(format!("ata start --again --part {unit}")),
+            )
+        };
+    }
 
     let only_crash_stderr = suggest_ignore_stderr
         && !differences.is_empty()
@@ -804,17 +768,15 @@ fn classify_end_state_and_next(
     (EndState::Fix, Some(next))
 }
 
-fn aggregate_end_state(units: &[FinalUnitReport]) -> EndState {
-    if units.iter().any(|u| u.end_state == EndState::Fix) {
-        EndState::Fix
-    } else if units
-        .iter()
-        .any(|u| u.end_state == EndState::WaitingForDecision)
-    {
-        EndState::WaitingForDecision
-    } else {
-        EndState::Done
-    }
+/// The end state of several units together: `Fix`, then `WaitingForDecision`, then `Done`.
+pub(crate) fn aggregate_end_state(units: impl Iterator<Item = EndState>) -> EndState {
+    units
+        .max_by_key(|state| match state {
+            EndState::Done => 0,
+            EndState::WaitingForDecision => 1,
+            EndState::Fix => 2,
+        })
+        .unwrap_or(EndState::Done)
 }
 
 impl Runtime {
@@ -830,61 +792,135 @@ impl Runtime {
         self.begin_check();
         let is_generated = self.is_generated();
         let mut reports = Vec::with_capacity(units.len());
+        for unit in &units {
+            let gate = self.gate_with_options(unit.clone(), env, mode, again)?;
+            reports.push(self.unit_report(gate, is_generated)?);
+        }
+        Ok(FinalReport {
+            end_state: aggregate_end_state(reports.iter().map(|unit| unit.end_state)),
+            units: reports,
+            tool_use: self.tool_use(&units),
+        })
+    }
 
-        for unit in units {
-            let mut gate = self.gate_with_options(unit.clone(), env, mode, again)?;
-            let raw_reasons = gate.event.reasons.clone();
-            let pending = self.kernel.pending_contract_proposals(&unit)?;
-            let pass_env = self.tool.driver_pass_env(Some(&gate.source));
+    /// Describe one gate and say how it ended, for the final report and for `ata` alone. `gate`
+    /// must be as the kernel answered it, because redacted reasons cannot be classified; on the
+    /// agent channel the report holds the redacted form. It runs nothing, and it does not notice
+    /// that a gate is stale.
+    pub(crate) fn unit_report(
+        &mut self,
+        mut gate: GateResponse,
+        is_generated: bool,
+    ) -> Result<FinalUnitReport, ApiError> {
+        let pending = self.kernel.pending_contract_proposals(&gate.event.unit)?;
+        let pass_env = self.tool.driver_pass_env(Some(&gate.source));
 
-            let (differences, suggest_ignore_stderr) = collect_differences(
-                gate.comparison.as_ref(),
-                gate.sealed_comparison.as_ref(),
-                &pending,
-                self.agent_channel,
-            );
-            let accepted_differences = collect_accepted_differences(
-                gate.comparison.as_ref(),
-                gate.sealed_comparison.as_ref(),
-            );
+        let (differences, suggest_ignore_stderr) = collect_differences(
+            gate.comparison.as_ref(),
+            gate.sealed_comparison.as_ref(),
+            &pending,
+            self.agent_channel,
+        );
+        let accepted_differences =
+            collect_accepted_differences(gate.comparison.as_ref(), gate.sealed_comparison.as_ref());
+        let (end_state, next) = classify_end_state_and_next(
+            &gate,
+            &gate.event.reasons,
+            &differences,
+            suggest_ignore_stderr,
+            is_generated,
+        );
 
-            let (end_state, next) = classify_end_state_and_next(
-                &gate,
-                &raw_reasons,
-                &differences,
-                suggest_ignore_stderr,
-                is_generated,
-            );
+        let mut hidden_not_counted = false;
+        if self.agent_channel {
+            let redacted = ata_kernel::agent_gate_response(&gate);
+            gate.decisions = redacted.decisions;
+            gate.event.reasons = redacted.reasons;
+            gate.independence = redacted.independence;
+            gate.sealed = redacted.sealed;
+            hidden_not_counted = redacted.hidden_not_counted;
+        }
+        let inputs = self.input_coverage(&gate.event.unit)?;
+        Ok(FinalUnitReport {
+            coverage: build_coverage(&gate, inputs),
+            gate,
+            end_state,
+            next,
+            pass_env,
+            differences,
+            accepted_differences,
+            suggest_ignore_stderr,
+            hidden_not_counted,
+        })
+    }
 
-            let mut hidden_not_counted = false;
-            if self.agent_channel {
-                let redacted = ata_kernel::agent_gate_response(&gate);
-                gate.decisions = redacted.decisions;
-                gate.event.reasons = redacted.reasons;
-                gate.sealed = redacted.sealed;
-                hidden_not_counted = redacted.hidden_not_counted;
-            }
-
-            let coverage = build_coverage(self, &unit, &gate)?;
-
-            reports.push(FinalUnitReport {
-                gate,
-                end_state,
-                next,
-                pass_env,
-                differences,
-                accepted_differences,
-                suggest_ignore_stderr,
-                coverage,
-                hidden_not_counted,
+    /// What the visible recorded inputs of `unit` cover.
+    pub(crate) fn input_coverage(&mut self, unit: &str) -> Result<InputCoverage, ApiError> {
+        let recorded = self.kernel.agent_inputs(UnitRequest {
+            unit: unit.to_owned(),
+        })?;
+        if recorded.undrawn {
+            return Ok(InputCoverage {
+                never_tried: vec!["hidden inputs are not drawn yet".to_owned()],
+                ..InputCoverage::default()
             });
         }
-
-        let end_state = aggregate_end_state(&reports);
-        Ok(FinalReport {
-            units: reports,
-            end_state,
-        })
+        let mut coverage = InputCoverage {
+            recorded: Some(recorded.scenarios.len() as u64),
+            ..InputCoverage::default()
+        };
+        let mut tried = Tried::default();
+        let mut runs = Vec::new();
+        for scenario in &recorded.scenarios {
+            if let Some(input) = ProgramInput::from_scenario(scenario) {
+                tried.add(&input);
+                runs.push(scenario.scenario_id.as_str());
+            }
+        }
+        if runs.is_empty() {
+            return Ok(coverage);
+        }
+        for (was_tried, sentence, short) in [
+            (tried.stdin, "no input sent data on stdin", "no stdin"),
+            (
+                tried.arguments,
+                "no input passed positional arguments",
+                "no positional arguments",
+            ),
+            (
+                !tried.options.is_empty(),
+                "no input passed command-line options",
+                "no options",
+            ),
+            (
+                !tried.variables.is_empty(),
+                "no input set environment variables",
+                "no environment variables",
+            ),
+        ] {
+            if !was_tried {
+                coverage.never_tried.push(sentence.to_owned());
+                coverage.short.push(short);
+            }
+        }
+        let store = store_for(self.root.clone(), &self.config);
+        if let Ok(Some(saved)) = SavedDiff::read(&store) {
+            let is_unmarked = |id: &&&str| {
+                let marks = saved.marks.get(**id);
+                marks.is_none_or(|marks| marks.args.is_empty() && !marks.stdin)
+            };
+            let total = runs.len();
+            match runs.iter().filter(is_unmarked).count() {
+                0 => {}
+                unmarked if unmarked == total => coverage.never_tried.push(format!(
+                    "none of the {total} visible inputs have vary marks, so ATA could not vary them"
+                )),
+                unmarked => coverage.never_tried.push(format!(
+                    "{unmarked} of {total} visible inputs have no vary marks, so ATA did not vary them"
+                )),
+            }
+        }
+        Ok(coverage)
     }
 }
 
@@ -909,10 +945,7 @@ mod tests {
         api::{ExecutionIsolation, ToolOrigin, ToolProvenance},
         compare::{ComparisonInForce, Outcome as CompareOutcome},
         decisions::{Decisions, UndecidedProposal},
-        independence::{
-            ArmAgreement, CopyScanSummary, IndependenceSummary, IndependenceVerdict, InputOrigins,
-            SealedSummary,
-        },
+        independence::{ArmAgreement, CopyScanSummary, InputOrigins, SealedSummary},
         policy::DefaultsProvenance,
         scenario::Observation,
         state::GateEvent,
@@ -920,6 +953,35 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn a_unit_without_a_recording_is_sent_to_the_recording_or_the_decision() {
+        let mut gate = sample_gate(false, vec!["no trusted baseline for this unit".into()]);
+        let next = |gate: &GateResponse, is_generated| {
+            classify_end_state_and_next(gate, &gate.event.reasons, &[], false, is_generated)
+        };
+        assert_eq!(
+            next(&gate, true),
+            (EndState::Fix, Some("ata start --inputs FILE".into()))
+        );
+        assert_eq!(
+            next(&gate, false),
+            (EndState::Fix, Some("ata start --again --part app".into()))
+        );
+        gate.decisions.undecided.push(UndecidedProposal {
+            proposal: "p-1".into(),
+            action: Action::ReRecord,
+            reason: "first baseline publication in this unit after recovery".into(),
+            changes: None,
+            rejected_before: None,
+        });
+        for is_generated in [true, false] {
+            assert_eq!(
+                next(&gate, is_generated),
+                (EndState::WaitingForDecision, Some("ata decide".into()))
+            );
+        }
+    }
 
     fn sample_gate(passed: bool, reasons: Vec<String>) -> GateResponse {
         GateResponse {
@@ -962,10 +1024,7 @@ mod tests {
             outputs_matched: 0,
             outputs_total: 0,
             outputs_not_run: 0,
-            independence: IndependenceSummary {
-                verdict: IndependenceVerdict::Unknown,
-                evidence: Vec::new(),
-            },
+            independence: Default::default(),
             sealed: SealedSummary::not_run(),
             execution_isolation: ExecutionIsolation::default(),
             copy_scan: CopyScanSummary::not_run(),

@@ -78,6 +78,25 @@ impl FsStore {
         atomic_write(&path, text.as_bytes(), false)
     }
 
+    /// Add `text`, one or more whole lines, at the end of the working file `name`. What processes
+    /// add at the same time does not mix.
+    pub fn append_work(&self, name: &str, text: &str) -> Result<(), ApiError> {
+        let path = self.root.join(".ata/work").join(name);
+        ensure_directory(path.parent().expect("working folder"), false)?;
+        state_path(&path, false)?;
+        let failed = |err| io_error(&path, err);
+        // Windows locks only a handle that can read.
+        let mut file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(&path)
+            .map_err(failed)?;
+        // Closing the file releases the lock.
+        file.lock().map_err(failed)?;
+        file.write_all(text.as_bytes()).map_err(failed)
+    }
+
     fn transaction(&self) -> Result<Transaction, ApiError> {
         Transaction::open(&self.root, self.authority.clone())
     }

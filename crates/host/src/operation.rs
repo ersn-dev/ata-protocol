@@ -231,13 +231,17 @@ pub fn prepare(request: &[u8]) -> Json {
         if let Some(build) = slots.get("build") {
             run_build(build, &env, workspace)?;
         }
-        let mut ok =
-            json!({"artifacts": slots.get("artifacts").cloned().unwrap_or_else(|| json!({}))});
-        if let Some(target) = slots.get("target_artifact") {
-            ok["target_artifact"] = target.clone();
-        }
-        Ok(ok)
+        Ok(default_output(slots))
     }))
+}
+
+/// The payload of the default `prepare` for these slots.
+fn default_output(slots: &Map<String, Json>) -> Json {
+    let mut ok = json!({"artifacts": slots.get("artifacts").cloned().unwrap_or_else(|| json!({}))});
+    if let Some(target) = slots.get("target_artifact") {
+        ok["target_artifact"] = target.clone();
+    }
+    ok
 }
 
 fn read_request(request: &[u8], operation: &str) -> Result<Json, Refusal> {
@@ -750,6 +754,24 @@ impl Manifest {
         let request = operation_request("prepare", session, Some(unit));
         let check = |reply: &Json| prepared_output(reply).map(drop);
         prepared_output(&self.compose("prepare", &self.prepare, request, pins, check)?)
+    }
+
+    /// What the default `prepare` returns, told without running it. `None` when it has a build
+    /// step, whose result the files on disk need not show, or when another command prepares the
+    /// target.
+    pub(crate) fn prepared_at_rest(&self) -> Result<Option<PreparedOutput>, String> {
+        let slots = match &self.prepare {
+            Operation {
+                mode: Mode::Command(command),
+                slots,
+            } if command.is_host_command(&["operation", "prepare"]) => slots,
+            _ => return Ok(None),
+        };
+        let slots = slots.as_object().expect("slots are an object");
+        if slots.contains_key("build") {
+            return Ok(None);
+        }
+        prepared_output(&default_output(slots)).map(Some)
     }
 
     pub(crate) fn context(

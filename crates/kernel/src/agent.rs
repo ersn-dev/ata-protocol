@@ -16,6 +16,7 @@ use ata_types::sides::DiscoveredUnit;
 
 use crate::context::Context;
 use crate::gate::ALL_TRIED;
+use crate::independence::redact_facts;
 use crate::reproduce::AgentHidden;
 use crate::{Kernel, error, unauthenticated_history};
 
@@ -178,7 +179,7 @@ impl AgentKernelApi for Kernel {
             let discovered = ctx.unit(&request.unit)?;
             kernel.require_supported(&ctx.session, &discovered)?;
             let Some(baseline) = ctx.active_baseline(&discovered.id)? else {
-                if ctx.ledger.untrusted_record(&discovered.id).is_some() {
+                if ctx.awaits_recovery(&discovered.id) {
                     return Err(unauthenticated_history());
                 }
                 return Ok(AgentInputs {
@@ -289,6 +290,12 @@ pub fn agent_gate_response(gate: &GateResponse) -> AgentGateResponse {
         }
         all.retain(|_, count| *count > 0);
     }
+    let mut independence = gate.independence.clone();
+    redact_facts(
+        &gate.event.unit,
+        &mut independence,
+        gate.sealed.reason.as_deref(),
+    );
     let mut sealed = gate.sealed.clone();
     if let Some(reason) = &mut sealed.reason {
         *reason = agent_reason(&gate.event.unit, reason);
@@ -308,7 +315,7 @@ pub fn agent_gate_response(gate: &GateResponse) -> AgentGateResponse {
         outputs_matched: gate.outputs_matched,
         outputs_total: gate.outputs_total,
         outputs_not_run: gate.outputs_not_run,
-        independence: gate.independence.clone(),
+        independence,
         sealed,
         reasons,
         requires_human,

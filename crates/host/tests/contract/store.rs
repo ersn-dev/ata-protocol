@@ -457,3 +457,37 @@ fn authority_dir_must_be_outside_the_checkout() {
         );
     }
 }
+
+#[test]
+fn lines_added_at_the_same_time_stay_whole() {
+    let ws = Workspace::new();
+    let store = ws.store();
+    store.append_work("tools.jsonl", "first\n").unwrap();
+    // Long enough to take several writes each.
+    let line = |letter: u8| format!("{}\n", char::from(letter).to_string().repeat(1 << 20));
+    std::thread::scope(|scope| {
+        for letter in b'a'..=b'h' {
+            let (ws, line) = (&ws, line(letter));
+            scope.spawn(move || {
+                for _ in 0..4 {
+                    ws.store().append_work("tools.jsonl", &line).unwrap();
+                }
+            });
+        }
+    });
+    let text = store.read_work("tools.jsonl").unwrap().unwrap();
+    let mut lines: Vec<_> = text.split_inclusive('\n').collect();
+    assert_eq!(lines.remove(0), "first\n");
+    lines.sort_unstable();
+    let expected: Vec<_> = (b'a'..=b'h')
+        .flat_map(|letter| std::iter::repeat_n(line(letter), 4))
+        .collect();
+    assert!(lines == expected, "a line is torn or lost");
+}
+
+#[test]
+fn a_working_file_that_is_no_file_takes_no_line() {
+    let ws = Workspace::new();
+    fs::create_dir_all(ws.path("work/tools.jsonl")).unwrap();
+    assert!(ws.store().append_work("tools.jsonl", "line\n").is_err());
+}

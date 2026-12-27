@@ -120,6 +120,26 @@ fn manifest_schema_validates_target_source_combination_compare() {
 }
 
 #[test]
+fn manifest_schema_takes_a_note_of_at_most_1000_characters() {
+    let validator = validator();
+    let calc = parse_strict(
+        &fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let with = |note| {
+        let mut manifest = calc.clone();
+        manifest["note"] = note;
+        validator.is_valid(&manifest)
+    };
+    assert!(with(json!("ä".repeat(1000))));
+    assert!(!with(json!("ä".repeat(1001))));
+    assert!(!with(json!(1)));
+}
+
+#[test]
 fn manifest_schema_checks_required_commands_rules_as_the_host_does() {
     let validator = validator();
     let calc = parse_strict(

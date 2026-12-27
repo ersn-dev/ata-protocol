@@ -14,7 +14,7 @@ use ata_types::{
     state::Action,
 };
 
-use crate::output::{format_comparison_in_force, mode_name, printable};
+use crate::output::{format_comparison_in_force, mode_name, printable, write_checks};
 
 const DONE_LINE: &str = "Behavior check done. Do not run it again. Finish anything else the person asked for, then report.";
 const WAITING_LINE: &str =
@@ -46,7 +46,10 @@ pub(crate) fn write_final_report(
             Audience::Person => write_person_unit(out, unit, verbose)?,
         }
     }
-    Ok(())
+    match &report.tool_use {
+        Some(tool_use) => super::tool_use::show(out, tool_use, audience),
+        None => Ok(()),
+    }
 }
 
 fn plain_action(action: Action) -> &'static str {
@@ -499,14 +502,9 @@ fn write_independence(
     verbose: bool,
 ) -> io::Result<()> {
     let gate = &unit.gate;
-    writeln!(
-        out,
-        "ran independently: {}",
-        gate.independence.verdict.as_str()
-    )?;
-    for item in &gate.independence.evidence {
-        writeln!(out, "  {}", plain_text(item, verbose))?;
-    }
+    write_checks(out, &gate.independence, gate.tool.snapshotted, "", |text| {
+        plain_text(text, verbose)
+    })?;
     write_sealed(out, &gate.sealed, verbose)?;
     let isolation = match gate.execution_isolation.method {
         IsolationMethod::TempDir => "isolated copy",
@@ -759,8 +757,8 @@ mod tests {
         compare::ComparisonInForce,
         decisions::{DecisionMode, UndecidedProposal},
         independence::{
-            CheckerKindSummary, CopyScanSummary, IndependenceSummary, IndependenceVerdict,
-            InputOrigins, SealedBatchSummary,
+            CheckerKindSummary, CopyScanSummary, IndependenceCheck, IndependenceCheckName,
+            IndependenceFacts, IndependenceStatus, InputOrigins, SealedBatchSummary,
         },
         policy::{DefaultsProvenance, VerificationMode},
         state::{GateEvent, ModeEvent},
@@ -816,10 +814,16 @@ mod tests {
                 outputs_matched: 8,
                 outputs_total: 10,
                 outputs_not_run: 0,
-                independence: IndependenceSummary {
-                    verdict: IndependenceVerdict::Yes,
-                    evidence: Vec::new(),
-                },
+                independence: IndependenceFacts::new(
+                    IndependenceCheckName::ALL
+                        .map(|check| IndependenceCheck {
+                            check,
+                            status: IndependenceStatus::Pass,
+                            reason: "nothing was found".into(),
+                            evidence: Vec::new(),
+                        })
+                        .into(),
+                ),
                 sealed: SealedSummary {
                     status: "pass".into(),
                     batch_size: 10,
@@ -942,6 +946,7 @@ mod tests {
         let report = FinalReport {
             units: vec![sample_unit(EndState::Done)],
             end_state: EndState::Done,
+            tool_use: None,
         };
 
         let agent = render(&report, Audience::Agent, false);
@@ -975,7 +980,12 @@ mod tests {
             person.contains("environment variables passed: LANG, TZ"),
             "{person}"
         );
-        assert!(person.contains("ran independently: yes"), "{person}");
+        assert!(
+            person.contains("secret inputs: pass (nothing was found)"),
+            "{person}"
+        );
+        assert!(person.contains(IndependenceFacts::NOT_CHECKED), "{person}");
+        assert!(!person.contains("ran independently"), "{person}");
         assert!(person.contains("Accepted differences:"), "{person}");
         assert!(
             person.contains("accepted by you (3 (2 visible, 1 secret))"),
@@ -1001,6 +1011,7 @@ mod tests {
         let report = FinalReport {
             units: vec![unit],
             end_state: EndState::WaitingForDecision,
+            tool_use: None,
         };
 
         for audience in [Audience::Person, Audience::Agent] {
@@ -1042,6 +1053,7 @@ mod tests {
         let report = FinalReport {
             units: vec![unit],
             end_state: EndState::Fix,
+            tool_use: None,
         };
 
         for audience in [Audience::Person, Audience::Agent] {
@@ -1061,6 +1073,7 @@ mod tests {
         let report = FinalReport {
             units: vec![sample_unit(EndState::Done)],
             end_state: EndState::Done,
+            tool_use: None,
         };
         let text = render(&report, Audience::Person, true);
         assert!(text.contains("Technical details:"), "{text}");
@@ -1082,6 +1095,7 @@ mod tests {
         let report = FinalReport {
             units: vec![unit],
             end_state: EndState::Done,
+            tool_use: None,
         };
         let agent = render(&report, Audience::Agent, false);
         assert!(

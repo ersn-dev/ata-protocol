@@ -3,6 +3,8 @@
 //! `main` parses arguments and `execute` dispatches each subcommand to an `ata_runtime::Runtime`
 //! method; the CLI wraps the runtime and holds no business logic.
 //!
+//! Commands that only a person may run go through `require_terminal`.
+//!
 //! - `args`: clap definitions of every subcommand and its help text.
 //! - `commands`: subcommands with their own module: the prompts of `decide`, and host commands
 //!   such as the `ata driver <name>` dispatch to the shipped drivers in `ata_drivers`.
@@ -21,7 +23,13 @@ use std::{
     process::ExitCode,
 };
 
-use ata_runtime::{Runtime, RuntimeConfig, diff::Verdict, final_report::EndState, response};
+use ata_runtime::{
+    Runtime, RuntimeConfig,
+    diff::Verdict,
+    final_report::EndState,
+    response,
+    tool_log::{LoggedCommand, Outcome},
+};
 use ata_types::{
     api::{
         AgentKernelApi as _, ApiError, BaselineResponse, ErrorCode, GateEnvironment,
@@ -32,10 +40,13 @@ use ata_types::{
     json::serde_json::json,
     policy::VerificationMode,
 };
-use clap::{CommandFactory as _, Parser as _};
+use clap::Parser as _;
 
 use args::{Args, Command, GateEnvArg, ModeArg, ShowCommand};
-use commands::final_check::Audience;
+use commands::{
+    final_check::Audience,
+    tool_use::{Finished, logged},
+};
 use output::{
     Output, approved_next_hint, canonical, gate_next_hint, mode_name, printable, show_proposal,
     status_next_hint, write_compare_header, write_comparison, write_context, write_decisions,
@@ -79,9 +90,30 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
         strict,
         verbose,
         env,
+        show_hidden,
         command,
     } = args;
     let output = Output { json };
+    let config = || RuntimeConfig::from_env().with_authority(authority.clone());
+    if let Some(unit) = show_hidden {
+        if command.is_some() {
+            return Err(invalid_request(
+                "--show-hidden cannot be combined with a subcommand",
+            ));
+        }
+        if json {
+            return Err(invalid_request(
+                "--show-hidden is only for a person to read, so it has no --json",
+            ));
+        }
+        require_terminal("--show-hidden", ReadsStdout::Yes)?;
+        let units = ata_runtime::hidden::show_hidden(project, unit, config())?;
+        output.emit(
+            || unreachable!("--json is refused"),
+            |out| commands::hidden::show(out, &units),
+        )?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(units) = final_units {
         if command.is_some() {
             return Err(invalid_request(
@@ -100,57 +132,97 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
         };
         let config = RuntimeConfig {
             separate: gate_env == GateEnvironment::Separate,
-            ..RuntimeConfig::from_env().with_authority(authority)
+            ..config()
         };
-        let report = if is_tty {
-            let mut runtime = ata_runtime::open(project, config)?;
-            let resolved = resolve_units(&mut runtime, units)?;
-            runtime.final_check(resolved, gate_env, mode, again)?
-        } else {
-            let mut runtime = ata_runtime::open_agent(project, config)?;
-            let resolved = resolve_agent_units(&mut runtime, units)?;
-            runtime.final_check(resolved, gate_env, mode, again)?
-        };
-        let audience = if is_tty {
-            Audience::Person
-        } else {
-            Audience::Agent
-        };
-        output.emit(
-            || response::final_report(&report),
-            |out| {
-                commands::final_check::write_final_report(out, &report, audience, verbose || strict)
-            },
-        )?;
-        return Ok(passed(report.end_state == EndState::Done));
+        return logged(LoggedCommand::Final, &project, &config, || {
+            let (project, config) = (project.clone(), config.clone());
+            let report = if is_tty {
+                let mut runtime = ata_runtime::open(project, config)?;
+                let resolved = resolve_units(&mut runtime, units)?;
+                runtime.final_check(resolved, gate_env, mode, again)?
+            } else {
+                let mut runtime = ata_runtime::open_agent(project, config)?;
+                let resolved = resolve_agent_units(&mut runtime, units)?;
+                runtime.final_check(resolved, gate_env, mode, again)?
+            };
+            let audience = if is_tty {
+                Audience::Person
+            } else {
+                Audience::Agent
+            };
+            output.emit(
+                || response::final_report(&report),
+                |out| {
+                    commands::final_check::write_final_report(
+                        out,
+                        &report,
+                        audience,
+                        verbose || strict,
+                    )
+                },
+            )?;
+            let outcome = match report.end_state {
+                EndState::Done => Outcome::Ok,
+                EndState::Fix => Outcome::Failed,
+                EndState::WaitingForDecision => Outcome::Waiting,
+            };
+            let units = report.units.into_iter();
+            Ok(Finished::of(
+                outcome,
+                units.map(|unit| unit.gate.event.unit).collect(),
+            ))
+        });
     }
     let Some(command) = command else {
-        let mut help = Vec::new();
-        Args::command()
-            .write_long_help(&mut help)
-            .map_err(io_failure)?;
-        output::print(&help)?;
-        return Ok(ExitCode::SUCCESS);
+        let config = config();
+        return logged(LoggedCommand::Status, &project, &config, || {
+            let status = ata_runtime::status::status(project.clone(), config.clone())?;
+            output.emit(
+                || ata_runtime::status::to_json(&status),
+                |out| commands::status::show(out, &status),
+            )?;
+            Ok(Finished::new(Outcome::Ok))
+        });
     };
     match command {
         Command::Start(options) => {
-            let request = options.request()?;
-            let config = RuntimeConfig::from_env().with_authority(authority);
-            let report = ata_runtime::start::start(project, request, config)?;
-            output.emit(
-                || response::start(&report),
-                |out| commands::start::show(out, &report),
-            )?;
-            return Ok(match report.is_complete() {
-                true => ExitCode::SUCCESS,
-                false => ExitCode::from(2),
+            let config = config();
+            return logged(LoggedCommand::Start, &project, &config, || {
+                let request = options.request()?;
+                let report = ata_runtime::start::start(project.clone(), request, config.clone())?;
+                output.emit(
+                    || response::start(&report),
+                    |out| commands::start::show(out, &report),
+                )?;
+                let outcome = match report.is_complete() {
+                    true => Outcome::Ok,
+                    false => Outcome::Incomplete,
+                };
+                let units = report.status.units.into_iter();
+                Ok(Finished::of(
+                    outcome,
+                    units.map(|entry| entry.unit).collect(),
+                ))
+            });
+        }
+        Command::Inputs { unit } => {
+            let config = config();
+            return logged(LoggedCommand::Inputs, &project, &config, || {
+                let units = ata_runtime::inputs::inputs(project.clone(), unit, config.clone())?;
+                output.emit(
+                    || ata_runtime::inputs::to_json(&units),
+                    |out| commands::inputs::show(out, &units),
+                )?;
+                let units = units.into_iter();
+                Ok(Finished::of(
+                    Outcome::Ok,
+                    units.map(|list| list.unit).collect(),
+                ))
             });
         }
         Command::Snapshot => {
-            let response = Runtime::replace_snapshot(
-                project,
-                RuntimeConfig::from_env().with_authority(authority),
-            )?;
+            require_terminal("snapshot", ReadsStdout::No)?;
+            let response = Runtime::replace_snapshot(project, config())?;
             output.emit(
                 || response::snapshot(&response),
                 |out| {
@@ -164,12 +236,16 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             )?;
         }
         Command::Add(options) => {
-            let config = RuntimeConfig::from_env().with_authority(authority);
-            let report = ata_runtime::add::add(project, options.request()?, config)?;
-            output.emit(
-                || response::add(&report),
-                |out| commands::add::show(out, &report),
-            )?;
+            let config = config();
+            return logged(LoggedCommand::Add, &project, &config, || {
+                let request = options.request()?;
+                let report = ata_runtime::add::add(project.clone(), request, config.clone())?;
+                output.emit(
+                    || response::add(&report),
+                    |out| commands::add::show(out, &report),
+                )?;
+                Ok(Finished::of(Outcome::Ok, vec![report.part]))
+            });
         }
         Command::RemoveInputs {
             unit,
@@ -177,12 +253,11 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             reason,
         } => {
             let response =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
-                    .propose_removal(ProposeRemovalRequest {
-                        unit,
-                        scenario_ids,
-                        reason,
-                    })?;
+                ata_runtime::open(project, config())?.propose_removal(ProposeRemovalRequest {
+                    unit,
+                    scenario_ids,
+                    reason,
+                })?;
             output.emit(
                 || response::propose(&response),
                 |out| write_proposed(out, &response),
@@ -190,12 +265,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
         }
         Command::Show { target } => match target {
             ShowCommand::Baseline { unit } => {
-                let set = ata_runtime::open(
-                    project,
-                    RuntimeConfig::from_env().with_authority(authority),
-                )?
-                .api()
-                .baseline(UnitRequest { unit })?;
+                let set = ata_runtime::open(project, config())?
+                    .api()
+                    .baseline(UnitRequest { unit })?;
                 let baseline_response = BaselineResponse::from(&set);
                 output.emit(
                     || response::baseline(&baseline_response),
@@ -219,12 +291,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 )?;
             }
             ShowCommand::Files { unit } => {
-                let response = ata_runtime::open(
-                    project,
-                    RuntimeConfig::from_env().with_authority(authority),
-                )?
-                .api()
-                .files(UnitRequest { unit })?;
+                let response = ata_runtime::open(project, config())?
+                    .api()
+                    .files(UnitRequest { unit })?;
                 output.emit(
                     || response::files(&response),
                     |out| {
@@ -237,11 +306,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 )?;
             }
             ShowCommand::Checkers => {
-                let checkers = ata_runtime::open(
-                    project,
-                    RuntimeConfig::from_env().with_authority(authority),
-                )?
-                .checkers()?;
+                let checkers = ata_runtime::open(project, config())?.checkers()?;
                 output.emit(
                     || response::checkers(&checkers),
                     |out| {
@@ -261,20 +326,14 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                 )?;
             }
             ShowCommand::Context { unit } => {
-                let envelope = ata_runtime::open(
-                    project,
-                    RuntimeConfig::from_env().with_authority(authority),
-                )?
-                .context(UnitRequest { unit })?;
+                let envelope =
+                    ata_runtime::open(project, config())?.context(UnitRequest { unit })?;
                 output.emit(|| envelope.clone(), |out| write_context(out, &envelope))?;
             }
             ShowCommand::Proposal { proposal } => {
-                let response = ata_runtime::open(
-                    project,
-                    RuntimeConfig::from_env().with_authority(authority),
-                )?
-                .api()
-                .proposal(ProposalRequest { proposal })?;
+                let response = ata_runtime::open(project, config())?
+                    .api()
+                    .proposal(ProposalRequest { proposal })?;
                 output.emit(
                     || response::proposal(&response),
                     |out| {
@@ -289,22 +348,27 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             }
         },
         Command::Diff(options) => {
-            let config = RuntimeConfig::from_env().with_authority(authority);
-            let report = options.run(project, config)?;
-            output.emit(
-                || response::diff(&report),
-                |out| commands::diff::show(out, &report),
-            )?;
-            return Ok(match report.verdict() {
-                Verdict::NoDifference => ExitCode::SUCCESS,
-                Verdict::Difference => ExitCode::FAILURE,
-                Verdict::NotChecked => ExitCode::from(2),
+            let config = config();
+            return logged(LoggedCommand::Diff, &project, &config, || {
+                let report = options.run(project.clone(), config.clone())?;
+                output.emit(
+                    || response::diff(&report),
+                    |out| commands::diff::show(out, &report),
+                )?;
+                let outcome = match report.verdict() {
+                    Verdict::NoDifference => Outcome::Ok,
+                    Verdict::Difference => Outcome::Failed,
+                    Verdict::NotChecked => Outcome::Incomplete,
+                };
+                Ok(Finished {
+                    outcome,
+                    unit: report.part,
+                })
             });
         }
         Command::Compare { units } => {
             let explicit_single = units.len() == 1;
-            let mut runtime =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
+            let mut runtime = ata_runtime::open(project, config())?;
             let resolved = resolve_units(&mut runtime, units)?;
             let mut results = Vec::with_capacity(resolved.len());
             for unit in resolved {
@@ -358,7 +422,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
                     })?;
-                    ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
+                    ata_runtime::open(project, config())?
                         .api()
                         .propose_contract(ProposeContractRequest {
                             unit,
@@ -371,17 +435,16 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         code: ErrorCode::InvalidRequest,
                         message: format!("{}: {err}", path.display()),
                     })?;
-                    ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
-                        .api()
-                        .propose_policy(ProposePolicyRequest {
+                    ata_runtime::open(project, config())?.api().propose_policy(
+                        ProposePolicyRequest {
                             unit,
                             policy,
                             reason,
-                        })?
+                        },
+                    )?
                 }
                 (None, None, true) => {
-                    ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
-                        .propose_ignore_stderr(&unit, &reason)?
+                    ata_runtime::open(project, config())?.propose_ignore_stderr(&unit, &reason)?
                 }
                 _ => {
                     return Err(invalid_request(
@@ -400,15 +463,10 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             mode,
             ..
         } => {
+            require_terminal("decide", ReadsStdout::No)?;
             let input = io::stdin();
             let prompt = io::stderr();
-            if !input.is_terminal() || !prompt.is_terminal() {
-                return Err(invalid_request(
-                    "decide requires interactive stdin and stderr terminals",
-                ));
-            }
-            let mut runtime =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
+            let mut runtime = ata_runtime::open(project, config())?;
             if let Some(proposal) = proposal {
                 let (response, reviewed_proposal) = commands::decide::one(
                     &mut runtime,
@@ -497,13 +555,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             }
         }
         Command::Recover => {
+            require_terminal("recover", ReadsStdout::No)?;
             let input = io::stdin();
             let prompt = io::stderr();
-            if !input.is_terminal() || !prompt.is_terminal() {
-                return Err(invalid_request(
-                    "recover requires interactive stdin and stderr terminals",
-                ));
-            }
             let mut prompt = prompt.lock();
             writeln!(
                 prompt,
@@ -517,23 +571,21 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             if confirmation.trim_end_matches(['\r', '\n']) != "recover" {
                 return Err(invalid_request("not confirmed; nothing recorded"));
             }
-            let response =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
-                    .api()
-                    .recover()?;
+            let mut runtime = ata_runtime::open(project, config())?;
+            let response = runtime.api().recover()?;
+            let next = ata_runtime::start::after_recover(&mut runtime)?;
             output.emit(
                 || response::recover(&response),
                 |out| {
                     writeln!(out, "Recovered: {}", response.recovered.description())?;
-                    writeln!(out, "Next: ata start --again")?;
+                    writeln!(out, "Next: {next}")?;
                     Ok(())
                 },
             )?;
         }
         Command::Reproduce { units } => {
             let explicit_single = units.len() == 1;
-            let mut runtime =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?;
+            let mut runtime = ata_runtime::open(project, config())?;
             let resolved = resolve_units(&mut runtime, units)?;
             let mut responses = Vec::with_capacity(resolved.len());
             runtime.begin_check();
@@ -584,10 +636,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             };
             let (mut runtime, gate_env) = match env {
                 GateEnvArg::Local => (
-                    ata_runtime::open(
-                        project,
-                        RuntimeConfig::from_env().with_authority(authority),
-                    )?,
+                    ata_runtime::open(project, config())?,
                     GateEnvironment::Local,
                 ),
                 GateEnvArg::Separate => (
@@ -595,7 +644,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                         project,
                         RuntimeConfig {
                             separate: true,
-                            ..RuntimeConfig::from_env().with_authority(authority)
+                            ..config()
                         },
                     )?,
                     GateEnvironment::Separate,
@@ -654,10 +703,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
             ));
         }
         Command::Status { unit } => {
-            let response =
-                ata_runtime::open(project, RuntimeConfig::from_env().with_authority(authority))?
-                    .api()
-                    .status(StatusRequest { unit })?;
+            let response = ata_runtime::open(project, config())?
+                .api()
+                .status(StatusRequest { unit })?;
             output.emit(
                 || response::status(&response),
                 |out| {
@@ -742,6 +790,31 @@ fn resolve_agent_units(
         ));
     }
     Ok(supported)
+}
+
+/// Whether the answer on stdout must be read by a person too.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadsStdout {
+    Yes,
+    No,
+}
+
+/// Refuse a command that only a person may run when nobody sits in front of it. A process of the
+/// same user can imitate a terminal, so this keeps an agent from a mistake, not from an attack.
+fn require_terminal(command: &str, stdout: ReadsStdout) -> Result<(), ApiError> {
+    let streams = match stdout {
+        ReadsStdout::Yes => "stdin, stdout and stderr",
+        ReadsStdout::No => "stdin and stderr",
+    };
+    let is_terminal = io::stdin().is_terminal()
+        && io::stderr().is_terminal()
+        && (stdout == ReadsStdout::No || io::stdout().is_terminal());
+    if is_terminal {
+        return Ok(());
+    }
+    Err(invalid_request(&format!(
+        "{command} requires interactive {streams} terminals: a person has to run it"
+    )))
 }
 
 fn invalid_request(message: &str) -> ApiError {

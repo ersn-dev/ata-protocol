@@ -454,6 +454,11 @@ impl Rule {
     pub fn applies(&self, scenario_id: &str, point: &str) -> bool {
         self.path.point == point && self.scenario.as_deref().is_none_or(|id| id == scenario_id)
     }
+
+    /// Whether this rule selects `path`, or a value around it, in the scenario.
+    pub fn covers(&self, scenario_id: &str, path: &Path) -> bool {
+        self.applies(scenario_id, &path.point) && self.path.covers(path)
+    }
 }
 
 /// A validated contract document.

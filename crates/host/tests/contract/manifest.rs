@@ -173,6 +173,23 @@ fn target_sections_hold_prepare_driver_checkers_bindings_and_extensions_only() {
 }
 
 #[test]
+fn a_note_for_the_agent_is_read_and_holds_at_most_1000_characters() {
+    let (_temp, tool) = inc_fixture(|_| ());
+    assert_eq!(tool.unwrap().note(), None);
+    let note = "ä".repeat(1000);
+    let (_temp, tool) = inc_fixture(|manifest| manifest["note"] = json!(note));
+    assert_eq!(tool.unwrap().note(), Some(note.as_str()));
+    for (bad, expected) in [
+        (json!("ä".repeat(1001)), "at most 1000 characters"),
+        (json!(["text"]), "note"),
+    ] {
+        let (_temp, tool) = inc_fixture(|manifest| manifest["note"] = bad.clone());
+        let err = tool.err().expect("bad note");
+        assert!(err.contains(expected), "{err}");
+    }
+}
+
+#[test]
 fn a_single_target_resolves_without_a_name() {
     let (_temp, tool) = inc_fixture(|_| ());
     assert_eq!(tool.unwrap().target_name(), "target");

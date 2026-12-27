@@ -7,11 +7,18 @@
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
 //! - `context`: agent context envelope construction and tool-contribution merging.
 //! - `add`: `ata add`, which records more inputs or saves a generator of inputs for `ata diff`.
+//! - `channel`: the agent channel of the daily commands `ata start`, `ata add` and `ata diff`.
 //! - `diff`: `ata diff`, comparing two programs on given or on recorded inputs.
 //! - `proposals`: contract proposals for saved `ata diff` options (`--ignore-file`, `--read-with`, `--ignore-stderr`).
 //! - `start`: `ata start`, which connects two programs or a manifest and records the original.
 //! - `work`: working files in `.ata/work`, which are notes and no evidence.
 //! - `final_report`: grouped final-check report, coverage summary, and end-state classification.
+//! - `status`: `ata` alone, how the migration stands and what to do next.
+//! - `inputs`: `ata inputs`, the recorded inputs that an agent may see.
+//! - `hidden`: `ata --show-hidden`, the hidden results of the last final check for a person.
+//! - `example`: what the last final check saw of the differences that a proposal would accept.
+//! - `independence`: the independence facts of a final check, as JSON and as one line.
+//! - `tool_log`: the unprotected log of the daily commands, and its summary for the final report.
 //! - `response`: JSON response shapes shared by the CLI and MCP front ends.
 
 use std::{
@@ -65,15 +72,22 @@ fn storage_failure(message: String) -> ApiError {
 }
 
 pub mod add;
+mod channel;
 pub mod context;
 pub mod diff;
+pub mod example;
 pub mod final_report;
+pub mod hidden;
+pub mod independence;
+pub mod inputs;
 mod open;
 pub mod proposals;
 pub mod response;
 mod sealed_inputs;
 mod snapshot;
 pub mod start;
+pub mod status;
+pub mod tool_log;
 pub mod work;
 mod workspace;
 

@@ -146,6 +146,15 @@ impl Project {
             .unwrap();
     }
 
+    /// `ata snapshot` as the user, without a terminal.
+    pub(super) fn replace_snapshot(&self) {
+        let config = RuntimeConfig {
+            authority_dir: Some(self.config.path().join("authority")),
+            ..RuntimeConfig::default()
+        };
+        ata_runtime::Runtime::replace_snapshot(self.folder.path().into(), config).unwrap();
+    }
+
     pub(super) fn set_mode(&self, mode: DecisionMode) {
         let config = RuntimeConfig {
             authority_dir: Some(self.config.path().join("authority")),
@@ -1498,7 +1507,7 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
     hardened.start(&[], 0);
     hardened.write("ata/checker.py", failing_checker);
     hardened.write("ata/ata-tool.json", &custom_manifest_text);
-    hardened.ata(&["snapshot"], 0);
+    hardened.replace_snapshot();
 
     let refused_hardened = hardened.ata(
         &[

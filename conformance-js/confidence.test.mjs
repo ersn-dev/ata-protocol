@@ -7,46 +7,30 @@ const NO_ORIGINAL_INVOCATION_KINDS = new Set([
   'x-no-original-invocation',
 ]);
 
-function evaluateIndependence(input) {
-  const {
-    tool_snapshotted: toolSnapshotted = true,
-    sealed_status: sealedStatus,
-    execution_isolation: isolation,
-    original_present_paths: originalPresentPaths,
-    copy_scan_status: copyScanStatus,
-    checkers,
-  } = input;
+function originalLeftOut({ execution_isolation: isolation, original_present_paths: present }) {
+  if (isolation.method === 'separate' && present.length > 0) return 'fail';
+  if (isolation.method === 'none') return 'not-run';
+  return isolation.original_absent_checked ? 'pass' : 'not-applicable';
+}
 
-  const originalPresentFailed =
-    isolation.method === 'separate' && originalPresentPaths.length > 0;
-  const invocationCheckerFailed = checkers.some(
-    (checker) =>
-      NO_ORIGINAL_INVOCATION_KINDS.has(checker.kind) && checker.status === 'fail',
-  );
-
-  if (
-    sealedStatus === 'fail' ||
-    copyScanStatus === 'fail' ||
-    originalPresentFailed ||
-    invocationCheckerFailed
-  ) {
-    return 'no';
+function checkersStatus({ checkers, checkers_source: source, gate_passed: gatePassed }) {
+  const statuses = checkers
+    .filter((checker) => NO_ORIGINAL_INVOCATION_KINDS.has(checker.kind))
+    .map((checker) => checker.status);
+  if (statuses.length === 0) {
+    return !gatePassed && source !== 'none' ? 'not-run' : 'not-applicable';
   }
+  return ['fail', 'not-run'].find((status) => statuses.includes(status)) ?? 'pass';
+}
 
-  const isolationPassed =
-    (isolation.method === 'temp-dir' || isolation.method === 'separate') &&
-    isolation.original_absent_checked === true;
-
-  if (
-    toolSnapshotted === true &&
-    sealedStatus === 'pass' &&
-    isolationPassed &&
-    copyScanStatus === 'pass'
-  ) {
-    return 'yes';
-  }
-
-  return 'unknown';
+function independenceFacts(input) {
+  const sealed = input.sealed_status;
+  return {
+    'original-left-out': originalLeftOut(input),
+    'copied-source': input.copy_scan_status ?? 'not-run',
+    'secret-inputs': sealed === 'unavailable' ? 'not-run' : sealed,
+    checkers: checkersStatus(input),
+  };
 }
 
 const fixture = loadFixtures('confidence', 'cases');
@@ -62,7 +46,6 @@ test('independence fixtures: unique kebab-case names', () => {
 
 for (const entry of fixture.cases) {
   test(`independence: ${entry.name}`, () => {
-    const actual = evaluateIndependence(entry.input);
-    assert.equal(actual, entry.expected.ran_independently);
+    assert.deepEqual(independenceFacts(entry.input), entry.expected);
   });
 }

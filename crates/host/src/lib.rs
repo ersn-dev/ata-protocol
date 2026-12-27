@@ -176,6 +176,11 @@ impl Tool {
         &self.0.name
     }
 
+    /// What the author of the manifest tells the agent, if anything.
+    pub fn note(&self) -> Option<&str> {
+        self.0.note.as_deref()
+    }
+
     /// All source names declared in the manifest, in sorted order.
     pub fn source_names(&self) -> Vec<String> {
         self.0.sources.keys().cloned().collect()
@@ -461,6 +466,18 @@ impl TargetSide for ToolTarget {
         self.checked().map_err(failure)?;
         self.inspect(unit)
             .map(|prepared| prepared.revision)
+            .map_err(failure)
+    }
+
+    fn revision_at_rest(&mut self, _unit: String) -> Result<Option<String>, SideError> {
+        self.manifest.ensure_current().map_err(failure)?;
+        self.session.check(&self.manifest).map_err(failure)?;
+        let Some(output) = self.manifest.prepared_at_rest().map_err(failure)? else {
+            return Ok(None);
+        };
+        self.manifest
+            .target_revision(&self.session.root, &self.session.workspace, &output)
+            .map(Some)
             .map_err(failure)
     }
 

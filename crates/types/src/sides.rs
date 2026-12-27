@@ -287,6 +287,11 @@ pub trait TargetSide {
     fn files(&mut self, unit: String) -> Result<Vec<String>, SideError>;
     /// The target revision of one unit.
     fn revision(&mut self, unit: String) -> Result<String, SideError>;
+    /// The target revision without running a program or writing a file; `None` when only a
+    /// program could tell it, such as a build step.
+    fn revision_at_rest(&mut self, _unit: String) -> Result<Option<String>, SideError> {
+        Ok(None)
+    }
     /// Prepare (build), returning the revision prepared.
     fn prepare(&mut self, unit: String) -> Result<String, SideError>;
     /// Execute the given scenarios on the target at `revision`. Inputs only. Fails when the

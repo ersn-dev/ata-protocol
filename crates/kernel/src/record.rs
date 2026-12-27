@@ -64,18 +64,78 @@ impl Kernel {
             .iter()
             .map(|unit| self.record_unit(&mut ctx, unit))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut response = RecordResponse {
-            recorded: Vec::new(),
-            pending: Vec::new(),
-            unchanged: Vec::new(),
-            without_inputs: Vec::new(),
-        };
+        let mut response = no_recordings();
+        self.settle(&mut ctx, units, recordings, &mut response)?;
+        Ok(response)
+    }
+
+    /// Record inputs that somebody gave, whether or not the unit has a baseline. They extend it
+    /// as in `add_inputs`. The first baseline of a unit after a recovery is staged for the
+    /// user's decision instead, and an approved one is published before anything is added.
+    pub fn record_inputs(&mut self, request: AddInputsRequest) -> Result<RecordResponse, ApiError> {
+        let mut ctx = self.open()?;
+        ctx.require_trusted()?;
+        let (ids, inputs): (Vec<_>, Vec<_>) = request
+            .units
+            .into_iter()
+            .map(|unit| (unit.unit, unit.scenarios))
+            .unzip();
+        let units = self.select_units(&ctx, ids)?;
+        let mut response = no_recordings();
+        for unit in &units {
+            self.finish_interrupted(&mut ctx, &unit.id)?;
+            if !needs_first_approval(&ctx, unit) {
+                continue;
+            }
+            if let Some(approved) = self.approved_candidate(&ctx, unit)? {
+                let entry = approved_entry(unit.id.clone(), unit.source.clone(), approved);
+                let recording = Recorded::Publish {
+                    entry,
+                    object: None,
+                    added: None,
+                };
+                self.settle(&mut ctx, vec![unit.clone()], vec![recording], &mut response)?;
+                ctx.refresh()?;
+            }
+        }
+        let mut recordings = Vec::with_capacity(units.len());
+        for (unit, inputs) in units.iter().zip(inputs) {
+            recordings.push(if needs_first_approval(&ctx, unit) {
+                Recorded::Stage(self.first_from_given(&ctx, unit, inputs)?)
+            } else {
+                match self.add_unit_inputs(&ctx, unit, inputs)? {
+                    (_, None) => Recorded::Unchanged,
+                    (added, Some((entry, object))) => Recorded::Publish {
+                        entry,
+                        object: Some(object),
+                        added: Some(added.added),
+                    },
+                }
+            });
+        }
+        self.settle(&mut ctx, units, recordings, &mut response)?;
+        Ok(response)
+    }
+
+    /// Stage what needs a decision, publish the rest in one event, and add both to `response`.
+    fn settle(
+        &self,
+        ctx: &mut Context,
+        units: Vec<DiscoveredUnit>,
+        recordings: Vec<Recorded>,
+        response: &mut RecordResponse,
+    ) -> Result<(), ApiError> {
         let mut entries = Vec::new();
         let mut objects = Vec::new();
         for (unit, recording) in units.into_iter().zip(recordings) {
             match recording {
                 Recorded::WithoutInputs => response.without_inputs.push(unit.id),
-                Recorded::Unchanged => response.unchanged.push(unit.id),
+                Recorded::Unchanged => {
+                    // This call may just have published the approved baseline that holds them.
+                    if !response.recorded.iter().any(|entry| entry.unit == unit.id) {
+                        response.unchanged.push(unit.id);
+                    }
+                }
                 Recorded::Publish {
                     entry,
                     object,
@@ -91,9 +151,9 @@ impl Kernel {
                     objects.extend(object);
                 }
                 Recorded::Stage(replacement) => {
-                    let mut pending = self.stage_replacement(&mut ctx, unit.id, replacement)?;
+                    let mut pending = self.stage_replacement(ctx, unit.id, replacement)?;
                     let staged = ctx.ledger.proposal(&pending.proposal)?.proposal().clone();
-                    let answer = self.accept_new(&mut ctx, staged)?;
+                    let answer = self.accept_new(ctx, staged)?;
                     if answer.decision.is_none() {
                         pending.rejected_before = answer.rejected_before;
                         response.pending.push(pending);
@@ -110,8 +170,7 @@ impl Kernel {
                 }
             }
         }
-        self.publish(&mut ctx, entries, objects)?;
-        Ok(response)
+        self.publish(ctx, entries, objects)
     }
 
     pub(super) fn add_inputs_in(
@@ -410,18 +469,8 @@ impl Kernel {
             }
             let set = self.record_new(unit, new, &contract)?.set;
             return Ok(if ctx.history.recovery.is_some() {
-                let mut known: BTreeSet<String> = ctx
-                    .untrusted_removals(&unit.id)
-                    .into_iter()
-                    .cloned()
-                    .collect();
-                if let Some(address) = ctx.ledger.untrusted_record(&unit.id)
-                    && let Some(former) = readable(ctx.baseline_set(address))?
-                {
-                    known.extend(scenario_ids(&former.scenarios));
-                }
-                let mut reason =
-                    "first baseline publication in this unit after recovery".to_owned();
+                let known = known_before_recovery(ctx, unit)?;
+                let mut reason = FIRST_AFTER_RECOVERY.to_owned();
                 if left_out > 0 {
                     let why = match (left_out_active > 0, left_out_undecided > 0) {
                         (true, true) => "the active contract or a contract that nobody has decided",
@@ -437,7 +486,7 @@ impl Kernel {
                     reason: with_dropped(reason, &known, &set),
                     candidate: set,
                     replaces: None,
-                    advice: "it needs the user's approval",
+                    advice: NEEDS_APPROVAL,
                 })
             } else {
                 // Whoever proposed the contract chose which inputs are left, so none of them
@@ -573,6 +622,49 @@ impl Kernel {
         })
     }
 
+    /// The candidate for the first baseline of a unit after a recovery, from given inputs.
+    fn first_from_given(
+        &mut self,
+        ctx: &Context,
+        unit: &DiscoveredUnit,
+        inputs: Vec<Scenario>,
+    ) -> Result<Replacement, ApiError> {
+        if inputs.is_empty() {
+            return Err(refusal(&unit.id, "the request names no input"));
+        }
+        let mut distinct = BTreeSet::new();
+        let mut new = canonical(inputs).map_err(|reason| refusal(&unit.id, reason))?;
+        new.retain(|input| distinct.insert(input.scenario_id.clone()));
+        let contract = self.recording_contract(ctx, unit)?;
+        refuse_requirements(ctx, unit, &new, &contract)?;
+        if self.pool_would_record(ctx, unit, &contract)? {
+            return Err(refusal(&unit.id, POOL_FIRST_AFTER_RECOVERY));
+        }
+        let set = self.record_new(unit, new, &contract)?.set;
+        let reason = format!(
+            "{FIRST_AFTER_RECOVERY}, from {} given inputs. Whoever gave these inputs knows them, so a later hidden part drawn from them hides nothing from them",
+            set.scenarios.len()
+        );
+        Ok(Replacement {
+            reason: with_dropped(reason, &known_before_recovery(ctx, unit)?, &set),
+            candidate: set,
+            replaces: None,
+            advice: NEEDS_APPROVAL,
+        })
+    }
+
+    /// Whether the unit's pool holds an input that a first recording would take.
+    fn pool_would_record(
+        &mut self,
+        ctx: &Context,
+        unit: &DiscoveredUnit,
+        contract: &Contract,
+    ) -> Result<bool, ApiError> {
+        let mut pool = self.new_pool_inputs(&unit.id, contract, None)?;
+        leave_out_requirements(ctx, unit, &mut pool, &BTreeSet::new())?;
+        Ok(!pool.is_empty())
+    }
+
     fn add_unit_inputs(
         &mut self,
         ctx: &Context,
@@ -614,17 +706,15 @@ impl Kernel {
             )));
         }
         if active.is_none() {
-            let mut pool = self.new_pool_inputs(&unit.id, &contract, None)?;
-            leave_out_requirements(ctx, unit, &mut pool, &BTreeSet::new())?;
-            let pool_is_empty = pool.is_empty();
+            let has_pool = self.pool_would_record(ctx, unit, &contract)?;
             if ctx.history.recovery.is_some() {
-                return Err(refuse(if pool_is_empty {
-                    "the first baseline after a recovery is recorded from the scenario pool, which has no inputs; put them in the pool file, then run `record`, which asks the user for approval"
+                return Err(refuse(if has_pool {
+                    POOL_FIRST_AFTER_RECOVERY
                 } else {
-                    "the first baseline after a recovery needs the user's approval; run `record` first"
+                    "the first baseline after a recovery needs the user's approval, and the scenario pool has no inputs. In a migration set up with --old and --new, run `ata start --inputs FILE`, which asks the user. With a manifest of your own, put the inputs in the pool file, then run `record`"
                 }));
             }
-            if !pool_is_empty {
+            if has_pool {
                 return Err(refuse(
                     "its scenario pool has inputs that are not recorded; run `record` first",
                 ));
@@ -873,6 +963,40 @@ impl Kernel {
         }
         changes
     }
+}
+
+const FIRST_AFTER_RECOVERY: &str = "first baseline publication in this unit after recovery";
+const NEEDS_APPROVAL: &str = "it needs the user's approval";
+const POOL_FIRST_AFTER_RECOVERY: &str =
+    "the first baseline after a recovery needs the user's approval; run `record` first";
+
+fn no_recordings() -> RecordResponse {
+    RecordResponse {
+        recorded: Vec::new(),
+        pending: Vec::new(),
+        unchanged: Vec::new(),
+        without_inputs: Vec::new(),
+    }
+}
+
+/// Whether the unit has no trusted baseline yet and a recovery makes its first one need approval.
+fn needs_first_approval(ctx: &Context, unit: &DiscoveredUnit) -> bool {
+    ctx.history.recovery.is_some() && ctx.ledger.active(&unit.id).is_none()
+}
+
+/// The inputs that the history before a recovery recorded or removed, as far as it can be read.
+fn known_before_recovery(
+    ctx: &Context,
+    unit: &DiscoveredUnit,
+) -> Result<BTreeSet<String>, ApiError> {
+    let removed = ctx.untrusted_removals(&unit.id);
+    let mut known: BTreeSet<String> = removed.into_iter().cloned().collect();
+    if let Some(address) = ctx.ledger.untrusted_record(&unit.id)
+        && let Some(former) = readable(ctx.baseline_set(address))?
+    {
+        known.extend(scenario_ids(&former.scenarios));
+    }
+    Ok(known)
 }
 
 /// `reason` with the number of `known` inputs that `candidate` lacks, if any. It names none,

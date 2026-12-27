@@ -1,4 +1,4 @@
-//! Unit and integration tests for honest independence verdicts and gate summaries
+//! Unit and integration tests for the independence facts and gate summaries
 //! (Issue #80 Part 2, #180, verification spec §6.5 and §6.6).
 
 use std::cell::RefCell;
@@ -7,13 +7,12 @@ use std::rc::Rc;
 
 use ata_kernel::Kernel;
 use ata_kernel::compare::BuiltinComparator;
-use ata_kernel::independence::{
-    CheckerEvalInput, evaluate_independence_verdict, outputs_agreement,
-};
+use ata_kernel::independence::{independence_facts, outputs_agreement};
 use ata_types::api::*;
 use ata_types::compare::ComparisonSource;
 use ata_types::independence::{
-    GateSummaryRequest, IndependenceVerdict, is_no_original_invocation_kind,
+    GateSummaryRequest, IndependenceCheck, IndependenceCheckName, IndependenceFacts,
+    IndependenceStatus, is_no_original_invocation_kind,
 };
 use ata_types::json::serde_json::json;
 use ata_types::policy::POLICY_SCHEMA;
@@ -42,193 +41,92 @@ fn conformance_vectors_v1() {
     for case in cases {
         let name = case["name"].as_str().expect("case name");
         let input = &case["input"];
-        let iso = &input["execution_isolation"];
-        let method = match iso["method"].as_str().expect("method") {
-            "separate" => IsolationMethod::Separate,
-            "temp-dir" => IsolationMethod::TempDir,
-            "none" => IsolationMethod::None,
-            other => panic!("unexpected isolation method {other:?} in {name}"),
-        };
-        let execution_isolation = ExecutionIsolation {
-            method,
-            original_absent_checked: iso["original_absent_checked"]
-                .as_bool()
-                .expect("original_absent_checked"),
-        };
-        let sealed_status = input["sealed_status"].as_str().expect("sealed_status");
-        let original_present_paths: Vec<String> = input["original_present_paths"]
+        // The report that says what the fixture's `input` says.
+        let mut independence = json!({
+            "sealed": {"status": input["sealed_status"], "batch_size": 1},
+            "execution_isolation": input["execution_isolation"],
+        });
+        if !input["copy_scan_status"].is_null() {
+            independence["copy_scan"] = json!({"status": input["copy_scan_status"]});
+        }
+        let reasons: Vec<String> = input["original_present_paths"]
             .as_array()
             .expect("original_present_paths")
             .iter()
-            .map(|v| v.as_str().expect("path string").to_owned())
-            .collect();
-        let copy_scan_status = input["copy_scan_status"]
-            .as_str()
-            .expect("copy_scan_status");
-        let checkers: Vec<CheckerEvalInput> = input["checkers"]
-            .as_array()
-            .expect("checkers")
-            .iter()
-            .map(|c| CheckerEvalInput {
-                kind: c["kind"].as_str().expect("checker kind").into(),
-                status: c["status"].as_str().expect("checker status").into(),
+            .map(|path| {
+                format!(
+                    "original sources are present in separate gate environment: {}",
+                    path.as_str().expect("path string")
+                )
             })
             .collect();
-        let tool_snapshotted = input
-            .get("tool_snapshotted")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-        let expected_verdict = match case["expected"]["ran_independently"].as_str().unwrap() {
-            "yes" => IndependenceVerdict::Yes,
-            "no" => IndependenceVerdict::No,
-            "unknown" => IndependenceVerdict::Unknown,
-            other => panic!("unexpected verdict {other:?} in {name}"),
-        };
-        let verdict = evaluate_independence_verdict(
-            sealed_status,
-            &execution_isolation,
-            &original_present_paths,
-            copy_scan_status,
-            &checkers,
-            tool_snapshotted,
-        );
+        let report = json!({
+            "independence": independence,
+            "defaults": {"checkers": input["checkers_source"]},
+            "items": input["checkers"],
+            "reasons": reasons,
+        });
+        let facts = independence_facts(&report, input["gate_passed"].as_bool().expect("passed"));
+
+        let statuses: BTreeMap<&str, &str> = facts
+            .checks
+            .iter()
+            .map(|c| (c.check.as_str(), c.status.as_str()))
+            .collect();
+        let expected: BTreeMap<&str, &str> = case["expected"]
+            .as_object()
+            .expect("expected object")
+            .iter()
+            .map(|(check, status)| (check.as_str(), status.as_str().expect("status")))
+            .collect();
+        assert_eq!(statuses, expected, "case {name:?}");
         assert_eq!(
-            verdict, expected_verdict,
-            "case {name:?}: ran_independently mismatch"
+            facts.checks.iter().map(|c| c.check).collect::<Vec<_>>(),
+            IndependenceCheckName::ALL,
+            "case {name:?}"
         );
+        assert_eq!(facts.not_checked, IndependenceFacts::NOT_CHECKED);
+        for check in &facts.checks {
+            assert!(
+                !check.reason.is_empty() && !check.reason.contains('\n'),
+                "case {name:?}: {check:?}"
+            );
+            assert!(
+                check.evidence.is_empty() || check.status == IndependenceStatus::Fail,
+                "case {name:?}: {check:?}"
+            );
+        }
     }
 }
 
-#[test]
-fn independence_verdict_rules_v1() {
-    let iso_sep = ExecutionIsolation {
-        method: IsolationMethod::Separate,
-        original_absent_checked: true,
-    };
-    let iso_tmp = ExecutionIsolation {
-        method: IsolationMethod::TempDir,
-        original_absent_checked: true,
-    };
-    let iso_none = ExecutionIsolation {
-        method: IsolationMethod::None,
-        original_absent_checked: false,
-    };
+fn check(facts: &IndependenceFacts, name: IndependenceCheckName) -> &IndependenceCheck {
+    facts
+        .checks
+        .iter()
+        .find(|c| c.check == name)
+        .expect("every check is listed")
+}
 
-    // Yes: all three layers pass and no no-original-invocation checker failed.
-    assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &[], "pass", &[], true),
-        IndependenceVerdict::Yes
-    );
-    assert_eq!(
-        evaluate_independence_verdict("pass", &iso_tmp, &[], "pass", &[], true),
-        IndependenceVerdict::Yes
-    );
-    assert_eq!(
-        evaluate_independence_verdict(
-            "pass",
-            &iso_sep,
-            &[],
-            "pass",
-            &[CheckerEvalInput {
-                kind: "x-no-original-invocation".into(),
-                status: "pass".into(),
-            }],
-            true,
-        ),
-        IndependenceVerdict::Yes
-    );
+fn status(facts: &IndependenceFacts, name: IndependenceCheckName) -> IndependenceStatus {
+    check(facts, name).status
+}
 
-    // No: each individual failure mode (even when tool is unpinned).
-    assert_eq!(
-        evaluate_independence_verdict("fail", &iso_sep, &[], "pass", &[], true),
-        IndependenceVerdict::No
-    );
-    assert_eq!(
-        evaluate_independence_verdict("fail", &iso_sep, &[], "pass", &[], false),
-        IndependenceVerdict::No
-    );
-    assert_eq!(
-        evaluate_independence_verdict(
-            "pass",
-            &iso_sep,
-            &["orig/calc.py".into()],
-            "pass",
-            &[],
-            true,
-        ),
-        IndependenceVerdict::No
-    );
-    assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &[], "fail", &[], true),
-        IndependenceVerdict::No
-    );
-    assert_eq!(
-        evaluate_independence_verdict(
-            "pass",
-            &iso_sep,
-            &[],
-            "pass",
-            &[CheckerEvalInput {
-                kind: "no-original-invocation".into(),
-                status: "fail".into(),
-            }],
-            true,
-        ),
-        IndependenceVerdict::No
-    );
-    assert_eq!(
-        evaluate_independence_verdict(
-            "pass",
-            &iso_sep,
-            &[],
-            "pass",
-            &[CheckerEvalInput {
-                kind: "x-no-original-invocation".into(),
-                status: "fail".into(),
-            }],
-            true,
-        ),
-        IndependenceVerdict::No
-    );
+/// Every check that can hold without a configured checker does.
+fn assert_all_held(facts: &IndependenceFacts) {
+    use IndependenceStatus::{NotApplicable, Pass};
+    let statuses: Vec<_> = facts.checks.iter().map(|c| c.status).collect();
+    assert_eq!(statuses, [Pass, Pass, Pass, NotApplicable], "{facts:?}");
+}
 
-    // Unknown: missing/not-applicable/unavailable/not-run layer or unpinned tool without any failure.
-    assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &[], "pass", &[], false),
-        IndependenceVerdict::Unknown
-    );
-    assert_eq!(
-        evaluate_independence_verdict("unavailable", &iso_sep, &[], "pass", &[], true),
-        IndependenceVerdict::Unknown
-    );
-    assert_eq!(
-        evaluate_independence_verdict("not-run", &iso_tmp, &[], "pass", &[], true),
-        IndependenceVerdict::Unknown
-    );
-    assert_eq!(
-        evaluate_independence_verdict("pass", &iso_none, &[], "pass", &[], true),
-        IndependenceVerdict::Unknown
-    );
-    assert_eq!(
-        evaluate_independence_verdict(
-            "pass",
-            &ExecutionIsolation {
-                method: IsolationMethod::TempDir,
-                original_absent_checked: false,
-            },
-            &[],
-            "pass",
-            &[],
-            true,
-        ),
-        IndependenceVerdict::Unknown
-    );
-    assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &[], "not-applicable", &[], true),
-        IndependenceVerdict::Unknown
-    );
-    assert_eq!(
-        evaluate_independence_verdict("pass", &iso_sep, &[], "not-run", &[], true),
-        IndependenceVerdict::Unknown
+fn evidence_names(facts: &IndependenceFacts, name: IndependenceCheckName, parts: &[&str]) {
+    let found = check(facts, name);
+    assert_eq!(found.status, IndependenceStatus::Fail, "{found:?}");
+    assert!(
+        found
+            .evidence
+            .iter()
+            .any(|e| parts.iter().all(|part| e.contains(part))),
+        "expected {parts:?} in {found:?}"
     );
 }
 
@@ -762,8 +660,7 @@ fn gate_summary_no_gate_and_unknown_unit() {
     assert!(summary.rerun_refused_at.is_empty());
     assert_eq!(summary.outputs_matched, 0);
     assert_eq!(summary.outputs_total, 0);
-    assert_eq!(summary.ran_independently, IndependenceVerdict::Unknown);
-    assert!(summary.independence_evidence.is_empty());
+    assert!(summary.independence.is_none());
     assert!(summary.components.is_none());
 }
 
@@ -805,8 +702,7 @@ fn gate_summary_temp_dir_and_staleness() {
     assert!(gate.event.passed);
     assert_eq!(gate.outputs_matched, 4);
     assert_eq!(gate.outputs_total, 4);
-    assert_eq!(gate.independence.verdict, IndependenceVerdict::Yes);
-    assert!(gate.independence.evidence.is_empty());
+    assert_all_held(&gate.independence);
     assert_eq!(gate.sealed.status, "pass");
     assert_eq!(gate.sealed.batch_size, 1);
     assert_eq!(gate.copy_scan.status, "pass");
@@ -823,7 +719,7 @@ fn gate_summary_temp_dir_and_staleness() {
     assert_eq!(s.forced_runs, 0);
     assert_eq!(s.outputs_matched, 4);
     assert_eq!(s.outputs_total, 4);
-    assert_eq!(s.ran_independently, IndependenceVerdict::Yes);
+    assert_all_held(s.independence.as_ref().unwrap());
     let comp = s.components.as_ref().unwrap();
     assert!(!comp.stale);
     assert!(comp.stale_reasons.is_empty());
@@ -896,7 +792,7 @@ fn gate_summary_in_separate_env_without_original() {
         )
         .unwrap();
     assert!(gate.event.passed);
-    assert_eq!(gate.independence.verdict, IndependenceVerdict::Yes);
+    assert_all_held(&gate.independence);
     assert_eq!(gate.execution_isolation.method, IsolationMethod::Separate);
 
     let summary = sep_kernel
@@ -905,12 +801,12 @@ fn gate_summary_in_separate_env_without_original() {
         })
         .unwrap();
     let s = &summary.units[0];
-    assert_eq!(s.ran_independently, IndependenceVerdict::Yes);
+    assert_all_held(s.independence.as_ref().unwrap());
     assert!(!s.components.as_ref().unwrap().stale);
 }
 
 #[test]
-fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
+fn failed_checks_name_their_evidence() {
     // 1. Sealed scenario failure names the failing scenario_id
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
@@ -943,14 +839,10 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
         )
         .unwrap();
     assert!(!gate.event.passed);
-    assert_eq!(gate.independence.verdict, IndependenceVerdict::No);
-    assert!(
-        gate.independence
-            .evidence
-            .iter()
-            .any(|e| e.contains(&sealed_s.scenario_id)),
-        "expected failing sealed scenario id in {:?}",
-        gate.independence.evidence
+    evidence_names(
+        &gate.independence,
+        IndependenceCheckName::SecretInputs,
+        &[&sealed_s.scenario_id],
     );
 
     // 2. Copy scan failure names matched files
@@ -991,15 +883,10 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
         )
         .unwrap();
     assert!(!gate2.event.passed);
-    assert_eq!(gate2.independence.verdict, IndependenceVerdict::No);
-    assert!(
-        gate2
-            .independence
-            .evidence
-            .iter()
-            .any(|e| e.contains("src/lib.rs") && e.contains("orig/calc.py")),
-        "expected copy scan match in {:?}",
-        gate2.independence.evidence
+    evidence_names(
+        &gate2.independence,
+        IndependenceCheckName::CopiedSource,
+        &["src/lib.rs", "orig/calc.py"],
     );
 
     // 3. Separate env with original files present
@@ -1026,15 +913,10 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
         )
         .unwrap();
     assert!(!gate3.event.passed);
-    assert_eq!(gate3.independence.verdict, IndependenceVerdict::No);
-    assert!(
-        gate3
-            .independence
-            .evidence
-            .iter()
-            .any(|e| e.contains("orig/calc.py")),
-        "expected original path in {:?}",
-        gate3.independence.evidence
+    evidence_names(
+        &gate3.independence,
+        IndependenceCheckName::OriginalLeftOut,
+        &["orig/calc.py"],
     );
 
     // 4. Failing x-no-original-invocation checker
@@ -1099,16 +981,41 @@ fn independence_no_evidence_for_sealed_copy_scan_separate_and_checker() {
         )
         .unwrap();
     assert!(!gate4.event.passed);
-    assert_eq!(gate4.independence.verdict, IndependenceVerdict::No);
-    assert!(
-        gate4
-            .independence
-            .evidence
-            .iter()
-            .any(|e| e.contains("no-orig-check") && e.contains("x-no-original-invocation")),
-        "expected checker failure in {:?}",
-        gate4.independence.evidence
+    evidence_names(
+        &gate4.independence,
+        IndependenceCheckName::Checkers,
+        &["no-orig-check", "x-no-original-invocation"],
     );
+}
+
+#[test]
+fn agent_answer_keeps_dropped_input_numbers_out_of_the_secret_inputs_check() {
+    let target_rev = Rc::new(RefCell::new("tgt-1".into()));
+    let (mut kernel, _, maker) = setup_kernel(
+        MemoryStore::default(),
+        Rc::new(RefCell::new("orig-1".into())),
+        target_rev.clone(),
+        FakeTarget::new(target_rev),
+    );
+    queue_batch(&maker, &[("sealed-1", 10)]);
+    let mut gate = kernel.gate(UnitRequest { unit: UNIT.into() }).unwrap();
+
+    let raw = "too few sealed inputs could be made from the recorded ones: \
+               the original failed on 41 of them";
+    for status in ["unavailable", "not-run", "fail"] {
+        let report = json!({
+            "independence": {"sealed": {"status": status, "batch_size": 0, "reason": raw}},
+        });
+        gate.independence = independence_facts(&report, false);
+        gate.sealed.status = status.into();
+        gate.sealed.reason = Some(raw.into());
+
+        let answer = ata_kernel::agent_gate_response(&gate);
+        let text = ata_types::json::serde_json::to_string(&answer.independence).unwrap();
+        assert!(!text.contains("41"), "{status}: {text}");
+        let found = check(&answer.independence, IndependenceCheckName::SecretInputs);
+        assert!(!found.reason.is_empty(), "{status}: {found:?}");
+    }
 }
 
 #[test]
@@ -1191,7 +1098,7 @@ fn confidence_obeys_hidden_publication_rules() {
 }
 
 #[test]
-fn unpinned_tool_caps_independence_at_unknown() {
+fn unpinned_tool_changes_no_check() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
@@ -1247,7 +1154,10 @@ fn unpinned_tool_caps_independence_at_unknown() {
         )
         .unwrap();
     assert!(gate.event.passed);
-    assert_eq!(gate.independence.verdict, IndependenceVerdict::Unknown);
+    assert_eq!(
+        status(&gate.independence, IndependenceCheckName::SecretInputs),
+        IndependenceStatus::Pass
+    );
 
     let summary = kernel
         .gate_summary(GateSummaryRequest {
@@ -1255,7 +1165,7 @@ fn unpinned_tool_caps_independence_at_unknown() {
         })
         .unwrap();
     let s = &summary.units[0];
-    assert_eq!(s.ran_independently, IndependenceVerdict::Unknown);
+    assert_eq!(s.independence.as_ref(), Some(&gate.independence));
     let comp = s.components.as_ref().unwrap();
     assert_eq!(comp.mode, Some(VerificationMode::Default));
     assert_eq!(comp.tool.as_ref().map(|t| t.snapshotted), Some(false));

@@ -10,6 +10,8 @@
 //! - `ledger`, `context`: session-log fold; per-call store view.
 //! - `decisions`: decision modes, what proposals change, and who accepted it.
 //! - `agent`, `independence`: agent-channel projection; independence verdicts and gate summaries.
+//! - `latest`: units and their latest gates as they stand, without running anything.
+//! - `hidden_view`: the hidden results of the latest gate, for the user only.
 //! - `compare`: the built-in point-keyed comparator (`BuiltinComparator`).
 
 mod agent;
@@ -18,7 +20,9 @@ pub mod compare;
 mod context;
 mod decisions;
 mod gate;
+mod hidden_view;
 pub mod independence;
+mod latest;
 mod ledger;
 mod plan;
 mod record;
@@ -44,6 +48,8 @@ use ata_types::state::{
 pub use agent::{agent_gate_response, sanitize_agent_error, sanitize_recording_error};
 use context::Context;
 use gate::Attempt;
+pub use hidden_view::{HiddenFound, HiddenPart, HiddenView};
+pub use latest::{LatestGate, UnitAtRest};
 use ledger::Ledger;
 
 /// Schema id of the gate report and evidence items.
@@ -549,7 +555,7 @@ impl Kernel {
             reason(format_args!("{}", recovery.description()));
         }
         let Some(active) = ctx.ledger.active(unit) else {
-            if ctx.ledger.untrusted_record(unit).is_some() {
+            if ctx.awaits_recovery(unit) {
                 reason(format_args!("historical baseline is unauthenticated"));
                 return UnitStatus::Discovered;
             }

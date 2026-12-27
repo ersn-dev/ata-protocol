@@ -661,3 +661,13 @@ mod links {
         }
     }
 }
+
+#[test]
+fn the_target_revision_at_rest_never_asks_the_tool() {
+    let project = Project::new(|_| ());
+    let mut target = project.tool().target(project.session());
+    assert!(target.revision("inc".into()).is_ok());
+    // Only the operation of the tool knows its artifacts, and running it is not allowed here.
+    project.write("artifacts.json", "not JSON");
+    assert_eq!(target.revision_at_rest("inc".into()).unwrap(), None);
+}

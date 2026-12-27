@@ -1,4 +1,4 @@
-//! Honest independence verdicts, gate-evidence extraction, and read-only gate summaries
+//! Independence facts, gate-evidence extraction, and read-only gate summaries
 //! (ADR-031, #180).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,8 +11,9 @@ use ata_types::contract::{Category, CompareSettings};
 use ata_types::decisions::{AcceptedBy, Decisions};
 use ata_types::independence::{
     ArmAgreement, CheckerKindSummary, ComparisonSummary, CopyScanSummary, GateComponents,
-    GateSummaryRequest, GateSummaryResponse, IndependenceSummary, IndependenceVerdict,
-    InputOrigins, SealedSummary, UnitGateSummary, is_no_original_invocation_kind,
+    GateSummaryRequest, GateSummaryResponse, IndependenceCheck, IndependenceCheckName,
+    IndependenceFacts, IndependenceStatus, InputOrigins, SealedSummary, UnitGateSummary,
+    is_no_original_invocation_kind,
 };
 use ata_types::json::{
     parse_strict,
@@ -20,7 +21,7 @@ use ata_types::json::{
 };
 use ata_types::policy::{DefaultsProvenance, VerificationMode};
 use ata_types::scenario::Outcome as ResultOutcome;
-use ata_types::sides::{DiscoveredUnit, MadeFrom};
+use ata_types::sides::{DiscoveredUnit, MadeFrom, SideError};
 use ata_types::state::GateEvent;
 
 use crate::Kernel;
@@ -29,48 +30,6 @@ use crate::context::Context;
 
 const SEPARATE_ORIGINAL_PRESENT_PREFIX: &str =
     "original sources are present in separate gate environment: ";
-
-/// Minimal checker input for deterministic independence evaluation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CheckerEvalInput {
-    /// Evidence item kind (e.g. `no-original-invocation` or `x-no-original-invocation`).
-    pub kind: String,
-    /// Checker status (`pass`, `fail`, or `not-run`).
-    pub status: String,
-}
-
-/// Evaluate the honest independence verdict (`yes`, `no`, or `unknown`) per verification spec §6.6.
-pub fn evaluate_independence_verdict(
-    sealed_status: &str,
-    isolation: &ExecutionIsolation,
-    original_present_paths: &[String],
-    copy_scan_status: &str,
-    checkers: &[CheckerEvalInput],
-    tool_snapshotted: bool,
-) -> IndependenceVerdict {
-    let no_orig_checker_failed = checkers
-        .iter()
-        .any(|c| is_no_original_invocation_kind(&c.kind) && c.status == "fail");
-    if sealed_status == "fail"
-        || (isolation.method == IsolationMethod::Separate && !original_present_paths.is_empty())
-        || copy_scan_status == "fail"
-        || no_orig_checker_failed
-    {
-        return IndependenceVerdict::No;
-    }
-    if tool_snapshotted
-        && sealed_status == "pass"
-        && matches!(
-            isolation.method,
-            IsolationMethod::TempDir | IsolationMethod::Separate
-        )
-        && isolation.original_absent_checked
-        && copy_scan_status == "pass"
-    {
-        return IndependenceVerdict::Yes;
-    }
-    IndependenceVerdict::Unknown
-}
 
 /// Compute `(matched, evaluated, not_run)` behavioral output agreement from outcome status
 /// counts, excluding `excluded` outcomes and separating `not-run` from the denominator.
@@ -87,7 +46,7 @@ pub fn outputs_agreement(counts: &BTreeMap<String, u64>) -> (u64, u64, u64) {
 
 /// Extracted independence layers and arm summaries from a public `evidence:1` gate report.
 pub(crate) struct GateLayers {
-    pub(crate) independence: IndependenceSummary,
+    pub(crate) independence: IndependenceFacts,
     pub(crate) sealed: SealedSummary,
     pub(crate) execution_isolation: ExecutionIsolation,
     pub(crate) copy_scan: CopyScanSummary,
@@ -95,196 +54,321 @@ pub(crate) struct GateLayers {
     pub(crate) arms: Vec<ArmAgreement>,
 }
 
-struct ExtractedIndependence {
-    sealed: SealedSummary,
-    execution_isolation: ExecutionIsolation,
-    copy_scan: CopyScanSummary,
-    checkers: Vec<CheckerEvalInput>,
-    summary: IndependenceSummary,
+fn member<'a>(value: &'a Json, name: &str) -> &'a str {
+    value.get(name).and_then(Json::as_str).unwrap_or_default()
 }
 
-fn extract_independence(report: &Json) -> ExtractedIndependence {
-    let independence = report.get("independence");
-
-    let sealed: SealedSummary = independence
-        .and_then(|v| serde_json::from_value(v.get("sealed")?.clone()).ok())
-        .unwrap_or_else(SealedSummary::not_run);
-
-    let iso_val = independence.and_then(|v| v.get("execution_isolation"));
-    let iso_method = match iso_val.and_then(|v| v.get("method")).and_then(Json::as_str) {
-        Some("temp-dir") => IsolationMethod::TempDir,
-        Some("separate") => IsolationMethod::Separate,
-        _ => IsolationMethod::None,
-    };
-    let original_absent_checked = iso_val
-        .and_then(|v| v.get("original_absent_checked"))
-        .and_then(Json::as_bool)
-        .unwrap_or(false);
-    let execution_isolation = ExecutionIsolation {
-        method: iso_method,
-        original_absent_checked,
-    };
-
-    let original_present_paths = extract_original_present_paths(report);
-
-    let copy_scan_val = independence.and_then(|v| v.get("copy_scan"));
-    let copy_scan_status = copy_scan_val
-        .and_then(|v| v.get("status"))
-        .and_then(Json::as_str)
-        .unwrap_or("not-run")
-        .to_owned();
-    let too_small_files = copy_scan_val
-        .and_then(|v| v.get("too_small_files"))
-        .and_then(Json::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let copy_scan_reason = copy_scan_val
-        .and_then(|v| v.get("reason"))
-        .and_then(Json::as_str)
-        .map(str::to_owned);
-    let copy_scan_matches = copy_scan_val
-        .and_then(|v| v.get("matches"))
-        .and_then(Json::as_array);
-    let match_count = copy_scan_matches.map_or(0, |arr| arr.len() as u64);
-    let copy_scan = CopyScanSummary {
-        status: copy_scan_status.clone(),
-        too_small_files,
-        reason: copy_scan_reason.clone(),
-        match_count,
-    };
-
-    let items = report
+fn report_items(report: &Json) -> &[Json] {
+    report
         .get("items")
         .and_then(Json::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    let checkers: Vec<CheckerEvalInput> = items
-        .iter()
-        .filter_map(|item| {
-            let kind = item.get("kind").and_then(Json::as_str)?;
-            let status = item.get("status").and_then(Json::as_str)?;
-            Some(CheckerEvalInput {
-                kind: kind.to_owned(),
-                status: status.to_owned(),
+        .map_or(&[], Vec::as_slice)
+}
+
+fn report_sealed(report: &Json) -> SealedSummary {
+    report
+        .pointer("/independence/sealed")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_else(SealedSummary::not_run)
+}
+
+fn report_isolation(report: &Json) -> ExecutionIsolation {
+    let isolation = report.pointer("/independence/execution_isolation");
+    ExecutionIsolation {
+        method: match isolation.map(|v| member(v, "method")) {
+            Some("temp-dir") => IsolationMethod::TempDir,
+            Some("separate") => IsolationMethod::Separate,
+            _ => IsolationMethod::None,
+        },
+        original_absent_checked: isolation
+            .and_then(|v| v.get("original_absent_checked"))
+            .and_then(Json::as_bool)
+            .unwrap_or(false),
+    }
+}
+
+fn report_copy_scan(report: &Json) -> CopyScanSummary {
+    let Some(scan) = report.pointer("/independence/copy_scan") else {
+        return CopyScanSummary::not_run();
+    };
+    CopyScanSummary {
+        status: scan
+            .get("status")
+            .and_then(Json::as_str)
+            .unwrap_or("not-run")
+            .to_owned(),
+        too_small_files: scan
+            .get("too_small_files")
+            .and_then(Json::as_array)
+            .map(|files| {
+                files
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
             })
+            .unwrap_or_default(),
+        reason: scan.get("reason").and_then(Json::as_str).map(str::to_owned),
+        match_count: scan
+            .get("matches")
+            .and_then(Json::as_array)
+            .map_or(0, |matches| matches.len() as u64),
+    }
+}
+
+/// What a public `evidence:1` gate report says about the independence of the new program
+/// (verification spec §6.6). `gate_passed` is the outcome of that gate. The reasons are the
+/// report's own: an agent must not see them unredacted.
+pub fn independence_facts(report: &Json, gate_passed: bool) -> IndependenceFacts {
+    facts_from(
+        report,
+        gate_passed,
+        &report_sealed(report),
+        &report_isolation(report),
+        &report_copy_scan(report),
+    )
+}
+
+fn facts_from(
+    report: &Json,
+    gate_passed: bool,
+    sealed: &SealedSummary,
+    isolation: &ExecutionIsolation,
+    copy_scan: &CopyScanSummary,
+) -> IndependenceFacts {
+    let checks = [
+        original_left_out(report, isolation),
+        copied_source(report, copy_scan),
+        secret_inputs(report, gate_passed, sealed),
+        checkers_check(report, gate_passed),
+    ];
+    IndependenceFacts::new(
+        IndependenceCheckName::ALL
+            .into_iter()
+            .zip(checks)
+            .map(|(check, (status, reason, evidence))| IndependenceCheck {
+                check,
+                status,
+                // One line, whatever a reason of the report holds.
+                reason: reason.replace(['\r', '\n'], " "),
+                evidence,
+            })
+            .collect(),
+    )
+}
+
+type CheckResult = (IndependenceStatus, String, Vec<String>);
+
+fn result(status: IndependenceStatus, reason: impl Into<String>) -> CheckResult {
+    (status, reason.into(), Vec::new())
+}
+
+fn original_left_out(report: &Json, isolation: &ExecutionIsolation) -> CheckResult {
+    use IndependenceStatus::{Fail, NotApplicable, NotRun, Pass};
+    if isolation.method == IsolationMethod::Separate {
+        let present = extract_original_present_paths(report);
+        if !present.is_empty() {
+            return (
+                Fail,
+                "files of the original are in the separate environment".to_owned(),
+                present
+                    .iter()
+                    .map(|path| format!("original file present: {path}"))
+                    .collect(),
+            );
+        }
+    }
+    match isolation.method {
+        IsolationMethod::None => {
+            result(NotRun, "the new program did not run in a folder of its own")
+        }
+        _ if !isolation.original_absent_checked => {
+            result(NotApplicable, "the manifest names no files of the original")
+        }
+        IsolationMethod::TempDir => result(
+            Pass,
+            "the files of the original were left out of the run folder",
+        ),
+        IsolationMethod::Separate => result(
+            Pass,
+            "the files of the original are not in the separate environment",
+        ),
+    }
+}
+
+fn copied_source(report: &Json, copy_scan: &CopyScanSummary) -> CheckResult {
+    use IndependenceStatus::{Fail, NotApplicable, NotRun, Pass};
+    match copy_scan.status.as_str() {
+        "pass" => {
+            let mut reason = "no copied source of the original was found".to_owned();
+            match copy_scan.too_small_files.len() {
+                0 => {}
+                1 => reason.push_str("; 1 of its files is too small to check"),
+                n => reason.push_str(&format!("; {n} of its files are too small to check")),
+            }
+            result(Pass, reason)
+        }
+        "fail" => {
+            let mut evidence: Vec<String> = report
+                .pointer("/independence/copy_scan/matches")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .map(|found| {
+                    format!(
+                        "copy scan match ({}): {} matched {} ({})",
+                        member(found, "kind"),
+                        member(found, "target_path"),
+                        member(found, "original_path"),
+                        member(found, "snippet")
+                    )
+                })
+                .collect();
+            if evidence.is_empty() {
+                evidence.extend(copy_scan.reason.clone());
+            }
+            (
+                Fail,
+                "copied source of the original was found".to_owned(),
+                evidence,
+            )
+        }
+        status => result(
+            match status {
+                "not-applicable" => NotApplicable,
+                _ => NotRun,
+            },
+            copy_scan
+                .reason
+                .as_deref()
+                .unwrap_or("the check ended before the copy scan"),
+        ),
+    }
+}
+
+fn secret_inputs(report: &Json, gate_passed: bool, sealed: &SealedSummary) -> CheckResult {
+    use IndependenceStatus::{Fail, NotRun, Pass};
+    match sealed.status.as_str() {
+        "pass" => result(
+            Pass,
+            match sealed.batch_size {
+                1 => "1 secret input ran and passed".to_owned(),
+                n => format!("{n} secret inputs ran and passed"),
+            },
+        ),
+        "fail" => {
+            let mut evidence: Vec<String> = failing_sealed_scenario_ids(report)
+                .iter()
+                .map(|id| format!("sealed scenario failed: {id}"))
+                .collect();
+            if evidence.is_empty() {
+                evidence.extend(sealed.reason.clone());
+            }
+            (Fail, "not all secret inputs passed".to_owned(), evidence)
+        }
+        _ => result(
+            NotRun,
+            match &sealed.reason {
+                Some(reason) => reason.as_str(),
+                None if gate_passed => "secret inputs are turned off for this unit",
+                None => "the check failed before any secret input ran",
+            },
+        ),
+    }
+}
+
+/// Only checkers that look for calls to the original count here.
+fn checkers_check(report: &Json, gate_passed: bool) -> CheckResult {
+    use IndependenceStatus::{Fail, NotApplicable, NotRun, Pass};
+    let found: Vec<&Json> = report_items(report)
+        .iter()
+        .filter(|item| is_no_original_invocation_kind(member(item, "kind")))
+        .collect();
+    let evidence: Vec<String> = found
+        .iter()
+        .filter(|item| member(item, "status") == "fail")
+        .map(|item| {
+            let label = item
+                .get("check")
+                .or_else(|| item.pointer("/checker/name"))
+                .and_then(Json::as_str)
+                .unwrap_or("unknown");
+            let claim = item.get("claim").and_then(Json::as_str).unwrap_or("failed");
+            format!("checker {label} ({}) failed: {claim}", member(item, "kind"))
         })
         .collect();
-
-    let tool_snapshotted = report
-        .get("tool")
-        .and_then(|t| t.get("snapshotted"))
-        .and_then(Json::as_bool)
-        .unwrap_or(true);
-
-    let verdict = evaluate_independence_verdict(
-        &sealed.status,
-        &execution_isolation,
-        &original_present_paths,
-        &copy_scan_status,
-        &checkers,
-        tool_snapshotted,
-    );
-
-    let mut evidence = Vec::new();
-    if verdict == IndependenceVerdict::No {
-        if sealed.status == "fail" {
-            let failing_ids = failing_sealed_scenario_ids(report);
-            if !failing_ids.is_empty() {
-                for sid in failing_ids {
-                    evidence.push(format!("sealed scenario failed: {sid}"));
-                }
-            } else if let Some(reason) = &sealed.reason {
-                evidence.push(format!("sealed arm failed: {reason}"));
-            } else {
-                evidence.push("sealed arm failed".to_owned());
-            }
+    if !evidence.is_empty() {
+        return (
+            Fail,
+            "a checker for calls to the original failed".to_owned(),
+            evidence,
+        );
+    }
+    if found.iter().any(|item| member(item, "status") != "pass") {
+        return result(NotRun, "a checker for calls to the original gave no result");
+    }
+    let configured = report
+        .pointer("/defaults/checkers")
+        .and_then(Json::as_str)
+        .is_some_and(|source| source != "none");
+    match found.len() {
+        // A failed gate may have ended before a configured one ran.
+        0 if !gate_passed && configured => {
+            result(NotRun, "a checker for calls to the original gave no result")
         }
-        if execution_isolation.method == IsolationMethod::Separate
-            && !original_present_paths.is_empty()
-        {
-            evidence.push(format!(
-                "original sources present in separate gate environment: {}",
-                original_present_paths.join(", ")
-            ));
+        0 => result(
+            NotApplicable,
+            "no checker for calls to the original is part of this check",
+        ),
+        1 => result(Pass, "1 checker found no call to the original"),
+        n => result(Pass, format!("{n} checkers found no call to the original")),
+    }
+}
+
+/// Keep what only a person may see out of `facts`: the reason of the secret inputs of a report
+/// can hold the numbers of dropped inputs. `raw` is that reason as the report has it.
+pub(crate) fn redact_facts(unit: &str, facts: &mut IndependenceFacts, raw: Option<&str>) {
+    let Some(raw) = raw else {
+        return;
+    };
+    let line = raw.replace(['\r', '\n'], " ");
+    for check in &mut facts.checks {
+        if check.check != IndependenceCheckName::SecretInputs {
+            continue;
         }
-        if copy_scan_status == "fail" {
-            let mut added_match = false;
-            if let Some(matches) = copy_scan_matches {
-                for m in matches {
-                    if let (Some(kind), Some(target), Some(original), Some(snippet)) = (
-                        m.get("kind").and_then(Json::as_str),
-                        m.get("target_path").and_then(Json::as_str),
-                        m.get("original_path").and_then(Json::as_str),
-                        m.get("snippet").and_then(Json::as_str),
-                    ) {
-                        evidence.push(format!(
-                            "copy scan match ({kind}): {target} matched {original} ({snippet})"
-                        ));
-                        added_match = true;
-                    }
-                }
-            }
-            if !added_match {
-                if let Some(reason) = &copy_scan_reason {
-                    evidence.push(format!("copy scan failed: {reason}"));
-                } else {
-                    evidence.push("copy scan failed".to_owned());
-                }
-            }
+        if check.reason == line {
+            check.reason = agent_reason(unit, raw);
         }
-        for item in items {
-            let kind = item.get("kind").and_then(Json::as_str).unwrap_or("");
-            let status = item.get("status").and_then(Json::as_str).unwrap_or("");
-            if is_no_original_invocation_kind(kind) && status == "fail" {
-                let label = item
-                    .get("check")
-                    .and_then(Json::as_str)
-                    .or_else(|| {
-                        item.get("checker")
-                            .and_then(|c| c.get("name"))
-                            .and_then(Json::as_str)
-                    })
-                    .unwrap_or("unknown");
-                let claim = item.get("claim").and_then(Json::as_str).unwrap_or("failed");
-                evidence.push(format!("checker {label} ({kind}) failed: {claim}"));
+        for found in &mut check.evidence {
+            if found == raw {
+                *found = agent_reason(unit, raw);
             }
         }
     }
+}
 
-    ExtractedIndependence {
+/// Extract the independence facts and all concrete layer summaries from a public `evidence:1`
+/// gate report JSON value.
+pub(crate) fn gate_layers_from_report(report: &Json, gate_passed: bool) -> GateLayers {
+    let sealed = report_sealed(report);
+    let execution_isolation = report_isolation(report);
+    let copy_scan = report_copy_scan(report);
+    let independence = facts_from(
+        report,
+        gate_passed,
+        &sealed,
+        &execution_isolation,
+        &copy_scan,
+    );
+    let arms = extract_arm_agreements(report, &sealed.status);
+    let checkers = summarize_checkers(report_items(report));
+    GateLayers {
+        independence,
         sealed,
         execution_isolation,
         copy_scan,
         checkers,
-        summary: IndependenceSummary { verdict, evidence },
-    }
-}
-
-/// Extract the honest independence summary and all concrete layer summaries from a public
-/// `evidence:1` gate report JSON value.
-pub(crate) fn gate_layers_from_report(report: &Json) -> GateLayers {
-    let extracted = extract_independence(report);
-    let arms = extract_arm_agreements(report, &extracted.sealed.status);
-    let checkers = summarize_checkers(&extracted.checkers);
-    GateLayers {
-        independence: extracted.summary,
-        sealed: extracted.sealed,
-        execution_isolation: extracted.execution_isolation,
-        copy_scan: extracted.copy_scan,
-        checkers,
         arms,
     }
-}
-
-/// Extract the honest independence summary and concrete failing evidence from a public
-/// `evidence:1` gate report JSON value.
-#[allow(dead_code)]
-pub(crate) fn independence_from_report(report: &Json) -> IndependenceSummary {
-    extract_independence(report).summary
 }
 
 fn extract_original_present_paths(report: &Json) -> Vec<String> {
@@ -407,11 +491,17 @@ fn extract_arm_agreements(report: &Json, sealed_status: &str) -> Vec<ArmAgreemen
         .collect()
 }
 
-fn summarize_checkers(checkers: &[CheckerEvalInput]) -> Vec<CheckerKindSummary> {
+fn summarize_checkers(items: &[Json]) -> Vec<CheckerKindSummary> {
     let mut grouped: BTreeMap<&str, (u64, u64, u64)> = BTreeMap::new();
-    for checker in checkers {
-        let entry = grouped.entry(checker.kind.as_str()).or_default();
-        match checker.status.as_str() {
+    for item in items {
+        let (Some(kind), Some(status)) = (
+            item.get("kind").and_then(Json::as_str),
+            item.get("status").and_then(Json::as_str),
+        ) else {
+            continue;
+        };
+        let entry = grouped.entry(kind).or_default();
+        match status {
             "pass" => entry.0 += 1,
             "fail" => entry.1 += 1,
             _ => entry.2 += 1,
@@ -601,8 +691,7 @@ impl Kernel {
                 outputs_matched: 0,
                 outputs_total: 0,
                 outputs_not_run: 0,
-                ran_independently: IndependenceVerdict::Unknown,
-                independence_evidence: Vec::new(),
+                independence: None,
                 components: None,
             });
         };
@@ -613,9 +702,10 @@ impl Kernel {
         let report_json = parse_strict(&report_text)
             .map_err(|err| crate::invalid(format!("invalid gate report {report_digest}: {err}")))?;
 
-        let mut extracted = extract_independence(&report_json);
+        let mut layers = gate_layers_from_report(&report_json, gate.passed);
         if self.agent_channel {
-            let sealed = &mut extracted.sealed;
+            let sealed = &mut layers.sealed;
+            redact_facts(unit, &mut layers.independence, sealed.reason.as_deref());
             if let Some(reason) = &mut sealed.reason {
                 *reason = agent_reason(unit, reason);
             }
@@ -624,8 +714,6 @@ impl Kernel {
                 sealed.batches.clear();
             }
         }
-        let arms = extract_arm_agreements(&report_json, &extracted.sealed.status);
-        let checkers = summarize_checkers(&extracted.checkers);
         let (outputs_matched, outputs_total, outputs_not_run) = outputs_agreement(&gate.counts);
 
         let (settings, source, has_contract_relaxations) = match gate.contract_digest.as_deref() {
@@ -674,7 +762,7 @@ impl Kernel {
             discovered,
             seq,
             gate,
-            extracted.execution_isolation.method,
+            layers.execution_isolation.method,
         );
         let stale = !stale_reasons.is_empty();
 
@@ -707,14 +795,13 @@ impl Kernel {
             outputs_matched,
             outputs_total,
             outputs_not_run,
-            ran_independently: extracted.summary.verdict,
-            independence_evidence: extracted.summary.evidence,
+            independence: Some(layers.independence),
             components: Some(GateComponents {
-                arms,
-                sealed: extracted.sealed,
-                execution_isolation: extracted.execution_isolation,
-                copy_scan: extracted.copy_scan,
-                checkers,
+                arms: layers.arms,
+                sealed: layers.sealed,
+                execution_isolation: layers.execution_isolation,
+                copy_scan: layers.copy_scan,
+                checkers: layers.checkers,
                 comparison,
                 stale,
                 stale_reasons,
@@ -737,7 +824,7 @@ impl Kernel {
         rerun_refused: bool,
         rerun_refused_at: Vec<String>,
     ) -> Result<GateResponse, ApiError> {
-        let layers = gate_layers_from_report(report_json);
+        let layers = gate_layers_from_report(report_json, gate.passed);
         let (outputs_matched, outputs_total, outputs_not_run) = outputs_agreement(&gate.counts);
         let arms_json = report_json.get("arms").and_then(Json::as_array);
         let comparison = arms_json.and_then(|arms| {
@@ -849,6 +936,43 @@ impl Kernel {
         gate: &GateEvent,
         isolation_method: IsolationMethod,
     ) -> Vec<String> {
+        let mut reasons =
+            self.staleness_besides_target(ctx, discovered, seq, gate, isolation_method);
+        let revision = self.target.revision(discovered.id.clone());
+        reasons.extend(self.target_staleness(gate, revision));
+        reasons
+    }
+
+    /// Why the target that has `revision` now is not the one that `gate` checked.
+    pub(crate) fn target_staleness(
+        &self,
+        gate: &GateEvent,
+        revision: Result<String, SideError>,
+    ) -> Option<String> {
+        match revision {
+            Ok(revision) if gate.target_revision.as_deref() == Some(&revision) => None,
+            Ok(_) => Some("target revision changed since gate".into()),
+            Err(err) => Some(if self.agent_channel {
+                "target revision could not be verified".into()
+            } else {
+                format!(
+                    "{}: target.revision: {}",
+                    ErrorCode::SideFailure.as_str(),
+                    err.message
+                )
+            }),
+        }
+    }
+
+    /// Everything that makes `gate` stale except a changed target. It runs no program.
+    pub(crate) fn staleness_besides_target(
+        &mut self,
+        ctx: &Context,
+        discovered: &DiscoveredUnit,
+        seq: u64,
+        gate: &GateEvent,
+        isolation_method: IsolationMethod,
+    ) -> Vec<String> {
         let unit = discovered.id.as_str();
         let mut reasons = Vec::new();
         if ctx.history.trusted_from.is_none()
@@ -873,7 +997,7 @@ impl Kernel {
         } else {
             match ctx.ledger.active(unit) {
                 None => {
-                    if ctx.ledger.untrusted_record(unit).is_some() {
+                    if ctx.awaits_recovery(unit) {
                         reasons.push("historical baseline is unauthenticated".into());
                     } else {
                         reasons.push("no trusted baseline".into());
@@ -973,19 +1097,6 @@ impl Kernel {
                     == self.separate_context_digest(&ctx.session, unit, &discovered.source));
         if !context_matches {
             reasons.push("verification context changed since gate".into());
-        }
-        match self.target.revision(unit.to_owned()) {
-            Ok(revision) if gate.target_revision.as_deref() == Some(&revision) => {}
-            Ok(_) => reasons.push("target revision changed since gate".into()),
-            Err(err) => reasons.push(if self.agent_channel {
-                "target revision could not be verified".into()
-            } else {
-                format!(
-                    "{}: target.revision: {}",
-                    ErrorCode::SideFailure.as_str(),
-                    err.message
-                )
-            }),
         }
         reasons
     }

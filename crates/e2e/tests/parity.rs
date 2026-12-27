@@ -18,7 +18,7 @@ use ata_runtime::{InitOptions, RuntimeConfig, ToolSource};
 use ata_testkit::{fake_project, install_test_tool, mcp_bin};
 use ata_types::{
     api::{AgentKernelApi, ProposePolicyRequest, RecordRequest, StatusRequest, UnitRequest},
-    independence::{GateSummaryRequest, IndependenceVerdict},
+    independence::GateSummaryRequest,
     json::{
         canonical_json, parse_strict,
         serde_json::{Value, json},
@@ -236,8 +236,7 @@ struct ParityOutcome {
     outputs_matched: u64,
     outputs_total: u64,
     outputs_not_run: u64,
-    ran_independently: String,
-    independence_evidence: Vec<String>,
+    independence: Value,
     sealed_status: String,
     sealed_batch_size: u64,
 }
@@ -250,45 +249,20 @@ fn extract_summary_outcome(unit: &Value, label: &str) -> ParityOutcome {
         outputs_matched: unit["outputs_matched"].as_u64().expect("outputs_matched"),
         outputs_total: unit["outputs_total"].as_u64().expect("outputs_total"),
         outputs_not_run: unit["outputs_not_run"].as_u64().unwrap_or(0),
-        ran_independently: unit["ran_independently"]
-            .as_str()
-            .expect("ran_independently")
-            .to_owned(),
-        independence_evidence: unit["independence_evidence"]
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .map(|v| v.as_str().unwrap().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default(),
+        independence: unit["independence"].clone(),
         sealed_status: sealed["status"].as_str().expect("sealed.status").to_owned(),
         sealed_batch_size: sealed["batch_size"].as_u64().expect("sealed.batch_size"),
     }
 }
 
 fn extract_mcp_gate_outcome(gate: &Value) -> ParityOutcome {
-    let ind = &gate["independence"];
     let sealed = &gate["sealed"];
     ParityOutcome {
         gate_passed: gate["passed"].as_bool().expect("passed"),
         outputs_matched: gate["outputs_matched"].as_u64().expect("outputs_matched"),
         outputs_total: gate["outputs_total"].as_u64().expect("outputs_total"),
         outputs_not_run: gate["outputs_not_run"].as_u64().unwrap_or(0),
-        ran_independently: ind["verdict"]
-            .as_str()
-            .expect("independence.verdict")
-            .to_owned(),
-        independence_evidence: ind["evidence"]
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .map(|v| v.as_str().unwrap().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default(),
+        independence: gate["independence"].clone(),
         sealed_status: sealed["status"].as_str().expect("sealed.status").to_owned(),
         sealed_batch_size: sealed["batch_size"].as_u64().expect("sealed.batch_size"),
     }
@@ -339,8 +313,13 @@ fn cli_and_mcp_record_and_gate_parity() {
         cli_outcome.outputs_total > 3,
         "expected visible (3) + sealed scenarios, got {cli_outcome:?}"
     );
-    assert_eq!(cli_outcome.ran_independently, "yes");
-    assert!(cli_outcome.independence_evidence.is_empty());
+    let statuses: Vec<&str> = cli_outcome.independence["checks"]
+        .as_array()
+        .expect("independence.checks")
+        .iter()
+        .map(|c| c["status"].as_str().expect("status"))
+        .collect();
+    assert_eq!(statuses, ["pass", "pass", "pass", "not-applicable"]);
     assert_eq!(cli_outcome.sealed_status, "pass");
     assert!(cli_outcome.sealed_batch_size >= 30);
     assert_eq!(cli_summary["components"]["copy_scan"]["status"], "pass");
@@ -418,7 +397,7 @@ fn setup_project() -> (
 }
 
 #[test]
-fn agent_runtime_record_and_gate_achieves_independent_verdict_yes() {
+fn agent_runtime_record_and_gate_passes_every_independence_check() {
     let (project, _tools, _auth, config) = setup_project();
     let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config).unwrap();
 
@@ -441,9 +420,15 @@ fn agent_runtime_record_and_gate_achieves_independent_verdict_yes() {
     assert!(gate.reasons.is_empty());
     assert!(!gate.requires_human);
     assert!(gate.next_command.is_none());
+    let statuses: Vec<&str> = gate
+        .independence
+        .checks
+        .iter()
+        .map(|c| c.status.as_str())
+        .collect();
     assert_eq!(
-        gate.independence.verdict,
-        IndependenceVerdict::Yes,
+        statuses,
+        ["pass", "pass", "pass", "not-applicable"],
         "gate independence: {:?}",
         gate.independence
     );

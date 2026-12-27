@@ -112,16 +112,14 @@ impl Kernel {
                 attempt.checks.bindings = "fail";
                 return attempt.reason(err.to_string());
             }
-            Ok(None) if ctx.ledger.untrusted_record(unit).is_some() => {
-                return attempt
-                    .reason("historical baseline is unauthenticated; restore or adopt it instead");
+            Ok(None) if contract.digest().is_some() && !contract.scenarios.is_empty() => {
+                if ctx.history.recovery.is_some() {
+                    return attempt.reason(
+                        "baseline-free verification requires explicit confirmation after recovery",
+                    );
+                }
+                None
             }
-            Ok(None) if ctx.history.recovery.is_some() => {
-                return attempt.reason(
-                    "baseline-free verification requires explicit confirmation after recovery",
-                );
-            }
-            Ok(None) if contract.digest().is_some() && !contract.scenarios.is_empty() => None,
             Ok(None) => return attempt.reason("no trusted baseline for this unit"),
         };
         attempt.event.baseline_digest = baseline.as_ref().map(|b| b.digest.clone());

@@ -106,55 +106,36 @@ pub(crate) fn materialize_active_snapshot(
     store: &FsStore,
 ) -> Result<(MaterializedTool, PathBuf), ApiError> {
     let mut tx = store.lock()?;
-    let history = tx.history()?;
-    let snapshot_digest = history
-        .events
-        .iter()
-        .rev()
-        .find_map(|line| match &line.event {
-            Event::Snapshot(ev) if history.trusts(line.seq) => Some(ev.snapshot_digest.clone()),
-            _ => None,
-        })
-        .or_else(|| {
-            history
-                .events
-                .iter()
-                .rev()
-                .find_map(|line| match &line.event {
-                    Event::Snapshot(ev) => Some(ev.snapshot_digest.clone()),
-                    _ => None,
-                })
-        })
-        .ok_or_else(|| ApiError {
-            code: ErrorCode::InvalidStateFile,
-            message: "snapshotted session has no snapshot event in history".into(),
-        })?;
-    let descriptor_text = tx
-        .object(snapshot_digest.clone())?
-        .ok_or_else(|| ApiError {
-            code: ErrorCode::InvalidStateFile,
-            message: format!("tool snapshot descriptor {snapshot_digest} is missing"),
-        })?;
-    let descriptor: ToolSnapshot = descriptor_text.parse()?;
-    let materialized = MaterializedTool::materialize(tx.as_ref(), &descriptor)?;
+    let active = active_snapshot(tx.as_mut())?.ok_or_else(|| ApiError {
+        code: ErrorCode::InvalidStateFile,
+        message: "snapshotted session has no snapshot event in history".into(),
+    })?;
+    let materialized = MaterializedTool::materialize(tx.as_ref(), &active.descriptor)?;
     let manifest_path = materialized.manifest_path();
     Ok((materialized, manifest_path))
 }
 
-/// Read the active trusted [`ToolSnapshot`] descriptor from `tx`, if any.
-fn active_snapshot_descriptor(
-    tx: &mut dyn StoreTransaction,
-) -> Result<Option<ToolSnapshot>, ApiError> {
+/// The snapshot whose tool runs.
+struct ActiveSnapshot {
+    descriptor: ToolSnapshot,
+    /// Whether the event that pinned it is in the trusted history. After a recovery it is not,
+    /// until the snapshot is replaced.
+    trusted: bool,
+}
+
+/// The latest snapshot of the trusted history or, when it has none, the latest one before it.
+fn active_snapshot(tx: &mut dyn StoreTransaction) -> Result<Option<ActiveSnapshot>, ApiError> {
     let history = tx.history()?;
-    let Some(snapshot_digest) = history
-        .events
-        .iter()
-        .rev()
-        .find_map(|line| match &line.event {
-            Event::Snapshot(ev) if history.trusts(line.seq) => Some(ev.snapshot_digest.clone()),
+    let latest = |trusted: bool| {
+        let mut events = history.events.iter().rev();
+        events.find_map(|line| match &line.event {
+            Event::Snapshot(event) if history.trusts(line.seq) == trusted => {
+                Some((event.snapshot_digest.clone(), trusted))
+            }
             _ => None,
         })
-    else {
+    };
+    let Some((snapshot_digest, trusted)) = latest(true).or_else(|| latest(false)) else {
         return Ok(None);
     };
     let descriptor_text = tx
@@ -163,13 +144,24 @@ fn active_snapshot_descriptor(
             code: ErrorCode::InvalidStateFile,
             message: format!("tool snapshot descriptor {snapshot_digest} is missing"),
         })?;
-    Ok(Some(descriptor_text.parse()?))
+    Ok(Some(ActiveSnapshot {
+        descriptor: descriptor_text.parse()?,
+        trusted,
+    }))
 }
 
-/// Read and parse the manifest JSON pinned in the active tool snapshot, if any.
+/// Whether the trusted history says that the tool that runs was pinned. The other functions
+/// here only name what runs, which proves nothing about who pinned it.
+pub(crate) fn active_snapshot_is_trusted(store: &FsStore) -> Result<bool, ApiError> {
+    let mut tx = store.lock()?;
+    Ok(active_snapshot(tx.as_mut())?.is_some_and(|active| active.trusted))
+}
+
+/// Read and parse the manifest JSON of the active tool snapshot, if any. After a recovery its
+/// event may be untrusted ([`active_snapshot_is_trusted`]).
 pub(crate) fn active_snapshot_manifest(store: &FsStore) -> Result<Option<Json>, ApiError> {
     let mut tx = store.lock()?;
-    let Some(descriptor) = active_snapshot_descriptor(tx.as_mut())? else {
+    let Some(ActiveSnapshot { descriptor, .. }) = active_snapshot(tx.as_mut())? else {
         return Ok(None);
     };
     let manifest_bytes = tx
@@ -201,7 +193,7 @@ pub(crate) fn active_snapshot_file_bytes(
     rel_path: &str,
 ) -> Result<Option<Vec<u8>>, ApiError> {
     let mut tx = store.lock()?;
-    let Some(descriptor) = active_snapshot_descriptor(tx.as_mut())? else {
+    let Some(ActiveSnapshot { descriptor, .. }) = active_snapshot(tx.as_mut())? else {
         return Ok(None);
     };
     let Some(entry) = descriptor.files.iter().find(|entry| entry.path == rel_path) else {
